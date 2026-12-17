@@ -396,6 +396,29 @@ rules are checked. NFC writes each character one standard way, so equal
 text compares equal however the client spelled it
 ([Standard library](19-standard-library.md)).
 
+### Conditional headers
+
+HTTP lets a client make a request conditional on what it saw before, with
+an entity tag (`ETag`) or a date. Jadpo answers with neither, so it can't
+honour such a condition:
+
+- **`If-Match` or `If-Unmodified-Since`** answers 412
+  `precondition_failed` before anything runs, on any method. With no tag
+  or date to compare, the condition can't hold, and a client that believes
+  its write is guarded never has it go ahead unguarded.
+- **`If-None-Match` and `If-Modified-Since`** change nothing: the route
+  answers as it would without them.
+
+The 412 comes once the route is found and its method allowed, before the
+caller is signed in or the input read, as `precondition_failed` with the
+message "This server sends no entity tags or dates, so the request's
+condition can't hold." A path no route answers is still 404, and a method
+it doesn't answer 405.
+
+A client that must not write over someone else's change sends the
+record's version in the body instead
+([A change made from an old copy](06-reads-and-writes.md#a-change-made-from-an-old-copy)).
+
 ## Output and status
 <!-- topic: output-and-status -->
 
@@ -1089,6 +1112,11 @@ calling a model costs money each time it's repeated: `ai: { limits: }` caps
 that, and a route that should not be open to the world says who may call it,
 as any route does.
 
+A `HEAD` keeps none of the events its action emits: it serves nothing, so
+a count of what a `GET` serves, such as a download count, counts only the
+`GET`s. A `HEAD` of `/dishes/{dish_id}` above runs `show_dish` and sends
+its head, and `note_each_showing` notes nothing.
+
 ### Listing tokens and keys
 
 A `GET` can also run the listings Jadpo generates for sign-in credentials.
@@ -1657,6 +1685,131 @@ A new major version is another API, `v2: { prefix: /v2 }`. Declare one only
 when a breaking change must live beside the old version. When you delete
 `v1`, the compiler reports every group and type left unused.
 
+## Calls from another origin
+<!-- topic: calls-from-another-origin -->
+
+A browser lets a page read answers only from the server the page came
+from, unless that server says the page's origin may call it. An origin is
+a page's scheme, host and port: `https://app.example.com`, or
+`http://localhost:5173` for a development server on your machine. When
+your web app is served from one origin and your API from another, or a
+desktop app's webview calls your API, list those origins in the API's
+`allowed_origins:`.
+
+`app.jadpo`:
+
+```jadpo check project=allowed-origins file=app.jadpo
+application {
+    apis: {
+        main: {
+            prefix: /
+            allowed_origins: [config.web_origin, "tauri://localhost"]
+        }
+    }
+}
+```
+
+`config.jadpo`:
+
+```jadpo check project=allowed-origins file=config.jadpo
+config {
+    web_origin: Url
+}
+```
+
+`apis:` declares the app's one API, `main`, at `/`, so it can take a
+setting ([APIs and versions](#apis-and-versions)). `allowed_origins:` is a
+list, and each entry is one of two things:
+
+- **A `Url` setting, `config.<name>`,** for a web app's origin, which
+  differs between deployments: `WEB_ORIGIN=https://app.example.com` in
+  production, and `http://localhost:5173` on your machine
+  ([Values on your machine and in production](10-configuration-and-time.md#values-on-your-machine-and-in-production)).
+  Jadpo uses the value's scheme, host and port, and ignores a path.
+- **An origin written as text,** for a desktop or mobile shell whose
+  origin is fixed and isn't `http` or `https`: `"tauri://localhost"`, or
+  `"capacitor://localhost"`. It is the scheme, `://` and the host, with a
+  port if it has one, in lower case.
+
+An `http` or `https` origin written in source is refused, because it
+differs between deployments, so it is a setting. So are `"*"`, which would
+let every site call the API as a signed-in person, and `"null"`, the
+origin a sandboxed frame or a local file sends, which any page can make
+([`api.allowed_origins_invalid`](../errors/api.allowed_origins_invalid.md)).
+
+### What Jadpo sends
+
+The headers that let a page read an answer are CORS headers (Cross-Origin
+Resource Sharing). Jadpo sends them on every route of the API, the routes
+Jadpo writes for you included, and on every target, natively and on
+Workers alike:
+
+- **To a request from a listed origin,** `Access-Control-Allow-Origin`
+  naming that origin, never `*`. When the API accepts browser sessions, it
+  adds `Access-Control-Allow-Credentials: true`, so the page may send the
+  session's cookie. `Access-Control-Expose-Headers` lets the page read the
+  headers Jadpo sends: `x-request-id`, `x-jadpo-token`, `x-jadpo-csrf`,
+  `jadpo-revision`, `retry-after`, `ratelimit`, `ratelimit-policy` and
+  `location`.
+- **To a preflight from a listed origin,** the `OPTIONS` request a browser
+  sends before a write, or before a request with an `Authorization`
+  header, Jadpo answers 204 when a route at that path answers the method
+  the browser asks about. It adds `Access-Control-Allow-Methods`, the
+  methods the path answers; `Access-Control-Allow-Headers`, the headers
+  the browser asked to send; and `Access-Control-Max-Age: 600`, so the
+  browser asks again after ten minutes.
+- **To any other origin,** no CORS headers, so the browser keeps the
+  answer from the page. Jadpo still answers the request as usual: the
+  check is the browser's, and sign-in and policy still decide what any
+  caller may do.
+- **Every response of an API that lists origins** carries `Vary: Origin`,
+  so a cache in between never hands one origin's answer to another.
+
+A file's signed address, for an upload or a download
+([Uploading](16-built-in-services.md#uploading)), answers to an origin any
+of the app's APIs lists. Health checks and webhooks send no CORS headers.
+
+An API with no `allowed_origins:` sends none, and is called only by pages
+on its own origin, or by clients that aren't browsers, which CORS never
+limits.
+
+### Signing in from another origin
+
+The browser session's cookie is `SameSite=Strict`
+([`browser_session`](08-identity.md#browser_session)), so a browser sends
+it only on a request from the same site: the same scheme and domain,
+whatever the subdomain or port. A page at `https://app.example.com`
+calling `https://api.example.com` is on the same site. So is a page at
+`http://localhost:5173` calling `jadpo dev` at `http://localhost:3000`.
+Such a page signs in with the browser session, and calls with
+`credentials: "include"` so the cookie goes with each request:
+
+```js
+const answer = await fetch("https://api.example.com/notes", {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json", "x-jadpo-csrf": csrf },
+    body: JSON.stringify({ text: "Buy milk" }),
+});
+```
+
+A write with the cookie needs an `Origin` naming the browser session's own
+origin or one its API lists, and the session's CSRF token in
+`X-Jadpo-CSRF`. A page on another origin can't read the API's CSRF cookie,
+so each response to a listed origin carries the token in its own
+`X-Jadpo-CSRF` header: the new token on the response that starts the
+session, and after that the one the request's cookie holds. The page
+keeps it, as `csrf` above, and sends it back on each write.
+
+A page on another site never gets the cookie, whatever it lists. A desktop
+app's webview, at `tauri://localhost`, is always on another site. It signs
+in with an API token, `Authorization: Bearer`, so its API must accept
+`api_token` or `external_token`
+([Ways to sign in](08-identity.md#ways-to-sign-in)). `jadpo check` refuses
+an origin written as text on an API whose only way in for people is the
+browser session
+([`api.origin_cookie_only`](../errors/api.origin_cookie_only.md)).
+
 ## Webhooks
 <!-- topic: webhooks -->
 
@@ -1778,6 +1931,7 @@ The runtime answers these itself, before or around what the route runs:
 | A field is missing, unknown or breaks a rule (body, query, header or placeholder), or the route reads no query string or body and one came | 422 `invalid_input` |
 | No route matches | 404 `route_not_found` |
 | The path exists but not for this method | 405 `method_not_allowed`, with `Allow` |
+| `If-Match` or `If-Unmodified-Since` is sent ([Conditional headers](#conditional-headers)) | 412 `precondition_failed` |
 | The body is over the limit | 413 `request_too_large` |
 | The deadline passed | 504 `deadline_exceeded` |
 | An `Idempotency-Key` is missing where the API requires one, or isn't 1 to 255 printable ASCII characters | 400 `invalid_request` |
@@ -1848,9 +2002,10 @@ Some features generate their routes for you:
   Confirmation.passkey`, asked with the route's method, with the options
   for confirming its request
   ([Confirm one request with a passkey](08-identity.md#confirm-one-request-with-a-passkey-confirm-confirmationpasskey));
-- connecting and disconnecting an OAuth grant:
-  `POST /connections/<name>/start`, `GET /connections/<name>/callback` and
-  `POST /connections/<name>/disconnect`
+- connecting and disconnecting an OAuth grant, and whether an owner is
+  connected: `POST /connections/<name>/start`,
+  `GET /connections/<name>/callback`, `POST /connections/<name>/disconnect`
+  and `GET /connections/<name>/status`
   ([OAuth grants](11-integrations.md#oauth-grants));
 - each store of files' upload and download addresses,
   `PUT /files/<store>/uploads/<token>` and its parts, and
@@ -1982,21 +2137,212 @@ package, with no corrections or recordings
 | Field | On | Holds |
 |---|---|---|
 | `x-jadpo-changes` | Every operation | Whether the operation changes something: `true` for a route of any other method, `false` for a `GET`, whatever it runs, and for the runtime's own reads |
-| `x-jadpo-rate-limit` | Every operation | What it is limited to, its own limit, its API's or the default: `requests`, `within` and `by`, as `rate_limit:` writes them ([Rate limits](16-built-in-services.md#rate-limits)). A generated route's other limits are in `also`, each with its own `requests`, `within` and `by: "email"` (one per email address), and `counts: "wrong_codes"` when what it counts isn't requests |
+| `x-jadpo-rate-limit` | Every operation | What it is limited to, its own limit, its API's or the default: `requests`, `within` and `by`, as `rate_limit:` writes them ([Rate limits](16-built-in-services.md#rate-limits)), or the string `"none"` for a route whose limits are off ([Turning a limit off](16-built-in-services.md#turning-a-limit-off-rate_limit-none)). A generated route's other limits are in `also`, each with its own `requests`, `within` and `by: "email"` (one per email address), and `counts: "wrong_codes"` when what it counts isn't requests |
 | `x-jadpo-confirm` | A route with `confirm:` | What the signed-in person presents before it runs, `passkey` ([Confirm one request with a passkey](08-identity.md#confirm-one-request-with-a-passkey-confirm-confirmationpasskey)); the operation lists the `X-Jadpo-Confirmation` header and the 403 `confirmation_required` |
 | `x-jadpo-idempotency` | Every operation that reads an `Idempotency-Key` | Whether it takes `Idempotency-Key`, and whether the API requires it: `header`, `required` (the API's `idempotency:`), `keeps` (`response`: a repeat gets the first answer; `request`: a repeat waits for the first but runs again; `nothing`: running it again changes nothing, or no store keeps it), `window` (`1d`), `max_length` (255), and the codes a key's repeat answers with, `in_use` (`conflict`) and `reused` (`idempotency_key_reused`) |
 | `x-jadpo-sends` | The media type of a route with `sends:` | The `output` and the `field` its body is ([Sending raw bytes](#sending-raw-bytes)) |
 | `x-jadpo-cache` | A route with `cache:` | `immutable` ([Answers that never change](#answers-that-never-change)) |
 | `x-jadpo-failure` | The schema of each failure the application declares | Its `code` and `kind` (`not_found`); sign-in's, policy's and the runtime's own codes carry none, since the caller's runtime handles them |
-| `x-jadpo-constraints` | Every field's, placeholder's and success response's schema | Every field's rules: its type and rules as the API record writes them, `Text { min_length: 1, max_length: 200 }`, `List<TodoView>`, `Money?` |
+| `x-jadpo-constraints` | Every field's, placeholder's, failure detail's and success response's schema | Every field's rules: its type and rules as the API record writes them, `Text { min_length: 1, max_length: 200 }`, `List<TodoView>`, `Money?` |
+| `x-jadpo-field` | A header an `Input` field is read from | The field's name, which a client takes as that field ([Headers](#headers)) |
 | `x-jadpo-events` | The document, when the app publishes events | The events `publishing:` sends outward ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)): `signature`, `standard_webhooks`, the scheme each is signed with, and `events`, each by the type it is named by outside, its payload a component schema, `{"parcel.shipped": {"$ref": "#/components/schemas/ParcelShipped"}}`. An audit entry, the runtime's own event, is listed with an empty schema |
 
 Each operation is tagged with its route group, and the group's `///`
-description is the tag's, so an importer names a resource after it.
+description is the tag's, so an importer names a resource after it. The
+importer reads `x-jadpo-events` as the events the package receives as
+webhooks, signed with the scheme it names
+([Receiving its events](11-integrations.md#receiving-its-events)).
 
-> Jadpo's importer doesn't read `x-jadpo-events` yet: a package made from
-> another Jadpo app's document has its operations, not the events that
-> app publishes.
+## A TypeScript client
+<!-- topic: a-typescript-client -->
+
+A web page, a React Native app or a Tauri window calls your API through
+a client: a function for each route, with its input, its answer and its
+failures typed. `jadpo client ts` writes one from the API's OpenAPI
+document, so a frontend calls `api.todos.create({ input: { title } })`
+instead of building a request and guessing at the answer:
+
+```sh
+jadpo client ts ../todo-api --out src/api
+```
+
+```text
+Wrote the TypeScript client to src/api
+    from      ../../../todo-api
+    api       main
+    contract  d7acd63e4a6a
+    wording   en_gb
+
+client written: 8 routes, 6 files
+```
+
+It reads the API the way `jadpo package add` does: from an app's folder,
+the document `jadpo check` would write, or from an address, the document
+its API serves at `<address>/openapi.json`
+([Serving the document](#serving-the-document)). `--api <name>` picks one
+of a folder's APIs. It reads nothing else, so everything a client needs is
+in the document and its `x-jadpo` fields, and every other OpenAPI tool
+sees the same API ([The `x-jadpo` fields](#the-x-jadpo-fields)).
+Writing a client isn't part of `jadpo build`: the frontend commits it, and
+runs the command again when the API changes.
+
+### What it writes
+
+The `--out` folder is the client's own, a package with no dependencies
+that any bundler or runtime reads:
+
+```text
+src/api/
+  package.json           "type": "module", no dependencies
+  index.js               createClient and a function for each route
+  index.d.ts             their types, with each route's description
+  runtime.js             what every client shares: requests, retries, sign-in, streams, uploads
+  runtime.d.ts
+  failures/en_gb.json    each failure's wording, one file per locale
+  jadpo-client.json      where it came from, the API's contract and each file's digest
+```
+
+The JavaScript is plain ES2020 and uses only `fetch`, `TextDecoder` and
+`AbortSignal`, so it runs in browsers, Node, Bun, Deno, React Native and
+Workers. `runtime.js` is the same file for every client one release of
+Jadpo writes. The client exports `contract`, the API's version from its
+document, which is the hash of its record
+([The public API record](#the-public-api-record)).
+
+A folder holding files no client wrote is refused, since writing a client
+replaces what its folder holds
+([`cli.client_arguments`](../errors/cli.client_arguments.md)). Run again,
+the command writes every file afresh and removes the ones it no longer
+writes.
+
+### Calling it
+
+`createClient` takes the API's address and how the client signs in, and
+gives an object with a function for each route, grouped as the OpenAPI
+importer names operations
+([How the OpenAPI importer reads a document](11-integrations.md#how-the-openapi-importer-reads-a-document)):
+`todos.list`, `todos.create`, `todos.get`, and `post_close` for
+`POST /stalls/{id}/close`. A function's argument is what a route test
+sends, `params:` for the path's placeholders and `input:` for the input
+([Route tests](13-testing.md#route-tests)):
+
+```ts
+import { apiToken, createClient } from "./api/index.js";
+
+const api = createClient({
+  baseUrl: "https://api.example.com/",
+  signIn: apiToken({ get: () => token, set: (renewed) => (token = renewed) }),
+});
+
+const made = await api.todos.create({ input: { title: "Buy milk" } });
+if (made.ok) {
+  show(made.value.id);
+} else if (made.failure.code === "invalid_input") {
+  mark(made.failure.details.problems);
+}
+```
+
+Every call resolves to `{ ok: true, value }` or `{ ok: false, failure }`,
+and never throws. A failure is one of:
+
+- a code the route can fail with, as its OpenAPI responses list them, with
+  its `details` typed, and the HTTP `status` it came with;
+- `invalid_input`, with each problem's `field` and `rule`;
+- `network`, the client's own, when no answer came, with `aborted` when the
+  caller's `signal` stopped it;
+- `unexpected`, the client's own, for an answer it can't read: a proxy's
+  HTML page, a code the route doesn't list, or a call missing a
+  placeholder. It carries the `status` and the start of the body.
+
+Only `createClient` throws, for a client set up wrongly: no absolute
+`baseUrl`, or a way of signing in the API doesn't accept. `wordFailure`
+words a failure for a person from `failures/<locale>.json`, formatting
+its numbers and dates for the locale
+([Failure wording for client apps](#failure-wording-for-client-apps)).
+
+### Types
+
+| In the API | In the client |
+|---|---|
+| An enum | A union of its values as strings, `"open" \| "done"` |
+| An enum whose values have fields | A union told apart by `tag`, `{ tag: "pop_up", until: string }` |
+| `Decimal`, and an `Int` past JavaScript's safe range | `Decimal` and `LargeInt`, strings branded so a number can't be passed; `decimal("7.50")` and `largeInt(…)` check and make one |
+| A page's cursor | `PageCursor<"todos.list">`, branded for its route, so only a page's own `next` is accepted |
+| A `FileUpload` | `FileUpload`, which only `uploadFile` gives |
+| A header field of an `Input` | A field of `input`, sent as its header |
+
+A route that sends pages answers `{ items, next }`, and its function has
+`.pages()`, which follows `next` until there is none:
+
+```ts
+for await (const page of api.todos.list.pages({ input: { status: "open" } })) {
+  if (!page.ok) break;
+  render(page.value.items);
+}
+```
+
+### What it does for you
+
+- **Writes are safe to repeat.** Each call of a route that reads an
+  `Idempotency-Key` sends a new one, and a retry sends the same one
+  ([Idempotent writes](#idempotent-writes)). An offline queue passes its own,
+  `idempotencyKey:`, so a write sent again after a restart is still one
+  write.
+- **It retries what can't do harm twice.** A `GET`, or a write whose key
+  keeps its response or changes nothing run again, is sent again when its
+  answer is lost, is a 503, or is its key still in use. It waits 250
+  milliseconds, doubling each time, or what `Retry-After` says up to five
+  seconds, and tries twice more by default (`retries:`). It never retries
+  a stream.
+- **Required headers are options.** A route confirmed with a passkey needs
+  `confirmation:` ([Confirm one request with a passkey](08-identity.md#confirm-one-request-with-a-passkey-confirm-confirmationpasskey)),
+  and one behind a bot check `botCheck:`
+  ([Bot protection](16-built-in-services.md#bot-protection)), each typed
+  as required.
+- **A model's answer streams.** A route sending an `AiStream` answers an
+  async iterator of `piece`, `done` and `error` events, and leaving the loop
+  or calling `abort()` stops the request, and with it the model
+  ([Streaming a model's answer](#streaming-a-models-answer)). A `fetch`
+  that can't stream gives the same events once the answer ends.
+- **Files go straight to their store.** `api.uploadFile(slot, file)` sends
+  a file to the slot a route gave, in parts when the slot asks, with no
+  credentials, and gives the `FileUpload` to pass back
+  ([Uploading](16-built-in-services.md#uploading)).
+
+### Signing in
+
+A client signs in one way, the one its app uses:
+
+- **`browserSession()`** for a web page: the browser sends the session's
+  cookie, and the client adds the CSRF token to every write, from the
+  session's CSRF cookie on the API's own site or from the `X-Jadpo-CSRF`
+  header a listed origin is sent
+  ([Signing in from another origin](#signing-in-from-another-origin)).
+- **`apiToken({ get, set })`** for a desktop or mobile app: the client
+  sends the token as a bearer, calls `set` with each renewed token the API
+  sends in `X-Jadpo-Token`, and sends back the newest `Jadpo-Revision` it
+  saw ([How a delayed session is renewed](08-identity.md#how-a-delayed-session-is-renewed);
+  [Write revisions](#write-revisions)).
+
+There is no refresh token. A 401 is a failure like any other, and
+`onSignedOut` hears of it, so the app can send the person to sign in.
+`fetch:` and `createKey:` replace the global `fetch` and the key generator,
+for React Native's, `expo/fetch`, Tauri's HTTP plugin or a test.
+
+### Keeping it current
+
+`jadpo-client.json` records the client's source, relative to its folder,
+the API, the contract and each file's digest. When the client is in the
+same repository as its API, `jadpo check` in the API's app finds it:
+
+- a client the API has changed since is out of date, an alert naming the
+  command that writes it again;
+- a file of the client changed by hand, or missing, is
+  [`client.edited`](../errors/client.edited.md), as a record edited by hand
+  is. Change the API, or wrap the client in code of your own.
+
+A client written from an address has no source to compare with, and no
+failure wording, since the served document has none.
 
 ## The public API record
 <!-- topic: the-public-api-record -->
@@ -2219,6 +2565,9 @@ test "a todo that isn't there is not found" {
   browser_session`). A route for one kind of caller says which
   (`caller user`). So switching an API from bearer tokens to cookies is a
   diff of the record.
+- **Rate limits turned off.** A route whose limits are off says
+  `rate_limit none`, and an API whose routes' limits are off says it in
+  its `api main` entry, so turning one off is a diff a person accepts.
 - **A fixed order.** Everything is sorted: routes by path, then method;
   types, fields and variants by name; failures by code. Reordering the
   source changes nothing.
@@ -2259,7 +2608,11 @@ route that now sends another media type, or starts or stops sending raw bytes,
 is `"main GET /deeds/{deed_ref: Text}": ApiChange.media_type_changed`
 ([Sending raw bytes](#sending-raw-bytes)).
 A route made open to anyone is `PolicyChange.route_public`
-([Protecting policy](09-policy.md#protecting-policy)).
+([Protecting policy](09-policy.md#protecting-policy)), and a route whose
+rate limits are turned off, whose entry says `rate_limit none`, is
+`"main POST /restocks": PolicyChange.rate_limit_removed`, or `main:
+PolicyChange.rate_limit_removed` where the `api main` entry says it
+([Turning a limit off](16-built-in-services.md#turning-a-limit-off-rate_limit-none)).
 
 `acceptances/` and `api/` are owned in CODEOWNERS, the file a code host
 reads to know who must approve changes to a path, so the host's review
@@ -2282,6 +2635,299 @@ lasting the app's longest `keep:`, after which no entry it could skip is
 left. A request carrying a revision skips each entry whose read began
 before it, and keeps what it reads instead. A read carries none, and nor
 does a write's repeat answered from its `Idempotency-Key`.
+
+## Actions as tools for agents
+<!-- topic: actions-as-tools-for-agents -->
+
+An app can serve chosen actions as tools over MCP, the protocol coding
+agents and chat assistants use to call tools, so you can build an app for
+agents as you build one for client apps.
+
+A `tools` declaration lists which actions are tools. It lives in a
+domain's `tools/` folder, one declaration to a file named after it, as a
+route group does, and its `///` comment describes the server to the
+agent:
+
+`domains/journal/tools/note_tools.jadpo`:
+
+```jadpo check project=mcp-tools file=domains/journal/tools/note_tools.jadpo
+use journal/actions { keep_note }
+use journal/queries { notes_page }
+
+/// Notes an agent can keep for the member who signed it in.
+tools NoteTools {
+    actions: [keep_note, notes_page]
+}
+```
+
+It is independent of `routes`, so an action can be reached over HTTP,
+over MCP, both or neither. A query may be a tool too, as a route may run
+one. `api:` names the API that serves the tools, and is needed only when
+the app declares more than one. Its name is UpperCamelCase and shares the
+domain's names with its types and route groups, so `NoteTools` beside a
+`Notes` route group.
+
+Nothing is written for each tool: it comes from its action, as the
+[OpenAPI](#openapi) document comes from routes:
+
+`domains/journal/actions/keep_note.jadpo`:
+
+```jadpo check project=mcp-tools file=domains/journal/actions/keep_note.jadpo
+use journal/entities { Note }
+use journal/types { NewNote, NoteView }
+
+/// Keeps a note for the member.
+action keep_note(input: NewNote, caller: Principal.user) -> NoteView {
+    var note: Note = Note.create {
+        set: {
+            member_id: caller.id
+            text: input.text
+        }
+    }
+    return NoteView {
+        id: note.id
+        text: note.text
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/queries/notes_page.jadpo hidden
+use journal/entities { Note }
+use journal/types { NoteListing, NoteView }
+
+/// The member's notes, newest first.
+query notes_page(input: NoteListing) -> Page<NoteView> {
+    from: Note
+    order: [Note.id desc]
+    page: {
+        size: input.page_size
+        after: input.after
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=config.jadpo hidden
+config {
+    browser_origin: Url {
+        test: "https://notes.example"
+    }
+    field_encryption_key: EncryptionKey
+    oauth_issuer: Url {
+        test: "https://notes.example"
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=app.jadpo hidden
+use journal/entities { Member }
+
+application {
+    field_encryption_key: config.field_encryption_key
+}
+
+principal {
+    user: {
+        subject: Member.handle
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "notes_session"
+        origin: config.browser_origin
+    }
+    oauth_provider: {
+        issuer: config.oauth_issuer
+        consent: "/oauth/consent"
+        scopes: {
+            notes_read: {
+                token: "notes:read"
+                description: "See your notes"
+            }
+            notes_write: {
+                token: "notes:write"
+                description: "Write notes for you"
+            }
+        }
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/entities/member.jadpo hidden
+use journal/types { Handle }
+
+/// Someone who keeps notes.
+entity Member {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [id]
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/types/handle.jadpo hidden
+/// A member's name.
+type Handle = Text {
+    max_length: 40
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/types/note_text.jadpo hidden
+/// A note's text.
+type NoteText = Text {
+    max_length: 2000
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/types/new_note.jadpo hidden
+use journal/types { NoteText }
+
+/// A note to keep.
+type NewNote = Input {
+    text: NoteText
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/types/note_view.jadpo hidden
+use journal/entities { Note }
+
+/// A note as its member sees it.
+type NoteView = Output {
+    pick: [Note.id, Note.text]
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/types/note_listing.jadpo hidden
+/// Which page of notes.
+type NoteListing = Input {
+    page_size: PageSize {
+        default: 25
+    }
+    after: PageCursor {
+        optional: true
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/entities/note.jadpo hidden migrate=initial
+use journal/entities { Member }
+use journal/types { NoteText }
+
+/// A note only its member reads.
+entity Note {
+    id: Uuid
+    member_id: Member.id {
+        on_delete: OnDelete.cascade
+    }
+    text: NoteText
+
+    policy: {
+        create: [member_id]
+        read: [member_id]
+        update: [member_id]
+        delete: [member_id]
+        scopes: {
+            create: OAuthScope.notes_write
+            read: OAuthScope.notes_read
+            update: OAuthScope.notes_write
+        }
+    }
+}
+```
+
+| What the agent sees | Where it comes from |
+|---|---|
+| The tool's name | The action's name, `keep_note` |
+| Its description | The action's `///` comment, then each failure it declares, by code and kind |
+| Its input schema | One property for each parameter, named as the parameter and described by its type's JSON Schema 2020-12, written as OpenAPI's are, its types under `$defs`; a parameter that may be left out isn't required |
+| `readOnlyHint` | Given to a query |
+| The server's instructions | The `tools` declaration's `///` comment |
+
+A `Principal` parameter isn't an argument: it is the person the agent
+acts for, as `current_principal` is in a route. `tools/list` gives every
+tool, in the order `actions:` lists them, whatever the token's scopes.
+
+A call runs its action as a route would, with the arguments as its input,
+so policy, validation and failures are a route's
+([Policy](09-policy.md)). Its answer is the value's JSON as text and, when
+it is an object, as `structuredContent`. A failure is a result with
+`isError: true` whose text is the envelope a route would send, so an
+agent reads `due_date_in_past`, `invalid_input` with its problems, or
+`not_permitted` as a client app does. A tool the server doesn't have is
+JSON-RPC's `-32602`.
+
+### The endpoint
+
+The API serves MCP's Streamable HTTP transport at `<prefix>/mcp`: here
+`POST /mcp`, listed by `jadpo routes` and in the API's record. Each
+request is one JSON-RPC message and each answer one JSON object, never a
+stream; no session is kept. The server speaks MCP's 2026-07-28 revision,
+whose requests carry their version and are held to their
+`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers, and the
+`initialize` revisions 2025-11-25, 2025-06-18 and 2025-03-26 for older
+clients; a request without the header is read as 2025-03-26.
+
+| Request | Answer |
+|---|---|
+| Headers that don't match the body | `400`, JSON-RPC error `-32020` |
+| A version the server doesn't speak | `400`, `-32022`, with the versions it does |
+| A method it doesn't have | `404`, `-32601` |
+| A notification | `202`, no body |
+| `GET` or `DELETE` | `405` |
+| An `Origin` other than the issuer's, the browser session's or one `allowed_origins:` lists | `403` |
+
+### Signing in
+
+An agent signs in as an OAuth client of the app, which acts as an OAuth
+provider ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)),
+since MCP's authorization uses OAuth, so an app that serves tools declares
+`oauth_provider:`; without it, it is
+[`tools.provider_required`](../errors/tools.provider_required.md).
+
+1. A request without a token is `401`, its `WWW-Authenticate: Bearer`
+   naming the endpoint's metadata and every scope:
+   `resource_metadata="https://notes.example/.well-known/oauth-protected-resource/mcp", scope="notes:read notes:write"`.
+2. The metadata (RFC 9728) at
+   `/.well-known/oauth-protected-resource<prefix>/mcp` names the endpoint
+   as `resource`, the issuer as its authorization server, and the scopes.
+3. The agent names itself by the address of a metadata document it
+   publishes
+   ([Clients named by a metadata document](08-identity.md#clients-named-by-a-metadata-document)),
+   or registers itself at `POST /oauth/register`
+   ([Clients that register themselves](08-identity.md#clients-that-register-themselves)).
+4. It asks the person for a token with RFC 8707's `resource`, the issuer's
+   origin with the endpoint's path: `https://notes.example/mcp`. An
+   unknown `resource` is `invalid_target`.
+5. Its access token is `jadpo_mcp_` and 64 hexadecimal digits, for the
+   endpoint alone: the app's routes refuse it, as the endpoint refuses a
+   token issued for the routes. Each call reads its row, so a revoked
+   token stops at once. A refresh gives the next for the same endpoint.
+
+The token's scopes narrow what policy allows, as any token's do
+([Scopes](09-policy.md#scopes)): a `notes:read` token lists notes and is
+refused `keep_note` with `not_permitted`.
+
+### Limits and the log
+
+A tool's calls are counted against the strictest limit its action's
+routes count (the fewest requests a minute), its API's when no route runs
+it, or the default, for each pair of OAuth client and person, apart from
+the person's own requests, so one agent can't use up a person's limit.
+The endpoint's other requests count against the same pair's default
+limit, and a request that doesn't sign in against its address
+([Rate limits](16-built-in-services.md#rate-limits)).
+
+Each call writes `mcp.tool_called` to the log, kept for a long time as an
+access record is: `at`, `by`, `user_id`, the `client_id` that called,
+`api`, `tool`, `outcome` (`ok` or the failure's code) and `request_id`,
+never an argument. An app serves tools only, not MCP's resources or
+prompts.
 
 ## What is built
 <!-- topic: http-built -->
@@ -2310,10 +2956,15 @@ where an app uses it.
 | `settle:` | Built: a route waits for the work its action set off ([Waiting for follow-on work](#waiting-for-follow-on-work), and `route.settle_invalid`). |
 | Streaming | Built: a route whose action returns an `AiStream` sends a model's answer as server-sent events ([Streaming a model's answer](#streaming-a-models-answer), and `route.stream_invalid`). |
 | Failure wording from a build | Built: `jadpo check` writes `<api>.failures.<locale>.json` beside each OpenAPI document, and `jadpo build` copies each served API's beside its deployable, in `build/target/<deployable>/openapi/` ([`jadpo build`](14-tooling.md#jadpo-build)). |
-| `x-jadpo-events` | Partly built: each API's document carries it ([The `x-jadpo` fields](#the-x-jadpo-fields)); the importer doesn't read it yet. |
+| `x-jadpo-events` | Built: each API's document carries it ([The `x-jadpo` fields](#the-x-jadpo-fields)), and the OpenAPI importer reads it into the package's `webhooks:` and its events, each holding its payload as `data` ([Receiving its events](11-integrations.md#receiving-its-events)). |
 | Rate limits | Built: a route's own `rate_limit:` and an API's, counted in the Redis store `rate_limits:` names, natively and on Workers ([Rate limits](16-built-in-services.md#rate-limits)). |
 | Classifying breaking changes and their acceptances | Built ([Acceptances](18-records-and-manifest.md#acceptances)). |
+| Conditional headers | Built: `If-Match` and `If-Unmodified-Since` answered 412 `precondition_failed` by the runtime's HTTP component once the route is found, before anything runs, on any method; `If-None-Match` and `If-Modified-Since` change nothing ([Conditional headers](#conditional-headers)). |
+| A `HEAD` keeping no events | Built: a `HEAD` of a `GET` that runs an action runs it and sends its head, keeping none of the events it emits ([A `GET` that runs an action](#a-get-that-runs-an-action)). |
 | The `Jadpo-Revision` header | Built: each successful write of an app with a cache answers with its revision as a header and a cookie, which a later read sends back to skip what a cache kept before it ([Write revisions](#write-revisions)). |
+| Calls from another origin | Built: an API's `allowed_origins:` lists `Url` settings and fixed origins of other schemes; the runtime answers a listed origin's requests and preflights with CORS headers, never `*`, sends `Vary: Origin` on every response of such an API, accepts a listed origin's cookie writes and sends it the session's CSRF token, natively and on Workers ([Calls from another origin](#calls-from-another-origin)). |
+| A TypeScript client | Built: `jadpo client ts` writes a client from an API's document, and `jadpo check` finds one in the same repository out of date or edited ([A TypeScript client](#a-typescript-client)). Ids aren't typed per entity: every id is a `string`. |
+| Actions as tools for agents | Built: a `tools` declaration serves actions and queries as MCP tools at `<prefix>/mcp`, signed in by OAuth tokens issued for the endpoint, with protected-resource metadata, self-registering clients and clients named by a metadata document, per-client limits and the `mcp.tool_called` log, interpreted and compiled ([Actions as tools for agents](#actions-as-tools-for-agents)). |
 
 ## Errors
 
@@ -2355,10 +3006,17 @@ what it runs; in a project each lives in its own folder.
 - [`route.secret_outside_body`](../errors/route.secret_outside_body.md)
 - [`route.prefix_api`](../errors/route.prefix_api.md)
 - [`api.prefix_required`](../errors/api.prefix_required.md)
+- [`tools.item_invalid`](../errors/tools.item_invalid.md)
+- [`tools.action_invalid`](../errors/tools.action_invalid.md)
+- [`tools.signature_invalid`](../errors/tools.signature_invalid.md)
+- [`tools.api_invalid`](../errors/tools.api_invalid.md)
+- [`tools.provider_required`](../errors/tools.provider_required.md)
 - [`api.prefix_overlap`](../errors/api.prefix_overlap.md)
 - [`api.idempotency_invalid`](../errors/api.idempotency_invalid.md)
 - [`api.authentication_invalid`](../errors/api.authentication_invalid.md)
 - [`api.route_needs_sign_in`](../errors/api.route_needs_sign_in.md)
 - [`api.serve_openapi_invalid`](../errors/api.serve_openapi_invalid.md)
+- [`api.allowed_origins_invalid`](../errors/api.allowed_origins_invalid.md)
+- [`api.origin_cookie_only`](../errors/api.origin_cookie_only.md)
 - [`api.setting_unknown`](../errors/api.setting_unknown.md)
 

@@ -99,6 +99,34 @@ pub const TAKE: &str = r#"WITH windows AS (
 )
 SELECT * FROM taken UNION ALL SELECT * FROM refused"#;
 
+/// [`TAKE`] on a store that runs no write inside a `WITH` (D1; chunk
+/// Q20d), with the same parameters: both windows taken by one statement
+/// only while neither row there would pass its limit, every row or none.
+/// D1 runs one statement at a time, so nothing changes the rows between
+/// that test and the writes, which PostgreSQL's locked rows ensure for
+/// [`TAKE`]. No row when a limit can't cover the call.
+pub const TAKE_SQLITE: &str = r#"INSERT INTO "jadpo_ai_usage" AS used
+    (day, scope, key, calls, input_tokens, output_tokens, cached_tokens,
+     reserved_tokens, cost_micros, reserved_micros, currency, touched_at)
+SELECT $1::date, windows.scope, windows.key, 0, 0, 0, 0, $4::bigint, 0, $5::bigint, NULL, $8::timestamptz
+FROM (SELECT $2::text AS scope, $3::text AS key
+      UNION ALL SELECT 'caller', $9::text) AS windows
+WHERE NOT EXISTS (
+    SELECT 1 FROM "jadpo_ai_usage" AS held
+    WHERE held.day = $1::date
+      AND ((held.scope = $2::text AND held.key = $3::text
+            AND (held.input_tokens + held.output_tokens + held.reserved_tokens + $4::bigint > $6::bigint
+                 OR ($7::bigint IS NOT NULL
+                     AND held.cost_micros + held.reserved_micros + $5::bigint > $7::bigint)))
+        OR (held.scope = 'caller' AND held.key = $9::text
+            AND held.input_tokens + held.output_tokens + held.reserved_tokens + $4::bigint > $10::bigint)))
+ORDER BY windows.scope, windows.key
+ON CONFLICT (day, scope, key) DO UPDATE SET
+    reserved_tokens = used.reserved_tokens + $4::bigint,
+    reserved_micros = used.reserved_micros + $5::bigint,
+    touched_at = $8::timestamptz
+RETURNING 1"#;
+
 /// Charges APP, optional CALLER (`$12`) and PROMPT (`$13`) together,
 /// releasing the full reservation in each budget window and none in
 /// PROMPT. A statement error leaves every window held. Parameters 1–11
@@ -529,10 +557,11 @@ async fn reserve(
             SqlValue::Int8(clamp(*limit))
         }),
     ];
-    let (statement, params) = if caller.is_some() {
-        (TAKE, params.as_slice())
-    } else {
-        (TAKE_APP, &params[..8])
+    let sqlite = database.speaks_sqlite();
+    let (statement, params) = match (caller.is_some(), sqlite) {
+        (true, false) => (TAKE, params.as_slice()),
+        (true, true) => (TAKE_SQLITE, params.as_slice()),
+        (false, _) => (TAKE_APP, &params[..8]),
     };
     match database.query_once(statement, params).await {
         Ok(rows)
@@ -541,7 +570,7 @@ async fn reserve(
         {
             Ok(())
         }
-        Ok(rows) if caller.is_none() && rows.is_empty() => Err(Refused::OverBudget),
+        Ok(rows) if (caller.is_none() || sqlite) && rows.is_empty() => Err(Refused::OverBudget),
         Err(crate::StoreError::Conflict { constraint })
             if caller.is_some() && constraint == "jadpo_ai_usage_pkey" =>
         {

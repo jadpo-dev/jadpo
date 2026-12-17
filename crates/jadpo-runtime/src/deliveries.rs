@@ -99,7 +99,7 @@ pub const NEEDS_AN_OPERATOR: [&str; 4] = [FAILED, OUTCOME_UNKNOWN, DIVERGED, UNF
 const DELIVERY_COLUMNS: &str = "\"d\".\"id\", 'delivery', \"d\".\"subscriber\", \"o\".\"event\", \"d\".\"status\", \"d\".\"attempts\", \"d\".\"last_tried_at\", \"d\".\"next_attempt_at\", \"d\".\"last_failure\" ->> 'code', \"d\".\"last_failure\" ->> 'kind', \"a\".\"acted_at\", \"a\".\"action\", \"a\".\"operator\", \"a\".\"role\", COALESCE(\"d\".\"last_tried_at\", \"o\".\"emitted_at\"), \"d\".\"held_for\", \"d\".\"held_since\"";
 
 fn delivery_from() -> &'static str {
-    "FROM \"jadpo_deliveries\" AS \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" LEFT JOIN LATERAL (SELECT \"acted_at\", \"action\", \"operator\", \"role\" FROM \"jadpo_operator_actions\" WHERE \"item\" = \"d\".\"id\" ORDER BY \"acted_at\" DESC, \"id\" DESC LIMIT 1) AS \"a\" ON TRUE"
+    "FROM \"jadpo_deliveries\" AS \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" LEFT JOIN \"jadpo_operator_actions\" AS \"a\" ON \"a\".\"id\" = (SELECT \"l\".\"id\" FROM \"jadpo_operator_actions\" AS \"l\" WHERE \"l\".\"item\" = \"d\".\"id\" ORDER BY \"l\".\"acted_at\" DESC, \"l\".\"id\" DESC LIMIT 1)"
 }
 
 /// A schedule run's state: dismissed or resolved by an operator, else
@@ -108,7 +108,7 @@ const RUN_COLUMNS: &str = "\"r\".\"id\", 'schedule_run', \"r\".\"schedule\", NUL
 
 /// The last operator action on run `"r"`.
 fn run_action() -> &'static str {
-    "LEFT JOIN LATERAL (SELECT \"acted_at\", \"action\", \"operator\", \"role\" FROM \"jadpo_operator_actions\" WHERE \"item\" = \"r\".\"id\" ORDER BY \"acted_at\" DESC, \"id\" DESC LIMIT 1) AS \"a\" ON TRUE"
+    "LEFT JOIN \"jadpo_operator_actions\" AS \"a\" ON \"a\".\"id\" = (SELECT \"l\".\"id\" FROM \"jadpo_operator_actions\" AS \"l\" WHERE \"l\".\"item\" = \"r\".\"id\" ORDER BY \"l\".\"acted_at\" DESC, \"l\".\"id\" DESC LIMIT 1)"
 }
 
 /// A route's record as an operator item's state: `diverged` or
@@ -128,7 +128,7 @@ fn request_columns() -> String {
 /// Routes' records that are operator items: abandoned, or last taken at
 /// or before `$2`, so their client's key has lapsed.
 fn request_from() -> &'static str {
-    "FROM \"jadpo_step_records\" AS \"r\" LEFT JOIN LATERAL (SELECT \"acted_at\", \"action\", \"operator\", \"role\" FROM \"jadpo_operator_actions\" WHERE \"item\" = \"r\".\"id\" ORDER BY \"acted_at\" DESC, \"id\" DESC LIMIT 1) AS \"a\" ON TRUE WHERE \"r\".\"scope\" <> 'delivery' AND (\"r\".\"state\" = 'abandoned' OR \"r\".\"taken_at\" <= $2)"
+    "FROM \"jadpo_step_records\" AS \"r\" LEFT JOIN \"jadpo_operator_actions\" AS \"a\" ON \"a\".\"id\" = (SELECT \"l\".\"id\" FROM \"jadpo_operator_actions\" AS \"l\" WHERE \"l\".\"item\" = \"r\".\"id\" ORDER BY \"l\".\"acted_at\" DESC, \"l\".\"id\" DESC LIMIT 1) WHERE \"r\".\"scope\" <> 'delivery' AND (\"r\".\"state\" = 'abandoned' OR \"r\".\"taken_at\" <= $2)"
 }
 
 /// Routes' records in states `$1`, as items, whose key lapsed by `$2`,
@@ -156,7 +156,7 @@ fn batch_columns() -> String {
 }
 
 fn batch_from() -> &'static str {
-    "FROM \"jadpo_batch_runs\" AS \"r\" LEFT JOIN LATERAL (SELECT \"acted_at\", \"action\", \"operator\", \"role\" FROM \"jadpo_operator_actions\" WHERE \"item\" = \"r\".\"id\" ORDER BY \"acted_at\" DESC, \"id\" DESC LIMIT 1) AS \"a\" ON TRUE"
+    "FROM \"jadpo_batch_runs\" AS \"r\" LEFT JOIN \"jadpo_operator_actions\" AS \"a\" ON \"a\".\"id\" = (SELECT \"l\".\"id\" FROM \"jadpo_operator_actions\" AS \"l\" WHERE \"l\".\"item\" = \"r\".\"id\" ORDER BY \"l\".\"acted_at\" DESC, \"l\".\"id\" DESC LIMIT 1)"
 }
 
 /// The batch runs in states `$1`, as items, most recent first, at most
@@ -172,7 +172,7 @@ pub fn batches_sql() -> String {
 /// The batch runs, as items, whose id, as 32 hex digits, ends with `$1`.
 pub fn find_batch_sql() -> String {
     format!(
-        "SELECT {} {} WHERE right(replace(\"r\".\"id\"::text, '-', ''), length($1::text)) = $1::text",
+        "SELECT {} {} WHERE substr(replace(\"r\".\"id\"::text, '-', ''), 33 - length($1::text)) = $1::text",
         batch_columns(),
         batch_from()
     )
@@ -187,7 +187,7 @@ pub fn batch_counts_sql() -> String {
 /// with `$1`.
 pub fn find_request_sql() -> String {
     format!(
-        "SELECT {} {} AND right(replace(\"r\".\"id\"::text, '-', ''), length($1::text)) = $1::text",
+        "SELECT {} {} AND substr(replace(\"r\".\"id\"::text, '-', ''), 33 - length($1::text)) = $1::text",
         request_columns(),
         request_from()
     )
@@ -213,7 +213,7 @@ pub fn deliveries_sql() -> String {
 /// The deliveries whose id, as 32 hex digits, ends with `$1`.
 pub fn find_delivery_sql() -> String {
     format!(
-        "SELECT {DELIVERY_COLUMNS} {} WHERE right(replace(\"d\".\"id\"::text, '-', ''), length($1::text)) = $1::text",
+        "SELECT {DELIVERY_COLUMNS} {} WHERE substr(replace(\"d\".\"id\"::text, '-', ''), 33 - length($1::text)) = $1::text",
         delivery_from()
     )
 }
@@ -227,7 +227,7 @@ pub const DELIVERY_COUNTS: &str =
 /// first, at most `$2`.
 pub fn runs_sql() -> String {
     format!(
-        "SELECT {RUN_COLUMNS} FROM (SELECT DISTINCT ON (\"schedule\") * FROM \"jadpo_schedule_runs\" WHERE \"outcome\" <> 'skipped' ORDER BY \"schedule\", \"started_at\" DESC, \"id\" DESC) AS \"r\" {} WHERE \"r\".\"outcome\" = ANY($1::text[]) AND \"a\".\"action\" IS DISTINCT FROM 'dismiss' AND \"a\".\"action\" IS DISTINCT FROM 'resolve_done' ORDER BY 15 DESC, \"r\".\"id\" DESC LIMIT $2",
+        "SELECT {RUN_COLUMNS} FROM (SELECT * FROM \"jadpo_schedule_runs\" AS \"s\" WHERE \"s\".\"id\" = (SELECT \"l\".\"id\" FROM \"jadpo_schedule_runs\" AS \"l\" WHERE \"l\".\"schedule\" = \"s\".\"schedule\" AND \"l\".\"outcome\" <> 'skipped' ORDER BY \"l\".\"started_at\" DESC, \"l\".\"id\" DESC LIMIT 1)) AS \"r\" {} WHERE \"r\".\"outcome\" = ANY($1::text[]) AND \"a\".\"action\" IS DISTINCT FROM 'dismiss' AND \"a\".\"action\" IS DISTINCT FROM 'resolve_done' ORDER BY 15 DESC, \"r\".\"id\" DESC LIMIT $2",
         run_action()
     )
 }
@@ -251,13 +251,13 @@ pub const REQUESTED_RUNS: &str = "SELECT \"run_requested\", 'schedule_run', \"sc
 /// whether it is its schedule's latest run, a skipped tick aside.
 pub fn find_run_sql() -> String {
     format!(
-        "SELECT {RUN_COLUMNS}, \"r\".\"outcome\" <> 'skipped' AND \"r\".\"id\" = (SELECT \"l\".\"id\" FROM \"jadpo_schedule_runs\" AS \"l\" WHERE \"l\".\"schedule\" = \"r\".\"schedule\" AND \"l\".\"outcome\" <> 'skipped' ORDER BY \"l\".\"started_at\" DESC, \"l\".\"id\" DESC LIMIT 1) FROM \"jadpo_schedule_runs\" AS \"r\" {} WHERE right(replace(\"r\".\"id\"::text, '-', ''), length($1::text)) = $1::text",
+        "SELECT {RUN_COLUMNS}, \"r\".\"outcome\" <> 'skipped' AND \"r\".\"id\" = (SELECT \"l\".\"id\" FROM \"jadpo_schedule_runs\" AS \"l\" WHERE \"l\".\"schedule\" = \"r\".\"schedule\" AND \"l\".\"outcome\" <> 'skipped' ORDER BY \"l\".\"started_at\" DESC, \"l\".\"id\" DESC LIMIT 1) FROM \"jadpo_schedule_runs\" AS \"r\" {} WHERE substr(replace(\"r\".\"id\"::text, '-', ''), 33 - length($1::text)) = $1::text",
         run_action()
     )
 }
 
 /// The runs asked for by hand, not yet taken, whose id ends with `$1`.
-pub const FIND_REQUESTED: &str = "SELECT \"run_requested\", 'schedule_run', \"schedule\", NULL::text, 'pending', NULL::int4, NULL::timestamptz, NULL::timestamptz, NULL::text, NULL::text, NULL::timestamptz, NULL::text, NULL::text, NULL::text, NULL::timestamptz FROM \"jadpo_schedules\" WHERE right(replace(\"run_requested\"::text, '-', ''), length($1::text)) = $1::text";
+pub const FIND_REQUESTED: &str = "SELECT \"run_requested\", 'schedule_run', \"schedule\", NULL::text, 'pending', NULL::int4, NULL::timestamptz, NULL::timestamptz, NULL::text, NULL::text, NULL::timestamptz, NULL::text, NULL::text, NULL::text, NULL::timestamptz FROM \"jadpo_schedules\" WHERE substr(replace(\"run_requested\"::text, '-', ''), 33 - length($1::text)) = $1::text";
 
 /// Moves delivery `$1` from state `$5` to `$6` at `$2`, due at `$8`, a
 /// fresh budget when `$9` (its attempts from none and its `within:` from
@@ -276,6 +276,31 @@ pub const RETRY_WITH_RECORD: &str = "WITH \"d\" AS (UPDATE \"jadpo_deliveries\" 
 /// [`ACT_DELIVERY`] abandoning its record `$10` in the same store, in the
 /// same statement, at `$2` (chunk 7.5c).
 pub const ABANDON_WITH_RECORD: &str = "WITH \"d\" AS (UPDATE \"jadpo_deliveries\" SET \"status\" = $6, \"next_attempt_at\" = $8, \"attempts\" = CASE WHEN $9 THEN 0 ELSE \"attempts\" END, \"retried_at\" = CASE WHEN $9 THEN $2 ELSE \"retried_at\" END, \"held_ms\" = CASE WHEN $9 THEN NULL ELSE \"held_ms\" END WHERE \"id\" = $1 AND \"status\" = $5 RETURNING \"id\", \"subscriber\", \"outbox_id\"), \"r\" AS (UPDATE \"jadpo_step_records\" SET \"state\" = 'abandoned', \"taken_at\" = $2 WHERE \"id\" = $10 AND EXISTS (SELECT 1 FROM \"d\") RETURNING \"id\") INSERT INTO \"jadpo_operator_actions\" (\"id\", \"acted_at\", \"action\", \"kind\", \"item\", \"target\", \"event\", \"was\", \"operator\", \"role\") SELECT $3, $2, $7, 'delivery', \"d\".\"id\", \"d\".\"subscriber\", \"o\".\"event\", $5, $4, session_user FROM \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" RETURNING \"role\"";
+
+/// [`ACT_DELIVERY`]'s first half on a store that runs no write inside a
+/// `WITH` (D1; chunk Q20d): delivery `$1` moved at `$2` from state `$3`
+/// to `$4`, due at `$5`, with a fresh budget when `$6`, giving back its
+/// subscriber. Its event is read first
+/// ([`DELIVERY_EVENT`]), and its log row written after it ([`LOG_ITEM`]),
+/// in the same transaction.
+pub const MOVE_DELIVERY: &str = "UPDATE \"jadpo_deliveries\" SET \"status\" = $4, \"next_attempt_at\" = $5, \"attempts\" = CASE WHEN $6 THEN 0 ELSE \"attempts\" END, \"retried_at\" = CASE WHEN $6 THEN $2 ELSE \"retried_at\" END, \"held_ms\" = CASE WHEN $6 THEN NULL ELSE \"held_ms\" END WHERE \"id\" = $1 AND \"status\" = $3 RETURNING \"subscriber\"";
+
+/// The event delivery `$1` delivers, for its log row on D1.
+pub const DELIVERY_EVENT: &str = "SELECT \"o\".\"event\" FROM \"jadpo_deliveries\" AS \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" WHERE \"d\".\"id\" = $1";
+
+/// An operator's log row on D1 (chunk Q20d), written in the transaction
+/// that changes its item: id `$1`, at `$2`, action `$3` on item `$5` of
+/// kind `$4`, its target `$6`, its event `$7` and its state then `$8`, by
+/// `$9`. The role it was logged as.
+pub const LOG_ITEM: &str = "INSERT INTO \"jadpo_operator_actions\" (\"id\", \"acted_at\", \"action\", \"kind\", \"item\", \"target\", \"event\", \"was\", \"operator\", \"role\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, session_user) RETURNING \"role\"";
+
+/// [`ACT_MESSAGE`]'s first half on D1 (chunk Q20d): message `$1` moved
+/// at `$2` from state `$3` to `$4`, giving back its queue and event.
+pub const MOVE_MESSAGE: &str = "UPDATE \"jadpo_parked_messages\" SET \"status\" = $4, \"retried_at\" = CASE WHEN $4 = 'pending' THEN $2 ELSE \"retried_at\" END WHERE \"id\" = $1 AND \"status\" = $3 RETURNING \"queue\", \"event\"";
+
+/// [`CANCEL_REQUEST`]'s first half on D1 (chunk Q20d): the run asked for
+/// by hand `$1` withdrawn, giving back its schedule.
+pub const WITHDRAW_REQUEST: &str = "UPDATE \"jadpo_schedules\" SET \"run_requested\" = NULL WHERE \"run_requested\" = $1 RETURNING \"schedule\"";
 
 /// Logs run `$1`, while its outcome is `$6` and no operator has settled
 /// it, as action `$5` at `$2` with id `$3` by `$4`: a dismissal, or a
@@ -298,7 +323,7 @@ pub const LOG_RUN: &str = "INSERT INTO \"jadpo_operator_actions\" (\"id\", \"act
 const MESSAGE_COLUMNS: &str = "\"m\".\"id\", 'message', \"m\".\"queue\", \"m\".\"event\", \"m\".\"status\", NULL::int4, \"m\".\"parked_at\", NULL::timestamptz, \"m\".\"reason\", NULL::text, \"a\".\"acted_at\", \"a\".\"action\", \"a\".\"operator\", \"a\".\"role\", COALESCE(\"m\".\"retried_at\", \"m\".\"parked_at\")";
 
 fn message_from() -> &'static str {
-    "FROM \"jadpo_parked_messages\" AS \"m\" LEFT JOIN LATERAL (SELECT \"acted_at\", \"action\", \"operator\", \"role\" FROM \"jadpo_operator_actions\" WHERE \"item\" = \"m\".\"id\" ORDER BY \"acted_at\" DESC, \"id\" DESC LIMIT 1) AS \"a\" ON TRUE"
+    "FROM \"jadpo_parked_messages\" AS \"m\" LEFT JOIN \"jadpo_operator_actions\" AS \"a\" ON \"a\".\"id\" = (SELECT \"l\".\"id\" FROM \"jadpo_operator_actions\" AS \"l\" WHERE \"l\".\"item\" = \"m\".\"id\" ORDER BY \"l\".\"acted_at\" DESC, \"l\".\"id\" DESC LIMIT 1)"
 }
 
 /// The parked messages in states `$1`, most recent first, at most `$2`.
@@ -312,7 +337,7 @@ pub fn messages_sql() -> String {
 /// The parked messages whose id, as 32 hex digits, ends with `$1`.
 pub fn find_message_sql() -> String {
     format!(
-        "SELECT {MESSAGE_COLUMNS} {} WHERE right(replace(\"m\".\"id\"::text, '-', ''), length($1::text)) = $1::text",
+        "SELECT {MESSAGE_COLUMNS} {} WHERE substr(replace(\"m\".\"id\"::text, '-', ''), 33 - length($1::text)) = $1::text",
         message_from()
     )
 }
@@ -819,6 +844,9 @@ pub async fn act_on_delivery_and_record(
         due.map_or(SqlValue::Null(SqlType::Timestamp), micros),
         SqlValue::Bool(fresh),
     ];
+    if database.speaks_sqlite() {
+        return act_apart(database, item, action, operator, params, record).await;
+    }
     let sql = match record {
         None => ACT_DELIVERY,
         Some(crate::unfinished::Change::Retry { record, not_done }) => {
@@ -835,6 +863,132 @@ pub async fn act_on_delivery_and_record(
     Ok(logged(&rows))
 }
 
+/// [`act_on_delivery_and_record`] on a store that runs no write inside a
+/// `WITH` (D1; chunk Q20d), in one transaction: the delivery's event
+/// read, the delivery moved from the state it was read in, its record
+/// changed as [`RETRY_WITH_RECORD`] or [`ABANDON_WITH_RECORD`] changes
+/// it, and the log row written.
+async fn act_apart(
+    database: &dyn Database,
+    item: &Item,
+    action: Action,
+    operator: &str,
+    params: Vec<SqlValue>,
+    record: Option<crate::unfinished::Change>,
+) -> Result<Done, StoreError> {
+    let id = SqlValue::Uuid(item.id);
+    let (now, log) = match (params.get(1), params.get(2)) {
+        (Some(now), Some(log)) => (now.clone(), log.clone()),
+        _ => {
+            return Err(StoreError::Fault(
+                "an operator's action with no time".into(),
+            ));
+        }
+    };
+    let was = SqlValue::Text(item.state.clone());
+    let operator = SqlValue::Text(operator.to_string());
+    let word = SqlValue::Text(action.word().to_string());
+    let done = crate::apart::in_one(database, move |tx| {
+        Box::pin(async move {
+            use crate::apart::first;
+            let Some(event) = first(tx, DELIVERY_EVENT, std::slice::from_ref(&id)).await? else {
+                return Ok(None);
+            };
+            // ACT_DELIVERY's id, time, states, due time and budget.
+            let moved_by: Vec<SqlValue> = [0, 1, 4, 5, 7, 8]
+                .iter()
+                .filter_map(|at| params.get(*at).cloned())
+                .collect();
+            let Some(moved) = first(tx, MOVE_DELIVERY, &moved_by).await? else {
+                return Ok(None);
+            };
+            if let Some(change) = record {
+                crate::unfinished::change_in(tx, change, &now).await?;
+            }
+            let row = LogRow {
+                id: log,
+                now,
+                action: word,
+                was,
+                operator,
+            };
+            let text = |row: &[SqlValue]| {
+                row.first()
+                    .cloned()
+                    .unwrap_or(SqlValue::Null(SqlType::Text))
+            };
+            first(
+                tx,
+                LOG_ITEM,
+                &row.params("delivery", id, text(&moved), text(&event)),
+            )
+            .await
+        })
+    })
+    .await?;
+    Ok(logged(&done.into_iter().collect::<Vec<_>>()))
+}
+
+/// An operator's log row as [`LOG_ITEM`] takes it, but for its kind, its
+/// item and what the change gives back.
+pub(crate) struct LogRow {
+    pub(crate) id: SqlValue,
+    pub(crate) now: SqlValue,
+    pub(crate) action: SqlValue,
+    pub(crate) was: SqlValue,
+    pub(crate) operator: SqlValue,
+}
+
+impl LogRow {
+    /// [`LOG_ITEM`]'s parameters for item `item` of kind `kind`, with
+    /// `target` and `event`.
+    pub(crate) fn params(
+        self,
+        kind: &str,
+        item: SqlValue,
+        target: SqlValue,
+        event: SqlValue,
+    ) -> Vec<SqlValue> {
+        vec![
+            self.id,
+            self.now,
+            self.action,
+            SqlValue::Text(kind.into()),
+            item,
+            target,
+            event,
+            self.was,
+            self.operator,
+        ]
+    }
+}
+
+/// [`ACT_MESSAGE`], [`CANCEL_REQUEST`] and the like on D1 (chunk Q20d):
+/// `change`, then, for the row it gives back, the log row of item `item`
+/// of kind `kind`, its target and event taken from that row by `target`,
+/// in one transaction.
+pub(crate) async fn change_then_log(
+    database: &dyn Database,
+    change: &'static str,
+    params: Vec<SqlValue>,
+    kind: &'static str,
+    item: SqlValue,
+    log: LogRow,
+    target: impl FnOnce(&[SqlValue]) -> (SqlValue, SqlValue) + 'static,
+) -> Result<Done, StoreError> {
+    let done = crate::apart::in_one(database, move |tx| {
+        Box::pin(async move {
+            let Some(changed) = crate::apart::first(tx, change, &params).await? else {
+                return Ok(None);
+            };
+            let (target, event) = target(&changed);
+            crate::apart::first(tx, LOG_ITEM, &log.params(kind, item, target, event)).await
+        })
+    })
+    .await?;
+    Ok(logged(&done.into_iter().collect::<Vec<_>>()))
+}
+
 /// Retries or dismisses parked message `item` at `now` as `operator`,
 /// logging it, in the state it was read in (chunk 7.7c).
 pub async fn act_on_message(
@@ -849,6 +1003,34 @@ pub async fn act_on_message(
         Action::Retry => PENDING,
         _ => DISMISSED,
     };
+    if database.speaks_sqlite() {
+        let params = vec![
+            SqlValue::Uuid(item.id),
+            micros(now),
+            SqlValue::Text(action.from_state().to_string()),
+            SqlValue::Text(to.to_string()),
+        ];
+        let log = LogRow {
+            id: SqlValue::Uuid(log_id(host, now)?),
+            now: micros(now),
+            action: SqlValue::Text(action.word().to_string()),
+            was: SqlValue::Text(action.from_state().to_string()),
+            operator: SqlValue::Text(operator.to_string()),
+        };
+        return change_then_log(
+            database,
+            MOVE_MESSAGE,
+            params,
+            "message",
+            SqlValue::Uuid(item.id),
+            log,
+            |row| {
+                let at = |n: usize| row.get(n).cloned().unwrap_or(SqlValue::Null(SqlType::Text));
+                (at(0), at(1))
+            },
+        )
+        .await;
+    }
     let rows = database
         .query_once(
             ACT_MESSAGE,
@@ -901,6 +1083,32 @@ pub async fn cancel_request(
     operator: &str,
     now: i64,
 ) -> Result<Done, StoreError> {
+    if database.speaks_sqlite() {
+        let log = LogRow {
+            id: SqlValue::Uuid(log_id(host, now)?),
+            now: micros(now),
+            action: SqlValue::Text("cancel".into()),
+            was: SqlValue::Text(PENDING.into()),
+            operator: SqlValue::Text(operator.to_string()),
+        };
+        return change_then_log(
+            database,
+            WITHDRAW_REQUEST,
+            vec![SqlValue::Uuid(item.id)],
+            "schedule_run",
+            SqlValue::Uuid(item.id),
+            log,
+            |row| {
+                (
+                    row.first()
+                        .cloned()
+                        .unwrap_or(SqlValue::Null(SqlType::Text)),
+                    SqlValue::Null(SqlType::Text),
+                )
+            },
+        )
+        .await;
+    }
     let rows = database
         .query_once(
             CANCEL_REQUEST,

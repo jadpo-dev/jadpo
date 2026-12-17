@@ -18,7 +18,7 @@ jadpo-std.workspace = true
 # The values the disk driver is sent and answers (chunk 6.4b).
 jadpo-value.workspace = true
 # Every driver a native deployable may reach; Redis since chunk Q8.
-jadpo-drivers = { workspace = true, features = ["postgres", "package", "smtp", "redis"] }
+jadpo-drivers = { workspace = true, features = ["postgres", "package", "smtp", "redis", "d1"] }
 # `signal`: a server drains on SIGTERM, and on ctrl-c under `jadpo dev`
 # (chunk 6.7), which adds signal-hook-registry to the lock.
 tokio = { workspace = true, features = ["rt", "net", "sync", "time", "signal"] }
@@ -32,7 +32,9 @@ hyper-util = { workspace = true, features = ["tokio"] }
 http-body-util.workspace = true
 # The operating system's cryptographic generator (area 19, "Randomness").
 getrandom.workspace = true
-# A deployable's log lines (`deployable`).
+# A deployable's log lines (`deployable`), and how a service stands as
+# its control socket says (`supervisor`, chunk K11b).
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 # TLS for every connection the host makes (chunk 8.1b): a driver's
 # stream upgraded (`Transport::upgrade`), and HTTPS for provider calls.

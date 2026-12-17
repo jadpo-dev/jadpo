@@ -1,0 +1,19 @@
+/// What asking a model takes: the model, in the path; the system
+/// instruction; the conversation; how it answers; and whether Google
+/// keeps the request and its answer, which it isn't asked to.
+public type GenerateContentRequest = Object {
+    model: Text {
+        max_length: 200
+        personal: none
+    }
+    system_instruction: RequestContent? {
+        wire_name: "systemInstruction"
+    }
+    contents: List<RequestContent>
+    generation_config: GenerationConfig? {
+        wire_name: "generationConfig"
+    }
+    store: Bool? {
+        personal: none
+    }
+}

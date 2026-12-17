@@ -289,8 +289,12 @@ provider {
             "shared/providers/acme_couriers/v1/types/create_booking.jadpo",
             "/// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
-    slot: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
+    slot: Text {
+        personal: none
+    }
 }
 ",
         ),
@@ -298,7 +302,9 @@ public type CreateBooking = Object {
             "shared/providers/acme_couriers/v1/types/get_booking.jadpo",
             "/// Which booking to read.
 public type GetBooking = Object {
-    id: Text
+    id: Text {
+        personal: none
+    }
 }
 ",
         ),

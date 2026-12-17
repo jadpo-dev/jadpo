@@ -40,6 +40,16 @@ use crate::{
 /// A row by its entity's table and its `id`.
 type RowKey = (String, SqlValue);
 
+/// A keyed batch run's identity: its store, its batch, its tenant and its
+/// `key:` as kept (area 12, "Starting a run, and `key:`"; chunk Q20e).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KeyedRun {
+    pub(crate) store: String,
+    pub(crate) batch: String,
+    pub(crate) tenant: [u8; 16],
+    pub(crate) key: String,
+}
+
 /// An action's boundary while its body runs: opened when the outermost
 /// action starts, joined by every action it calls (area 6). Only this
 /// module reads and writes what it holds; the context keeps it
@@ -68,6 +78,11 @@ pub(crate) struct Boundary {
     /// several stores: kept as its events are, in the store its
     /// transaction is in as it commits (area 12, "Cancelling"; chunk J2).
     cancels: Vec<[u8; 16]>,
+    /// The keyed batch runs it started in a store that holds its writes
+    /// for its commit (D1), each by its store, batch, tenant and key: what
+    /// a later start with the same key finds, its insert not yet sent
+    /// (area 5, "Actions on D1"; chunk Q20e).
+    started: Vec<(KeyedRun, [u8; 16])>,
     /// Where in `outbox` the running action's own events begin, which its
     /// allowance of [`crate::outbox::MAX_EVENTS`] counts from: 0, but for
     /// each item of a batch, an action of its own whose events join its
@@ -122,6 +137,13 @@ pub(crate) struct Boundary {
     /// G2): the graph proved it writes nothing, so its transaction is begun
     /// `READ ONLY` and asking to write is a fault, never a write.
     read_only: bool,
+    /// Whether its transaction sends each write as it comes: a fixture's
+    /// ([`ActionBody::each_alone`]).
+    each_alone: bool,
+    /// Whether it answers a `HEAD`, which serves nothing, so it keeps none
+    /// of the events it emits (area 7, "A `GET` that runs an action"; chunk
+    /// Q16).
+    serves_nothing: bool,
     /// Whether its open transaction has updated or deleted a record, which
     /// may have left a stored file held by none (area 16, "Deleting and
     /// erasing"; chunk B3): then, in a store keeping the record of held
@@ -151,12 +173,21 @@ impl Boundary {
     }
 
     /// Runs what a `GET` runs from here on.
+    pub(crate) fn set_each_alone(&mut self) {
+        self.each_alone = true;
+    }
+
     pub(crate) fn set_read_only(&mut self) {
         self.read_only = true;
     }
 
     pub(crate) fn read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Answers a `HEAD` from here on: what it emits is dropped.
+    pub(crate) fn set_serves_nothing(&mut self) {
+        self.serves_nothing = true;
     }
 
     /// Its transaction in `store`, begun at the first store operation at
@@ -192,6 +223,8 @@ impl Boundary {
             };
             self.transaction = Some(capabilities.watched(if self.read_only {
                 database.begin_read_only(self.isolation).await?
+            } else if self.each_alone {
+                database.begin_each_alone(self.isolation).await?
             } else {
                 database.begin_at(self.isolation).await?
             }));
@@ -298,9 +331,14 @@ impl Boundary {
             };
             for row in rows {
                 if let [id, SqlValue::Text(version)] = row.as_slice() {
+                    // A store with no snapshot kept the version each row
+                    // was loaded at, which may be older than it is now.
+                    let version = transaction
+                        .version_read(&table, id)
+                        .unwrap_or_else(|| version.clone());
                     self.versions
                         .entry((table.clone(), id.clone()))
-                        .or_insert_with(|| version.clone());
+                        .or_insert(version);
                 }
             }
         }
@@ -373,6 +411,21 @@ impl Boundary {
     /// Keeps a cancel of run `id` for its commit ([`seal`]).
     pub(crate) fn cancel(&mut self, id: [u8; 16]) {
         self.cancels.push(id);
+    }
+
+    /// The run it started with `keyed`'s key, its insert held for its
+    /// commit (chunk Q20e).
+    pub(crate) fn started_run(&self, keyed: &KeyedRun) -> Option<[u8; 16]> {
+        self.started
+            .iter()
+            .find(|(started, _)| started == keyed)
+            .map(|(_, run)| *run)
+    }
+
+    /// Keeps run `run`, started with `keyed`'s key, its insert held for
+    /// its commit (chunk Q20e).
+    pub(crate) fn note_started(&mut self, keyed: KeyedRun, run: [u8; 16]) {
+        self.started.push((keyed, run));
     }
 
     /// Whether it has begun its transaction.
@@ -560,6 +613,13 @@ pub trait ActionBody<'p> {
         None
     }
 
+    /// Whether it is a fixture, which sets up a test's database: on D1
+    /// its writes are sent as they come rather than as one batch at its
+    /// end (area 5, "Actions on D1"; chunk Q20b).
+    fn each_alone(&self) -> bool {
+        false
+    }
+
     /// The store its events are kept in when it began no transaction: the
     /// one it writes, or the one `events: { store: }` names, as its plan
     /// says (area 12, chunk 6.1b).
@@ -678,7 +738,16 @@ pub async fn action<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Out
         site: crate::Frame::ENTRY,
     };
     let begun = ctx.span_begin(crate::spans::Kind::Action, Some(frame));
+    // Its values, for `jadpo watch` (chunk E6).
+    if ctx.watching() {
+        ctx.timeline_input(begun, body.args());
+    }
     let outcome = bounded(ctx, body).await;
+    if let Outcome::Value(value) = &outcome
+        && ctx.watching()
+    {
+        ctx.timeline_output(begun, value);
+    }
     ctx.span_end(begun, None, ended(&outcome));
     outcome
 }
@@ -734,6 +803,7 @@ async fn bounded<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcom
 /// [`action`] in a boundary of its own.
 async fn own<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcome {
     let read_only = ctx.take_read_only();
+    let serves_nothing = ctx.take_serves_nothing();
     let hold = ctx.own_boundary();
     let isolation = body.isolation();
     let own_store = body.store().map(str::to_string);
@@ -751,6 +821,14 @@ async fn own<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcome {
         ctx.open_boundary(isolation, own_store.clone());
         if read_only && let Some(boundary) = ctx.boundary_mut() {
             boundary.set_read_only();
+        }
+        if serves_nothing && let Some(boundary) = ctx.boundary_mut() {
+            boundary.set_serves_nothing();
+        }
+        if body.each_alone()
+            && let Some(boundary) = ctx.boundary_mut()
+        {
+            boundary.set_each_alone();
         }
         let mut outcome = gated(ctx, body).await;
         // A run that ends before replaying every recorded step no longer
@@ -771,6 +849,14 @@ async fn own<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcome {
         // writes nothing in a database, so its transaction, if any, only
         // read.
         let mut redis_down = false;
+        // `jadpo call --rollback` (chunk E0d): nothing is kept, in Redis or
+        // the database, and nothing it emitted is delivered.
+        if ctx.rolls_back() {
+            if let Some(transaction) = boundary.transaction {
+                let _ = transaction.rollback().await;
+            }
+            return outcome;
+        }
         if succeeded && !boundary.concurrent_change {
             let pending = std::mem::take(&mut boundary.redis);
             match crate::redis::commit_all(ctx, pending, body.json()).await {
@@ -936,6 +1022,23 @@ pub(crate) async fn seal(ctx: &mut Ctx<'_>, outbox: Option<&str>) -> Result<(), 
             boundary.outbox.extend(released);
         }
     }
+    // Each record searched in an engine its writes changed, with the event
+    // that keeps it there, in the same commit (area 16, "An engine instead
+    // of PostgreSQL"; chunk C4).
+    let searched = ctx.boundary().and_then(|boundary| {
+        boundary
+            .store
+            .clone()
+            .filter(|_| boundary.wrote && !boundary.read_only && boundary.transaction.is_some())
+    });
+    if let Some(store) = searched.filter(|store| ctx.started().search().keeps(store)) {
+        let started = ctx.started();
+        let transaction = ctx.transaction(&store).await?;
+        let changed = crate::search::take(transaction, started.search()).await?;
+        if let Some(boundary) = ctx.boundary_mut() {
+            boundary.outbox.extend(changed);
+        }
+    }
     // What a test's `assert emitted` reads (area 13).
     #[cfg(feature = "testing")]
     let noting = ctx.background().between_steps().is_some();
@@ -944,7 +1047,12 @@ pub(crate) async fn seal(ctx: &mut Ctx<'_>, outbox: Option<&str>) -> Result<(), 
     let Some(boundary) = ctx.boundary_mut() else {
         return Ok(());
     };
-    let events = std::mem::take(&mut boundary.outbox);
+    let mut events = std::mem::take(&mut boundary.outbox);
+    // A `HEAD` serves nothing, so a count of what a `GET` serves counts
+    // only `GET`s (chunk Q16).
+    if boundary.serves_nothing {
+        events.clear();
+    }
     let emitted: Vec<(String, jadpo_value::Value)> = if noting {
         events
             .iter()
@@ -1168,6 +1276,7 @@ pub(crate) struct Undo {
     generation: u32,
     emitted: usize,
     cancelled: usize,
+    started: usize,
     session: Option<SessionEffect>,
     issued: bool,
     binding: Option<Binding>,
@@ -1186,6 +1295,7 @@ impl Undo {
                 generation: boundary.generation,
                 emitted: boundary.outbox.len(),
                 cancelled: boundary.cancels.len(),
+                started: boundary.started.len(),
                 session: boundary.session.clone(),
                 issued: boundary.issued,
                 binding: boundary.binding.clone(),
@@ -1197,6 +1307,7 @@ impl Undo {
                 generation: 0,
                 emitted: 0,
                 cancelled: 0,
+                started: 0,
                 session: None,
                 issued: false,
                 binding: None,
@@ -1247,6 +1358,7 @@ impl Undo {
             };
             boundary.outbox.truncate(self.emitted);
             boundary.cancels.truncate(self.cancelled);
+            boundary.started.truncate(self.started);
             boundary.session = self.session;
             boundary.issued = self.issued;
             boundary.binding = self.binding;

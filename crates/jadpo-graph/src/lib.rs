@@ -17,6 +17,7 @@
 pub mod body;
 pub mod catalogue;
 pub mod diff;
+pub mod flow;
 mod graph;
 pub mod impact;
 pub mod json;
@@ -26,7 +27,9 @@ pub mod manifest;
 pub mod migration;
 mod node;
 pub mod paths;
+pub mod production;
 pub mod schema;
+pub mod sqlite;
 pub mod stored_json;
 mod types;
 pub mod views;

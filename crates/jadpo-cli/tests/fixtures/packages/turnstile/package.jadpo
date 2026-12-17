@@ -1,0 +1,6 @@
+/// Cloudflare Turnstile: each request's challenge token validated through
+/// Turnstile's siteverify API, as the `bot_check` capability.
+package Turnstile.v0 {
+    licence: Licence.apache_2_0
+    jadpo: "1.0"
+}

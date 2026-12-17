@@ -48,6 +48,8 @@ pub enum Value {
     /// An object with its fields, as written.
     Object(String, Vec<(String, Value)>),
     List(Vec<Value>),
+    /// A map literal's entries, in the order written.
+    Map(Vec<(Value, Value)>),
 }
 
 impl Value {
@@ -75,6 +77,13 @@ impl Value {
                 let items: Vec<String> = items.iter().map(Value::written).collect();
                 format!("[{}]", items.join(", "))
             }
+            Value::Map(entries) => {
+                let entries: Vec<String> = entries
+                    .iter()
+                    .map(|(key, value)| format!("{}: {}", key.written(), value.written()))
+                    .collect();
+                format!("[{}]", entries.join(", "))
+            }
         }
     }
 
@@ -93,6 +102,12 @@ impl Value {
                 Const::Path(vec![crate::types::shown(host).to_string(), variant.clone()])
             }
             Value::List(items) => Const::List(items.iter().map(Value::to_const).collect()),
+            Value::Map(entries) => Const::Map(
+                entries
+                    .iter()
+                    .map(|(key, value)| (key.to_const(), value.to_const()))
+                    .collect(),
+            ),
             Value::Variant(..) | Value::Object(..) => Const::Other,
         }
     }
@@ -110,6 +125,13 @@ impl Value {
             (Value::Object(h1, f1), Value::Object(h2, f2)) => h1 == h2 && same_fields(f1, f2),
             (Value::List(a), Value::List(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same(y))
+            }
+            // Its keys are each written once, so the same entries in any
+            // order are the same map.
+            (Value::Map(a), Value::Map(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .all(|(key, value)| b.iter().any(|(k, v)| k.same(key) && v.same(value)))
             }
             _ => self == other,
         }
@@ -522,6 +544,24 @@ impl<'db> Eval<'db> {
                 match stop {
                     Some(why) => Err(why),
                     None => Ok(Value::List(items)),
+                }
+            }
+            Expr::MapExpr(map) => {
+                let mut entries = Vec::new();
+                let mut stop = None;
+                for entry in map.entries() {
+                    let mut part = |written: Option<Expr>| match written {
+                        Some(written) => self.expr(cx, &written, library),
+                        None => Err(Stop::Unknown),
+                    };
+                    match (part(entry.key()), part(entry.value())) {
+                        (Ok(key), Ok(value)) => entries.push((key, value)),
+                        (Err(why), _) | (_, Err(why)) => stop = stop.or(Some(why)),
+                    }
+                }
+                match stop {
+                    Some(why) => Err(why),
+                    None => Ok(Value::Map(entries)),
                 }
             }
             Expr::BinExpr(binary) => self.binary(cx, expr, binary, library),

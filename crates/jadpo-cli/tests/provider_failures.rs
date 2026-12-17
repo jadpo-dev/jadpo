@@ -51,7 +51,7 @@ fn files(sandbox: &str) -> Vec<(String, String)> {
         ),
         package(
             "types/postcode_lookup.jadpo",
-            "/// Which postcode to look up.\npublic type PostcodeLookup = Object {\n    postcode: Postcode\n}\n",
+            "/// Which postcode to look up.\npublic type PostcodeLookup = Object {\n    postcode: Postcode {\n        personal: PersonalData.contact\n    }\n}\n",
         ),
         package(
             "types/postcode_answer.jadpo",
@@ -59,11 +59,11 @@ fn files(sandbox: &str) -> Vec<(String, String)> {
         ),
         package(
             "types/geolocation.jadpo",
-            "/// A grid square to find postcodes near, and how far to look.\npublic type Geolocation = Object {\n    square: Text\n    radius: Int? {\n        wire: Wire.number\n    }\n    limit: Int? {\n        wire: Wire.number\n    }\n}\n",
+            "/// A grid square to find postcodes near, and how far to look.\npublic type Geolocation = Object {\n    square: Text {\n        personal: PersonalData.location\n    }\n    radius: Int? {\n        wire: Wire.number\n        personal: none\n    }\n    limit: Int? {\n        wire: Wire.number\n        personal: none\n    }\n}\n",
         ),
         package(
             "types/near_points.jadpo",
-            "/// The points to find postcodes near.\npublic type NearPoints = Object {\n    geolocations: List<Geolocation>\n    wide: Bool?\n}\n",
+            "/// The points to find postcodes near.\npublic type NearPoints = Object {\n    geolocations: List<Geolocation>\n    wide: Bool? {\n        personal: none\n    }\n}\n",
         ),
         package(
             "types/near_answer.jadpo",

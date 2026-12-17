@@ -148,3 +148,81 @@ fn an_isolate_replays_the_log_before_it_answers() {
         quiet.log()
     );
 }
+
+/// A Worker serves the erasure log to the backup service's own key (area
+/// 15, "What a backup service reads"; chunk O5), as a native deployable
+/// does: no key is refused, the key reads each entry's three fields.
+#[test]
+fn an_isolate_serves_the_log_to_the_backup_services_key() {
+    if !jadpo_test::live() {
+        return;
+    }
+    use crate::erasure_stores::{READER_KEY, assert_page};
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/workers/erasure-reader-desk");
+    let _ = std::fs::remove_dir_all(root.join("database"));
+    let application = APPLICATION.replace(
+        "            store: erasures\n",
+        "            store: erasures\n            reader: config.erasure_log_reader\n",
+    );
+    let config = format!("{CONFIG}    erasure_log_reader: SigningKey\n");
+    for (path, text) in crate::erasure_stores::served_files(&application, &config) {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+        std::fs::write(path, text).expect("write");
+    }
+    for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
+        jadpo(&root, args);
+    }
+    jadpo(&root, &["build", "--json"]);
+    let out = root.join("build/target/desk");
+    let wrangler: Value = serde_json::from_str(
+        &std::fs::read_to_string(out.join("wrangler.json")).expect("the Wrangler file"),
+    )
+    .expect("JSON");
+    assert!(
+        wrangler["secrets"]["required"]
+            .to_string()
+            .contains("ERASURE_LOG_READER"),
+        "{wrangler}"
+    );
+    let (main, archive, erasures) = (Database::on_tcp(), Database::on_tcp(), Database::on_tcp());
+    let loaded = jadpo_db::load(&root);
+    let steps = jadpo_check::data::migrations::store_steps(
+        jadpo_check::data::migrations::migrations(&loaded.db, loaded.project),
+    );
+    apply(&main.native, &steps["main"]);
+    apply(&archive.native, &steps["archive"]);
+    apply(&erasures.native, &steps["erasures"]);
+    let id = "0190f4c2-6a8b-7c3d-9e1f-2a4b6c8d0e1f";
+    rows(
+        &erasures.native,
+        &format!(
+            "INSERT INTO jadpo_erasure_log (entity, person_id, erased_at) VALUES ('Member', '{id}', '2026-11-29T10:15:00Z')"
+        ),
+    );
+    let bindings = [
+        ("DATABASE_URL", main.worker.as_str()),
+        ("ARCHIVE_URL", archive.worker.as_str()),
+        ("ERASURES_URL", erasures.worker.as_str()),
+        ("ERASURE_LOG_READER", READER_KEY),
+    ];
+    let worker = Workerd::start(&out, &wrangler, &bindings);
+    let (status, body) = worker.send("GET", "/privacy/erasure-log", &[], "");
+    assert_eq!(status, 401, "{body}\n{}", worker.log());
+    assert!(!body.contains(id), "{body}");
+    let bearer = format!("Bearer {READER_KEY}");
+    let (status, body) = worker.send(
+        "GET",
+        "/privacy/erasure-log",
+        &[("authorization", bearer.as_str())],
+        "",
+    );
+    assert_eq!(status, 200, "{body}\n{}", worker.log());
+    let page: Value = serde_json::from_str(&body).expect("JSON");
+    assert_page(&page, &[id], false);
+    assert_eq!(page["entries"][0]["erased_at"], "2026-11-29T10:15:00Z");
+}

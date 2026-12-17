@@ -81,6 +81,11 @@ pub enum WriteSource {
         of: Box<WriteSource>,
         stored: Vec<String>,
     },
+    /// An enum's variant the statement compares with, bound as
+    /// [`WriteSource::Stored`] is; a development timeline shows it as it
+    /// is rather than hashed as text is (area 17, "What the SQL shows";
+    /// chunk E2).
+    StoredVariant(crate::SqlValue),
 }
 
 /// One parameter: `$1` is the first.
@@ -99,6 +104,10 @@ pub struct Returned {
     /// 5.9d), as a read's [`crate::read::Select::held`].
     pub held: Vec<Option<crate::read::FieldRules>>,
     pub record: Record,
+    /// The rules across the entity's fields the record is held to when
+    /// read back (chunk Q14), as a read's [`crate::read::Select::rules`].
+    #[serde(default)]
+    pub rules: Vec<crate::read::ReadCheck>,
 }
 
 /// One write: its statement, its parameters, what it returns and the
@@ -147,30 +156,152 @@ pub struct WritePlan {
     pub files: Vec<FileCheck>,
     /// For a write of an audited entity: the entry it records in the same
     /// transaction (area 16, "Audit trail"; chunk B11). A person's erasure
-    /// records none; it deletes the entries of every record it deletes.
+    /// records none; it deletes the entries of every record it deletes,
+    /// and erases what was theirs in those of the records it keeps.
     pub audit: Option<crate::audit::AuditPlan>,
+    /// For a delete whose cascade deletes or changes audited records: the
+    /// entry it records for each, in the same transaction (area 16,
+    /// "Changes a delete's cascade makes"; chunk B16).
+    #[serde(default)]
+    pub cascades: Option<crate::audit::CascadePlan>,
     /// A person's erasure (area 15; chunk P4c): by the first column of each
     /// row its statement returns, the person entity's name, each row a
     /// person whose `PersonErased` commits with it.
     pub erased: Vec<(i32, String)>,
     /// A delete that takes the sign-in state of someone who signs in with
     /// their record (area 8, "Deleting someone who signs in"; chunk
-    /// 10.13b): its statement deletes the record inside a `WITH` and gives
-    /// back a row for each record it deleted, so its rows are read rather
-    /// than counted.
+    /// 10.13b), or the OAuth grants of a record that owns some (area 11;
+    /// chunk K12c): its statement deletes the record inside a `WITH` and
+    /// gives back a row for each record it deleted, so its rows are read
+    /// rather than counted.
     #[serde(default)]
     pub signs_out: bool,
     /// The cached entries it may change, cleared once it commits (area 5,
-    /// "Caches"; chunk Q9): by cache, every entity it writes and, for a
-    /// delete, every entity referring to one; for an erasure, everything
-    /// every cache holds.
+    /// "Caches" and "What a change clears"; chunks Q9 and Q15): by cache,
+    /// the entity it writes, by the values its entries are kept apart by
+    /// where they are, and for a delete every entity its cascade may
+    /// reach, whole; for an erasure, everything every cache holds.
     #[serde(default)]
     pub clears: Vec<crate::caches::Clear>,
+    /// The entity it writes, by name.
+    #[serde(default)]
+    pub entity: String,
+    /// Where the row its statement gives back holds the value of each
+    /// field a cache keeps its entity's entries apart by, before the write
+    /// and after it (area 5, "What a change clears"; chunk Q15), by the
+    /// name its column was born with: a create gives each after, a delete
+    /// each before, and an update both, the one before read and locked in
+    /// its own statement.
+    #[serde(default)]
+    pub apart: Vec<HeldApart>,
     /// For an entity in Redis (area 6, "Reading and writing entities in
     /// Redis"; chunk Q10): what it keeps, in place of `sql`, which then
     /// runs nothing.
     #[serde(default)]
     pub redis: Option<Box<crate::redis::RedisWrite>>,
+    /// For a write with `expected_version:` (area 6, "A change made from
+    /// an old copy"; chunk Q16): what it asks when it changed no row.
+    #[serde(default)]
+    pub version: Option<VersionCheck>,
+    /// The rules across the entity's fields it checks before anything is
+    /// sent (area 5, "Rules across an entity's fields"; chunk Q14): every
+    /// rule of a create, and each rule over the fields a change to a loaded
+    /// record writes, or an update by `id` gives every field of. A change
+    /// by `id` that leaves a field a rule reads as it is checks the rule in
+    /// its statement instead, as [`Guard::rules`] says.
+    #[serde(default)]
+    pub rules: Vec<KeptRule>,
+    /// For a create that gives its record's `id` (area 5, "Ids the client
+    /// makes"; chunk F2): where the id comes from, held to version 7 and to
+    /// a time at most [`SUPPLIED_ID_AHEAD_MS`] after the operation's clock
+    /// before anything is sent, and refused as a taken one is otherwise.
+    #[serde(default)]
+    pub supplied: Option<SuppliedId>,
+}
+
+/// How far after the operation's clock a supplied id's time may be (area
+/// 5, "Ids the client makes"; chunk F2): a day, so a device whose clock is
+/// set a time zone or a few hours out still creates, while an id from far
+/// ahead, which would sort after every record made until then, is refused.
+pub const SUPPLIED_ID_AHEAD_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// The `id` a create gives (chunk F2), and the refusal its identity's arm
+/// is at.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct SuppliedId {
+    pub source: WriteSource,
+    /// The position in `refusals` of the arm keyed by the identity, which a
+    /// taken id and one refused here both raise.
+    pub refusal: u32,
+}
+
+/// Where a write's row holds one field's value before and after it
+/// (chunk Q15): each a column of the row, by its place.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct HeldApart {
+    /// The name its column was born with.
+    pub field: String,
+    pub before: Option<u32>,
+    pub after: Option<u32>,
+}
+
+/// A rule across an entity's fields a write checks before its statement
+/// (area 5, "Rules across an entity's fields"; chunk Q14): the record as
+/// it would be once written, each field from where the write takes it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct KeptRule {
+    /// `Booking.ends_after_start`, as a refusal and a defect name it.
+    pub name: String,
+    pub rule: crate::across::CrossRule,
+    /// Each of the entity's fields, in the order it declares them, as the
+    /// rule's locals number them.
+    pub fields: Vec<RuleValue>,
+    /// The position in `refusals` of the arm mapping it; `None` when the
+    /// values the write gives prove it, or for a data builder, so a record
+    /// that breaks it anyway is a defect.
+    pub refusal: Option<u32>,
+}
+
+/// Where a field's value comes from for a [`KeptRule`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum RuleValue {
+    /// As a parameter's value is found: an input, a field of a loaded
+    /// record, the clock, a new identity.
+    Source(WriteSource),
+    /// A value fixed while compiling: a lifecycle's `initial:`.
+    Constant(crate::Constant),
+    /// A patch's field when the patch supplied it, else `otherwise`.
+    Patched {
+        supplied: WriteSource,
+        value: WriteSource,
+        otherwise: Box<RuleValue>,
+    },
+    /// No value: an optional field the create leaves out.
+    None,
+}
+
+/// What a write made from an old copy asks when it changed no row (area 6,
+/// "A change made from an old copy"; chunk Q16): whether the record is
+/// there, visible and the caller's to change, with a version other than
+/// the one the write expected. Found, the version is stale, the refusal at
+/// `refusal`; not found, the write is classified as one without it would
+/// be, so a missing record is still its not-found failure.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct VersionCheck {
+    /// `SELECT` of the version of the record by `id` whose version isn't
+    /// the expected one, under its lifecycle and policy.
+    pub sql: String,
+    /// The same without policy.
+    pub unpoliced: Option<String>,
+    /// Its parameters, from the write's inputs.
+    pub params: Vec<WriteParam>,
+    /// The position in `refusals` of the arm mapping the entity's version.
+    pub refusal: u32,
+    /// The parameter, from 0, holding the version the write expected,
+    /// which a development timeline shows beside the one found (area 17;
+    /// chunk E2).
+    #[serde(default)]
+    pub expected: Option<u32>,
 }
 
 /// A `File` field a write sets, and what the file it is given must be
@@ -299,6 +430,13 @@ pub struct FieldProbe {
     pub params: Vec<WriteParam>,
 }
 
+/// The suffix of the check holding a total's bound (area 5, "Totals the
+/// runtime keeps"; chunk Q17), `project_todo_count_total`: a write to a
+/// counted record that would take the total past it is refused by the
+/// database, a conflict its `conflict:` block maps, keyed by the total,
+/// where any other check broken is Jadpo's own mistake.
+pub const TOTAL_CHECK_SUFFIX: &str = "total";
+
 /// How many records one purge batch deletes at most (area 5: "in small
 /// audited batches"), each batch its own transaction.
 pub const PURGE_BATCH: u32 = 500;
@@ -340,6 +478,21 @@ pub enum PurgeKind {
     /// An audited entity's `audit: { retention: }` (area 16, "Audit
     /// trail"; chunk B11): its history's entries older than its `after:`.
     Audit,
+    /// A field's `retention:` on an audited entity, the field by name (area
+    /// 16, "A field with its own retention"; chunk B16): its copies in the
+    /// history, blanked where the `since:` each was kept under is older
+    /// than its `after:`.
+    AuditField(String),
+    /// A field's `retention:` on an event or an email, the field by name
+    /// (area 15, "On a field"; chunk P13): its value, replaced with JSON
+    /// `null`, which a delivery reads as `none`, in each outbox row of the
+    /// event whose `since:` field is older than its `after:`; the row
+    /// stays.
+    EventField(String),
+    /// The same field in the queue messages parked for an operator as that
+    /// event (area 12, "Queues, through `receiving`"), where the body is a
+    /// JSON object whose `since:` reads as a time.
+    ParkedField(String),
 }
 
 /// How many rows one batch of the field key's re-seal rewrites (area 15,
@@ -369,7 +522,19 @@ pub struct ResealPlan {
     /// previous key's or `NULL`, giving how many rows hold a value, and how
     /// many of them each key sealed.
     pub count: String,
+    /// Whether a value sealed with neither key is among the first and last
+    /// [`KEY_PROBE`] values by `id`, `$1` and `$2` as for `count`: a row if
+    /// so, which a start that wasn't given that key refuses (area 15, "What
+    /// a restore needs"; chunk O5).
+    #[serde(default)]
+    pub probe: String,
 }
+
+/// How many values from each end of a sealed field, by `id`, a start looks
+/// at for one sealed with a key it wasn't given: a sample, so a start
+/// against a large table stays quick, among which are a restored backup's
+/// own rows (chunk O5).
+pub const KEY_PROBE: u32 = 1_000;
 
 /// The permanent deletion of an entity's hidden records once they have
 /// been hidden for its lifecycle's `after:` (area 5, "Lifecycle"), or of
@@ -379,7 +544,7 @@ pub struct ResealPlan {
 /// runs (area 12).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct PurgePlan {
-    /// The entity's name.
+    /// The entity's name, or an event's or an email's identity (chunk P13).
     pub entity: String,
     pub kind: PurgeKind,
     pub store: String,
@@ -389,9 +554,18 @@ pub struct PurgePlan {
     /// no `restricted` reference holds; for [`PurgeKind::Retention`], a
     /// `DELETE` of records whose `since:` is before the cutoff, with the
     /// sign-in state of someone who signs in; for
+    /// [`PurgeKind::EventField`] and [`PurgeKind::ParkedField`], an
+    /// `UPDATE` replacing the field's value with JSON `null` in the outbox
+    /// rows, or the parked messages, of the event whose `since:` is before
+    /// the cutoff; for
     /// [`PurgeKind::FieldRetention`], an `UPDATE` clearing the field where
     /// it holds a value and `since:` is before the cutoff, setting every
-    /// `Generated.on_change` field to the run's time.
+    /// `Generated.on_change` field to the run's time, and on an audited
+    /// entity blanking the copies its history's entries of those records
+    /// hold; for [`PurgeKind::Audit`], a `DELETE` of entries written before
+    /// the cutoff; for [`PurgeKind::AuditField`], an `UPDATE` of entries
+    /// blanking each copy of the field kept since before the cutoff, each
+    /// returning its `"seq"`.
     pub sql: String,
     pub params: Vec<PurgeParam>,
     /// The lifecycle's `after:`, in milliseconds; 0 when a setting gives it
@@ -418,6 +592,18 @@ impl PurgePlan {
                 format!("the retention of `{}.{field}`", self.entity)
             }
             PurgeKind::Audit => format!("the retention of `{}`'s history", self.entity),
+            PurgeKind::AuditField(field) => {
+                format!("the retention of `{}.{field}` in its history", self.entity)
+            }
+            PurgeKind::EventField(field) => {
+                format!("the retention of `{}.{field}` in the outbox", self.entity)
+            }
+            PurgeKind::ParkedField(field) => {
+                format!(
+                    "the retention of `{}.{field}` in parked messages",
+                    self.entity
+                )
+            }
         }
     }
 }

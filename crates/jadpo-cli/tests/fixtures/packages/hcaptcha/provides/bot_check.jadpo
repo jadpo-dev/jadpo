@@ -1,0 +1,14 @@
+/// Verifies each token with the address of the visitor who solved it,
+/// against the connection's site key. hCaptcha Enterprise's `score` is a
+/// risk, higher for a likelier bot, so it isn't read as a score to reach.
+provide bot_check {
+    check: {
+        call: siteverify.verify
+        input: {
+            response: check.token
+            remoteip: check.client_address
+            sitekey: settings.site_key
+        }
+        passed: response.success
+    }
+}

@@ -1,0 +1,12 @@
+/// OpenSearch's REST API, each request carrying a bearer token, as its
+/// security plugin's JWT authentication takes one. The connection gives
+/// the cluster's address in `host:` and the index its records are kept
+/// in in `index:`.
+provider {
+    protocol: Protocol.json_http
+    credential: CredentialScheme.bearer
+    error_code: "error.type"
+    settings: {
+        index: Text
+    }
+}

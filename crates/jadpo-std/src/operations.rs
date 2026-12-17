@@ -233,6 +233,7 @@ pub enum Op {
     GeoToWkt,
     GeoWithin,
     HashSha256,
+    IcalendarWrite,
     IntegerAbs,
     IntegerDivide,
     IntegerFromDecimal,
@@ -293,6 +294,9 @@ pub enum Op {
     MoneyOf,
     MoneySplit,
     MoneySum,
+    PhonesCallingCode,
+    PhonesKind,
+    PhonesRegion,
     PostalArea,
     PostalDistrict,
     PostalInwardCode,
@@ -985,6 +989,25 @@ const fn postal(op: Op, name: &'static str, rust: &'static str) -> Operation {
         result: TEXT,
         at_least: None,
         conditions: &[ON_NOT_UK_FORMAT],
+        rust,
+    }
+}
+
+/// The one parameter of each `phones` operation.
+const PHONE: &[Param] = &[param("number", Kind::Std("PhoneNumber"))];
+
+/// A `phones` operation (area 19, "Phone numbers"; chunk T10): what a
+/// `PhoneNumber` is by libphonenumber's data, each one function in
+/// `jadpo-value`'s `phones` module over `jadpo_std::standard::phones`.
+const fn phones(op: Op, name: &'static str, result: Kind, rust: &'static str) -> Operation {
+    Operation {
+        op,
+        namespace: "phones",
+        name,
+        params: PHONE,
+        result,
+        at_least: None,
+        conditions: &[],
         rust,
     }
 }
@@ -1760,6 +1783,22 @@ pub const OPERATIONS: &[Operation] = &[
         conditions: &[],
         rust: "hash::sha256",
     },
+    // A calendar file (area 19, "Calendar files"): RFC 5545's
+    // `VCALENDAR` of the events, each under the identity the app keeps it
+    // by, its `UID`, and stamped with `stamp:`, its `DTSTAMP`, with a
+    // `VTIMEZONE` for each zone a timed one is in, its lines ended with
+    // CRLF and folded at 75 octets. The one fault is an event's own, an
+    // all-day event whose last day has no day after it.
+    Operation {
+        op: Op::IcalendarWrite,
+        namespace: "icalendar",
+        name: "write",
+        params: &[param("events", Kind::Map), param("stamp", INSTANT)],
+        result: BYTES_VALUE,
+        at_least: None,
+        conditions: &[],
+        rust: "icalendar::write",
+    },
     // Overflow on the smallest `Int` is a defect, as it is for `-`.
     Operation {
         at_least: Some(0),
@@ -2279,6 +2318,27 @@ pub const OPERATIONS: &[Operation] = &[
         conditions: &[],
         rust: "names::registry_part",
     },
+    // What a phone number is (area 19, "Phone numbers"; chunk T10), by
+    // libphonenumber's data; `region` is `none` for a non-geographic
+    // number. None fails: a `PhoneNumber` is always valid.
+    phones(
+        Op::PhonesCallingCode,
+        "calling_code",
+        Kind::Std("CallingCode"),
+        "phones::calling_code",
+    ),
+    phones(
+        Op::PhonesKind,
+        "kind",
+        Kind::Enum(crate::standard::phones::PHONE_KIND),
+        "phones::kind",
+    ),
+    phones(
+        Op::PhonesRegion,
+        "region",
+        Kind::Enum(crate::standard::places::COUNTRY),
+        "phones::region",
+    ),
     // A UK postcode's parts (area 19, "A UK postcode's parts"), by Royal
     // Mail's format; `sub_district` is `none` where there isn't one.
     postal(Op::PostalArea, "area", "postal::area"),

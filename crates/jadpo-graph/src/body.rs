@@ -294,6 +294,11 @@ pub enum Expr {
     List {
         items: Vec<SiteId>,
     },
+    /// A map literal, `["rye": 450]`: each entry's key and value, in the
+    /// order written (area 2, "A map literal").
+    Map {
+        entries: Vec<(SiteId, SiteId)>,
+    },
     Binary {
         op: BinaryOp,
         lhs: SiteId,
@@ -348,6 +353,10 @@ pub enum Expr {
         /// `when_supplied:`: each field of the patch's input with the
         /// fields set when the request supplied it.
         when_supplied: Vec<(Key, Vec<(Key, SiteId)>)>,
+        /// `expected_version:` (area 6, "A change made from an old copy";
+        /// chunk Q16): the version the change was made from, which the
+        /// stored one must still be for it to go ahead.
+        expected_version: Option<SiteId>,
         /// `conflict:`: the failure each rule the write can break maps to.
         conflicts: Vec<ConflictArm>,
         /// The references whose value may name a record that isn't there,
@@ -424,9 +433,12 @@ pub enum Expr {
         field: Key,
     },
     /// `flags.<name>`: a feature flag's value, worked out for the caller
-    /// once per operation (area 16, "Feature flags").
+    /// once per operation (area 16, "Feature flags"); `flags.<name>(<id>)`
+    /// on a flag decided by tenant, for the tenant `tenant` gives (chunk
+    /// B17).
     Flag {
         flag: Key,
+        tenant: Option<SiteId>,
     },
     /// A constant's value (area 3, Constants): `free_delivery_from` beside
     /// its declaration, `pricing.vat_rate` from a library. Its value was
@@ -555,6 +567,14 @@ pub enum Callee {
     Caller(jadpo_std::http::PrincipalKind),
     /// `sessions.start(user_id)` or `sessions.end()` in an action (area 8).
     Session(jadpo_std::http::SessionOp),
+    /// `Entity.register_webhook(id, url)`, `Entity.webhooks(id)` or
+    /// `Entity.remove_webhook(webhook_id)` in an action (area 16,
+    /// "Outgoing webhooks"; chunks C1b and C1c): an operation generated on
+    /// the entity whose records register the addresses.
+    Webhooks {
+        entity: Key,
+        op: jadpo_std::http::SessionOp,
+    },
     /// `batches.each(...)`, `batches.status(run)` or `batches.cancel(run)`
     /// in an action (area 12, "Batches"): `each`'s arguments are its
     /// `from:` (the call of its query, whose arguments are saved with the
@@ -588,6 +608,13 @@ pub enum Callee {
         connection: String,
         action: Key,
     },
+    /// `documents.pdf(document, locale:)` (area 16, "Documents"; chunk
+    /// C6b): an outside call through the connection `documents:` names,
+    /// which turns its one argument, the HTML the document's template
+    /// gives, into a PDF's bytes.
+    Pdf {
+        connection: String,
+    },
     /// One answer a test's `fakes:` scripts for a provider operation
     /// (area 13, "Fakes for integrations"; chunk 7.2d), given to the
     /// connection's fake before the test's first statement: a value of the
@@ -598,6 +625,22 @@ pub enum Callee {
         /// `pickups.create`.
         operation: String,
         answer: FakeAnswer,
+    },
+    /// `connection.disconnect(on_behalf_of: id)` in an action (area 11,
+    /// "Disconnecting"; chunk K12b): the owner's grant on the connection
+    /// named ended in the action's transaction, as the generated
+    /// disconnection ends it, and revoked at the provider once it commits.
+    /// Its one argument is the owner's `id`.
+    GrantDisconnect {
+        connection: String,
+    },
+    /// A test's `grants: { connection: [fixture] }` (area 13, "OAuth
+    /// grants"; chunk K12b), made at each call of the fixture the test
+    /// makes: the owner the fixture's value names given a fake grant on
+    /// the connection named, its one argument the fixture's value, given
+    /// back as it was.
+    FakeGrant {
+        connection: String,
     },
     /// `clock.advance(duration)` in a test (area 13, "Controlling time"):
     /// the test's clock moved on.
@@ -716,7 +759,7 @@ impl Callee {
             | Callee::LibraryFunction(key)
             | Callee::Object(key)
             | Callee::Variant(key) => Some(key),
-            Callee::Entity { entity, .. } => Some(entity),
+            Callee::Entity { entity, .. } | Callee::Webhooks { entity, .. } => Some(entity),
             Callee::Schedule { schedule, .. } => Some(schedule),
             Callee::PackageAction { action, .. } => Some(action),
             Callee::Std(_)
@@ -726,7 +769,10 @@ impl Callee {
             | Callee::Batch(_)
             | Callee::Files { .. }
             | Callee::Provider { .. }
+            | Callee::Pdf { .. }
             | Callee::Fake { .. }
+            | Callee::GrantDisconnect { .. }
+            | Callee::FakeGrant { .. }
             | Callee::AdvanceClock
             | Callee::Translation(_)
             | Callee::Prompt(_)

@@ -149,6 +149,22 @@ pub fn routes(call: &Call) -> Reply {
         }
         lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
     }
+    // A bulk email's unsubscribe, in the first API that accepts browser
+    // sessions (area 16, "Bulk mail"; chunk L2e).
+    if let Some(api) = jadpo_check::routes::served::unsubscribe_api(db, project) {
+        lines.push(Line {
+            api,
+            method: "POST".to_string(),
+            path: format!("/{}", jadpo_std::email::UNSUBSCRIBE_PATH.join("/")),
+            runs: "generated unsubscribe".to_string(),
+            authentication: "none",
+            limit: limit::generated(jadpo_std::http::Authentication::Public, Vec::new()),
+            file: String::new(),
+            line: 0,
+            place: "generated".to_string(),
+        });
+        lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
+    }
     // Each sign-in provider's routes, in the same API (area 8,
     // "Providers"; chunk A7b).
     if let Some(api) = jadpo_check::routes::served::sign_in_api(db, project) {
@@ -173,6 +189,112 @@ pub fn routes(call: &Call) -> Reply {
             }
         }
         lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
+    }
+    // An OAuth provider's endpoints, in the same API (area 8, "Acting as
+    // an OAuth provider").
+    if jadpo_check::identity::identity(db, project)
+        .oauth()
+        .is_some()
+        && let Some(api) = jadpo_check::routes::served::sign_in_api(db, project)
+    {
+        let register = jadpo_check::tools::serves_tools(db, project);
+        for step in jadpo_std::oauth::OAuthStep::served(register) {
+            let shown = if step == jadpo_std::oauth::OAuthStep::Register {
+                limit::Limit {
+                    limit: jadpo_std::oauth::REGISTER_LIMIT,
+                    by: jadpo_std::RateLimitKey::Ip,
+                }
+                .into()
+            } else {
+                limit::generated(step.authentication(), Vec::new())
+            };
+            lines.push(Line {
+                api: api.clone(),
+                method: step.method().word().to_string(),
+                path: step.path(),
+                runs: format!("generated {}", step.label()),
+                authentication: "none",
+                limit: shown,
+                file: String::new(),
+                line: 0,
+                place: "generated".to_string(),
+            });
+        }
+        lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
+    }
+    // Each API's MCP endpoint and its metadata while it serves tools
+    // (area 7, "Actions as tools for agents").
+    let apis_declared = jadpo_check::routes::apis::api_table(db, project);
+    for api in jadpo_check::tools::serving_apis(db, project) {
+        let Some(declared) = apis_declared.get(&api) else {
+            continue;
+        };
+        let joined = |segments: Vec<String>| -> String {
+            segments.iter().map(|text| format!("/{text}")).collect()
+        };
+        for (method, path, runs, authentication) in [
+            (
+                "POST",
+                joined(jadpo_check::routes::mcp_endpoint(&declared.prefix)),
+                "generated MCP endpoint",
+                jadpo_std::http::Authentication::Required,
+            ),
+            (
+                "GET",
+                joined(jadpo_check::routes::mcp_metadata(&declared.prefix)),
+                "generated MCP metadata",
+                jadpo_std::http::Authentication::Public,
+            ),
+        ] {
+            lines.push(Line {
+                api: api.clone(),
+                method: method.to_string(),
+                path,
+                runs: runs.to_string(),
+                authentication: if authentication.needs_caller() {
+                    "required"
+                } else {
+                    "none"
+                },
+                limit: limit::generated(authentication, Vec::new()),
+                file: String::new(),
+                line: 0,
+                place: "generated".to_string(),
+            });
+        }
+        lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
+    }
+    // Each grant's routes, in the same API (area 11, "Connecting"; chunk
+    // K12).
+    if let Some(api) = jadpo_check::routes::served::grants_api(db, project) {
+        let grants = &jadpo_check::grants::grants(db, project).connections;
+        for connection in grants {
+            for step in jadpo_std::http::GrantStep::ALL {
+                let path: String = step
+                    .segments(&connection.name)
+                    .iter()
+                    .map(|text| format!("/{text}"))
+                    .collect();
+                lines.push(Line {
+                    api: api.clone(),
+                    method: step.method().word().to_string(),
+                    path,
+                    runs: format!("generated {}", step.label()),
+                    authentication: if step.authentication().needs_caller() {
+                        "required"
+                    } else {
+                        "none"
+                    },
+                    limit: limit::generated(step.authentication(), Vec::new()),
+                    file: String::new(),
+                    line: 0,
+                    place: "generated".to_string(),
+                });
+            }
+        }
+        if !grants.is_empty() {
+            lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
+        }
     }
     if jadpo_check::identity::identity(db, project).exchanges() {
         for api in &apis.apis {
@@ -369,12 +491,16 @@ pub fn routes(call: &Call) -> Reply {
     Reply::screen(screen, Json::object([("routes", Json::array(data))]))
 }
 
-/// `limit`, for `--json`, as OpenAPI's `x-jadpo-rate-limit` writes it.
+/// `limit`, for `--json`, as OpenAPI's `x-jadpo-rate-limit` writes it:
+/// `"none"` for a route whose limits are off.
 fn limit_json(shown: &Shown) -> Json {
+    let Some(own) = shown.limit else {
+        return Json::from(limit::NONE);
+    };
     let mut fields = vec![
-        ("requests", Json::from(shown.limit.limit.requests as usize)),
-        ("within", Json::from(limit::within(shown.limit.limit))),
-        ("by", Json::from(shown.limit.by.name())),
+        ("requests", Json::from(own.limit.requests as usize)),
+        ("within", Json::from(limit::within(own.limit))),
+        ("by", Json::from(own.by.name())),
     ];
     if !shown.also.is_empty() {
         let also = shown.also.iter().map(|also| {

@@ -12,6 +12,8 @@
 //! one kind of caller says which (`caller user`), and a route a person
 //! confirms with a passkey says so (`confirm passkey`), beside the
 //! `…/confirmation` the runtime answers for it (`generated confirmation`).
+//! A route, or an API in its `api` entry, whose rate limits are turned
+//! off says so (`rate_limit none`, area 16), the change a person accepts.
 //!
 //! The record is the wire contract, so a field shows what a client sends
 //! or reads (`Text { max_length: 200 }`), not the name of the type behind
@@ -36,6 +38,10 @@ use crate::lookups::Lookup;
 
 /// The folder records live in.
 pub const FOLDER: &str = "api";
+
+/// The line under a route, or an API's `api` entry, whose rate limits are
+/// off.
+pub const RATE_LIMIT_NONE: &str = "rate_limit none";
 
 /// An API's record file: `api/main.jadpo_record`.
 pub fn path(api: &str) -> String {
@@ -108,6 +114,10 @@ pub fn record_texts(db: &dyn Db, project: Project) -> BTreeMap<String, String> {
                         privacy_entries(path, *self_service)
                     }
                     Generating::Provider(name) => provider_entries(name),
+                    Generating::Grant(name) => grant_entries(name),
+                    Generating::OAuth { register } => oauth_entries(*register),
+                    Generating::Mcp(prefix) => mcp_entries(prefix),
+                    Generating::Unsubscribe => vec![unsubscribe_entry()],
                     Generating::OpenApi(served) => vec![openapi_entry(served)],
                     Generating::Flags(served) => vec![flags_entry(db, project, served)],
                     Generating::Webhook(webhook) => vec![webhook_entry(webhook)],
@@ -128,6 +138,11 @@ pub fn record_texts(db: &dyn Db, project: Project) -> BTreeMap<String, String> {
                 .is_some_and(|api| api.idempotency == jadpo_std::Idempotency::Required)
             {
                 head.push("idempotency required");
+            }
+            // Its routes that write no limit of their own are limited by
+            // nothing (area 16, "Turning a limit off").
+            if apis.get(&api).and_then(|api| api.rate_limit) == Some(super::limit::Written::Off) {
+                head.push(RATE_LIMIT_NONE);
             }
             let mut entries = Vec::new();
             if !head.members.is_empty() {
@@ -165,6 +180,25 @@ fn order_of(method: jadpo_std::HttpMethod) -> usize {
 
 /// The generated `POST /auth/exchange` (area 8, "Ways to sign in"), as
 /// its record lists it: the runtime's, for services.
+/// A bulk email's one-click unsubscribe (area 16, "Bulk mail"; chunk
+/// L2e), as the record lists it: anyone may post it, its token in the
+/// query or the body.
+fn unsubscribe_entry() -> Generated {
+    let path = format!("/{}", jadpo_std::email::UNSUBSCRIBE_PATH.join("/"));
+    Generated {
+        entry: Entry::new(format!("POST {path}"))
+            .with("generated unsubscribe")
+            .with("authentication none")
+            .with(format!(
+                "input {} (body)",
+                jadpo_std::email::EMAIL_UNSUBSCRIBE
+            ))
+            .with("status 204"),
+        at: (path, order_of(jadpo_std::HttpMethod::Post)),
+        sections: Vec::new(),
+    }
+}
+
 fn exchange_entry() -> Generated {
     let path = format!("/{}", jadpo_std::http::EXCHANGE_PATH.join("/"));
     let token = jadpo_std::http::EXCHANGED_TOKEN;
@@ -273,12 +307,18 @@ fn flags_entry(db: &dyn Db, project: Project, served: &super::served::Served) ->
         entry.push("authentication none");
     }
     entry.push("status 200");
-    for flag in crate::flags::flags(db, project)
-        .flags
-        .iter()
-        .filter(|flag| flag.client)
-    {
-        entry.push(format!("flag {}: {}", flag.name, flag.ty));
+    let flags = crate::flags::flags(db, project);
+    let client: Vec<&crate::flags::Flag> = flags.flags.iter().filter(|flag| flag.client).collect();
+    // A tenant's flags are asked for with `?tenant=` (chunk B17).
+    if client.iter().any(|flag| flag.by_tenant) {
+        entry.push("query tenant: Uuid");
+    }
+    for flag in client {
+        if flag.by_tenant {
+            entry.push(format!("flag {}: {} by tenant", flag.name, flag.ty));
+        } else {
+            entry.push(format!("flag {}: {}", flag.name, flag.ty));
+        }
     }
     Generated {
         at: (path, order_of(jadpo_std::HttpMethod::Get)),
@@ -506,6 +546,142 @@ fn provider_entries(name: &str) -> Vec<Generated> {
         .collect()
 }
 
+/// An OAuth provider's six routes (area 8, "Acting as an OAuth
+/// provider"), and its registration endpoint while the app serves tools,
+/// as the record lists them: the runtime's, anyone may call each; the
+/// authorization a redirect to the consent page, the token and revocation
+/// endpoints form-encoded, the registration JSON, the key set and the two
+/// discovery documents fixed.
+fn oauth_entries(register: bool) -> Vec<Generated> {
+    use jadpo_std::oauth::OAuthStep;
+    OAuthStep::served(register)
+        .into_iter()
+        .map(|step| {
+            let shown = step.path();
+            let mut entry = Entry::new(format!("{} {shown}", step.method().word()))
+                .with("generated oauth provider")
+                .with("authentication none");
+            match step {
+                OAuthStep::Authorize => entry.push("redirect consent"),
+                OAuthStep::Token | OAuthStep::Revoke => entry.push("input form"),
+                OAuthStep::Register => entry.push("input json"),
+                OAuthStep::Jwks | OAuthStep::OpenIdConfiguration | OAuthStep::ServerMetadata => {}
+            }
+            entry.push(format!("status {}", step.code()));
+            Generated {
+                at: (shown, order_of(step.method())),
+                entry,
+                sections: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+/// An API's MCP endpoint and its protected-resource metadata (area 7,
+/// "Actions as tools for agents"), as the record lists them: the
+/// runtime's; the endpoint takes an MCP access token and JSON-RPC, the
+/// metadata is fixed and anyone may read it.
+fn mcp_entries(prefix: &[String]) -> Vec<Generated> {
+    let joined = |segments: Vec<String>| -> String {
+        segments.iter().map(|text| format!("/{text}")).collect()
+    };
+    let endpoint = joined(super::mcp_endpoint(prefix));
+    let metadata = joined(super::mcp_metadata(prefix));
+    vec![
+        Generated {
+            at: (endpoint.clone(), order_of(jadpo_std::HttpMethod::Post)),
+            entry: Entry::new(format!("POST {endpoint}"))
+                .with("generated mcp endpoint")
+                .with("authentication oauth_token")
+                .with("input json-rpc")
+                .with("status 200"),
+            sections: Vec::new(),
+        },
+        Generated {
+            at: (metadata.clone(), order_of(jadpo_std::HttpMethod::Get)),
+            entry: Entry::new(format!("GET {metadata}"))
+                .with("generated mcp metadata")
+                .with("authentication none")
+                .with("status 200"),
+            sections: Vec::new(),
+        },
+    ]
+}
+
+/// A connection's four grant routes (area 11, "Connecting" and "Whether
+/// an owner is connected"; chunks K12 and K12c), as the record lists them:
+/// the runtime's, the start, the disconnection and the status for a
+/// signed-in user, each taking the owner's `id`; the start answers with
+/// the provider's consent address, the callback is a redirect, the
+/// disconnection answers with nothing and the status with the grant's
+/// scopes and when it connected.
+fn grant_entries(name: &str) -> Vec<Generated> {
+    use jadpo_std::http::{GRANT_ADDRESS, GRANT_OWNER, GRANT_STATUS, GrantStep};
+    GrantStep::ALL
+        .into_iter()
+        .map(|step| {
+            let shown: String = step
+                .segments(name)
+                .iter()
+                .map(|text| format!("/{text}"))
+                .collect();
+            let mut entry = Entry::new(format!("{} {shown}", step.method().word()))
+                .with(format!("generated {}", step.label()));
+            let owner = || {
+                (
+                    GRANT_OWNER.to_string(),
+                    Entry::new(format!("input {GRANT_OWNER}")).with("owner: Uuid"),
+                )
+            };
+            let sections = match step {
+                GrantStep::Start => {
+                    entry.push("caller user");
+                    entry.push(format!("input {GRANT_OWNER} (body)"));
+                    entry.push(format!("output {GRANT_ADDRESS}"));
+                    vec![
+                        owner(),
+                        (
+                            GRANT_ADDRESS.to_string(),
+                            Entry::new(format!("output {GRANT_ADDRESS}")).with("address: Url"),
+                        ),
+                    ]
+                }
+                GrantStep::Callback => {
+                    entry.push("authentication none");
+                    entry.push("redirect return_to");
+                    Vec::new()
+                }
+                GrantStep::Disconnect => {
+                    entry.push("caller user");
+                    entry.push(format!("input {GRANT_OWNER} (body)"));
+                    vec![owner()]
+                }
+                GrantStep::Status => {
+                    entry.push("caller user");
+                    entry.push(format!("input {GRANT_OWNER} (query)"));
+                    entry.push(format!("output {GRANT_STATUS}"));
+                    vec![
+                        owner(),
+                        (
+                            GRANT_STATUS.to_string(),
+                            Entry::new(format!("output {GRANT_STATUS}"))
+                                .with("connected: Bool")
+                                .with("connected_at: Instant?")
+                                .with("scopes: List<Text>"),
+                        ),
+                    ]
+                }
+            };
+            entry.push(format!("status {}", step.code()));
+            Generated {
+                at: (shown, order_of(step.method())),
+                entry,
+                sections,
+            }
+        })
+        .collect()
+}
+
 /// What a declaration sorts by in the record: its born name without its
 /// domain (`Todo` for a type renamed to `Task`; `Address` for
 /// `billing.Address`), then its name now.
@@ -596,6 +772,11 @@ fn write(
                 "confirm {}",
                 jadpo_std::Confirmation::Passkey.name()
             ));
+        }
+        // A route whose limits are off (area 16, "Turning a limit off"):
+        // a caller may send as many requests as they like.
+        if route.rate_limit == Some(super::limit::Written::Off) {
+            entry.push(RATE_LIMIT_NONE);
         }
         if let Some(input) = &route.input {
             if let Some(key) = declaration_key(lookup, input) {

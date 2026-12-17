@@ -74,6 +74,32 @@ pub struct DeliveryAttempt<'a> {
     pub trace: Option<[u8; 16]>,
     /// How long the attempt took on the host's monotonic clock.
     pub ms: Option<u64>,
+    /// Its event's outbox row, which `jadpo why <event id>` finds it by
+    /// (chunk E0b).
+    pub outbox: [u8; 16],
+    /// The code its failure or fault ended it with, when it didn't
+    /// succeed.
+    pub code: Option<&'a str>,
+    /// What its run did, when its context kept a timeline: the spans
+    /// [`crate::timeline::attempt_spans`] gives (chunk E2).
+    pub spans: Option<&'a serde_json::Value>,
+}
+
+/// A part of an invocation `jadpo watch` shows (area 17, "Watching code
+/// run: `jadpo watch`"; chunk E6): a delivery's attempt or a schedule's
+/// run, as [`crate::timeline::document_of`] writes it with each span's
+/// values ([`crate::timeline::with_values`]) and what it was, and the
+/// steps its action reached.
+pub struct Watched<'a> {
+    pub document: serde_json::Value,
+    pub steps: &'a [crate::steps::RunSteps],
+}
+
+impl std::fmt::Debug for Watched<'_> {
+    /// Never its values.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Watched").finish_non_exhaustive()
+    }
 }
 
 /// Where a host keeps its development call log.
@@ -86,5 +112,12 @@ pub trait CallLog {
     /// whose action reached steps under a record (chunk 7.5f).
     fn attempt_ended(&self, attempt: &DeliveryAttempt<'_>) {
         let _ = attempt;
+    }
+
+    /// Hears each delivery's attempt and schedule's run whole, with its
+    /// values, for `jadpo watch` (chunk E6): only a host that keeps
+    /// timelines hands one on.
+    fn watched(&self, watched: &Watched<'_>) {
+        let _ = watched;
     }
 }

@@ -58,6 +58,13 @@ pub const METRIC: &str = "SELECT count(*), min(\"started_at\") FROM \"jadpo_step
 /// unfinished past a day.
 pub const RAISE: &str = "WITH \"before\" AS (SELECT count(*) AS \"n\" FROM \"jadpo_step_records\" WHERE \"state\" <> 'abandoned' AND \"alerted_at\" IS NOT NULL), \"marked\" AS (UPDATE \"jadpo_step_records\" SET \"alerted_at\" = $2 WHERE \"state\" <> 'abandoned' AND \"started_at\" <= $1 AND \"alerted_at\" IS NULL RETURNING 1) SELECT (SELECT count(*) FROM \"marked\"), (SELECT \"n\" FROM \"before\")";
 
+/// [`RAISE`]'s first half on D1: how many not abandoned had been marked.
+pub const MARKED_BEFORE: &str = "SELECT count(*) FROM \"jadpo_step_records\" WHERE \"state\" <> 'abandoned' AND \"alerted_at\" IS NOT NULL";
+
+/// [`RAISE`]'s second half on D1: marks at `$2` the records unfinished
+/// since `$1` that no tick has marked, a row for each.
+pub const MARK: &str = "UPDATE \"jadpo_step_records\" SET \"alerted_at\" = $2 WHERE \"state\" <> 'abandoned' AND \"started_at\" <= $1 AND \"alerted_at\" IS NULL RETURNING 1";
+
 /// The metric on one store's unfinished records (area 11, "Personal
 /// data": "a metric and a no-setup alert watch the number of unfinished
 /// records and the age of the oldest").
@@ -111,12 +118,24 @@ pub(crate) async fn raise(
     if !metric.alerts(now) {
         return Ok((metric, None));
     }
-    let rows = database
-        .query_once(
-            RAISE,
-            &[micros(now.saturating_sub(ALERT_AFTER_MS)), micros(now)],
-        )
-        .await?;
+    let params = [micros(now.saturating_sub(ALERT_AFTER_MS)), micros(now)];
+    let rows = if database.speaks_sqlite() {
+        // D1 runs no write inside a `WITH` (chunk Q20c): how many were
+        // marked before, then the marking, each conditional as [`RAISE`]'s
+        // halves are, so of several ticks still one raises it.
+        let before = database.query_once(MARKED_BEFORE, &[]).await?;
+        let marked = database.query_once(MARK, &params).await?;
+        let before = match before.first().and_then(|row| row.first()) {
+            Some(SqlValue::Int8(n)) => *n,
+            _ => 0,
+        };
+        vec![vec![
+            SqlValue::Int8(i64::try_from(marked.len()).unwrap_or(i64::MAX)),
+            SqlValue::Int8(before),
+        ]]
+    } else {
+        database.query_once(RAISE, &params).await?
+    };
     let count = |at: usize| match rows.first().and_then(|row| row.get(at)) {
         Some(SqlValue::Int8(n)) => *n,
         _ => 0,
@@ -166,6 +185,20 @@ pub const STEPS: &str = "SELECT \"position\", \"operation\", \"key_generation\",
 /// step's answer cleared and its key moved to the next generation, sent
 /// at `$2` ("not done"). Nothing when it was abandoned.
 pub const RETRY: &str = "WITH \"r\" AS (UPDATE \"jadpo_step_records\" SET \"generation\" = 0 WHERE \"id\" = $1 AND \"state\" <> 'abandoned' RETURNING \"id\"), \"s\" AS (UPDATE \"jadpo_steps\" SET \"key_generation\" = \"key_generation\" + 1, \"outcome\" = NULL, \"answer\" = NULL, \"answered_at\" = NULL, \"dispatched_at\" = $2 WHERE \"record_id\" IN (SELECT \"id\" FROM \"r\") AND \"position\" = $3::int4 RETURNING 1) SELECT \"id\" FROM \"r\"";
+
+/// [`RETRY`]'s first half on a store that runs no write inside a `WITH`
+/// (D1; chunk Q20d): record `$1`'s generation back to none, unless it was
+/// abandoned. [`RETRY_STEP`] follows it in the same transaction.
+pub const RETRY_RECORD: &str = "UPDATE \"jadpo_step_records\" SET \"generation\" = 0 WHERE \"id\" = $1 AND \"state\" <> 'abandoned' RETURNING \"id\"";
+
+/// [`RETRY`]'s second half on D1: the step at `$3` of record `$1`, which
+/// [`RETRY_RECORD`] changed, sent again under its next key at `$2`.
+pub const RETRY_STEP: &str = "UPDATE \"jadpo_steps\" SET \"key_generation\" = \"key_generation\" + 1, \"outcome\" = NULL, \"answer\" = NULL, \"answered_at\" = NULL, \"dispatched_at\" = $2 WHERE \"record_id\" = $1 AND \"position\" = $3::int4 RETURNING 1";
+
+/// [`ABANDON_REQUEST`]'s first half on D1 (chunk Q20d): route's record
+/// `$1` abandoned at `$2` while it is what was read, last taken at `$3`,
+/// giving back its action.
+pub const ABANDON_TAKEN: &str = "UPDATE \"jadpo_step_records\" SET \"state\" = 'abandoned', \"taken_at\" = $2 WHERE \"id\" = $1 AND \"state\" <> 'abandoned' AND \"taken_at\" = $3 RETURNING \"action\"";
 
 /// Record `$1` abandoned at `$2`, from the store it is in when that isn't
 /// its delivery's.
@@ -390,6 +423,14 @@ pub async fn change_alone(
     change: Change,
     now: i64,
 ) -> Result<bool, StoreError> {
+    if database.speaks_sqlite() {
+        let at = micros(now);
+        let changed = crate::apart::in_one(database, move |tx| {
+            Box::pin(async move { Ok(change_in(tx, change, &at).await?.then_some(())) })
+        })
+        .await?;
+        return Ok(changed.is_some());
+    }
     let rows = match change {
         Change::Retry { record, not_done } => {
             database
@@ -406,6 +447,37 @@ pub async fn change_alone(
         }
     };
     Ok(!rows.is_empty())
+}
+
+/// Does `change` to its record at `now` in `tx`, on a store that runs no
+/// write inside a `WITH` (D1; chunk Q20d), as [`RETRY`] and [`ABANDON`]
+/// do: whether the record was there to change.
+pub(crate) async fn change_in(
+    tx: &mut dyn crate::Transaction,
+    change: Change,
+    now: &SqlValue,
+) -> Result<bool, StoreError> {
+    match change {
+        Change::Retry { record, not_done } => {
+            let id = SqlValue::Uuid(record);
+            if tx
+                .query(RETRY_RECORD, std::slice::from_ref(&id))
+                .await?
+                .is_empty()
+            {
+                return Ok(false);
+            }
+            if not_done.is_some() {
+                tx.query(RETRY_STEP, &[id, now.clone(), position(not_done)])
+                    .await?;
+            }
+            Ok(true)
+        }
+        Change::Abandon { record } => Ok(!tx
+            .query(ABANDON, &[SqlValue::Uuid(record), now.clone()])
+            .await?
+            .is_empty()),
+    }
 }
 
 /// A step's position as a statement's parameter, or none.
@@ -427,6 +499,35 @@ pub async fn abandon_request(
 ) -> Result<crate::deliveries::Done, StoreError> {
     let log = crate::ctx::random_id(host, now)
         .ok_or_else(|| StoreError::Fault("no random bytes for a log row's id".into()))?;
+    let taken = item
+        .last_tried
+        .map_or(SqlValue::Null(crate::SqlType::Timestamp), micros);
+    if database.speaks_sqlite() {
+        let row = crate::deliveries::LogRow {
+            id: SqlValue::Uuid(log),
+            now: micros(now),
+            action: SqlValue::Text("abandon".into()),
+            was: SqlValue::Text(item.state.clone()),
+            operator: SqlValue::Text(operator.to_string()),
+        };
+        return crate::deliveries::change_then_log(
+            database,
+            ABANDON_TAKEN,
+            vec![SqlValue::Uuid(item.id), micros(now), taken],
+            "request",
+            SqlValue::Uuid(item.id),
+            row,
+            |row| {
+                (
+                    row.first()
+                        .cloned()
+                        .unwrap_or(SqlValue::Null(crate::SqlType::Text)),
+                    SqlValue::Null(crate::SqlType::Text),
+                )
+            },
+        )
+        .await;
+    }
     let rows = database
         .query_once(
             ABANDON_REQUEST,
@@ -435,8 +536,7 @@ pub async fn abandon_request(
                 micros(now),
                 SqlValue::Uuid(log),
                 SqlValue::Text(operator.to_string()),
-                item.last_tried
-                    .map_or(SqlValue::Null(crate::SqlType::Timestamp), micros),
+                taken,
                 SqlValue::Text(item.state.clone()),
             ],
         )

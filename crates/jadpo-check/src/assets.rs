@@ -3,7 +3,9 @@
 //! so a file in `domains/` or `shared/` that no declaration refers to is
 //! `layout.asset_unreferenced`. What refers to one today: an email or an
 //! email partial to its `.html` and `.txt` templates, and every email to
-//! the shared layout (area 16, "Email"); a prompt to its `.prompt` text and
+//! the shared layout (area 16, "Email"); a document to its `.html` template, and every
+//! document to the document layout (area 16, "Documents"; read as records, as
+//! templates are); a prompt to its `.prompt` text and
 //! to its recordings in `recordings/<prompt>/` (area 21). A template or a
 //! prompt's text beside no declaration of its name is reported by its own
 //! rule (`email.template_missing`, `prompt.section_missing`), whose fix
@@ -88,7 +90,7 @@ fn unreferenced(path: &str) -> Diagnostic {
     } else {
         (
             format!(
-                "A code folder holds Jadpo and the files its declarations use: an email's templates beside it in `emails/`, and a prompt's text and recordings beside it in `prompts/`. Nothing uses `{file}`."
+                "A code folder holds Jadpo and the files its declarations use: an email's templates beside it in `emails/`, a document's template beside it in `documents/`, and a prompt's text and recordings beside it in `prompts/`. Nothing uses `{file}`."
             ),
             format!("Move it out of `{code}/`, or delete it if nothing needs it"),
         )

@@ -6,7 +6,9 @@
 //! where it reads from; and the most queries each route, action, schedule
 //! and subscriber sends in one request, which is where a threshold's
 //! `queries:` starts. A statement no index serves is listed first, as the
-//! problem to look at.
+//! problem to look at. For each cached query it says what its entries are
+//! kept apart by, and what clears them whole (area 5, "What a change
+//! clears"; chunk Q15).
 //!
 //! Written only for a project with no errors, since the counts walk each
 //! action's body as the plan holds it.
@@ -38,6 +40,19 @@ struct Call {
     kind: &'static str,
     /// For a cached read, its cache and its `keep:`.
     cache: Option<jadpo_check::caches::QueryCache>,
+}
+
+/// One cached query: what a change clears of it. Where it is kept, the
+/// calls say.
+struct Cached {
+    query: String,
+    /// What its entries are kept apart by: `arguments`, `tenant`,
+    /// `record` or `nothing`.
+    by: &'static str,
+    /// Those fields, `Product.category_id`.
+    fields: Vec<String>,
+    /// The entities each of whose changes clears every entry.
+    whole: Vec<String>,
 }
 
 /// One route, action, schedule or subscriber, with the most queries one
@@ -224,10 +239,59 @@ pub fn report(db: &dyn jadpo_db::Db, project: jadpo_db::Project, graph: &Graph) 
         });
     }
     calls.sort_by(|a, b| (&a.query, &a.caller, &a.place).cmp(&(&b.query, &b.caller, &b.place)));
-    render(&statements, &calls, &runs)
+    let cached = cached(db, project, &plan);
+    render(&statements, &calls, &cached, &runs)
 }
 
-fn render(statements: &[StatementRead], calls: &[Call], runs: &[Runs]) -> Report {
+/// Each cached query, by name: what its entries are kept apart by and
+/// what clears them whole (chunk Q15).
+fn cached(db: &dyn jadpo_db::Db, project: jadpo_db::Project, plan: &Plan) -> Vec<Cached> {
+    use jadpo_std::caches::By;
+    let model = jadpo_check::data::data_model(db, project);
+    // A field by the name its column was born with, as `Entity.field`.
+    let field = |entity: &str, column: &str| {
+        let name = model
+            .entity(entity)
+            .and_then(|entity| entity.fields.iter().find(|field| field.column == column))
+            .map_or(column, |field| field.name.as_str());
+        format!("{entity}.{name}")
+    };
+    let mut out: Vec<Cached> = jadpo_plan::query_caches(db, project, plan)
+        .into_iter()
+        .map(|(query, cache)| {
+            let (by, fields) = match cache.apart.as_deref() {
+                Some(apart) => (
+                    match apart.by {
+                        By::Arguments(_) => "arguments",
+                        By::Tenants(_) => "tenant",
+                        By::Record => "record",
+                    },
+                    apart
+                        .fields
+                        .iter()
+                        .map(|column| field(&apart.entity, column))
+                        .collect(),
+                ),
+                None => ("nothing", Vec::new()),
+            };
+            Cached {
+                query,
+                by,
+                fields,
+                whole: cache.tags,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.query.cmp(&b.query));
+    out
+}
+
+fn render(
+    statements: &[StatementRead],
+    calls: &[Call],
+    cached: &[Cached],
+    runs: &[Runs],
+) -> Report {
     let mut markdown = String::from(
         "# Queries\n\n\
          What each read costs: the most rows each statement returns and the key or index \
@@ -278,6 +342,35 @@ fn render(statements: &[StatementRead], calls: &[Call], runs: &[Runs]) -> Report
             markdown.push_str(&format!(
                 "| `{}` | `{}` | `{}` | {} |\n",
                 call.query, call.caller, call.place, call.from
+            ));
+        }
+        markdown.push('\n');
+    }
+    if !cached.is_empty() {
+        markdown.push_str(
+            "## Caches\n\n\
+             A cached query's entries are kept apart by the values it tests, so a change clears \
+             only the entries of the values it held and holds; a change to an entity an entry \
+             reads whole, and one the database makes itself, such as a cascade, clears every \
+             one.\n\n| query | kept apart by | cleared by any change to |\n|---|---|---|\n",
+        );
+        for cache in cached {
+            let fields: Vec<String> = cache.fields.iter().map(|f| format!("`{f}`")).collect();
+            let apart = match cache.by {
+                "nothing" => "nothing".to_string(),
+                "arguments" => format!("{}, from its arguments", fields.join(" and ")),
+                "tenant" => format!("tenant: {}", fields.join(", ")),
+                _ => format!("record: {}", fields.join(", ")),
+            };
+            let whole: Vec<String> = cache.whole.iter().map(|e| format!("`{e}`")).collect();
+            markdown.push_str(&format!(
+                "| `{}` | {apart} | {} |\n",
+                cache.query,
+                if whole.is_empty() {
+                    "–".to_string()
+                } else {
+                    whole.join(", ")
+                }
             ));
         }
         markdown.push('\n');
@@ -344,6 +437,26 @@ fn render(statements: &[StatementRead], calls: &[Call], runs: &[Runs]) -> Report
                     entry.set("cache", cache.store.as_str());
                     entry.set("keepMs", i64::try_from(cache.keep_ms).unwrap_or(i64::MAX));
                 }
+                entry
+            })
+            .collect::<Vec<_>>(),
+    );
+    json.set_some(
+        "caches",
+        cached
+            .iter()
+            .map(|cache| {
+                let mut entry = Value::object();
+                entry.set("query", cache.query.as_str());
+                entry.set("keptApartBy", cache.by);
+                entry.set_some(
+                    "fields",
+                    cache.fields.iter().map(String::as_str).collect::<Vec<_>>(),
+                );
+                entry.set_some(
+                    "clearedBy",
+                    cache.whole.iter().map(String::as_str).collect::<Vec<_>>(),
+                );
                 entry
             })
             .collect::<Vec<_>>(),

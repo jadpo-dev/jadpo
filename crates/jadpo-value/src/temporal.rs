@@ -21,6 +21,7 @@ use jadpo_std::{
     ZONE, ZONES,
 };
 
+use jadpo_std::standard::calendar_file::Observance;
 use jadpo_std::standard::opening_hours::OpeningHours;
 use jadpo_std::standard::recurrence::{End, LocalAt, Rule};
 
@@ -505,6 +506,102 @@ pub fn invalid_day_of(value: &Value) -> Result<InvalidDay, Fault> {
         Value::Variant(variant) => InvalidDay::from_name(&variant.name).ok_or(Fault::Shape),
         _ => Err(Fault::Shape),
     }
+}
+
+/// The instant a local time is in a zone, the earlier of two in an
+/// overlap and an hour on in a gap (`Dst.compatible`), as a calendar
+/// reads a `VEVENT`'s local times (RFC 5545 3.3.5).
+pub fn local_instant(at: LocalAt, zone: u32) -> Result<i64, Fault> {
+    let clock = at.second.checked_mul(1000).ok_or(Fault::Shape)?;
+    Ok(resolve(at.date, clock, zone, Dst::Compatible)?.millis)
+}
+
+/// When a timed recurrence's last occurrence starts, the rule's text
+/// read in its own zone: `UNTIL`'s instant, at or after it; the
+/// `COUNT`th occurrence's; `None` for a rule that never ends.
+pub fn last_occurrence(rule: &str) -> Result<Option<i64>, Fault> {
+    let rule = Rule::read(rule).ok_or(Fault::Shape)?;
+    let zone = rule.zone.ok_or(Fault::DateOnlyRule)?;
+    match rule.end {
+        End::Never => Ok(None),
+        End::Until(until) => Ok(Some(until)),
+        End::UntilDay(_) => Err(Fault::DateOnlyRule),
+        End::Count(count) => {
+            let start = local_instant(rule.start, zone)?;
+            let wanted = usize::try_from(count).map_err(|_| Fault::Shape)?;
+            Ok(zoned_occurrences(&rule, zone, start, wanted)?
+                .last()
+                .map(|zoned| zoned.millis))
+        }
+    }
+}
+
+/// A zone's observances for a calendar file's `VTIMEZONE` (area 19, "Calendar
+/// files"): the one in effect at `from`, then one for each change
+/// of its clocks after it up to `to`, both included, instants in
+/// milliseconds, from the time zone database jiff bundles.
+pub fn observances(zone: u32, from: i64, to: i64) -> Result<Vec<Observance>, Fault> {
+    let tz = zone_at(zone)?;
+    let observance = |at: Timestamp, offset: tz::Offset, daylight: bool, name: &str| {
+        let before = tz.to_offset(
+            at.checked_sub(jiff::SignedDuration::from_millis(1))
+                .unwrap_or(at),
+        );
+        Observance {
+            daylight,
+            onset: at.as_second() + i64::from(before.seconds()),
+            offset_from: before.seconds(),
+            offset_to: offset.seconds(),
+            name: name.to_string(),
+        }
+    };
+    let start = timestamp(from)?;
+    // The change in effect at `from`: the last one at or before it.
+    let after_start = start
+        .checked_add(jiff::SignedDuration::from_millis(1))
+        .unwrap_or(start);
+    let mut found = Vec::new();
+    let mut since = match tz.preceding(after_start).next() {
+        Some(change) => {
+            found.push(observance(
+                change.timestamp(),
+                change.offset(),
+                change.dst().is_dst(),
+                change.abbreviation(),
+            ));
+            change.timestamp()
+        }
+        // A zone whose clocks have never changed, UTC: its one offset
+        // from 1970, the epoch RFC 5545's examples start a zone at.
+        None => {
+            let info = tz.to_offset_info(start);
+            found.push(Observance {
+                daylight: info.dst().is_dst(),
+                onset: 0,
+                offset_from: info.offset().seconds(),
+                offset_to: info.offset().seconds(),
+                name: info.abbreviation().to_string(),
+            });
+            Timestamp::MIN
+        }
+    };
+    let end = timestamp(to.max(from))?;
+    for change in tz.following(start) {
+        if change.timestamp() > end {
+            break;
+        }
+        if change.timestamp() <= since {
+            continue;
+        }
+        since = change.timestamp();
+        found.push(observance(
+            change.timestamp(),
+            change.offset(),
+            change.dst().is_dst(),
+            change.abbreviation(),
+        ));
+    }
+    Ok(found)
 }
 
 #[cfg(test)]

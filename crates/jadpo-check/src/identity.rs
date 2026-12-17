@@ -106,12 +106,13 @@ const MAGIC_LINK: [&str; 12] = [
 /// The ways `sign_in:` checks a person (area 8, "Checking the person").
 const SIGN_IN_WAYS: [&str; 3] = ["magic_link", "passkey", "providers"];
 
-/// What `authentication { }` may hold besides its methods, each built by a
-/// later chunk.
-const LATER_BLOCKS: [(&str, &str); 1] = [(
-    "oauth_provider",
-    "Acting as an OAuth provider comes after the first build (area 8, question 13)",
-)];
+/// The settings `oauth_provider` takes (area 8, "Acting as an OAuth
+/// provider").
+const OAUTH_PROVIDER: [&str; 3] = ["issuer", "consent", "scopes"];
+
+/// What `authentication { }` holds besides its methods: acting as an OAuth
+/// provider, which gives `oauth_token`s.
+const OAUTH_PROVIDER_BLOCK: &str = "oauth_provider";
 
 /// One kind of caller, as `principal { }` declares it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,6 +146,21 @@ pub struct Scope {
     /// `todos:read`.
     pub token: String,
     /// Where it is declared.
+    pub span: Span,
+}
+
+/// `authentication { oauth_provider: }` (area 8, "Acting as an OAuth
+/// provider"), read cleanly and with the browser session, its origin and
+/// the field encryption key it needs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OAuthProvider {
+    /// The `Url` setting `issuer:` reads.
+    pub issuer: String,
+    /// The consent page's path on the browser session's origin.
+    pub consent: String,
+    /// Each declared scope, with the description the person is shown.
+    pub scopes: Vec<(Scope, String)>,
+    /// Where `oauth_provider:` is written.
     pub span: Span,
 }
 
@@ -240,6 +256,9 @@ pub struct Identity {
     /// The scopes `api_token: { scopes: }` declares (chunk 10.13b): what
     /// `sessions.issue_token(user_id, scopes:)` may narrow a token to.
     pub issued_scopes: Option<Vec<Scope>>,
+    /// `oauth_provider:`, when it reads cleanly: every access token it
+    /// gives is narrowed to the scopes the person approved.
+    pub oauth_provider: Option<OAuthProvider>,
     /// `application { revocation_delay: }` in milliseconds, when it is a
     /// duration above zero.
     pub revocation_delay: Option<i64>,
@@ -283,11 +302,11 @@ impl Identity {
 
     /// Whether a way in narrows its tokens to their scopes (area 9,
     /// "Scopes"; chunk N2): an external token whose method declares the
-    /// scopes it reads, or API tokens whose method declares the scopes
-    /// one may be issued with (chunk 10.13b). Every other caller is
-    /// unaffected.
+    /// scopes it reads, API tokens whose method declares the scopes one
+    /// may be issued with (chunk 10.13b), or the access tokens the app
+    /// issues as an OAuth provider. Every other caller is unaffected.
     pub fn narrows(&self) -> bool {
-        self.external_narrows() || self.issued_scopes.is_some()
+        self.external_narrows() || self.issued_scopes.is_some() || self.oauth().is_some()
     }
 
     /// Whether external tokens are narrowed to the scopes they carry.
@@ -390,6 +409,26 @@ impl Identity {
         self.passkey
             .as_ref()
             .filter(|_| self.sessions_store().is_some())
+    }
+
+    /// `oauth_provider:`, when the runtime answers for it: kept beside
+    /// the sessions its access tokens are.
+    pub fn oauth(&self) -> Option<&OAuthProvider> {
+        self.oauth_provider
+            .as_ref()
+            .filter(|_| self.sessions_store().is_some())
+    }
+
+    /// The service a confidential client may be tied to, which its
+    /// `client_credentials` tokens act as (area 8, "Client credentials"):
+    /// the principal's `service:`, when the runtime answers for
+    /// `oauth_provider:` and the service's entity is kept in the user
+    /// entity's store, beside the clients and their tokens.
+    pub fn oauth_service(&self) -> Option<&Variant> {
+        self.oauth()?;
+        let user = self.variant(PrincipalKind::User)?;
+        self.variant(PrincipalKind::Service)
+            .filter(|service| service.store == user.store)
     }
 
     /// The magic links the runtime answers for (area 8, "Magic links"),
@@ -550,6 +589,19 @@ pub fn own_magic_link_email(db: &dyn Db, project: Project) -> (Option<String>, V
         .next("Name an email type, written `<domain>.<Email>`, declared in the domain's `emails/` folder");
         return (None, vec![problem]);
     };
+    if crate::emails::is_bulk(db, project, &symbol.canonical) {
+        let problem = Diagnostic::new(
+            &rule::SEMANTIC_AUTH_SETTING_INVALID,
+            format!("`{shown}` is bulk mail"),
+        )
+        .at(span, "a `BulkEmailMessage`")
+        .reason(format!("{shape} The sign-in email goes to whoever asks for it, whether or not they unsubscribed from bulk mail, so it is never bulk mail."))
+        .next(format!(
+            "Declare `type {} = EmailMessage {{ ... }}`",
+            symbol.name
+        ));
+        return (None, vec![problem]);
+    }
     let fields = match lookup.def(&symbol.canonical) {
         Some(Def::Fields {
             base: crate::types::FieldsBase::EmailMessage,
@@ -681,6 +733,14 @@ pub(crate) fn own_email_named(
                 .next("Name an email type, written `<domain>.<Email>`, declared in the domain's `emails/` folder"),
         ));
     };
+    if crate::emails::is_bulk(lookup.db(), lookup.project(), &symbol.canonical) {
+        return Err(Box::new(
+            Diagnostic::new(rule, format!("`{shown}` is bulk mail"))
+                .at(span, "a `BulkEmailMessage`")
+                .reason(format!("{shape} Jadpo's own emails go to whoever they are for, whether or not they unsubscribed from bulk mail, so none is bulk mail."))
+                .next(format!("Declare `type {} = EmailMessage {{ ... }}`", symbol.name)),
+        ));
+    }
     let fields = match lookup.def(&symbol.canonical) {
         Some(Def::Fields {
             base: crate::types::FieldsBase::EmailMessage,
@@ -999,7 +1059,7 @@ impl Reader<'_> {
                 )
                 .at(span.clone(), "not `user` or `service`")
                 .reason(format!(
-                    "A principal declares `user:`, a person, and `service:`, another system; a role or a tenant is a field of the user's entity, which policy reads (area 9).{}",
+                    "A principal declares `user:`, a person, and `service:`, another system; a role or a tenant is a field of the user's entity, which policy reads.{}",
                     near.map_or_else(String::new, |near| format!(" Did you mean `{near}`?"))
                 ));
                 self.out.problems.push(match near {
@@ -1303,8 +1363,8 @@ impl Reader<'_> {
         let names: Vec<&str> = AuthenticationMethod::NAMES
             .iter()
             .copied()
-            .chain(LATER_BLOCKS.iter().map(|(name, _)| *name))
-            .chain(["sign_in", "on_first_sign_in"])
+            .filter(|name| *name != AuthenticationMethod::OauthToken.name())
+            .chain([OAUTH_PROVIDER_BLOCK, "sign_in", "on_first_sign_in"])
             .collect();
         // `passkey:`'s and `magic_link:`'s settings and where each is
         // written, once read.
@@ -1313,6 +1373,8 @@ impl Reader<'_> {
         // The built methods with no `signing_key:`, which a revocation
         // delay needs.
         let mut unsigned: Vec<(AuthenticationMethod, Span)> = Vec::new();
+        // `oauth_provider:`'s settings and where it is written, once read.
+        let mut oauth: Option<OAuthProvider> = None;
         for item in found.list.iter().flat_map(|list| list.member_items()) {
             let (word, span, member) = match &item {
                 MemberItem::Member(member) => match member.member_key() {
@@ -1375,8 +1437,26 @@ impl Reader<'_> {
                 );
                 continue;
             }
-            if let Some((_, why)) = LATER_BLOCKS.iter().find(|(name, _)| *name == word) {
-                self.later(span, &format!("`{word}:`"), why);
+            if word == OAUTH_PROVIDER_BLOCK {
+                if let Some(member) = &member {
+                    oauth = self.oauth_provider(&path, &span, member);
+                }
+                continue;
+            }
+            // An access token comes from `oauth_provider:`, which declares
+            // the way in with the scopes it gives (area 8, "Acting as an
+            // OAuth provider").
+            if word == AuthenticationMethod::OauthToken.name() {
+                self.out.problems.push(
+                    Diagnostic::new(
+                        &rule::SEMANTIC_AUTH_METHOD_UNKNOWN,
+                        "`oauth_token:` is declared by `oauth_provider:`",
+                    )
+                    .at(span.clone(), "not a block of its own")
+                    .reason("An OAuth access token is one the app gives a client application itself, so `oauth_provider: { issuer: consent: scopes: }` declares it, with the scopes a person may approve; an API accepts it by listing `AuthenticationMethod.oauth_token`.")
+                    .next("Write `oauth_provider: { issuer: config.<name>  consent: \"<path>\"  scopes: { ... } }` in place of `oauth_token:`")
+                    .edit(span, OAUTH_PROVIDER_BLOCK),
+                );
                 continue;
             }
             let Some(method) = AuthenticationMethod::from_name(&word) else {
@@ -1428,17 +1508,8 @@ impl Reader<'_> {
                 AuthenticationMethod::ExternalToken => member
                     .as_ref()
                     .and_then(|member| self.external_token(&path, &span, member)),
-                _ => {
-                    let why = "Acting as an OAuth provider comes after the first build (area 8, question 13)";
-                    self.later(span.clone(), &format!("`{word}:`"), why);
-                    Some(Method {
-                        method,
-                        built: false,
-                        cookie: None,
-                        signing_key: None,
-                        origin: None,
-                    })
-                }
+                // Reported above.
+                AuthenticationMethod::OauthToken => continue,
             };
             let Some(read) = read else { continue };
             if read.built
@@ -1508,7 +1579,7 @@ impl Reader<'_> {
                             "`providers:` needs the browser session's `origin:`",
                         )
                         .at(span.clone(), "nowhere to come back to")
-                        .reason("The provider sends the browser back to `<origin>/auth/<name>/callback`, the address registered with it, so the origin comes from configuration (area 10), never from a request.")
+                        .reason("The provider sends the browser back to `<origin>/auth/<name>/callback`, the address registered with it, so the origin comes from configuration (Configuration), never from a request.")
                         .next("Add `origin: config.<name>` to `browser_session:`, reading a `Url` setting"),
                     );
                 }
@@ -1549,7 +1620,7 @@ impl Reader<'_> {
                         "`magic_link:` needs the browser session's `origin:`",
                     )
                     .at(span, "no origin to link to")
-                    .reason("The email's link opens the frontend's `link:` path at the origin `browser_session:`'s `origin:` reads from configuration (area 10), never one the request names.")
+                    .reason("The email's link opens the frontend's `link:` path at the origin `browser_session:`'s `origin:` reads from configuration (Configuration), never one the request names.")
                     .next("Add `origin: config.<name>` to `browser_session:`, reading a `Url` setting"),
                 ),
                 Some(true) => self.out.magic_link = Some(read),
@@ -1574,7 +1645,7 @@ impl Reader<'_> {
                         "`passkey:` needs the browser session's `origin:`",
                     )
                     .at(span, "no origin to bind to")
-                    .reason("A passkey works only on the site it was made for: every answer from a device is checked against the origin `browser_session:`'s `origin:` reads from configuration (area 10), never one the request names.")
+                    .reason("A passkey works only on the site it was made for: every answer from a device is checked against the origin `browser_session:`'s `origin:` reads from configuration (Configuration), never one the request names.")
                     .next("Add `origin: config.<name>` to `browser_session:`, reading a `Url` setting"),
                 ),
                 // A person with no passkey left gets back in with a
@@ -1590,6 +1661,12 @@ impl Reader<'_> {
                 ),
                 Some(true) => self.out.passkey = Some(read),
             }
+        }
+        // Acting as an OAuth provider sends the person to the consent page
+        // at the browser session's origin, and keeps its ID tokens' key
+        // sealed with the field encryption key.
+        if let Some(read) = oauth {
+            self.oauth_ready(read);
         }
         // With a revocation delay every method signs what it gives, with a
         // key from secret configuration.
@@ -1608,7 +1685,7 @@ impl Reader<'_> {
                     )
                     .at(span, "no `signing_key:`")
                     .reason(format!(
-                        "With `revocation_delay:`, {what} is signed, so a request signs in without reading the database, with a key from secret configuration (area 10)."
+                        "With `revocation_delay:`, {what} is signed, so a request signs in without reading the database, with a key from secret configuration (Configuration)."
                     ))
                     .next("Add `signing_key: config.<name>`, reading a `SigningKey` setting"),
                 );
@@ -1741,27 +1818,50 @@ impl Reader<'_> {
     fn merge_scopes(&mut self) {
         let external = self.out.external_scopes.clone();
         let issued = self.out.issued_scopes.clone();
-        if external.is_none() && issued.is_none() {
+        let oauth: Option<Vec<Scope>> = self.out.oauth_provider.as_ref().map(|oauth| {
+            oauth
+                .scopes
+                .iter()
+                .map(|(scope, _)| scope.clone())
+                .collect()
+        });
+        if external.is_none() && issued.is_none() && oauth.is_none() {
             return;
         }
         let mut merged: Vec<Scope> = external.unwrap_or_default();
         let mut kept_issued: Vec<Scope> = Vec::new();
-        for scope in issued.into_iter().flatten() {
+        let issued_written = issued.is_some();
+        // `oauth_provider:`'s scopes after `api_token:`'s, each held to the
+        // same rule; one refused leaves the provider out, so no token is
+        // given a scope that means two things.
+        let oauth_count = oauth.as_ref().map_or(0, Vec::len);
+        let mut kept_oauth = 0;
+        let candidates: Vec<(bool, Scope)> = issued
+            .into_iter()
+            .flatten()
+            .map(|scope| (false, scope))
+            .chain(oauth.into_iter().flatten().map(|scope| (true, scope)))
+            .collect();
+        for (from_oauth, scope) in candidates {
             if let Some(first) = merged.iter().find(|other| other.name == scope.name) {
                 if first.token == scope.token {
-                    kept_issued.push(scope);
+                    if from_oauth {
+                        kept_oauth += 1;
+                    } else {
+                        kept_issued.push(scope);
+                    }
                     continue;
                 }
                 self.out.problems.push(
                     Diagnostic::new(
                         &rule::SEMANTIC_AUTH_SETTING_INVALID,
                         format!(
-                            "`{}` reads `{}` here and `{}` for external tokens",
+                            "`{}` reads `{}` here and `{}` elsewhere",
                             scope.name, scope.token, first.token
                         ),
                     )
                     .at(scope.span.clone(), "another scope-token")
-                    .also(first.span.clone(), "declared for external tokens here")
+                    .also(first.span.clone(), "declared for another way in here")
                     .reason("A scope's name is how policy names it, `OAuthScope.<name>`, so it means one scope-token whichever token carries it.")
                     .next(format!(
                         "Give `{}:` the scope-token `{}`, or name it differently",
@@ -1790,12 +1890,441 @@ impl Reader<'_> {
                 continue;
             }
             merged.push(scope.clone());
-            kept_issued.push(scope);
+            if from_oauth {
+                kept_oauth += 1;
+            } else {
+                kept_issued.push(scope);
+            }
         }
-        if self.out.issued_scopes.is_some() {
+        if issued_written {
             self.out.issued_scopes = Some(kept_issued);
         }
+        if kept_oauth != oauth_count {
+            self.out.oauth_provider = None;
+            self.out
+                .methods
+                .retain(|method| method.method != AuthenticationMethod::OauthToken);
+        }
         self.out.scopes = Some(merged);
+    }
+
+    /// `oauth_provider: { issuer: config.<Url>  consent: "/oauth/consent"
+    /// scopes: { todos_read: { token: "todos:read"  description: "See your
+    /// todos" } } }` (area 8, "Acting as an OAuth provider"): `None` when
+    /// it doesn't read cleanly, each mistake reported.
+    fn oauth_provider(
+        &mut self,
+        path: &str,
+        span: &Span,
+        member: &ast::Member,
+    ) -> Option<OAuthProvider> {
+        let Some(list) = member.block() else {
+            self.out.problems.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_AUTH_SETTING_INVALID,
+                    "`oauth_provider:` isn't a block",
+                )
+                .at(span.clone(), "a block goes here")
+                .reason("Acting as an OAuth provider is declared as a block of its settings: the `issuer:` ID tokens name, the `consent:` page a person approves a client on, and the `scopes:` a client may ask for.")
+                .next("Write `oauth_provider: { issuer: config.<name>  consent: \"/oauth/consent\"  scopes: { ... } }`"),
+            );
+            return None;
+        };
+        let mut issuer = None;
+        let mut consent = None;
+        let mut scopes: Option<Vec<(Scope, String)>> = None;
+        let mut seen: Vec<String> = Vec::new();
+        let mut ok = true;
+        for (key, setting) in tree::members(Some(list)) {
+            let Some(name) = tree::name_text(&key) else {
+                continue;
+            };
+            let at = node_span(path, key.syntax());
+            if seen.contains(&name) {
+                ok = false;
+                self.out.problems.push(
+                    Diagnostic::new(
+                        &rule::SEMANTIC_AUTH_SETTING_INVALID,
+                        format!("`oauth_provider:` gives `{name}:` twice"),
+                    )
+                    .at(at, "repeated setting")
+                    .reason("Each of `oauth_provider:`'s settings is given once.")
+                    .next(format!("Remove the repeated `{name}:`")),
+                );
+                continue;
+            }
+            seen.push(name.clone());
+            let value = setting.value();
+            let value_span = value
+                .as_ref()
+                .map_or_else(|| at.clone(), |value| node_span(path, value.syntax()));
+            match name.as_str() {
+                "issuer" => {
+                    issuer = self.setting_for(
+                        path,
+                        &at,
+                        "issuer",
+                        value.as_ref(),
+                        jadpo_std::Builtin::Url,
+                        true,
+                    );
+                    ok &= issuer.is_some();
+                }
+                "consent" => {
+                    let text = match value.as_ref().map(crate::types::Const::from_expr) {
+                        Some(crate::types::Const::Str(text)) if site_path(&text) => Some(text),
+                        _ => None,
+                    };
+                    if text.is_none() {
+                        ok = false;
+                        self.out.problems.push(
+                            Diagnostic::new(
+                                &rule::SEMANTIC_AUTH_SETTING_INVALID,
+                                "`consent:` isn't a path on the application's site",
+                            )
+                            .at(value_span, "not a path")
+                            .reason("`consent:` is the frontend's page a person approves or refuses a client on, at the browser session's origin: a path starting with one `/`, with no query or fragment, such as `\"/oauth/consent\"`. The authorization sends the browser there with `?request=<id>`.")
+                            .next("Write the page's path, such as `consent: \"/oauth/consent\"`"),
+                        );
+                    }
+                    consent = text;
+                }
+                "scopes" => {
+                    let read = self.oauth_scopes(path, &at, &setting);
+                    ok &= read.is_some();
+                    scopes = read;
+                }
+                _ => {
+                    ok = false;
+                    let listed: Vec<String> = OAUTH_PROVIDER
+                        .iter()
+                        .map(|name| format!("`{name}:`"))
+                        .collect();
+                    self.out.problems.push(
+                        Diagnostic::new(
+                            &rule::SEMANTIC_AUTH_SETTING_UNKNOWN,
+                            format!("`{name}` isn't an `oauth_provider` setting"),
+                        )
+                        .at(at, "unknown setting")
+                        .reason(format!(
+                            "`oauth_provider:` takes {}. The runtime owns the endpoints, the keys and the tokens.",
+                            crate::and_list(&listed)
+                        ))
+                        .next(format!("Remove `{name}:`")),
+                    );
+                }
+            }
+        }
+        for (name, next) in [
+            (
+                "issuer",
+                "Add `issuer: config.<name>`, reading a `Url` setting: the address ID tokens name as their issuer",
+            ),
+            (
+                "consent",
+                "Add `consent: \"<path>\"`, the frontend's page a person approves a client on",
+            ),
+            (
+                "scopes",
+                "Add `scopes: { <name>: { token: \"<scope-token>\"  description: \"<what it lets a client do>\" } }`",
+            ),
+        ] {
+            if !seen.iter().any(|seen| seen == name) {
+                ok = false;
+                self.out.problems.push(
+                    Diagnostic::new(
+                        &rule::SEMANTIC_AUTH_SETTING_REQUIRED,
+                        format!("`oauth_provider:` has no `{name}:`"),
+                    )
+                    .at(span.clone(), format!("no `{name}:`"))
+                    .reason("Acting as an OAuth provider needs the `issuer:` ID tokens name, the `consent:` page a person approves a client on, and the `scopes:` a client may ask for, each shown to the person.")
+                    .next(next),
+                );
+            }
+        }
+        if !ok {
+            return None;
+        }
+        Some(OAuthProvider {
+            issuer: issuer?,
+            consent: consent?,
+            scopes: scopes?,
+            span: span.clone(),
+        })
+    }
+
+    /// `oauth_provider: { scopes: }`: each scope's name, its scope-token
+    /// and the description a person is shown, each scope a block. `None`
+    /// when any doesn't read cleanly, once reported.
+    fn oauth_scopes(
+        &mut self,
+        path: &str,
+        key: &Span,
+        member: &ast::Member,
+    ) -> Option<Vec<(Scope, String)>> {
+        let invalid = |at: Span, message: String, label: &str, next: String| {
+            Diagnostic::new(&rule::SEMANTIC_AUTH_SETTING_INVALID, message)
+                .at(at, label.to_string())
+                .reason("`scopes:` names each scope a client may ask for, its scope-token and what it lets the client do, which the consent page shows the person: `<name>: { token: \"<scope-token>\"  description: \"<text>\" }`. One name is one scope-token, in every way in that declares it.")
+                .next(next)
+        };
+        let Some(list) = member.block() else {
+            let at = member
+                .value()
+                .map_or_else(|| key.clone(), |value| node_span(path, value.syntax()));
+            self.out.problems.push(invalid(
+                at,
+                "`scopes:` isn't a block of scopes".to_string(),
+                "not a block",
+                "Write `scopes: { <name>: { token: \"<scope-token>\"  description: \"<text>\" } }`"
+                    .to_string(),
+            ));
+            return None;
+        };
+        let mut out: Vec<(Scope, String)> = Vec::new();
+        let mut ok = true;
+        for (name_node, entry) in tree::members(Some(list)) {
+            let Some(name) = tree::name_text(&name_node) else {
+                continue;
+            };
+            let at = node_span(path, name_node.syntax());
+            if let Some((first, _)) = out.iter().find(|(scope, _)| scope.name == name) {
+                ok = false;
+                self.out.problems.push(
+                    invalid(
+                        at,
+                        format!("`scopes:` names `{name}` twice"),
+                        "named again",
+                        format!("Remove the second `{name}:`"),
+                    )
+                    .also(first.span.clone(), "first named here"),
+                );
+                continue;
+            }
+            if !crate::case::is_lower_snake(&name) {
+                ok = false;
+                self.out.problems.push(invalid(
+                    at,
+                    format!("`{name}` isn't a scope's name"),
+                    "not in lower snake case",
+                    "Name it in lower snake case: lower case words joined by `_`".to_string(),
+                ));
+                continue;
+            }
+            let Some(block) = entry.block() else {
+                ok = false;
+                let value_at = entry
+                    .value()
+                    .map_or_else(|| at.clone(), |value| node_span(path, value.syntax()));
+                self.out.problems.push(invalid(
+                    value_at,
+                    format!("`{name}:` isn't a block"),
+                    "not `{ token: description: }`",
+                    format!(
+                        "Write `{name}: {{ token: \"<scope-token>\"  description: \"<text>\" }}`"
+                    ),
+                ));
+                continue;
+            };
+            let mut token = None;
+            let mut description = None;
+            for (part, value) in tree::members(Some(block)) {
+                let Some(part_name) = tree::name_text(&part) else {
+                    continue;
+                };
+                let part_at = node_span(path, part.syntax());
+                let text = match value.value().as_ref().map(crate::types::Const::from_expr) {
+                    Some(crate::types::Const::Str(text)) => Some(text),
+                    _ => None,
+                };
+                match part_name.as_str() {
+                    "token" => token = Some((text, part_at)),
+                    "description" => description = Some((text, part_at)),
+                    _ => {
+                        ok = false;
+                        self.out.problems.push(
+                            Diagnostic::new(
+                                &rule::SEMANTIC_AUTH_SETTING_UNKNOWN,
+                                format!("`{part_name}` isn't a scope's setting"),
+                            )
+                            .at(part_at, "unknown setting")
+                            .reason("A scope gives its `token:`, the scope-token a client asks for, and its `description:`, what the consent page tells the person it lets the client do.")
+                            .next(format!("Remove `{part_name}:`")),
+                        );
+                    }
+                }
+            }
+            let token = match token {
+                Some((Some(text), part_at)) => {
+                    if !jadpo_std::standard::security::OAUTH_SCOPE_ENTRY.accepts(&text) {
+                        ok = false;
+                        self.out.problems.push(invalid(
+                            part_at,
+                            format!("`{text}` isn't a scope-token"),
+                            "not an `OAuthScope`",
+                            format!("Give `{name}:` a scope-token of 1 to 256 printable ASCII characters other than a space, `\"` and `\\`"),
+                        ));
+                        continue;
+                    }
+                    if text == jadpo_std::oauth::OPENID {
+                        ok = false;
+                        self.out.problems.push(invalid(
+                            part_at,
+                            "`openid` is OpenID Connect's own scope".to_string(),
+                            "answered by the runtime",
+                            "Give the scope another scope-token: a client asks for `openid` to be told who signed in, which the runtime answers itself".to_string(),
+                        ));
+                        continue;
+                    }
+                    if let Some((first, _)) = out.iter().find(|(scope, _)| scope.token == text) {
+                        ok = false;
+                        self.out.problems.push(
+                            invalid(
+                                part_at,
+                                format!("`{name}` and `{}` both read `{text}`", first.name),
+                                "read again",
+                                format!(
+                                    "Remove `{name}:`, and name `OAuthScope.{}` where it is used",
+                                    first.name
+                                ),
+                            )
+                            .also(first.span.clone(), "first read here"),
+                        );
+                        continue;
+                    }
+                    text
+                }
+                Some((None, part_at)) => {
+                    ok = false;
+                    self.out.problems.push(invalid(
+                        part_at,
+                        format!("`{name}`'s `token:` isn't text"),
+                        "not text",
+                        "Give `token:` the scope-token in quotes".to_string(),
+                    ));
+                    continue;
+                }
+                None => {
+                    ok = false;
+                    self.out.problems.push(
+                        Diagnostic::new(
+                            &rule::SEMANTIC_AUTH_SETTING_REQUIRED,
+                            format!("`{name}:` has no `token:`"),
+                        )
+                        .at(at, "no `token:`")
+                        .reason("A scope gives the scope-token a client asks for it with.")
+                        .next("Add `token: \"<scope-token>\"`"),
+                    );
+                    continue;
+                }
+            };
+            let description = match description {
+                Some((Some(text), _)) if !text.trim().is_empty() => text,
+                Some((_, part_at)) => {
+                    ok = false;
+                    self.out.problems.push(invalid(
+                        part_at,
+                        format!("`{name}`'s `description:` isn't text"),
+                        "not text",
+                        "Give `description:` what the scope lets a client do, in quotes"
+                            .to_string(),
+                    ));
+                    continue;
+                }
+                None => {
+                    ok = false;
+                    self.out.problems.push(
+                        Diagnostic::new(
+                            &rule::SEMANTIC_AUTH_SETTING_REQUIRED,
+                            format!("`{name}:` has no `description:`"),
+                        )
+                        .at(at, "no `description:`")
+                        .reason("The consent page shows the person each scope a client asks for by its description, so they know what they let it do.")
+                        .next("Add `description: \"<what it lets a client do>\"`"),
+                    );
+                    continue;
+                }
+            };
+            out.push((
+                Scope {
+                    name,
+                    token,
+                    span: at,
+                },
+                description,
+            ));
+        }
+        if out.is_empty() && ok {
+            self.out.problems.push(invalid(
+                key.clone(),
+                "`scopes:` declares no scope".to_string(),
+                "empty",
+                "Declare each scope a client may ask for".to_string(),
+            ));
+            return None;
+        }
+        ok.then_some(out)
+    }
+
+    /// `oauth_provider:` read cleanly, kept when the browser session with
+    /// its `origin:` and the field encryption key it needs are declared,
+    /// and its store isn't D1's; with it, `oauth_token` is a way in.
+    fn oauth_ready(&mut self, read: OAuthProvider) {
+        let span = read.span.clone();
+        let session = self
+            .out
+            .method(AuthenticationMethod::BrowserSession)
+            .cloned();
+        match session.as_ref().map(|session| session.origin.is_some()) {
+            None => {
+                self.out.problems.push(
+                    Diagnostic::new(
+                        &rule::SEMANTIC_AUTH_SETTING_REQUIRED,
+                        "`oauth_provider:` needs a browser session",
+                    )
+                    .at(span, "no `browser_session:`")
+                    .reason("A person approves a client on the app's own consent page, signed in with a browser session at the origin its pages are served from.")
+                    .next("Declare `browser_session: { cookie: \"<name>\"  origin: config.<name> }`"),
+                );
+                return;
+            }
+            Some(false) => {
+                self.out.problems.push(
+                    Diagnostic::new(
+                        &rule::SEMANTIC_AUTH_SETTING_REQUIRED,
+                        "`oauth_provider:` needs the browser session's `origin:`",
+                    )
+                    .at(span, "no origin to send the person to")
+                    .reason("The authorization sends the browser to `consent:` at the origin `browser_session:`'s `origin:` reads from configuration (Configuration), never one the request names.")
+                    .next("Add `origin: config.<name>` to `browser_session:`, reading a `Url` setting"),
+                );
+                return;
+            }
+            Some(true) => {}
+        }
+        let key = crate::data::sealed::field_key(self.db, self.project);
+        if !key.written {
+            self.out.problems.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_AUTH_SETTING_REQUIRED,
+                    "`oauth_provider:` needs `field_encryption_key:`",
+                )
+                .at(span, "nothing to seal its key with")
+                .reason("ID tokens are signed with a key the runtime makes once and keeps sealed with the application's `field_encryption_key:`, as an encrypted field is.")
+                .next("Add `field_encryption_key: config.field_encryption_key` to `application { }` in `app.jadpo`, declare `field_encryption_key: EncryptionKey` in `config.jadpo`, and run `jadpo config set field_encryption_key --generate`"),
+            );
+            return;
+        }
+        self.out.methods.push(Method {
+            method: AuthenticationMethod::OauthToken,
+            built: true,
+            cookie: None,
+            // An access token's signed part, with a revocation delay, is
+            // signed with the browser session's key.
+            signing_key: session.and_then(|session| session.signing_key),
+            origin: None,
+        });
+        self.out.oauth_provider = Some(read);
     }
 
     /// External tokens use deployment-owned issuer and audience settings.
@@ -2022,6 +2551,19 @@ impl Reader<'_> {
         value: Option<&Expr>,
         needs: jadpo_std::Builtin,
     ) -> Option<String> {
+        self.setting_for(path, key, member, value, needs, false)
+    }
+
+    /// [`Self::setting`], for `oauth_provider:`'s `issuer:` when `oauth`.
+    fn setting_for(
+        &mut self,
+        path: &str,
+        key: &Span,
+        member: &str,
+        value: Option<&Expr>,
+        needs: jadpo_std::Builtin,
+        oauth: bool,
+    ) -> Option<String> {
         let at = value.map_or_else(|| key.clone(), |v| node_span(path, v.syntax()));
         let signing = needs == jadpo_std::Builtin::SigningKey;
         let declare = format!(
@@ -2042,7 +2584,11 @@ impl Reader<'_> {
                     &rule::SEMANTIC_AUTH_SETTING_INVALID,
                     format!("`{member}:` doesn't read a setting"),
                 ).at(at, "not `config.<name>`")
-                 .reason("An external token's issuer and audience come from deployment configuration, never source or the token itself.")
+                 .reason(if oauth {
+                     "The issuer ID tokens name is the address the app's own endpoints are served from, which differs from one deployment to the next, so it comes from deployment configuration, never source."
+                 } else {
+                     "An external token's issuer and audience come from deployment configuration, never source or the token itself."
+                 })
                  .next(declare));
                 return None;
             }
@@ -2050,22 +2596,22 @@ impl Reader<'_> {
                 (true, true) => (
                     "A signing key is written in the source".to_string(),
                     "a secret in source",
-                    "A signing key comes only from secret configuration (area 10), so it never lands in the repository, a log or a review.",
+                    "A signing key comes only from secret configuration (Configuration), so it never lands in the repository, a log or a review.",
                 ),
                 (false, true) => (
                     "A browser session's origin is written in the source".to_string(),
                     "written in source",
-                    "A browser session's origin is the address its pages are served from, which differs from one deployment to the next, so it is a `Url` setting (area 10).",
+                    "A browser session's origin is the address its pages are served from, which differs from one deployment to the next, so it is a `Url` setting (Configuration).",
                 ),
                 (true, false) => (
                     "`signing_key:` doesn't read a setting".to_string(),
                     "not `config.<name>`",
-                    "A signing key comes only from secret configuration (area 10): a `SigningKey` setting, read as `config.<name>`.",
+                    "A signing key comes only from secret configuration (Configuration): a `SigningKey` setting, read as `config.<name>`.",
                 ),
                 (false, false) => (
                     "`origin:` doesn't read a setting".to_string(),
                     "not `config.<name>`",
-                    "A browser session's origin is a `Url` setting (area 10), read as `config.<name>`.",
+                    "A browser session's origin is a `Url` setting (Configuration), read as `config.<name>`.",
                 ),
             };
             self.out.problems.push(
@@ -2081,9 +2627,13 @@ impl Reader<'_> {
             let lookup = Lookup::new(self.db, self.project);
             if lookup.base_prim(&found.ty) != Some(needs) {
                 let reason = if member == "issuer" || member == "audience" {
-                    "An external token reads its issuer from a `Url` setting and its audience from a `Text` setting."
+                    if oauth {
+                        "The issuer ID tokens name is a `Url` setting: the scheme, host and port the app's own endpoints are served from."
+                    } else {
+                        "An external token reads its issuer from a `Url` setting and its audience from a `Text` setting."
+                    }
                 } else if signing {
-                    "A signing key is a `SigningKey` setting: secret, at least 32 characters, and rotates by moving the old value to the variable with `_PREVIOUS` after its name (area 10)."
+                    "A signing key is a `SigningKey` setting: secret, at least 32 characters, and rotates by moving the old value to the variable with `_PREVIOUS` after its name (Configuration)."
                 } else {
                     "A browser session's origin is a `Url` setting: the scheme, host and port its pages are served from, such as `https://app.example`, which a cookie write's `Origin` must be."
                 };
@@ -2933,18 +3483,6 @@ impl Reader<'_> {
             return None;
         }
         Some(field_name)
-    }
-
-    fn later(&mut self, span: Span, what: &str, why: &str) {
-        self.out.problems.push(
-            Diagnostic::new(
-                &rule::TOOLCHAIN_NOT_BUILT_YET,
-                format!("{what} isn't built yet"),
-            )
-            .at(span, "decided, not built")
-            .reason(format!("{why}."))
-            .next(format!("Leave {what} out for now")),
-        );
     }
 }
 

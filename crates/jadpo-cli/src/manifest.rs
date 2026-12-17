@@ -38,7 +38,7 @@ use std::path::PathBuf;
 
 use jadpo_check::deployables::{Deployable, Deployables};
 use jadpo_diag::{Decider, Diagnostic, nearest, rule};
-use jadpo_graph::manifest::{Build, build_manifest};
+use jadpo_graph::manifest::{Build, Role, build_manifest};
 use jadpo_runtime::config::Variables;
 use jadpo_term::{Block, Fact, Json, Outcome, Row, RowState, Screen};
 
@@ -84,6 +84,40 @@ pub fn manifest(call: &Call) -> Reply {
             "Run `jadpo manifest send`".to_string(),
         )),
     }
+}
+
+/// `deployable`'s build as the manifest protocol gives it: what it reaches
+/// with a place, its roles and what each sees (chunk O4), and the control
+/// flow its requests' paths decode against (chunk E1).
+pub(crate) fn protocol_manifest(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    graph: &jadpo_graph::Graph,
+    deployable: &Deployable,
+    program: &stamp::Program,
+) -> jadpo_graph::json::Value {
+    let reached = jadpo_check::deployables::reached(db, project, deployable);
+    // Each role and what it sees, from the app's own policy (chunk O4).
+    let roles: Vec<Role> =
+        jadpo_check::policy::sight::sights(db, project, deployable, &reached.callables)
+            .into_iter()
+            .map(|sight| Role {
+                role: sight.role,
+                sees: sight.sees,
+            })
+            .collect();
+    build_manifest(
+        graph,
+        &Build {
+            deployable: &deployable.name,
+            target: deployable.builds_for().name(),
+            build: &program.build,
+            compiler: VERSION,
+        },
+        &reached.callables,
+        &roles,
+        &program.plan.control_flow(),
+    )
 }
 
 fn arguments(message: String, reason: String, next: String) -> Diagnostic {
@@ -202,18 +236,7 @@ fn send(call: &Call) -> Reply {
     };
     let mut sent = Vec::new();
     for (deployable, program) in &programs {
-        let reached = jadpo_check::deployables::reached(db, project, deployable);
-        let body = build_manifest(
-            graph,
-            &Build {
-                deployable: &deployable.name,
-                target: deployable.builds_for().name(),
-                build: &program.build,
-                compiler: VERSION,
-            },
-            &reached.callables,
-        )
-        .to_text();
+        let body = protocol_manifest(db, project, graph, deployable, program).to_text();
         let refused = |why: String| {
             let before = if sent.is_empty() {
                 String::new()

@@ -1,0 +1,114 @@
+/// The models Gemini serves through this package, as Google's own pages
+/// gave them on 2026-12-01: the models overview and each model's page
+/// for its context window, the embeddings guide for its embedding
+/// models', and the pricing page for standard prices. They need
+/// refreshing whenever Google changes them; a model either table leaves
+/// out isn't checked or priced.
+library models {
+    /// Each model's context window, in tokens: 1,048,576 where the
+    /// model's page gives it, the overview's 1M taken as 1,000,000 where
+    /// only it does, and each embedding model's input limit.
+    constant context_windows: List<ModelContext> = [
+        ModelContext {
+            model: "gemini-4-hydrogen"
+            tokens: 1048576
+        },
+        ModelContext {
+            model: "gemini-4-carbon"
+            tokens: 1000000
+        },
+        ModelContext {
+            model: "gemini-4-neon"
+            tokens: 1000000
+        },
+        ModelContext {
+            model: "gemini-4-argon"
+            tokens: 1000000
+        },
+        ModelContext {
+            model: "gemini-3.8-flash"
+            tokens: 1048576
+        },
+        ModelContext {
+            model: "gemini-embedding-2"
+            tokens: 8192
+        },
+        ModelContext {
+            model: "gemini-embedding-001"
+            tokens: 2048
+        }
+    ]
+
+    /// Each model's standard price per million tokens, in US dollars, as
+    /// the pricing page gave it on 2026-12-01: input, cached input and
+    /// output, thinking included in output. Gemini 3.8 Flash's rise on
+    /// 2027-01-01 is its second row. An embedding model's text input is
+    /// its only price. Batch, flex and priority prices and the context
+    /// cache's storage aren't held.
+    constant prices: List<ModelPrice> = [
+        ModelPrice {
+            model: "gemini-4-hydrogen"
+            currency: Currency.usd
+            input: 1.50
+            cached: 0.075
+            output: 7.50
+            from: "2026-12-01"
+        },
+        ModelPrice {
+            model: "gemini-4-carbon"
+            currency: Currency.usd
+            input: 4.00
+            cached: 0.20
+            output: 20.00
+            from: "2026-12-01"
+        },
+        ModelPrice {
+            model: "gemini-4-neon"
+            currency: Currency.usd
+            input: 3.00
+            cached: 0.15
+            output: 15.00
+            from: "2026-12-01"
+        },
+        ModelPrice {
+            model: "gemini-4-argon"
+            currency: Currency.usd
+            input: 4.00
+            cached: 0.20
+            output: 20.00
+            from: "2026-12-01"
+        },
+        ModelPrice {
+            model: "gemini-3.8-flash"
+            currency: Currency.usd
+            input: 0.75
+            cached: 0.075
+            output: 3.75
+            from: "2026-12-01"
+        },
+        ModelPrice {
+            model: "gemini-3.8-flash"
+            currency: Currency.usd
+            input: 1.50
+            cached: 0.15
+            output: 7.50
+            from: "2027-01-01"
+        },
+        ModelPrice {
+            model: "gemini-embedding-2"
+            currency: Currency.usd
+            input: 0.20
+            cached: 0.20
+            output: 0.00
+            from: "2026-12-01"
+        },
+        ModelPrice {
+            model: "gemini-embedding-001"
+            currency: Currency.usd
+            input: 0.15
+            cached: 0.15
+            output: 0.00
+            from: "2026-12-01"
+        }
+    ]
+}

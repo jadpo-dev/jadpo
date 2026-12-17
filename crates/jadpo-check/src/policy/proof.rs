@@ -19,11 +19,19 @@
 //! always keeps is the tenant: a reference between two of its records
 //! points inside it, checked on every write that sets it (chunk 4.7), so
 //! what a caller holds in a record's tenant they hold in its parent's.
+//!
+//! A grant that holds only while the record's own fields say so (`when:`)
+//! proves what the grant proves on that record and nothing on another,
+//! but who the caller is. Another record's grant is one relation: whoever
+//! passed `ShoppingList.read(list_id)` on a record passes the list's
+//! `read:` on the list it points at, and a link entity's record reached
+//! that way passes `ShoppingList.read(ListEntry.item_id)` on the item it
+//! joins (chunk F6).
 
 use jadpo_db::{Db, Project};
 use jadpo_std::http::PrincipalKind;
 
-use super::{Effect, Grant, LineGate, Policies};
+use super::{Effect, Grant, Hop, LineGate, Policies};
 use crate::data::Entities;
 use crate::lookups::Lookup;
 use crate::types::{Def, TypeView};
@@ -46,6 +54,10 @@ pub enum Fact {
     /// to, which its lifecycle may hide (area 6, "Hidden parents"): a
     /// membership read this way may not be current, so it proves no role.
     MaybeHidden,
+    /// They pass the record's own list for this effect: they reached a
+    /// record whose grant names this one's through its reference to it,
+    /// `ShoppingList.read(list_id)` (chunk F6).
+    Passed(Effect),
 }
 
 /// Everything known of a caller who passed one grant.
@@ -248,14 +260,23 @@ impl<'a> Prover<'a> {
     fn proves(&self, facts: &Facts, target: &Grant) -> bool {
         match target {
             Grant::Public => true,
-            Grant::Signed => facts.iter().any(|fact| {
-                matches!(
-                    fact,
-                    Fact::Member(_)
-                        | Fact::Grant(Grant::Caller { .. } | Grant::Role { .. } | Grant::Signed)
-                )
+            Grant::Signed => facts.iter().any(|fact| match fact {
+                Fact::Member(_) => true,
+                Fact::Grant(grant) => matches!(
+                    grant.unconditional(),
+                    Grant::Caller { .. } | Grant::Role { .. } | Grant::Signed
+                ),
+                _ => false,
             }),
-            other => facts.contains(&Fact::Grant(other.clone())),
+            // A grant that held only while the record said so still let
+            // its caller in on this record (chunk F6).
+            other => facts.iter().any(|fact| match fact {
+                Fact::Grant(Grant::When { grant, .. }) => {
+                    fact == &Fact::Grant(other.clone()) || **grant == *other
+                }
+                Fact::Grant(grant) => grant == other,
+                _ => false,
+            }),
         }
     }
 
@@ -284,6 +305,17 @@ impl<'a> Prover<'a> {
     /// membership held in the tenant, through its tenancy's reference.
     fn proves_on(&self, entity: &str, facts: &Facts, grants: &[Grant]) -> bool {
         if self.proves_any(facts, grants) {
+            return true;
+        }
+        // Reached through another record's grant on this one's own list
+        // for an effect: `grants` lets in everyone that list does.
+        if facts.iter().any(|fact| match fact {
+            Fact::Passed(effect) => {
+                let own = self.grants(entity, *effect);
+                !own.is_empty() && own.iter().all(|grant| grants.contains(grant))
+            }
+            _ => false,
+        }) {
             return true;
         }
         let Some(tenancy) = self
@@ -322,14 +354,23 @@ impl<'a> Prover<'a> {
         let tenants = &self.policies.root().tenant_memberships;
         facts.iter().any(|fact| match fact {
             Fact::Tenant => true,
-            Fact::Grant(Grant::Role {
-                membership,
-                via: Some(via),
-                ..
-            }) => tenants.contains(membership) && *via == tenancy.via,
+            Fact::Grant(grant) => match grant.unconditional() {
+                Grant::Role {
+                    membership,
+                    via: Some(via),
+                    ..
+                } => tenants.contains(membership) && *via == tenancy.via,
+                _ => false,
+            },
             Fact::Member(membership) => tenancy.via == "id" && tenants.contains(membership),
             _ => false,
         })
+    }
+
+    /// Whether `facts` show the caller passes one of `grants`, a field's
+    /// own list, on a record of `entity`.
+    pub fn passes_any(&self, entity: &str, facts: &Facts, grants: &[Grant]) -> bool {
+        self.proves_on(entity, facts, grants)
     }
 
     /// Whether `facts` show the caller passes `grants` on a record of
@@ -444,6 +485,43 @@ impl<'a> Prover<'a> {
                         Some(_) => {}
                     }
                 }
+                // A condition on this record says nothing of another: only
+                // who the caller is goes along (chunk F6).
+                Fact::Grant(Grant::When { grant, .. }) => {
+                    for fact in caller_facts(grant) {
+                        push(fact);
+                    }
+                }
+                // Whoever passed `ShoppingList.read(list_id)` here passes
+                // the list's own `read:` on the list it points at, and a
+                // link's record reached that way passes the grant its
+                // linked record names through it (chunk F6).
+                Fact::Grant(Grant::Through {
+                    entity: far,
+                    effect,
+                    hop: Hop::Reference(reference),
+                }) => {
+                    if reference == via && far == to {
+                        push(Fact::Passed(*effect));
+                    }
+                    let linked = Grant::Through {
+                        entity: far.clone(),
+                        effect: *effect,
+                        hop: Hop::Link {
+                            entity: from.to_string(),
+                            this: via.to_string(),
+                            far: reference.clone(),
+                        },
+                    };
+                    let named = self
+                        .policies
+                        .entity(to)
+                        .is_some_and(|policy| policy.every_grant().any(|grant| *grant == linked));
+                    if named {
+                        push(Fact::Grant(linked));
+                    }
+                }
+                Fact::Grant(Grant::Through { .. }) | Fact::Passed(_) => {}
                 Fact::Member(_) => push(Fact::Grant(Grant::Signed)),
                 Fact::Fresh | Fact::MaybeHidden => {}
                 Fact::Tenant if inside.is_some() => push(Fact::Tenant),
@@ -461,6 +539,108 @@ impl<'a> Prover<'a> {
                     if follows && is_tenant {
                         push(Fact::Tenant);
                     }
+                }
+            }
+        }
+        out
+    }
+
+    /// What a caller with `facts` on a record of `parent` is known to pass
+    /// on any record of `child` whose reference `via` points at it (area 5,
+    /// "Totals the runtime keeps"; chunk Q17): what holds of them whatever
+    /// the record, and their tenant, when the reference keeps the child in
+    /// the parent's. Nothing about who the parent's record names says who
+    /// a child's does.
+    pub fn down(&self, parent: &str, via: &str, child: &str, facts: &Facts) -> Facts {
+        let mut out: Facts = Vec::new();
+        let mut push = |fact: Fact| {
+            if !out.contains(&fact) {
+                out.push(fact);
+            }
+        };
+        let theirs = self
+            .policies
+            .entity(child)
+            .and_then(|policy| policy.tenancy.as_ref());
+        let own = self
+            .policies
+            .entity(parent)
+            .and_then(|policy| policy.tenancy.as_ref());
+        // The child's tenant is the parent's: the reference keeps it there,
+        // or the parent is the tenant and the child belongs to it by it.
+        let shared = match (own, theirs) {
+            (Some(_), Some(_)) if self.policies.kept_in_tenant(child, parent).is_some() => true,
+            (Some(own), Some(theirs)) => own.via == "id" && theirs.via == via,
+            _ => false,
+        };
+        let tenants = &self.policies.root().tenant_memberships;
+        for fact in facts {
+            match fact {
+                Fact::Grant(grant @ (Grant::Public | Grant::Signed | Grant::System)) => {
+                    push(Fact::Grant(grant.clone()));
+                }
+                Fact::Grant(Grant::Role {
+                    membership,
+                    role,
+                    via: None,
+                }) => {
+                    push(Fact::Grant(Grant::Role {
+                        membership: membership.clone(),
+                        role: role.clone(),
+                        via: None,
+                    }));
+                }
+                Fact::Grant(Grant::Role {
+                    membership,
+                    role,
+                    via: Some(through),
+                }) => {
+                    push(Fact::Grant(Grant::Signed));
+                    // A role held in the parent's tenant is held in the
+                    // child's, when they share it.
+                    if shared
+                        && tenants.contains(membership)
+                        && let (Some(own), Some(theirs)) = (own, theirs)
+                        && *through == own.via
+                    {
+                        push(Fact::Grant(Grant::Role {
+                            membership: membership.clone(),
+                            role: role.clone(),
+                            via: Some(theirs.via.clone()),
+                        }));
+                    }
+                }
+                Fact::Grant(Grant::Caller { .. }) | Fact::Member(_) => {
+                    push(Fact::Grant(Grant::Signed));
+                }
+                Fact::Grant(Grant::When { grant, .. }) => {
+                    for fact in caller_facts(grant) {
+                        push(fact);
+                    }
+                }
+                Fact::Grant(Grant::Through { .. }) | Fact::Passed(_) => {}
+                Fact::Tenant if shared => push(Fact::Tenant),
+                Fact::Tenant | Fact::Fresh | Fact::MaybeHidden => {}
+            }
+        }
+        // A child naming its parent's grant through the reference it was
+        // read by, `ShoppingList.read(list_id)`, lets in whoever passed
+        // that grant on the parent (chunk F6).
+        if let Some(policy) = self.policies.entity(child) {
+            for grant in policy.every_grant() {
+                let Grant::Through {
+                    entity,
+                    effect,
+                    hop: Hop::Reference(reference),
+                } = grant
+                else {
+                    continue;
+                };
+                if entity == parent
+                    && reference == via
+                    && self.proves_on(parent, facts, &self.grants(parent, *effect))
+                {
+                    push(Fact::Grant(grant.clone()));
                 }
             }
         }
@@ -551,6 +731,23 @@ impl<'a> Prover<'a> {
             Grant::Signed => "anyone signed in".to_string(),
             Grant::Public => "anyone at all".to_string(),
             Grant::System => "schedules and subscribers".to_string(),
+            Grant::When { grant, test, .. } => {
+                format!("{} while `{test}`", self.described(grant))
+            }
+            Grant::Through {
+                entity,
+                effect,
+                hop,
+            } => match hop {
+                Hop::Reference(via) => format!(
+                    "whoever may {} the `{entity}` `{via}` points at",
+                    effect.word()
+                ),
+                Hop::Link { entity: link, .. } => format!(
+                    "whoever may {} a `{entity}` a `{link}` joins it to",
+                    effect.word()
+                ),
+            },
         }
     }
 
@@ -600,5 +797,17 @@ impl<'a> Prover<'a> {
                 )
             )
         }
+    }
+}
+
+/// What passing `grant` on one record says of the caller on any other:
+/// who they are, never what the record holds (chunk F6).
+pub(crate) fn caller_facts(grant: &Grant) -> Vec<Fact> {
+    match grant {
+        Grant::Public | Grant::Signed | Grant::System => vec![Fact::Grant(grant.clone())],
+        Grant::Role { via: None, .. } => vec![Fact::Grant(grant.clone())],
+        Grant::Caller { .. } | Grant::Role { .. } => vec![Fact::Grant(Grant::Signed)],
+        Grant::When { grant, .. } => caller_facts(grant),
+        Grant::Through { .. } => Vec::new(),
     }
 }

@@ -51,6 +51,7 @@ provider {
 public type PayRequest = Object {
     reference: Text {
         max_length: 40
+        personal: none
     }
 }
 ```
@@ -147,6 +148,7 @@ provider {
 public type PayRequest = Object {
     reference: Text {
         max_length: 40
+        personal: none
     }
 }
 ```
@@ -258,6 +260,7 @@ provider {
 public type PayRequest = Object {
     reference: Text {
         max_length: 40
+        personal: none
     }
 }
 ```
@@ -339,6 +342,7 @@ provider {
 public type PayRequest = Object {
     reference: Text {
         max_length: 40
+        personal: none
     }
 }
 ```

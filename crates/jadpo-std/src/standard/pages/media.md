@@ -183,8 +183,9 @@ SubtitleCue { start: 1s end: 4s text: "Never drink liquid nitrogen." }
 
 An age rating and the body that gave it: `BBFC 12A`.
 
-Use it for films and games. The rating has to be one of that body's own categories, so
-`BBFC PG-13` is refused.
+Use it for films, games and television. The rating has to be one of that body's own
+categories, written as the body writes it, so `BBFC PG-13` and `ACB MA15+` are refused
+and `ACB MA 15+` is read.
 
 ```jadpo
 ContentRating { scheme: ContentRatingScheme.bbfc rating: "12A" }
@@ -192,10 +193,13 @@ ContentRating { scheme: ContentRatingScheme.bbfc rating: "12A" }
 
 # ContentRatingScheme
 
-A body that rates films or games for age: `BBFC`, `MPA`, `PEGI` or `ESRB`.
+A body that rates films, games or television for age: `BBFC`, `PEGI`, `ACB`, `US-TV`.
 
 Use it as part of a `ContentRating`, or to choose which ratings to show in a country.
 
 ```jadpo
 ContentRatingScheme.bbfc
 ```
+
+- The bodies are `BBFC`, `MPA`, `PEGI`, `ESRB`, `USK`, `ACB` and `US-TV`, US
+  television's Parental Guidelines.

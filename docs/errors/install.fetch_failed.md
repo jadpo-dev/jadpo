@@ -1,6 +1,6 @@
 # `install.fetch_failed`
 
-Installing a package couldn't read its git repository, or found no release there at the tag you gave.
+Installing a package couldn't read its git repository, or found no release there at the tag you gave, or couldn't read another Jadpo app's API.
 
 ## Why Jadpo refuses it
 
@@ -41,6 +41,16 @@ tags the repository has, and the next step is to give one of them, or to
 tag the release in the package's repository after `jadpo package check`
 passes.
 
+Adding another Jadpo app's package reads that app's API instead
+([Packages from other Jadpo apps](../language/11-integrations.md#packages-from-other-jadpo-apps)).
+From a folder, the app there has to check cleanly and have routes, and
+the error says `` `../depot`'s API can't be read `` or
+`` `../depot` has no API to call ``. From an address, the document
+at `<address>/openapi.json` has to be fetched: a `401` or `403` says
+whether `JADPO_PACKAGE_KEY` was set, and a redirect, which is never
+followed, an address on another machine over plain `http://`, a `404`
+and a server that doesn't answer each say so in the reason.
+
 ## How to fix it
 
 **If the address or your access was wrong**, run the command again with
@@ -63,6 +73,18 @@ jadpo package add github.com/acme/postcodes@v2.0.0
 
 The package is installed at that tag's commit, and the lock records the
 repository, the tag and the commit.
+
+**If another app's API couldn't be read**, run `jadpo check` in its
+folder and fix what it says, or, for an address, set `JADPO_PACKAGE_KEY`
+to a service key the API accepts and check the address is the API's,
+then add it again:
+
+```sh
+JADPO_PACKAGE_KEY=… jadpo package add https://api.depot.example
+```
+
+The package is made from the document the API serves, and the lock
+records the address as its `app` source.
 
 ## Related
 

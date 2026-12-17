@@ -43,6 +43,7 @@ never `count(items)`.
 | `csv` | CSV files, read and written through batches | 2 | [Batches](12-jobs-and-events.md#batches) |
 | `tsv` | TSV files, CSV's tab-separated form | 2 | [Batches](12-jobs-and-events.md#batches) |
 | `json_lines` | JSON Lines files, one value per line | 2 | [Batches](12-jobs-and-events.md#batches) |
+| `icalendar` | Calendar files of `CalendarEvent`s | 1 | This page |
 | `temporal` | Instants, dates, local times, zones, formats, recurrence | 24 (21 from Dates and times) | [Zones and local times](10-configuration-and-time.md#zones-and-local-times) and this page |
 | `locale` | Choosing a supported locale | 1 | [Choosing a locale from a request](10-configuration-and-time.md#choosing-a-locale-from-a-request) |
 | `colour` | Converting `Colour` between spaces, contrast | 5 | This page |
@@ -51,9 +52,9 @@ never `count(items)`.
 | `media` | Fitting dimensions | 1 | This page |
 | `markup` | Markdown and HTML, made safe | 3 | This page |
 
-There are 178 operations in all: 28 defined on the Values and types,
+There are 179 operations in all: 28 defined on the Values and types,
 Logic, and Dates and times pages, 8 file helpers defined with
-[batches](12-jobs-and-events.md#batches), and 142
+[batches](12-jobs-and-events.md#batches), and 143
 defined here. Operators are counted apart, in
 [the standard operator table](#the-standard-operator-table). Operations
 on geometry and AI are counted on the [Geospatial](20-geospatial.md) and
@@ -723,7 +724,7 @@ The encodings each release writes, as its release notes list them:
 | Encoding | Release | What it changed |
 |---|---|---|
 | 1 | 0.1.0 | The first: every standard type's forms as its golden file holds them |
-| 2 | the next | `Jwk` holds `key_ops`, sent as RFC 7517's member and stored in a `text[]` column of its own; encoding 1's `Jwk` reads as `none` there |
+| 2 | the next | `Jwk` holds `key_ops`, sent as RFC 7517's member and stored in a `text[]` column of its own; encoding 1's `Jwk` reads as `none` there; `PhoneKind` is new, written as its variant's name |
 
 - **What a golden file pins.** For each valid example of the type: its
   canonical text (`none` for a type with no single text form, or for a
@@ -851,6 +852,16 @@ gives: the fix ends by naming `jadpo acceptance new swap_<name>`.
   nothing to decide: each part of the standard type is read from the
   member the swap renamed, by the part's own reader, then kept and checked
   by the field's rules. `changes.jadpo` says so in a comment.
+- **Inside a value kept as JSON.** A swapped type held inside a
+  structured value, as in a `List<Slot>` or an object holding a `Slot`,
+  is converted where it is: the value stays in its column, each such
+  object in it is read as above, and the whole value is then read by the
+  field's type now, as a request's body is, and written back in place.
+  A value its type already reads is left as it is.
+- **Held as text.** A type that held text in a column of its own, as a
+  `type.standard_clash` on a `Text` does, moves to the standard type's
+  columns, each stored text read whole by the standard type's own reader,
+  the one every boundary reads it with.
 - **A value that doesn't convert** stops the migration at its record,
   naming the record's key and the rule, never the value, as any backfill
   that faults does. A `backfill:` written for the field replaces the
@@ -998,12 +1009,14 @@ acceptances a person gives
 
 Each standard type records the release it ships in, as
 `major.minor.patch`. Every type built before Jadpo's first release
-carries `0.1.0`, the workspace's version. The names each release adds,
-as its release notes list them:
+carries `0.1.0`, the workspace's version. A type added since the last
+release carries the next minor release, the one that will ship it. The
+names each release adds, as its release notes list them:
 
 | Release | Standard types it adds |
 |---|---|
 | 0.1.0 | `AbaRoutingNumber`, `Allergen`, `AltText`, `Angle`, `ApiKey`, `Area`, `AspectRatio`, `AudioCodec`, `BankAccount`, `Barcode`, `BasisPoints`, `BearerToken`, `Bearing`, `Bic`, `Bitrate`, `BloodGlucose`, `BloodPressure`, `BloodType`, `BookingReference`, `BoundingBox`, `CabinClass`, `CalendarDate`, `CalendarEvent`, `CalendarPeriod`, `CallingCode`, `CardBin`, `CardBrand`, `CardExpiry`, `Carrier`, `CefrLevel`, `Certificate`, `ChatMessage`, `ChatRole`, `Cidr`, `Circle`, `ClothingSize`, `ClothingSizeSystem`, `Colour`, `Concentration`, `ContainerImage`, `ContainerNumber`, `ContentRating`, `ContentRatingScheme`, `Continent`, `Cookie`, `Country`, `CountrySubdivision`, `Crs`, `Currency`, `Current`, `Cve`, `DataSize`, `DateRange`, `Digest`, `Dimensions`, `Discount`, `Doi`, `DomainName`, `DosageInstruction`, `Dose`, `DrivingLicenceNumber`, `Duration`, `Ean13`, `EastingNorthing`, `Email`, `EmailWithName`, `Embedding`, `Emoji`, `EncryptedValue`, `Energy`, `EpcRating`, `ExchangeRate`, `ExifOrientation`, `FamilyName`, `Feature`, `FeatureCollection`, `FileName`, `FilePath`, `FileType`, `FlightNumber`, `Fraction`, `FrameRate`, `Frequency`, `Geohash`, `Geometry`, `GitRef`, `GivenName`, `H3Cell`, `Hash`, `HeartRate`, `Hmac`, `Hostname`, `HsCode`, `Html`, `HttpHeaderName`, `HttpMethod`, `HttpStatus`, `IataAirline`, `IataAirport`, `Iban`, `IcaoAirport`, `Icd10Code`, `IdempotencyKey`, `IdentityDocument`, `IdentityDocumentKind`, `Illuminance`, `ImageDimensions`, `Imei`, `Incoterm`, `Insets`, `Instant`, `InstantRange`, `InterestRate`, `InterestRateBasis`, `InvoiceNumber`, `IpAddress`, `Isbn`, `Isin`, `IsoWeek`, `JsonPointer`, `Jurisdiction`, `Jwk`, `Jwt`, `JwtClaims`, `Language`, `Latitude`, `LawfulBasis`, `Lei`, `Length`, `LineString`, `LocalDateTime`, `LocalTime`, `Locale`, `LocalisedText`, `LogLevel`, `Longitude`, `LotNumber`, `MacAddress`, `MapTile`, `Markdown`, `MaskedCardNumber`, `Mass`, `ModelId`, `Money`, `Month`, `Mpan`, `Mprn`, `MultiLineString`, `MultiPoint`, `MultiPolygon`, `Nationality`, `NetworkPort`, `NhsNumber`, `OAuthScope`, `OidcClaims`, `OneTimeCode`, `OpeningHours`, `Orcid`, `PackageUrl`, `PaperSize`, `PassportNumber`, `Password`, `PasswordCheck`, `PasswordHash`, `PasswordPolicy`, `PaymentCardNumber`, `PaymentReference`, `Percentage`, `PersonName`, `PhoneExtension`, `PhoneNumber`, `Point`, `Polygon`, `PostalAddress`, `PostalCode`, `Power`, `Pressure`, `Price`, `ProblemDetails`, `PublicKey`, `PushToken`, `Quarter`, `Range`, `Rating`, `Ratio`, `Rect`, `RecurrenceRule`, `RegularExpression`, `RelativeUrl`, `RichText`, `RichTextBlock`, `RichTextMark`, `RichTextSpan`, `RouteOfAdministration`, `SecretText`, `SemanticVersion`, `SerialNumber`, `ShoeSize`, `ShoeSizeSystem`, `Sku`, `Slug`, `SnomedConcept`, `SoundLevel`, `SpanId`, `SpdxLicence`, `Speed`, `Sscc`, `SubtitleCue`, `TaxId`, `TaxRate`, `Temperature`, `TemperatureDifference`, `Tenure`, `TextDirection`, `Timecode`, `TokenCount`, `TokenUsage`, `TotpSecret`, `TraceId`, `TraceParent`, `TrackingNumber`, `UkAccountNumber`, `UkCompanyNumber`, `UkNationalInsuranceNumber`, `UkSortCode`, `UkUtr`, `Ulid`, `UnLocode`, `UnNumber`, `UnitPrice`, `UnitQuantity`, `UpcA`, `Uprn`, `Url`, `UrlPath`, `UsEin`, `UsSsn`, `UserAgent`, `Username`, `UtcOffset`, `UtmParameters`, `Uuid`, `VatNumber`, `Vector`, `VehicleRegistration`, `VersionRange`, `VideoCodec`, `VideoResolution`, `Vin`, `Voltage`, `Volume`, `WebAuthnCredential`, `WebOrigin`, `Weekday`, `WritingScript`, `Year`, `YearMonth`, `Zone`, `ZonedTime` |
+| 0.8.0 | `PhoneKind` |
 
 The example of `type.standard_clash` is under [Errors](#errors). The
 editor's quick fix is titled "Swap for the standard ...". It is
@@ -1044,6 +1057,22 @@ test "calls through the standard library" {
   the error `semantic.standard_operation_moved` where it is resolved,
   with an edit to the new name. Meanwhile it is checked as the operation
   it moved to.
+- **One name for each operation, and a name from another language says
+  which.** The library never adds a second name for an operation, so
+  `list.length(items)` is [`semantic.unknown_callee`](../errors/semantic.unknown_callee.md),
+  and since `length` is what other languages call `list.count`, the error
+  says so and its edit writes `list.count`. A short list of the names
+  other languages use for the operations `list`, `set`, `map` and `text`
+  have is kept beside the library (`jadpo_std::other_names`), and a name
+  on it is never callable. Where the operation takes more than the call
+  has, as `list.sort_by` takes the key to sort by, the error names the
+  operation and offers no edit. The same name in another case or with its
+  underscores moved (`groupBy` for `group_by`) is the operation itself.
+  A bare name several namespaces answer to, such as `length` (`text.length`,
+  `geo.length`, and `list.count` in other languages), is
+  [`semantic.standard_operation_qualification`](../errors/semantic.standard_operation_qualification.md),
+  and the operation it points to is the one that fits the call's first
+  value; where the value's type isn't known, the error names each.
 - **Pure, with one named exception.** Each operation gives the same
   result for the same arguments, in the interpreter and on every compiled
   target, and may be called in a function. The exception is randomness:
@@ -1154,6 +1183,7 @@ and isn't repeated.
 | Money and payments | `money` | 8 |
 | Physical quantities | `units` | 3 |
 | Time and calendar additions | `temporal` | 24 (21 from Dates and times) |
+| Calendar files | `icalendar` | 1 |
 | Text | `text` | 21 |
 | Text formats | `markup` | 3 |
 | Hashing and cryptography | `hash`, `crypto` | 11 |
@@ -2011,12 +2041,14 @@ that changes a map gives you a new one.
 - **Walk a map through its keys:** `for key in map.keys(prices)` goes
   through them in the canonical order. `for` over the map itself is
   `type.mismatch`, and its edit writes `map.keys(<the map>)`.
-- **An empty map is `[]` written where a map is expected,** just as a
-  list literal written where a set is expected is a set
-  ([Collections](02-values-and-types.md#collections)). A named map type's
-  `min_length` checks that literal's length (`type.invalid_literal`).
-  Add entries with `map.with`. There is no map literal with entries, so a
-  list with items in it, where a map is expected, is `type.mismatch`.
+- **A map is written out as a map literal,** `["rye": 450]`, where a map
+  is expected, and an empty one as `[]`, just as a list literal written
+  where a set is expected is a set
+  ([A map literal](02-values-and-types.md#a-map-literal)). A named map
+  type's `min_length` and `max_length` check the literal's length while
+  compiling (`type.invalid_literal`). A key known only while the program
+  runs is added with `map.with`. A list with items in it, where a map is
+  expected, is `type.mismatch`.
 - **Named types.** As for lists, an operation that gives `V?`, `Set<K>`
   or `List<V>` keeps the named type of the keys or values. It doesn't
   keep a named map type, because `without` can break that type's
@@ -2080,7 +2112,7 @@ function restocked(stock: Map<Loaf, Stock>, per_tray: Stock) -> Map<Loaf, Stock>
 ```jadpo check project=map-operations file=main.test.jadpo
 test "map operations give new maps" {
     var no_stock: Map<Loaf, Stock> = []
-    var stock: Map<Loaf, Stock> = map.with(map.with(no_stock, "Rye", 4), "Bap", 0)
+    var stock: Map<Loaf, Stock> = ["Rye": 4, "Bap": 0]
     assert map.count(no_stock) == 0
     assert map.count(stock) == 2
     assert map.get(stock, "Rye") == 4
@@ -2089,18 +2121,19 @@ test "map operations give new maps" {
     assert not map.has(stock, "Spelt")
     assert map.keys(stock) == ["Bap", "Rye"]
     assert map.values(stock) == [0, 4]  // in the canonical order of their keys
-    assert map.with(stock, "Rye", 6) == map.with(map.with(no_stock, "Bap", 0), "Rye", 6)
-    assert map.without(stock, "Bap") == map.with(no_stock, "Rye", 4)
+    assert map.with(stock, "Rye", 6) == ["Bap": 0, "Rye": 6]
+    assert map.with(no_stock, "Rye", 4) == ["Rye": 4]
+    assert map.without(stock, "Bap") == ["Rye": 4]
     assert map.without(stock, "Spelt") == stock
-    var fresh: Map<Loaf, Stock> = map.with(no_stock, "Rye", 9)
-    assert map.merge(stock, fresh) == map.with(map.with(no_stock, "Bap", 0), "Rye", 9)
-    assert delivered(stock, "Bap", 12) == map.with(stock, "Bap", 12)
-    assert delivered(stock, "Spelt", 3) == map.with(stock, "Spelt", 3)
+    var fresh: Map<Loaf, Stock> = ["Rye": 9]
+    assert map.merge(stock, fresh) == ["Bap": 0, "Rye": 9]
+    assert delivered(stock, "Bap", 12) == ["Bap": 12, "Rye": 4]
+    assert delivered(stock, "Spelt", 3) == ["Bap": 0, "Rye": 4, "Spelt": 3]
     assert sold_out(stock) == ["Bap"]
     assert on_shelves(stock) == 4
     var three: Map<Loaf, Stock> = map.with(stock, "Spelt", 2)
-    assert on_show(three, "Spelt") == map.with(no_stock, "Rye", 4)
-    assert restocked(stock, 6) == map.with(map.with(no_stock, "Bap", 6), "Rye", 10)
+    assert on_show(three, "Spelt") == ["Rye": 4]
+    assert restocked(stock, 6) == ["Bap": 6, "Rye": 10]
 }
 ```
 
@@ -3312,6 +3345,69 @@ A type that fixes the currency also adds a check constraint,
 `<table>_<column>_currency_check`, holding the currency column to that
 code. A migration adds or drops it as the type changes.
 
+A new required amount of money is filled by a computed backfill, as any
+new required field is filled
+([Computed backfills](05-data.md#computed-backfills)). Money has no
+literal, so `0` alone is refused (`` an amount of money has no literal,
+so work one out, such as `CakePrice(money.from_minor(0, Currency.gbp))` ``),
+and `jadpo migrate new` suggests that amount where the type fixes the
+currency, the one nearest zero its bounds allow. Here the orders taken
+before delivery was offered are recorded as delivered free:
+
+```jadpo check project=money-backfill file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=money-backfill file=domains/bakery/types/cake_price.jadpo hidden
+/// What a cake costs, in pounds.
+type CakePrice = Money {
+    currency: Currency.gbp
+    min: 0
+}
+```
+
+```jadpo check project=money-backfill file=domains/bakery/entities/order.jadpo hidden migrate=initial
+use bakery/types { CakePrice }
+
+/// A cake ordered for collection.
+entity Order {
+    id: Uuid
+    total: CakePrice
+}
+```
+
+```jadpo check project=money-backfill file=domains/bakery/entities/order.jadpo migrate=delivery
+use bakery/types { CakePrice }
+
+/// A cake ordered for collection or delivery.
+entity Order {
+    id: Uuid
+    total: CakePrice
+    delivery: CakePrice  // columns `delivery_amount` and `delivery_currency`
+}
+```
+
+database/migrations/20261020T1401_delivery/changes.jadpo:
+
+```jadpo check project=money-backfill file=database/migrations/20261020T1401_delivery/changes.jadpo migrate=finish
+// changes.jadpo
+/// Records the orders taken before delivery as delivered free.
+migration {
+    Order.delivery: {
+        backfill: CakePrice(money.from_minor(0, Currency.gbp))
+    }
+}
+```
+
+The amount is worked out in Jadpo, since it is held in two columns, and
+each batch fills both from arrays of their own (`UPDATE "order" SET
+"delivery_amount" = …, "delivery_currency" = …`) before either is made
+required. Each keeps every minor unit as code keeps it: one worked out
+from a stored total, such as `CakePrice(Order.total * 2.5%)`, is rounded
+to a whole minor unit by the type's `rounding:`, half to even where it
+declares none, so 2.5% of £11.00, 27.5p, is kept as 28p, exactly as code
+works it out.
+
 ### Money in JSON
 
 Money is sent in one fixed shape, the amount in integer minor units as
@@ -3496,9 +3592,6 @@ A query compares an amount by both its columns, so £10 and €10 are
 unequal, and orders amounts by their minor units only where the field's
 type fixes its currency
 ([Values kept in several columns or as JSON](06-reads-and-writes.md#values-kept-in-several-columns-or-as-json)).
-
-Not built yet: a backfill of a new required money field, reported as
-`toolchain.not_built_yet`.
 
 ## Prices, discounts and rates
 <!-- topic: prices-discounts-and-rates -->
@@ -3846,14 +3939,18 @@ no shape, as no choice has one, so your app's own
 
 ### UK account numbers and the modulus check
 
-A UK account number also has to fit its sort code, by the modulus check
-Vocalink publishes for Pay.UK's payment schemes. Jadpo can't ship the
-tables that check needs, so a `BankAccount` takes any sort code and
-account number that are each well formed. That follows the
-specification, which says to presume valid a sort code its tables don't
-cover. Neither construction nor `json.read` runs the check. The
-[design notes](notes/19-standard-library.md#uk-modulus-checking) say why,
-and what is ready for when the tables may ship.
+A `BankAccount.uk` checks each part's form: a sort code is six digits and
+an account number eight. It doesn't check that the account number fits
+its sort code, by the modulus check Vocalink publishes for Pay.UK's
+payment schemes, because that check needs Vocalink's tables and Jadpo
+ships no list its owner licenses. So a `BankAccount` takes any sort code
+and account number that are each well formed, as Vocalink's
+specification itself presumes valid a sort code its tables don't cover.
+An app that needs the check gets it from a package that ships the
+tables, as
+[Checking a code against its list](#checking-a-code-against-its-list)
+shows for an airport's code. The
+[design notes](notes/19-standard-library.md#uk-modulus-checking) say why.
 
 A business pays its suppliers by the account on each invoice, reads a
 payee's account from a payments form, and shows each account only by its
@@ -3951,7 +4048,7 @@ error: `"08-99-99"` isn't a valid `BankAccount.uk.sort_code`
   |
 4 |         sort_code: "08-99-99"
   |                    ^^^^^^^^^^ not a valid `UkSortCode`
-  reason: The value isn't a valid `UkSortCode`: its pattern and check digits accept only `UkSortCode`'s canonical text, and a literal is checked while compiling.
+  reason: The value isn't a valid `UkSortCode`: its pattern accepts only `UkSortCode`'s canonical text, and a literal is checked while compiling.
   next: Write a valid `UkSortCode` in its canonical text (agent)
   rule: type.invalid_literal
   help: https://jadpo.dev/docs/errors/type.invalid_literal
@@ -5293,8 +5390,9 @@ file, but they belong to that file's copy of the event, not to the
 event: an identity, and the time a calendar store last revised it. A
 `CalendarEvent` is the event itself, so two with the same parts are
 equal. Your app keeps its own identity and times beside one, such as an
-entity's `id`, and the writer of calendar files writes them from those.
-A text with either is `malformed`.
+entity's `id`, and `icalendar.write` writes them from those
+([A calendar file](#calendar-files)). A text with either is
+`malformed`.
 
 ### An event as text
 
@@ -5314,9 +5412,10 @@ has them, and `END:VEVENT`.
 
 Only that form is read: no carriage return, folded line, other property
 or parameter, or `DURATION` for an end. RFC 5545 asks a calendar file
-for carriage returns and folded lines, which the writer of calendar
-files adds. An event whose last day is 31 December 9999 has no day after
-it to write, so it is the fault `time_out_of_range`.
+for carriage returns and folded lines, which `icalendar.write` adds
+([A calendar file](#calendar-files)). An event whose last day is 31
+December 9999 has no day after it to write, so it is the fault
+`time_out_of_range`.
 
 ### An event in JSON
 
@@ -5443,9 +5542,197 @@ test "an event is kept part by part" {
 }
 ```
 
-Not built yet: a writer of calendar files, which adds the carriage
-returns and line folding RFC 5545 asks of a file and writes `UID` and
-`DTSTAMP` from your app's own identity and times.
+## Calendar files
+<!-- topic: calendar-files -->
+
+`icalendar.write(events, stamp:)` writes a calendar file, RFC 5545's
+`VCALENDAR` in UTF-8, as `Bytes`: what a route sends as `text/calendar`
+([Sending raw bytes](07-http.md#sending-raw-bytes)), or a store keeps for
+an email to attach.
+
+- **`events` is a map of `CalendarEvent`s whose keys are built on
+  `Uuid`.** Each event is under the identity your app keeps it by, such
+  as a booking's `id`, which the file writes as its `UID`. So an event is in a file once, and a
+  calendar that reads the file again changes the events it already has
+  rather than adding them twice. Nothing in the file is random.
+- **`stamp:` is when your app last changed them,** which the file writes
+  as each event's `DTSTAMP`, in UTC to the second: the latest
+  `updated_at` of the records they come from, or `clock.now`, which a
+  test fixes with `clock:`. The same events and stamp always give the
+  same bytes.
+- **The file is** `BEGIN:VCALENDAR`, `VERSION:2.0` and
+  `PRODID:-//Jadpo//Jadpo//EN`; a `VTIMEZONE` for each zone a timed
+  event is in, by its IANA name; each event's text, in the map's order,
+  with its `UID` and `DTSTAMP` after `BEGIN:VEVENT`; and
+  `END:VCALENDAR`. An empty map is a calendar with no events, which a
+  feed with nothing in it serves.
+- **Every line ends with a carriage return and a line feed,** and a line
+  longer than 75 octets is folded, as RFC 5545 3.1 asks: broken before
+  its 76th octet, or before the character that octet is part of, so a
+  character's UTF-8 is never split, and carried on after one space on
+  the next line.
+- **A zone's `VTIMEZONE`** comes from the time zone database Jadpo
+  bundles: the offset in effect when its first event starts, and each
+  change of its clocks until its last event ends. For a recurrence that
+  is its last occurrence's end, or, for one that never ends, the end of
+  2037. Calendars that know a zone by its IANA name, as the common ones
+  do, use their own rules for it; RFC 5545 asks for the `VTIMEZONE` for
+  those that don't.
+
+An event whose last day is 31 December 9999 has no day after it to
+write, so the file is the fault `time_out_of_range`, as the event's text
+is. The call fails no other way.
+
+A diary's file holds a half-term walk and a weekly night shift. The
+shift is in London, so the file has London's zone: British Summer Time,
+in effect when the shift starts, and the clocks going back that night:
+
+```jadpo check project=calendar-file
+type BookingId = Uuid {}
+
+type DiaryFile = Bytes {}
+
+type DiaryChanged = Instant {}
+
+/// A diary's calendar file: each slot under the booking it is, stamped
+/// when the diary last changed.
+function diary_file(
+    diary_slots: Map<BookingId, CalendarEvent>,
+    changed: DiaryChanged
+) -> DiaryFile {
+    return DiaryFile(icalendar.write(diary_slots, stamp: changed))
+}
+```
+
+```jadpo check project=calendar-file file=main.test.jadpo
+test "a calendar file has each event once, its zone's clocks and its stamp" {
+    var half_term: CalendarEvent = CalendarEvent {
+        summary: "Half-term walk"
+        first_day: "2026-10-24"
+        last_day: "2026-10-26"
+        start: none
+        end: none
+        zone: none
+        location: "Keswick, Cumbria"
+        description: none
+        recurrence: none
+    }
+    var night_shift: CalendarEvent = CalendarEvent {
+        summary: "Night shift"
+        first_day: none
+        last_day: none
+        start: LocalDateTime {
+            date: "2026-10-24"
+            time: LocalTime {
+                hour: 22
+                minute: 0
+                second: 0
+            }
+        }
+        end: LocalDateTime {
+            date: "2026-10-25"
+            time: LocalTime {
+                hour: 2
+                minute: 0
+                second: 0
+            }
+        }
+        zone: Zone.europe_london
+        location: none
+        description: "Keys at the front desk; sign in, then out"
+        recurrence: "DTSTART;TZID=Europe/London:20261024T220000\nRRULE:FREQ=WEEKLY;COUNT=4"
+    }
+    var diary: DiaryFile = diary_file(
+        [
+            "6f2d9c84-1e3b-4a7d-8c55-9b0e7a2f3d18": night_shift,
+            "0b7c6f1e-5d0a-4c39-9a52-3f1d2e8a4b61": half_term
+        ],
+        "2026-10-20T18:00:00.750Z"
+    )
+    assert diary == encoding.to_utf8(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Jadpo//Jadpo//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/London\r\nBEGIN:DAYLIGHT\r\nDTSTART:20260329T010000\r\nTZOFFSETFROM:+0000\r\nTZOFFSETTO:+0100\r\nTZNAME:BST\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:20261025T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0000\r\nTZNAME:GMT\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:0b7c6f1e-5d0a-4c39-9a52-3f1d2e8a4b61\r\nDTSTAMP:20261020T180000Z\r\nDTSTART;VALUE=DATE:20261024\r\nDTEND;VALUE=DATE:20261027\r\nSUMMARY:Half-term walk\r\nLOCATION:Keswick\\, Cumbria\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:6f2d9c84-1e3b-4a7d-8c55-9b0e7a2f3d18\r\nDTSTAMP:20261020T180000Z\r\nDTSTART;TZID=Europe/London:20261024T220000\r\nDTEND;TZID=Europe/London:20261025T020000\r\nSUMMARY:Night shift\r\nDESCRIPTION:Keys at the front desk\\; sign in\\, then out\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+test "a long line is folded between characters, never inside one" {
+    var lakeside_tea: CalendarEvent = CalendarEvent {
+        summary: "Lakeside tea"
+        first_day: "2026-08-01"
+        last_day: "2026-08-01"
+        start: none
+        end: none
+        zone: none
+        location: none
+        description: "Tea on the terrace, then round the lake to the little old café for crème brûlée and a long sit in the sun by the water"
+        recurrence: none
+    }
+    var diary: DiaryFile = diary_file(
+        ["9c1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e6": lakeside_tea],
+        "2026-07-20T09:00:00Z"
+    )
+    // `é` is two octets, the 75th and 76th, so its line breaks before it.
+    assert diary == encoding.to_utf8(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Jadpo//Jadpo//EN\r\nBEGIN:VEVENT\r\nUID:9c1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e6\r\nDTSTAMP:20260720T090000Z\r\nDTSTART;VALUE=DATE:20260801\r\nDTEND;VALUE=DATE:20260802\r\nSUMMARY:Lakeside tea\r\nDESCRIPTION:Tea on the terrace\\, then round the lake to the little old caf\r\n é for crème brûlée and a long sit in the sun by the water\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+test "a diary with nothing in it is a calendar with no events" {
+    assert diary_file([], "2026-10-20T18:00:00Z") == encoding.to_utf8(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Jadpo//Jadpo//EN\r\nEND:VCALENDAR\r\n"
+    )
+}
+```
+
+A booking's invite is its slot alone, under the booking's own `id`, and
+stamped by the clock of the action that writes it:
+
+```jadpo check project=diary-bookings file=domains/diary/types/invite_file.jadpo
+/// A booking's invite, as a calendar file.
+type InviteFile = Output {
+    ics: Bytes
+}
+```
+
+```jadpo check project=diary-bookings file=domains/diary/actions/invite.jadpo
+use diary/entities { Booking, BookingNotFound }
+use diary/types { InviteFile }
+
+/// A booking's invite: its slot under the booking's `id`, stamped now.
+action invite(booking_id: Booking.id) fails BookingNotFound -> InviteFile {
+    var booking: Booking = attempt Booking.get(booking_id)
+    var no_slots: Map<Uuid, CalendarEvent> = []
+    return InviteFile {
+        ics: icalendar.write(map.with(no_slots, booking.id, booking.slot), stamp: clock.now)
+    }
+}
+```
+
+```jadpo check project=diary-bookings file=domains/diary/actions/invite.test.jadpo
+use diary/entities { Booking }
+use diary/types { InviteFile }
+use diary/actions { book }
+
+test "an invite is stamped by the test's clock" {
+    clock: "2026-10-20T18:00:00Z"
+
+    var half_term: CalendarEvent = CalendarEvent {
+        summary: "Half-term walk"
+        first_day: "2026-10-24"
+        last_day: "2026-10-26"
+        start: none
+        end: none
+        zone: none
+        location: "Keswick, Cumbria"
+        description: none
+        recurrence: none
+    }
+    var booked: Booking = book(half_term)
+    var sent: InviteFile = attempt invite(booked.id)
+    var before_uid: Text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Jadpo//Jadpo//EN\r\nBEGIN:VEVENT\r\nUID:"
+    var after_uid: Text = "\r\nDTSTAMP:20261020T180000Z\r\nDTSTART;VALUE=DATE:20261024\r\nDTEND;VALUE=DATE:20261027\r\nSUMMARY:Half-term walk\r\nLOCATION:Keswick\\, Cumbria\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    assert sent.ics == encoding.to_utf8(before_uid + text.from(booked.id) + after_uid)
+}
+```
 
 ## Text
 <!-- topic: text -->
@@ -6246,9 +6533,11 @@ each locale's tag, `{"en-GB": "Rye loaf", "fr-FR": "Pain
 de seigle"}`, rather than a list of entries, so each locale has one entry
 by construction.
 
-Code builds one from a map, `LocalisedText(map.with(...))`, as it builds
-any named map of your application's, since there is no map literal with
-entries ([Named collection construction](02-values-and-types.md#named-collection-construction)).
+Code writes one as a map literal, `[Locale.en_gb: "Rye loaf"]`
+([A map literal](02-values-and-types.md#a-map-literal)), and builds one
+from a map, `LocalisedText(names)`, as it builds any named map of your
+application's
+([Named collection construction](02-values-and-types.md#named-collection-construction)).
 
 Its keys are `Locale`s like any other. One read from a request or from
 JSON is a locale your application supports: an unsupported tag breaks
@@ -6289,13 +6578,11 @@ action shelf_name(name: LocalisedText, shopper: Locale) -> ShelfName {
 
 ```jadpo check project=localised-text file=domains/catalogue/actions/shelf_name.test.jadpo
 test "a loaf's name in the shopper's language" {
-    var rye: LocalisedText = LocalisedText(
-        map.with(map.with([], Locale.fr_fr, "Pain de seigle"), Locale.en_gb, "Rye loaf")
-    )
+    var rye: LocalisedText = [Locale.fr_fr: "Pain de seigle", Locale.en_gb: "Rye loaf"]
     assert shelf_name(rye, Locale.fr_fr) == "Pain de seigle"  // its own entry
     assert shelf_name(rye, Locale.fr_ca) == "Pain de seigle"  // its language's
     assert shelf_name(rye, Locale.de_de) == "Rye loaf"  // the default locale's
-    var roggen: LocalisedText = LocalisedText(map.with([], Locale.de_de, "Roggenbrot"))
+    var roggen: LocalisedText = [Locale.de_de: "Roggenbrot"]
     assert shelf_name(roggen, Locale.fr_fr) == "Roggenbrot"  // the only one it has
 }
 ```
@@ -6910,7 +7197,10 @@ Each value is sealed under a key derived from the setting for this one use,
 and bound to its column and its record's `id`. There is one key for the
 application, never one per person
 ([Encrypted fields](15-personal-data.md#encrypted-fields), which also says
-how it rotates, and what losing it costs).
+how it rotates, and what losing it costs). A restore is given the key its
+backup was sealed with from your secret store, never from beside the
+backups, and doesn't serve without it
+([What a restore needs](15-personal-data.md#what-a-restore-needs)).
 
 > `encrypt`, `decrypt`, `hash_password`, `verify_password`, `hmac`,
 > `verify_hmac`, `sign`, `verify_signature`, `public_key` and `new_key` are
@@ -7719,8 +8009,12 @@ public resource sign_ons {
 ```jadpo check project=e-password-to-provider-area file=shared/providers/old_directory/v1/types/bind_request.jadpo
 /// A sign-in to check against the directory.
 public type BindRequest = Object {
-    user: Text
-    account_password: Password
+    user: Text {
+        personal: PersonalData.identifying
+    }
+    account_password: Password {
+        personal: PersonalData.identifying
+    }
 }
 ```
 
@@ -7810,8 +8104,12 @@ public type BindResult = Object {
 ```jadpo check project=e-password-to-provider-signed file=shared/providers/old_directory/v1/types/bind_request.jadpo hidden
 /// A sign-in to check against the directory.
 public type BindRequest = Object {
-    user: Text
-    account_password: Password
+    user: Text {
+        personal: PersonalData.identifying
+    }
+    account_password: Password {
+        personal: PersonalData.identifying
+    }
 }
 ```
 
@@ -7951,7 +8249,7 @@ secret, and that order always agrees with `==`.
 Wherever Jadpo shows a value, it shows a secret as `<redacted ApiKey>`,
 naming its type: a failed test's values, `jadpo test`'s output and its
 `--json`, a failure's report, a fault, and anything a debugger shows, as
-`jadpo watch` will once it is built. Every one of them writes a value the same way.
+`jadpo watch` does. Every one of them writes a value the same way.
 
 A test that fails over a secret shows it redacted wherever it shows a
 value, and its diff still says which field differs:
@@ -8033,10 +8331,6 @@ tape, so a replayed `hash_password` gives the hash the recorded run made.
 OpenAPI describes a secret value as a `writeOnly` string, and a
 `Password` with `format: password` as well, so generated clients hide it
 as it is typed.
-
-> `jadpo replay`, which the recordings above are for, isn't built; when it
-> is, it keeps out the draws a secret value was made from
-> ([What is built](#what-is-built)).
 
 ## Security records
 <!-- topic: security-records -->
@@ -8554,9 +8848,11 @@ defect where it runs, as overflow is. The checker proves a code's
 `length` from 4 to 32 and a sample's `count` not negative, as it does
 `temporal.occurrences`' `count` and `list.slice`'s.
 
-> Not built yet: `jadpo replay` itself
-> ([Debugging](17-debugging-and-review.md)). Since the
-> recorded bytes can hold tokens, nothing writes them out until it is.
+A deployment that records its failing requests logs each one's tape with
+the rest of its recording, and `jadpo replay` gives the bytes back to the
+request it replays, once its route is found, so what a test makes before
+it draws as a test does
+([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request)).
 
 ## Encodings
 <!-- topic: encodings -->
@@ -8789,7 +9085,7 @@ problems) is described with batches; the operations are here.
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
-| `csv.read(file, as:, each:, finished:, key:, max_unpacked_size:)` | `BatchRun`: each row of a stored `File` decoded as an `Input` of `as:` and handed to `each:`; `finished:` receives an `ImportSummary`; a gzip file unpacked up to `max_unpacked_size:` | Never as a call: a row that can't be decoded, or whose action fails, is a `RowProblem` and the rest carry on; a file-level fault (a missing required column, an unterminated quote named by the line where it opened, an encoding the format doesn't declare, text that isn't text) stops the run | none |
+| `csv.read(file, as:, each:, finished:, key:, max_unpacked_size:, encoding:)` | `BatchRun`: each row of a stored `File` decoded as an `Input` of `as:` and handed to `each:`; `finished:` receives an `ImportSummary`; a gzip file unpacked up to `max_unpacked_size:`; a file with no byte-order mark read in the `TextEncoding` `encoding:` gives, else UTF-8 | Never as a call: a row that can't be decoded, or whose action fails, is a `RowProblem` and the rest carry on; a file-level fault (a missing required column, an unterminated quote named by the line where it opened, bytes that aren't text in the file's encoding) stops the run | none |
 | `csv.write(store, name:, format:, from:, each:, finished:, key:)` | `BatchRun`: each item of `from:` turned into an `Output` row by `each:` and written to `name:` in `store`; `format:` a `CsvFormat`, required; `finished:` receives an `ExportSummary` | Never as a call: an item whose action fails is a `RowProblem` | none |
 
 - **Rows are typed both ways.** A row read is an `Input`, and a row
@@ -8812,8 +9108,9 @@ problems) is described with batches; the operations are here.
   like a formula. `CsvFormat.standard` writes CRLF only. A write without
   `format:` is a compile error.
 - **Encodings.** Reading takes UTF-8 (a byte-order mark removed), UTF-16
-  with a mark, and legacy encodings the format declares, never guessing.
-  Writing is UTF-8. gzip (`.csv.gz`) is read only with
+  with a mark, and the legacy encoding `encoding:` declares
+  ([A file in a legacy encoding](#a-file-in-a-legacy-encoding)), never
+  guessing. Writing is UTF-8. gzip (`.csv.gz`) is read only with
   `max_unpacked_size:`, and no archives are opened.
   `max_unpacked_size:` is a size written as a `File` field's `max_size:`
   is (`200mb`), and every reader takes it. A file that isn't gzip is
@@ -9175,11 +9472,257 @@ rye,3.80
 oat,2.95
 ```
 
+#### A file in a legacy encoding
+
+A CSV file says nothing of its encoding, so reading never guesses one.
+A file with no byte-order mark is UTF-8, unless the reader is told
+otherwise by `encoding:`, a `TextEncoding` saved with the run as a
+writer's `format:` is, so it may come from a record:
+
+| `TextEncoding` | What writes it |
+|---|---|
+| `windows_1252` | Excel on Windows in the Americas and Western Europe; a file labelled ISO-8859-1, Latin-1 or ASCII is read as this |
+| `windows_1250`, `windows_1251`, `windows_1253`, `windows_1254`, `windows_1255`, `windows_1256`, `windows_1257`, `windows_1258`, `windows_874` | Excel on Windows in Central Europe, and for Cyrillic, Greek, Turkish, Hebrew, Arabic, Baltic, Vietnamese and Thai |
+| `iso_8859_15` | Unix systems in Western Europe, with the euro sign |
+| `macintosh` | Excel for Mac before 2016 |
+| `shift_jis`, `euc_jp` | Excel on Windows in Japan; Japanese Unix systems |
+| `euc_kr` | Excel on Windows in Korea |
+| `gb18030` | Excel on Windows in mainland China, GBK among it |
+| `big5` | Excel on Windows in Taiwan and Hong Kong |
+
+- **Each is the WHATWG Encoding Standard's encoding of that name,**
+  decoded by its index, as browsers decode it, so what a byte means is
+  the standard's, not a platform's.
+- **A byte the encoding doesn't have stops the run,** named by its line
+  and the encoding ("line 3 of its file isn't windows-1253 text"), with
+  the rows before it done. Nothing is replaced with `�`.
+- **A byte-order mark wins.** A file that starts with UTF-8's or
+  UTF-16's mark is read in that encoding whatever `encoding:` says, as
+  the standard's decode has it, so a supplier who moves to UTF-8 is
+  still read rightly.
+- **Every reader takes it:** `csv.read`, `tsv.read`, `json_lines.read`
+  and `json.read`'s file form.
+
+A bakery's suppliers send product sheets from older systems, and each
+sheet is kept with the encoding its supplier's system writes:
+
+```jadpo check project=csv-legacy file=app.jadpo hidden
+application {
+    connections: {
+        sheets: {
+            driver: Driver.disk
+            path: "/var/lib/bakery/sheets"
+        }
+    }
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/types/product_name.jadpo hidden
+/// A product's name, as a supplier's sheet gives it.
+type ProductName = Text {
+    min_length: 1
+    max_length: 80
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/types/supply_row.jadpo hidden
+use bakery/types { ProductName }
+
+/// One row of a supplier's product sheet.
+type SupplyRow = Input {
+    name: ProductName {
+        column: "Product"
+    }
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/failures/sheet_not_kept.jadpo hidden
+/// The sheets store had no room for a sheet.
+type SheetNotKept = Failure {
+    kind: FailureKind.unavailable
+    message: "There was no room to keep the sheet."
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/failures/not_base64.jadpo hidden
+/// A sheet sent as Base64 isn't.
+type NotBase64 = Failure {
+    kind: FailureKind.invalid_value
+    message: "The sheet isn't Base64."
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/types/sheet_base64.jadpo hidden
+/// A supplier's sheet as its system sends it, its bytes in Base64.
+type SheetBase64 = Text {
+    min_length: 1
+    max_length: 7000000
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/entities/product.jadpo hidden
+use bakery/types { ProductName }
+
+/// A product the bakery buys in.
+entity Product {
+    id: Uuid
+    name: ProductName
+
+    policy: {
+        create: [Access.system]
+        read: [Access.public, Access.system]
+    }
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/entities/product_sheet.jadpo
+/// A supplier's product sheet, and the encoding its system writes.
+entity ProductSheet {
+    id: Uuid
+    sheet: File {
+        store: sheets
+        max_size: 5mb
+        types: [FileType.csv]
+    }
+    exported_in: TextEncoding
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public, Access.system]
+    }
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/actions/add_product.jadpo hidden
+use bakery/entities { Product }
+use bakery/types { SupplyRow }
+
+/// Adds the product one row of a sheet names.
+action add_product(sheet_row: SupplyRow) -> Product {
+    return Product.create {
+        set: {
+            name: sheet_row.name
+        }
+    }
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/actions/keep_sheet.jadpo hidden
+use app { sheets }
+use bakery/entities { ProductSheet }
+use bakery/types { SheetBase64 }
+use bakery/failures { NotBase64, SheetNotKept }
+
+/// Keeps a sheet a supplier's system sent, as it was sent, with its
+/// encoding.
+action keep_sheet(
+    sent: SheetBase64,
+    exported_in: TextEncoding
+) fails NotBase64, SheetNotKept -> ProductSheet {
+    var sheet_bytes: Bytes = attempt encoding.from_base64(sent) {
+        malformed: NotBase64
+    }
+    var sheet: File = attempt sheets.put(sheet_bytes, FileType.csv) {
+        storage_full: SheetNotKept
+    }
+    return ProductSheet.create {
+        set: {
+            sheet: sheet
+            exported_in: exported_in
+        }
+    }
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/actions/products_progress.jadpo hidden
+/// How a run reading a sheet's products is going.
+action products_progress(product_run: BatchRun) -> BatchProgress {
+    return batches.status(product_run)
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/queries/products_by_name.jadpo hidden
+use bakery/entities { Product }
+
+/// The first products, by name.
+query products_by_name() -> List<Product> {
+    from: Product
+    order: [Product.name asc]
+    limit: 50
+}
+```
+
+`domains/bakery/actions/read_products.jadpo` reads a kept sheet in the
+encoding it was kept with:
+
+```jadpo check project=csv-legacy file=domains/bakery/actions/read_products.jadpo migrate=initial
+use bakery/entities { ProductSheet, ProductSheetNotFound }
+use bakery/types { SupplyRow }
+use bakery/actions { add_product }
+
+/// Starts adding the products a kept sheet lists, once.
+action read_products(sheet_id: ProductSheet.id) fails ProductSheetNotFound -> BatchRun {
+    var product_sheet: ProductSheet = attempt ProductSheet.get(sheet_id)
+    return csv.read(
+        product_sheet.sheet,
+        as: SupplyRow,
+        each: sheet_row -> add_product(sheet_row),
+        key: product_sheet.id,
+        encoding: product_sheet.exported_in
+    )
+}
+```
+
+Each test sends a sheet as the bytes its supplier's system wrote, in
+Base64. The first is `Crème brûlée` and `Pain d'épices` in
+windows-1252, where `e8` is `è`, `fb` `û` and `e9` `é`. The second's
+third line holds `aa`, which windows-1253 has no character at, so its
+run stops after its first product. The third starts with UTF-8's mark:
+
+```jadpo check project=csv-legacy file=domains/bakery/actions/read_products.test.jadpo
+use bakery/entities { ProductSheet }
+use bakery/actions { keep_sheet, products_progress }
+use bakery/queries { products_by_name }
+
+test "a sheet in windows-1252 is read as the text it holds" {
+    var sheet: ProductSheet = attempt keep_sheet(
+        "UHJvZHVjdA0KQ3LobWUgYnL7bOllDQpQYWluIGQn6XBpY2VzDQo=",
+        TextEncoding.windows_1252
+    )
+    var product_run: BatchRun = attempt read_products(sheet.id)
+    assert products_progress(product_run).state == BatchState.finished
+    assert list.map(products_by_name(), product -> product.name) == [
+        "Crème brûlée",
+        "Pain d'épices"
+    ]
+}
+
+test "a byte its encoding doesn't have stops the run" {
+    var sheet: ProductSheet = attempt keep_sheet(
+        "UHJvZHVjdA0KzPDh6uvh4tzyDQqqDQo=",
+        TextEncoding.windows_1253
+    )
+    var product_run: BatchRun = attempt read_products(sheet.id)
+    assert products_progress(product_run).state == BatchState.failed
+    assert list.map(products_by_name(), product -> product.name) == ["Μπακλαβάς"]
+}
+
+test "a byte-order mark wins over the encoding kept" {
+    var sheet: ProductSheet = attempt keep_sheet(
+        "77u/UHJvZHVjdA0Kw4ljaGF1ZGUNCg==",
+        TextEncoding.windows_1252
+    )
+    var product_run: BatchRun = attempt read_products(sheet.id)
+    assert products_progress(product_run).state == BatchState.finished
+    assert list.map(products_by_name(), product -> product.name) == ["Échaude"]
+}
+```
+
 ### `tsv`
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
-| `tsv.read(file, as:, each:, finished:, key:, max_unpacked_size:)` | As `csv.read`, with a tab between cells | As `csv.read` | none |
+| `tsv.read(file, as:, each:, finished:, key:, max_unpacked_size:, encoding:)` | As `csv.read`, with a tab between cells | As `csv.read` | none |
 | `tsv.write(store, name:, format:, from:, each:, finished:, key:)` | As `csv.write`, with a tab between cells | As `csv.write` | none |
 
 TSV is CSV with a tab between cells, so every rule under `csv` applies.
@@ -9188,7 +9731,7 @@ TSV is CSV with a tab between cells, so every rule under `csv` applies.
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
-| `json_lines.read(file, as:, each:, finished:, key:, max_unpacked_size:)` | `BatchRun`: each line of a stored `File` decoded as one JSON value, an `Input` of `as:`, and handed to `each:`; `finished:` receives an `ImportSummary` | As `csv.read`: a line that can't be decoded is a `RowProblem`; text that isn't text stops the run | none |
+| `json_lines.read(file, as:, each:, finished:, key:, max_unpacked_size:, encoding:)` | `BatchRun`: each line of a stored `File` decoded as one JSON value, an `Input` of `as:`, and handed to `each:`; `finished:` receives an `ImportSummary` | As `csv.read`: a line that can't be decoded is a `RowProblem`; text that isn't text stops the run | none |
 | `json_lines.write(store, name:, from:, each:, finished:, key:)` | `BatchRun`: each item of `from:` turned into an `Output` by `each:` and written as one line; `finished:` receives an `ExportSummary` | As `csv.write` | none |
 
 A JSON Lines row may hold lists and objects, which is why a CSV row that
@@ -9281,7 +9824,9 @@ public type Member = Object {
 ```jadpo check project=json-lines-provider-export file=shared/providers/acme_clubs/v1/types/members_asked.jadpo hidden
 /// Which page of the club's members to list.
 public type MembersAsked = Object {
-    after: PageCursor?
+    after: PageCursor? {
+        personal: none
+    }
 }
 ```
 
@@ -9455,9 +10000,6 @@ three tries ([Time limits and retries](11-integrations.md#time-limits-and-retrie
 so the run waits, and asks for it again, with the same cursor, when the
 tick carries it on.
 
-> Not built yet: reading legacy encodings. They come when an application
-> needs one.
->
 > The readers run as part of a `batches.each` run
 > ([How a file's run is kept](12-jobs-and-events.md#how-a-files-run-is-kept)),
 > and the writers as an export's run does
@@ -9475,7 +10017,7 @@ read and write a large JSON list, a row at a time, as a batch.
 |---|---|---|---|
 | `json.read(text, as: T)` | `T`, decoded and checked against every rule of `T`; `text` is a value built on `Text`, or on `Bytes` in UTF-8 | `malformed` (not JSON, or an object naming a member twice), `mismatch` (a field missing, unknown or breaking a rule) | none |
 | `json.write(value)` | `Text`, compact; fields in declared order, sets and map keys in canonical order, so the same value always gives the same text | | none |
-| `json.read(file, items_at:, as:, each:, finished:, key:, max_unpacked_size:)` | `BatchRun` over a large JSON list in a stored `File`, `items_at:` naming where the list sits in the document, or left out when the document is the list; each item an `Input` of `as:`, handed to `each:` | As `csv.read` | none |
+| `json.read(file, items_at:, as:, each:, finished:, key:, max_unpacked_size:, encoding:)` | `BatchRun` over a large JSON list in a stored `File`, `items_at:` naming where the list sits in the document, or left out when the document is the list; each item an `Input` of `as:`, handed to `each:` | As `csv.read` | none |
 | `json.write(store, name:, from:, each:, finished:, key:)` | `BatchRun` writing a large JSON list, each item of `from:` turned into an `Output` by `each:` | As `csv.write` | none |
 
 An order a supplier's system sends as JSON is read as the bakery's type
@@ -9821,9 +10363,9 @@ time, as `csv.read` does. How its run goes is in
 
 - **The file form is the one given `each:`.** A `json.read` call with
   `each:`, or with anything else only the file form takes (`items_at:`,
-  `finished:`, `key:`, `max_unpacked_size:`), is the file form, whose
-  first argument is a stored `File`. Given only text and `as:`, it reads
-  one document in memory, as above.
+  `finished:`, `key:`, `max_unpacked_size:`, `encoding:`), is the file
+  form, whose first argument is a stored `File`. Given only text and
+  `as:`, it reads one document in memory, as above.
 - **`items_at:` says where the list sits,** as text written out in the
   call. It names the members that lead from the document's top object to
   its list, between dots, as a problem's path names fields
@@ -10294,6 +10836,13 @@ test "a rating is one of its body's categories" {
     assert given_rating.scheme == ContentRatingScheme.bbfc
     assert film_rating("BBFC PG-13") fails NotARating
     assert film_rating("12A") fails NotARating
+    var australian_rating: ContentRating = attempt film_rating("ACB MA 15+")
+    assert australian_rating.scheme == ContentRatingScheme.acb
+    assert australian_rating.rating == "MA 15+"
+    var series_rating: ContentRating = attempt film_rating("US-TV TV-14")
+    assert series_rating.scheme == ContentRatingScheme.us_tv
+    assert film_rating("ACB MA15+") fails NotARating
+    assert film_rating("USK 15") fails NotARating
 }
 
 test "a timecode is shown in SMPTE's notation, a cue as WebVTT writes it" {
@@ -10425,18 +10974,26 @@ fails by the rule it breaks.
 
 A `ContentRating` is a `scheme` and a `rating`, one of that body's
 categories as it writes them, its rule `rating_of_scheme`. It is written
-`BBFC 12A` or `PEGI 16`, the body's code read ignoring case. It is sent
-as that text and stored as a column each.
+`BBFC 12A` or `PEGI 16`, the body's code read ignoring case and the
+category as the body writes it. It is sent as that text and stored as a
+column each.
 
 The bodies are a standard enum, `ContentRatingScheme`:
 
 - BBFC: U, PG, 12A, 12, 15, 18, R18;
 - the MPA, the MPAA's name since 2019: G, PG, PG-13, R, NC-17;
 - PEGI: 3, 7, 12, 16, 18;
-- ESRB: E, E10+, T, M, AO, RP.
+- ESRB: E, E10+, T, M, AO, RP;
+- the USK, Germany's for games: 0, 6, 12, 16, 18;
+- the ACB, Australia's Classification Board, for films and games: G, PG,
+  M, MA 15+, R 18+, X 18+ (films only), RC, its ages written after a
+  space, `ACB MA 15+`;
+- US television's Parental Guidelines, coded `US-TV`: TV-Y, TV-Y7, TV-G,
+  TV-PG, TV-14, TV-MA, without their content descriptors, so
+  `TV-Y7-FV` is refused.
 
-Other bodies, such as USK, the ACB and US television's, come with a
-later release.
+Other bodies, such as Germany's FSK for films and Japan's CERO, come with
+a later release.
 
 ## Web and software
 <!-- topic: web-and-software -->
@@ -11126,12 +11683,12 @@ can say, such as a check digit, the type names one validator:
 | Group | Validators beyond a pattern |
 |---|---|
 | People and contact | `PhoneNumber` (E.164 per country), `PostalCode` (per country), `PostalAddress` and `PersonName` (CLDR order for `text.format`) |
-| Places | `CountrySubdivision` against ISO 3166-2, `UnLocode` by its pattern and its country, its list not shipped |
-| Payment and identity numbers | `Iban` (mod-97), `PaymentCardNumber` (Luhn), `UkSortCode` with `UkAccountNumber` (modulus check), `AbaRoutingNumber`, `Lei`, `Isin`, `NhsNumber` (mod-11), `UkNationalInsuranceNumber` (prefix rules) |
+| Places | `CountrySubdivision` against ISO 3166-2, `UnLocode` by its pattern and its country, not against its list |
+| Payment and identity numbers | `Iban` (mod-97), `PaymentCardNumber` (Luhn), `UkSortCode` and `UkAccountNumber` (patterns, not Vocalink's modulus check), `AbaRoutingNumber`, `Lei`, `Isin`, `NhsNumber` (mod-11), `UkNationalInsuranceNumber` (prefix rules) |
 | Tax and identity documents | `VatNumber`, `TaxId`, `PassportNumber`, `DrivingLicenceNumber` and `IdentityDocument`, each number by its country's published form and check digit (VIES, the OECD's and the EU's TIN pages, each issuer's own), by length where a country publishes none |
 | Commerce and logistics | `Ean13`, `UpcA`, `Isbn`, `Sscc` (GS1 check digits), `Vin` (check digit, for North American manufacturers), `ContainerNumber` (ISO 6346) |
-| Health | `SnomedConcept` (Verhoeff); `Icd10Code` by pattern, its release not shipped |
-| Travel | `IataAirport`, `IcaoAirport`, `IataAirline` by pattern, their lists not shipped |
+| Health | `SnomedConcept` (Verhoeff); `Icd10Code` by pattern, not against the classification |
+| Travel | `IataAirport`, `IcaoAirport`, `IataAirline` by pattern, not against their lists |
 | Other | `Orcid` (ISO 7064 MOD 11-2), `Mpan` (Elexon's check digit) |
 
 ### Payment and identity numbers
@@ -11721,9 +12278,11 @@ Each list is shipped with the release, generated once into
 
 A standard type is a built-in enum when its list is closed, published by
 an authority and rarely changes, as `Locale`, `Zone` and `Weekday` are. A
-huge or fast-changing list stays text with a `pattern:`, and is checked
-against its list where this page says so: `IataAirport`, `PostalCode`,
-`HsCode`, `UnLocode`, `Icd10Code`, `SpdxLicence`, `Emoji`.
+huge or fast-changing list stays text with a `pattern:`: `IataAirport`,
+`PostalCode`, `HsCode`, `UnLocode`, `Icd10Code`, `SpdxLicence`, `Emoji`.
+Where this page says so it is also checked against its list. A list its
+owner licenses never is
+([Checking a code against its list](#checking-a-code-against-its-list)).
 
 - `HttpStatus` stays a number, because its registry is open by design: an
   unknown code is still a status.
@@ -11960,7 +12519,8 @@ region uses.
 
 Its data is libphonenumber's `PhoneNumberMetadata.xml`, release v9.0.41
 (2026-10-08, Apache-2.0), generated once into
-`jadpo_std::standard::phones_data`. A range a regulator opens later is
+`jadpo_std::standard::phones_data` with each pattern's number type, which
+`phones.kind` reads. A range a regulator opens later is
 refused until a release brings newer data, as a new currency is. A phone
 number is `contact` personal data.
 
@@ -11992,6 +12552,201 @@ A **`CallingCode`** is a code ITU-T assigned, with its `+`: `+44`, `+1`
 for the whole North American plan, `+800` and the other non-geographic
 codes. The list is the one libphonenumber's data holds. It isn't
 personal data.
+
+### A number's country and kind
+
+What a phone number is comes from the same libphonenumber data that
+checks it, and a type built on `PhoneNumber` can take only some numbers.
+Here a shop texts its customers only on UK mobiles, and calls any UK
+number:
+
+```jadpo check project=phone-kinds
+type TypedText = Text {}
+
+/// Any number in the UK and the Crown Dependencies.
+type UkPhone = PhoneNumber {
+    countries: [Country.gb, Country.je, Country.gg, Country.im]
+}
+
+/// A mobile in Great Britain and Northern Ireland, the only numbers the
+/// shop texts.
+type UkMobile = PhoneNumber {
+    countries: [Country.gb]
+    kinds: [PhoneKind.mobile]
+}
+
+type PhoneUnreadable = Failure {
+    kind: FailureKind.invalid_value
+}
+
+type NotAUkMobile = Failure {
+    kind: FailureKind.invalid_value
+}
+
+type NotAUkNumber = Failure {
+    kind: FailureKind.invalid_value
+}
+
+/// A mobile number as a customer typed it in the UK.
+function typed_mobile(raw: TypedText) fails PhoneUnreadable, NotAUkMobile -> UkMobile {
+    var texted: UkMobile = attempt text.parse(raw, as: UkMobile, country: Country.gb) {
+        malformed: PhoneUnreadable
+        countries: NotAUkMobile
+        kinds: NotAUkMobile
+    }
+    return texted
+}
+
+/// A number the shop already holds, as one it may call.
+function uk_number_of(number: PhoneNumber) fails NotAUkNumber -> UkPhone {
+    var uk: UkPhone = attempt UkPhone(number) {
+        countries: NotAUkNumber
+    }
+    return uk
+}
+```
+
+```jadpo check project=phone-kinds file=main.test.jadpo
+test "a number's calling code, country and kind" {
+    var island_number: PhoneNumber = PhoneNumber("+447797712345")
+    assert phones.calling_code(island_number) == CallingCode("+44")
+    assert phones.region(island_number) == Country.je
+    assert phones.kind(island_number) == PhoneKind.mobile
+    assert phones.region(PhoneNumber("+80012345678")) == none
+    assert phones.kind(PhoneNumber("+80012345678")) == PhoneKind.toll_free
+    assert phones.kind(PhoneNumber("+12015550123")) == PhoneKind.fixed_line_or_mobile
+}
+
+test "a narrowed type takes only its numbers" {
+    var texted: UkMobile = attempt typed_mobile("07400 123456")
+    assert texted == UkMobile("+447400123456")
+    assert typed_mobile("0121 234 5678") fails NotAUkMobile
+    assert typed_mobile("07797 712345") fails NotAUkMobile
+    assert typed_mobile("07400 12345") fails PhoneUnreadable
+    var island_number: UkPhone = attempt uk_number_of(PhoneNumber("+447797712345"))
+    assert island_number == UkPhone("+447797712345")
+    assert uk_number_of(PhoneNumber("+33612345678")) fails NotAUkNumber
+}
+```
+
+Three `phones` operations say what a number is. None fails, since a
+`PhoneNumber` is always valid:
+
+- **`phones.calling_code(number)`** gives its `CallingCode`, `+44`.
+- **`phones.region(number)`** gives the `Country?` libphonenumber assigns
+  it, as its `getRegionCodeForNumber` does: a Jersey number is
+  `Country.je`, though `+44` is the UK's. A number of a type every region
+  sharing a code uses is the code's main region's, so `+1 800 ...` is
+  `Country.us`. A non-geographic number, of `+800` or another code no
+  country has, is `none`. Ascension's and Tristan da Cunha's numbers are
+  `Country.sh`, the ISO 3166-1 country they belong to, and Kosovo's are
+  `none`, since `Country` has no variant for it.
+- **`phones.kind(number)`** gives its `PhoneKind`, as libphonenumber's
+  `getNumberType` does.
+
+A **`PhoneKind`** is one of libphonenumber's number types:
+`fixed_line`, `mobile`, `fixed_line_or_mobile`, `toll_free`,
+`premium_rate`, `shared_cost`, `voip`, `personal_number`, `pager`,
+`universal_access`, libphonenumber's UAN, a number a business uses across
+a country, and `voicemail`. A number is `fixed_line_or_mobile` where its
+region's patterns can't tell the two apart, as for every US and Canadian
+number, or where it fits both. It is a kind of its own, never also
+`mobile` or `fixed_line`. A `PhoneKind` is shown by its English name,
+"Toll-free", and isn't personal data.
+
+**A type built on `PhoneNumber` narrows which numbers it takes** with
+two constraints, as a `Money` type fixes its currency:
+
+- **`countries:`** lists one or more `Country` values, and holds a number
+  whose `phones.region` is one of them. No territory is implied: a
+  Jersey, Guernsey or Isle of Man number needs `Country.je`, `Country.gg`
+  or `Country.im` listed beside `Country.gb`. A non-geographic number has
+  no region, so no `countries:` holds it.
+- **`kinds:`** lists one or more `PhoneKind` values, and holds a number
+  whose `phones.kind` is one of them. A type for US mobiles lists
+  `PhoneKind.fixed_line_or_mobile`, since libphonenumber can't tell a US
+  mobile from a fixed line.
+
+Both are optional. An empty list, a value listed twice and a country
+libphonenumber has no numbers for, such as `Country.aq`, are
+`type.setting_value`. On a type not built on `PhoneNumber` they are
+`type.constraint_base`. A type built on one that lists countries or kinds
+lists only values it lists, or it is `type.constraint_loosened`.
+
+They are checked as every rule is:
+
+- **A literal is checked while compiling.** `UkMobile("+441212345678")`,
+  a fixed line, is `type.invalid_literal`.
+- **A value is checked as it is built.** From a request, `json.read` or
+  `text.parse(raw, as: UkMobile, country: Country.gb)`, which reads the
+  number and then checks the type, a number that breaks one fails the
+  type's usual `invalid_value`, naming the rule, `countries` or `kinds`,
+  and never the number, which is personal data.
+- **A wider number is narrowed by construction.** `UkPhone(number)` from a
+  plain `PhoneNumber` takes `attempt` with an arm for `countries` and for
+  `kinds` ([Construction failures by rule](02-values-and-types.md#construction-failures-by-rule)),
+  as `CakePrice(amount)` takes one for `currency`. Neither can break when
+  the number's own type lists no more than the target does. Unlike a
+  currency, a condition on `phones.region` or `phones.kind` isn't proof.
+- **OpenAPI and JSON Schema** say them in the field's description, "A
+  phone number whose region is GB, JE, GG or IM, as libphonenumber's data
+  says.", since no pattern can, and the API record writes them as the
+  type does.
+
+A literal that breaks a constraint:
+
+```jadpo check project=e-phone-literal expect=type.invalid_literal
+type UkMobile = PhoneNumber {
+    countries: [Country.gb]
+    kinds: [PhoneKind.mobile]
+}
+
+/// The shop's own number, which is a landline.
+function shop_number() -> UkMobile {
+    return UkMobile("+441212345678")
+}
+```
+
+```text output
+error: `"+441212345678"` isn't a valid `UkMobile`
+ --> main.jadpo:8:21
+  |
+8 |     return UkMobile("+441212345678")
+  |                     ^^^^^^^^^^^^^^^ breaks `kinds: [PhoneKind.mobile]`
+  reason: `UkMobile` declares `kinds: [PhoneKind.mobile]`, and the value is of a kind its type's `kinds:` doesn't list. A literal is checked against every rule while compiling.
+  next: Use a value that `UkMobile` allows (agent)
+  rule: type.invalid_literal
+  help: https://jadpo.dev/docs/errors/type.invalid_literal
+
+check failed: 1 error, 1 file
+```
+
+A country listed twice:
+
+```jadpo check project=e-phone-twice expect=type.setting_value
+type UkPhone = PhoneNumber {
+    countries: [Country.gb, Country.je, Country.gb]
+}
+```
+
+```text output
+error: `countries` takes each `Country` once; `Country.gb` is listed twice
+ --> main.jadpo:2:16
+  |
+2 |     countries: [Country.gb, Country.je, Country.gb]
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a list here
+  reason: `countries` is a constraint, and its value must be each `Country` once; `Country.gb` is listed twice.
+  next: Write `[Country.gb, Country.je]` (agent)
+  fix:
+    2 - countries: [Country.gb, Country.je, Country.gb]
+    2 + countries: [Country.gb, Country.je]
+  rule: type.setting_value
+  help: https://jadpo.dev/docs/errors/type.setting_value
+
+check failed: 1 error, 1 file
+
+next: jadpo fix  fixes this error for you, then checks again
+```
 
 ### Postal codes
 
@@ -12259,14 +13014,15 @@ now, and some could be read two ways, which it refuses.
 ### UN/LOCODEs
 
 A **`UnLocode`** is a UN code for a trade or transport location: five
-characters with no space, `GBLON`, its first two a current ISO 3166-1
-country code. It is printed with a space, `GB LON`.
+characters with no space, `GBLON`. Its first two are a current ISO 3166-1
+country code and its last three are letters or the digits 2 to 9, as
+UNECE's Recommendation 16 writes them. It is printed with a space,
+`GB LON`.
 
-The UN/LOCODE list isn't shipped, so a code isn't checked against it.
-UNECE's site terms allow only personal, non-commercial use without
-redistribution, while its footer says UN/CEFACT standards are under
-CC BY 4.0, and it doesn't say which covers the code list. The
-`datasets/un-locode` package records this.
+It isn't checked against the UN/LOCODE list, which Jadpo doesn't ship, so
+a well-formed code such as `GBZZZ` is a `UnLocode` whether or not the
+list holds it. A package that ships the list checks it
+([Checking a code against its list](#checking-a-code-against-its-list)).
 
 **No shapes:** `type.standard_exists` matches none of these four types,
 because each is a single value.
@@ -12389,20 +13145,160 @@ Where each check comes from:
 - an `HsCode`, a customs tariff code, is six to ten digits from chapter
   01, as a tariff writes it without dots;
 - a `Carrier` is its Standard Carrier Alpha Code, two to four capitals;
-- an `Icd10Code` is its letter, two digits and, after the dot, up to four
-  more, which covers ICD-10-CM;
+- an `Icd10Code` is a letter, a digit, then a digit or a letter, and
+  after a dot up to four more letters or digits: WHO's `I21.9`, and
+  ICD-10-CM's `C4A.0` and `S52.521A`;
 - an `IataAirline` is two letters, or a letter and a digit;
 - a `BookingReference` is six capitals and digits;
 - a `UnNumber`, which names a dangerous good, is `UN` and four digits;
 - an `Mprn`, a UK gas supply's number, is 6 to 10 digits.
 
-### Lists that aren't shipped
+### Checking a code against its list
 
-IATA's airport and airline codes and ICAO's location indicators are sold
-under licence. WHO's ICD-10 may be used, but not redistributed in
-software without its permission. So `IataAirport`, `IcaoAirport`,
-`IataAirline` and `Icd10Code` are checked by pattern only, as `UnLocode`
-is. An application that holds a licence checks against its own copy.
+Some codes come from a list its owner licenses, and Jadpo ships none of
+them. Each of these types checks only the code's published form, so a
+well-formed code is a value of the type whether or not its list holds
+it:
+
+| Type | What is checked | Not checked |
+|---|---|---|
+| `IataAirport` | Three capital letters, `LHR` | Whether IATA lists the airport |
+| `IcaoAirport` | Four capital letters, `EGLL` | Whether ICAO lists the location |
+| `IataAirline` | Two capital letters, or a capital and a digit either way round: `BA`, `U2`, `6E` | Whether IATA has assigned the designator |
+| `Icd10Code` | A letter, a digit, a digit or a letter, and after a dot up to four letters or digits: `I21.9`, `C4A.0`, `S52.521A` | Whether the classification holds the code, or needs a seventh character for it |
+| `UnLocode` | A current country's ISO 3166-1 code and three letters or digits 2 to 9: `GBLON` | Whether the UN/LOCODE list holds the place |
+| `BankAccount.uk` | A six-digit sort code and an eight-digit account number | Whether the number fits its sort code, by Vocalink's modulus check |
+
+A clinic's system sends each diagnosis by its code, which is read by its
+form alone:
+
+```jadpo check project=form-only-codes
+type SentCode = Text {}
+
+type NotADiagnosisCode = Failure {
+    kind: FailureKind.invalid_value
+}
+
+/// A diagnosis's code as the clinic's system sends it.
+function sent_diagnosis(sent: SentCode) fails NotADiagnosisCode -> Icd10Code {
+    return attempt text.parse(sent, as: Icd10Code) {
+        malformed: NotADiagnosisCode
+    }
+}
+
+test "a code is taken by its form, whether or not its list holds it" {
+    var merkel_cell: Icd10Code = attempt sent_diagnosis("C4A.0")
+    assert merkel_cell == "C4A.0"
+    assert sent_diagnosis("IA1.9") fails NotADiagnosisCode
+    assert sent_diagnosis("i21.9") fails NotADiagnosisCode
+    var unlisted_place: UnLocode = "GBZZZ"
+    assert text.format(unlisted_place, locale: Locale.en_gb) == "GB ZZZ"
+}
+```
+
+An app that needs to know a code is on its list gets the check from a
+package that ships the list, whose author holds its licence. It is a
+[library package](11-integrations.md#kinds-of-package): its function takes
+the standard type and gives it back, or fails, so the app's fields, routes
+and stored data keep the standard type. Changing which package checks
+the list changes one call.
+
+Here a travel app takes a departure airport only when IATA lists it. Its
+package is in `shared/providers/`, as an app's own is, and its list is
+cut to three codes:
+
+```jadpo check project=checked-against-a-list file=app.jadpo hidden
+application {}
+```
+
+`shared/providers/airport_list/v1/package.jadpo`:
+
+```jadpo check project=checked-against-a-list file=shared/providers/airport_list/v1/package.jadpo
+/// IATA's airport codes, under the licence this package's author holds.
+package AirportList.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+`shared/providers/airport_list/v1/types/listed_airports.jadpo`:
+
+```jadpo check project=checked-against-a-list file=shared/providers/airport_list/v1/types/listed_airports.jadpo
+/// The airports IATA lists.
+type ListedAirports = Set<IataAirport> {}
+```
+
+`shared/providers/airport_list/v1/failures/airport_not_listed.jadpo`:
+
+```jadpo check project=checked-against-a-list file=shared/providers/airport_list/v1/failures/airport_not_listed.jadpo
+/// IATA doesn't list an airport with the code.
+public type AirportNotListed = Failure {
+    kind: FailureKind.invalid_value
+}
+```
+
+`shared/providers/airport_list/v1/libraries/iata_list.jadpo`:
+
+```jadpo check project=checked-against-a-list file=shared/providers/airport_list/v1/libraries/iata_list.jadpo
+/// Checking airport codes against IATA's list.
+public library iata_list {
+    /// The code, when IATA lists its airport.
+    function known_airport(code: IataAirport) fails AirportNotListed -> IataAirport {
+        var on_list: ListedAirports = ["CDG", "JFK", "LHR"]
+        if (not set.contains(on_list, code)) {
+            reject AirportNotListed
+        }
+        return code
+    }
+}
+```
+
+`domains/travel/actions/departure_from.jadpo`:
+
+```jadpo check project=checked-against-a-list file=domains/travel/actions/departure_from.jadpo
+use shared/providers/airport_list
+
+/// The airport a traveller flies from, when IATA lists it.
+action departure_from(code: IataAirport) fails AirportList.AirportNotListed -> IataAirport {
+    return attempt AirportList.iata_list.known_airport(code)
+}
+```
+
+`domains/travel/actions/departure_from.test.jadpo`:
+
+```jadpo check project=checked-against-a-list file=domains/travel/actions/departure_from.test.jadpo
+use shared/providers/airport_list
+
+test "an airport is taken only when its list holds it" {
+    var departing: IataAirport = attempt departure_from("LHR")
+    assert departing == "LHR"
+    assert departure_from("ZZZ") fails AirportList.AirportNotListed
+}
+```
+
+A code written out is checked for its form while compiling, and the
+error says the list isn't:
+
+```jadpo check project=iata-airport-literal expect=type.invalid_literal
+/// The airport the airline's flights leave from.
+function home_airport() -> IataAirport {
+    return "lhr"
+}
+```
+
+```text output
+error: `"lhr"` isn't a valid `IataAirport`
+ --> main.jadpo:3:12
+  |
+3 |     return "lhr"
+  |            ^^^^^ not a valid `IataAirport`
+  reason: The value isn't a valid `IataAirport`: its pattern accepts only `IataAirport`'s canonical text, and a literal is checked while compiling. Only its form is checked, not whether it is in IATA's list of airports.
+  next: Write a valid `IataAirport` in its canonical text (agent)
+  rule: type.invalid_literal
+  help: https://jadpo.dev/docs/errors/type.invalid_literal
+
+check failed: 1 error, 1 file
+```
 
 A SNOMED CT concept's term belongs to its release, under SNOMED
 International's licence, so `SnomedConcept` is its identifier alone,
@@ -12573,6 +13469,23 @@ test "the other records are read and shown by their standards" {
         data: "4006381333931"
     }
     assert text.format(scanned, locale: Locale.en_gb) == "4006381333931"
+    var boarding_pass: Barcode = Barcode.pdf417 {
+        data: "M1DESMARAIS/LUC       EABC123 YULFRAAC 0834 326J001A0025 100"
+    }
+    assert text.format(
+        boarding_pass,
+        locale: Locale.en_gb
+    ) == "M1DESMARAIS/LUC       EABC123 YULFRAAC 0834 326J001A0025 100"
+    var tokyo_shoe: ShoeSize = ShoeSize {
+        system: ShoeSizeSystem.jp
+        size: "26.5"
+    }
+    assert text.from(tokyo_shoe) == "JP 26.5"
+    var paris_size: ClothingSize = ClothingSize {
+        system: ClothingSizeSystem.fr
+        size: "38"
+    }
+    assert text.from(paris_size) == "FR 38"
     var applies_in: Jurisdiction = Jurisdiction.subdivision {
         subdivision: CountrySubdivision.gb_eng
     }
@@ -12797,8 +13710,14 @@ used.
 ### Sizes
 
 **The size systems** are the UK's, continental Europe's and the US's,
-written `UK`, `EU` and `US`. Mondopoint (ISO 9407) and other national
-systems come with a later release.
+written `UK`, `EU` and `US`, for clothes and shoes alike. Clothes also
+have France's, Italy's, Japan's and Australia's, `FR`, `IT`, `JP` and
+`AU`: France and Italy number the same garment differently from the rest
+of the continent, so a label gives each beside `EU`. Shoes also have
+Japan's, `JP`, the foot's length in centimetres in steps of 5 mm (JIS S
+5037), `JP 26.5`; Australia sizes shoes in the UK's and the US's systems.
+Mondopoint (ISO 9407), a length in millimetres, `270`, which no other
+system's sizes reach, and China's sizes come with a later release.
 
 A size is the label in its system, not a measurement. A clothing size is
 a number of up to three digits, the US's `00`, or `XXS` to `5XL`. A shoe
@@ -12815,10 +13734,20 @@ data hold it. Each size is written as the label writes it, `UK 10` or
   GS1 check digit;
 - `code128`, 1 to 80 printable ASCII characters;
 - `qr_code`, 1 to 2,953 characters of ISO 8859-1 in byte mode, as many as
-  a version 40 symbol holds.
+  a version 40 symbol holds;
+- `code39`, 1 to 80 of Code 39's 43 characters: digits, capital letters,
+  the space and `-.$/+%`, without the `*` that starts and stops a symbol;
+- `data_matrix`, 1 to 1,556 characters of ISO 8859-1, as many as a
+  144 × 144 symbol holds;
+- `pdf417`, 1 to 1,108 printable ASCII characters, as many as a symbol
+  holds in byte compaction, as a boarding pass or a driving licence
+  carries them;
+- `aztec`, 1 to 1,914 characters of ISO 8859-1, as many as a 32-layer
+  symbol holds.
 
-It is sent tagged and shown as its data. Other symbologies come with a
-later release.
+It is sent tagged and shown as its data. EAN-8, UPC-E and ITF-14, each
+a GTIN of a length with no standard type of its own, come with a later
+release.
 
 **`UnitQuantity`** is a choice of a count, `each` (UN/ECE Recommendation
 20's `EA`), or an amount by `mass`, `volume`, `length` or `area`, the
@@ -13302,14 +14231,10 @@ what Jadpo took from each, is in the
 | Feature | Status |
 |---|---|
 | Everything on this page not listed below | Built |
-| A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Not built yet: the migration checks those values and refuses while one is stored |
-| Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Not built yet: its migration asks for the `backfill:` any column changing type takes |
-| A backfill of a new required amount of money | Not built yet: `toolchain.not_built_yet` names it |
-| The UK modulus check in `BankAccount` | Not built yet: waits on Vocalink's permission to ship its tables |
-| Checking `UnLocode`, `IataAirport`, `IcaoAirport`, `IataAirline` and `Icd10Code` against their lists | Not built yet: waits on licences that allow shipping the lists |
-| Legacy encodings in the file readers | Not built yet: waits on an application that needs one |
-| `jadpo replay`, and a calendar file's writer | Not built yet: `jadpo replay` waits on [Debugging](17-debugging-and-review.md), a calendar file's writer on an application that needs one |
-| What [Personal data](15-personal-data.md) does with each standard type's personal data category | Partly built: a field of such a type is hashed in logs and histories, and its reads are recorded when its category is sensitive ([What is built: Personal data](15-personal-data.md#what-is-built)). Not built yet: keeping it out of caches, which wait on the Redis driver |
+| A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Built: the migration converts each one where it is and rewrites the value in place ([Swap to the standard type](#swap-to-the-standard-type)) |
+| Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Built: each stored text is read by the standard type's own reader, with no `backfill:` to write ([Swap to the standard type](#swap-to-the-standard-type)) |
+| A backfill of a new required amount of money | Built: worked out in Jadpo, filling both its columns, with the amount `jadpo migrate new` suggests where the type fixes the currency ([Storing money](#storing-money)) |
+| What [Personal data](15-personal-data.md) does with each standard type's personal data category | Built: a field of such a type is hashed in logs and histories, and when its category is sensitive it is kept out of caches and its reads are recorded ([What is built: Personal data](15-personal-data.md#what-is-built)) |
 | The rest of geospatial and AI | Partly built: [What is built: Geospatial](20-geospatial.md#what-is-built) and [What is built: AI](21-ai.md#what-is-built) say which parts |
 
 ## Errors

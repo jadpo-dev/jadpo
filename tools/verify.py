@@ -146,11 +146,12 @@ POSTGRES = [
     # (chunk 5.9c); a drop letting go of its files and leaving the audit
     # trail alone (chunk V3); a stored field renamed with `jadpo
     # rename`, and a domain renamed, merged and split with `jadpo domain`,
-    # their rows read back interpreted and compiled.
+    # their rows read back interpreted and compiled; and backfills held
+    # to an entity's rules, and money backfilled (chunk Q18).
     ('live PostgreSQL: jadpo migrate, backfills and renames',
      [('jadpo-cli', 'migrate'), ('jadpo-cli', 'backfills'), ('jadpo-cli', 'json_migrations'),
       ('jadpo-cli', 'removals'), ('jadpo-cli', 'rename'), ('jadpo-cli', 'domain'),
-      ('jadpo-cli', 'conversions')], []),
+      ('jadpo-cli', 'conversions'), ('jadpo-cli', 'backfill_rules')], []),
     # Every standard type stored and read back, its column laid out as its
     # entry says, and each literal in SQL the value the runtime binds
     # (area 19, chunks 5.5w and 5.5w3b); an application's structured
@@ -191,10 +192,13 @@ POSTGRES = [
     # change's entry in its transaction, read back through `history`,
     # deleted with an erased record and by its retention (chunk B11); and
     # encrypted fields: what goes in comes out, each column holds only sealed
-    # bytes, and a key rotates, interpreted and compiled (area 15; chunk P9).
+    # bytes, and a key rotates, interpreted and compiled (area 15; chunk P9);
+    # and an event's or an email's retained field, replaced with `null` in
+    # its outbox rows and parked messages, interpreted and compiled (chunk
+    # P13).
     ('live PostgreSQL: lifecycles, purge, retention, erasure, audit and encrypted fields',
-     [('jadpo-cli', 'lifecycle'), ('jadpo-cli', 'retention'), ('jadpo-cli', 'erasure'),
-      ('jadpo-cli', 'audit'), ('jadpo-cli', 'encrypted_fields')], []),
+     [('jadpo-cli', 'lifecycle'), ('jadpo-cli', 'retention'), ('jadpo-cli', 'event_retention'),
+      ('jadpo-cli', 'erasure'), ('jadpo-cli', 'audit'), ('jadpo-cli', 'encrypted_fields')], []),
     # `jadpo seed`: a seed's users and memberships made through the app's
     # actions, policy for a call with a caller, a seed that stops, and a
     # database not on this machine refused (area 5, "Seeds"; chunk A5).
@@ -206,9 +210,11 @@ POSTGRES = [
     # Signing in through a provider: the routes on a deployable's host,
     # Google a stand-in on its outbound seam (chunk A7b), and `jadpo dev`'s
     # account-chooser page in the provider's place, end to end (area 8,
-    # "Providers"; chunk A7c).
+    # "Providers"; chunk A7c). The app as a provider itself: a client signs
+    # in through the golden todo with PKCE, interpreted and on a native
+    # deployable (area 8, "Acting as an OAuth provider").
     ('live PostgreSQL: provider sign-in',
-     [('jadpo-cli', 'provider_sign_in'), ('jadpo-cli', 'dev_provider_sign_in')], []),
+     [('jadpo-cli', 'provider_sign_in'), ('jadpo-cli', 'dev_provider_sign_in'), ('jadpo-cli', 'oauth_provider')], []),
     # Every standard operation's SQL form gives what the runtime gives
     # on the same inputs (area 19, "SQL forms"; chunk 5.6).
     ('live PostgreSQL: SQL forms', [('jadpo-cli', 'sql_forms')], ['--nocapture']),
@@ -380,13 +386,25 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
              show=('first examples:', '  first example fails:')),
         Step('first examples tests', 'docs', [python, 'tools/docs/first_examples_test.py'], jadpo=True),
         Step('focused TypeScript baseline types and Unicode contracts', 'lint', [python, 'benchmarks/harness/check_typescript.py']),
+        # The golden todo's web client (area 7, "A TypeScript client"): its
+        # types and build, and the generated clients' types.
+        Step('golden todo web client and generated client types', 'lint', [python, 'benchmarks/harness/check_web_client.py']),
         Step('benchmark verifier contracts', 'lint', [python, '-m', 'unittest', 'discover', '-s', 'benchmarks/harness', '-p', 'test_*.py']),
         Step('agent-changes harness controls', 'lint', [python, '-m', 'unittest', 'discover', '-s', 'benchmarks/agent-changes', '-p', 'test_*.py']),
         Step('benchmark trusted proxy controls', 'lint', ['node', '--test', 'benchmarks/harness/golden_proxy.test.mjs']),
         Step('benchmark load correctness', 'lint', ['cargo', 'test', '--locked', '--manifest-path', 'benchmarks/load/Cargo.toml', '--bin', 'load', '--test', 'protocol'], lane='cargo'),
         Step('benchmark load formatting', 'lint', ['rustfmt', '--edition', '2024', '--check', 'benchmarks/load/src/bin/load.rs', 'benchmarks/load/tests/protocol.rs'], lane='cargo'),
         Step('focused benchmark fixture', 'docs', [python, 'benchmarks/harness/check_fixture.py'], jadpo=True),
+        # Every "What is built" row that isn't built has an open roadmap
+        # chunk naming it (docs/compiler-runtime.md §2.7, "The roadmap
+        # covers what isn't built"), and the check's own tests.
+        Step('roadmap covers what isn\'t built', 'docs', [python, 'tools/checks/roadmap_coverage.py', '--check']),
+        Step('roadmap coverage check', 'docs', [python, 'tools/checks/roadmap_coverage_test.py']),
         Step('example names', 'lint', [python, 'tools/checks/example_names.py', '--check']),
+        # The workflow `jadpo ci init github` writes passes actionlint, the
+        # one fetched by its pinned SHA-256 when none is installed (area 14,
+        # "Generated CI").
+        Step('generated CI workflow passes actionlint', 'lint', [python, 'tools/checks/generated_ci.py']),
         Step('golden contract verifier controls', 'lint', [python, 'benchmarks/contract/test_contract.py']),
         Step('golden shared database connection controls', 'lint', [python, 'benchmarks/contract/test_postgres.py']),
         # The docs renderer finishes every page, and its list parser's
@@ -407,6 +425,13 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # catalogue that check reads from the source agreeing with
         # `jadpo help --json`.
         Step('commit type check', 'lint', [python, 'tools/checks/commit_type_test.py']),
+        # The issue agent's workflow keeps issue text out of its shell and
+        # away from its secrets, and never merges (docs/security.md, "The
+        # issue agent"); the check's own tests, and the agent's tools and loop
+        # against a stand-in for the model.
+        Step('issue agent workflow', 'lint', [python, 'tools/checks/issue_agent_workflow.py', '--check']),
+        Step('issue agent workflow check', 'lint', [python, 'tools/checks/issue_agent_workflow_test.py']),
+        Step('issue agent', 'lint', [python, 'tools/issue_agent/agent_test.py']),
         # The files that repeat the version (Cargo.lock's workspace crates,
         # the extension's package-lock.json) are at Cargo.toml's, and the
         # release tools' own tests (tools/release/).

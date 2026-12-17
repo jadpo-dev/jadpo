@@ -17,6 +17,7 @@
 //! `FOR UPDATE SKIP LOCKED`, so a purge never waits on, or undoes, a
 //! request changing one of them.
 
+use jadpo_check::data::event_retention::EventRetention;
 use jadpo_check::data::retention::RetentionModel;
 use jadpo_check::data::{DataModel, EntityModel, FieldModel};
 use jadpo_sql::statement::{self as text, Cascade, Hold};
@@ -26,6 +27,7 @@ use jadpo_std::read::SqlType;
 use jadpo_std::write::{PURGE_BATCH, PurgeKind, PurgeParam, PurgePlan, PurgeSource};
 
 use crate::queries::{column_type, field};
+use crate::writes::GrantOwner;
 
 /// A purge statement's parameters.
 #[derive(Default)]
@@ -67,7 +69,7 @@ impl Bind for Purging {
 /// in, each with the column holding their `id` (area 5, "Tables for
 /// sign-in"), and what was kept for them: what retention, erasure and a
 /// delete remove beside their record.
-pub(crate) const SIGN_IN_STATE: [(&str, &str); 6] = [
+pub(crate) const SIGN_IN_STATE: [(&str, &str); 9] = [
     (jadpo_std::system::SESSIONS.table, "principal_id"),
     // The calls `ai: { keep_content: }` kept for them (area 21; chunk K6).
     (jadpo_std::system::AI_CONTENT.table, "principal_id"),
@@ -75,6 +77,20 @@ pub(crate) const SIGN_IN_STATE: [(&str, &str); 6] = [
     (jadpo_std::system::PASSKEYS.table, "principal_id"),
     (jadpo_std::system::PASSKEY_CHALLENGES.table, "principal_id"),
     (jadpo_std::system::SIGN_IN_LINKS.table, "user_id"),
+    // A client's request a person approved, not yet traded for a token
+    // (area 8, "Acting as an OAuth provider").
+    (jadpo_std::system::OAUTH_REQUESTS.table, "user_id"),
+    // The refresh tokens a client holds for them.
+    (
+        jadpo_std::system::OAUTH_REFRESH_TOKENS.table,
+        "principal_id",
+    ),
+    // The tokens a client tied to a service holds as it (area 8, "Client
+    // credentials").
+    (
+        jadpo_std::system::OAUTH_SERVICE_TOKENS.table,
+        "principal_id",
+    ),
 ];
 
 /// Each entity someone signs in as (the `user:` or `service:` of
@@ -113,25 +129,32 @@ pub(crate) fn sign_in_state(
 /// applies them: its `retention:`, which deletes whole records first, then
 /// its lifecycle's `purge:`, then each field's `retention:` in field
 /// order. `sign_in` are, for each entity someone signs in as, the tables
-/// of [`SIGN_IN_STATE`] its store holds.
+/// of [`SIGN_IN_STATE`] its store holds, and `granting` the entities that
+/// own OAuth grants, whose grants go with each record either deletes
+/// (chunk K12c).
 pub(crate) fn plans(
     model: &DataModel,
     entity: &EntityModel,
     setting: &dyn Fn(&str) -> Option<u32>,
-    sign_in: &SignInState,
+    (sign_in, granting): (&SignInState, &[GrantOwner]),
 ) -> Vec<PurgePlan> {
     let mut out = Vec::new();
     if let Some(retention) = &entity.retention
-        && let Some(found) = expired(model, entity, retention, setting, sign_in)
+        && let Some(found) = expired(model, entity, retention, setting, (sign_in, granting))
     {
         out.push(found);
     }
-    out.extend(plan(model, entity, setting));
+    out.extend(plan(model, entity, setting, granting));
     for field in &entity.fields {
         if let Some(retention) = &field.retention
             && let Some(found) = cleared(entity, field, retention, setting)
         {
             out.push(found);
+            // The copies its history keeps go on the same schedule (area
+            // 16, "A field with its own retention"; chunk B16).
+            if let Some(found) = audited_field(entity, field, retention, setting) {
+                out.push(found);
+            }
         }
     }
     if let Some(found) = audited(entity, setting) {
@@ -168,6 +191,36 @@ fn audited(entity: &EntityModel, setting: &dyn Fn(&str) -> Option<u32>) -> Optio
     })
 }
 
+/// `field`'s retention on `entity`'s history, when it is audited (area
+/// 16, "A field with its own retention"; chunk B16): each entry's copy of
+/// the field blanked once the `since:` it was kept under is older than the
+/// cutoff, whether its record is there or not.
+fn audited_field(
+    entity: &EntityModel,
+    field_model: &FieldModel,
+    retention: &RetentionModel,
+    setting: &dyn Fn(&str) -> Option<u32>,
+) -> Option<PurgePlan> {
+    entity.audit.as_ref()?;
+    let store = entity.store.clone()?;
+    let mut purging = Purging::default();
+    let born = purging.param(
+        PurgeSource::Stored(jadpo_std::SqlValue::Text(entity.born.clone())),
+        SqlType::Text,
+    );
+    let cutoff = purging.param(PurgeSource::Cutoff, SqlType::Timestamp);
+    Some(PurgePlan {
+        clears: Vec::new(),
+        entity: entity.name.clone(),
+        kind: PurgeKind::AuditField(field_model.name.clone()),
+        store,
+        sql: text::audit_field_expiry(&born, &field_model.name, &cutoff, PURGE_BATCH),
+        params: purging.params,
+        after: 0,
+        after_setting: Some(setting(&retention.setting)?),
+    })
+}
+
 /// `entity`'s retention: the oldest records, hidden or not, whose `since:`
 /// field is older than the cutoff, deleted with what cascades from them,
 /// and with the sign-in state of every record deleted, or reached
@@ -180,7 +233,7 @@ fn expired(
     entity: &EntityModel,
     retention: &RetentionModel,
     setting: &dyn Fn(&str) -> Option<u32>,
-    sign_in: &SignInState,
+    (sign_in, granting): (&SignInState, &[GrantOwner]),
 ) -> Option<PurgePlan> {
     let store = entity.store.clone()?;
     let since = field(entity, &retention.since)?;
@@ -188,20 +241,17 @@ fn expired(
     let cutoff = purging.param(PurgeSource::Cutoff, column_type(since)?.param());
     let conditions = vec![text::less_than(&since.column, &cutoff)];
     let sql = text::purge(&entity.table, &conditions, &since.column, PURGE_BATCH);
-    let (reached, cascades) = cascades_from(model, entity)?;
-    let mut removed = Vec::new();
-    for (at, name) in reached.iter().enumerate() {
-        for (table, column) in sign_in.get(name).into_iter().flatten() {
-            removed.push((at, *table, *column));
-        }
-    }
-    // Only the cascades that lead to someone who signs in are followed.
-    let leading = leading_to(&cascades, &removed);
-    let sql = if removed.is_empty() {
-        sql
-    } else {
-        text::with_removed(&sql, &leading, &removed)
-    };
+    let now = grants_reached(model, entity, granting)
+        .then(|| purging.param(PurgeSource::Now, SqlType::Timestamp));
+    let sql = signing_out(
+        model,
+        entity,
+        &sql,
+        sign_in,
+        &[],
+        (granting, now.as_deref()),
+    )
+    .unwrap_or(sql);
     Some(PurgePlan {
         clears: Vec::new(),
         entity: entity.name.clone(),
@@ -218,13 +268,22 @@ fn expired(
 /// `id`s, with the sign-in state of each record it deletes, or reaches
 /// through a cascade, of an entity someone signs in as, deleted in the
 /// same statement (area 8, "Deleting someone who signs in"; chunk
-/// 10.13b), as retention and erasure delete it. `None` when it deletes no
+/// 10.13b), as retention and erasure delete it, giving back `giving`
+/// after each `id` as `delete` does (chunk Q15). `None` when it deletes no
 /// one who signs in, so the statement stays as it is.
+///
+/// With `now`, the placeholder of the time it runs, it takes the OAuth
+/// grants of each record it deletes or reaches that `granting` says owns
+/// some too, moving those a provider revokes to be revoked from `now`
+/// (area 11, "A grant follows its owner's record"; chunk K12c); give `now`
+/// whenever [`grants_reached`] says so.
 pub(crate) fn signing_out(
     model: &DataModel,
     entity: &EntityModel,
     delete: &str,
     sign_in: &SignInState,
+    giving: &[String],
+    (granting, now): (&[GrantOwner], Option<&str>),
 ) -> Option<String> {
     let (reached, cascades) = cascades_from(model, entity)?;
     let mut removed = Vec::new();
@@ -233,17 +292,70 @@ pub(crate) fn signing_out(
             removed.push((at, *table, *column));
         }
     }
-    if removed.is_empty() {
+    let granted = match now {
+        Some(now) => granted(&reached, entity, granting, now),
+        None => Vec::new(),
+    };
+    if removed.is_empty() && granted.is_empty() {
         return None;
     }
-    let leading = leading_to(&cascades, &removed);
-    Some(text::with_removed(delete, &leading, &removed))
+    // Only the cascades that lead to someone who signs in, or to a record
+    // owning grants, are followed.
+    let ends: Vec<usize> = removed
+        .iter()
+        .map(|(entity, ..)| *entity)
+        .chain(granted.iter().map(|granted| granted.entity))
+        .collect();
+    let leading = leading_to(&cascades, &ends);
+    Some(text::with_removed_granted(
+        delete, &leading, &removed, giving, &granted,
+    ))
+}
+
+/// Whether deleting a record of `entity` deletes one, its own or one a
+/// cascade reaches, that owns OAuth grants in its store (chunk K12c): its
+/// statement then needs the time it runs.
+pub(crate) fn grants_reached(
+    model: &DataModel,
+    entity: &EntityModel,
+    granting: &[GrantOwner],
+) -> bool {
+    cascades_from(model, entity)
+        .is_some_and(|(reached, _)| !granted(&reached, entity, granting, "").is_empty())
+}
+
+/// The grants each of `reached`, numbered by place, owns in `entity`'s
+/// store, revoked from `now`.
+fn granted<'m>(
+    reached: &[String],
+    entity: &EntityModel,
+    granting: &'m [GrantOwner],
+    now: &'m str,
+) -> Vec<text::Granted<'m>> {
+    let Some(store) = entity.store.as_deref() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (at, name) in reached.iter().enumerate() {
+        for owner in granting
+            .iter()
+            .filter(|owner| owner.entity == *name && owner.store == store)
+        {
+            out.push(text::Granted {
+                entity: at,
+                connections: owner.connections.as_slice(),
+                revocable: owner.revocable.as_slice(),
+                now,
+            });
+        }
+    }
+    out
 }
 
 /// The entities deleting a record of `entity` cascades to, its own first,
 /// each numbered by its place, and each cascading reference followed, as
 /// the walk of [`not_held_anywhere`] numbers them.
-fn cascades_from<'m>(
+pub(crate) fn cascades_from<'m>(
     model: &'m DataModel,
     entity: &EntityModel,
 ) -> Option<(Vec<String>, Vec<Cascade<'m>>)> {
@@ -275,11 +387,10 @@ fn cascades_from<'m>(
     Some((reached, cascades))
 }
 
-/// The cascades of `cascades` on a way to one of the entities `removed`
+/// The cascades of `cascades` on a way to one of the entities `ends`
 /// numbers: each one whose end leads, through cascades, to one of them.
-fn leading_to<'m>(cascades: &[Cascade<'m>], removed: &[(usize, &str, &str)]) -> Vec<Cascade<'m>> {
-    let mut wanted: std::collections::BTreeSet<usize> =
-        removed.iter().map(|(entity, ..)| *entity).collect();
+fn leading_to<'m>(cascades: &[Cascade<'m>], ends: &[usize]) -> Vec<Cascade<'m>> {
+    let mut wanted: std::collections::BTreeSet<usize> = ends.iter().copied().collect();
     loop {
         let before = wanted.len();
         for cascade in cascades {
@@ -332,7 +443,7 @@ fn cleared(
         text::any_present(&held),
         text::less_than(&since.column, &cutoff),
     ];
-    let sql = text::clear(
+    let mut sql = text::clear(
         &entity.table,
         &columns,
         &set,
@@ -340,6 +451,14 @@ fn cleared(
         &since.column,
         PURGE_BATCH,
     );
+    // Each copy the cleared records' entries hold goes with the value.
+    if entity.audit.is_some() {
+        let born = purging.param(
+            PurgeSource::Stored(jadpo_std::SqlValue::Text(entity.born.clone())),
+            SqlType::Text,
+        );
+        sql = text::with_history_copies_blanked(&sql, &born, &field_model.name);
+    }
     Some(PurgePlan {
         clears: Vec::new(),
         entity: entity.name.clone(),
@@ -352,11 +471,85 @@ fn cleared(
     })
 }
 
+/// What a field's `retention:` on an event or an email clears (area 15,
+/// "On a field"; chunk P13), in each of `stores`, the stores whose schema
+/// holds the runtime's outbox, each with whether it holds parked queue
+/// messages too: the field's value, replaced with JSON `null` in the
+/// payload of each outbox row of the event whose `since:` field is older
+/// than the cutoff, and in the body of each message parked as the event
+/// that is a JSON object whose `since:` reads as a time. The rows stay,
+/// with their deliveries, so a delivery still waiting reads `none`. The
+/// field's and `since:`'s names are bound, as the payload's keys, and a
+/// `since:` that isn't a time leaves its row alone rather than failing the
+/// batch.
+pub(crate) fn event_field(
+    found: &EventRetention,
+    stores: &[(String, bool)],
+    setting: &dyn Fn(&str) -> Option<u32>,
+) -> Vec<PurgePlan> {
+    let Some(after_setting) = setting(&found.retention.setting) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (store, parked) in stores {
+        let tables = [
+            (PurgeKind::EventField(found.field.clone()), true),
+            (PurgeKind::ParkedField(found.field.clone()), *parked),
+        ];
+        for (kind, held) in tables {
+            if !held {
+                continue;
+            }
+            let mut purging = Purging::default();
+            let stored = |purging: &mut Purging, text: &str| {
+                purging.param(
+                    PurgeSource::Stored(jadpo_std::SqlValue::Text(text.to_string())),
+                    SqlType::Text,
+                )
+            };
+            let event = stored(&mut purging, found.key.as_str());
+            let field = stored(&mut purging, &found.field);
+            let since = stored(&mut purging, &found.retention.since);
+            let cutoff = purging.param(PurgeSource::Cutoff, SqlType::Timestamp);
+            let sql = match kind {
+                PurgeKind::EventField(_) => text::outbox_field_expiry(
+                    jadpo_std::system::OUTBOX.table,
+                    &event,
+                    &field,
+                    &since,
+                    &cutoff,
+                    PURGE_BATCH,
+                ),
+                _ => text::parked_field_expiry(
+                    jadpo_std::system::PARKED_MESSAGES.table,
+                    &event,
+                    &field,
+                    &since,
+                    &cutoff,
+                    PURGE_BATCH,
+                ),
+            };
+            out.push(PurgePlan {
+                clears: Vec::new(),
+                entity: found.target().to_string(),
+                kind,
+                store: store.clone(),
+                sql,
+                params: purging.params,
+                after: 0,
+                after_setting: Some(after_setting),
+            });
+        }
+    }
+    out
+}
+
 /// `entity`'s purge, when its lifecycle has one.
 pub(crate) fn plan(
     model: &DataModel,
     entity: &EntityModel,
     setting: &dyn Fn(&str) -> Option<u32>,
+    granting: &[GrantOwner],
 ) -> Option<PurgePlan> {
     let lifecycle = entity.lifecycle.as_ref()?;
     let purge = lifecycle.purge.as_ref()?;
@@ -379,6 +572,23 @@ pub(crate) fn plan(
         None => conditions.push(not_held_anywhere(model, entity)?),
     }
     let sql = text::purge(&entity.table, &conditions, &since.column, PURGE_BATCH);
+    // The grants of every record it purges go with it, as any other
+    // deletion's do (chunk K12c).
+    let sql = match grants_reached(model, entity, granting) {
+        true => {
+            let now = purging.param(PurgeSource::Now, SqlType::Timestamp);
+            signing_out(
+                model,
+                entity,
+                &sql,
+                &SignInState::new(),
+                &[],
+                (granting, Some(&now)),
+            )
+            .unwrap_or(sql)
+        }
+        false => sql,
+    };
     Some(PurgePlan {
         clears: Vec::new(),
         entity: entity.name.clone(),
@@ -425,7 +635,10 @@ fn held_by(model: &DataModel, entity: &str) -> Option<Vec<Vec<(String, String)>>
 
 /// Each reference to `target`: its entity, its field and what deleting
 /// the target does to it.
-fn referring(model: &DataModel, target: &str) -> Vec<(String, String, Option<OnDelete>)> {
+pub(crate) fn referring(
+    model: &DataModel,
+    target: &str,
+) -> Vec<(String, String, Option<OnDelete>)> {
     let mut out = Vec::new();
     for child in &model.entities {
         for field in &child.fields {
@@ -529,19 +742,33 @@ pub(crate) fn reseals(
                 ),
                 update: text::reseal_update(&entity.table, &field.column),
                 count: text::reseal_count(&entity.table, &field.column),
+                probe: text::reseal_probe(
+                    &entity.table,
+                    &field.column,
+                    jadpo_std::write::KEY_PROBE,
+                ),
             });
         }
         // The secrets of the addresses its records register for outgoing
-        // webhooks, sealed beside them (area 16; chunk C1b).
+        // webhooks, sealed beside them (area 16; chunk C1b): its own
+        // alone, since another entity's records may keep theirs in the
+        // same table (chunk C1c).
         if entity.webhooks {
             let table = jadpo_std::system::WEBHOOK_ADDRESSES.table;
             out.push(jadpo_std::write::ResealPlan {
                 field: format!("{}.{}", entity.name, jadpo_std::outgoing::SECTION),
                 store: store.clone(),
                 bound: jadpo_std::outgoing::SECRET_BOUND.to_string(),
-                select: text::reseal_select(table, "secret", jadpo_std::write::RESEAL_BATCH),
+                select: jadpo_sql::outgoing::reseal_select(
+                    &entity.table,
+                    jadpo_std::write::RESEAL_BATCH,
+                ),
                 update: text::reseal_update(table, "secret"),
-                count: text::reseal_count(table, "secret"),
+                count: jadpo_sql::outgoing::reseal_count(&entity.table),
+                probe: jadpo_sql::outgoing::reseal_probe(
+                    &entity.table,
+                    jadpo_std::write::KEY_PROBE,
+                ),
             });
         }
     }
@@ -558,6 +785,7 @@ pub(crate) fn reseals(
                 select: text::reseal_select(table, column, jadpo_std::write::RESEAL_BATCH),
                 update: text::reseal_update(table, column),
                 count: text::reseal_count(table, column),
+                probe: text::reseal_probe(table, column, jadpo_std::write::KEY_PROBE),
             });
         }
     }

@@ -324,12 +324,12 @@ impl Body<'_> {
         }
     }
 
-    /// Both sides of `==` or `!=`. A list written on one side is checked
-    /// against a collection on the other, as a literal takes the other
-    /// side's type, so `tags == ["a", "b"]` compares two sets when `tags`
-    /// is a set.
+    /// Both sides of `==` or `!=`. A list or a map literal written on one
+    /// side is checked against a collection on the other, as a literal
+    /// takes the other side's type, so `tags == ["a", "b"]` compares two
+    /// sets when `tags` is a set.
     fn compared(&mut self, lhs: &Expr, rhs: &Expr) -> (Operand, Operand) {
-        let written = |expr: &Expr| matches!(expr, Expr::ListExpr(_));
+        let written = |expr: &Expr| matches!(expr, Expr::ListExpr(_) | Expr::MapExpr(_));
         if written(lhs) && !written(rhs) {
             let b = self.operand(rhs);
             let a = self.against(lhs, &b);

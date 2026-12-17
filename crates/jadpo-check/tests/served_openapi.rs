@@ -359,7 +359,7 @@ fn borrowed<'f>(files: &'f [(&'static str, String)]) -> Vec<(&'f str, &'f str)> 
 }
 
 /// What an app's API record and document say, or its problems.
-fn built(files: &[(&str, &str)]) -> Result<(String, String), Vec<String>> {
+fn built(files: &[(&str, &str)]) -> Result<(String, String, String), Vec<String>> {
     let found = problems(files);
     if !found.is_empty() {
         return Err(found);
@@ -369,9 +369,17 @@ fn built(files: &[(&str, &str)]) -> Result<(String, String), Vec<String>> {
     let record = jadpo_check::routes::record::record_texts(&db, project);
     let document = jadpo_check::routes::openapi::document(&db, project, "main", "todos", "1")
         .expect("a document");
+    // The origins a browser may call it from reach the runtime's plan
+    // only: neither the record nor OpenAPI lists them (area 7, "Calls from
+    // another origin").
+    let origins = jadpo_check::routes::api_table(&db, project)
+        .get("main")
+        .map(|api| format!("{:?}", api.origins))
+        .unwrap_or_default();
     Ok((
         record.get("main").expect("a record").clone(),
         format!("{document:?}"),
+        origins,
     ))
 }
 
@@ -382,7 +390,7 @@ fn built(files: &[(&str, &str)]) -> Result<(String, String), Vec<String>> {
 fn an_api_that_accepts_no_sign_in_serves_its_document_to_anyone() {
     let files = signing_in("            authentication: []\n");
     let files = borrowed(&files);
-    let (record, _) = built(&files).expect("it checks");
+    let (record, _, _) = built(&files).expect("it checks");
     assert!(
         !record.contains("authentication browser_session"),
         "{record}"
@@ -445,6 +453,10 @@ fn no_api_setting_is_accepted_and_ignored() {
             "rate_limit",
             "            rate_limit: {\n                requests: 10\n                within: 1m\n            }\n",
         ),
+        (
+            "allowed_origins",
+            "            allowed_origins: [config.browser_origin]\n",
+        ),
     ];
     for setting in jadpo_check::routes::apis::API_SETTINGS {
         assert!(
@@ -476,6 +488,68 @@ fn no_api_setting_is_accepted_and_ignored() {
             ),
         }
     }
+}
+
+/// `allowed_origins:` lists `Url` settings and fixed origins of other
+/// schemes, each once; anything else is refused where it is written (area
+/// 7, "Calls from another origin"; chunk F1).
+#[test]
+fn allowed_origins_are_url_settings_and_fixed_shell_origins() {
+    let mut files = signing_in(
+        "            allowed_origins: [config.browser_origin, \"https://app.example\", \"*\", \"null\", config.port, \"tauri://localhost/\", config.browser_origin]\n            authentication: [AuthenticationMethod.browser_session, AuthenticationMethod.service_key]\n",
+    );
+    for (path, text) in &mut files {
+        if *path == "config.jadpo" {
+            *text = text.replacen(
+                "config {\n",
+                "config {\n    port: Int {\n        default: 3000\n    }\n",
+                1,
+            );
+        }
+    }
+    assert_eq!(
+        problems(&borrowed(&files)),
+        vec![
+            "app.jadpo api.allowed_origins_invalid: `\"https://app.example\"` is written in the source",
+            "app.jadpo api.allowed_origins_invalid: `\"*\"` would let any page call API `main`",
+            "app.jadpo api.allowed_origins_invalid: `\"null\"` would let any page call API `main`",
+            "app.jadpo api.allowed_origins_invalid: `config.port` isn't a `Url` setting",
+            "app.jadpo api.allowed_origins_invalid: `\"tauri://localhost/\"` isn't an origin",
+            "app.jadpo api.allowed_origins_invalid: `config.browser_origin` is listed twice",
+        ]
+    );
+    let files = signing_in("            allowed_origins: config.browser_origin\n");
+    assert_eq!(
+        problems(&borrowed(&files)),
+        vec!["app.jadpo api.allowed_origins_invalid: API `main`'s `allowed_origins:` isn't a list"]
+    );
+}
+
+/// A desktop shell's origin is on another site, which never gets the
+/// session's cookie, so an API that signs people in only by browser
+/// session is refused it; a service key signs in no person, and an API
+/// token answers it (chunk F1).
+#[test]
+fn a_shell_origin_needs_a_token_beside_the_browser_session() {
+    let files =
+        signing_in("            allowed_origins: [config.browser_origin, \"tauri://localhost\"]\n");
+    assert_eq!(
+        problems(&borrowed(&files)),
+        vec![
+            "app.jadpo api.origin_cookie_only: A page at `tauri://localhost` can't sign in to API `main`"
+        ]
+    );
+    let mut files = files;
+    for (path, text) in &mut files {
+        if *path == "authentication.jadpo" {
+            *text = text.replacen(
+                "    service_key: {",
+                "    api_token: {}\n    service_key: {",
+                1,
+            );
+        }
+    }
+    assert_eq!(problems(&borrowed(&files)), Vec::<String>::new());
 }
 
 /// A field's own rules, written inline (`reply: Text { max_length: 2000 }`),

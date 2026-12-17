@@ -152,7 +152,7 @@ fn a_poll_calls_an_operation_of_its_package_that_takes_and_changes_nothing() {
             "Poll `latest` calls `prices.lastest`, which isn't one of the package's operations"
         )]
     );
-    let region = "/// Which region's prices.\ntype RegionAsked = Object {\n    region: Text\n}\n";
+    let region = "/// Which region's prices.\ntype RegionAsked = Object {\n    region: Text {\n        personal: none\n    }\n}\n";
     let taking = PRICES.replace(
         "        output: PriceList\n",
         "        input: RegionAsked\n        output: PriceList\n",

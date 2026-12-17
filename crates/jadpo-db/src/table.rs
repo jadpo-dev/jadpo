@@ -116,7 +116,8 @@ pub fn domain_scope(
             | Base::EmailPartial
             | Base::Event
             | Base::Message
-            | Base::Prompt,
+            | Base::Prompt
+            | Base::Document,
         ) => false,
         ItemKind::Type(_) => true,
         _ => false,

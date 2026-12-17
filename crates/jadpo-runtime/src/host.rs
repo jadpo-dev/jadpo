@@ -28,6 +28,21 @@ use jadpo_value::Value;
 /// single-threaded by design (§2.6), so nothing it awaits needs `Send`.
 pub type LocalFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
+/// The future `make` makes, made in this function's own frame and boxed,
+/// so the async function awaiting it keeps a pointer in its frame rather
+/// than the future whole. Unoptimised, as tests are built, each future an
+/// async function makes takes room of its own in that function's frame,
+/// held for as long as anything below it runs, so a route's or a
+/// delivery's deepest work would sit on megabytes of such frames.
+/// `Box::pin(f(..))` in an async function doesn't help, as `f(..)`'s
+/// future is made in its frame first. What a route and a delivery run is
+/// held to 1 MiB of stack by the settle test
+/// (`crates/jadpo-cli/tests/settle.rs`).
+#[inline(never)]
+pub fn boxed<'a, F: Future + 'a>(make: impl FnOnce() -> F) -> LocalFuture<'a, F::Output> {
+    Box::pin(make())
+}
+
 /// Why a store refused, as every driver classifies it (§2.6), so
 /// executors and targets agree on what happened.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +106,43 @@ pub trait Transaction {
     /// migration's SQL is written.
     fn batch<'a>(&'a mut self, sql: &'a str) -> LocalFuture<'a, Result<(), StoreError>>;
 
+    /// Runs a read that loads rows of `table`, each row's `id` its column
+    /// `id` from 0, so an action may write them after. A store with no
+    /// snapshot to read versions from later, D1, reads each row's version
+    /// now and holds the action's writes to it (area 5, "Actions on D1");
+    /// one with a snapshot runs it as [`Transaction::query`].
+    fn query_loading<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+        _table: &'a str,
+        _id: u32,
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        self.query(sql, params)
+    }
+
+    /// Runs a read as [`Transaction::query`] does, but on a store that
+    /// holds an action's writes for its commit (D1) it reads what is
+    /// committed even of a table the action holds a write to: for a caller
+    /// that accounts for its own held writes there itself, as a batch's
+    /// start knows the runs its action started (area 5, "Actions on D1";
+    /// chunk Q20e). A store that writes as it goes runs it as
+    /// [`Transaction::query`].
+    fn query_beside_held<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        self.query(sql, params)
+    }
+
+    /// The version the row of `table` whose `id` this is was first loaded
+    /// at by [`Transaction::query_loading`], as text, when the store keeps
+    /// it; a store with a snapshot keeps none.
+    fn version_read(&self, _table: &str, _id: &SqlValue) -> Option<String> {
+        None
+    }
+
     /// Marks where the transaction returns to if the action about to run
     /// fails: one whose failure its caller handles and carries on from
     /// (area 6). A store runs [`SAVEPOINT`] and keeps whatever bookkeeping
@@ -111,6 +163,19 @@ pub trait Transaction {
 
     fn commit(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>>;
     fn rollback(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>>;
+
+    /// Whether what its statements are sent is kept, as a development
+    /// timeline keeps it ([`crate::timeline`]): only then is it told which
+    /// parameters hold an enum's variant. A store keeps nothing.
+    fn watched(&self) -> bool {
+        false
+    }
+
+    /// Says the next statement's parameters at `at`, from 0, each hold an
+    /// enum's variant by the name its column stores, which a development
+    /// timeline shows as it is rather than hashed as text is (area 17,
+    /// "What the SQL shows"; chunk E2). A store ignores it.
+    fn variants(&mut self, _at: &[u32]) {}
 }
 
 /// A store that runs transactions: PostgreSQL from chunk 3.1.
@@ -134,6 +199,24 @@ pub trait Database {
         isolation: Isolation,
     ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
         self.begin_at(isolation)
+    }
+
+    /// Begins a transaction for a fixture, which sets up a test's database
+    /// and so needn't commit whole: on a store with no interactive
+    /// transaction, D1, each write is sent as it comes and commits on its
+    /// own (area 5, "Actions on D1"); elsewhere an ordinary transaction.
+    fn begin_each_alone(
+        &self,
+        isolation: Isolation,
+    ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+        self.begin_at(isolation)
+    }
+
+    /// Whether it speaks SQLite rather than PostgreSQL: a D1 store (area
+    /// 5, "Actions on D1"; chunk Q20), which takes migrations written for
+    /// SQLite and translates every other statement itself.
+    fn speaks_sqlite(&self) -> bool {
+        false
     }
 
     /// Begins a transaction at repeatable read: what runs outside an
@@ -324,6 +407,10 @@ pub trait TestAuthenticators {
     fn get(&self, device: u32, options: &str) -> Result<String, String>;
 }
 
+/// A document [`Outbound::get_document`] read: its status, its headers,
+/// each named in lower case, and its body.
+pub type Document = (u16, Vec<(String, String)>, Vec<u8>);
+
 /// What the runtime fetches from outside on its own account (area 11,
 /// "Receiving from outside"; chunk 7.7b): AWS SNS's signing certificate
 /// and its subscription confirmation. The runtime decides which addresses
@@ -341,6 +428,24 @@ pub trait Outbound {
         limit: usize,
         timeout_ms: u64,
     ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>>;
+
+    /// `GET`s `url` as [`Outbound::get`] does, asking for JSON, and gives
+    /// the answer's headers too, each named in lower case: what a client's
+    /// metadata document is read with, whose `Cache-Control` says how long
+    /// it is kept (area 8, "Clients named by a metadata document"; chunk
+    /// V9b). A host that doesn't say gives none, and the document is kept
+    /// the least time.
+    fn get_document<'a>(
+        &'a self,
+        url: &'a str,
+        limit: usize,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<Document, String>> {
+        Box::pin(async move {
+            let (status, body) = self.get(url, limit, timeout_ms).await?;
+            Ok((status, Vec::new(), body))
+        })
+    }
 
     /// `POST`s `form`, `application/x-www-form-urlencoded`, to `url`, an
     /// HTTPS address the runtime has checked, under the same guards as
@@ -372,6 +477,24 @@ pub trait Outbound {
     ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
         let _ = (url, headers, limit, timeout_ms);
         Box::pin(async { Err("this host asks no provider's API".to_string()) })
+    }
+
+    /// `POST`s `form` as [`Outbound::post_form`] does, sending `headers`,
+    /// which the runtime chose, besides: what an OAuth grant's token and
+    /// revocation endpoints are sent, the client authenticating with HTTP
+    /// Basic as RFC 6749 §2.3.1 says every provider takes (area 11,
+    /// "Connecting"; chunk K12). Neither the headers, the form nor their
+    /// values reach a log. A host that sends none says so.
+    fn post_form_with<'a>(
+        &'a self,
+        url: &'a str,
+        form: &'a str,
+        headers: &'a [(&'a str, String)],
+        limit: usize,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
+        let _ = (url, form, headers, limit, timeout_ms);
+        Box::pin(async { Err("this host posts to no provider".to_string()) })
     }
 }
 
@@ -456,6 +579,15 @@ pub trait Host {
     /// The development call log (area 17; chunk 7.2d), which keeps each
     /// provider call with its values: only `jadpo dev`'s host has one.
     fn call_log(&self) -> Option<&dyn crate::call_log::CallLog> {
+        None
+    }
+
+    /// The address of the service Jadpo runs for connection `connection`
+    /// (area 11, "Services"; chunk K11), as the host that started it hands
+    /// it over: `http://127.0.0.1:<port>` the engine published. `None`
+    /// when this host started none for it.
+    fn service_address(&self, connection: &str) -> Option<String> {
+        let _ = connection;
         None
     }
 
@@ -719,6 +851,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn call_log(&self) -> Option<&dyn crate::call_log::CallLog> {
         (**self).call_log()
+    }
+
+    fn service_address(&self, connection: &str) -> Option<String> {
+        (**self).service_address(connection)
     }
 
     fn keeps_timelines(&self) -> bool {

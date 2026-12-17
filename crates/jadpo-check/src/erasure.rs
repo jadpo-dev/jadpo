@@ -52,9 +52,9 @@
 //!   hidden like one a lifecycle hides, until the entity's `retention:`
 //!   ends it. Only a query saying `include_erased: true` finds it
 //!   (`data::queries`).
-//! - **What isn't built yet** is refused where `User.erase` is called, so
-//!   no erasure is ever partial: keeping an audited record, whose history
-//!   would still hold what erasure clears.
+//! - **An audited record** erasure keeps keeps its history, each value of
+//!   the person's in it erased (area 16, "Erasure and the records it
+//!   keeps"; chunk B16), as `jadpo-plan` writes the statement.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -87,9 +87,6 @@ pub struct Erasure {
     /// `restricted` reference that doesn't say has answered
     /// `data.erase_required`: what it can find.
     pub reach: BTreeSet<String>,
-    /// What it would reach that isn't built yet, each as the end of a
-    /// sentence saying why: what refuses `User.erase` where it is called.
-    pub unbuilt: Vec<String>,
     /// What it does in each store, by the store's name: the person's own
     /// and each other store with a record that refers to the person (chunk
     /// P4c). The fields above cover every store, for the checks; these
@@ -409,17 +406,6 @@ fn erasure_of(
         let Some(entity) = model.entity(&name) else {
             continue;
         };
-        // A kept record's history still holds what it held while it was
-        // the person's (area 16, "Audit trail"; chunk B11), which the
-        // pages don't yet say erasure rewrites.
-        if entity.audit.is_some()
-            && let Some(first) = references.first()
-        {
-            out.unbuilt.push(format!(
-                "erasing a `{person}` keeps each `{name}` whose `{}` refers to them, and the history its `audit:` keeps would still hold that reference",
-                first.field
-            ));
-        }
         let anonymised = references
             .iter()
             .any(|reference| reference.outcome == Outcome::Anonymised);
@@ -455,11 +441,6 @@ fn erasure_of(
         };
         if !entity.keeps_erased() || !within(entity) {
             continue;
-        }
-        if entity.audit.is_some() {
-            out.unbuilt.push(format!(
-                "erasing a `{person}` keeps each `{name}` it reaches field by field, and the history its `audit:` keeps would still hold what that clears"
-            ));
         }
         let retained = |field: &FieldModel| {
             field.reference.is_none() && field.erase == Some(Outcome::Retained)
@@ -598,6 +579,15 @@ pub fn erasure_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagno
             &subject,
         ));
         out.extend(removal_problems(db, project, entity, &read.spans));
+        out.extend(erased_rule_problems(entity, erasures, &marked));
+        out.extend(erased_total_problems(
+            db,
+            project,
+            entity,
+            &read.spans,
+            erasures,
+            &marked,
+        ));
         // Each marked field reported once, however many references
         // anonymise the record.
         let mut cleared: BTreeSet<String> = BTreeSet::new();
@@ -679,6 +669,160 @@ pub fn erasure_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagno
                 }
             }
         }
+    }
+    out
+}
+
+/// The fields of `entity` erasure or retention clears: a field with a
+/// `retention:` of its own, a reference erasure clears on a record it
+/// keeps, each marked field of a record it anonymises, and each marked
+/// field a person's own record kept field by field loses.
+fn erased_fields(
+    entity: &EntityModel,
+    erasures: &Erasures,
+    marked: &dyn Fn(&str) -> bool,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let own = entity.person
+        && entity
+            .fields
+            .iter()
+            .any(|field| field.reference.is_none() && field.erase == Some(Outcome::Retained));
+    for field in &entity.fields {
+        if field.retention.is_some() {
+            out.insert(field.name.clone());
+        }
+        if own
+            && field.reference.is_none()
+            && field.erase != Some(Outcome::Retained)
+            && marked(&field.name)
+        {
+            out.insert(field.name.clone());
+        }
+        let Some(reference) = &field.reference else {
+            continue;
+        };
+        if erasures.deleting(&reference.target).is_none() {
+            continue;
+        }
+        match outcome(field) {
+            Some(Outcome::Anonymised) => {
+                out.insert(field.name.clone());
+                if !entity.person {
+                    out.extend(
+                        entity
+                            .fields
+                            .iter()
+                            .filter(|other| marked(&other.name))
+                            .map(|other| other.name.clone()),
+                    );
+                }
+            }
+            Some(Outcome::Retained) => {
+                out.insert(field.name.clone());
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `data.rule_erased_field` for each rule across `entity`'s fields that
+/// reads a field erasure or retention clears (area 5, "Rules across an
+/// entity's fields"; chunk Q14): erasing a person must always succeed, so
+/// no rule may be broken by it.
+fn erased_rule_problems(
+    entity: &EntityModel,
+    erasures: &Erasures,
+    marked: &dyn Fn(&str) -> bool,
+) -> Vec<Diagnostic> {
+    if entity.rules.is_empty() {
+        return Vec::new();
+    }
+    let cleared = erased_fields(entity, erasures, marked);
+    let mut out = Vec::new();
+    for rule in &entity.rules {
+        let Some(field) = rule.reads.iter().find(|field| cleared.contains(*field)) else {
+            continue;
+        };
+        let name = &entity.name;
+        let by = if entity
+            .fields
+            .iter()
+            .any(|f| f.name == *field && f.retention.is_some())
+        {
+            "its `retention:` clears it once its time is up"
+        } else {
+            "erasing a person clears it on the records erasure keeps"
+        };
+        out.push(
+            Diagnostic::new(
+                &rule::DATA_RULE_ERASED_FIELD,
+                format!("The rule `{name}.{}` reads `{field}`, which erasure or retention clears", rule.name),
+            )
+            .at(rule.span.clone(), format!("reads `{field}`"))
+            .reason(format!(
+                "`{name}.{field}` is cleared without any write of yours, since {by}, and that must always succeed, so no rule may be broken by it: a rule across an entity's fields reads only fields erasure and retention leave as they are."
+            ))
+            .next(format!(
+                "Check `{field}` where it is written, in the `Input` the write takes, rather than in a rule on `{name}`"
+            )),
+        );
+    }
+    out
+}
+
+/// A total with a bound that counts `entity`'s records and tests or sums
+/// a field erasure or retention clears (area 5, "Totals the runtime
+/// keeps"; chunk Q17): clearing it could add a record to the total and take
+/// it past its bound, which would refuse an erasure that must always
+/// succeed.
+fn erased_total_problems(
+    db: &dyn Db,
+    project: Project,
+    entity: &EntityModel,
+    spans: &crate::data::EntitySpans,
+    erasures: &Erasures,
+    marked: &dyn Fn(&str) -> bool,
+) -> Vec<Diagnostic> {
+    let totals = crate::data::totals::totals(db, project);
+    let limited: Vec<&crate::data::totals::Total> =
+        crate::data::totals::counting(totals, &entity.name)
+            .filter(|total| total.limited)
+            .collect();
+    if limited.is_empty() {
+        return Vec::new();
+    }
+    let cleared = erased_fields(entity, erasures, marked);
+    let mut out = Vec::new();
+    for total in limited {
+        let Some(field) = total
+            .reads
+            .iter()
+            .chain(total.summed.iter())
+            .find(|field| cleared.contains(*field))
+        else {
+            continue;
+        };
+        let name = &entity.name;
+        out.push(
+            Diagnostic::new(
+                &rule::DATA_TOTAL_INVALID,
+                format!(
+                    "`{}.{}` has a bound and reads `{name}.{field}`, which erasure or retention clears",
+                    total.entity, total.field
+                ),
+            )
+            .at(spans.name.clone(), format!("`{field}` is cleared"))
+            .reason(format!(
+                "Erasing a person or a field's `retention:` clears `{name}.{field}` without any write of yours, which could add a `{name}` to `{}.{}` and take it past its bound; erasing a person must always succeed, so a total with a bound reads only fields they leave as they are.",
+                total.entity, total.field
+            ))
+            .next(format!(
+                "Test another field in `{}.{}`'s condition, or remove its type's bound",
+                total.entity, total.field
+            )),
+        );
     }
     out
 }

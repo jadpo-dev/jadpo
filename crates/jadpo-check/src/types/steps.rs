@@ -195,7 +195,7 @@ impl Calls {
             {
                 (0, 1)
             }
-            Callee::Provider { connection, .. } => {
+            Callee::Provider { connection, .. } | Callee::Pdf { connection } => {
                 (self.budgets.get(connection).copied().unwrap_or(0), 0)
             }
             Callee::Generate {
@@ -245,6 +245,9 @@ impl Calls {
             Callee::Generate { .. } | Callee::Stream { .. } | Callee::Embed { .. } => {
                 Some((Call::Reads, false))
             }
+            // Nor does a PDF rendered, whose answer is large (area 16,
+            // "Documents"; chunk C6b).
+            Callee::Pdf { .. } => Some((Call::Reads, true)),
             _ => None,
         }
     }

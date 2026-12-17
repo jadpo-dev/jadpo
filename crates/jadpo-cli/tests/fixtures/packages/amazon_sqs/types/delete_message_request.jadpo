@@ -3,8 +3,10 @@
 public type DeleteMessageRequest = Object {
     queue_url: Text {
         wire_name: "QueueUrl"
+        personal: none
     }
     receipt_handle: Text {
         wire_name: "ReceiptHandle"
+        personal: none
     }
 }

@@ -1,0 +1,14 @@
+{
+  "embeddings": [
+    {
+      "values": [
+        "{Float}",
+        "{Float}",
+        "{Float}"
+      ]
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": "{Int}"
+  }
+}

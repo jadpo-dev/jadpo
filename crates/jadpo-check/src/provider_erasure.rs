@@ -491,6 +491,9 @@ pub enum Erasure {
     /// A store of files on the server's own disk: no other company holds
     /// it, and a file goes with the records holding it.
     OwnStore,
+    /// A service Jadpo runs beside the app (chunk K11): stateless, with no
+    /// volume, so it keeps nothing it is sent.
+    Service,
     Stays(Stays),
 }
 
@@ -506,6 +509,9 @@ pub fn of_connection(db: &dyn Db, project: Project, connection: &str, sent: &[&S
     else {
         return Erasure::Stays(Stays::NoPackage);
     };
+    if read.reach.runs_written && read.host.is_none() {
+        return Erasure::Service;
+    }
     let Some(declared) = declared(db, project).of.get(&read.folder) else {
         return Erasure::Stays(Stays::NotDeclared {
             package: read.package.clone(),

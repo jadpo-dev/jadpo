@@ -776,7 +776,7 @@ jadpo test
 
 ```text
 checked: 20 files in 0.1 s
-tested: 14 passed, 2 action tests, 2 route tests, 10 generated tests in 1.0 s
+tested: 14 passed, 2 action tests, 2 route tests, 10 generated tests, 2 paths in 1.0 s
 ```
 
 `jadpo dev` serves it, but until you add a way to sign in, every request
@@ -816,6 +816,5 @@ Read only what a task needs.
 
 A feature that isn't built is the error `toolchain.not_built_yet` where
 you use it. Not built yet, among others: sign-in with Apple or your own
-OAuth provider; OAuth grants; most of personal data; the developer
-console and MCP; and documents. Each area's `What is built` topic has
-the rest.
+OAuth provider; and the developer console. Each area's `What is built`
+topic has the rest.

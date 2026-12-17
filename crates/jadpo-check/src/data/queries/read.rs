@@ -769,10 +769,21 @@ impl<'a> Reader<'a> {
             return None;
         }
         seen.push(ty.to_string());
-        let Some(Def::Fields { fields, rules, .. }) = self.lookup.def(ty) else {
+        let Some(Def::Fields {
+            fields,
+            rules,
+            base,
+            ..
+        }) = self.lookup.def(ty)
+        else {
             return None;
         };
-        if let Some(rule) = rules.first() {
+        // An entity's rules are kept by every write and checked on read,
+        // a record that breaks one being a defect (area 5, "Rules across
+        // an entity's fields"; chunk Q14).
+        if *base != FieldsBase::Entity
+            && let Some(rule) = rules.first()
+        {
             return Some((ty.to_string(), rule.name.clone()));
         }
         let fields = fields.clone();

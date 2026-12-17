@@ -1,0 +1,7 @@
+/// What Google says of the prompt: why it was blocked, if it was
+/// (`SAFETY`, `OTHER`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `IMAGE_SAFETY`).
+public type PromptFeedback = Object {
+    block_reason: Text? {
+        wire_name: "blockReason"
+    }
+}

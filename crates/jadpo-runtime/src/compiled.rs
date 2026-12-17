@@ -355,6 +355,10 @@ impl Executor for Program {
         self.loaded.plan()
     }
 
+    fn path_shapes(&self) -> &[jadpo_std::path_ids::Shape] {
+        self.loaded.path_shapes()
+    }
+
     /// Each route read and written by its typed entry (chunk 8.1p), in a
     /// deployable as in a route test (chunk 8.4c).
     fn app(&self) -> crate::http::App<'_> {
@@ -545,7 +549,13 @@ pub fn left(cx: &mut Ctx<'_>, ran: Ran) -> Ran {
         Err(Stop::Returned(value)) => Ok(value),
         other => other,
     };
-    cx.leave();
+    // A frame that stopped is left where it stopped (area 16, "Path
+    // IDs"; chunk E1).
+    if ran.is_ok() {
+        cx.leave();
+    } else {
+        cx.leave_stopped();
+    }
     ran
 }
 
@@ -589,6 +599,11 @@ impl<'p> ActionBody<'p> for Action<'_> {
 
     fn callable(&self) -> Option<u32> {
         Some(self.callee)
+    }
+
+    fn each_alone(&self) -> bool {
+        self.plan()
+            .is_some_and(|plan| plan.key.starts_with("fixture "))
     }
 
     fn outbox(&self) -> Option<&str> {
@@ -857,6 +872,15 @@ pub fn setting(cx: &mut Ctx<'_>, p: &Program, n: u32, at: u32) -> Ran {
 /// `flags.<name>`, flag `n`, worked out for the caller (area 16).
 pub fn flag(cx: &mut Ctx<'_>, n: u32, at: u32) -> Ran {
     match cx.flag(n) {
+        Some(value) => Ok(value),
+        None => Err(defect(cx, "a flag the plan doesn't hold", at)),
+    }
+}
+
+/// `flags.<name>(<tenant>)`, flag `n` read for the tenant `tenant` (area
+/// 16, "A flag for each tenant"; chunk B17).
+pub fn flag_for(cx: &mut Ctx<'_>, n: u32, tenant: &Value, at: u32) -> Ran {
+    match cx.flag_for(n, Some(tenant)) {
         Some(value) => Ok(value),
         None => Err(defect(cx, "a flag the plan doesn't hold", at)),
     }
@@ -1201,6 +1225,20 @@ pub async fn session(
     stored(crate::http::session(p, cx, op, args, at).await)
 }
 
+/// The operation `op` on the addresses `entity`'s records register for
+/// outgoing webhooks, with `args`, at site `at` (area 16; chunks C1b and
+/// C1c), through the runtime's one entry point for them.
+pub async fn webhooks(
+    cx: &mut Ctx<'_>,
+    p: &Program,
+    entity: &str,
+    op: jadpo_std::http::SessionOp,
+    args: &[Value],
+    at: u32,
+) -> Ran {
+    stored(crate::http::webhooks(p, cx, entity, op, args, at).await)
+}
+
 /// Batch operation `op` with `args`, at site `at` (area 12), through the
 /// runtime's one entry point for them: a call that starts a run gives
 /// its run's plan by its place among the program's, `place`.
@@ -1378,6 +1416,13 @@ pub async fn files(
     called(calls::files(cx, connection, op, args, at).await)
 }
 
+/// `documents.pdf(document, locale:)` given `html`, the HTML its
+/// template gave, at site `at` (area 16; chunk C6b), the connection's
+/// package's functions run by the compiled program.
+pub async fn documents_pdf(cx: &mut Ctx<'_>, p: &Program, html: &Value, at: u32) -> Ran {
+    called(calls::documents_pdf(cx, p.loaded.plan(), p, html, at).await)
+}
+
 /// The provider call whose site is outside call `call` in the plan, if it
 /// is one.
 fn provider_site(p: &Program, call: Option<u32>) -> Option<&jadpo_std::provider::CallSite> {
@@ -1388,18 +1433,42 @@ fn provider_site(p: &Program, call: Option<u32>) -> Option<&jadpo_std::provider:
 }
 
 /// A provider operation's call, outside call `call` in the plan, with
-/// `input`, at site `at` (area 11), its package's functions run by the
-/// compiled program.
+/// `args`, its input and, through a grant, its owner last, at site `at`
+/// (area 11), its package's functions run by the compiled program.
 pub async fn provider(
     cx: &mut Ctx<'_>,
     p: &Program,
     call: Option<u32>,
-    input: Option<Value>,
+    args: Vec<Value>,
     at: u32,
 ) -> Ran {
     static NONE: OnceLock<jadpo_std::provider::CallSite> = OnceLock::new();
     let site = provider_site(p, call).unwrap_or_else(|| NONE.get_or_init(Default::default));
-    called(calls::provider(cx, p.loaded.plan(), p, site, input, at).await)
+    called(calls::provider(cx, p.loaded.plan(), p, site, args, at).await)
+}
+
+/// `connection.disconnect(on_behalf_of: id)` at site `at` (area 11,
+/// "Disconnecting"; chunk K12b).
+pub async fn disconnect(
+    cx: &mut Ctx<'_>,
+    p: &Program,
+    connection: &str,
+    args: &[Value],
+    at: u32,
+) -> Ran {
+    called(calls::disconnect(cx, p.loaded.plan(), connection, args, at).await)
+}
+
+/// A test's fake grant on `connection` for the owner its fixture's value,
+/// `args`' one, names, at site `at` (area 13, "OAuth grants"; chunk K12b).
+pub async fn fake_grant(
+    cx: &mut Ctx<'_>,
+    p: &Program,
+    connection: &str,
+    args: &[Value],
+    at: u32,
+) -> Ran {
+    called(calls::fake_grant(cx, p.loaded.plan(), connection, args, at).await)
 }
 
 /// Whether failure `key` of provider call `call` is one its `attempt`
@@ -1453,7 +1522,14 @@ pub async fn package(
     at: u32,
     caught: bool,
 ) -> Ran {
-    cx.enter_package(connection);
+    let mut args = args;
+    // Through a grant, the owner it acts for is given last (chunk K12b).
+    let owner = if calls::granted(p.loaded.plan(), connection) {
+        calls::owner_taken(&mut args)
+    } else {
+        None
+    };
+    cx.enter_package_for(connection, owner);
     let ran = invoke(cx, p, callee, args, at, caught).await;
     cx.leave_package();
     ran

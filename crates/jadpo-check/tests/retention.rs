@@ -7,8 +7,10 @@
 //! lifecycle owns or reads, and a record a `restricted` reference holds.
 //! A `File`'s bytes go with it (chunk P4, through area 16's count of a
 //! file's holders), and someone who signs in, reached through a cascade
-//! too, goes with their sign-in state. An event's `retention:` stays
-//! `toolchain.not_built_yet`.
+//! too, goes with their sign-in state. An event's or an email's field's
+//! `retention:` (chunk P13) is read as an entity's field's is, `since:`
+//! naming one of the event's own `Instant` fields, and gives the event a
+//! purge schedule of its own.
 
 use jadpo_db::{Database, Layout};
 use jadpo_graph::{Detail, Key, Kind, Status};
@@ -379,14 +381,97 @@ fn a_person_who_signs_in_is_deleted_with_their_sign_in_state_through_a_cascade_t
     assert_eq!(rules(&club), CLEAN);
 }
 
+/// A visitor's arrival, whose address is cleared from every copy kept of
+/// it 30 days after it (chunk P13).
+const ARRIVED: &str = "type VisitorArrived = Event {
+    ip: IpAddress? {
+        retention: {
+            after: config.signup_ip_retention
+            since: arrived_at
+        }
+    }
+    arrived_at: Instant
+}
+";
+
 #[test]
-fn an_events_retention_is_still_not_built_yet() {
-    let found = problems(
-        "type VisitorArrived = Event {\n    ip: IpAddress? {\n        retention: {\n            after: config.signup_ip_retention\n            since: at\n        }\n    }\n}\n",
-    );
+fn an_events_field_retention_is_accepted() {
+    assert_eq!(rules(ARRIVED), CLEAN);
+}
+
+#[test]
+fn an_events_field_retention_needs_a_field_that_can_be_none() {
+    let found = problems(&ARRIVED.replace("ip: IpAddress?", "ip: IpAddress"));
+    assert_eq!(found.len(), 1, "{found:?}");
     assert!(
-        found.len() == 1 && found[0].starts_with("main.jadpo toolchain.not_built_yet:"),
+        found[0].starts_with(
+            "main.jadpo data.retention_field_required: `VisitorArrived.ip` can't be cleared"
+        ),
         "{found:?}"
+    );
+}
+
+#[test]
+fn an_events_since_is_one_of_its_own_instant_fields() {
+    let with = |since: &str| rules(&ARRIVED.replace("since: arrived_at", since));
+    assert_eq!(with("since: ip"), ["data.retention_since"]);
+    assert_eq!(with("since: created_at"), ["data.retention_since"]);
+    assert_eq!(with(""), ["data.retention_since"]);
+    let found = problems(&ARRIVED.replace("since: arrived_at", "since: arived_at"));
+    assert!(
+        found[0].contains("`VisitorArrived` has no field `arived_at`"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn an_events_period_is_a_duration_setting() {
+    let with = |after: &str| rules(&ARRIVED.replace("config.signup_ip_retention", after));
+    assert_eq!(with("30d"), ["data.retention_period"]);
+    assert_eq!(with("config.label"), ["data.retention_period"]);
+}
+
+#[test]
+fn an_events_field_retention_gives_the_event_its_purge_schedule_and_a_node() {
+    let db = Database::default();
+    let project = support::project(
+        &db,
+        Layout::Loose,
+        &[(
+            "main.jadpo",
+            &with_settings(&format!("{VISITOR}\n{ARRIVED}")),
+        )],
+    );
+    let found = jadpo_check::check(&db, project);
+    assert!(found.is_empty(), "{found:?}");
+    let names: Vec<String> = jadpo_check::schedules::schedules(&db, project)
+        .iter()
+        .map(|schedule| schedule.name.clone())
+        .collect();
+    assert_eq!(names, ["Visitor.purge", "VisitorArrived.purge"]);
+    let graph = jadpo_check::graph::graph(&db, project);
+    let node = |key: &str| {
+        let id = graph
+            .find(&Key::from_text(key.to_string()))
+            .unwrap_or_else(|| panic!("{key} is missing"));
+        graph.node(id).clone()
+    };
+    let field = node("retention VisitorArrived.ip");
+    assert_eq!(
+        field.detail,
+        Detail::Retention {
+            retention: "after config.signup_ip_retention since arrived_at".to_string(),
+            clears: true,
+        }
+    );
+    assert_eq!(
+        field.parent.as_ref().map(Key::as_str),
+        Some("field VisitorArrived.ip")
+    );
+    let schedule = node("schedule VisitorArrived.purge");
+    assert_eq!(
+        schedule.parent.as_ref().map(Key::as_str),
+        Some("type VisitorArrived")
     );
 }
 

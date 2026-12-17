@@ -1,0 +1,7 @@
+/// The words asked for, and whether every one must match.
+public type SimpleQueryString = Object {
+    words: Text {
+        wire_name: "query"
+    }
+    default_operator: Text
+}

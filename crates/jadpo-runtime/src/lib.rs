@@ -95,12 +95,15 @@
 pub mod ai;
 pub mod ai_budget;
 pub mod ai_keep;
+mod apart;
 mod audit;
 pub mod batches;
+pub mod bot_check;
 mod boundary;
 pub mod breaker;
 pub mod budget;
 pub mod caches;
+pub mod call;
 pub mod call_log;
 pub mod calls;
 pub mod capability;
@@ -111,6 +114,7 @@ pub mod crashes;
 mod ctx;
 pub mod deliveries;
 pub mod deployable;
+pub mod documents;
 pub mod effects;
 pub mod email;
 pub mod embed;
@@ -124,6 +128,7 @@ pub mod fakes;
 mod fault;
 pub mod files;
 pub mod flags;
+pub mod grant_calls;
 mod host;
 pub mod http;
 pub mod instance;
@@ -136,6 +141,7 @@ pub mod outbox;
 mod outcome;
 pub mod outgoing;
 mod outside;
+pub mod path_ids;
 pub mod paths;
 mod places;
 mod plan;
@@ -154,12 +160,14 @@ pub mod receiving;
 pub mod record;
 #[cfg(feature = "testing")]
 pub mod recorded;
+pub mod recording;
 pub mod redis;
 mod report;
 pub mod rows;
 pub mod runner;
 pub mod schedules;
 pub mod sealed;
+pub mod search;
 pub mod serve;
 pub mod sigv4;
 pub mod slots;
@@ -189,16 +197,16 @@ pub use boundary::{
 };
 pub use ctx::{
     Binding, CallKey, Caller, Capabilities, Ctx, EmitRefused, Forced, Generated, Held,
-    SessionEffect, SignInRefused, System,
+    SessionEffect, SignInRefused, System, deepest_stack, reset_deepest_stack,
 };
 pub use env::{Clock, Env};
 pub use executor::{Executor, Stalled, YieldNow, block_on, yield_now};
 pub use failure::Failure;
-pub use fault::{BUG_REPORT_URL, Fault, FaultKind};
+pub use fault::{BUG_REPORT_URL, Fault, FaultKind, LOGGED_FRAMES, RUNTIME_FRAME, cut_stack};
 pub use host::{
-    Database, Event, Host, LocalFuture, MemoryHost, NoStore, Outbound, PasskeyAnswer, PasskeyError,
-    PasskeyParts, Passkeys, RELEASE_SAVEPOINT, ROLLBACK_TO_SAVEPOINT, Row, SAVEPOINT, SqlType,
-    SqlValue, StoreError, TestAuthenticators, Transaction, public_address,
+    Database, Document, Event, Host, LocalFuture, MemoryHost, NoStore, Outbound, PasskeyAnswer,
+    PasskeyError, PasskeyParts, Passkeys, RELEASE_SAVEPOINT, ROLLBACK_TO_SAVEPOINT, Row, SAVEPOINT,
+    SqlType, SqlValue, StoreError, TestAuthenticators, Transaction, boxed, public_address,
 };
 pub use jadpo_std::Isolation;
 pub use jadpo_std::geography;

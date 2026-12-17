@@ -107,6 +107,9 @@ pub struct Operation {
     /// (area 11, "Provenance and confirmation"), so a contract run needs a
     /// case for it while no recording confirms it (chunk K4c).
     pub written: bool,
+    /// `scope:`, the OAuth scope a call through a connection whose
+    /// credential is a grant needs (area 11, "OAuth grants"; chunk K12).
+    pub scope: Option<String>,
     /// Where it is declared.
     pub file: String,
 }
@@ -121,6 +124,14 @@ impl Operation {
     /// marked `idempotent: true` (area 11, "Calling").
     pub fn safe_to_repeat(&self) -> bool {
         !self.changes || self.idempotent
+    }
+
+    /// Whether its answer is read whole (area 11, "Decoding"; chunk C6c):
+    /// its `output:` is `Bytes`, or a type built on it, so the answer's
+    /// whole body is its value, as a provider that answers with a file
+    /// itself sends it.
+    pub fn reads_whole(&self, types: &dyn TypeView) -> bool {
+        reads_whole(&self.output, types)
     }
 
     /// Its path as written, placeholders in braces.
@@ -200,6 +211,12 @@ pub fn operations(db: &dyn Db, project: Project) -> Operations {
         let path = file.path(db).clone();
         let canonical = |written: &str| contested.canonical(written, Some(&home.code));
         let lookup = Lookup::within(db, project, &location.ownership);
+        let reach = crate::connections::reach(db, project, home);
+        let oauth = reach.as_ref().is_some_and(|reach| reach.oauth.is_some());
+        let credential_field = reach
+            .as_ref()
+            .filter(|reach| reach.credential.as_deref() == Some("form_field"))
+            .and_then(|reach| reach.credential_field.clone());
         for decl in source.decls() {
             let Decl::ResourceDecl(resource) = decl else {
                 continue;
@@ -218,6 +235,8 @@ pub fn operations(db: &dyn Db, project: Project) -> Operations {
                     lookup: &lookup,
                     package: &home.code,
                     operation: format!("{resource_name}.{operation}"),
+                    oauth,
+                    credential_field: credential_field.clone(),
                 };
                 if let Some(read) = reader.read(&member, &mut out.problems) {
                     out.list.push(Operation {
@@ -462,6 +481,16 @@ pub fn operation_problems(db: &dyn Db, project: Project) -> &Vec<Diagnostic> {
     &operations(db, project).problems
 }
 
+/// Whether an operation with `output:` of type `output` reads its whole
+/// answer as `Bytes` (chunk C6c).
+pub fn reads_whole(output: &Ty, types: &dyn TypeView) -> bool {
+    !matches!(output, Ty::Nullable(_)) && types.base_prim(output) == Some(crate::types::Prim::Bytes)
+}
+
+/// The keys that look into an answer as JSON, which an answer read whole
+/// isn't (chunk C6c).
+const LOOKING_IN: [&str; 4] = ["output_at", "failed_when", "wire_output", "decode"];
+
 /// Reads one operation.
 struct Reader<'a> {
     path: &'a str,
@@ -471,6 +500,13 @@ struct Reader<'a> {
     package: &'a str,
     /// `bookings.create`, as problems name it.
     operation: String,
+    /// Whether its package gives `oauth:`, so every operation names the
+    /// scope it needs (chunk K12).
+    oauth: bool,
+    /// The form field its package's `CredentialScheme.form_field` sends
+    /// the credential in, so every operation sends a body without a field
+    /// of its own of that spelling (chunk C5b).
+    credential_field: Option<String>,
 }
 
 impl Reader<'_> {
@@ -511,9 +547,16 @@ impl Reader<'_> {
         let mut large_output = false;
         let mut failures = Vec::new();
         let mut written = false;
+        let mut scope = None;
+        let mut scope_given = false;
+        // Each key that looks into an answer as JSON, where it is written.
+        let mut looking_in: Vec<(String, Span)> = Vec::new();
         for (key, inner) in tree::members(Some(block.clone())) {
             let word = name_text(&key).unwrap_or_default();
             let key_span = self.span(key.syntax());
+            if LOOKING_IN.contains(&word.as_str()) {
+                looking_in.push((word.clone(), key_span.clone()));
+            }
             let value = inner.value();
             let value_span = value
                 .as_ref()
@@ -550,7 +593,26 @@ impl Reader<'_> {
                     written = matches!(&constant, Const::Path(parts)
                         if parts.len() == 2 && parts[0] == "PackageSource" && parts[1] == "written");
                 }
-                "docs" | "scope" => {}
+                "docs" => {}
+                // The OAuth scope a grant's call needs (chunk K12): one
+                // scope-token, as RFC 6749 §3.3 writes it.
+                "scope" => {
+                    scope_given = true;
+                    match &constant {
+                        Const::Str(text) if jadpo_std::http::scope_token(text) => {
+                            scope = Some(text.clone());
+                        }
+                        _ => out.push(
+                            self.problem(
+                                format!("`{operation}`'s `scope:` isn't a scope"),
+                                value_span,
+                                "not a scope-token",
+                            )
+                            .reason("`scope:` names the OAuth scope the operation needs, as the provider's documentation spells it: printable characters other than a space, `\"` and `\\`.")
+                            .next("Write `scope: \"<scope>\"`, such as `scope: \"calendar.events\"`"),
+                        ),
+                    }
+                }
                 other => {
                     let near = nearest(other, OPERATION_KEYS.iter().copied());
                     let mut problem = self
@@ -656,7 +718,61 @@ impl Reader<'_> {
                 );
             }
         }
+        // Every operation of a provider owners connect to through
+        // `oauth:` names the scope it needs, so a call through a grant is
+        // checked against what the grant asks for (chunk K12).
+        if self.oauth && !scope_given {
+            out.push(
+                self.problem(
+                    format!("`{operation}` doesn't give `scope:`"),
+                    name_span.clone(),
+                    "no `scope:`",
+                )
+                .reason("Its package connects through `oauth:`, acting with each owner's consent, so each operation names the scope it needs and `jadpo check` holds every call to the scopes its connection asks for.")
+                .next("Add `scope: \"<scope>\"`, the scope the provider's documentation says the operation needs"),
+            );
+        }
+        // A credential sent as a field of the body (chunk C5b): every
+        // operation sends a body, and none of its own fields is spelled as
+        // that field, which would send two values under one name.
+        if let Some(field) = &self.credential_field {
+            if method.reads_query() {
+                out.push(
+                    self.problem(
+                        format!(
+                            "`{operation}` is a `{}`, which sends no body for the credential",
+                            method.word()
+                        ),
+                        name_span.clone(),
+                        "no body",
+                    )
+                    .reason(format!(
+                        "Its package sends the connection's credential as the body's field `{field}` (`CredentialScheme.form_field`), and a `{}` sends its input in the address, where the credential would be logged.",
+                        method.word()
+                    ))
+                    .next("Write `method: HttpMethod.post`, as the provider's documentation says the operation is sent"),
+                );
+            }
+            if fields
+                .iter()
+                .any(|known| known.wire_name.as_deref().unwrap_or(&known.name) == field.as_str())
+            {
+                let written = input.as_ref().map_or("", |(_, written)| written.as_str());
+                out.push(
+                    self.problem(
+                        format!("`{operation}`'s input has a field sent as `{field}`, where the credential goes"),
+                        name_span.clone(),
+                        "the credential's field",
+                    )
+                    .reason(format!(
+                        "Its package sends the connection's credential as the body's field `{field}` (`CredentialScheme.form_field`), so the input, `{written}`, can't send a field of that spelling too."
+                    ))
+                    .next(format!("Remove the field sent as `{field}` from `{written}`; the connection's credential fills it")),
+                );
+            }
+        }
         let output = output.map(|(ty, _)| ty);
+        self.whole_answer(output.as_ref(), &looking_in, &name_span, out);
         let decode = self.whole_decoder(wire_output, decode, output.as_ref(), &name_span, out);
         if out.len() != before {
             return None;
@@ -679,8 +795,53 @@ impl Reader<'_> {
             large_output,
             failures,
             written,
+            scope,
             file: String::new(),
         })
+    }
+
+    /// An answer read whole (area 11, "Decoding"; chunk C6c): an
+    /// operation whose `output:` is `Bytes` is its answer's whole body, so
+    /// nothing in it is looked into as JSON, and it is never `none`.
+    fn whole_answer(
+        &self,
+        output: Option<&Ty>,
+        looking_in: &[(String, Span)],
+        name_span: &Span,
+        out: &mut Vec<Diagnostic>,
+    ) {
+        let operation = &self.operation;
+        let Some(output) = output else {
+            return;
+        };
+        if matches!(output, Ty::Nullable(_))
+            && self.table.base_prim(output.strip_nullable()) == Some(crate::types::Prim::Bytes)
+        {
+            out.push(
+                self.problem(
+                    format!("`{operation}`'s `output:` is `Bytes` that may be `none`"),
+                    name_span.clone(),
+                    "an answer read whole that may be none",
+                )
+                .reason("An operation whose `output:` is `Bytes` reads its answer's whole body, which is always there, if empty.")
+                .next(format!("Write `output: {}`", output.strip_nullable())),
+            );
+            return;
+        }
+        if !reads_whole(output, self.table) {
+            return;
+        }
+        for (word, span) in looking_in {
+            out.push(
+                self.problem(
+                    format!("`{operation}` reads its whole answer as `Bytes`, so it can't give `{word}:`"),
+                    span.clone(),
+                    "an answer read whole",
+                )
+                .reason("An operation whose `output:` is `Bytes` reads its answer's whole body, as a provider that answers with a file itself sends it, so there is no JSON to look into.")
+                .next(format!("Remove `{word}:`, or give `output:` an object type with a `Bytes` field if the provider answers JSON holding the bytes")),
+            );
+        }
     }
 
     /// `wire_output:` with `decode:` (chunk 7.2c2): the answer read as
@@ -849,14 +1010,38 @@ impl Reader<'_> {
         if !text.starts_with('/') {
             return refuse("this doesn't start with `/`", out);
         }
-        if text.contains(['?', '#']) {
-            return refuse(
-                "a query is made from the input's other fields, so the path holds none",
-                out,
-            );
+        if text.contains('#') {
+            return refuse("a fragment is never sent", out);
+        }
+        // A fixed query after the path (chunk L2h), as Gemini's
+        // `?alt=sse` asks for its answer as server-sent events: each
+        // `name=value` written out, never a placeholder, since the input's
+        // other fields make a `GET`'s query and every other method's body.
+        let (text, query) = match text.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (text.as_str(), None),
+        };
+        if let Some(query) = query {
+            let fixed = !query.is_empty()
+                && query.split('&').all(|pair| {
+                    pair.split_once('=').is_some_and(|(name, value)| {
+                        let plain = |part: &str| {
+                            part.chars().all(|c| {
+                                c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~')
+                            })
+                        };
+                        !name.is_empty() && plain(name) && plain(value)
+                    })
+                });
+            if !fixed {
+                return refuse(
+                    "a query after it is written out as `?name=value`, each name and value plain letters, digits, `-`, `_`, `.` or `~`, with no placeholder, since the input's other fields make a `GET`'s query and every other method's body",
+                    out,
+                );
+            }
         }
         let mut parts = Vec::new();
-        let mut rest = text.as_str();
+        let mut rest = text;
         while let Some(open) = rest.find('{') {
             let (fixed, after) = rest.split_at(open);
             if fixed.contains('}') {
@@ -880,6 +1065,9 @@ impl Reader<'_> {
         }
         if !rest.is_empty() {
             parts.push(PathPart::Fixed(rest.to_string()));
+        }
+        if let Some(query) = query {
+            parts.push(PathPart::Fixed(format!("?{query}")));
         }
         Some(parts)
     }

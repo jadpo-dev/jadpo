@@ -1,0 +1,6 @@
+use planning/entities { Todo }
+
+/// A todo once it is done.
+type CompletedTodo = Output {
+    pick: [Todo.id, Todo.completed_at]
+}

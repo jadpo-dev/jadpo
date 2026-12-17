@@ -78,11 +78,20 @@ impl Body<'_> {
                 )
                 .at(span, "a provider's operation")
                 .reason(format!(
-                    "`{written}` calls a provider's API; a test reaches a provider through the application's actions, with the provider faked (area 13)."
+                    "`{written}` calls a provider's API; a test reaches a provider through the application's actions, with the provider faked (Testing)."
                 ))
                 .next("Call an action that makes this call"),
             );
             return failed(self);
+        }
+        // The disconnection's operation, `connection.disconnect(on_behalf_of:
+        // id)` (area 11, "Disconnecting"; chunk K12b): a grant connection's
+        // own, beside its package's operations and actions.
+        if let [name] = rest
+            && name == jadpo_std::http::GRANT_DISCONNECT
+            && connection.grant.is_some()
+        {
+            return self.disconnect_call(connection, call, span, written);
         }
         // A package's action, `connection.action(input)` (chunk 7.6).
         if let [name] = rest
@@ -184,10 +193,15 @@ impl Body<'_> {
             );
             return failed(self);
         }
-        if !self.may_reach(connection, span, written) {
+        if !self.may_reach(connection, span.clone(), written) {
             return failed(self);
         }
-        if !self.operation_input(&operation, call, written) {
+        if connection.grant.is_some()
+            && !self.grant_call(connection, Some(&operation), call, span, written)
+        {
+            return failed(self);
+        }
+        if !self.operation_input(&operation, call, written, connection.grant.is_some()) {
             return failed(self);
         }
         // What goes out, whether it ends up in the body, the path or the
@@ -228,8 +242,20 @@ impl Body<'_> {
         operation: &crate::providers::Operation,
         call: &ast::CallExpr,
         written: &str,
+        grant: bool,
     ) -> bool {
-        let args = Self::arguments(call);
+        // A grant's `on_behalf_of:` names whose grant it uses, beside the
+        // input (checked by `grant_call`).
+        let args: Vec<ast::Arg> = Self::arguments(call)
+            .into_iter()
+            .filter(|arg| {
+                !grant
+                    || arg
+                        .name()
+                        .and_then(|name| name.ident_token())
+                        .is_none_or(|token| token.text() != jadpo_std::http::ON_BEHALF_OF)
+            })
+            .collect();
         let takes = operation.input.is_some() as usize;
         if args.len() != takes || args.iter().any(|arg| arg.name().is_some()) {
             let at = self.arg_list_span(call);
@@ -353,7 +379,7 @@ impl Body<'_> {
             self.out.push(problem);
             return failed(self);
         };
-        if !self.operation_input(&operation, call, written) {
+        if !self.operation_input(&operation, call, written, false) {
             return (
                 Ty::Error,
                 CallKind::Effect(written.to_string()),
@@ -416,13 +442,26 @@ impl Body<'_> {
             );
             return failed(self);
         }
-        if !self.may_reach(connection, span, written) {
+        if !self.may_reach(connection, span.clone(), written) {
+            return failed(self);
+        }
+        if connection.grant.is_some() && !self.grant_call(connection, None, call, span, written) {
             return failed(self);
         }
         let Some(sig) = self.calls.signature(&action.canonical).cloned() else {
             return failed(self);
         };
-        self.args(&sig, call, written);
+        let given: Vec<ast::Arg> = Self::arguments(call)
+            .into_iter()
+            .filter(|arg| {
+                connection.grant.is_none()
+                    || arg
+                        .name()
+                        .and_then(|name| name.ident_token())
+                        .is_none_or(|token| token.text() != jadpo_std::http::ON_BEHALF_OF)
+            })
+            .collect();
+        self.args_given(&sig, given, call, written);
         // The password is the app's to answer for here, where the app hands
         // it over, since a package signs nothing off for the apps that
         // install it (area 19, "Where a secret can go").
@@ -547,6 +586,184 @@ impl Body<'_> {
         );
     }
 
+    /// A call through a connection whose credential is an OAuth grant
+    /// (area 11, "Calling with a grant"; chunks K12 and K12b): the
+    /// operation's `scope:` one the connection's `scopes:` asks for, and
+    /// `on_behalf_of:` naming whose grant it uses, an `id` of the owner's
+    /// entity. Whether the call may go on to be checked as any other.
+    pub(super) fn grant_call(
+        &mut self,
+        connection: &crate::connections::PackageConnection,
+        operation: Option<&crate::providers::Operation>,
+        call: &ast::CallExpr,
+        span: Span,
+        written: &str,
+    ) -> bool {
+        let Some(grant) = &connection.grant else {
+            return true;
+        };
+        if let Some(operation) = operation
+            && let Some(scope) = &operation.scope
+            && !grant.scopes.iter().any(|asked| asked == scope)
+        {
+            let asked = crate::and_list(
+                &grant
+                    .scopes
+                    .iter()
+                    .map(|scope| format!("`{scope}`"))
+                    .collect::<Vec<_>>(),
+            );
+            self.out.push(
+                Diagnostic::new(
+                    &rule::CONNECTION_SCOPE_NOT_REQUESTED,
+                    format!(
+                        "`{written}` needs the scope `{scope}`, which `{}` doesn't ask for",
+                        connection.name
+                    ),
+                )
+                .at(span.clone(), format!("needs `{scope}`"))
+                .reason(format!(
+                    "An owner's grant allows only the scopes they consented to, which are the connection's `scopes:`, {asked}; the provider would refuse this call with every grant `{}` holds.",
+                    connection.name
+                ))
+                .next(format!(
+                    "Add `\"{scope}\"` to `{}`'s `scopes:` in `app.jadpo`, which asks every owner for it when they next connect, or call an operation those scopes allow",
+                    connection.name
+                )),
+            );
+            // Whose grant it uses matters once the call can be made.
+            return false;
+        }
+        let owner = grant.owner.as_deref().unwrap_or("Owner");
+        match Self::on_behalf_of(call) {
+            None => {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::CONNECTION_ON_BEHALF_OF_MISSING,
+                        format!("`{written}` doesn't say whose grant it uses"),
+                    )
+                    .at(span, "no `on_behalf_of:`")
+                    .reason(format!(
+                        "`{}` acts at the provider with one owner's grant at a time, and nothing else says which: not the caller, since a schedule or a subscriber has none, and an action may act for someone other than who called it.",
+                        connection.name
+                    ))
+                    .next(format!(
+                        "Name the `{owner}` whose grant the call uses: `{written}(..., on_behalf_of: <{owner}.id>)`"
+                    )),
+                );
+                false
+            }
+            Some(arg) => {
+                // An `id` of the owner's entity, which the grant is kept by.
+                if let Some(value) = arg.expr() {
+                    let expected = Ty::Field(owner.to_string(), vec!["id".to_string()]);
+                    self.check(&value, &expected);
+                }
+                self.facts
+                    .grant_calls
+                    .insert(super::node_key(call.syntax()));
+                true
+            }
+        }
+    }
+
+    /// `connection.disconnect(on_behalf_of: id)`: ends the owner's grant
+    /// in the action's transaction, as the generated disconnection does,
+    /// its revocation sent once it commits. It takes nothing else and gives
+    /// nothing, whether or not there was a grant.
+    fn disconnect_call(
+        &mut self,
+        connection: &crate::connections::PackageConnection,
+        call: &ast::CallExpr,
+        span: Span,
+        written: &str,
+    ) -> (Ty, CallKind, Reach) {
+        let failed = |body: &mut Self| {
+            body.args_only(call);
+            (
+                Ty::Error,
+                CallKind::Effect(written.to_string()),
+                Reach::Unknown,
+            )
+        };
+        if !self.may_reach(connection, span.clone(), written) {
+            return failed(self);
+        }
+        if !self.grant_call(connection, None, call, span, written) {
+            return failed(self);
+        }
+        let extra: Vec<ast::Arg> = Self::arguments(call)
+            .into_iter()
+            .filter(|arg| {
+                arg.name()
+                    .and_then(|name| name.ident_token())
+                    .is_none_or(|token| token.text() != jadpo_std::http::ON_BEHALF_OF)
+            })
+            .collect();
+        if !extra.is_empty() {
+            let at = self.arg_list_span(call);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TYPE_ARGUMENT_COUNT,
+                    format!("`{written}` takes only `on_behalf_of:`"),
+                )
+                .at(at, format!("{} more given", extra.len()))
+                .reason("Disconnecting ends one owner's grant, named by `on_behalf_of:`; nothing else says anything about it.")
+                .next(format!("Write `{written}(on_behalf_of: <id>)`")),
+            );
+            for arg in extra {
+                if let Some(value) = arg.expr() {
+                    self.infer(&value);
+                }
+            }
+            return (
+                Ty::Error,
+                CallKind::Effect(written.to_string()),
+                Reach::Unknown,
+            );
+        }
+        (
+            Ty::Prim(Prim::Unit),
+            CallKind::Effect(written.to_string()),
+            Reach::GrantDisconnect(connection.name.clone()),
+        )
+    }
+
+    /// The `on_behalf_of:` argument of `call`, if it has one.
+    pub(super) fn on_behalf_of(call: &ast::CallExpr) -> Option<ast::Arg> {
+        Self::arguments(call).into_iter().find(|arg| {
+            arg.name()
+                .and_then(|name| name.ident_token())
+                .is_some_and(|token| token.text() == jadpo_std::http::ON_BEHALF_OF)
+        })
+    }
+
+    /// Whether `inner`, an `attempt`'s call, is a provider's operation
+    /// called through a grant connection.
+    #[inline(never)]
+    pub(super) fn through_grant(&self, inner: &Expr) -> bool {
+        match inner {
+            Expr::CallExpr(call) => match self.facts.reaches.get(&super::node_key(call.syntax())) {
+                Some(Reach::Provider {
+                    connection,
+                    own: false,
+                    ..
+                }) => self.grant_connection(connection),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Whether `connection` is a package connection whose credential is an
+    /// OAuth grant.
+    pub(super) fn grant_connection(&self, connection: &str) -> bool {
+        crate::connections::package_connections(self.db, self.project)
+            .connections
+            .iter()
+            .any(|found| found.name == connection && found.grant.is_some())
+    }
+
     /// Whether this action may call through `connection`: it is in a
     /// domain the connection lists, and the package driver sends what the
     /// package needs.
@@ -617,6 +834,9 @@ impl Body<'_> {
             self.facts.reaches.get(&super::node_key(call.syntax())),
             Some(Reach::Provider { safe: true, .. })
         ));
+        // A call through a grant raises `grant_missing` and `grant_revoked`
+        // (area 11, "Calling with a grant"; chunk K12b).
+        let grant = self.through_grant(inner);
         let codes: Vec<(String, String, Option<String>)> = names
             .iter()
             .filter_map(|name| {
@@ -645,11 +865,31 @@ impl Body<'_> {
                 }
                 continue;
             }
+            // The owner has no grant, or its grant can act no longer: the
+            // app's own failure, of whatever kind it says (area 11,
+            // "Calling with a grant").
+            if grant
+                && (arm.key == jadpo_std::http::GRANT_MISSING
+                    || arm.key == jadpo_std::http::GRANT_REVOKED_CONDITION)
+            {
+                match failure {
+                    Some(failure) => {
+                        self.leave_mapped(&failure, span.clone());
+                        mapped.push((Some(arm.key.clone()), failure));
+                    }
+                    None => self.flow.open = true,
+                }
+                continue;
+            }
             let Some((code, package_failure, kind)) =
                 codes.iter().find(|(code, ..)| *code == arm.key).cloned()
             else {
                 self.flow.open = true;
-                let known: Vec<String> = codes.iter().map(|(code, ..)| code.clone()).collect();
+                let mut known: Vec<String> = codes.iter().map(|(code, ..)| code.clone()).collect();
+                if grant {
+                    known.push(jadpo_std::http::GRANT_MISSING.to_string());
+                    known.push(jadpo_std::http::GRANT_REVOKED_CONDITION.to_string());
+                }
                 let near = nearest(&arm.key, known.iter().map(String::as_str));
                 let listed = crate::and_list(
                     &known

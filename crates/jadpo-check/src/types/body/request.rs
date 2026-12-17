@@ -257,7 +257,8 @@ impl Body<'_> {
         let found = crate::routes::route_at(self.db, self.project, Name::new(self.db, label))
             .clone()
             .or_else(|| generated_magic_link(self.db, self.project, method, &path))
-            .or_else(|| generated_privacy(self.db, self.project, method, &path));
+            .or_else(|| generated_privacy(self.db, self.project, method, &path))
+            .or_else(|| generated_unsubscribe(self.db, self.project, method, &path));
         let Some(route) = found else {
             let groups = crate::routes::groups(self.db, self.project);
             let paths: Vec<String> = groups
@@ -440,7 +441,7 @@ impl Body<'_> {
                         format!("`{word}:` says how `as:`'s user signed in, and this request signs no user in"),
                     )
                     .at(key_span, "no user signs in")
-                    .reason("A request signs in as `as:`'s caller; `sign_in:` and `strength:` say which way in and how strongly a user did, for a role that needs one (area 9). Without them the user signed in by magic link with one factor.")
+                    .reason("A request signs in as `as:`'s caller; `sign_in:` and `strength:` say which way in and how strongly a user did, for a role that needs one (Policy). Without them the user signed in by magic link with one factor.")
                     .next("Give `as: Principal.user(...)`, or remove this line"),
                 );
             }
@@ -458,7 +459,7 @@ impl Body<'_> {
                             "`scopes:` says which scopes `as:`'s user's token carries, and this request signs no user in",
                         )
                         .at(key_span, "no user signs in")
-                        .reason("With `scopes:`, `as:`'s user signs in with an external token carrying those scopes, narrowed as a token issued to another application is (area 9, \"Scopes\").")
+                        .reason("With `scopes:`, `as:`'s user signs in with an external token carrying those scopes, narrowed as a token issued to another application is (Policy, \"Scopes\").")
                         .next("Give `as: Principal.user(...)`, or remove this line"),
                     );
                 }
@@ -833,6 +834,41 @@ fn generated_magic_link(
         output: step
             .output()
             .map(|output| Ty::Opaque(output.to_string(), Vec::new())),
+        needs_caller: false,
+    })
+}
+
+/// A bulk email's unsubscribe (area 16, "Bulk mail"; chunk L2e), which a
+/// route test calls with the token `email.sent` gives, open to anyone.
+fn generated_unsubscribe(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    method: HttpMethod,
+    path: &str,
+) -> Option<crate::routes::RouteShape> {
+    let generated = crate::routes::generated::generating(db, project);
+    generated
+        .values()
+        .flatten()
+        .find(|what| matches!(what, crate::routes::generated::Generating::Unsubscribe))?;
+    let segments = jadpo_std::email::UNSUBSCRIBE_PATH;
+    if method != HttpMethod::Post || format!("/{}", segments.join("/")) != path {
+        return None;
+    }
+    let label = format!("{} {path}", method.word());
+    Some(crate::routes::RouteShape {
+        key: crate::graph::registry(db, project).key(
+            jadpo_graph::Kind::GeneratedRoute,
+            &label,
+            None,
+        ),
+        method,
+        segments: segments
+            .iter()
+            .map(|text| Segment::Fixed(text.to_string()))
+            .collect(),
+        input: Some(jadpo_std::email::EMAIL_UNSUBSCRIBE.to_string()),
+        output: None,
         needs_caller: false,
     })
 }

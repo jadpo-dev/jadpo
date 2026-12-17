@@ -1,0 +1,17 @@
+/// A page for Chromium to print: its HTML as the file `index.html`, the
+/// paper it is printed on, and whether the page's own background is
+/// printed.
+public type ConvertHtml = Object {
+    index_html: Bytes {
+        wire_name: "index.html"
+        personal: PersonalData.identifying
+    }
+    paper_size: Text {
+        wire_name: "paperSize"
+        personal: none
+    }
+    print_background: Bool {
+        wire_name: "printBackground"
+        personal: none
+    }
+}

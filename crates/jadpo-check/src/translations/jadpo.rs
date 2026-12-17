@@ -54,11 +54,24 @@ pub fn api_features(db: &dyn Db, project: Project, api: &str) -> BTreeSet<Featur
     if routes.iter().any(|route| route.confirm) {
         out.insert(Feature::Confirmation);
     }
+    // A route that checks a challenge token (area 16; chunk C5).
+    if routes.iter().any(|route| route.bot_check) {
+        out.insert(Feature::BotCheck);
+    }
     let methods = crate::routes::apis::accepted_methods(db, project, api);
-    let users = methods
-        .iter()
-        .any(|method| matches!(method, M::BrowserSession | M::ApiToken | M::ExternalToken));
-    let services = methods.contains(&M::ServiceKey);
+    let users = methods.iter().any(|method| {
+        matches!(
+            method,
+            M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+        )
+    });
+    // A client tied to a service signs it in with an OAuth access token
+    // (area 8, "Client credentials").
+    let services = methods.contains(&M::ServiceKey)
+        || (methods.contains(&M::OauthToken)
+            && crate::identity::identity(db, project)
+                .oauth_service()
+                .is_some());
     let browser = methods.contains(&M::BrowserSession);
     let callers: Vec<_> = routes
         .iter()
@@ -104,6 +117,9 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
     if !crate::identity::identity(db, project).providers.is_empty() {
         out.insert(Feature::Providers);
     }
+    if crate::identity::identity(db, project).oauth().is_some() {
+        out.insert(Feature::OAuthProvider);
+    }
     if crate::privacy::privacy(db, project).takes_requests() {
         out.insert(Feature::Privacy);
     }
@@ -123,6 +139,13 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
         if !magic.generate_routes {
             out.insert(Feature::MagicLinkRoutes);
         }
+    }
+    // Jadpo's own magic-link and data requests are checked once
+    // `bot_check:` names a connection (area 16; chunk C5).
+    if crate::bot_check::settings(db, project).connection.is_some()
+        && (out.contains(&Feature::MagicLink) || out.contains(&Feature::Privacy))
+    {
+        out.insert(Feature::BotCheck);
     }
     out
 }

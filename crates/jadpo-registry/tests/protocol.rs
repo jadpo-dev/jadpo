@@ -249,6 +249,11 @@ fn a_release_s_facts_and_change_record_have_one_shape() {
             "categories": ["health"],
             "decided_only": false,
         }],
+        "not_personal": [{
+            "field": "CustomerRequest.plan",
+            "host": "https://api.acme-pay.example",
+            "operation": "customers.create",
+        }],
         "erasure": false,
         "storable_types": ["CustomerId"],
         "failures": [{"declaration": "customers.create", "failures": ["CardDeclined"]}],

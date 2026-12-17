@@ -13,8 +13,8 @@ mod reach;
 
 pub use changes::{Change, ChangeEntry, behaviour_changed, personal_data_changes, surface_changes};
 pub use facts::{
-    Facts, FailureFact, HostFact, PersonalDataFact, RECORDED, StandardCandidate, facts,
-    named_holder, newest_recording,
+    Facts, FailureFact, HostFact, NotPersonalFact, PersonalDataFact, RECORDED, StandardCandidate,
+    facts, named_holder, newest_recording,
 };
 pub(crate) use fingerprints::digest_of;
 pub use fingerprints::{Fingerprint, Shape, fingerprints, type_names, type_shape};

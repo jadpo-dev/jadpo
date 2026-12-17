@@ -452,7 +452,9 @@ public type MemberId = Text {
         "shared/providers/acme_clubs/v1/types/members_asked.jadpo",
         r#"/// Which page of the club's members to list.
 public type MembersAsked = Object {
-    after: PageCursor?
+    after: PageCursor? {
+        personal: none
+    }
 }
 "#,
     ),

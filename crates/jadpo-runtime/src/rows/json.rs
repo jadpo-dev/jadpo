@@ -174,8 +174,12 @@ impl Walker {
     ) -> (usize, Walked) {
         let mut used = 0usize;
         loop {
-            let (c, width) = match next(bytes, used, self.encoding) {
-                Next::Char(c, width) => (c, width),
+            let (c, follow, width) = match next(bytes, used, self.encoding) {
+                Next::Char(c, width) => (c, None, width),
+                // Big5's letter and its combining mark, which only text
+                // holds (chunk L2b): the mark follows the letter, taking no
+                // bytes of its own.
+                Next::Two(c, d, width) => (c, Some(d), width),
                 Next::Invalid => return (used, self.not_text()),
                 Next::Partial if ends => return (used, self.not_text()),
                 Next::Partial => return (used, Walked::More),
@@ -196,32 +200,36 @@ impl Walker {
                     };
                 }
             };
-            // A word ends at the first character that can't be in it,
-            // which is then read for itself.
-            if matches!(self.lex, Lex::Word(_)) && !word_char(c) {
-                match self.word_done(most, items) {
-                    Ok(true) => return (used, Walked::Full),
-                    Ok(false) => {}
+            for (index, c) in std::iter::once(c).chain(follow).enumerate() {
+                // A word ends at the first character that can't be in it,
+                // which is then read for itself.
+                if matches!(self.lex, Lex::Word(_)) && !word_char(c) {
+                    match self.word_done(most, items) {
+                        Ok(true) => return (used, Walked::Full),
+                        Ok(false) => {}
+                        Err(fault) => return (used, Walked::Fault(fault)),
+                    }
+                }
+                if index == 0 {
+                    used += width;
+                    self.at += width as u64;
+                }
+                if let Some(capture) = &mut self.item {
+                    capture.text.push(c);
+                    if capture.text.len() > self.longest {
+                        let line = capture.line;
+                        return (used, Walked::Fault(RowFault::TooLong { line }));
+                    }
+                }
+                let line = self.line;
+                if c == '\n' {
+                    self.line += 1;
+                }
+                match self.step(c, line, most, items) {
+                    Ok(None) => {}
+                    Ok(Some(walked)) => return (used, walked),
                     Err(fault) => return (used, Walked::Fault(fault)),
                 }
-            }
-            used += width;
-            self.at += width as u64;
-            if let Some(capture) = &mut self.item {
-                capture.text.push(c);
-                if capture.text.len() > self.longest {
-                    let line = capture.line;
-                    return (used, Walked::Fault(RowFault::TooLong { line }));
-                }
-            }
-            let line = self.line;
-            if c == '\n' {
-                self.line += 1;
-            }
-            match self.step(c, line, most, items) {
-                Ok(None) => {}
-                Ok(Some(walked)) => return (used, walked),
-                Err(fault) => return (used, Walked::Fault(fault)),
             }
         }
     }

@@ -1,0 +1,20 @@
+use planning/entities { Todo }
+use planning/types { NewTodo, TodoView }
+
+/// Adds an open todo for the caller.
+action add_todo(user: Principal.user, input: NewTodo) -> TodoView {
+    var todo: Todo = Todo.create {
+        set: {
+            owner_id: user.id
+            title: input.title
+            done: false
+            notify: input.notify
+        }
+    }
+    return TodoView {
+        id: todo.id
+        title: todo.title
+        done: todo.done
+        notify: todo.notify
+    }
+}

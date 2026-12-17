@@ -1,0 +1,8 @@
+use planning/types { PhraseAccepted, PhraseAnswer, PhraseForm }
+
+/// Checks a pass phrase.
+action check_phrase(form: PhraseForm) -> PhraseAnswer {
+    return PhraseAnswer {
+        accepted: PhraseAccepted(form.phrase == "correct horse battery staple")
+    }
+}

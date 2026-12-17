@@ -106,6 +106,7 @@ pub(crate) fn get(
         method: "GET",
         body: None,
         any_status: false,
+        bearer: None,
     };
     for _ in 0..=REDIRECTS {
         let parsed = Url::parse(&url)?;
@@ -159,6 +160,7 @@ pub(crate) fn send(
         method,
         body,
         any_status: true,
+        bearer: None,
     };
     let mut url = url.to_string();
     for _ in 0..=REDIRECTS {
@@ -197,12 +199,52 @@ pub(crate) fn send(
     Err(format!("`{url}` redirects more than {REDIRECTS} times."))
 }
 
-/// What one request asks, and whether a status other than 200 is an answer
-/// rather than a failure.
+/// Reads one `GET` of `url` whatever its status, sending `bearer` as
+/// `Authorization: Bearer` when it is given, and refusing more than `most`
+/// bytes. A redirect is never followed, so a key is only ever sent to the
+/// address given: it is a failure naming where it pointed (another Jadpo
+/// app's document, area 11; chunk K9).
+pub(crate) fn get_once(url: &str, bearer: Option<&str>, most: usize) -> Result<Answer, String> {
+    let parsed = Url::parse(url)?;
+    let ask = Ask {
+        method: "GET",
+        body: None,
+        any_status: true,
+        bearer,
+    };
+    let mut status = 0;
+    let mut read = Vec::new();
+    let moved = once(
+        &parsed,
+        &ask,
+        &mut |started| status = started.status,
+        &mut |piece| {
+            if read.len() + piece.len() > most {
+                return Err(std::io::Error::other(format!(
+                    "the answer is longer than {} MB",
+                    most >> 20
+                )));
+            }
+            read.extend_from_slice(piece);
+            Ok(())
+        },
+    )?;
+    match moved {
+        None => Ok(Answer { status, body: read }),
+        Some(location) => Err(format!(
+            "`{}` redirected to `{location}`, which isn't followed.",
+            parsed.host
+        )),
+    }
+}
+
+/// What one request asks, whether a status other than 200 is an answer
+/// rather than a failure, and the key it sends, if any.
 struct Ask<'a> {
     method: &'a str,
     body: Option<&'a [u8]>,
     any_status: bool,
+    bearer: Option<&'a str>,
 }
 
 /// One request: `Some` with where a redirect points, else the body handed
@@ -239,6 +281,9 @@ fn once(
         ask.method, url.path, url.host
     )
     .into_bytes();
+    if let Some(bearer) = ask.bearer {
+        request.extend_from_slice(format!("Authorization: Bearer {bearer}\r\n").as_bytes());
+    }
     if let Some(body) = ask.body {
         request.extend_from_slice(
             format!(

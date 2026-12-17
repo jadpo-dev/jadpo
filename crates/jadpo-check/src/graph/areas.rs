@@ -139,7 +139,7 @@ pub fn operation_key(db: &dyn Db, project: Project, through: &str, operation: &s
 /// What a connection's driver serves, as its node says.
 fn capability(kind: ConnectionKind) -> &'static str {
     match kind {
-        ConnectionKind::Postgres => "database",
+        ConnectionKind::Postgres | ConnectionKind::D1 => "database",
         ConnectionKind::Redis | ConnectionKind::Memory => "cache",
         ConnectionKind::Files => "files",
         ConnectionKind::Smtp => "email",
@@ -243,7 +243,9 @@ pub fn outside_nodes(db: &dyn Db, project: Project) -> Part {
         node.detail = Detail::Host {
             address: row.address.clone(),
             setting: row.setting.clone(),
-            service: row.image.clone(),
+            // A host granted to a service is an address, not the service
+            // (chunk K11).
+            service: row.image.clone().filter(|_| row.address.is_none()),
             environment: row
                 .when
                 .as_ref()
@@ -340,6 +342,19 @@ fn lock_entries(db: &dyn Db, project: Project) -> Vec<Node> {
                 None,
                 Some(digest.clone()),
             ),
+            Source::App {
+                version,
+                from,
+                digest,
+                ..
+            } => (
+                Some(version.clone()),
+                "app",
+                Some(from.clone()),
+                None,
+                None,
+                Some(digest.clone()),
+            ),
             Source::Link { path } => (None, "link", Some(path.clone()), None, None, None),
         };
         let own_source = location
@@ -411,7 +426,14 @@ pub fn access_nodes(db: &dyn Db, project: Project) -> Part {
     }
     for method in &identity.methods {
         let word = method.method.name();
-        let Some(at) = written(db, project, "authentication", &[word]) else {
+        // An OAuth access token is declared by `oauth_provider:` (area 8,
+        // "Acting as an OAuth provider").
+        let block = if method.method == jadpo_std::AuthenticationMethod::OauthToken {
+            "oauth_provider"
+        } else {
+            word
+        };
+        let Some(at) = written(db, project, "authentication", &[block]) else {
             continue;
         };
         let key = registry.key(Kind::AuthenticationMethod, word, None);
@@ -501,11 +523,23 @@ pub fn access_nodes(db: &dyn Db, project: Project) -> Part {
                 crate::routes::generated::Generating::Provider(name) => {
                     registry.key(Kind::SignInProvider, name, None)
                 }
-                crate::routes::generated::Generating::Privacy { .. } => {
+                // An OAuth provider's endpoints belong to the way in they
+                // give (area 8, "Acting as an OAuth provider").
+                crate::routes::generated::Generating::OAuth { .. } => {
+                    registry.key(Kind::AuthenticationMethod, "oauth_token", None)
+                }
+                // A grant's routes belong to its connection (area 11,
+                // "Connecting"; chunk K12).
+                crate::routes::generated::Generating::Grant(name) => {
+                    registry.key(Kind::Connection, name, None)
+                }
+                crate::routes::generated::Generating::Privacy { .. }
+                | crate::routes::generated::Generating::Unsubscribe => {
                     registry.key(Kind::Api, &api, None)
                 }
                 crate::routes::generated::Generating::OpenApi(_)
-                | crate::routes::generated::Generating::Flags(_) => {
+                | crate::routes::generated::Generating::Flags(_)
+                | crate::routes::generated::Generating::Mcp(_) => {
                     registry.key(Kind::Api, &api, None)
                 }
                 // Below, whether its API is declared or not.
@@ -736,7 +770,9 @@ pub fn service_nodes(db: &dyn Db, project: Project) -> Part {
         let groups = crate::routes::groups(db, project);
         let mut made = BTreeSet::new();
         for (group, route) in groups.routes() {
-            let Some(own) = crate::routes::limit_of(apis, group, route) else {
+            let Some(jadpo_std::http::RouteLimit::Own(own)) =
+                crate::routes::limit_of(apis, group, route)
+            else {
                 continue;
             };
             let name = own.counted.strip_prefix("route ").unwrap_or(&own.counted);

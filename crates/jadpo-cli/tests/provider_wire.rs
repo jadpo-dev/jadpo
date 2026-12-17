@@ -155,7 +155,7 @@ provider {{
         ),
         package(
             "types/parcel_lookup.jadpo",
-            "/// Which parcel.\npublic type ParcelLookup = Object {\n    id: ParcelRef\n}\n",
+            "/// Which parcel.\npublic type ParcelLookup = Object {\n    id: ParcelRef {\n        personal: none\n    }\n}\n",
         ),
         package(
             "types/receipt.jadpo",
@@ -195,7 +195,7 @@ provider {{
         ),
         package(
             "types/depot.jadpo",
-            "/// Where the courier keeps a parcel.\npublic type Depot = Object {\n    name: Text\n}\n",
+            "/// Where the courier keeps a parcel.\npublic type Depot = Object {\n    name: Text {\n        personal: none\n    }\n}\n",
         ),
         package(
             "types/slot_window.jadpo",
@@ -209,7 +209,9 @@ provider {{
             "types/parcel.jadpo",
             r#"/// A parcel and where it is.
 public type Parcel = Object {
-    id: Text
+    id: Text {
+        personal: none
+    }
     status: Status
     collect_at: CollectionTime {
         wire: Wire.unix_seconds
@@ -259,29 +261,36 @@ public type NewParcel = Object {
     collect_at: CollectionTime {
         wire: Wire.unix_seconds
         wire_name: "collectAt"
+        personal: none
     }
     due_on: DueDate {
         wire: Wire.day_month_year
         wire_name: "dueOn"
+        personal: none
     }
     weight: Weight {
         wire: Wire.number
+        personal: none
     }
     tags: List<Tag> {
         wire: Wire.comma_separated
+        personal: none
     }
     note: Text {
         wire: Wire.base64
+        personal: PersonalData.identifying
     }
     depot: Depot {
         wire: Wire.json_text
     }
     price: ParcelPrice {
         wire: Wire.minor_units
+        personal: none
     }
     slot: SlotWindow {
         decode: slots.parse_window
         encode: slots.format_window
+        personal: none
     }
 }
 "#,

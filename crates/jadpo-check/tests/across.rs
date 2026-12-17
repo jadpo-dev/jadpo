@@ -226,7 +226,6 @@ fn a_rule_has_a_name_of_its_own_in_an_object_type() {
     for declaration in [
         "type Short = Int {\n    max: 14\n    rule small: Short <= 14\n}\n",
         "type Shade = Enum {\n    red\n    rule small: true\n}\n",
-        "entity Room {\n    id: Uuid\n    beds: Nights\n    rule small: beds <= 4\n}\n",
         "type Shown = Event {\n    nights: Nights\n    rule small: nights <= 4\n}\n",
     ] {
         assert_eq!(

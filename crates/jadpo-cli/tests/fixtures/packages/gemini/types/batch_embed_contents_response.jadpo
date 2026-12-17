@@ -1,0 +1,8 @@
+/// The texts' embeddings, in the order they were sent, and the tokens
+/// they took.
+public type BatchEmbedContentsResponse = Object {
+    embeddings: List<ContentEmbedding>
+    usage_metadata: EmbeddingUsageMetadata? {
+        wire_name: "usageMetadata"
+    }
+}

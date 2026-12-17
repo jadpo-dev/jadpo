@@ -20,6 +20,7 @@ pub mod across;
 pub mod addresses_data;
 pub mod ai;
 pub mod banks;
+pub mod calendar_file;
 pub mod card_types;
 pub mod certificates;
 mod codes;
@@ -36,7 +37,6 @@ pub mod jwk;
 pub mod lists;
 pub mod markup;
 pub mod media;
-pub mod modulus;
 pub mod named;
 pub mod opening_hours;
 pub mod pages;
@@ -2289,6 +2289,7 @@ pub const STANDARD_TYPES: &[StandardType] = &[
     },
     contact::PERSON_NAME,
     contact::PHONE_EXTENSION,
+    phones::PHONE_KIND_ENTRY,
     phones::PHONE_NUMBER,
     geo::POINT_ENTRY,
     geo::POLYGON_ENTRY,
@@ -2802,6 +2803,28 @@ pub fn variant_stored<'v>(ty: &str, stored: &'v str) -> &'v str {
         .map_or(stored, |(name, _)| name)
 }
 
+/// The standard types whose codes come from a list Jadpo doesn't ship,
+/// each with the list: its owner's licence doesn't let a compiler carry
+/// it, so the type checks only its published form, and a package that
+/// ships the list checks membership (area 19, "Checking a code against its
+/// list"; decided by Richard, 2026-11-29).
+pub const UNSHIPPED_LISTS: &[(&str, &str)] = &[
+    ("IataAirline", "IATA's list of airline designators"),
+    ("IataAirport", "IATA's list of airports"),
+    ("IcaoAirport", "ICAO's list of location indicators"),
+    ("Icd10Code", "the ICD-10 classification"),
+    ("UnLocode", "the UN/LOCODE list"),
+];
+
+/// The list a standard type's codes come from when Jadpo doesn't ship it
+/// ([`UNSHIPPED_LISTS`]); `None` for every other type.
+pub fn unshipped_list(name: &str) -> Option<&'static str> {
+    UNSHIPPED_LISTS
+        .iter()
+        .find(|(listed, _)| *listed == name)
+        .map(|(_, list)| *list)
+}
+
 /// The standard type called `name`, looked up once in a table by name,
 /// since every boundary asks for a value's entry (chunk 5.5w3).
 pub fn standard_type(name: &str) -> Option<&'static StandardType> {
@@ -3228,7 +3251,28 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(names, sorted);
-        assert_eq!(names.len(), 259, "the 259 standard types built so far");
+        assert_eq!(names.len(), 260, "the 260 standard types built so far");
+    }
+
+    #[test]
+    fn every_unshipped_list_belongs_to_a_text_type_without_one() {
+        let names: Vec<&str> = UNSHIPPED_LISTS.iter().map(|(name, _)| *name).collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(names, sorted);
+        for (name, _) in UNSHIPPED_LISTS {
+            let entry = standard_type(name).expect("a standard type");
+            assert!(
+                matches!(entry.holds, Holds::Text { .. }),
+                "{name} is held as text"
+            );
+        }
+        assert_eq!(
+            unshipped_list("IataAirport"),
+            Some("IATA's list of airports")
+        );
+        assert_eq!(unshipped_list("Iban"), None);
     }
 
     #[test]
@@ -3429,13 +3473,24 @@ mod tests {
     }
 
     #[test]
-    fn each_entry_names_a_release_no_later_than_this_one() {
+    fn each_entry_names_a_release_no_later_than_the_next_one() {
+        // A type added since the last release names the release that
+        // will ship it, the next minor one, since adding a type is a
+        // feature.
         let this = version(env!("CARGO_PKG_VERSION"));
-        for entry in STANDARD_TYPES {
-            let release = version(entry.release);
-            assert_eq!(release.len(), 3, "{}: `major.minor.patch`", entry.name);
-            assert!(release <= this, "{} is from a later release", entry.name);
-        }
+        let next = vec![this[0], this[1] + 1, 0];
+        let late: Vec<usize> = STANDARD_TYPES
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                let release = version(entry.release);
+                release.len() != 3 || release > next
+            })
+            .map(|(index, _)| index)
+            .collect();
+        // Indexes into STANDARD_TYPES of entries whose release isn't
+        // `major.minor.patch` or is later than the next minor release.
+        assert!(late.is_empty(), "standard types out of range: {late:?}");
         let all: usize = releases().iter().map(|(_, names)| names.len()).sum();
         assert_eq!(all, STANDARD_TYPES.len());
     }

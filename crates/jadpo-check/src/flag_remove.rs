@@ -106,7 +106,7 @@ pub fn apply(
                 // are refused above.
                 return false;
             };
-            is_read(read.syntax(), &flag.name) && guards_hold(read.syntax(), &declared, &value)
+            is_read(read.syntax(), &flag.name) && guards_hold(&read_node(&read), &declared, &value)
         });
         if reaches {
             doomed.insert((test.path.clone(), test.index));
@@ -170,13 +170,14 @@ pub fn apply(
                 break;
             };
             reads += 1;
-            let edits = match decide(&text, read.syntax(), flag, keep) {
+            let read = read_node(&read);
+            let edits = match decide(&text, &read, flag, keep) {
                 Some(edits) => {
                     branches += 1;
                     edits
                 }
                 None => {
-                    let range = read.syntax().text_range();
+                    let range = read.text_range();
                     vec![(range.start().into(), range.end().into(), kept.clone())]
                 }
             };
@@ -386,7 +387,7 @@ fn guards_hold(
             .collect();
         let name = text.strip_prefix(&format!("{FLAGS}."))?;
         let flag = declared.flag(name)?;
-        condition_value(&expr, field.syntax(), flag, value(name)?)
+        condition_value(&expr, &read_node(&field), flag, value(name)?)
     };
     for block in read.ancestors().filter_map(ast::Block::cast) {
         let Some(parent) = block.syntax().parent() else {
@@ -405,6 +406,21 @@ fn guards_hold(
         }
     }
     true
+}
+
+/// The whole read `field`, `flags.<flag>`, is part of: the call naming a
+/// tenant, `flags.<flag>(<id>)` (chunk B17), or the field itself.
+fn read_node(field: &ast::FieldExpr) -> SyntaxNode {
+    match field.syntax().parent().and_then(ast::CallExpr::cast) {
+        Some(call)
+            if call
+                .expr()
+                .is_some_and(|callee| callee.syntax() == field.syntax()) =>
+        {
+            call.syntax().clone()
+        }
+        _ => field.syntax().clone(),
+    }
 }
 
 /// Whether `node`, a field expression, is `flags.<flag>`.
@@ -500,7 +516,7 @@ fn override_edit(text: &str, test: &ast::TestDecl, flag: &str) -> Option<(u32, u
 fn condition_value(condition: &Expr, read: &SyntaxNode, flag: &Flag, keep: u32) -> Option<bool> {
     let bool_value = |at: u32| flag.enum_type.is_none().then_some(at == 1);
     match condition {
-        Expr::FieldExpr(field) if field.syntax() == read => bool_value(keep),
+        whole if whole.syntax() == read => bool_value(keep),
         Expr::ParenExpr(paren) => condition_value(&paren.expr()?, read, flag, keep),
         Expr::PrefixExpr(prefix) if prefix.op()?.text() == "!" => {
             condition_value(&prefix.expr()?, read, flag, keep).map(|value| !value)

@@ -5,7 +5,7 @@ WHERE FALSE
 RETURNING "id", "board_id", "stage", "published_at", "archived_at", "changed_at"
 -- $1: a new identity as Uuid
 -- $2: input 0 as Uuid
--- $3: literal Text("draft") as Text
+-- $3: variant Text("draft") as Text
 -- $4: input 1 as Timestamp
 -- $5: clock.now as Timestamp
 -- returns: uuid, uuid, enum Stage, instant, instant, instant

@@ -35,8 +35,9 @@ pub const HISTORY_PAGE: u32 = 25;
 /// `AuditEntry`'s fields, in order: when, what kind of change, who made
 /// it (the signed-in user's or service's `id`), the outermost action it
 /// was made through, the request that made it and the trace it was made
-/// in, and each changed field.
-pub const ENTRY_FIELDS: [(&str, Part); 9] = [
+/// in, for a change a delete's cascade made the entity and `id` of the
+/// record whose delete made it (chunk B16), and each changed field.
+pub const ENTRY_FIELDS: [(&str, Part); 11] = [
     ("at", Part::Of(Builtin::Instant)),
     ("change", Part::Enum(crate::AuditChange::NAME)),
     ("by", Part::Enum(crate::AuditBy::NAME)),
@@ -45,8 +46,16 @@ pub const ENTRY_FIELDS: [(&str, Part); 9] = [
     ("action", Part::Optional(Builtin::Text)),
     ("request", Part::Optional(Builtin::Text)),
     ("trace", Part::Optional(Builtin::Text)),
+    ("cause_entity", Part::Optional(Builtin::Text)),
+    ("cause_id", Part::Optional(Builtin::Uuid)),
     ("fields", Part::List(AUDIT_FIELD_CHANGE)),
 ];
+
+/// What stands in an entry's `before` or `after` for a value that was an
+/// erased person's (area 16, "Erasure and the records it keeps"; chunk
+/// B16): no reference's or marked field's text can read it, since each is
+/// a UUID or a keyed hash.
+pub const ERASED: &str = "<erased>";
 
 /// `AuditFieldChange`'s fields: the field's name and its value before and
 /// after, each `none` when it had none.
@@ -58,7 +67,7 @@ pub const FIELD_CHANGE_FIELDS: [(&str, Part); 3] = [
 
 /// `AuditEntryRecorded`'s fields: the entity's name and the record's `id`,
 /// then an entry's.
-pub const EVENT_FIELDS: [(&str, Part); 11] = [
+pub const EVENT_FIELDS: [(&str, Part); 13] = [
     ("entity", Part::Of(Builtin::Text)),
     ("record_id", Part::Of(Builtin::Uuid)),
     ENTRY_FIELDS[0],
@@ -70,6 +79,8 @@ pub const EVENT_FIELDS: [(&str, Part); 11] = [
     ENTRY_FIELDS[6],
     ENTRY_FIELDS[7],
     ENTRY_FIELDS[8],
+    ENTRY_FIELDS[9],
+    ENTRY_FIELDS[10],
 ];
 
 /// The fields of one of the audit trail's objects, which only the runtime
@@ -124,17 +135,60 @@ pub struct AuditBefore {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct AuditedField {
     pub name: String,
-    /// For a JSON-held field, its codec in the plan's JSON table: its
-    /// value is kept as that JSON. Otherwise its canonical text.
+    /// For a JSON-held field, its codec in the plan's JSON table, which
+    /// writes each `File` it holds, however deep, as its id, name, size
+    /// and digest ([`crate::files::AUDITED_FILE`]): its value is kept as
+    /// that JSON. Otherwise its canonical text.
     pub json: Option<u32>,
-    /// Whether it is kept sealed (area 15, "Encrypted fields"; chunk P9):
-    /// the history says that it changed, and never what it holds.
+    /// Whether the history says only that it changed, never what it holds:
+    /// a field kept sealed (area 15, "Encrypted fields"; chunk P9), or one
+    /// holding a `PasswordHash`, however deep, which never leaves the
+    /// server (chunk B16).
     pub sealed: bool,
     /// Whether it is personal data, kept as a keyed hash: the history shows
-    /// that it changed, not what it was (area 16, "What the audit trail
-    /// doesn't keep yet").
+    /// that it changed, not what it was (area 16, "Personal data in a
+    /// history").
     #[serde(default)]
     pub hashed: bool,
+    /// For a field with a `retention:` of its own (area 16, "A field with
+    /// its own retention"; chunk B16): the `Instant` field its `since:`
+    /// names. Its copy in an entry keeps the earlier of that field's values
+    /// before and after the change, which its purge counts from.
+    #[serde(default)]
+    pub since: Option<String>,
+}
+
+/// What a delete's cascade changes of audited records, each written an
+/// entry of its own beside the delete's, in its transaction (area 16,
+/// "Changes a delete's cascade makes"; chunk B16).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct CascadePlan {
+    /// The deleted record's entity, by name, as `AuditEntryRecorded` and
+    /// `history` give `cause_entity`.
+    pub entity: String,
+    /// Its born name, which `jadpo_audit` keeps `cause_entity` as.
+    pub born: String,
+    /// Where the deleted record's `id` comes from.
+    pub id: WriteSource,
+    /// Each audited entity's records the cascade reaches.
+    pub reached: Vec<AuditCascade>,
+}
+
+/// One audited entity's records a delete's cascade reaches.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct AuditCascade {
+    /// What an entry of one records: `before` and `after` are `None`.
+    pub plan: AuditPlan,
+    /// Every column of each record it reaches, from the deleted record's
+    /// `id` (`$1`) however deep the cascades go, locked as the delete
+    /// will change them, read before it runs.
+    pub sql: String,
+    /// What each row reads as.
+    pub returned: Returned,
+    /// For records the cascade keeps, changing a reference `OnDelete.cleared`
+    /// sets to `none`: each read again by its `id` (`$1`) once the delete
+    /// has run. `None` for records it deletes.
+    pub after: Option<String>,
 }
 
 /// What `Entity.history(id)` reads: a page of the record's entries, newest
@@ -165,6 +219,11 @@ pub struct HistoryPlan {
     /// The tag a cursor of this history carries, so a cursor from
     /// anything else is refused.
     pub tag: u64,
+    /// Each entity a delete of whose records cascades to this one, its born
+    /// name, which an entry keeps `cause_entity` as, beside its name now
+    /// (chunk B16).
+    #[serde(default)]
+    pub causes: Vec<(String, String)>,
 }
 
 /// The type a page cursor's position in a history is sent as: an entry's
@@ -181,7 +240,7 @@ mod tests {
         assert_eq!(&names[..2], ["entity", "record_id"]);
         let entry: Vec<&str> = ENTRY_FIELDS.iter().map(|(name, _)| *name).collect();
         assert_eq!(&names[2..], entry.as_slice());
-        assert_eq!(object_fields("AuditEntry").map(<[_]>::len), Some(9));
+        assert_eq!(object_fields("AuditEntry").map(<[_]>::len), Some(11));
         assert_eq!(object_fields("FieldChange"), None);
     }
 }

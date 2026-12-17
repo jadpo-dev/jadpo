@@ -21,6 +21,7 @@
 //! the non-geographic codes (`+800`) among them.
 
 use super::phones_data::REGIONS;
+use super::places::ClosedList;
 use super::{
     Examples, FIRST_RELEASE, Format, FormatKey, Holds, Json, NO_OPTIONS, StandardType, Storage,
     TextForm, Validator,
@@ -55,8 +56,29 @@ pub struct Region {
     pub general: &'static str,
     /// Each number type's pattern with its national lengths.
     pub types: &'static [(&'static str, &'static [u8])],
+    /// Which number type each of `types` is, in the same order.
+    pub kinds: &'static [NumberKind],
     /// How its numbers are written, the first that fits.
     pub formats: &'static [NumberFormat],
+}
+
+/// One of libphonenumber's number types, as a region's metadata names it
+/// (`fixedLine`, `tollFree` ...). `FixedLineOrMobile` is a fixed-line
+/// pattern its mobile pattern is the same as, which libphonenumber marks
+/// `sameMobileAndFixedLinePattern`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumberKind {
+    FixedLine,
+    Mobile,
+    FixedLineOrMobile,
+    Pager,
+    TollFree,
+    PremiumRate,
+    SharedCost,
+    PersonalNumber,
+    Voip,
+    Uan,
+    Voicemail,
 }
 
 /// One of libphonenumber's number formats.
@@ -174,6 +196,90 @@ pub fn is_valid(text: &str) -> bool {
     };
     calling.len() + digits.len() <= 15
         && region_for(calling, digits).is_some_and(|region| has_type(region, digits))
+}
+
+/// Whether national number `digits` is of `region`'s number type `kind`:
+/// that type's pattern with one of its lengths.
+fn of_kind(region: &Region, digits: &str, kind: NumberKind) -> bool {
+    region
+        .types
+        .iter()
+        .zip(region.kinds)
+        .any(|((source, lengths), of)| {
+            *of == kind
+                && lengths
+                    .iter()
+                    .any(|length| usize::from(*length) == digits.len())
+                && matches(source, digits)
+        })
+}
+
+/// A valid number's calling code with its `+`, `+44`.
+pub fn calling_code(text: &str) -> Option<String> {
+    if !is_valid(text) {
+        return None;
+    }
+    split(text).map(|(calling, _)| format!("+{calling}"))
+}
+
+/// The ISO 3166-1 code of the region a valid number is from, as
+/// libphonenumber's `getRegionCodeForNumber` gives it: `JE` for a Jersey
+/// number though `+44` is the UK's. `None` for a non-geographic number
+/// (`+800`, libphonenumber's `001`). Ascension's and Tristan da Cunha's
+/// numbers, which libphonenumber gives `AC` and `TA`, are `SH`, the
+/// ISO 3166-1 country they are part of; Kosovo's, `XK`, which ISO 3166-1
+/// doesn't list, is `None`, as `Country` has no variant for it.
+pub fn region_code(text: &str) -> Option<&'static str> {
+    if !is_valid(text) {
+        return None;
+    }
+    let (calling, digits) = split(text)?;
+    match region_for(calling, digits)?.id {
+        "001" | "XK" => None,
+        "AC" | "TA" => Some("SH"),
+        id => Some(id),
+    }
+}
+
+/// Whether a `Country`, by its ISO 3166-1 code, has numbers in
+/// libphonenumber's data: `SH` for Ascension and Tristan da Cunha too.
+pub fn has_numbers(country: &str) -> bool {
+    country != "001" && country != "XK" && region(country).is_some()
+}
+
+/// `PhoneKind`'s variant a valid number is, as libphonenumber's
+/// `getNumberType` decides it: the first of premium rate, toll-free,
+/// shared cost, VoIP, personal number, pager, UAN and voicemail it is;
+/// else a fixed line, a mobile, or `fixed_line_or_mobile` where it is
+/// both or the region's patterns can't tell them apart.
+pub fn kind(text: &str) -> Option<&'static str> {
+    use NumberKind::*;
+    if !is_valid(text) {
+        return None;
+    }
+    let (calling, digits) = split(text)?;
+    let region = region_for(calling, digits)?;
+    let is = |kind| of_kind(region, digits, kind);
+    let first = [
+        (PremiumRate, "premium_rate"),
+        (TollFree, "toll_free"),
+        (SharedCost, "shared_cost"),
+        (Voip, "voip"),
+        (PersonalNumber, "personal_number"),
+        (Pager, "pager"),
+        (Uan, "universal_access"),
+        (Voicemail, "voicemail"),
+    ];
+    if let Some((_, variant)) = first.into_iter().find(|(kind, _)| is(*kind)) {
+        return Some(variant);
+    }
+    if is(FixedLineOrMobile) || (is(FixedLine) && is(Mobile)) {
+        return Some("fixed_line_or_mobile");
+    }
+    if is(FixedLine) {
+        return Some("fixed_line");
+    }
+    is(Mobile).then_some("mobile")
 }
 
 /// The E.164 text of `raw` as people write a number in the region with
@@ -389,6 +495,79 @@ pub const CALLING_CODE: StandardType = StandardType {
         settings: "",
     },
     release: FIRST_RELEASE,
+    signals: crate::standard::NO_SIGNALS,
+};
+
+/// `PhoneKind` (chunk T10): what a number is for, by libphonenumber's
+/// number types.
+pub const PHONE_KIND: &str = "PhoneKind";
+
+/// The release `PhoneKind` ships in: the first after 0.7.0.
+pub const PHONE_KIND_RELEASE: &str = "0.8.0";
+
+/// `PhoneKind`'s variants, by code: libphonenumber's number types, its
+/// UAN spelled out as `universal_access`, and `fixed_line_or_mobile` for
+/// a number its region's patterns can't tell between the two.
+pub const PHONE_KINDS: &[(&str, &str)] = &[
+    ("fixed_line", "fixed_line"),
+    ("fixed_line_or_mobile", "fixed_line_or_mobile"),
+    ("mobile", "mobile"),
+    ("pager", "pager"),
+    ("personal_number", "personal_number"),
+    ("premium_rate", "premium_rate"),
+    ("shared_cost", "shared_cost"),
+    ("toll_free", "toll_free"),
+    ("universal_access", "universal_access"),
+    ("voicemail", "voicemail"),
+    ("voip", "voip"),
+];
+
+/// Each kind's English name, in `PHONE_KINDS`' order.
+pub const PHONE_KIND_NAMES: &[&str] = &[
+    "Fixed line",
+    "Fixed line or mobile",
+    "Mobile",
+    "Pager",
+    "Personal number",
+    "Premium rate",
+    "Shared cost",
+    "Toll-free",
+    "Universal access",
+    "Voicemail",
+    "VoIP",
+];
+
+/// `PhoneKind` as a closed list: libphonenumber's, with no codes withdrawn.
+pub const PHONE_KIND_LIST: ClosedList = ClosedList {
+    ty: PHONE_KIND,
+    authority: "libphonenumber",
+    forms: &[],
+    retired: &[],
+};
+
+/// What a phone number is for, shown by its English name: what
+/// `phones.kind` gives and a `PhoneNumber` type's `kinds:` lists.
+pub const PHONE_KIND_ENTRY: StandardType = StandardType {
+    name: PHONE_KIND,
+    holds: Holds::Enum(PHONE_KINDS),
+    text: Some(TextForm::Code),
+    json: Json::Text,
+    storage: Storage::Column(SqlType::Text),
+    format: Format {
+        key: FormatKey::Names(PHONE_KIND_NAMES),
+        options: NO_OPTIONS,
+    },
+    ordered: false,
+    validator: None,
+    shape: None,
+    examples: Examples {
+        valid: &[("mobile", "Mobile"), ("toll_free", "Toll-free")],
+        format: None,
+        malformed: &["cell", "landline", "uan", ""],
+        of: None,
+        settings: "",
+    },
+    release: PHONE_KIND_RELEASE,
     signals: crate::standard::NO_SIGNALS,
 };
 
@@ -639,6 +818,60 @@ mod tests {
                 assert_eq!(from_written(written, country), None, "{country}: {written}");
             }
         }
+    }
+
+    #[test]
+    fn each_kind_is_listed_once_by_code_and_named() {
+        let codes: Vec<&str> = PHONE_KINDS.iter().map(|(_, code)| *code).collect();
+        let mut sorted = codes.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(codes, sorted);
+        assert_eq!(PHONE_KINDS.len(), PHONE_KIND_NAMES.len());
+    }
+
+    #[test]
+    fn each_type_has_its_kind() {
+        for region in REGIONS {
+            assert_eq!(region.types.len(), region.kinds.len(), "{}", region.id);
+        }
+    }
+
+    /// libphonenumber's example numbers for each type, from
+    /// `PhoneNumberMetadata.xml` v9.0.41, with what its `getNumberType`
+    /// and `getRegionCodeForNumber` give.
+    #[test]
+    fn a_number_s_kind_and_region_are_libphonenumber_s() {
+        let cases = [
+            ("+441212345678", "fixed_line", Some("GB")),
+            ("+447400123456", "mobile", Some("GB")),
+            ("+447640123456", "pager", Some("GB")),
+            ("+448001234567", "toll_free", Some("GB")),
+            ("+449012345678", "premium_rate", Some("GB")),
+            ("+39848123456", "shared_cost", Some("IT")),
+            ("+447012345678", "personal_number", Some("GB")),
+            ("+445612345678", "voip", Some("GB")),
+            ("+445512345678", "universal_access", Some("GB")),
+            ("+441534456789", "fixed_line", Some("JE")),
+            ("+447797712345", "mobile", Some("JE")),
+            ("+12015550123", "fixed_line_or_mobile", Some("US")),
+            ("+15062345678", "fixed_line_or_mobile", Some("CA")),
+            ("+3933101234501", "voicemail", Some("IT")),
+            ("+989601", "universal_access", Some("IR")),
+            ("+80012345678", "toll_free", None),
+            ("+24762889", "fixed_line", Some("SH")),
+            ("+38328012345", "fixed_line", None),
+        ];
+        for (text, kind, region) in cases {
+            assert!(is_valid(text), "{text}");
+            assert_eq!(super::kind(text), Some(kind), "{text}");
+            assert_eq!(region_code(text), region, "{text}");
+        }
+        assert_eq!(calling_code("+447400123456").as_deref(), Some("+44"));
+        assert_eq!(calling_code("+80012345678").as_deref(), Some("+800"));
+        assert_eq!(super::kind("+4474001234"), None);
+        assert!(has_numbers("JE") && has_numbers("SH") && !has_numbers("AQ"));
+        assert!(!has_numbers("XK") && !has_numbers("001"));
     }
 
     #[test]

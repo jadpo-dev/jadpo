@@ -270,6 +270,7 @@ pub(crate) fn plan(
                             } else {
                                 ty
                             }),
+                            xml: event.reply_xml.clone(),
                         })
                     }),
                 })
@@ -358,7 +359,9 @@ pub(crate) fn plan(
             // Pushed to the consumer on Workers (chunk 7.7c2).
             SourceModel::Cloudflare(cloudflare) => QueueSource::Cloudflare(CloudflareQueue {
                 queue: cloudflare.queue.clone(),
-                dead_letter_queue: cloudflare.dead_letter_queue.clone(),
+                // A queue `receiving:` takes always names one; one the app
+                // publishes to, naming none, is never received (chunk J5).
+                dead_letter_queue: cloudflare.dead_letter_queue.clone().unwrap_or_default(),
             }),
         };
         out.queues.push(QueuePlan {
@@ -400,6 +403,10 @@ pub(crate) fn connection_plan(
             },
             None => Address::Unknown,
         }
+    } else if reach.runs_written && connection.host.is_none() {
+        // A service Jadpo runs, at the address the host hands over (chunk
+        // K11); with `host:` it is already running there.
+        Address::Service
     } else {
         connection
             .host
@@ -439,6 +446,20 @@ pub(crate) fn connection_plan(
         reach.credential.as_deref(),
         connection.credential.as_deref(),
     ) {
+        // An OAuth grant's access token, sent as a bearer token (area 11,
+        // "Calling with a grant"; chunk K12b), by the connection's place
+        // among the grant connections.
+        (Some("bearer"), _) if connection.grant.is_some() => {
+            jadpo_check::grants::grants(db, project)
+                .connections
+                .iter()
+                .position(|grant| grant.name == connection.name)
+                .and_then(|at| u32::try_from(at).ok())
+                .map(|grant| CredentialPlan {
+                    scheme: CredentialScheme::Bearer,
+                    source: CredentialSource::Grant { grant },
+                })
+        }
         (Some(scheme), Some(name)) => {
             // Each scheme's credential is one setting for the whole
             // connection; an AWS key's id is a second beside it.
@@ -447,6 +468,7 @@ pub(crate) fn connection_plan(
                 "bearer" => Some(CredentialScheme::Bearer),
                 "basic" => Some(CredentialScheme::Basic),
                 "header" => Some(CredentialScheme::Header),
+                "form_field" => Some(CredentialScheme::FormField),
                 "aws_sigv4" if key_id.is_some() => Some(CredentialScheme::AwsSigV4),
                 _ => None,
             };
@@ -474,10 +496,16 @@ pub(crate) fn connection_plan(
         address,
         credential,
         credential_header: reach.credential_header.clone(),
+        credential_field: reach.credential_field.clone(),
         request_id_header: reach
             .request_id_header
             .as_ref()
             .map(|header| header.to_ascii_lowercase()),
+        // Another app of the installation, by the name its connection has
+        // in `telemetry: { trusted_apps: }` (area 16; chunk O8).
+        trace_context: jadpo_check::telemetry::section(db, project)
+            .trusted_apps
+            .contains(&connection.name),
         headers: reach.headers.clone(),
         protocol: match reach.protocol.as_deref() {
             Some("aws_json") => Protocol::AwsJson,
@@ -502,6 +530,16 @@ pub(crate) fn connection_plan(
         max_concurrent: match (reach.max_concurrent, connection.max_concurrent) {
             (Some(package), Some(own)) => Some(package.min(own)),
             (package, own) => package.or(own),
+        },
+        service: match (&reach.runs, reach.port) {
+            (Some(image), Some(port)) if reach.runs_written && connection.host.is_none() => {
+                Some(jadpo_std::services::ServicePlan {
+                    image: image.clone(),
+                    port,
+                    outbound: connection.outbound.clone(),
+                })
+            }
+            _ => None,
         },
     }
 }
@@ -582,6 +620,8 @@ fn operation_plan(
             .as_ref()
             .map(|(ty, _)| jadpo_check::types::file_members(lookup, ty))
             .unwrap_or_default(),
+        // An answer read whole as `Bytes` (chunk C6c).
+        whole: operation.reads_whole(lookup),
     }
 }
 

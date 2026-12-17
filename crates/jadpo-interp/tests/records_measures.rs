@@ -430,8 +430,13 @@ fn records_are_read_by_their_standards() {
     let program = main(READ).with_proof_checks();
     let cases: &[(&str, &str, &str)] = &[
         ("clothing", "UK 10", "UK XXXL"),
-        ("clothing", "US M", "FR 38"),
+        ("clothing", "US M", "CN 38"),
+        ("clothing", "FR 38", "FR 38.5"),
+        ("clothing", "IT 42", "IT M "),
+        ("clothing", "JP 9", "JIS 9"),
+        ("clothing", "AU 12", "NZ 12"),
         ("shoe", "EU 42", "UK 7.25"),
+        ("shoe", "JP 26.5", "JP 26.25"),
         ("tracking", "UPSN 1Z999AA10123456784", "UPSN 12345"),
         ("registration", "DE M-AB 1234", "GB ab12 cde"),
         ("model", "meta-llama/Llama-3.1-8B-Instruct", "openai/gpt/4o"),
@@ -467,6 +472,31 @@ fn records_are_read_by_their_standards() {
             r#"{"tag":"ean13","data":"4006381333932"}"#,
         ),
         (
+            "barcode",
+            r#"{"tag":"code39","data":"CODE 39"}"#,
+            r#"{"tag":"code39","data":"code 39"}"#,
+        ),
+        (
+            "barcode",
+            r#"{"tag":"code39","data":"$/+%-."}"#,
+            r#"{"tag":"code39","data":"*CODE39*"}"#,
+        ),
+        (
+            "barcode",
+            r#"{"tag":"data_matrix","data":"Crème brûlée"}"#,
+            r#"{"tag":"data_matrix","data":"🍰"}"#,
+        ),
+        (
+            "barcode",
+            r#"{"tag":"pdf417","data":"M1DESMARAIS/LUC       EABC123 YULFRAAC 0834 326J001A0025 100"}"#,
+            r#"{"tag":"pdf417","data":"Crème"}"#,
+        ),
+        (
+            "barcode",
+            r#"{"tag":"aztec","data":"Crème"}"#,
+            r#"{"tag":"aztec","data":""}"#,
+        ),
+        (
             "quantity",
             r#"{"tag":"each","count":3}"#,
             r#"{"tag":"each","count":-1}"#,
@@ -496,6 +526,39 @@ fn records_are_read_by_their_standards() {
             failure(&program, function, vec![text(invalid)]).name,
             "Unreadable",
             "{function}: `{invalid}`"
+        );
+    }
+}
+
+#[test]
+fn a_symbology_holds_what_its_largest_symbol_holds() {
+    let program = main(READ).with_proof_checks();
+    let sent = |tag: &str, length: usize| {
+        text(&format!(
+            r#"{{"tag":"{tag}","data":"{}"}}"#,
+            "A".repeat(length)
+        ))
+    };
+    // Code 39 as Code 128 is taken, up to 80; then the most each 2D
+    // symbology's largest symbol holds in byte mode (chunk L2a).
+    for (tag, most) in [
+        ("code39", 80),
+        ("data_matrix", 1556),
+        ("pdf417", 1108),
+        ("aztec", 1914),
+    ] {
+        assert!(
+            !matches!(
+                value(&program, "barcode", vec![sent(tag, most)]),
+                Value::None
+            ),
+            "{tag}: {most}"
+        );
+        assert_eq!(
+            failure(&program, "barcode", vec![sent(tag, most + 1)]).name,
+            "Unreadable",
+            "{tag}: {}",
+            most + 1
         );
     }
 }

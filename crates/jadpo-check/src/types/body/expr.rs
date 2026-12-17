@@ -27,6 +27,10 @@ use crate::config::CONFIG;
 pub(super) enum Required {
     /// Every field: an object, a variant's data, a created record.
     All,
+    /// Every field but `id`: a created record whose entity takes a
+    /// supplied `id` (area 5, "Ids the client makes"; chunk F2), which
+    /// Jadpo generates when the create leaves it out.
+    AllButId,
     /// Every field an `Input` can't leave out.
     Input,
     /// None: an update's `set:` gives the fields it changes.
@@ -147,6 +151,22 @@ impl Body<'_> {
                         self.infer(&element);
                     }
                     let actual = Ty::List(Box::new(Ty::Error));
+                    self.mismatch(expr, &actual, expected);
+                    return;
+                }
+            }
+        }
+        // A map literal's entries where a map goes (area 2, "A map
+        // literal").
+        if let Expr::MapExpr(map) = expr {
+            match self.table.structure(expected) {
+                Ty::Map(key, value) => {
+                    self.map_literal(expr, map, expected, &key, &value);
+                    return;
+                }
+                Ty::Error | Ty::Var(_) | Ty::Opaque(..) => {}
+                _ => {
+                    let actual = self.infer(expr);
                     self.mismatch(expr, &actual, expected);
                     return;
                 }
@@ -810,6 +830,7 @@ impl Body<'_> {
                 }
                 Ty::List(Box::new(item))
             }
+            Expr::MapExpr(map) => self.infer_map_literal(map),
             Expr::BinExpr(binary) => self.binary(binary),
             Expr::AttemptExpr(attempt) => self.attempt(attempt, None),
             Expr::MatchExpr(subject) => self.match_value(subject, None),
@@ -1057,6 +1078,21 @@ impl Body<'_> {
                 self.context.with_a(),
                 span,
             ));
+            return Ty::Error;
+        }
+        // A flag decided by tenant is read naming the tenant (chunk B17).
+        if crate::flags::flag_by_tenant(
+            self.db,
+            self.project,
+            crate::lookups::Name::new(self.db, name.clone()),
+        ) == Some(true)
+        {
+            let tenant = crate::flags::tenant_id_type(self.db, self.project).map(|ty| match ty {
+                Ty::Field(entity, _) => entity,
+                other => other.to_string(),
+            });
+            self.out
+                .push(crate::flags::tenant_missing(&name, tenant.as_deref(), span));
             return Ty::Error;
         }
         if rest.len() == 1 {
@@ -2363,6 +2399,7 @@ impl Body<'_> {
             .filter(|f| !given.contains_key(&f.name))
             .filter(|f| match required {
                 Required::All => true,
+                Required::AllButId => f.name != "id",
                 Required::Input => !(f.optional || f.default.is_some()),
                 Required::None => false,
             })

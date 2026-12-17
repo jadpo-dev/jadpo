@@ -68,6 +68,7 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::ai_budget::TAKE_APP.to_string(),
         ),
         ("batches::ADVANCE", crate::batches::ADVANCE.to_string()),
+        ("ctx::ITEM_STARTED", crate::ctx::ITEM_STARTED.to_string()),
         ("batches::CANCEL", crate::batches::CANCEL.to_string()),
         ("batches::CANCELLED", crate::batches::CANCELLED.to_string()),
         (
@@ -135,6 +136,7 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         ("files::UNMARK", crate::files::UNMARK.to_string()),
         ("files::KEEP_PUT", crate::files::KEEP_PUT.to_string()),
         ("files::RELEASED", crate::files::RELEASED.to_string()),
+        ("breaker::CLOSE", crate::breaker::CLOSE.to_string()),
         ("breaker::FAILED", crate::breaker::FAILED.to_string()),
         ("breaker::HOLD", crate::breaker::HOLD.to_string()),
         (
@@ -150,6 +152,10 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         (
             "breaker::UNAVAILABLE",
             crate::breaker::UNAVAILABLE.to_string(),
+        ),
+        (
+            "breaker::release_held_sql",
+            crate::breaker::release_held_sql(),
         ),
         ("breaker::succeeded_sql", crate::breaker::succeeded_sql()),
         ("breaker::wake_sql", crate::breaker::wake_sql()),
@@ -236,6 +242,14 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::http::idempotency::CLAIM.to_string(),
         ),
         (
+            "http::idempotency::CLAIM_ALONE",
+            crate::http::idempotency::CLAIM_ALONE.to_string(),
+        ),
+        (
+            "http::idempotency::KEPT",
+            crate::http::idempotency::KEPT.to_string(),
+        ),
+        (
             "http::idempotency::RELEASE",
             crate::http::idempotency::RELEASE.to_string(),
         ),
@@ -286,6 +300,158 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         (
             "http::identity::TOKENS",
             crate::http::identity::TOKENS.to_string(),
+        ),
+        (
+            "http::identity::TOKENS_NO_CLIENT",
+            crate::http::identity::TOKENS_NO_CLIENT.to_string(),
+        ),
+        (
+            "http::identity::REVOKE_TOKEN_NO_CLIENT",
+            crate::http::identity::REVOKE_TOKEN_NO_CLIENT.to_string(),
+        ),
+        (
+            "http::oauth_provider::CLIENT",
+            crate::http::oauth_provider::CLIENT.to_string(),
+        ),
+        (
+            "http::oauth_provider::REGISTERED",
+            crate::http::oauth_provider::REGISTERED.to_string(),
+        ),
+        (
+            "http::oauth_provider::CLIENT_AT",
+            crate::http::oauth_provider::CLIENT_AT.to_string(),
+        ),
+        (
+            "http::oauth_provider::KEEP_DOCUMENT",
+            crate::http::oauth_provider::KEEP_DOCUMENT.to_string(),
+        ),
+        (
+            "http::oauth_provider::REGISTER",
+            crate::http::oauth_provider::REGISTER.to_string(),
+        ),
+        (
+            "http::oauth_provider::CLIENTS",
+            crate::http::oauth_provider::CLIENTS.to_string(),
+        ),
+        (
+            "http::oauth_provider::REVOKE",
+            crate::http::oauth_provider::REVOKE.to_string(),
+        ),
+        (
+            "http::oauth_provider::REVOKE_TOKENS",
+            crate::http::oauth_provider::REVOKE_TOKENS.to_string(),
+        ),
+        (
+            "http::oauth_provider::REVOKE_REQUESTS",
+            crate::http::oauth_provider::REVOKE_REQUESTS.to_string(),
+        ),
+        (
+            "http::oauth_provider::SWEEP",
+            crate::http::oauth_provider::SWEEP.to_string(),
+        ),
+        (
+            "http::oauth_provider::PUT",
+            crate::http::oauth_provider::PUT.to_string(),
+        ),
+        (
+            "http::oauth_provider::PENDING",
+            crate::http::oauth_provider::PENDING.to_string(),
+        ),
+        (
+            "http::oauth_provider::APPROVE",
+            crate::http::oauth_provider::APPROVE.to_string(),
+        ),
+        (
+            "http::oauth_provider::DENY",
+            crate::http::oauth_provider::DENY.to_string(),
+        ),
+        (
+            "http::oauth_provider::TAKE",
+            crate::http::oauth_provider::TAKE.to_string(),
+        ),
+        (
+            "http::oauth_provider::CONSENTING",
+            crate::http::oauth_provider::CONSENTING.to_string(),
+        ),
+        (
+            "http::oauth_provider::ISSUE",
+            crate::http::oauth_provider::ISSUE.to_string(),
+        ),
+        (
+            "http::oauth_provider::KEY",
+            crate::http::oauth_provider::KEY.to_string(),
+        ),
+        (
+            "http::oauth_provider::PUT_KEY",
+            crate::http::oauth_provider::PUT_KEY.to_string(),
+        ),
+        (
+            "http::oauth_provider::REVOKE_REFRESH",
+            crate::http::oauth_provider::REVOKE_REFRESH.to_string(),
+        ),
+        (
+            "http::oauth_provider::PUT_REFRESH",
+            crate::http::oauth_provider::PUT_REFRESH.to_string(),
+        ),
+        (
+            "http::oauth_provider::USE_REFRESH",
+            crate::http::oauth_provider::USE_REFRESH.to_string(),
+        ),
+        (
+            "http::oauth_provider::REPLACED_REFRESH",
+            crate::http::oauth_provider::REPLACED_REFRESH.to_string(),
+        ),
+        (
+            "http::oauth_provider::REFRESH_OF",
+            crate::http::oauth_provider::REFRESH_OF.to_string(),
+        ),
+        (
+            "http::oauth_provider::END_GRANT_TOKENS",
+            crate::http::oauth_provider::END_GRANT_TOKENS.to_string(),
+        ),
+        (
+            "http::oauth_provider::END_GRANT",
+            crate::http::oauth_provider::END_GRANT.to_string(),
+        ),
+        (
+            "http::oauth_provider::SWEEP_REFRESH",
+            crate::http::oauth_provider::SWEEP_REFRESH.to_string(),
+        ),
+        (
+            "http::identity::MCP_TOKEN",
+            crate::http::identity::MCP_TOKEN.to_string(),
+        ),
+        (
+            "http::oauth_provider::ACCESS_OF",
+            crate::http::oauth_provider::ACCESS_OF.to_string(),
+        ),
+        (
+            "http::oauth_provider::REVOKE_ACCESS",
+            crate::http::oauth_provider::REVOKE_ACCESS.to_string(),
+        ),
+        (
+            "http::oauth_provider::REGISTER_SERVICE",
+            crate::http::oauth_provider::REGISTER_SERVICE.to_string(),
+        ),
+        (
+            "http::oauth_provider::REVOKE_SERVICE_TOKENS",
+            crate::http::oauth_provider::REVOKE_SERVICE_TOKENS.to_string(),
+        ),
+        (
+            "http::oauth_provider::PUT_SERVICE_TOKEN",
+            crate::http::oauth_provider::PUT_SERVICE_TOKEN.to_string(),
+        ),
+        (
+            "http::oauth_provider::SWEEP_SERVICE_TOKENS",
+            crate::http::oauth_provider::SWEEP_SERVICE_TOKENS.to_string(),
+        ),
+        (
+            "http::oauth_provider::SERVICE_ACCESS_OF",
+            crate::http::oauth_provider::SERVICE_ACCESS_OF.to_string(),
+        ),
+        (
+            "http::oauth_provider::REVOKE_SERVICE_ACCESS",
+            crate::http::oauth_provider::REVOKE_SERVICE_ACCESS.to_string(),
         ),
         (
             "http::magic_links::ASKED",
@@ -362,6 +528,14 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         (
             "http::passkeys::USED",
             crate::http::passkeys::USED.to_string(),
+        ),
+        (
+            "http::unsubscribe::KEEP",
+            crate::http::unsubscribe::KEEP.to_string(),
+        ),
+        (
+            "http::unsubscribe::FIND",
+            crate::http::unsubscribe::FIND.to_string(),
         ),
         (
             "http::privacy::SWEEP",
@@ -472,6 +646,59 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::http::privacy_steps::LOCALE_OF.to_string(),
         ),
         (
+            "http::grants::SWEEP_STARTS",
+            crate::http::grants::SWEEP_STARTS.to_string(),
+        ),
+        (
+            "http::grants::PUT_START",
+            crate::http::grants::PUT_START.to_string(),
+        ),
+        (
+            "http::grants::TAKE_START",
+            crate::http::grants::TAKE_START.to_string(),
+        ),
+        (
+            "http::grants::SESSION_LIVE",
+            crate::http::grants::SESSION_LIVE.to_string(),
+        ),
+        ("http::grants::KEEP", crate::http::grants::KEEP.to_string()),
+        ("http::grants::END", crate::http::grants::END.to_string()),
+        (
+            "http::grants::STATUS",
+            crate::http::grants::STATUS.to_string(),
+        ),
+        (
+            "http::grants::END_REVOKING",
+            crate::http::grants::END_REVOKING.to_string(),
+        ),
+        (
+            "http::grants::CLAIM",
+            crate::http::grants::CLAIM.to_string(),
+        ),
+        (
+            "http::grants::CLAIM_ONE",
+            crate::http::grants::CLAIM_ONE.to_string(),
+        ),
+        (
+            "http::grants::REVOKED",
+            crate::http::grants::REVOKED.to_string(),
+        ),
+        ("grant_calls::READ", crate::grant_calls::READ.to_string()),
+        ("grant_calls::HOLD", crate::grant_calls::HOLD.to_string()),
+        (
+            "grant_calls::REFRESHED",
+            crate::grant_calls::REFRESHED.to_string(),
+        ),
+        (
+            "grant_calls::END_GIVING",
+            crate::grant_calls::END_GIVING.to_string(),
+        ),
+        ("grant_calls::FAKE", crate::grant_calls::FAKE.to_string()),
+        (
+            "http::grants::RETRY",
+            crate::http::grants::RETRY.to_string(),
+        ),
+        (
             "http::provider_sign_in::PUT",
             crate::http::provider_sign_in::PUT.to_string(),
         ),
@@ -519,13 +746,11 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         ("outbox::PARK_LOST", crate::outbox::PARK_LOST.to_string()),
         ("outbox::RELEASE", crate::outbox::RELEASE.to_string()),
         ("outbox::SETTLE", crate::outbox::SETTLE.to_string()),
-        ("outgoing::LIST", crate::outgoing::LIST.to_string()),
         (
             "outgoing::RECORD_SENT",
             crate::outgoing::RECORD_SENT.to_string(),
         ),
         ("outgoing::REGISTER", crate::outgoing::REGISTER.to_string()),
-        ("outgoing::REMOVE", crate::outgoing::REMOVE.to_string()),
         ("outgoing::SENT", crate::outgoing::SENT.to_string()),
         ("schedules::CLAIM", crate::schedules::CLAIM.to_string()),
         (
@@ -540,6 +765,10 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         (
             "schedules::ENDED_SESSIONS",
             crate::schedules::ENDED_SESSIONS.to_string(),
+        ),
+        (
+            "schedules::BY_HAND_DELIVERIES",
+            crate::schedules::BY_HAND_DELIVERIES.to_string(),
         ),
         ("schedules::ENSURE", crate::schedules::ENSURE.to_string()),
         (
@@ -566,6 +795,14 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         (
             "schedules::SETTLED_BY_HAND",
             crate::schedules::SETTLED_BY_HAND.to_string(),
+        ),
+        (
+            "schedules::SETTLED_EVENTS",
+            crate::schedules::SETTLED_EVENTS.to_string(),
+        ),
+        (
+            "schedules::SETTLED_FOUND",
+            crate::schedules::SETTLED_FOUND.to_string(),
         ),
         ("schedules::SKIP", crate::schedules::SKIP.to_string()),
         ("schedules::TICKED", crate::schedules::TICKED.to_string()),
@@ -614,13 +851,27 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::schedules::watch::history_sql(),
         ),
         ("steps::ANSWER", crate::steps::ANSWER.to_string()),
+        (
+            "steps::ANSWER_TAKEN",
+            crate::steps::ANSWER_TAKEN.to_string(),
+        ),
         ("steps::CREATE", crate::steps::CREATE.to_string()),
         ("steps::DELETE", crate::steps::DELETE.to_string()),
         ("steps::DIVERGE", crate::steps::DIVERGE.to_string()),
         ("steps::NEW_KEY", crate::steps::NEW_KEY.to_string()),
+        (
+            "steps::NEW_KEY_TAKEN",
+            crate::steps::NEW_KEY_TAKEN.to_string(),
+        ),
         ("steps::OPEN", crate::steps::OPEN.to_string()),
         ("steps::SEND", crate::steps::SEND.to_string()),
+        ("steps::SEND_TAKEN", crate::steps::SEND_TAKEN.to_string()),
         ("steps::STEPS", crate::steps::STEPS.to_string()),
+        ("steps::TAKE", crate::steps::TAKE.to_string()),
+        (
+            "steps::TAKE_TO_SEND",
+            crate::steps::TAKE_TO_SEND.to_string(),
+        ),
         (
             "unfinished::ABANDON",
             crate::unfinished::ABANDON.to_string(),
@@ -632,6 +883,11 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         (
             "unfinished::ABANDONED",
             crate::unfinished::ABANDONED.to_string(),
+        ),
+        ("unfinished::MARK", crate::unfinished::MARK.to_string()),
+        (
+            "unfinished::MARKED_BEFORE",
+            crate::unfinished::MARKED_BEFORE.to_string(),
         ),
         (
             "unfinished::OLD_ACTIONS",
@@ -709,6 +965,90 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "webhooks::replies::RETAKE",
             crate::webhooks::replies::RETAKE.to_string(),
         ),
+        // Their forms on a store that runs no write inside a `WITH`
+        // (D1; chunk Q20d).
+        (
+            "ai_budget::TAKE_SQLITE",
+            crate::ai_budget::TAKE_SQLITE.to_string(),
+        ),
+        (
+            "batches::ENDED_CANCELS",
+            crate::batches::ENDED_CANCELS.to_string(),
+        ),
+        (
+            "batches::ENDED_RUNS",
+            crate::batches::ENDED_RUNS.to_string(),
+        ),
+        ("batches::STARTED", crate::batches::STARTED.to_string()),
+        (
+            "batches::START_ALONE",
+            crate::batches::START_ALONE.to_string(),
+        ),
+        (
+            "batches::operator::ASK_CANCEL",
+            crate::batches::operator::ASK_CANCEL.to_string(),
+        ),
+        (
+            "batches::operator::RUNNING_RUN",
+            crate::batches::operator::RUNNING_RUN.to_string(),
+        ),
+        (
+            "deliveries::DELIVERY_EVENT",
+            crate::deliveries::DELIVERY_EVENT.to_string(),
+        ),
+        (
+            "deliveries::LOG_ITEM",
+            crate::deliveries::LOG_ITEM.to_string(),
+        ),
+        (
+            "deliveries::MOVE_DELIVERY",
+            crate::deliveries::MOVE_DELIVERY.to_string(),
+        ),
+        (
+            "deliveries::MOVE_MESSAGE",
+            crate::deliveries::MOVE_MESSAGE.to_string(),
+        ),
+        (
+            "deliveries::WITHDRAW_REQUEST",
+            crate::deliveries::WITHDRAW_REQUEST.to_string(),
+        ),
+        (
+            "flags::DELETE_ALONE",
+            crate::flags::DELETE_ALONE.to_string(),
+        ),
+        (
+            "flags::INSERT_ALONE",
+            crate::flags::INSERT_ALONE.to_string(),
+        ),
+        ("flags::LOG_CHANGE", crate::flags::LOG_CHANGE.to_string()),
+        (
+            "flags::UPDATE_ALONE",
+            crate::flags::UPDATE_ALONE.to_string(),
+        ),
+        (
+            "http::grants::ENDED_ALONE",
+            crate::http::grants::ENDED_ALONE.to_string(),
+        ),
+        (
+            "http::grants::KEEP_REVOKING",
+            crate::http::grants::KEEP_REVOKING.to_string(),
+        ),
+        (
+            "unfinished::ABANDON_TAKEN",
+            crate::unfinished::ABANDON_TAKEN.to_string(),
+        ),
+        (
+            "unfinished::RETRY_RECORD",
+            crate::unfinished::RETRY_RECORD.to_string(),
+        ),
+        (
+            "unfinished::RETRY_STEP",
+            crate::unfinished::RETRY_STEP.to_string(),
+        ),
+        (
+            "schedules::watch::METRICS_ROWS",
+            crate::schedules::watch::METRICS_ROWS.to_string(),
+        ),
     ]
 }
 
@@ -774,8 +1114,13 @@ mod tests {
                         continue;
                     };
                     let statement = rest.split("\";").next().unwrap_or_default();
-                    // A savepoint's name isn't a table.
-                    if tables(statement).is_empty() || statement.contains("SAVEPOINT") {
+                    // A savepoint's name isn't a table, and a statement
+                    // written for SQLite, a D1 store's, isn't PostgreSQL's
+                    // to prepare.
+                    if tables(statement).is_empty()
+                        || statement.contains("SAVEPOINT")
+                        || name.trim().ends_with("_SQLITE")
+                    {
                         continue;
                     }
                     found.push(format!("{module}::{}", name.trim()));
@@ -786,5 +1131,272 @@ mod tests {
         for name in found {
             assert!(listed.contains(&name.as_str()), "{name} isn't listed");
         }
+    }
+}
+
+/// What the runtime runs on a D1 store to deliver events, run schedules,
+/// hold a circuit breaker, sweep its system tables and keep the record of
+/// an action's changing calls has a SQLite form (area 5, "Actions on D1";
+/// chunk Q20c).
+#[cfg(test)]
+mod on_d1 {
+    use jadpo_std::sqlite::{Column, Constraint, Table, Tables};
+
+    /// Every system table, as a D1 store's migration makes it.
+    fn system_tables() -> Tables {
+        let tables = jadpo_std::system::ALL
+            .iter()
+            .map(|system| {
+                let named = |columns: &[&str], end: &str| {
+                    format!("{}_{}_{end}", system.table, columns.join("_"))
+                };
+                let mut unique = vec![Constraint::unique(
+                    &format!("{}_pkey", system.table),
+                    system.primary_key,
+                )];
+                unique.extend(
+                    system
+                        .unique
+                        .iter()
+                        .map(|key| Constraint::unique(&named(key.columns, "key"), key.columns)),
+                );
+                Table {
+                    name: system.table.to_string(),
+                    columns: system
+                        .columns
+                        .iter()
+                        .filter_map(|column| {
+                            Some(Column {
+                                name: column.name.to_string(),
+                                ty: jadpo_std::sqlite::column_type(
+                                    &column.sql_type.postgres_column(),
+                                )?,
+                                default: column.default.map(str::to_string),
+                            })
+                        })
+                        .collect(),
+                    versioned: false,
+                    unique,
+                    references: system
+                        .foreign_keys
+                        .iter()
+                        .map(|key| Constraint {
+                            name: named(key.columns, "fkey"),
+                            columns: key.columns.iter().map(|c| c.to_string()).collect(),
+                            table: Some(key.table.to_string()),
+                            restricts: false,
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        Tables { tables }.with_runtime()
+    }
+
+    /// Written for PostgreSQL alone, each with the statements a store on
+    /// D1 runs in its place: a write inside a `WITH` taken apart, a
+    /// function SQLite lacks worked out in Jadpo (chunks Q20c, Q20d).
+    const POSTGRES_ONLY: &[(&str, &[&str])] = &[
+        ("ai_budget::TAKE", &["ai_budget::TAKE_SQLITE"]),
+        (
+            "batches::ENDED",
+            &["batches::ENDED_RUNS", "batches::ENDED_CANCELS"],
+        ),
+        (
+            "batches::START",
+            &["batches::STARTED", "batches::START_ALONE"],
+        ),
+        (
+            "batches::operator::CANCEL_LOGGED",
+            &[
+                "batches::operator::RUNNING_RUN",
+                "batches::operator::ASK_CANCEL",
+                "deliveries::LOG_ITEM",
+            ],
+        ),
+        (
+            "breaker::succeeded_sql",
+            &["breaker::CLOSE", "breaker::release_held_sql"],
+        ),
+        (
+            "deliveries::ABANDON_WITH_RECORD",
+            &[
+                "deliveries::DELIVERY_EVENT",
+                "deliveries::MOVE_DELIVERY",
+                "unfinished::ABANDON",
+                "deliveries::LOG_ITEM",
+            ],
+        ),
+        (
+            "deliveries::ACT_DELIVERY",
+            &[
+                "deliveries::DELIVERY_EVENT",
+                "deliveries::MOVE_DELIVERY",
+                "deliveries::LOG_ITEM",
+            ],
+        ),
+        (
+            "deliveries::ACT_MESSAGE",
+            &["deliveries::MOVE_MESSAGE", "deliveries::LOG_ITEM"],
+        ),
+        (
+            "deliveries::CANCEL_REQUEST",
+            &["deliveries::WITHDRAW_REQUEST", "deliveries::LOG_ITEM"],
+        ),
+        (
+            "deliveries::RETRY_WITH_RECORD",
+            &[
+                "deliveries::DELIVERY_EVENT",
+                "deliveries::MOVE_DELIVERY",
+                "unfinished::RETRY_RECORD",
+                "unfinished::RETRY_STEP",
+                "deliveries::LOG_ITEM",
+            ],
+        ),
+        (
+            "flags::DELETE_STATE",
+            &["flags::DELETE_ALONE", "flags::LOG_CHANGE"],
+        ),
+        (
+            "flags::INSERT_STATE",
+            &["flags::INSERT_ALONE", "flags::LOG_CHANGE"],
+        ),
+        (
+            "flags::UPDATE_STATE",
+            &["flags::UPDATE_ALONE", "flags::LOG_CHANGE"],
+        ),
+        (
+            "http::grants::END_REVOKING",
+            &["http::grants::ENDED_ALONE", "http::grants::KEEP_REVOKING"],
+        ),
+        (
+            "http::idempotency::CLAIM",
+            &["http::idempotency::CLAIM_ALONE"],
+        ),
+        (
+            "outbox::claim_breakers_sql",
+            &["outbox::CLAIM", "breaker::READ"],
+        ),
+        (
+            "schedules::SETTLED",
+            &[
+                "schedules::SETTLED_FOUND",
+                "schedules::SETTLED_EVENTS",
+                "schedules::HANDLED",
+            ],
+        ),
+        (
+            "schedules::SETTLED_BY_HAND",
+            &["schedules::BY_HAND_DELIVERIES", "schedules::HANDLED"],
+        ),
+        (
+            "schedules::watch::METRICS",
+            &["schedules::watch::METRICS_ROWS"],
+        ),
+        ("steps::ANSWER", &["steps::TAKE", "steps::ANSWER_TAKEN"]),
+        ("steps::NEW_KEY", &["steps::TAKE", "steps::NEW_KEY_TAKEN"]),
+        ("steps::SEND", &["steps::TAKE_TO_SEND", "steps::SEND_TAKEN"]),
+        (
+            "unfinished::ABANDON_REQUEST",
+            &["unfinished::ABANDON_TAKEN", "deliveries::LOG_ITEM"],
+        ),
+        (
+            "unfinished::RAISE",
+            &["unfinished::MARKED_BEFORE", "unfinished::MARK"],
+        ),
+        (
+            "unfinished::RETRY",
+            &["unfinished::RETRY_RECORD", "unfinished::RETRY_STEP"],
+        ),
+    ];
+
+    /// Held for a batch, an action's, the sweep's or that of a change
+    /// taken apart, so each needs a preview too.
+    const IN_A_BATCH: &[&str] = &[
+        "batches::ENDED_CANCELS",
+        "batches::ENDED_RUNS",
+        "batches::START_ALONE",
+        "batches::operator::ASK_CANCEL",
+        "deliveries::LOG_ITEM",
+        "deliveries::MOVE_DELIVERY",
+        "deliveries::MOVE_MESSAGE",
+        "deliveries::WITHDRAW_REQUEST",
+        "flags::DELETE_ALONE",
+        "flags::INSERT_ALONE",
+        "flags::LOG_CHANGE",
+        "flags::UPDATE_ALONE",
+        "http::grants::ENDED_ALONE",
+        "http::grants::KEEP_REVOKING",
+        "unfinished::ABANDON",
+        "unfinished::ABANDON_TAKEN",
+        "unfinished::RETRY_RECORD",
+        "unfinished::RETRY_STEP",
+        "outbox::INSERT_DELIVERIES",
+        "outbox::INSERT_HANDLED",
+        "outbox::INSERT_OUTBOX",
+        "schedules::BY_HAND_DELIVERIES",
+        "schedules::HANDLED",
+        "schedules::SETTLED_EVENTS",
+        "steps::DELETE",
+    ];
+
+    #[test]
+    fn every_system_statement_has_a_sqlite_form() {
+        let tables = system_tables();
+        let all = super::system_statements();
+        let listed = |name: &str| all.iter().any(|(listed, _)| *listed == name);
+        let mut refused = Vec::new();
+        for (name, instead) in POSTGRES_ONLY {
+            assert!(listed(name), "{name} isn't listed");
+            for name in *instead {
+                assert!(listed(name), "{name} isn't listed");
+            }
+        }
+        for name in IN_A_BATCH {
+            assert!(listed(name), "{name} isn't listed");
+        }
+        for (name, sql) in &all {
+            // D1 takes exactly as many parameters as the highest a statement
+            // names, and PostgreSQL can't type one it never uses.
+            let used = numbered(sql);
+            if let Some(gap) = (1..=used.len()).find(|n| !used.contains(n)) {
+                refused.push(format!("{name} never uses ${gap}"));
+            }
+            let postgres_only = POSTGRES_ONLY.iter().any(|(only, _)| only == name);
+            match jadpo_std::sqlite::translate(sql, &tables) {
+                Ok(statement) => {
+                    if postgres_only {
+                        refused.push(format!("{name} has a SQLite form: list it no longer"));
+                    }
+                    if IN_A_BATCH.contains(name)
+                        && let Some(Err(why)) = &statement.preview
+                    {
+                        refused.push(format!("{name}'s preview: {why}"));
+                    }
+                }
+                Err(_) if postgres_only => {}
+                Err(why) => refused.push(format!("{name}: {why}")),
+            }
+        }
+        assert!(refused.is_empty(), "{refused:#?}");
+    }
+
+    /// The parameters `$1`, `$2`, … a statement names.
+    fn numbered(sql: &str) -> std::collections::BTreeSet<usize> {
+        let bytes = sql.as_bytes();
+        let mut found = std::collections::BTreeSet::new();
+        for (at, byte) in bytes.iter().enumerate() {
+            if *byte != b'$' {
+                continue;
+            }
+            let digits: String = sql[at + 1..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            if let Ok(n) = digits.parse() {
+                found.insert(n);
+            }
+        }
+        found
     }
 }

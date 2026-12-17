@@ -44,7 +44,7 @@ use hyper::body::Incoming;
 use hyper::client::conn::http1;
 use hyper::header::{self, HeaderMap};
 use hyper_util::rt::TokioIo;
-use jadpo_drivers::package::{Fetch, FetchError, Opened};
+use jadpo_drivers::package::{Fetch, FetchError, Opened, TOO_LONG};
 use jadpo_runtime::LocalFuture;
 use jadpo_runtime::provider::{MOST_ANSWER, Request, Response};
 use jadpo_runtime::stream::{Chunk, Coming};
@@ -389,6 +389,40 @@ impl jadpo_runtime::Outbound for Outward {
         })
     }
 
+    /// A client's metadata document (area 8, "Clients named by a metadata
+    /// document"; chunk V9b): a `GET` under the same guards, asking for
+    /// JSON and sending nothing else, with the answer's headers.
+    fn get_document<'a>(
+        &'a self,
+        url: &'a str,
+        limit: usize,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<jadpo_runtime::Document, String>> {
+        Box::pin(async move {
+            let deadline = Instant::now() + wait(timeout_ms);
+            let target = target(url)
+                .filter(|target| target.secure)
+                .ok_or("not HTTPS")?;
+            let request = hyper::Request::get(target.path.as_str())
+                .header(header::HOST, target.authority())
+                .header(header::ACCEPT, "application/json")
+                .body(Full::default())
+                .map_err(|_| "a request it can't send".to_string())?;
+            let (answer, lease) = self
+                .client
+                .send(&target, request, true, deadline)
+                .await
+                .map_err(said)?;
+            let (head, body) = answer.into_parts();
+            let body = tokio::time::timeout_at(deadline, whole(body, limit.min(MOST_ANSWER)))
+                .await
+                .map_err(|_| said(FetchError::TimedOut))?
+                .map_err(said)?;
+            lease.give_back(keeps(&head.headers));
+            Ok((head.status.as_u16(), headers(&head.headers), body))
+        })
+    }
+
     /// A sign-in provider's token endpoint (area 8, "Providers"; chunk
     /// A7b): the same guards as a `GET`, sent once, since a code works
     /// once.
@@ -399,15 +433,36 @@ impl jadpo_runtime::Outbound for Outward {
         limit: usize,
         timeout_ms: u64,
     ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
+        self.post_form_with(url, form, &[], limit, timeout_ms)
+    }
+
+    /// An OAuth grant's token and revocation endpoints (area 11,
+    /// "Connecting"; chunk K12): a sign-in's `POST` with the runtime's own
+    /// headers, the client's HTTP Basic among them. A header that can't be
+    /// sent refuses the request, naming neither it nor its value.
+    fn post_form_with<'a>(
+        &'a self,
+        url: &'a str,
+        form: &'a str,
+        headers: &'a [(&'a str, String)],
+        limit: usize,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
         Box::pin(async move {
             let deadline = Instant::now() + wait(timeout_ms);
             let target = target(url)
                 .filter(|target| target.secure)
                 .ok_or("not HTTPS")?;
-            let request = hyper::Request::post(target.path.as_str())
+            let mut request = hyper::Request::post(target.path.as_str())
                 .header(header::HOST, target.authority())
                 .header(header::ACCEPT, "application/json")
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            for (name, value) in headers {
+                let value = header::HeaderValue::from_str(value)
+                    .map_err(|_| "a header it can't send".to_string())?;
+                request = request.header(*name, value);
+            }
+            let request = request
                 .body(Full::new(hyper::body::Bytes::from(
                     form.as_bytes().to_vec(),
                 )))
@@ -872,7 +927,7 @@ async fn whole(mut body: Incoming, limit: usize) -> Result<Vec<u8>, FetchError> 
         let frame = frame.map_err(|error| FetchError::NoAnswer(error.to_string()))?;
         if let Some(data) = frame.data_ref() {
             if read.len() + data.len() > limit {
-                return Err(FetchError::NoAnswer("an answer too long".into()));
+                return Err(FetchError::NoAnswer(TOO_LONG.into()));
             }
             read.extend_from_slice(data);
         }
@@ -1229,15 +1284,25 @@ mod tests {
         assert!(elsewhere.accept().is_err(), "the redirect wasn't followed");
     }
 
+    /// A port nothing listens on, held for as long as the returned socket is
+    /// kept: bound but never told to listen, so a connection to it is refused
+    /// and no other process can be given the port meanwhile.
+    fn unlistened_port() -> (tokio::net::TcpSocket, u16) {
+        let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+        socket
+            .bind("127.0.0.1:0".parse().expect("an address"))
+            .expect("a port");
+        let port = socket.local_addr().expect("its address").port();
+        (socket, port)
+    }
+
     /// Nothing listening is a call that never left; a server that never
     /// answers is one that may have acted, and timed out.
     #[test]
     fn a_call_that_never_left_differs_from_one_never_answered() {
         let runtime = crate::Runtime::new().unwrap();
         let fetch = NativeFetch::new();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
+        let (_held, port) = unlistened_port();
         let refused = runtime.block_on(fetch.fetch(&request(format!("http://127.0.0.1:{port}"))));
         assert!(
             matches!(refused, Err(FetchError::NotSent(_))),

@@ -50,9 +50,10 @@ pub const DECLARATION_KEYWORDS: &[SyntaxKind] = &[
 ];
 
 /// The words that start a declaration only where one is written
-/// ([`contextual_decl`]): `test "..."`, `seed`, `package`, `resource` and
-/// `provide`.
-pub const CONTEXTUAL_DECLARATIONS: &[&str] = &["test", "seed", "package", "resource", "provide"];
+/// ([`contextual_decl`]): `test "..."`, `seed`, `package`, `resource`,
+/// `provide` and `tools`.
+pub const CONTEXTUAL_DECLARATIONS: &[&str] =
+    &["test", "seed", "package", "resource", "provide", "tools"];
 
 /// The reserved words that start a statement ([`block_item`]).
 pub const STATEMENT_KEYWORDS: &[SyntaxKind] =
@@ -196,9 +197,17 @@ fn expected_declaration(p: &mut Parser<'_>) {
             ))
             .edit(TextEdit::insert(start, "type "));
     } else if p.at(IDENT) && p.nth(1) == L_BRACE {
-        let words = SINGLETONS
-            .iter()
-            .chain(["entity", "library", "routes", "schedule", "subscriber"].iter());
+        let words = SINGLETONS.iter().chain(
+            [
+                "entity",
+                "library",
+                "routes",
+                "schedule",
+                "subscriber",
+                "tools",
+            ]
+            .iter(),
+        );
         match crate::nearest(text, words.copied()) {
             Some(near) => {
                 error = error
@@ -457,6 +466,7 @@ fn contextual_decl(p: &Parser<'_>, n: usize) -> Option<SyntaxKind> {
         "package" if next == IDENT && !p.nth_on_new_line(n + 1) => PACKAGE_DECL,
         "resource" if next == IDENT && p.nth(n + 2) == L_BRACE => RESOURCE_DECL,
         "provide" if next == IDENT && p.nth(n + 2) == L_BRACE => PROVIDE_DECL,
+        "tools" if next == IDENT && p.nth(n + 2) == L_BRACE => TOOLS_DECL,
         "metric" if next == IDENT && p.nth(n + 2) == EQ => METRIC_DECL,
         _ if next == L_BRACE && SINGLETONS.contains(&word) => SINGLETON_DECL,
         _ => return None,
@@ -571,11 +581,11 @@ fn decl(p: &mut Parser<'_>) {
                 m.complete(p, PACKAGE_DECL);
             }
             Some(METRIC_DECL) => metric_decl(p, m),
-            Some(kind @ (RESOURCE_DECL | PROVIDE_DECL)) => {
-                p.bump_remap(if kind == RESOURCE_DECL {
-                    RESOURCE_KW
-                } else {
-                    PROVIDE_KW
+            Some(kind @ (RESOURCE_DECL | PROVIDE_DECL | TOOLS_DECL)) => {
+                p.bump_remap(match kind {
+                    RESOURCE_DECL => RESOURCE_KW,
+                    PROVIDE_DECL => PROVIDE_KW,
+                    _ => TOOLS_KW,
                 });
                 name(p, "this declaration");
                 body_start(p, true);
@@ -2810,10 +2820,7 @@ fn primary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
             });
             PAREN_EXPR
         }
-        L_BRACK => {
-            list(p);
-            LIST_EXPR
-        }
+        L_BRACK => list(p),
         MATCH_KW => {
             match_expr(p);
             MATCH_EXPR
@@ -3176,12 +3183,16 @@ fn reserved_list_name(p: &Parser<'_>) -> bool {
         && (matches!(p.nth(1), COMMA | R_BRACK) || matches!(p.nth_text(1), "asc" | "desc"))
 }
 
-fn list(p: &mut Parser<'_>) {
+/// A list, or a map literal when its first item is followed by `:`
+/// (area 2, "A map literal"): which one it is, `LIST_EXPR` or `MAP_EXPR`.
+fn list(p: &mut Parser<'_>) -> SyntaxKind {
     let open = p.range();
     p.bump(L_BRACK);
     if !p.enter() {
-        return;
+        return LIST_EXPR;
     }
+    // Decided by the first item: a map when it is followed by `:`.
+    let mut map: Option<bool> = None;
     p.with_newlines(true, |p| {
         p.with_records(true, |p| {
             while !p.at(R_BRACK) && !p.at_eof() {
@@ -3212,6 +3223,9 @@ fn list(p: &mut Parser<'_>) {
                     expr(p);
                     m.complete(p, ORDERED_EXPR);
                 }
+                if let Some(item) = item {
+                    map_entry(p, item, &mut map);
+                }
                 if p.position() == before {
                     p.bump_error();
                 }
@@ -3222,16 +3236,21 @@ fn list(p: &mut Parser<'_>) {
                     break;
                 }
                 let found = p.found();
+                let (what, items) = if map == Some(true) {
+                    ("entry", "Map entries")
+                } else {
+                    ("item", "List items")
+                };
                 let error = p
                     .error_here(
                         &rule::SYNTAX_UNEXPECTED_TOKEN,
-                        "Expected `,` or `]` after this item",
+                        format!("Expected `,` or `]` after this {what}"),
                     )
                     .label("expected `,` or `]`")
-                    .reason(format!(
-                        "List items are separated by commas; found {found}."
-                    ))
-                    .next("Add `,` between the items, or `]` after the last one");
+                    .reason(format!("{items} are separated by commas; found {found}."))
+                    .next(format!(
+                        "Add `,` between the {what}s, or `]` after the last one"
+                    ));
                 p.push_error(error);
                 if !(p.on_new_line() && can_start_expr(p)) {
                     while !p.at_eof() && !matches!(p.current(), COMMA | R_BRACK | R_BRACE) {
@@ -3245,6 +3264,60 @@ fn list(p: &mut Parser<'_>) {
     p.leave();
     if !p.eat(R_BRACK) {
         close_bracket_error(p, open, "]");
+    }
+    if map == Some(true) {
+        MAP_EXPR
+    } else {
+        LIST_EXPR
+    }
+}
+
+/// After a list's item: `: value` makes it a map literal's entry. The
+/// first item decides whether the brackets hold a list or a map, and an
+/// item of the other kind after it is an error.
+fn map_entry(p: &mut Parser<'_>, item: CompletedMarker, map: &mut Option<bool>) {
+    let entry = p.at(COLON);
+    let is_map = *map.get_or_insert(entry);
+    if entry {
+        let m = item.precede(p);
+        if !is_map {
+            let error = p
+                .error_here(&rule::SYNTAX_UNEXPECTED_TOKEN, "A list item can't have a key")
+                .label("`:` in a list")
+                .reason(
+                    "The first item here has no key, so the brackets hold a list; a map literal gives every entry a key and a value.",
+                )
+                .next("Give every item a key and `:` before its value, or remove `:` and the value from this one");
+            p.push_error(error);
+        }
+        p.bump(COLON);
+        if can_start_expr(p) {
+            expr(p);
+        } else {
+            let found = p.found();
+            let error = p
+                .error_here(
+                    &rule::SYNTAX_UNEXPECTED_TOKEN,
+                    "Expected this entry's value",
+                )
+                .label("expected a value")
+                .reason(format!(
+                    "A map literal's entry is a key, `:` and its value; found {found}."
+                ))
+                .next("Write the entry's value after `:`");
+            p.push_error(error);
+        }
+        m.complete(p, MAP_ENTRY);
+    } else if is_map {
+        let found = p.found();
+        let error = p
+            .error_here(&rule::SYNTAX_UNEXPECTED_TOKEN, "Expected `:` after this key")
+            .label("expected `:`")
+            .reason(format!(
+                "The first entry here has a key, so the brackets hold a map, and each of its entries is a key, `:` and its value; found {found}."
+            ))
+            .next("Write `:` and the entry's value after the key");
+        p.push_error(error);
     }
 }
 
@@ -3339,7 +3412,12 @@ fn match_arm(p: &mut Parser<'_>) {
             .next("Write the arm's result after `->`");
         p.push_error(error);
     } else if STATEMENT_KEYWORDS.contains(&p.current()) && !keyword_qualifier(p, 0) {
-        let pattern = p.text()[pattern_start as usize..pattern_end as usize].to_string();
+        // An arm with no pattern before its `->` ends before it starts.
+        let pattern = p
+            .text()
+            .get(pattern_start as usize..pattern_end.max(pattern_start) as usize)
+            .unwrap_or_default()
+            .to_string();
         statement_arm(p, &pattern);
     } else {
         expr(p);

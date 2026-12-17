@@ -140,6 +140,17 @@ pub fn said(family: &Family, subject: &str, change: &str) -> String {
                 )
             }
         }
+        "PolicyChange.rate_limit_removed" if !subject.starts_with('"') => format!(
+            "the routes of API `{subject}` that write no limit of their own can now be called as often as anyone likes"
+        ),
+        "PolicyChange.rate_limit_removed" => {
+            let (api, route) = route(subject);
+            if api == "main" || api.is_empty() {
+                format!("`{route}` can now be called as often as anyone likes")
+            } else {
+                format!("`{route}` of API `{api}` can now be called as often as anyone likes")
+            }
+        }
         "PolicyChange.restriction_removed" => format!(
             "`{subject}` no longer has a restriction of its own, so it follows its record's grants"
         ),
@@ -165,6 +176,9 @@ pub fn said(family: &Family, subject: &str, change: &str) -> String {
         "PackageChange.git_source" => format!(
             "`{subject}` is installed from git, where no registry verifies who published it"
         ),
+        "PackageChange.service_image" => {
+            format!("connection `{subject}`'s service runs an image it didn't")
+        }
         "DomainChange.created" => format!("new domain `{subject}`"),
         "DomainChange.renamed" => format!("domain `{subject}` is renamed"),
         "ThresholdChange.raised" => {
@@ -258,6 +272,22 @@ mod tests {
                 "PolicyChange.confirmation_removed"
             ),
             "a signed-in session alone can now run `POST /todos`, without the person's passkey"
+        );
+    }
+
+    #[test]
+    fn a_rate_limit_turned_off_says_how_often_it_can_be_called() {
+        assert_eq!(
+            said(
+                &Family::Api,
+                "\"main POST /restocks\"",
+                "PolicyChange.rate_limit_removed"
+            ),
+            "`POST /restocks` can now be called as often as anyone likes"
+        );
+        assert_eq!(
+            said(&Family::Api, "partners", "PolicyChange.rate_limit_removed"),
+            "the routes of API `partners` that write no limit of their own can now be called as often as anyone likes"
         );
     }
 

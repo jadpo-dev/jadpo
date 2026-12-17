@@ -1,0 +1,7 @@
+/// Google reCAPTCHA: each request's response token verified through
+/// reCAPTCHA's siteverify API, as the `bot_check` capability, a v3 token's
+/// score held to the connection's threshold.
+package Recaptcha.v1 {
+    licence: Licence.apache_2_0
+    jadpo: "1.0"
+}

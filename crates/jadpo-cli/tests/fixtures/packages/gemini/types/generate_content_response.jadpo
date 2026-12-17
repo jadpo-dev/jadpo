@@ -1,0 +1,17 @@
+/// The model's answer, or one piece of it in a stream: its candidates,
+/// what Google says of the prompt, and the tokens it took.
+public type GenerateContentResponse = Object {
+    candidates: List<Candidate>?
+    prompt_feedback: PromptFeedback? {
+        wire_name: "promptFeedback"
+    }
+    usage_metadata: UsageMetadata? {
+        wire_name: "usageMetadata"
+    }
+    model_version: Text? {
+        wire_name: "modelVersion"
+    }
+    response_id: Text? {
+        wire_name: "responseId"
+    }
+}

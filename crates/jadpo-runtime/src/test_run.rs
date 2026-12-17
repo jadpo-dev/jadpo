@@ -38,7 +38,7 @@ use crate::crashes::{Boundary, Reached};
 use crate::fakes::{ProviderFake, Usage};
 use crate::files::MemoryFiles;
 use crate::record::{Entry, Record};
-use crate::test_steps::Undelivered;
+use crate::test_steps::{Attempted, Undelivered};
 use crate::{
     Clock, Ctx, Database, Env, Executor, Fault, FaultKind, Host, LocalFuture, Outcome, Places,
     Plan, SqlValue,
@@ -124,6 +124,11 @@ pub struct Once<'a> {
     /// where its unscripted provider calls go; `None` for every other run,
     /// whose provider calls the package's fake answers.
     pub sandbox: Option<&'a Sandbox>,
+    /// For a production request `jadpo replay` replays, the random bytes
+    /// its recording gave it, drawn from by the request the test sends
+    /// once its route is found (area 17, "Replaying a production request";
+    /// chunk E1b); `None` for every other run.
+    pub random: Option<&'a [u8]>,
 }
 
 /// Where a contract run's case sends the provider calls its `fakes:`
@@ -198,6 +203,29 @@ pub struct Ran {
     /// Its timeline as a document ([`crate::timeline::document`]), when
     /// [`Once::timeline`] asked for one.
     pub timeline: Option<Box<serde_json::Value>>,
+    /// What it ran, which a failed test's report tells (chunk W3).
+    pub what_ran: Box<WhatRan>,
+    /// Each request a route answered, with its path and how it was
+    /// answered, in order: what `jadpo test`'s path coverage counts (area
+    /// 17, "Coverage by path"; chunk E1b).
+    pub requests: Vec<crate::path_ids::RequestRun>,
+}
+
+/// What one run of a test ran, as its report's `what ran` and `clock`
+/// tell it (area 13, "What a failed test reports"; chunk W3): its spans,
+/// the span each event it kept was emitted in, each delivery between its
+/// steps, and its clock at its start and at its end.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WhatRan {
+    pub spans: crate::spans::Spans,
+    /// Each event its committed steps kept, by its type's identity key,
+    /// with the span it was emitted in.
+    pub emitted: Vec<(Option<u32>, String)>,
+    pub attempts: Vec<Attempted>,
+    /// Its clock, in milliseconds since 1970, when it started and when it
+    /// ended.
+    pub started_ms: i64,
+    pub clock_ms: i64,
 }
 
 /// Runs one test on `executor` over `host`, which holds its stores, as
@@ -211,7 +239,10 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     // that fills `ai` too (chunk 5.5v3b).
     let fake = Rc::new(ProviderFake::new());
     let ai = Rc::new(AiFake::new());
-    let mail = plan.mail_connection();
+    let mail = plan.mail_connections();
+    // An event published through a package is caught whole by the host,
+    // as a webhook's is (chunk J5b).
+    let publishers = plan.package_publishers();
     let faked = match plan.ai_connection() {
         Some(models) => Faked::new(host).with(models, Rc::clone(&ai) as Rc<dyn Capability>),
         None => Faked::new(host),
@@ -232,12 +263,57 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         }
         None => Rc::clone(&fake) as Rc<dyn Capability>,
     };
+    // Every bot check passes through the local driver, unless the test
+    // scripts it (area 13, "Bot checks"; chunk C5); its package's own
+    // operations still answer through the package's fake.
+    let bots = Rc::new(crate::bot_check::LocalBotChecks::new(Some(Rc::clone(
+        &answering,
+    ))));
+    let checking = plan.bot_check_connection();
+    let faked = match checking {
+        Some(connection) => faked.with(connection, Rc::clone(&bots) as Rc<dyn Capability>),
+        None => faked,
+    };
+    // A search engine's connection searches on PostgreSQL in the engine's
+    // place (area 13, "Search"; chunk C4), its own operations still
+    // answered by the package's fake.
+    let engines: Vec<String> = plan
+        .events()
+        .map(|events| {
+            events
+                .plan
+                .search
+                .engines
+                .iter()
+                .map(|engine| engine.connection.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    // The connection `documents:` names answers every render with the
+    // placeholder PDF (area 13, "Documents"; chunk C6b), its own
+    // operations still answered by the package's fake.
+    let documents = plan.documents_connection();
     let faked = plan
         .provider_connections()
         .into_iter()
-        .filter(|connection| Some(*connection) != mail)
+        .filter(|connection| {
+            !mail.contains(connection)
+                && !publishers.contains(connection)
+                && Some(*connection) != checking
+        })
         .fold(faked, |faked, connection| {
-            faked.with(connection, Rc::clone(&answering))
+            if engines.iter().any(|engine| engine == connection) {
+                let searching: Rc<dyn Capability> =
+                    Rc::new(crate::search::PostgresSearch::new(Rc::clone(&answering)));
+                faked.with(connection, searching)
+            } else if documents == Some(connection) {
+                let rendering: Rc<dyn Capability> = Rc::new(
+                    crate::documents::PlaceholderDocuments::new(Rc::clone(&answering)),
+                );
+                faked.with(connection, rendering)
+            } else {
+                faked.with(connection, Rc::clone(&answering))
+            }
         });
     let faked = match &once.record {
         Some(record) => faked.with_record(Rc::clone(record)),
@@ -250,6 +326,7 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     // Q10).
     let faked = faked.with_records(plan.redis_connections());
     let mut ctx = Ctx::of(executor, &faked, env(plan, once.key, once.callable));
+    let started_ms = ctx.now();
     // A contract run's connections keep the settings the environment
     // gave them, whatever the test's own `config:` says (chunk K4c).
     let mut settings = plan.test_settings(once.callable);
@@ -262,6 +339,14 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     // (chunk 9.3).
     if once.record.is_some() {
         ctx.track_paths();
+    }
+    // Each request it sends is kept with its path, for path coverage
+    // (chunk E1b).
+    ctx.keep_requests();
+    // A replayed production request draws the random bytes it was given
+    // (area 17, "Replaying a production request"; chunk E1b).
+    if let Some(random) = once.random {
+        ctx.replay_random_on_request(random.to_vec());
     }
     if once.timeline {
         ctx.keep_timeline();
@@ -295,11 +380,32 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         for paths in crate::record::paths(&ctx.paths_taken(), executor.places()) {
             record.push(paths);
         }
+        keep_request_paths(record, &ctx);
+        for attempted in ctx.attempts() {
+            record.push(Entry::Delivery {
+                event: attempted.event.clone(),
+                subscriber: attempted.subscriber.clone(),
+                state: attempted.state.to_string(),
+                retry: attempted.next_ms.map(|next| {
+                    format!(
+                        "attempt {} again at {}",
+                        attempted.attempt.unwrap_or(1),
+                        jadpo_std::format_instant(next)
+                    )
+                }),
+            });
+        }
+        record.push(Entry::Clock(jadpo_std::format_instant(ctx.now())));
     }
     let mut usage = fake.usage();
     usage.extend(ai.usage());
+    usage.extend(bots.usage());
     let timeline = kept_timeline(&ctx, executor.places());
+    let what_ran = what_ran(&mut ctx, started_ms);
+    let requests = ctx.request_paths().to_vec();
     Ran {
+        requests,
+        what_ran,
         timeline,
         outcome,
         undelivered: ctx.undelivered().cloned(),
@@ -309,6 +415,38 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         effects: fake.effects(),
         answers,
     }
+}
+
+/// Keeps the path of each request the test made in its record (chunk
+/// E1): out of line, so a test's run keeps no room for it on its stack.
+#[inline(never)]
+fn keep_request_paths(record: &crate::record::Record, ctx: &Ctx<'_>) {
+    for request in ctx.request_paths() {
+        record.push(Entry::RequestPath {
+            route: request.route.clone(),
+            path: request.id.path.clone(),
+            key: request.id.key.clone(),
+        });
+    }
+}
+
+/// What `ctx`, a test's run that started at `started_ms`, ran, taking its
+/// spans: out of line and boxed, so a test's run keeps no room for it on
+/// its stack.
+#[inline(never)]
+fn what_ran(ctx: &mut Ctx<'_>, started_ms: i64) -> Box<WhatRan> {
+    Box::new(WhatRan {
+        emitted: ctx
+            .emitted_in()
+            .iter()
+            .copied()
+            .zip(ctx.emitted().iter().map(|(key, _)| key.clone()))
+            .collect(),
+        attempts: ctx.attempts().to_vec(),
+        started_ms,
+        clock_ms: ctx.now(),
+        spans: ctx.take_spans(),
+    })
 }
 
 /// The timeline `ctx` kept, as a document: out of line, so a test's run
@@ -829,6 +967,8 @@ pub fn stalled(places: &Places, record: Option<&Record>) -> Ran {
         effects: Vec::new(),
         answers: Vec::new(),
         timeline: None,
+        what_ran: Box::default(),
+        requests: Vec::new(),
     }
 }
 
@@ -842,7 +982,8 @@ pub struct Caught {
     files: MemoryFiles,
     file_stores: Vec<String>,
     mail: crate::capability::Fake,
-    mail_connection: Option<String>,
+    /// The connections whose mail is caught: `email:`'s and bulk mail's.
+    mail_connections: Vec<String>,
     /// Every event published outward, caught rather than sent (area 12,
     /// "Where events travel"), through the connections in `publishing`.
     published: Published,
@@ -863,6 +1004,10 @@ impl Capability for Published {
         self.0.call(call)
     }
 
+    fn catches_published(&self) -> bool {
+        true
+    }
+
     fn source(&self) -> crate::capability::Source {
         crate::capability::Source::Fake
     }
@@ -874,7 +1019,7 @@ impl Caught {
     pub fn of(plan: Plan<'_>) -> Caught {
         Caught::default()
             .files_for(plan.file_stores())
-            .mail_for(plan.mail_connection().map(str::to_string))
+            .mail_through(plan.mail_connections().into_iter().map(str::to_string))
             .published_for(plan.publishing_connections())
     }
 
@@ -900,7 +1045,14 @@ impl Caught {
 
     /// Catches the mail sent through `connection`.
     pub fn mail_for(mut self, connection: Option<String>) -> Caught {
-        self.mail_connection = connection;
+        self.mail_connections = connection.into_iter().collect();
+        self
+    }
+
+    /// Catches the mail sent through each of `connections`, bulk mail's
+    /// with the rest (chunk L2e).
+    pub fn mail_through(mut self, connections: impl IntoIterator<Item = String>) -> Caught {
+        self.mail_connections = connections.into_iter().collect();
         self
     }
 
@@ -920,7 +1072,11 @@ impl Caught {
 
     /// What fills `connection`: the caught mail, or the files in memory.
     pub fn capability(&self, connection: &str) -> Option<&dyn Capability> {
-        if self.mail_connection.as_deref() == Some(connection) {
+        if self
+            .mail_connections
+            .iter()
+            .any(|known| known == connection)
+        {
             return Some(&self.mail);
         }
         if self.publishing.iter().any(|known| known == connection) {
@@ -951,6 +1107,9 @@ const TABLES: &str = "SELECT c.relname::text, a.attname::text, format_type(a.att
 /// Each row `database`, store `store` of a test, holds, as [`TABLES`]
 /// reads them: `<store>.<table> <row as JSON>`; or why it couldn't be read.
 pub async fn rows(store: &str, database: &dyn Database) -> Result<Vec<String>, String> {
+    if database.speaks_sqlite() {
+        return sqlite_rows(store, database).await;
+    }
     let mut transaction = database.begin().await.map_err(|e| format!("{e:?}"))?;
     // Times read the same whatever zone the server is in.
     transaction
@@ -994,6 +1153,66 @@ pub async fn rows(store: &str, database: &dyn Database) -> Result<Vec<String>, S
             .into_iter()
             .filter_map(|row| match row.into_iter().next() {
                 Some(SqlValue::Text(json)) => Some(json),
+                _ => None,
+            })
+            .collect();
+        rows.sort();
+        out.extend(rows.into_iter().map(|row| format!("{store}.{table} {row}")));
+    }
+    let _ = transaction.rollback().await;
+    Ok(out)
+}
+
+/// [`rows`] of a D1 store (chunk Q20): each row as SQLite's
+/// `json_object` writes it, a value as the store holds it, but the
+/// migrations' own, as [`TABLES`] leaves out, and SQLite's and D1's.
+async fn sqlite_rows(store: &str, database: &dyn Database) -> Result<Vec<String>, String> {
+    let mut transaction = database.begin().await.map_err(|e| format!("{e:?}"))?;
+    let tables = transaction
+        .query(
+            "SELECT \"name\" FROM sqlite_master WHERE \"type\" = 'table' AND substr(\"name\", 1, 7) <> 'sqlite_' AND substr(\"name\", 1, 4) <> '_cf_' AND \"name\" <> 'jadpo_migrations' ORDER BY \"name\"",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let mut out = Vec::new();
+    for table in tables {
+        let Some(SqlValue::Text(table)) = table.into_iter().next() else {
+            continue;
+        };
+        let columns = transaction
+            .query(
+                "SELECT \"name\", \"type\" FROM pragma_table_info($1) ORDER BY \"cid\"",
+                &[SqlValue::Text(table.clone())],
+            )
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        let mut pairs = Vec::new();
+        for column in columns {
+            let [SqlValue::Text(name), SqlValue::Text(ty)] = column.as_slice() else {
+                continue;
+            };
+            let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+            let value = if ty == "BLOB" {
+                format!("'<' || length({quoted}) || ' bytes>'")
+            } else {
+                quoted
+            };
+            pairs.push(format!("'{}', {value}", name.replace('\'', "''")));
+        }
+        let sql = format!(
+            "SELECT json_object({}) FROM \"{}\"",
+            pairs.join(", "),
+            table.replace('"', "\"\"")
+        );
+        let read = transaction
+            .query(&sql, &[])
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        let mut rows: Vec<String> = read
+            .into_iter()
+            .filter_map(|row| match row.into_iter().next() {
+                Some(SqlValue::Json(json) | SqlValue::Text(json)) => Some(json),
                 _ => None,
             })
             .collect();
@@ -1069,6 +1288,10 @@ impl<H: Host> Host for AtClock<H> {
 
     fn call_log(&self) -> Option<&dyn crate::call_log::CallLog> {
         self.host.call_log()
+    }
+
+    fn service_address(&self, connection: &str) -> Option<String> {
+        self.host.service_address(connection)
     }
 
     fn keeps_timelines(&self) -> bool {

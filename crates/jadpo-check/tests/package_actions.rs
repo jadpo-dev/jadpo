@@ -44,7 +44,7 @@ fn package() -> Vec<(String, String)> {
         ),
         (
             format!("{HOME}/types/pay_request.jadpo"),
-            "/// What each call takes.\npublic type PayRequest = Object {\n    reference: Reference\n}\n".to_string(),
+            "/// What each call takes.\npublic type PayRequest = Object {\n    reference: Reference {\n        personal: none\n    }\n}\n".to_string(),
         ),
         (
             format!("{HOME}/types/pay_reply.jadpo"),

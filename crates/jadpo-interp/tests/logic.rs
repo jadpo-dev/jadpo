@@ -198,7 +198,7 @@ fn match_on_a_calls_outcome_recovers_maps_or_passes_on() {
     assert_eq!(
         rejected.cause.as_ref().map(|cause| cause.name.as_str()),
         Some("LookupRefused"),
-        "the mapped failure is kept as its cause (area 4, question 8)"
+        "the mapped failure is kept as its cause (Failures)"
     );
 }
 

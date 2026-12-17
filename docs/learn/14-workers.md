@@ -170,20 +170,17 @@ A hosted provider's address often ends in settings such as
 itself, since its connection decides, and it always uses TLS to a database
 on another machine. Use the provider's direct address, not its pooled one.
 
-On Workers, settings are the Worker's variables and secrets, which
-Cloudflare keeps. Store the secret with Wrangler, which asks for the
-value at a prompt rather than taking it on the command line, then
-deploy, giving the other settings as variables. Any setting with no
-`default:` is listed as a secret the Worker needs, even one that isn't
-secret, so store it with `secret put` too:
+On Workers, settings are kept by Cloudflare, as the Worker's secrets.
+`jadpo config push` asks Cloudflare which settings the Worker already
+has, then asks you for each one it lacks, at a prompt that hides a
+secret, and stores them. A setting with a default keeps it unless you
+name it with `--set`, as these three need other values in production.
+Then deploy:
 
 ```sh
+jadpo config push --workers web --set site --set smtp_host --set mail_from
 cd build/target/web
-npx wrangler secret put SMTP_PASSWORD
-npx wrangler deploy \
-  --var SITE:https://todos.example.com \
-  --var SMTP_HOST:smtp.example.com \
-  --var MAIL_FROM:todos@example.com
+npx wrangler deploy
 ```
 
 Wrangler prints the Worker's address. It answers the same health check

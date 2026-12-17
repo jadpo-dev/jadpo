@@ -49,6 +49,13 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// What a request's path reads of each callable's frames, by callable
+    /// number (area 16, "Path IDs"; chunk E1): apart from [`Loaded::plan`]'s
+    /// view, which the stack holds copies of while a request is answered.
+    pub fn path_shapes(&self) -> &[jadpo_std::path_ids::Shape] {
+        &self.plan.paths
+    }
+
     /// Each of `plan`'s validators, compiled, by number: what every
     /// thread's [`Loaded`] shares, so a project's patterns are compiled
     /// once.
@@ -71,7 +78,10 @@ impl Loaded {
     /// [`Loaded::compile`] made from it, on this thread or another.
     pub fn sharing(plan: Arc<RuntimePlan>, validators: Arc<[Validator]>) -> Loaded {
         let shapes = plan.shapes.iter().map(Shape::new).collect();
-        let routes = Routes::new(&plan.routes, &plan.providers.webhooks);
+        let mut routes = Routes::new(&plan.routes, &plan.providers.webhooks);
+        if let Some(reader) = &plan.events.erasure.reader {
+            routes = routes.with_erasure_log(&reader.path);
+        }
         Loaded {
             plan,
             validators,
@@ -125,6 +135,7 @@ impl Loaded {
             connections: &plan.connections,
             providers: Some(&plan.providers),
             ai: plan.ai.as_ref(),
+            documents: plan.documents.as_ref(),
             prompts: Some(&plan.prompts),
             translations: Some(&plan.translations),
             locales: plan.locales.as_ref(),
@@ -190,6 +201,9 @@ pub struct Plan<'a> {
     pub providers: Option<&'a ProviderPlan>,
     /// The connection `ai:` names, and the prompts.
     pub ai: Option<&'a AiPlan>,
+    /// The connection `documents:` names and its package's mapping (area
+    /// 16, "Documents"; chunk C6b).
+    pub documents: Option<&'a jadpo_std::documents::DocumentsPlan>,
     pub prompts: Option<&'a PromptPlan>,
     /// Every message's wording by key, and the locales the application
     /// supports (area 10): what a `translations.<message>` call is written
@@ -257,6 +271,7 @@ impl Plan<'static> {
         connections: &[],
         providers: None,
         ai: None,
+        documents: None,
         prompts: None,
         translations: None,
         locales: None,
@@ -485,16 +500,32 @@ impl<'a> Plan<'a> {
     }
 
     /// The program's connections that publish events outward (area 12,
-    /// "Where events travel"): every `Driver.webhook` connection, by name,
+    /// "Where events travel"): every `Driver.webhook` connection, every
+    /// queue on Cloudflare Queues the app publishes to (chunk J5) and every
+    /// package connection that publishes (chunk J5b), by name,
     /// which a test's host and `jadpo dev` catch in place of sending.
     pub fn publishing_connections(self) -> Vec<&'a str> {
-        let mut out: Vec<&'a str> = jadpo_std::connections::webhooks(self.connections).collect();
+        let mut out: Vec<&'a str> = jadpo_std::connections::publishers(self.connections).collect();
+        // And each connection to a package that provides `publishing`
+        // (chunk J5b).
+        out.extend(self.package_publishers());
         // And the runtime-owned exception the addresses customers register
         // are reached through (area 16; chunk C1b).
-        if self.events.is_some_and(|events| events.webhooks.is_some()) {
+        if self
+            .events
+            .is_some_and(|events| !events.webhooks.is_empty())
+        {
             out.push(jadpo_std::outgoing::CONNECTION);
         }
         out
+    }
+
+    /// The program's connections to packages events are published
+    /// through (chunk J5b).
+    pub fn package_publishers(self) -> Vec<&'a str> {
+        self.events
+            .map(jadpo_std::subscriber::EventsPlan::package_publishers)
+            .unwrap_or_default()
     }
 
     /// The program's stores of files (area 16): every `Driver.disk`
@@ -522,10 +553,36 @@ impl<'a> Plan<'a> {
         self.ai.map(|ai| ai.connection.as_str())
     }
 
+    /// The connection `documents:` names (area 16, "Documents"; chunk
+    /// C6b): what a test's host and `jadpo dev` give the placeholder PDF
+    /// for.
+    pub fn documents_connection(self) -> Option<&'a str> {
+        self.documents
+            .map(|documents| documents.connection.as_str())
+    }
+
     /// The email connection, whose mail a test's host catches whole (area
     /// 16; chunk 7.3c).
     pub fn mail_connection(self) -> Option<&'a str> {
         self.events?.emails.connection.as_deref()
+    }
+
+    /// The connection bot checks are made through (area 16, "Bot
+    /// protection"; chunk C5), whose local driver a test's host and
+    /// `jadpo dev` give in its place.
+    pub fn bot_check_connection(self) -> Option<&'a str> {
+        self.routes?
+            .bot_check
+            .as_ref()
+            .map(|plan| plan.connection.as_str())
+    }
+
+    /// Every connection mail goes through, `email:`'s and bulk mail's
+    /// (chunk L2e): what a test's host catches the mail of.
+    pub fn mail_connections(self) -> Vec<&'a str> {
+        self.events
+            .map(|events| events.emails.connections().collect())
+            .unwrap_or_default()
     }
 
     /// The connections a route's query keeps its cache in (area 5,

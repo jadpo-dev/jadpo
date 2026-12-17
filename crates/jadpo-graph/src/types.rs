@@ -156,6 +156,24 @@ pub fn rule_pairs(rules: &Rules) -> Vec<(&'static str, String)> {
     if let Some(distance) = rules.distance {
         out.push(("distance", distance.name().to_string()));
     }
+    // A `PhoneNumber` type's regions and kinds (chunk T10), as written.
+    for (name, host, listed) in [
+        (
+            "countries",
+            jadpo_std::standard::places::COUNTRY,
+            &rules.countries,
+        ),
+        (
+            "kinds",
+            jadpo_std::standard::phones::PHONE_KIND,
+            &rules.kinds,
+        ),
+    ] {
+        if let Some(listed) = listed {
+            let each: Vec<String> = listed.iter().map(|v| format!("{host}.{v}")).collect();
+            out.push((name, format!("[{}]", each.join(", "))));
+        }
+    }
     out
 }
 

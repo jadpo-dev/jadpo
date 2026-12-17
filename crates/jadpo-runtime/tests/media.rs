@@ -153,9 +153,25 @@ fn a_rating_is_one_of_its_body_s_categories() {
     assert!(read("bbfc 12A").is_ok(), "a body's code ignores case");
     assert!(read("MPA NC-17").is_ok());
     assert!(read("ESRB AO").is_ok());
+    // The bodies chunk L2a adds.
+    assert!(read("USK 16").is_ok());
+    assert!(read("ACB R 18+").is_ok());
+    assert!(read("US-TV TV-MA").is_ok());
+    assert!(read("us-tv TV-G").is_ok(), "a body's code ignores case");
     // Refused as text (a lower-case category), or by its rule across its
     // parts, `rating_of_scheme`, once read (chunk 5.5t2).
-    for refused in ["BBFC PG-13", "MPA 12A", "PEGI 15", "ESRB 18", "BBFC 12a"] {
+    for refused in [
+        "BBFC PG-13",
+        "MPA 12A",
+        "PEGI 15",
+        "ESRB 18",
+        "BBFC 12a",
+        "USK 15",
+        "ACB R18+",
+        "ACB 15",
+        "US-TV TV-Y7-FV",
+        "US-TV TV-13",
+    ] {
         assert!(
             read(refused).is_err()
                 || read(refused).is_ok_and(|rating| jadpo_value::across::broken_standard(&rating)
@@ -166,5 +182,14 @@ fn a_rating_is_one_of_its_body_s_categories() {
     assert_eq!(
         read("bbfc 12A").and_then(|rating| standard::from(&rating)),
         Ok(Value::text("BBFC 12A"))
+    );
+    assert_eq!(
+        read("acb ma 15+").ok(),
+        None,
+        "a category is read as its body writes it"
+    );
+    assert_eq!(
+        read("acb MA 15+").and_then(|rating| standard::from(&rating)),
+        Ok(Value::text("ACB MA 15+"))
     );
 }

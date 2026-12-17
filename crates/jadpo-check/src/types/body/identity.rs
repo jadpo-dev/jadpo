@@ -115,6 +115,10 @@ pub(crate) fn sign_in_object_fields(
         jadpo_std::http::PRIVACY_DOWNLOAD => {
             Some(vec![("token", Ty::Prim(Prim::SignInToken).nullable())])
         }
+        // What a route test sends a bulk email's unsubscribe (chunk L2e).
+        jadpo_std::email::EMAIL_UNSUBSCRIBE => {
+            Some(vec![("token", Ty::Prim(Prim::Text).nullable())])
+        }
         jadpo_std::http::PRIVACY_REQUEST_ACCEPTED => Some(vec![
             ("request_id", Ty::Prim(Prim::Uuid)),
             (
@@ -163,6 +167,39 @@ pub(crate) fn sign_in_object_fields(
             ),
             ("deadline", Ty::Prim(Prim::Instant)),
         ]),
+        // What acting as an OAuth provider gives code (area 8, "Acting as
+        // an OAuth provider").
+        jadpo_std::oauth::OAUTH_REQUEST => Some(vec![
+            ("request_id", Ty::Prim(Prim::Uuid)),
+            ("client_id", Ty::Prim(Prim::Uuid)),
+            ("client_name", Ty::Prim(Prim::Text)),
+            ("redirect_host", Ty::Prim(Prim::Text)),
+            (
+                "scopes",
+                Ty::List(Box::new(Ty::Opaque(
+                    jadpo_std::oauth::OAUTH_REQUESTED_SCOPE.to_string(),
+                    Vec::new(),
+                ))),
+            ),
+            ("openid", Ty::Prim(Prim::Bool)),
+        ]),
+        jadpo_std::oauth::OAUTH_REQUESTED_SCOPE => Some(vec![
+            ("token", Ty::Prim(Prim::Text)),
+            ("description", Ty::Prim(Prim::Text)),
+        ]),
+        jadpo_std::oauth::OAUTH_REDIRECT => Some(vec![("address", Ty::Prim(Prim::Url))]),
+        jadpo_std::oauth::REGISTERED_CLIENT => Some(vec![
+            ("client_id", Ty::Prim(Prim::Uuid)),
+            ("client_secret", Ty::Prim(Prim::ClientSecret).nullable()),
+        ]),
+        jadpo_std::oauth::ISSUED_CLIENT => Some(vec![
+            ("client_id", Ty::Prim(Prim::Uuid)),
+            ("name", Ty::Prim(Prim::Text)),
+            ("redirect_uris", Ty::List(Box::new(Ty::Prim(Prim::Url)))),
+            ("confidential", Ty::Prim(Prim::Bool)),
+            ("registered_at", Ty::Prim(Prim::Instant)),
+            ("service_id", service_id(identity).nullable()),
+        ]),
         jadpo_std::http::MAGIC_LINK_REDEEMED => Some(vec![
             ("user_id", user_id(identity)),
             ("return_to", Ty::Prim(Prim::Text)),
@@ -208,6 +245,12 @@ pub(crate) fn sign_in_object_fields(
         ]),
         jadpo_std::http::MAGIC_LINK_CONFIRMED => Some(vec![("return_to", Ty::Prim(Prim::Text))]),
         jadpo_std::http::MAGIC_LINK_TOKEN => Some(vec![("token", Ty::Prim(Prim::ApiToken))]),
+        // A grant its provider no longer honours (area 11, "Calling with a
+        // grant"; chunk K12b): its connection's name and its owner's `id`.
+        jadpo_std::http::GRANT_REVOKED => Some(vec![
+            ("connection", Ty::Prim(Prim::Text)),
+            ("owner_id", Ty::Prim(Prim::Uuid)),
+        ]),
         // A passkey's own events (chunk 5.5z2).
         jadpo_std::http::PASSKEY_ADDED | jadpo_std::http::PASSKEY_REMOVED => Some(vec![
             ("user_id", user_id(identity)),
@@ -221,6 +264,16 @@ pub(crate) fn sign_in_object_fields(
 fn user_id(identity: &crate::identity::Identity) -> Ty {
     identity
         .variant(PrincipalKind::User)
+        .map_or(Ty::Prim(Prim::Uuid), |variant| {
+            Ty::Field(variant.entity.clone(), vec!["id".to_string()])
+        })
+}
+
+/// The principal's service entity's `id`, or a `Uuid` when it declares
+/// none.
+fn service_id(identity: &crate::identity::Identity) -> Ty {
+    identity
+        .variant(PrincipalKind::Service)
         .map_or(Ty::Prim(Prim::Uuid), |variant| {
             Ty::Field(variant.entity.clone(), vec!["id".to_string()])
         })
@@ -544,6 +597,15 @@ impl Body<'_> {
             SessionOp::TestProviderSignIn => {
                 return self.test_provider_call(call, callee, written);
             }
+            SessionOp::OAuthRequest
+            | SessionOp::OAuthApprove
+            | SessionOp::OAuthDeny
+            | SessionOp::RegisterClient
+            | SessionOp::Clients
+            | SessionOp::RevokeClient
+            | SessionOp::RegisterServiceClient => {
+                return self.oauth_call(op, call, callee, written);
+            }
             // The webhooks entity's, checked by [`Self::webhook_call`].
             SessionOp::RegisterWebhook | SessionOp::Webhooks | SessionOp::RemoveWebhook => {
                 return failed(self);
@@ -612,6 +674,252 @@ impl Body<'_> {
             CallKind::Effect(written.to_string()),
             Reach::Session(op),
         )
+    }
+
+    /// `oauth.request(request_id)`, `oauth.approve(request_id, user)` and
+    /// `oauth.deny(request_id)`, which the app's own consent page calls,
+    /// and `OAuthClient.register(name, redirect_uris, confidential:)`,
+    /// `.list()` and `.revoke(client_id)` (area 8, "Acting as an OAuth
+    /// provider"): only in an action, which keeps what they write in its
+    /// transaction, with `oauth_provider:` declared.
+    pub(super) fn oauth_call(
+        &mut self,
+        op: SessionOp,
+        call: &ast::CallExpr,
+        callee: &ast::Expr,
+        written: &str,
+    ) -> (Ty, CallKind, Reach) {
+        use jadpo_std::oauth::{ISSUED_CLIENT, OAUTH_REDIRECT, OAUTH_REQUEST, REGISTERED_CLIENT};
+        let span = self.span(callee);
+        let mut args: Vec<ast::Arg> = call
+            .arg_list()
+            .iter()
+            .flat_map(|list| list.args())
+            .collect();
+        let failed = |body: &mut Self| {
+            body.args_only(call);
+            (
+                Ty::Error,
+                CallKind::Effect(written.to_string()),
+                Reach::Unknown,
+            )
+        };
+        if self.context != Context::Action {
+            let who = super::capital(self.context.with_a());
+            let does = match op {
+                SessionOp::OAuthRequest => {
+                    "reads a client's request for access as the person's browser made it"
+                }
+                SessionOp::OAuthApprove | SessionOp::OAuthDeny => {
+                    "decides a client's request for access, in the transaction of the action that calls it"
+                }
+                SessionOp::Clients => "reads the client applications the runtime keeps",
+                _ => {
+                    "writes the client applications the runtime keeps, in the transaction of the action that calls it"
+                }
+            };
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TYPE_AUTH_SESSIONS_CONTEXT,
+                    format!("{who} can't call `{written}`"),
+                )
+                .at(span, "outside an action")
+                .reason(format!("`{written}` {does}, so only an action calls it."))
+                .next(if op.oauth() {
+                    format!("Call `{written}` in the action the consent page's route runs")
+                } else {
+                    format!("Call `{written}` in an action")
+                }),
+            );
+            return failed(self);
+        }
+        if self.identity().oauth().is_none() {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_AUTH_SETTING_REQUIRED,
+                    format!("`{written}` needs `oauth_provider:`"),
+                )
+                .at(span, "no `oauth_provider:` declared")
+                .reason("The `oauth` and `OAuthClient` operations act for the app as an OAuth provider, which `authentication { oauth_provider: }` declares, with a browser session at its origin and a field encryption key.")
+                .next("Declare `oauth_provider: { issuer: config.<name>  consent: \"<path>\"  scopes: { ... } }` in `authentication.jadpo`"),
+            );
+            return failed(self);
+        }
+        // A confidential client is said so by name, so a reader never
+        // guesses what a bare `true` means; the service it acts as with the
+        // `client_credentials` grant, when it is tied to one, after it
+        // (area 8, "Client credentials"). Each is written once, in that
+        // order, after the name and the redirect URIs.
+        let mut confidential: Option<ast::Arg> = None;
+        let mut service: Option<ast::Arg> = None;
+        let mut out_of_order = false;
+        if op == SessionOp::RegisterClient {
+            let named = |args: &[ast::Arg], name: &str| {
+                args.iter()
+                    .position(|arg| Self::arg_name(arg).as_deref() == Some(name))
+            };
+            if let Some(at) = named(&args, "service") {
+                out_of_order |= at + 1 != args.len();
+                service = Some(args.remove(at));
+            }
+            if let Some(at) = named(&args, "confidential") {
+                out_of_order |= at + 1 != args.len();
+                confidential = Some(args.remove(at));
+            }
+        }
+        type Param<'a> = (&'a str, &'a str, Ty);
+        let redirect = || Ty::Opaque(OAUTH_REDIRECT.to_string(), Vec::new());
+        let request = ("request_id", "the request's", Ty::Prim(Prim::Uuid));
+        let (params, result): (Vec<Param>, Ty) = match op {
+            SessionOp::OAuthRequest => (
+                vec![request],
+                Ty::Opaque(OAUTH_REQUEST.to_string(), Vec::new()),
+            ),
+            SessionOp::OAuthApprove => (
+                vec![
+                    request,
+                    (
+                        "user",
+                        "the signed-in",
+                        Ty::Opaque(PrincipalKind::User.type_name().to_string(), Vec::new()),
+                    ),
+                ],
+                redirect(),
+            ),
+            SessionOp::OAuthDeny => (vec![request], redirect()),
+            SessionOp::RegisterClient => (
+                vec![
+                    ("name", "the client's name, a", Ty::Prim(Prim::Text)),
+                    (
+                        "redirect_uris",
+                        "the addresses it is sent back to, a",
+                        Ty::List(Box::new(Ty::Prim(Prim::Url))),
+                    ),
+                ],
+                Ty::Opaque(REGISTERED_CLIENT.to_string(), Vec::new()),
+            ),
+            SessionOp::Clients => (
+                Vec::new(),
+                Ty::List(Box::new(Ty::Opaque(ISSUED_CLIENT.to_string(), Vec::new()))),
+            ),
+            _ => (
+                vec![("client_id", "the client's", Ty::Prim(Prim::Uuid))],
+                Ty::Prim(Prim::Unit),
+            ),
+        };
+        let needs_confidential = op == SessionOp::RegisterClient;
+        if args.len() != params.len()
+            || args.iter().any(|arg| arg.name().is_some())
+            || (needs_confidential && confidential.is_none())
+            || out_of_order
+        {
+            let at = call
+                .arg_list()
+                .map_or_else(|| self.span(call), |list| self.span(&list));
+            let mut takes: Vec<String> = params
+                .iter()
+                .map(|(_, whose, ty)| format!("{whose} `{ty}`"))
+                .collect();
+            if needs_confidential {
+                takes.push("`confidential:`, a `Bool`".to_string());
+            }
+            let given =
+                args.len() + usize::from(confidential.is_some()) + usize::from(service.is_some());
+            let takes = if takes.is_empty() {
+                "nothing".to_string()
+            } else {
+                crate::and_list(&takes)
+            };
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TYPE_ARGUMENT_COUNT,
+                    format!("`{written}` takes {takes}"),
+                )
+                .at(at, format!("{given} given"))
+                .reason(if needs_confidential {
+                    format!("`{written}` takes {takes}, in that order: `confidential: true` for a client that keeps a secret on its own server, `confidential: false` for one that runs where anyone can read it, such as an app on a phone. A confidential client may be tied to a service after it, with `service:` and the service's `id`.")
+                } else {
+                    format!("`{written}` takes {takes}, in that order.")
+                })
+                .next(format!("Pass {takes}")),
+            );
+            return failed(self);
+        }
+        for (arg, (name, _, ty)) in args.iter().zip(&params) {
+            let Some(value) = arg.expr() else { continue };
+            match ty {
+                // A `Uuid`, or a type built on one.
+                Ty::Prim(Prim::Uuid) => {
+                    let inferred = (!super::is_literal(&value)).then(|| self.infer(&value));
+                    self.built_on_argument(&value, inferred, &[Prim::Uuid], written, name);
+                }
+                _ => self.check(&value, ty),
+            }
+        }
+        if let Some(value) = confidential.as_ref().and_then(ast::Arg::expr) {
+            self.check(&value, &Ty::Prim(Prim::Bool));
+        }
+        let op = match service {
+            Some(service) => match self.service_client(&service, written) {
+                Some(()) => SessionOp::RegisterServiceClient,
+                None => return failed(self),
+            },
+            None => op,
+        };
+        (
+            result,
+            CallKind::Effect(written.to_string()),
+            Reach::Session(op),
+        )
+    }
+
+    /// `service:` on `OAuthClient.register` (area 8, "Client
+    /// credentials"): the `id` of a record of the principal's service
+    /// entity, which needs `principal { service: }`, kept in the user
+    /// entity's store beside the clients; `None` once a mistake is
+    /// reported.
+    fn service_client(&mut self, service: &ast::Arg, written: &str) -> Option<()> {
+        let identity = self.identity();
+        let at = service
+            .name()
+            .map_or_else(|| self.span(service), |name| self.span(&name));
+        let Some(variant) = identity.variant(PrincipalKind::Service).cloned() else {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_AUTH_PRINCIPAL_REQUIRED,
+                    format!("`{written}` ties a client to a service, but no `service:` is declared"),
+                )
+                .at(at, "no service to act as")
+                .reason("A client tied to a service gets tokens that act as that service, a record of the entity the principal's `service:` names in `app.jadpo`, and nothing names one.")
+                .next("Declare `service: { subject: <Entity>.<field> }` in `principal { }`, or remove `service:`"),
+            );
+            return None;
+        };
+        if identity.oauth_service().is_none() {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TOOLCHAIN_NOT_BUILT_YET,
+                    format!("`{written}` for a service kept in another database isn't built yet"),
+                )
+                .at(at, "decided, not built")
+                .reason(format!(
+                    "A client's tokens are kept beside its service's records and the clients, in the store of the user entity; `{}` is kept in another.",
+                    variant.entity
+                ))
+                .next(format!(
+                    "Keep `{}` in the user entity's database for now, or leave `service:` out",
+                    variant.entity
+                )),
+            );
+            return None;
+        }
+        if let Some(value) = service.expr() {
+            self.check(
+                &value,
+                &Ty::Field(variant.entity.clone(), vec!["id".to_string()]),
+            );
+        }
+        Some(())
     }
 
     /// `scopes: [OAuthScope.notes_read]` on `sessions.issue_token` (area
@@ -1340,9 +1648,10 @@ impl Body<'_> {
     }
 
     /// `Entity.register_webhook(id, url)`, `Entity.webhooks(id)` or
-    /// `Entity.remove_webhook(webhook_id)`: the operations generated on the
-    /// entity whose `webhooks:` lists events (area 16, "Outgoing webhooks";
-    /// chunk C1b), as `Service.issue_key` is on the service's. Only an
+    /// `Entity.remove_webhook(webhook_id)`: the operations generated on
+    /// each entity whose `webhooks:` lists events (area 16, "Outgoing
+    /// webhooks"; chunks C1b and C1c), as `Service.issue_key` is on the
+    /// service's. Only an
     /// action calls them, which keeps what they write in its transaction;
     /// on any other entity they are no operation at all.
     pub(super) fn webhook_call(
@@ -1362,21 +1671,23 @@ impl Body<'_> {
                 Reach::Unknown,
             )
         };
-        let holder = crate::policy::reach::webhooks_entity(self.db, self.project);
-        if holder.as_deref() != Some(entity) {
+        let holders = crate::policy::reach::webhooks_entities(self.db, self.project);
+        if !holders.iter().any(|holder| holder == entity) {
             let message = format!("`{entity}` has no operation `{}`", op.name());
+            let named: Vec<String> = holders.iter().map(|holder| format!("`{holder}`")).collect();
             self.out.push(
                 Diagnostic::new(&rule::SEMANTIC_UNKNOWN_CALLEE, message)
                     .at(span, "not an operation")
-                    .reason(match &holder {
-                        Some(holder) => format!(
-                            "`register_webhook`, `webhooks` and `remove_webhook` belong to the entity whose `webhooks:` lists the events its records' addresses receive, `{holder}`."
+                    .reason(match holders.as_slice() {
+                        [] => "`register_webhook`, `webhooks` and `remove_webhook` belong to an entity whose `webhooks:` lists the events its records' addresses receive, and no entity has one.".to_string(),
+                        _ => format!(
+                            "`register_webhook`, `webhooks` and `remove_webhook` belong to an entity whose `webhooks:` lists the events its records' addresses receive: {}.",
+                            crate::and_list(&named)
                         ),
-                        None => "`register_webhook`, `webhooks` and `remove_webhook` belong to the entity whose `webhooks:` lists the events its records' addresses receive, and no entity has one.".to_string(),
                     })
-                    .next(match &holder {
-                        Some(holder) => format!("Call `{holder}.{}`", op.name()),
-                        None => format!(
+                    .next(match holders.as_slice() {
+                        [holder] => format!("Call `{holder}.{}`", op.name()),
+                        _ => format!(
                             "Add `webhooks: {{ events: [<Event>] }}` to `{entity}`, listing the events its records' addresses receive"
                         ),
                     }),
@@ -1463,7 +1774,10 @@ impl Body<'_> {
         (
             result,
             CallKind::Effect(written.to_string()),
-            Reach::Session(op),
+            Reach::Webhooks {
+                entity: entity.to_string(),
+                op,
+            },
         )
     }
 }

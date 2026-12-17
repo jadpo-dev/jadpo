@@ -48,6 +48,9 @@ var
 # Words the language itself defines: a feature flag's `owner:` (area 16,
 # "Feature flags")
 owner
+# Words the language itself defines: `GrantRevoked`'s `owner_id`, the owner
+# of an OAuth grant (area 11, "Calling with a grant"; chunk K12b)
+owner_id
 # Words the language itself defines: a write's revision, the `Jadpo-Revision`
 # header and its cookie (area 7, "Write revisions"; chunk Q9)
 revision
@@ -129,6 +132,9 @@ subtitle
 # nesting rule name (chunk 5.5o)
 caption
 small
+
+# workerd's config keys, which the local D1 store writes (`serviceName`; chunk Q20)
+service_name
 
 # Rust keywords and ordinary programming vocabulary
 # ordinary English: `configuration.move_name_taken`
@@ -277,6 +283,7 @@ save
 saved
 scan
 score
+searched
 seen
 sent
 settings
@@ -346,6 +353,7 @@ account
 email
 mail
 event
+events
 flag
 flags
 health
@@ -680,3 +688,69 @@ binned
 # area 5's example of a field's rules in the database names an entity `Tool`
 # (chunk Q3c)
 tool
+
+# Programming vocabulary: a record's version, the built-in `RecordVersion`
+# a write checks with `expected_version:` (area 6, "A change made from an old
+# copy"), and every release's and package's version
+version
+
+# Ordinary English and Unicode's vocabulary: a character's general category,
+# which `text`'s operations and the standard types' rules read, beside area 5's
+# shop, whose products each have one (chunk Q15)
+category
+categories
+
+# Ordinary English and programming vocabulary: an HTTP method's verb, a
+# terminal spinner's message and a pause between retries, beside area 11's
+# TwiML, whose verbs include `<Say>` and `<Pause>` (chunk L2d)
+pause
+say
+verb
+verbs
+# The field that holds a published event's payload, as a Jadpo app posts it
+# (`{"id", "type", "data"}`; area 11, "Receiving its events").
+data
+# What a service run beside the app does when it stops and is started again
+# (area 11, "Services"; chunk K11b), and clippy's `cast_precision_loss` and
+# `cast_sign_loss` lints
+restarted
+loss
+
+# Ordinary English, and libphonenumber's number type `MOBILE`, which
+# `PhoneKind` names, beside area 19's phone example, whose customer typed a
+# mobile number (chunk T10)
+mobile
+# Words the language itself defines: an entity's `invitation:` section and
+# its `expires:` part (area 9, "Joining by an invitation"; chunk F3), and
+# the ordinary English the redeeming code says it with
+invitation
+invited
+expires_at
+joining
+joined
+made
+again
+# Ordinary English beside area 9's shared shopping lists (chunk F6): a grant
+# entry, the people chosen to read a list and how it is shared, as the
+# compiler already says them
+entry
+reader
+shared
+sharing
+chosen
+lists
+mine
+flat
+# Words the language itself defines for acting as an OAuth provider (area
+# 8): `OAuthRequest`'s `client_id` and `client_name`, `RegisteredClient`'s
+# `client_secret` and `OAuthClient.register`'s `redirect_uris`, OAuth's own
+# names, which an app's types copy; and `clients`, programming vocabulary
+# the compiler already says
+client_id
+client_name
+client_secret
+redirect_uris
+clients
+# a field RFC 7591 defines, which a registration response carries as
+# `client_id_issued_at` (area 8, "Clients that register themselves"; chunk V9)
+issued_at

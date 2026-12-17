@@ -298,3 +298,43 @@ pub async fn rotation(
     }
     Ok(out)
 }
+
+/// The first of `plans` holding a value sealed with a key `ring` doesn't
+/// have, among its first and last [`jadpo_std::write::KEY_PROBE`] values by
+/// `id` (area 15, "What a restore needs"; chunk O5): what a start that
+/// wasn't given the key a restored backup was sealed with refuses. A plan
+/// written before it had a probe is passed over; a store that can't answer
+/// is named with its error.
+pub async fn missing_key<'p>(
+    host: &dyn Host,
+    plans: &'p [ResealPlan],
+    ring: &KeyRing,
+) -> Result<Option<&'p ResealPlan>, (String, StoreError)> {
+    let (current, previous) = ring.identities().map_err(|_| {
+        (
+            String::new(),
+            StoreError::Fault("the field key isn't 32 bytes".into()),
+        )
+    })?;
+    let identities = [
+        SqlValue::Bytes(current.to_vec()),
+        previous.map_or(SqlValue::Null(SqlType::Bytes), |identity| {
+            SqlValue::Bytes(identity.to_vec())
+        }),
+    ];
+    for plan in plans.iter().filter(|plan| !plan.probe.is_empty()) {
+        // A deployable that holds no connection to its store looks at
+        // nothing there; the one that does looks as it starts.
+        let Some(database) = host.database(&plan.store) else {
+            continue;
+        };
+        let found = database
+            .query_once(&plan.probe, &identities)
+            .await
+            .map_err(|error| (plan.store.clone(), error))?;
+        if !found.is_empty() {
+            return Ok(Some(plan));
+        }
+    }
+    Ok(None)
+}

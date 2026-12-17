@@ -63,8 +63,12 @@ provider {
 ```jadpo check project=e-password-to-provider file=shared/providers/old_directory/v1/types/bind_request.jadpo
 /// A sign-in to check against the directory.
 public type BindRequest = Object {
-    user: Text
-    account_password: Password
+    user: Text {
+        personal: PersonalData.identifying
+    }
+    account_password: Password {
+        personal: PersonalData.identifying
+    }
 }
 ```
 
@@ -128,16 +132,24 @@ issued for this. Keep `crypto.hash_password` of the password here.
 
 ```jadpo fragment
 public type BindRequest = Object {
-    user: Text
-    token: BearerToken
+    user: Text {
+        personal: PersonalData.identifying
+    }
+    token: BearerToken {
+        personal: PersonalData.online
+    }
 }
 ```
 
 ```jadpo check project=e-password-to-provider-token file=shared/providers/old_directory/v1/types/bind_request.jadpo hidden
 /// A sign-in to check against the directory.
 public type BindRequest = Object {
-    user: Text
-    token: BearerToken
+    user: Text {
+        personal: PersonalData.identifying
+    }
+    token: BearerToken {
+        personal: PersonalData.online
+    }
 }
 ```
 
@@ -303,8 +315,12 @@ public resource sign_ons {
 ```jadpo check project=e-password-to-provider-declined file=shared/providers/old_directory/v1/types/bind_request.jadpo hidden
 /// A sign-in to check against the directory.
 public type BindRequest = Object {
-    user: Text
-    account_password: Password
+    user: Text {
+        personal: PersonalData.identifying
+    }
+    account_password: Password {
+        personal: PersonalData.identifying
+    }
 }
 ```
 

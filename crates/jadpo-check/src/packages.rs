@@ -71,7 +71,7 @@ pub const PROPRIETARY: &str = "proprietary";
 
 /// The keys `provider.jadpo`'s `provider { }` may hold (area 11, "How the
 /// API is reached").
-pub const PROVIDER_KEYS: [&str; 19] = [
+pub const PROVIDER_KEYS: [&str; 20] = [
     "protocol",
     "hosts",
     "runs",
@@ -89,6 +89,7 @@ pub const PROVIDER_KEYS: [&str; 19] = [
     "description",
     "aws",
     "credential_header",
+    "credential_field",
     "headers",
     "request_id_header",
 ];
@@ -126,7 +127,22 @@ pub const PROTOCOLS: [&str; 4] = ["json_http", "form_http", "multipart_http", "a
 
 /// How a provider's credential is sent: `CredentialScheme.<name>` (area
 /// 11, "How the API is reached").
-pub const CREDENTIAL_SCHEMES: [&str; 4] = ["bearer", "header", "basic", "aws_sigv4"];
+pub const CREDENTIAL_SCHEMES: [&str; 5] = ["bearer", "header", "basic", "aws_sigv4", "form_field"];
+
+/// The longest name `credential_field:` gives a form field (chunk C5b).
+pub const CREDENTIAL_FIELD_LIMIT: usize = 64;
+
+/// Whether `name` can be the form field `CredentialScheme.form_field`
+/// sends the credential in: 1 to 64 letters, digits, `_`, `-` and `.`, so
+/// it is one field as every form reader takes it, never brackets that
+/// would read as an object's member (chunk C5b).
+pub fn credential_field_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= CREDENTIAL_FIELD_LIMIT
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
 
 /// The keys of `hosts:`.
 pub const HOST_KEYS: [&str; 2] = ["live", "sandbox"];
@@ -134,8 +150,9 @@ pub const HOST_KEYS: [&str; 2] = ["live", "sandbox"];
 /// The keys of `webhooks:` (area 11, "Receiving from outside"; chunk
 /// 7.7): how the provider signs them, the header one scheme reads, and
 /// where each event's id, type and time are in the body; and
-/// `handshake:`, how the provider checks an address first (chunk 7.7b).
-pub const WEBHOOK_KEYS: [&str; 7] = [
+/// `handshake:`, how the provider checks an address first (chunk 7.7b);
+/// and `reply_format:`, how a reply is written (chunk L2d).
+pub const WEBHOOK_KEYS: [&str; 8] = [
     "check",
     "header",
     "event_id",
@@ -143,7 +160,13 @@ pub const WEBHOOK_KEYS: [&str; 7] = [
     "occurred_at",
     "handshake",
     "request_id_header",
+    "reply_format",
 ];
+
+/// The formats `webhooks: { reply_format: }` names, after `ReplyFormat.`
+/// (area 11, "Replies in XML"; chunk L2d): a reply is the package's JSON
+/// unless its provider takes XML.
+pub const REPLY_FORMATS: [&str; 2] = ["json", "xml"];
 
 /// The keys of `idempotency:`.
 pub const IDEMPOTENCY_KEYS: [&str; 7] = [
@@ -756,9 +779,13 @@ fn provider(db: &dyn Db, project: Project, package: &Package, out: &mut Vec<Diag
                     );
                 }
             }
-            "runs" => nested_keys(&path, &key, &member, &RUNS_KEYS, out),
+            "runs" => {
+                nested_keys(&path, &key, &member, &RUNS_KEYS, out);
+                runs(&path, &member, out);
+            }
             "aws" => nested_keys(&path, &key, &member, &AWS_KEYS, out),
             "webhooks" => webhooks(&path, &member, out),
+            "oauth" => oauth(&path, &decl, &member, out),
             "max_concurrent" if crate::connections::whole(&member).is_none() => out.push(
                 Diagnostic::new(
                     &rule::PACKAGE_PROVIDER_INVALID,
@@ -773,6 +800,7 @@ fn provider(db: &dyn Db, project: Project, package: &Package, out: &mut Vec<Diag
             ),
             "settings" => crate::connections::provider_settings(&path, &member, out),
             "credential_header" => credential_header(&path, &member, out),
+            "credential_field" => credential_field(&path, &member, out),
             "request_id_header" => request_id_header(&path, &member, "provider", out),
             "headers" => headers(&path, &member, out),
             "imported" => {
@@ -808,6 +836,7 @@ fn provider(db: &dyn Db, project: Project, package: &Package, out: &mut Vec<Diag
     }
     aws_needs(&path, &decl, out);
     header_needs(&path, &decl, out);
+    field_needs(&path, &decl, out);
     host_placeholders(&path, &decl, out);
     if let (Some(hosts), Some(_)) = (seen.get("hosts"), seen.get("runs")) {
         out.push(
@@ -819,6 +848,106 @@ fn provider(db: &dyn Db, project: Project, package: &Package, out: &mut Vec<Diag
             .reason("Where an API is comes from exactly one place: `hosts:` when it is on the internet, `runs:` when Jadpo runs it in a container, or neither when the app gives `host:` on the connection.")
             .next("Keep `hosts:` or `runs:`, and remove the other"),
         );
+    }
+}
+
+/// `runs:` (area 11, "Services"; chunk K11): the image Jadpo runs,
+/// pinned by its digest so the package's own digest pins exactly what
+/// runs; the port it listens on inside its container; and the hosts it
+/// asks to reach, each a host's name alone.
+fn runs(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>) {
+    let members = tree::members(member.block());
+    let span = node_span(path, member.syntax());
+    let value_span = |inner: &ast::Member| {
+        inner.value().map_or_else(
+            || node_span(path, inner.syntax()),
+            |value| node_span(path, value.syntax()),
+        )
+    };
+    let find = |key: &str| {
+        members
+            .iter()
+            .find(|(name, _)| tree::name_text(name).as_deref() == Some(key))
+            .map(|(_, inner)| inner)
+    };
+    match find("image") {
+        Some(inner) => {
+            let text = match inner.value().as_ref().map(crate::types::Const::from_expr) {
+                Some(crate::types::Const::Str(text)) => Some(text),
+                _ => None,
+            };
+            if text.as_deref().and_then(jadpo_std::services::pinned).is_none() {
+                let shown = text.unwrap_or_else(|| {
+                    inner
+                        .value()
+                        .map(|value| tree::written(value.syntax()))
+                        .unwrap_or_default()
+                });
+                out.push(
+                    Diagnostic::new(
+                        &rule::PACKAGE_PROVIDER_INVALID,
+                        format!("`{shown}` isn't pinned by its digest"),
+                    )
+                    .at(value_span(inner), "no digest")
+                    .reason("A service's `image:` is the image's name with its digest, `<name>:<tag>@sha256:<64 hex digits>`, so the package's own digest pins exactly what runs and an upgrade can't swap in another image unseen.")
+                    .next("Write the image with the digest its registry gives for the tag, such as `image: \"gotenberg/gotenberg:8@sha256:<digest>\"`"),
+                );
+            }
+        }
+        None => out.push(
+            Diagnostic::new(&rule::PACKAGE_PROVIDER_INVALID, "`runs:` doesn't give `image:`")
+                .at(span.clone(), "no `image:`")
+                .reason("`runs:` names the container image Jadpo starts for the provider, pinned by its digest.")
+                .next("Add `image: \"<name>:<tag>@sha256:<digest>\"`"),
+        ),
+    }
+    match find("port") {
+        Some(inner) => {
+            if crate::connections::whole(inner).is_none_or(|port| !(1..=65535).contains(&port)) {
+                out.push(
+                    Diagnostic::new(
+                        &rule::PACKAGE_PROVIDER_INVALID,
+                        "`port:` must be a port from 1 to 65535",
+                    )
+                    .at(value_span(inner), "not a port")
+                    .reason("`port:` is the port the service listens on inside its container; Jadpo publishes it and hands the connection the address, so two packages may both use 3000.")
+                    .next("Write the port the image's documentation gives, such as `port: 3000`"),
+                );
+            }
+        }
+        None => out.push(
+            Diagnostic::new(&rule::PACKAGE_PROVIDER_INVALID, "`runs:` doesn't give `port:`")
+                .at(span, "no `port:`")
+                .reason("`port:` is the port the service listens on inside its container, which Jadpo publishes and hands the connection.")
+                .next("Add `port:` with the port the image's documentation gives, such as `port: 3000`"),
+        ),
+    }
+    if let Some(inner) = find("asks") {
+        let hosts = match inner.value().as_ref().map(crate::types::Const::from_expr) {
+            Some(crate::types::Const::List(items)) => items
+                .into_iter()
+                .map(|item| match item {
+                    crate::types::Const::Str(text) => Some(text),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>(),
+            _ => None,
+        };
+        let bad = match &hosts {
+            None => Some("`asks:` isn't a list of hosts' names".to_string()),
+            Some(hosts) => hosts
+                .iter()
+                .find(|host| !jadpo_std::services::host_name(host))
+                .map(|host| format!("`{host}` isn't a host's name")),
+        };
+        if let Some(bad) = bad {
+            out.push(
+                Diagnostic::new(&rule::PACKAGE_PROVIDER_INVALID, bad)
+                    .at(value_span(inner), "not hosts' names")
+                    .reason("`asks:` lists the hosts the service needs to reach, each a host's name alone with no scheme, port, path or wildcard; the app grants each with `outbound:` on its connection.")
+                    .next("Write each host's name as text, such as `asks: [\"fonts.googleapis.com\"]`"),
+            );
+        }
     }
 }
 
@@ -847,6 +976,30 @@ fn credential_header(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>
             .at(span, "not a header's name")
             .reason("`CredentialScheme.header` sends the connection's credential in the header `credential_header:` names, as the provider's documentation spells it, and never in one the driver writes itself (`Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Host`).")
             .next("Write the header's name as text, such as `credential_header: \"x-api-key\"`"),
+        );
+    }
+}
+
+/// `credential_field:` (chunk C5b): the field of a form-encoded body
+/// `CredentialScheme.form_field` sends the credential in.
+fn credential_field(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>) {
+    let span = member.value().map_or_else(
+        || node_span(path, member.syntax()),
+        |value| node_span(path, value.syntax()),
+    );
+    let fits = matches!(
+        member.value().as_ref().map(crate::types::Const::from_expr),
+        Some(crate::types::Const::Str(name)) if credential_field_name(&name)
+    );
+    if !fits {
+        out.push(
+            Diagnostic::new(
+                &rule::PACKAGE_PROVIDER_INVALID,
+                "`credential_field:` isn't a field the credential can go in",
+            )
+            .at(span, "not a form field's name")
+            .reason("`CredentialScheme.form_field` sends the connection's credential as the field of each request's form-encoded body that `credential_field:` names, as the provider's documentation spells it: 1 to 64 letters, digits, `_`, `-` and `.`.")
+            .next("Write the field's name as text, such as `credential_field: \"secret\"`"),
         );
     }
 }
@@ -1041,6 +1194,61 @@ fn header_needs(path: &str, decl: &ast::SingletonDecl, out: &mut Vec<Diagnostic>
     }
 }
 
+/// `CredentialScheme.form_field` names its field with `credential_field:`,
+/// and only it does; and it sends its bodies form-encoded, since the
+/// credential is one of their fields (chunk C5b).
+fn field_needs(path: &str, decl: &ast::SingletonDecl, out: &mut Vec<Diagnostic>) {
+    let members = tree::members(decl.member_list());
+    let find = |key: &str| {
+        members
+            .iter()
+            .find(|(name, _)| tree::name_text(name).as_deref() == Some(key))
+            .map(|(_, member)| member)
+    };
+    let written = |key: &str| {
+        find(key)
+            .and_then(ast::Member::value)
+            .map(|value| tree::written(value.syntax()))
+    };
+    let field = written("credential").as_deref() == Some("CredentialScheme.form_field");
+    match (field, find("credential_field")) {
+        (true, None) => out.push(
+            Diagnostic::new(
+                &rule::PACKAGE_PROVIDER_INVALID,
+                "`provider` doesn't give `credential_field:`",
+            )
+            .at(node_span(path, decl.syntax()), "no `credential_field:`")
+            .reason("`CredentialScheme.form_field` sends the credential as a field of the request's body, which `credential_field:` names.")
+            .next("Add `credential_field: \"<name>\"`, the field the provider's documentation names, such as `\"secret\"`"),
+        ),
+        (false, Some(member)) => out.push(
+            Diagnostic::new(
+                &rule::PACKAGE_PROVIDER_INVALID,
+                "`credential_field:` goes with `CredentialScheme.form_field` alone",
+            )
+            .at(node_span(path, member.syntax()), "no form field credential")
+            .reason("Only `CredentialScheme.form_field` sends the credential as a field of the request's body; the other schemes send it in a header.")
+            .next("Remove `credential_field:`, or write `credential: CredentialScheme.form_field`"),
+        ),
+        _ => {}
+    }
+    if field && written("protocol").as_deref() != Some("Protocol.form_http") {
+        let span = find("protocol").map_or_else(
+            || node_span(path, decl.syntax()),
+            |member| node_span(path, member.syntax()),
+        );
+        out.push(
+            Diagnostic::new(
+                &rule::PACKAGE_PROVIDER_INVALID,
+                "`CredentialScheme.form_field` needs `protocol: Protocol.form_http`",
+            )
+            .at(span, "not form-encoded")
+            .reason("The credential goes as a field of a form-encoded body (`application/x-www-form-urlencoded`), so every request's body is one.")
+            .next("Write `protocol: Protocol.form_http`"),
+        );
+    }
+}
+
 /// What an AWS API needs of `aws:` (chunk 7.7c): `target:` for
 /// `Protocol.aws_json`, which names each operation under it, and
 /// `service:` for `CredentialScheme.aws_sigv4`, which signs for it.
@@ -1107,6 +1315,104 @@ fn aws_needs(path: &str, decl: &ast::SingletonDecl, out: &mut Vec<Diagnostic>) {
 /// and only for it, `event_id:` and `event_type:` given, and each place in
 /// the body a dotted path; `handshake:` one of the built-in handshakes,
 /// signed as its provider's scheme signs it (chunk 7.7b).
+/// The keys of `oauth:` (area 11, "OAuth grants"; chunk K12): where the
+/// browser asks the owner's consent, where the code is exchanged for
+/// tokens and where a token is revoked.
+pub const OAUTH_KEYS: [&str; 3] = ["authorize", "token", "revoke"];
+
+/// `oauth: { authorize: token: revoke: }` (chunk K12): a block of the
+/// provider's HTTPS addresses, the first two required, beside the bearer
+/// scheme the grant's access token is sent with (RFC 6750).
+fn oauth(path: &str, decl: &ast::SingletonDecl, member: &ast::Member, out: &mut Vec<Diagnostic>) {
+    let span = node_span(path, member.syntax());
+    let shape = "Write `oauth: { authorize: \"https://...\"  token: \"https://...\" }`, with `revoke:` where the provider takes a revocation";
+    let reason = "`oauth:` gives the provider's OAuth addresses, as its documentation names them: `authorize:`, where the browser asks the owner's consent; `token:`, where a code is exchanged for tokens; and `revoke:`, where a token is revoked, when the provider takes one. Each is an HTTPS address.";
+    if member.block().is_none() {
+        out.push(
+            Diagnostic::new(&rule::PACKAGE_PROVIDER_INVALID, "`oauth:` isn't a block")
+                .at(span, "not a block")
+                .reason(reason)
+                .next(shape),
+        );
+        return;
+    }
+    nested_keys(path, "oauth", member, &OAUTH_KEYS, out);
+    let members = tree::members(member.block());
+    for key in OAUTH_KEYS {
+        let found = members
+            .iter()
+            .find(|(name, _)| tree::name_text(name).as_deref() == Some(key));
+        let Some((_, inner)) = found else {
+            if key != "revoke" {
+                out.push(
+                    Diagnostic::new(
+                        &rule::PACKAGE_PROVIDER_INVALID,
+                        format!("`oauth:` doesn't give `{key}:`"),
+                    )
+                    .at(span.clone(), format!("no `{key}:`"))
+                    .reason(reason)
+                    .next(shape),
+                );
+            }
+            continue;
+        };
+        let value_span = inner.value().map_or_else(
+            || node_span(path, inner.syntax()),
+            |value| node_span(path, value.syntax()),
+        );
+        let address = match inner.value().as_ref().map(crate::types::Const::from_expr) {
+            Some(crate::types::Const::Str(text)) => Some(text),
+            _ => None,
+        };
+        if !address.as_deref().is_some_and(oauth_address) {
+            out.push(
+                Diagnostic::new(
+                    &rule::PACKAGE_PROVIDER_INVALID,
+                    format!("`oauth:`'s `{key}:` isn't an HTTPS address"),
+                )
+                .at(value_span, "not an HTTPS address")
+                .reason(reason)
+                .next(format!(
+                    "Write `{key}: \"https://...\"`, the address the provider's documentation gives"
+                )),
+            );
+        }
+    }
+    let bearer = tree::members(decl.member_list())
+        .iter()
+        .any(|(name, inner)| {
+            tree::name_text(name).as_deref() == Some("credential")
+                && inner
+                    .value()
+                    .is_some_and(|value| tree::written(value.syntax()) == "CredentialScheme.bearer")
+        });
+    if !bearer {
+        out.push(
+            Diagnostic::new(
+                &rule::PACKAGE_PROVIDER_INVALID,
+                "`oauth:` needs `credential: CredentialScheme.bearer`",
+            )
+            .at(span, "no bearer scheme")
+            .reason("A grant's access token is sent with each call as a bearer token, as RFC 6750 says, so a provider that connects through `oauth:` names that scheme.")
+            .next("Add `credential: CredentialScheme.bearer` to `provider { }`"),
+        );
+    }
+}
+
+/// Whether `address` is an HTTPS address with a host and nothing a
+/// browser or a client could read otherwise: no whitespace, no fragment,
+/// no credentials before the host.
+pub fn oauth_address(address: &str) -> bool {
+    let Some(rest) = address.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?']).next().unwrap_or_default();
+    !host.is_empty()
+        && !host.contains('@')
+        && !address.contains('#')
+        && address.bytes().all(|b| b.is_ascii_graphic())
+}
+
 fn webhooks(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>) {
     use jadpo_std::provider::SignatureScheme;
     let span = node_span(path, member.syntax());
@@ -1252,6 +1558,24 @@ fn webhooks(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>) {
                     );
                 }
             }
+        }
+    }
+    if let Some(inner) = find("reply_format") {
+        let written = inner
+            .value()
+            .map(|value| tree::written(value.syntax()))
+            .unwrap_or_default();
+        let named = written.strip_prefix("ReplyFormat.").unwrap_or_default();
+        if !REPLY_FORMATS.contains(&named) {
+            out.push(
+                Diagnostic::new(
+                    &rule::PACKAGE_PROVIDER_INVALID,
+                    format!("`{written}` isn't a reply format"),
+                )
+                .at(value_span(inner), "not a reply format")
+                .reason("`reply_format:` says how the runtime writes a reply its provider waits for: `ReplyFormat.json`, the package's JSON, which is what it is when left out, or `ReplyFormat.xml`, as Twilio takes TwiML.")
+                .next("Write `reply_format: ReplyFormat.xml`, or remove it for JSON"),
+            );
         }
     }
     if let Some(inner) = find("handshake") {
@@ -1491,7 +1815,8 @@ fn locked(
     let digest = match &line.source {
         Source::Registry { digest, .. }
         | Source::Git { digest, .. }
-        | Source::Path { digest, .. } => digest,
+        | Source::Path { digest, .. }
+        | Source::App { digest, .. } => digest,
         Source::Link { .. } => return,
     };
     let now = digest_of(db, project, home);
@@ -1531,7 +1856,7 @@ fn locked(
         licence_span: Some(span),
     }) = index
         && licence == PROPRIETARY
-        && !matches!(line.source, Source::Git { .. })
+        && !matches!(line.source, Source::Git { .. } | Source::App { .. })
     {
         out.push(
             Diagnostic::new(
@@ -1542,7 +1867,7 @@ fn locked(
                 ),
             )
             .at(span.clone(), "proprietary")
-            .reason("Only a package installed from git, a company's private package, may be `Licence.proprietary`; the registry and other sources carry packages others may use.")
+            .reason("Only a company's private package may be `Licence.proprietary`: one installed from git, or made from another Jadpo app's API; the registry and other sources carry packages others may use.")
             .next("Install the package from its git repository, or publish it under one of the open licences"),
         );
     }

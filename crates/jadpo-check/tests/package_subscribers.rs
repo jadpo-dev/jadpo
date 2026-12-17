@@ -44,7 +44,7 @@ fn package(files: &[(&str, Option<&str>)]) -> Vec<(String, String)> {
         ),
         (
             "types/subscription_asked.jadpo",
-            "/// Which subscription to look up.\ntype SubscriptionAsked = Object {\n    id: Reference\n}\n",
+            "/// Which subscription to look up.\ntype SubscriptionAsked = Object {\n    id: Reference {\n        personal: none\n    }\n}\n",
         ),
         (
             "types/subscription.jadpo",

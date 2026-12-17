@@ -156,6 +156,7 @@ pub const NAMES: &[&str] = &[
     "Facts",
     "HostFact",
     "PersonalDataFact",
+    "NotPersonalFact",
     "FailureFact",
     "StandardCandidate",
     "ChangeEntry",
@@ -235,6 +236,7 @@ pub fn named(name: &str) -> Option<Shape> {
             field("hosts", list(Named("HostFact"))),
             field("changing_calls", list(plain())),
             field("personal_data", list(Named("PersonalDataFact"))),
+            field("not_personal", list(Named("NotPersonalFact"))),
             field("erasure", Bool),
             field("storable_types", list(plain())),
             field("failures", list(Named("FailureFact"))),
@@ -252,6 +254,11 @@ pub fn named(name: &str) -> Option<Shape> {
             field("operation", plain()),
             field("categories", list(plain())),
             field("decided_only", Bool),
+        ]),
+        "NotPersonalFact" => object(vec![
+            field("field", plain()),
+            field("host", plain()),
+            field("operation", plain()),
         ]),
         "FailureFact" => object(vec![
             field("declaration", plain()),

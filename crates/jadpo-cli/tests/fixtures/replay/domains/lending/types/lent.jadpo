@@ -1,0 +1,5 @@
+/// A book lent, with the code its borrower gives back.
+type Lent = Output {
+    title: Text
+    code: Text
+}

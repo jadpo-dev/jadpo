@@ -66,6 +66,7 @@ use jadpo_runtime::http::address::Target;
 use jadpo_runtime::http::{Request, Response};
 use jadpo_runtime::schedules::Ticked;
 use jadpo_runtime::serve::Serving;
+use jadpo_runtime::telemetry::unsent::{InMemory, Unsent};
 use jadpo_runtime::{Database, Executor, Host, LocalFuture};
 use jadpo_std::{ScheduleTrigger, Unreadable};
 use serde_json::{Value, json};
@@ -116,6 +117,9 @@ pub fn run(deployable: &Deployable) -> ExitCode {
     // schedules").
     crate::name_instance();
     let log = Log::new(deployable.stamp, standard_output);
+    // A panic is logged as `runtime.panicked`, its frame the part of
+    // Jadpo it happened in, never its message (area 17).
+    log.on_panic();
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     let outcome = match Command::read(&arguments) {
         Some(Command::Serve) => start(deployable, &log).map(|()| ExitCode::SUCCESS),
@@ -178,10 +182,17 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
     if !stop.load(Ordering::SeqCst) {
         replay_erasures(&program, &stop, log)?;
     }
+    if !stop.load(Ordering::SeqCst) {
+        check_field_keys(&program, &stop)?;
+    }
     if stop.load(Ordering::SeqCst) {
         log.event("runtime.stopped", []);
         return Ok(());
     }
+    let values = Arc::new(values);
+    // Its services, started before it listens so its first calls find
+    // them (area 11, "Services"; chunk K11b).
+    let services = crate::deployable_services::start(deployable, &program, &values, *log);
     let listener = TcpListener::bind(address).map_err(|error| {
         vec![problem(
             "listen_failed",
@@ -189,14 +200,17 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
         )]
     })?;
     let workers = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let unsent = telemetry_unsent(deployable, &program, &values, log);
     let server = serve(
         listener,
         workers,
         handlers(
             deployable.program,
-            Arc::new(values),
+            Arc::clone(&values),
             *log,
             trigger == ScheduleTrigger::Native,
+            unsent,
+            services.addresses(),
         ),
     )
     .map_err(|error| {
@@ -216,12 +230,15 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
                 "log_hash_key",
                 Value::from(jadpo_runtime::logging::key_source(&NativeHost::new())),
             ),
+            ("services", services.started()),
         ],
     );
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(50));
     }
     server.stop();
+    // Once nothing more calls them, the services it started are removed.
+    drop(services);
     log.event("runtime.stopped", []);
     Ok(())
 }
@@ -249,7 +266,7 @@ fn watched() -> Result<Arc<AtomicBool>, Vec<Value>> {
 /// what it holds, and it ends with `runtime.stopped`.
 fn tick(deployable: &Deployable, log: &Log) -> Result<ExitCode, Vec<Value>> {
     let stop = watched()?;
-    let (program, _) = configured(deployable)?;
+    let (program, values) = configured(deployable)?;
     let runtime = Runtime::new().map_err(|error| {
         vec![problem(
             "runtime",
@@ -285,7 +302,24 @@ fn tick(deployable: &Deployable, log: &Log) -> Result<ExitCode, Vec<Value>> {
         return Err(stores.problems);
     }
     let logged = Rc::new(Logged::new(*log, drivers.unbuilt()));
-    let host = Rc::new(NativeHost::new().with_drivers(drivers).with_log(*log));
+    // Its runs', deliveries' and its own telemetry, sent before it ends,
+    // what the collector can't be sent kept in the folder a server's
+    // workers share (chunk O7).
+    let unsent = telemetry_unsent(deployable, &program, &values, log);
+    let environment = |name: &str| std::env::var(name).ok();
+    let telemetry = jadpo_runtime::deployable::telemetry(
+        &program,
+        &values,
+        &environment,
+        &log.stamp(),
+        Rc::new(crate::fetch::NativeFetch::new()),
+        unsent.map(|unsent| Rc::new(unsent) as Rc<dyn Unsent>),
+    );
+    let mut host = NativeHost::new().with_drivers(drivers).with_log(*log);
+    if let Some(telemetry) = telemetry {
+        host = host.with_telemetry(Rc::new(telemetry));
+    }
+    let host = Rc::new(host);
     // A tick is a start like any other: the scheduler's next run tries again.
     let replay = jadpo_runtime::deployable::replay_erasures(&*host, program.plan(), log);
     match unless_stopped(&runtime, &stop, replay) {
@@ -341,15 +375,50 @@ fn tick_code(ticked: Option<&Ticked>) -> u8 {
     }
 }
 
+/// What the program keeps while its collector can't be reached, shared by
+/// every worker (area 16, "When the collector can't be reached"; chunk
+/// O6): its folder on disk, or memory when the folder can't be used,
+/// which is logged as `telemetry.unsent_in_memory`. `None` when it sends
+/// no telemetry.
+pub(crate) fn telemetry_unsent(
+    deployable: &Deployable,
+    program: &Program,
+    values: &ConfigValues,
+    log: &Log,
+) -> Option<Arc<dyn Unsent + Send + Sync>> {
+    let environment = |name: &str| std::env::var(name).ok();
+    let (endpoint, headers) =
+        jadpo_runtime::deployable::telemetry_destination(program, values, &environment)?;
+    let base = environment(crate::unsent::FOLDER_VARIABLE);
+    let folder = crate::unsent::folder(
+        base.as_deref(),
+        deployable.stamp.deployable,
+        &endpoint,
+        &headers,
+    );
+    match crate::unsent::OnDisk::at(&folder, crate::unsent::DISK_BOUND) {
+        Ok(disk) => Some(Arc::new(disk)),
+        Err(why) => {
+            log.event(
+                "telemetry.unsent_in_memory",
+                [("message", Value::from(why))],
+            );
+            Some(Arc::new(InMemory::default()))
+        }
+    }
+}
+
 /// Each worker's handler: the program on the worker's thread with the
 /// settings the start read, its drivers built there by the factory, served
 /// through `Serving` on its `NativeHost`, and ticked by the server's own
-/// timer when `timed`.
+/// timer when `timed`; what its telemetry can't send kept in `unsent`.
 fn handlers(
     program: fn() -> Result<Program, Unreadable>,
     values: Arc<ConfigValues>,
     log: Log,
     timed: bool,
+    unsent: Option<Arc<dyn Unsent + Send + Sync>>,
+    services: crate::services::Addresses,
 ) -> MakeHandler {
     Arc::new(move |worker: &WorkerThread| -> Box<dyn Handler> {
         // The plan decoded once for the process, which `start` has
@@ -382,12 +451,16 @@ fn handlers(
             &environment,
             &log.stamp(),
             Rc::new(crate::fetch::NativeFetch::new()),
+            unsent
+                .clone()
+                .map(|unsent| Rc::new(unsent) as Rc<dyn Unsent>),
         );
         let program: Rc<dyn Executor> = Rc::new(program);
         let mut host = worker
             .host()
             .with_drivers(drivers)
             .with_log(log)
+            .with_services(services.clone())
             .counting_in(store.as_deref());
         if let Some(telemetry) = telemetry {
             host = host.with_telemetry(Rc::new(telemetry));
@@ -507,6 +580,35 @@ fn replay_erasures(program: &Program, stop: &AtomicBool, log: &Log) -> Result<()
             }
             Some(Err(stopped)) => return Err(vec![replay_problem(&stopped)]),
         }
+    }
+}
+
+/// Checks the field key it was given opens what each sealed field holds,
+/// before anything is served (area 15, "What a restore needs"; chunk O5): a
+/// restored backup sealed with a key it wasn't given stops the start.
+fn check_field_keys(program: &Program, stop: &AtomicBool) -> Result<(), Vec<Value>> {
+    let Some(started) = program.started() else {
+        return Ok(());
+    };
+    if started.field_ring().is_none() || program.plan().reseals.is_empty() {
+        return Ok(());
+    }
+    let runtime = Runtime::new().map_err(|error| {
+        vec![problem(
+            "runtime",
+            format!("Its runtime couldn't start: {error}."),
+        )]
+    })?;
+    let drivers = Drivers::build(
+        &program.runtime().connections,
+        &started,
+        &deployable_supplies(),
+    );
+    let host = NativeHost::new().with_drivers(drivers);
+    let checked = jadpo_runtime::deployable::check_field_keys(&host, program.plan(), &started);
+    match unless_stopped(&runtime, stop, checked) {
+        None | Some(Ok(())) => Ok(()),
+        Some(Err(problem)) => Err(vec![problem]),
     }
 }
 

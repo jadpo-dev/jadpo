@@ -31,6 +31,9 @@ pub enum Found {
     Health { ready: bool },
     /// The webhook at this place in the program's webhooks.
     Webhook(u32),
+    /// The erasure log, served to a backup service's own key (area 15,
+    /// "What a backup service reads"; chunk O5).
+    ErasureLog,
     /// No route has this path.
     NotFound,
     /// Routes have this path: `route` the one for the method, by its
@@ -82,6 +85,7 @@ impl Methods {
 enum Own {
     Health { ready: bool },
     Webhook(u32),
+    ErasureLog,
 }
 
 #[derive(Debug, Default)]
@@ -108,6 +112,11 @@ pub struct Routes {
     webhooks: Vec<Arc<str>>,
     /// `GET /health/live` and `GET /health/ready`.
     health: [Arc<str>; 2],
+    /// `GET /privacy/erasure-log`, when the program serves it.
+    erasure_log: Option<Arc<str>>,
+    /// How many places a request's path names its route among: the
+    /// routes, then the webhooks' (area 16, "Path IDs"; chunk E1c).
+    path_places: u32,
 }
 
 impl Default for Routes {
@@ -141,6 +150,10 @@ impl Routes {
                 Arc::from("GET /health/live"),
                 Arc::from("GET /health/ready"),
             ],
+            erasure_log: None,
+            path_places: u32::try_from(table.routes.len())
+                .unwrap_or(u32::MAX)
+                .saturating_add(jadpo_std::path_ids::webhook_place_count(webhooks)),
         };
         // Health first, then each webhook in order: the first to take a
         // path keeps it, as the first found always answered.
@@ -157,6 +170,10 @@ impl Routes {
             }
         }
         for (number, route) in (0u32..).zip(&table.routes) {
+            // A tool's route is called by its MCP endpoint alone.
+            if table.is_tool(number) {
+                continue;
+            }
             let mut at = 0;
             for segment in &route.segments {
                 at = match segment {
@@ -234,6 +251,7 @@ impl Routes {
         match walk.own {
             Some(Own::Health { ready }) => Found::Health { ready },
             Some(Own::Webhook(at)) => Found::Webhook(at),
+            Some(Own::ErasureLog) => Found::ErasureLog,
             None if walk.allow.is_empty() => Found::NotFound,
             None => Found::Route {
                 route: walk.route,
@@ -296,9 +314,33 @@ impl Routes {
         self.labels.get(route as usize).cloned()
     }
 
+    /// How many places a request's path names its route among: the
+    /// routes, then each webhook's places
+    /// (`jadpo_std::path_ids::webhook_places`).
+    pub fn path_places(&self) -> u32 {
+        self.path_places
+    }
+
     /// Webhook `at`'s label, `POST /webhooks/payments`.
     pub fn webhook_label(&self, at: u32) -> Option<Arc<str>> {
         self.webhooks.get(at as usize).cloned()
+    }
+
+    /// The trie with the erasure log's path, `path`, answered by the
+    /// runtime ahead of any route but health's, which come first.
+    pub fn with_erasure_log(mut self, path: &[String]) -> Routes {
+        let at = self.fixed_path(path.iter().map(String::as_str));
+        if let Some(node) = self.nodes.get_mut(at) {
+            node.own.get_or_insert(Own::ErasureLog);
+        }
+        let shown: String = path.iter().map(|text| format!("/{text}")).collect();
+        self.erasure_log = Some(Arc::from(format!("GET {shown}")));
+        self
+    }
+
+    /// `GET /privacy/erasure-log`, when it is served.
+    pub fn erasure_log_label(&self) -> Option<Arc<str>> {
+        self.erasure_log.clone()
     }
 
     /// `GET /health/ready` when `ready`, else `GET /health/live`.
@@ -434,6 +476,7 @@ mod tests {
             authentication: Authentication::Public,
             caller: None,
             confirm: false,
+            bot_check: false,
             rate_limit: None,
             file: "routes.jadpo".into(),
             line: 1,
@@ -502,7 +545,7 @@ mod tests {
         };
         let matching: Vec<(u32, &RoutePlan)> = (0u32..)
             .zip(&table.routes)
-            .filter(|(_, route)| matches(route))
+            .filter(|(number, route)| !table.is_tool(*number) && matches(route))
             .collect();
         if matching.is_empty() {
             return Found::NotFound;

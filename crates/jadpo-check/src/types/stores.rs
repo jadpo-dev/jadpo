@@ -43,9 +43,9 @@ pub enum Reach {
     /// A read of either: `sessions.tokens` or `Service.keys`.
     ReadsSessions(bool),
     /// A write to the addresses customers register for outgoing webhooks,
-    /// beside the records registering them, or with `false` a read of
-    /// them (area 16; chunk C1b).
-    Addresses(bool),
+    /// beside the records of the entity named registering them, or with
+    /// `false` a read of them (area 16; chunks C1b and C1c).
+    Addresses(String, bool),
     /// `batches.each` walking a query, by name (area 12): its run is kept
     /// in the query's store, which its items' writes and its position
     /// commit to together, so starting it writes that store.
@@ -61,10 +61,11 @@ pub enum Reach {
 fn reaches_of(fact: &Fact) -> Vec<Reach> {
     vec![match fact {
         Fact::Writes(write) => Reach::Writes(write.entity.clone()),
+        Fact::Redeems(entity) => Reach::Writes(entity.clone()),
         Fact::Action(callee) => Reach::Calls(callee.name().to_string()),
         Fact::Gets(entity) | Fact::LooksUp(entity) => Reach::Reads(entity.clone()),
         Fact::Queries(query) => Reach::Queries(query.clone()),
-        Fact::Session(op) if op.on_webhooks() => Reach::Addresses(!op.reads_only()),
+        Fact::Webhooks(entity, op) => Reach::Addresses(entity.clone(), !op.reads_only()),
         Fact::Session(op) if op.reads_only() => Reach::ReadsSessions(op.on_service()),
         Fact::Session(op) => Reach::Sessions(op.on_service()),
         Fact::Batch(batch) => {
@@ -203,8 +204,9 @@ pub fn file_run_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagn
             continue;
         };
         // A provider's list walked with an `each:` action that makes
-        // outside calls would need each item read on its own, which a
-        // provider's page can't give (chunk J2).
+        // outside calls is taken one item at a time, each item's calls
+        // keyed by its `id` and the run's place kept by it (chunk J6): a
+        // list whose items have none can't be.
         for (fact, (start, end)) in facts_at(&checked.body) {
             let Fact::Batch(batch) = fact else { continue };
             let Some(each) = batch.each.as_ref().filter(|_| batch.listed) else {
@@ -213,18 +215,29 @@ pub fn file_run_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagn
             if outside.get(each).is_none_or(|found| found.calls.is_none()) {
                 continue;
             }
-            out.push(
-                Diagnostic::new(
-                    &rule::TOOLCHAIN_NOT_BUILT_YET,
-                    "`batches.each` over a provider's list with an `each:` action that makes outside calls isn't built yet",
-                )
-                .at(Span::new(path, start, end), "declared, not built")
-                .reason(format!(
-                    "An item whose action makes outside calls is a batch of its own, read on its own as it is run, and a provider's list is asked for a page at a time; `{}` makes outside calls.",
-                    each.name()
-                ))
-                .next("Emit an event for each item in `each:`'s action, and make the calls in its subscriber, for now"),
-            );
+            for list in &checked.unkeyed_lists {
+                if list.start < start || list.end > end {
+                    continue;
+                }
+                out.push(
+                    Diagnostic::new(
+                        &rule::TYPE_BATCH_FROM_INVALID,
+                        format!(
+                            "`batches.each` can't take `{}`'s items one at a time: {}",
+                            list.operation, list.why
+                        ),
+                    )
+                    .at(Span::new(path, list.start, list.end), "items with no `id`")
+                    .reason(format!(
+                        "`{}` makes outside calls, so the run takes each item as a batch of its own: the item's calls are keyed by the run and the item's `id`, and a run taken up partway through a page asks for it again and carries on after the item it did last, found by its `id`. So the list's item type needs an `id` field that every item has, holding text, a whole number or a `Uuid`.",
+                        each.name()
+                    ))
+                    .next(format!(
+                        "Give `{}` an `id` field holding the provider's own ID for each item, with `wire_name:` when the provider spells it another way",
+                        list.item
+                    )),
+                );
+            }
         }
         if !matches!(runs.get(key.name()), Some(None)) {
             continue;
@@ -379,12 +392,8 @@ fn session_effects(db: &dyn Db, project: Project, file: File) -> BTreeSet<String
             matches!(
                 fact,
                 Fact::Session(
-                    SessionOp::Start
-                        | SessionOp::End
-                        | SessionOp::IssueToken
-                        | SessionOp::IssueKey
-                        | SessionOp::RegisterWebhook
-                )
+                    SessionOp::Start | SessionOp::End | SessionOp::IssueToken | SessionOp::IssueKey
+                ) | Fact::Webhooks(_, SessionOp::RegisterWebhook)
             )
         });
         if affects {
@@ -476,12 +485,11 @@ pub(crate) fn query_entity<'db>(
 /// write's, or with `reads`, a `get`'s or a query's.
 fn store_of(db: &dyn Db, project: Project, reach: &Reach, reads: bool) -> Option<(String, String)> {
     let name = |text: &str| Name::new(db, text.to_string());
-    if let Reach::Addresses(writes) = reach {
+    if let Reach::Addresses(entity, writes) = reach {
         if !writes && !reads {
             return None;
         }
-        let entity = crate::policy::reach::webhooks_entity(db, project)?;
-        let store = entity_store(db, project, name(&entity)).clone()?;
+        let store = entity_store(db, project, name(entity)).clone()?;
         return Some((
             store,
             jadpo_std::system::WEBHOOK_ADDRESSES.table.to_string(),
@@ -626,7 +634,7 @@ pub fn store_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
                     reached(callee).written.clone(),
                     format!("calls `{callee}`, which writes"),
                 ),
-                Reach::Sessions(_) | Reach::Runs(true) | Reach::Addresses(true) => (
+                Reach::Sessions(_) | Reach::Runs(true) | Reach::Addresses(_, true) => (
                     store_of(db, project, &reach, false).into_iter().collect(),
                     "writes".to_string(),
                 ),
@@ -638,7 +646,7 @@ pub fn store_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
                 | Reach::Queries(_)
                 | Reach::ReadsSessions(_)
                 | Reach::Runs(false)
-                | Reach::Addresses(false) => {
+                | Reach::Addresses(_, false) => {
                     continue;
                 }
             };

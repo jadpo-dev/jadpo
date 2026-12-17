@@ -237,6 +237,20 @@ type ProxyHops = Int {
 }
 ```
 
+## Turn a limit off
+
+A route that something else already counts, such as one only your own
+services call through a gateway, can drop Jadpo's limits with
+`rate_limit: none` in place of the `rate_limit:` block, on the route or on
+an API in `app.jadpo`.
+
+It lets a caller send as many requests as they like, so `jadpo check` fails
+until a person accepts it, `"main POST /restocks":
+PolicyChange.rate_limit_removed`. Ask them first, then
+`jadpo acceptance new` drafts the file for their reason. A credential the
+route refuses still counts against its address, and the routes Jadpo answers
+itself keep their limits.
+
 ## Know what a limit doesn't do
 
 A limit counts each caller or each address, never everyone together, so a client
@@ -271,8 +285,3 @@ exact, and refuse the request in your action when it is used up.
 [Client addresses](../language/10-configuration-and-time.md#client-addresses),
 [Rate limits on Workers](../language/16-built-in-services.md#rate-limits-on-workers) and
 [The Redis driver](../language/16-built-in-services.md#the-redis-driver).
-
-## Not built yet
-
-- Turning a limit off has no syntax yet. To loosen one, raise `requests:` or
-  shorten `within:`.

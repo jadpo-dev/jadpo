@@ -314,7 +314,7 @@ fn new(call: &Call) -> Reply {
         .collect();
     // Each field `jadpo fix` swapped for a standard type, which the
     // migration converts by its shape with nothing to decide (chunk Q7).
-    let swapped: BTreeMap<String, (String, String)> = needed
+    let swapped: BTreeMap<String, jadpo_std::migration::Swap> = needed
         .iter()
         .filter(|need| {
             !decisions_of
@@ -325,7 +325,7 @@ fn new(call: &Call) -> Reply {
         .filter_map(|need| {
             decisions_of
                 .swapped(need)
-                .map(|(_, swap)| (need.key(), (swap.from, swap.standard)))
+                .map(|(_, swap)| (need.key(), swap))
         })
         .collect();
     let written = match write(
@@ -367,7 +367,7 @@ pub(crate) struct Planned {
     sql: Sql,
     needed: Vec<Needed>,
     pending: usize,
-    swapped: BTreeMap<String, (String, String)>,
+    swapped: BTreeMap<String, jadpo_std::migration::Swap>,
 }
 
 impl Planned {
@@ -406,11 +406,7 @@ pub(crate) fn plan_swap(loaded: &Loaded, purpose: &str) -> Result<Planned, Box<D
         .count();
     let swapped = needed
         .iter()
-        .filter_map(|need| {
-            decide
-                .swapped(need)
-                .map(|(_, swap)| (need.key(), (swap.from, swap.standard)))
-        })
+        .filter_map(|need| decide.swapped(need).map(|(_, swap)| (need.key(), swap)))
         .collect();
     Ok(Planned {
         name: folder_name(set, purpose),
@@ -593,12 +589,12 @@ fn finished(decide: &Decide<'_>, before: &Schema, after: &Schema, migration: &Mi
     let decide = |need: &Needed| decide.decided(need);
     match migration_sql(before, after, &decide) {
         Ok(sql) => {
-            migration
-                .sql
-                .as_ref()
-                .and_then(|s| s.as_ref().ok())
-                .map(String::as_str)
-                == Some(sql.to_document(&migration.name).as_str())
+            let (postgres, sqlite) = jadpo_graph::sqlite::files(after);
+            let holds = |document: &Option<Result<String, String>>, written: String| {
+                document.as_ref().and_then(|s| s.as_ref().ok()) == Some(&written)
+            };
+            (!postgres || holds(&migration.sql, sql.to_document(&migration.name)))
+                && (!sqlite || holds(&migration.sqlite, sql.to_sqlite_document(&migration.name)))
         }
         Err(_) => false,
     }
@@ -884,39 +880,52 @@ fn write(
     sql: &Sql,
     needed: &[Needed],
     open: usize,
-    swapped: &BTreeMap<String, (String, String)>,
+    swapped: &BTreeMap<String, jadpo_std::migration::Swap>,
     model: &DataModel,
     lookup: &dyn jadpo_check::types::TypeView,
 ) -> std::io::Result<Written> {
     std::fs::create_dir_all(folder)?;
     std::fs::write(folder.join("snapshot.json"), after.to_document())?;
-    std::fs::write(folder.join("postgres.sql"), sql.to_document(name))?;
-    let count = sql.count();
-    let summary = sql.summary().join(", ");
-    let mut files = vec![
-        (
-            "snapshot.json".to_string(),
-            "the whole schema at this point".to_string(),
-        ),
-        (
-            "postgres.sql".to_string(),
-            if count == 0 {
-                // Only what the application checks changed, such as a
-                // variant added: the snapshot records it, and the store
-                // has nothing to do.
-                "no statements: nothing in the database changes".to_string()
-            } else {
-                format!(
-                    "{count} {}: {summary}",
-                    if count == 1 {
-                        "statement"
-                    } else {
-                        "statements"
-                    }
-                )
-            },
-        ),
-    ];
+    let mut files = vec![(
+        "snapshot.json".to_string(),
+        "the whole schema at this point".to_string(),
+    )];
+    // `postgres.sql` unless every store is on D1, and `sqlite.sql`, written
+    // for SQLite, when any is (chunk Q20).
+    let (postgres, sqlite) = jadpo_graph::sqlite::files(after);
+    let described = |statements: &BTreeMap<String, Vec<jadpo_graph::migration::Statement>>| {
+        let count: usize = statements.values().map(Vec::len).sum();
+        let mut summary: Vec<&str> = Vec::new();
+        for statement in statements.values().flatten() {
+            if !summary.contains(&statement.does) {
+                summary.push(statement.does);
+            }
+        }
+        if count == 0 {
+            // Only what the application checks changed, such as a
+            // variant added: the snapshot records it, and the store has
+            // nothing to do.
+            "no statements: nothing in the database changes".to_string()
+        } else {
+            format!(
+                "{count} {}: {}",
+                if count == 1 {
+                    "statement"
+                } else {
+                    "statements"
+                },
+                summary.join(", ")
+            )
+        }
+    };
+    if postgres {
+        std::fs::write(folder.join("postgres.sql"), sql.to_document(name))?;
+        files.push(("postgres.sql".to_string(), described(&sql.stores)));
+    }
+    if sqlite {
+        std::fs::write(folder.join("sqlite.sql"), sql.to_sqlite_document(name))?;
+        files.push(("sqlite.sql".to_string(), described(&sql.sqlite)));
+    }
     let mut lines = BTreeMap::new();
     if !needed.is_empty() {
         let path = folder.join("changes.jadpo");
@@ -940,7 +949,7 @@ fn write(
             match open {
                 // Only fields swapped for a standard type, which the
                 // migration converts by their shape (chunk Q7).
-                0 if converted && !optional => {
+                0 if converted && !swapped.is_empty() => {
                     "no decision needed: each stored value is converted to its standard type"
                         .to_string()
                 }
@@ -964,7 +973,7 @@ fn write(
 fn changes_file(
     existing: Option<&str>,
     needed: &[Needed],
-    swapped: &BTreeMap<String, (String, String)>,
+    swapped: &BTreeMap<String, jadpo_std::migration::Swap>,
     model: &DataModel,
     lookup: &dyn jadpo_check::types::TypeView,
 ) -> (String, usize) {
@@ -978,6 +987,28 @@ fn changes_file(
             continue;
         }
         seen.push(key.clone());
+        // A field swapped for a standard type is converted by its shape,
+        // which is said in a comment, once, and never open (chunk Q7): one
+        // held as text by the standard type's reader, and one inside a
+        // value kept as JSON where it is (chunk Q19).
+        if let Some(swap) = swapped.get(&key) {
+            if existing.is_some_and(|text| text.contains(&format!("`{key}"))) {
+                continue;
+            }
+            let (from, standard) = (&swap.from, &swap.standard);
+            added.push_str(&match swap.held {
+                jadpo_std::migration::Held::Object => format!(
+                    "    // `{key}` was a `{from}`, swapped for the standard `{standard}`:\n    // `jadpo migrate apply` converts each value stored before by its\n    // shape, and stops at a record whose value doesn't convert. To give\n    // them another value instead, write\n    // `{key}: {{ backfill: <value> }}` and run `jadpo migrate new`.\n"
+                ),
+                jadpo_std::migration::Held::Text => format!(
+                    "    // `{key}` was held as text, now the standard `{standard}`:\n    // `jadpo migrate apply` reads each value stored before as a\n    // `{standard}` reads text, and stops at a record whose value doesn't\n    // read. To give them another value instead, write\n    // `{key}: {{ backfill: <value> }}` and run `jadpo migrate new`.\n"
+                ),
+                jadpo_std::migration::Held::Inside { .. } => format!(
+                    "    // `{key}` holds `{from}`s, swapped for the standard `{standard}`:\n    // `jadpo migrate apply` converts each one inside the values stored\n    // before by its shape, where it is, and stops at a record whose value\n    // doesn't convert. To give them another value instead, write\n    // `{key}: {{ backfill: <value> }}` and run `jadpo migrate new`.\n"
+                ),
+            });
+            continue;
+        }
         // A decision that may be left out (chunk 5.9c) is said in a
         // comment, once, and never open.
         if need.kind.optional() {
@@ -986,17 +1017,6 @@ fn changes_file(
             }
             added.push_str(&format!(
                 "    // `{key}`'s type may not read every value stored before, so\n    // `jadpo migrate apply` checks each one and refuses the migration\n    // while one doesn't read. To rewrite those instead, write\n    // `{key}: {{ backfill: <value> }}` and run `jadpo migrate new`.\n"
-            ));
-            continue;
-        }
-        // A field swapped for a standard type is converted by its shape,
-        // which is said in a comment, once, and never open (chunk Q7).
-        if let Some((from, standard)) = swapped.get(&key) {
-            if existing.is_some_and(|text| text.contains(&format!("`{key}"))) {
-                continue;
-            }
-            added.push_str(&format!(
-                "    // `{key}` was a `{from}`, swapped for the standard `{standard}`:\n    // `jadpo migrate apply` converts each value stored before by its\n    // shape, and stops at a record whose value doesn't convert. To give\n    // them another value instead, write\n    // `{key}: {{ backfill: <value> }}` and run `jadpo migrate new`.\n"
             ));
             continue;
         }
@@ -1384,6 +1404,9 @@ fn change_groups(
                     // An entity's searchable words (area 16, chunk B12).
                     if column(after, c).is_some_and(|c| c.generated.is_some()) {
                         "new search".into()
+                    } else if column(after, c).is_some_and(|c| c.version) {
+                        // A record's version (chunk Q16).
+                        "new version: each record starts at 1".into()
                     } else if converted(column(after, c).and_then(|c| c.field).as_ref()) {
                         "new type: filled from the old column".into()
                     } else {
@@ -1492,15 +1515,18 @@ fn change_groups(
                     },
                     vec![
                         "check".into(),
-                        check
-                            .as_ref()
-                            .map_or_else(String::new, |c| format!("({})", c.column)),
+                        check.as_ref().map_or_else(String::new, |c| match &c.rule {
+                            // An entity's rule (chunk Q14).
+                            Some(rule) => format!("({})", rule.name),
+                            None => format!("({})", c.column),
+                        }),
                         check.map_or_else(
                             || n.clone(),
-                            |c| match c.rules {
+                            |c| match (&c.rule, c.rules.is_some()) {
+                                (Some(rule), _) => format!("keeps {}", rule.written),
                                 // A field's rules (chunk Q3c).
-                                Some(_) => format!("keeps {}", c.written()),
-                                None => format!("is {}", c.values.join(" or ")),
+                                (None, true) => format!("keeps {}", c.written()),
+                                (None, false) => format!("is {}", c.values.join(" or ")),
                             },
                         ),
                     ],
@@ -1565,16 +1591,260 @@ fn change_groups(
 
 // --- apply and status --------------------------------------------------------
 
+/// Where `apply` and `status` find a store's database: a PostgreSQL
+/// database at its address, or a D1 store's on this machine, workerd's
+/// local D1 kept under `.jadpo/d1/`, where `jadpo dev` and `jadpo test`
+/// run it too (chunk Q20), and `jadpo deliveries` reads it (chunk Q20d).
+#[derive(Clone)]
+pub(crate) enum Where {
+    Postgres(Address),
+    LocalD1 {
+        folder: PathBuf,
+        tables: jadpo_std::sqlite::Tables,
+    },
+    /// With `--remote`, a D1 store's database on Cloudflare, through
+    /// Cloudflare's HTTP API (chunk Q20b).
+    Cloudflare {
+        base: String,
+        account: String,
+        database: String,
+        /// Never shown.
+        token: String,
+        tables: jadpo_std::sqlite::Tables,
+    },
+}
+
+impl Where {
+    /// Runs `work` on store `store`'s database.
+    pub(crate) fn with<T>(
+        &self,
+        store: &str,
+        work: impl FnOnce(&dyn jadpo_runtime::Database) -> T,
+    ) -> Result<T, jadpo_runtime::StoreError> {
+        match self {
+            Where::Postgres(address) => Ok(work(&address.open()?)),
+            Where::LocalD1 { folder, tables } => {
+                let local = jadpo_test::local_d1::LocalD1::start(Some(folder))
+                    .map_err(jadpo_runtime::StoreError::Fault)?;
+                Ok(work(&local.store(store, tables.clone())))
+            }
+            Where::Cloudflare {
+                base,
+                account,
+                database,
+                token,
+                tables,
+            } => Ok(work(&jadpo_drivers::d1::D1::new(
+                std::rc::Rc::new(jadpo_drivers::d1::Cloudflare::new(
+                    std::rc::Rc::new(jadpo_host_native::fetch::NativeFetch::new()),
+                    base,
+                    account,
+                    database,
+                    token.clone(),
+                )),
+                tables.clone(),
+            ))),
+        }
+    }
+
+    /// How a reply names the store's database: `` `main` ``, or
+    /// `` `main` on Cloudflare ``.
+    fn named(&self, store: &str) -> String {
+        match self {
+            Where::Cloudflare { .. } => format!("`{store}` on Cloudflare"),
+            _ => format!("`{store}`"),
+        }
+    }
+
+    /// Where the database is, as a screen shows it: a PostgreSQL
+    /// address without its password, or which D1.
+    pub(crate) fn shown(&self) -> String {
+        match self {
+            Where::Postgres(address) => crate::seed::shown_address(&address.url),
+            Where::LocalD1 { .. } => "local D1".to_string(),
+            Where::Cloudflare { .. } => "D1 on Cloudflare".to_string(),
+        }
+    }
+}
+
+/// Cloudflare's API, when `CLOUDFLARE_API_BASE_URL` names no other.
+const CLOUDFLARE_API: &str = "https://api.cloudflare.com/client/v4";
+
+/// D1 database `store` on Cloudflare (chunk Q20b), reached as Wrangler
+/// reaches it: with the API token `CLOUDFLARE_API_TOKEN` gives, in the
+/// account `CLOUDFLARE_ACCOUNT_ID` names or else the one account the token
+/// reaches, at `CLOUDFLARE_API_BASE_URL` or Cloudflare's own API; the
+/// database is the one `JADPO_D1_<BINDING>` names, as `jadpo build`
+/// writes it into the Wrangler file. Each from the environment over
+/// `.env.local`. The token is never shown.
+fn cloudflare(
+    call: &Call,
+    loaded: &Loaded,
+    store: &str,
+    tables: jadpo_std::sqlite::Tables,
+) -> Result<Where, Reply> {
+    use jadpo_runtime::config::Variables;
+    let layered = crate::config::Layered::new(&loaded.root, &call.environment)
+        .map_err(|problem| Reply::failed(*problem))?;
+    let binding = jadpo_std::connections::d1_binding(store);
+    let database_variable = format!("JADPO_D1_{binding}");
+    let Some(token) = layered.variable("CLOUDFLARE_API_TOKEN") else {
+        let key = layered.variable("CLOUDFLARE_API_KEY").is_some();
+        return Err(Reply::failed(arguments(
+            "`--remote` needs a Cloudflare API token".to_string(),
+            if key {
+                "`CLOUDFLARE_API_KEY` is a global API key, which reaches everything the account can; Jadpo reaches D1 only with an API token, `CLOUDFLARE_API_TOKEN`, which can be limited to D1.".to_string()
+            } else {
+                "`jadpo migrate` reaches a D1 database on Cloudflare with the API token Wrangler reads, `CLOUDFLARE_API_TOKEN`, from the environment or `.env.local`.".to_string()
+            },
+            "Create an API token with D1 Edit permission, then set `CLOUDFLARE_API_TOKEN`"
+                .to_string(),
+        )));
+    };
+    let Some(database) = layered.variable(&database_variable) else {
+        return Err(Reply::failed(arguments(
+            format!("`--remote` needs `{database_variable}`, the id of `{store}`'s D1 database"),
+            format!(
+                "`{store}`'s database on Cloudflare is the one `{database_variable}` names, as `jadpo build` writes it into the Wrangler file's binding `{binding}`."
+            ),
+            format!(
+                "Set `{database_variable}` to the database's id, which `wrangler d1 list` shows"
+            ),
+        )));
+    };
+    let base = layered
+        .variable("CLOUDFLARE_API_BASE_URL")
+        .unwrap_or_else(|| CLOUDFLARE_API.to_string());
+    let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"]
+        .iter()
+        .any(|start| {
+            base.strip_prefix(start)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
+        });
+    if !base.starts_with("https://") && !local {
+        return Err(Reply::failed(arguments(
+            "`CLOUDFLARE_API_BASE_URL` isn't an `https://` address".to_string(),
+            "The API token goes with every request, so Jadpo sends it only over TLS, or to this machine.".to_string(),
+            "Set `CLOUDFLARE_API_BASE_URL` to an `https://` address, or leave it out".to_string(),
+        )));
+    }
+    let fetch: std::rc::Rc<dyn jadpo_drivers::package::Fetch> =
+        std::rc::Rc::new(jadpo_host_native::fetch::NativeFetch::new());
+    let account = match layered.variable("CLOUDFLARE_ACCOUNT_ID") {
+        Some(account) => account,
+        None => {
+            let runtime = jadpo_host_native::Runtime::new().map_err(|error| {
+                Reply::failed(migrate_failed(
+                    store,
+                    jadpo_runtime::MigrateError::Store(jadpo_runtime::StoreError::Fault(
+                        error.to_string(),
+                    )),
+                ))
+            })?;
+            let found = runtime
+                .block_on(jadpo_drivers::d1::Cloudflare::accounts(&*fetch, &base, &token))
+                .map_err(|error| {
+                    let said = match error {
+                        jadpo_drivers::d1::D1Error::Refused(said)
+                        | jadpo_drivers::d1::D1Error::Unavailable(said) => said,
+                    };
+                    Reply::failed(arguments(
+                        "Cloudflare didn't list the token's accounts".to_string(),
+                        format!("Asked which accounts `CLOUDFLARE_API_TOKEN` reaches, Cloudflare said: {said}."),
+                        "Set `CLOUDFLARE_ACCOUNT_ID` to the account's id".to_string(),
+                    ))
+                })?;
+            match found.as_slice() {
+                [only] => only.clone(),
+                _ => {
+                    return Err(Reply::failed(arguments(
+                        "Which Cloudflare account is the database in?".to_string(),
+                        format!(
+                            "`CLOUDFLARE_API_TOKEN` reaches {} accounts, and `CLOUDFLARE_ACCOUNT_ID` names none of them.",
+                            found.len()
+                        ),
+                        "Set `CLOUDFLARE_ACCOUNT_ID` to the account's id".to_string(),
+                    )));
+                }
+            }
+        }
+    };
+    Ok(Where::Cloudflare {
+        base,
+        account,
+        database,
+        token,
+        tables,
+    })
+}
+
+/// The local D1 database of store `store`, when it is kept in D1.
+pub(crate) fn local_d1(loaded: &Loaded, store: &str) -> Option<Where> {
+    let schema = jadpo_check::data::schema(&loaded.db, loaded.project);
+    let held = schema
+        .stores
+        .get(store)
+        .filter(|held| jadpo_graph::sqlite::is_sqlite(held))?;
+    Some(Where::LocalD1 {
+        folder: loaded.root.join(".jadpo").join("d1"),
+        tables: jadpo_graph::sqlite::tables(held),
+    })
+}
+
+/// The database of store `store` an operator's command reads and changes
+/// when it is kept in D1 (area 5, "Actions on D1"; chunk Q20e): its local
+/// D1, or with `--remote` its database on Cloudflare, reached as `jadpo
+/// migrate apply --remote` reaches it. `None` for a store not on D1, or
+/// when `--url` names the database.
+pub(crate) fn operated_d1(
+    call: &Call,
+    loaded: &Loaded,
+    store: &str,
+) -> Result<Option<Where>, Reply> {
+    let remote = call.flag("--remote");
+    if call.value("--url").is_some() {
+        url_alone(call)?;
+        return Ok(None);
+    }
+    match local_d1(loaded, store) {
+        Some(Where::LocalD1 { tables, .. }) if remote => {
+            cloudflare(call, loaded, store, tables).map(Some)
+        }
+        Some(local) => Ok(Some(local)),
+        None if remote => Err(Reply::failed(arguments(
+            format!("`{store}` isn't a D1 store, and `--remote` reaches D1 on Cloudflare"),
+            format!(
+                "`--remote` reads a D1 store's database on Cloudflare; `{store}` is a PostgreSQL store, whose database `--url` or its connection's setting names."
+            ),
+            "Leave out `--remote`".to_string(),
+        ))),
+        None => Ok(None),
+    }
+}
+
+/// Refuses `--url` beside `--remote`, which each name a database.
+pub(crate) fn url_alone(call: &Call) -> Result<(), Reply> {
+    if call.flag("--remote") && call.value("--url").is_some() {
+        return Err(Reply::failed(arguments(
+            "`--remote` and `--url` each name a database".to_string(),
+            "`--remote` reaches a D1 store's database on Cloudflare, and `--url` names a PostgreSQL database.".to_string(),
+            "Leave out one of them".to_string(),
+        )));
+    }
+    Ok(())
+}
+
 /// The store `apply` and `status` run against, with its URL: `--url` if
 /// given, otherwise the address the store's connection reads from its
 /// setting (area 10), from the environment over `.env.local`, secured as
 /// its connection says either way (chunk 8.1n). `--store` picks the store
-/// when the project has several.
+/// when the project has several. A D1 store's is its local D1 database
+/// (chunk Q20).
 fn target(
     call: &Call,
     loaded: &Loaded,
     steps: &BTreeMap<String, Vec<jadpo_runtime::Migration>>,
-) -> Result<Option<(String, Address)>, Reply> {
+) -> Result<Option<(String, Where)>, Reply> {
     let url = call.value("--url");
     let store = match call.value("--store") {
         Some(store) => store.to_string(),
@@ -1594,11 +1864,43 @@ fn target(
             }
         },
     };
+    let remote = call.flag("--remote");
+    if let Some(local) = local_d1(loaded, &store) {
+        if remote && url.is_none() {
+            let Where::LocalD1 { tables, .. } = local else {
+                unreachable!("a D1 store's database");
+            };
+            return Ok(Some((
+                store.clone(),
+                cloudflare(call, loaded, &store, tables)?,
+            )));
+        }
+        if url.is_some() {
+            return Err(Reply::failed(arguments(
+                format!("`{store}` is a D1 store, and `--url` names a PostgreSQL database"),
+                format!(
+                    "`{store}`'s connection has `driver: Driver.d1`; off Cloudflare its database is the local D1 kept under `.jadpo/d1/`, which `jadpo migrate` applies to without an address."
+                ),
+                "Leave out `--url`".to_string(),
+            )));
+        }
+        return Ok(Some((store, local)));
+    }
+    if remote {
+        return Err(Reply::failed(arguments(
+            format!("`{store}` isn't a D1 store, and `--remote` reaches D1 on Cloudflare"),
+            format!(
+                "`--remote` applies to a D1 store's database on Cloudflare; `{store}` is a PostgreSQL store, whose database `--url` or its connection's setting names."
+            ),
+            "Leave out `--remote`".to_string(),
+        )));
+    }
     if let Some(url) = url {
         let address = Address::of(call, loaded, &store, url.to_string())?;
-        return Ok(Some((store, address)));
+        return Ok(Some((store, Where::Postgres(address))));
     }
-    configured_url(call, loaded, store)
+    Ok(configured_url(call, loaded, store)?
+        .map(|(store, address)| (store, Where::Postgres(address))))
 }
 
 /// The address the connection `store` reads from its setting, when a
@@ -1670,7 +1972,7 @@ fn apply(call: &Call) -> Reply {
         Ok(None) => {
             return Reply::failed(arguments(
                 "`jadpo migrate apply` needs the database's URL".to_string(),
-                "No variable gives the address of the store's connection: a connection reads it from the setting its `url:` names (area 10), and `--url` names a database directly.".to_string(),
+                "No variable gives the address of the store's connection: a connection reads it from the setting its `url:` names (Configuration), and `--url` names a database directly.".to_string(),
                 "Run `jadpo config set <the connection's setting>`, or add `--url postgresql://…`".to_string(),
             ));
         }
@@ -1682,11 +1984,16 @@ fn apply(call: &Call) -> Reply {
     // 5.6b2): the latest migration's, checked, which needs a project that
     // checks without errors. Whether one has rows to fill is known only
     // as it runs, so code errors stop it only then.
+    // On D1 such a backfill is a fill of the migration's one batch
+    // (chunk Q20d).
     let in_jadpo = migrations.iter().any(|migration| {
-        migration
-            .steps()
-            .iter()
-            .any(|step| matches!(step, jadpo_std::Step::Batches(b) if b.how == jadpo_std::IN_JADPO))
+        migration.steps().iter().any(|step| match step {
+            jadpo_std::Step::Batches(b) => b.how == jadpo_std::IN_JADPO,
+            jadpo_std::Step::Mixed(parts) => parts
+                .iter()
+                .any(|part| matches!(part, jadpo_std::migration::Part::Fill(_))),
+            jadpo_std::Step::Once(_) => false,
+        })
     });
     let (prepared, code_errors) = match in_jadpo
         .then(|| jadpo_interp::Prepared::with_backfills(&loaded.db, loaded.project))
@@ -1698,32 +2005,35 @@ fn apply(call: &Call) -> Reply {
     let latest = set.list.last().map(|migration| migration.name.clone());
     // The interpreter's values never cross threads, so the program is made
     // on the thread that runs it, with the stack its recursion needs.
+    let applying = store.clone();
+    let named = url.named(&store);
     let ran = jadpo_interp::on_large_stack(move || {
         let program = prepared.map(jadpo_interp::Program::new);
         with_backfills(program.as_ref(), |backfills| {
             let runtime = jadpo_host_native::Runtime::new()
                 .map_err(|error| jadpo_runtime::StoreError::Fault(error.to_string()))?;
-            let database = url.open()?;
-            Ok(runtime.block_on(async {
-                let mut filled: Vec<Filled> = Vec::new();
-                let ran = jadpo_runtime::migrate_with(
-                    &database,
-                    &migrations,
-                    backfills,
-                    &mut |progress| {
-                        track(&mut filled, progress);
-                        std::ops::ControlFlow::Continue(())
-                    },
-                )
-                .await;
-                ran.map(|ran| (ran, filled))
-            }))
+            url.with(&applying, |database| {
+                runtime.block_on(async {
+                    let mut filled: Vec<Filled> = Vec::new();
+                    let ran = jadpo_runtime::migrate_with(
+                        database,
+                        &migrations,
+                        backfills,
+                        &mut |progress| {
+                            track(&mut filled, progress);
+                            std::ops::ControlFlow::Continue(())
+                        },
+                    )
+                    .await;
+                    ran.map(|ran| (ran, filled))
+                })
+            })
         })
     });
     match ran {
         Ok(Ok(Ok((ran, filled)))) => {
             let removes = removed::removed_by(&loaded.db, loaded.project, &store);
-            applied(&store, &ran, &filled, &removes)
+            applied(&store, &named, &ran, &filled, &removes)
         }
         // The latest migration's backfill can't run while the code doesn't
         // check: its errors are what to fix.
@@ -1871,15 +2181,16 @@ fn removal_word(removal: &Removal) -> &'static str {
 /// backfill it filled in batches and what it removed.
 fn applied(
     store: &str,
+    named: &str,
     ran: &[String],
     filled: &[Filled],
     removes: &BTreeMap<String, Vec<Removal>>,
 ) -> Reply {
     let text = if ran.is_empty() {
-        format!("`{store}` is up to date")
+        format!("{named} is up to date")
     } else {
         format!(
-            "Applied {} {} to `{store}`",
+            "Applied {} {} to {named}",
             ran.len(),
             if ran.len() == 1 {
                 "migration"
@@ -1969,13 +2280,13 @@ fn applied(
 
 /// Runs `work` against the database at `url`, on a runtime of its own.
 fn run<T>(
-    url: &Address,
+    at: &Where,
+    store: &str,
     work: impl for<'d> FnOnce(&'d dyn jadpo_runtime::Database) -> jadpo_runtime::LocalFuture<'d, T>,
 ) -> Result<T, jadpo_runtime::StoreError> {
     let runtime = jadpo_host_native::Runtime::new()
         .map_err(|error| jadpo_runtime::StoreError::Fault(error.to_string()))?;
-    let database = url.open()?;
-    Ok(runtime.block_on(work(&database)))
+    at.with(store, |database| runtime.block_on(work(database)))
 }
 
 /// What an extension a migration creates is for, as an error about it
@@ -2085,6 +2396,47 @@ pub(crate) fn migrate_failed(store: &str, error: jadpo_runtime::MigrateError) ->
                 rows,
                 find,
             } = *breaks;
+            // A total worked out past its bound (chunk Q17): `field` is
+            // `Project.todo_count`, `rules` `total `count(...)`, `max: 3``.
+            if let Some(total) = rules.strip_prefix("total ") {
+                let records = if rows == 1 {
+                    "1 stored record".to_string()
+                } else {
+                    format!("{rows} stored records")
+                };
+                return Diagnostic::new(
+                    &rule::MIGRATION_APPLY_FAILED,
+                    format!("`{field}` would be past its bound for {records}"),
+                )
+                .reason(format!(
+                    "`{name}` works `{field}`, {total}, out from the records there, and for {records} it comes to more than its type allows. The step that counted them was rolled back, and the rest of `{name}` waits for it. `{find}` gives their records."
+                ))
+                .next_for(
+                    format!("Remove records those count until each total fits, or widen `{field}`'s bound, then run `jadpo migrate apply` again"),
+                    Decider::Human,
+                );
+            }
+            // An entity's rule (chunk Q14): `field` is the entity, `rules`
+            // `rule `ends_after_start``.
+            if let Some(rule) = rules.strip_prefix("rule ") {
+                let records = if rows == 1 {
+                    "1 stored record".to_string()
+                } else {
+                    format!("{rows} stored records")
+                };
+                return Diagnostic::new(
+                    &rule::MIGRATION_APPLY_FAILED,
+                    format!("`{field}` holds {records} its rule {rule} refuses"),
+                )
+                .reason(format!(
+                    "`{name}` has the database hold `{field}`'s records to its rule {rule}, and {records} {}: written around Jadpo, or by a server on the build before the rule. The check holds every record written since it was added; the step that counted them was rolled back, and the rest of `{name}` waits for it. `{find}` gives their records.",
+                    if rows == 1 { "breaks it" } else { "break it" },
+                ))
+                .next_for(
+                    format!("Change each of those records so it keeps {rule}, then run `jadpo migrate apply` again"),
+                    Decider::Human,
+                );
+            }
             Diagnostic::new(
             &rule::MIGRATION_APPLY_FAILED,
             format!(
@@ -2281,7 +2633,7 @@ fn status(call: &Call) -> Reply {
     if let Some((store, url)) = &target {
         let list = steps.get(store).map(Vec::as_slice).unwrap_or_default();
         let migrations = list.to_vec();
-        let standing = run(url, |database| {
+        let standing = run(url, store, |database| {
             Box::pin(async move { jadpo_runtime::standing(database, &migrations).await })
         });
         match standing {
@@ -2327,10 +2679,11 @@ fn status(call: &Call) -> Reply {
         .collect();
     let count = set.list.len();
     let text = match &target {
-        Some((store, _)) => {
+        Some((store, at)) => {
             let pending = states.values().filter(|s| **s == "pending").count();
             format!(
-                "`{store}`: {} applied, {pending} pending",
+                "{}: {} applied, {pending} pending",
+                at.named(store),
                 states.values().filter(|s| **s == "applied").count()
             )
         }

@@ -1,0 +1,5 @@
+/// The book is lent to the one asking already.
+type AlreadyYours = Failure {
+    kind: FailureKind.conflict
+    message: "You have that book already."
+}

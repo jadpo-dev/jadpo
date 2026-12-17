@@ -752,7 +752,7 @@ pub(crate) fn refusal(
             None
         }
         Address::Setting(_) => None,
-        Address::Unknown => Some(Box::new(
+        Address::Service | Address::Unknown => Some(Box::new(
             Diagnostic::new(
                 &rule::RECORDING_REFUSED,
                 format!("`{connection}` has no address to call"),

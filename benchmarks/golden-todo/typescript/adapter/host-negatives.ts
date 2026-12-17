@@ -153,15 +153,15 @@ try {
     "é".repeat(200),
   );
   const offset = await create(
-    "2026-12-01T13:00:00.100+01:00",
+    "2099-12-01T13:00:00.100+01:00",
     "native-instant",
   );
-  const utc = await create("2026-12-01T12:00:00.1Z", "native-instant");
+  const utc = await create("2099-12-01T12:00:00.1Z", "native-instant");
   assert.equal(offset.status, 201);
   assert.deepEqual(utc, offset);
   assert.equal(
     (JSON.parse(utc.body) as { due_at: string }).due_at,
-    "2026-12-01T12:00:00.100Z",
+    "2099-12-01T12:00:00.100Z",
   );
   const target = "/todos/" + (JSON.parse(utc.body) as { id: string }).id;
   const omittedPatch = await send("{}", "native-patch", "PATCH", target);

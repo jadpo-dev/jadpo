@@ -214,11 +214,87 @@ pub const MIGRATE_ACTIONS: &[Value] = &[
     },
 ];
 
-/// What `jadpo api` does (areas 7 and 18).
+/// What `jadpo ci` does besides running every step (area 14).
+pub const CI_ACTIONS: &[Value] = &[Value {
+    name: "init",
+    description: "Write the file a CI service runs `jadpo ci` from",
+}];
+
+/// The CI services `jadpo ci init` and `jadpo new --ci` write for.
+pub const CI_HOSTS: &[Value] = &[
+    Value {
+        name: "github",
+        description: "GitHub Actions: .github/workflows/jadpo.yml",
+    },
+    Value {
+        name: "gitlab",
+        description: "GitLab CI: .gitlab-ci.yml",
+    },
+];
+
+/// What `jadpo new --ci` takes: a host, or none.
+pub const NEW_CI: &[Value] = &[
+    Value {
+        name: "github",
+        description: "GitHub Actions: .github/workflows/jadpo.yml, the default",
+    },
+    Value {
+        name: "gitlab",
+        description: "GitLab CI: .gitlab-ci.yml",
+    },
+    Value {
+        name: "none",
+        description: "No CI file",
+    },
+];
+
+/// What `jadpo api` does (HTTP; Review and records).
 pub const API_ACTIONS: &[Value] = &[Value {
     name: "update",
     description: "Rewrite each API's record from the routes",
 }];
+
+/// The languages `jadpo client` writes a client in (area 7).
+pub const CLIENT_LANGUAGES: &[Value] = &[Value {
+    name: "ts",
+    description: "TypeScript: plain JavaScript with its declarations",
+}];
+
+/// What `jadpo watch` watches (area 17).
+pub const WATCH_KINDS: &[Value] = &[
+    Value {
+        name: "route",
+        description: "A route, by its method and path: `POST /widgets`",
+    },
+    Value {
+        name: "action",
+        description: "An action: `widgets.make_widget`",
+    },
+    Value {
+        name: "query",
+        description: "A query: `widgets.find_widget`",
+    },
+    Value {
+        name: "subscriber",
+        description: "A subscriber's deliveries",
+    },
+    Value {
+        name: "schedule",
+        description: "A schedule's runs",
+    },
+    Value {
+        name: "call",
+        description: "A provider operation: `stripe.payment_intents.create`",
+    },
+    Value {
+        name: "domain",
+        description: "Everything a domain's code runs",
+    },
+    Value {
+        name: "file",
+        description: "Everything one file's code runs",
+    },
+];
 
 /// The kinds of test (area 13, "Kinds of test"); route and schedule tests
 /// come with their areas.
@@ -325,7 +401,15 @@ pub static COMMANDS: &[Command] = &[
                       through its connection to the provider's sandbox, the connection's settings read \
                       as jadpo dev reads them, and each of the app's own integrations' conformance \
                       suites through --live; it fails when no case sends an unconfirmed operation \
-                      written from the provider's documentation, and never calls a live API.",
+                      written from the provider's documentation, and never calls a live API. \
+                      jadpo test new --from <request id> writes a route test beside the route that \
+                      replays a request jadpo dev kept: its clock, the records it read as fixtures \
+                      made through their entities' builders, personal fields given generated values, \
+                      its provider calls' answers as fakes: and assertions of what was observed; \
+                      --from-event <file> writes the same from a production event, without fixtures. \
+                      --production <file> reads production path counts exported from a monitoring \
+                      tool and lists the paths production took that no test takes, the busiest first, \
+                      and those it hasn't used for 90 days.",
         arguments: &[Argument {
             name: "path",
             description: "A test file, <file>:<line>, or a folder",
@@ -381,11 +465,39 @@ pub static COMMANDS: &[Command] = &[
                 description: "Keep a failed test's database to inspect",
                 values: &[],
             },
+            Flag {
+                name: "--production",
+                value: Some("file"),
+                description: "List the production paths no test takes",
+                values: &[],
+            },
+            Flag {
+                name: "--from",
+                value: Some("request id"),
+                description: "With new: replay a request jadpo dev kept",
+                values: &[],
+            },
+            Flag {
+                name: "--from-event",
+                value: Some("file"),
+                description: "With new: replay a logged event's request",
+                values: &[],
+            },
+            Flag {
+                name: "--url",
+                value: Some("url"),
+                description: "With new: the database to read records from",
+                values: &[],
+            },
         ],
         examples: &[
             Example {
                 description: "Run every test in the project you are in",
                 command: "jadpo test",
+            },
+            Example {
+                description: "Write a route test that replays a request jadpo dev answered, to reproduce a bug",
+                command: "jadpo test new --from req_0b1e",
             },
             Example {
                 description: "Run the test at line 12 of a file, in the order seed 48213 gives",
@@ -412,6 +524,10 @@ pub static COMMANDS: &[Command] = &[
                 command: "jadpo test --kind contract",
             },
             Example {
+                description: "List the paths production took that no test takes, from your monitoring tool's counts",
+                command: "jadpo test --production paths.json",
+            },
+            Example {
                 description: "Print the results as data for tools",
                 command: "jadpo test --json",
             },
@@ -435,6 +551,7 @@ pub static COMMANDS: &[Command] = &[
             &rule::MIGRATION_EXTENSION_OUTDATED,
             &rule::TOOLCHAIN_NOT_BUILT_YET,
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+            &rule::CLI_PRODUCTION_COUNTS,
         ],
         run: commands::test,
     },
@@ -452,11 +569,13 @@ pub static COMMANDS: &[Command] = &[
                       appear. With --no-run it only checks on every save and writes build/. An app \
                       that signs in with external_token gets a local issuer in place of the \
                       configured one, and `jadpo dev token <user-id>`, beside a running session, \
-                      prints a bearer token from it for that user.",
+                      prints a bearer token from it for that user. `jadpo dev grants add \
+                      <connection> --owner <id>` gives that record a fake OAuth grant on the \
+                      connection, which acts only with faked calls.",
         arguments: &[
             Argument {
                 name: "action",
-                description: "token, to print a bearer token for a user, or nothing to serve",
+                description: "token, to print a bearer token for a user; grants, to add a fake grant; or nothing to serve",
                 required: false,
                 // Not a fixed list, which the command overview would show
                 // beside `dev`'s summary, past the width the others fit in.
@@ -464,7 +583,13 @@ pub static COMMANDS: &[Command] = &[
             },
             Argument {
                 name: "user-id",
-                description: "The user's id, for token",
+                description: "The user's id, for token; add, for grants",
+                required: false,
+                values: Values::Id,
+            },
+            Argument {
+                name: "connection",
+                description: "The grant connection, for grants add",
                 required: false,
                 values: Values::Id,
             },
@@ -506,6 +631,12 @@ pub static COMMANDS: &[Command] = &[
                 description: "Also send telemetry to the collector",
                 values: &[],
             },
+            Flag {
+                name: "--owner",
+                value: Some("id"),
+                description: "The record a fake grant is for",
+                values: &[],
+            },
         ],
         examples: &[
             Example {
@@ -523,6 +654,10 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "Call the running app as a user, with a token from its local issuer",
                 command: "curl -H \"Authorization: Bearer $(jadpo dev token <user-id>)\" localhost:3000/me",
+            },
+            Example {
+                description: "Give a user a fake grant on the calendar connection",
+                command: "jadpo dev grants add calendar --owner <user-id>",
             },
         ],
         arguments_rule: &rule::CLI_DEV_ARGUMENTS,
@@ -588,6 +723,61 @@ pub static COMMANDS: &[Command] = &[
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
         ],
         run: commands::build,
+    },
+    Command {
+        name: "ci",
+        synonyms: &[],
+        group: "Build and check",
+        summary: "Run what a change must pass",
+        description: "Run, in order and each with CI set, `jadpo check`, `jadpo fmt --check`, every \
+                      test, every deployable's build and, when the app has a package from the \
+                      registry, `jadpo package audit`, stopping at the first that fails. The screen \
+                      is the failing step's findings, as that command shows them, then each step \
+                      and its state; `--json` holds each step's result. `init github` writes \
+                      .github/workflows/jadpo.yml and `init gitlab` .gitlab-ci.yml, which install \
+                      jadpo, keep its cache, check out the whole history and run `jadpo ci` on every \
+                      push and pull or merge request, with read access to the repository and no \
+                      secrets. On GitHub, an app whose contract run sends through a connection also \
+                      gets .github/workflows/jadpo-contract.yml, which runs `jadpo test --kind \
+                      contract` every Monday and by hand, each setting it reads given from the \
+                      repository secret of the same name; the command lists the secrets to add. The \
+                      files are the project's once written: one already there is left as it is.",
+        arguments: &[
+            Argument {
+                name: "action",
+                description: "init, to write a CI service's file; every step when left out",
+                required: false,
+                values: Values::Fixed(CI_ACTIONS),
+            },
+            Argument {
+                name: "host",
+                description: "The CI service whose file init writes",
+                required: false,
+                values: Values::Fixed(CI_HOSTS),
+            },
+        ],
+        flags: &[],
+        examples: &[
+            Example {
+                description: "Run everything CI runs, here",
+                command: "jadpo ci",
+            },
+            Example {
+                description: "Write the workflow GitHub runs it from",
+                command: "jadpo ci init github",
+            },
+            Example {
+                description: "Write the file GitLab runs it from",
+                command: "jadpo ci init gitlab",
+            },
+        ],
+        arguments_rule: &rule::CLI_CI_ARGUMENTS,
+        raises: &[
+            &rule::TOOLCHAIN_CI_FILE_EXISTS,
+            &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::ci,
     },
     Command {
         name: "fmt",
@@ -666,7 +856,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Data",
         summary: "Write and apply migrations",
-        description: "Keep the database in step with the entities (area 5). `new` compares the \
+        description: "Keep the database in step with the entities (Entities, stores and migrations). `new` compares the \
                       entities with the latest migration's snapshot and writes the next folder in \
                       database/migrations/: the whole schema as snapshot.json, the SQL that gets there \
                       as postgres.sql, and changes.jadpo when a change needs a decision, such as a \
@@ -675,7 +865,9 @@ pub static COMMANDS: &[Command] = &[
                       accepts it. `apply` runs a database's pending migrations, each in a transaction, and a \
                       computed backfill in batches, each in its own, carrying on where a stopped run \
                       left off; `status` lists the migrations and, with --url, which a database has applied. \
-                      Until configuration gives each connection its URL, --url names the database.",
+                      Until configuration gives each connection its URL, --url names the database. A D1 \
+                      store's database is the local D1 under .jadpo/d1/, or with --remote its database on \
+                      Cloudflare, reached with CLOUDFLARE_API_TOKEN and the id JADPO_D1_<BINDING> gives.",
         arguments: &[
             Argument {
                 name: "action",
@@ -701,6 +893,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--store",
                 value: Some("name"),
                 description: "Which store that database is",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "The D1 database on Cloudflare",
                 values: &[],
             },
             Flag {
@@ -731,6 +929,10 @@ pub static COMMANDS: &[Command] = &[
                 description: "List the migrations and which a database has applied",
                 command: "jadpo migrate status --url postgresql://localhost/shop",
             },
+            Example {
+                description: "Apply the pending migrations to a D1 store's database on Cloudflare",
+                command: "jadpo migrate apply --remote",
+            },
         ],
         arguments_rule: &rule::CLI_MIGRATE_ARGUMENTS,
         raises: &[
@@ -751,7 +953,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Data",
         summary: "Fill the development database from a seed",
         description: "Run a seed, `database/seeds/<name>.jadpo`, against the development database \
-                      (area 5): its calls go through the app's own actions, so validation, \
+                      (Entities, stores and migrations): its calls go through the app's own actions, so validation, \
                       lifecycles and policy apply, and a call that passes a caller runs as them. \
                       The database is the one --url names, else the address its connection's \
                       setting gives, else the one a running `jadpo dev` started. It must be on this \
@@ -796,11 +998,76 @@ pub static COMMANDS: &[Command] = &[
         run: commands::seed,
     },
     Command {
+        name: "call",
+        synonyms: &[],
+        group: "Data",
+        summary: "Run one query or action on your machine",
+        description: "Runs one query or action against the database on this machine (Debugging), \
+                      its arguments from --input, one JSON object of the parameters by name, and \
+                      prints what it answers as JSON: the value, or the failure's envelope as a \
+                      route would send it. --as <user id> signs in as that user through the same \
+                      principal a route builds; without it the caller isn't signed in. Policy \
+                      always applies, so what works here works through a route. --rollback runs \
+                      an action and rolls it back, leaving the database as it was. The database \
+                      is found as `jadpo seed` finds it and must be on this machine: one anywhere \
+                      else may be production, and is refused before anything runs. Every call is \
+                      kept in `jadpo dev`'s timelines, so `jadpo trace` and `jadpo why` read it.",
+        arguments: &[Argument {
+            name: "name",
+            description: "The query or action, with its domain when two share a name",
+            required: true,
+            values: Values::Fixed(&[]),
+        }],
+        flags: &[
+            Flag {
+                name: "--as",
+                value: Some("user-id"),
+                description: "Sign in as this user, by their id",
+                values: &[],
+            },
+            Flag {
+                name: "--input",
+                value: Some("json"),
+                description: "The arguments, one JSON object",
+                values: &[],
+            },
+            Flag {
+                name: "--rollback",
+                value: None,
+                description: "Roll back what an action writes",
+                values: &[],
+            },
+            Flag {
+                name: "--url",
+                value: Some("url"),
+                description: "The database to run against, on this machine",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Run a query as a user",
+                command: "jadpo call list_entries --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7",
+            },
+            Example {
+                description: "Try an action and roll it back",
+                command: "jadpo call close_entry --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7 --input '{\"entry_id\":\"0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8df1\"}' --rollback",
+            },
+        ],
+        arguments_rule: &rule::CLI_CALL_ARGUMENTS,
+        raises: &[
+            &rule::CALL_PRODUCTION_REFUSED,
+            &rule::CALL_UNAVAILABLE,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::call,
+    },
+    Command {
         name: "sql",
         synonyms: &[],
         group: "Data",
         summary: "Show the SQL a query or action sends",
-        description: "Print the PostgreSQL a query compiles to (area 6): its statement, then one more \
+        description: "Print the PostgreSQL a query compiles to (Reads and writes): its statement, then one more \
                       for each include, however many records it is included in, each with the \
                       parameters that fill it and where their values come from. Given an action, \
                       print the statement each of its writes sends, with what each refusal raises: \
@@ -847,7 +1114,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "List every route",
-        description: "List every route the project answers (area 7), grouped by API: its method and \
+        description: "List every route the project answers (HTTP), grouped by API: its method and \
                       full path, the query or action it runs, its authentication and the file it is \
                       written in. Authentication is required, none (anyone may call it) or fresh \
                       (the caller's record is read now).",
@@ -872,7 +1139,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "Print a digest of the app",
-        description: "Print a digest of the app (area 14), read from its checked code: who calls and \
+        description: "Print a digest of the app (Tools), read from its checked code: who calls and \
                       what tenancy limits them to, each entity's fields, lifecycle and who may \
                       create, read, update and delete it, each route with its input, output and what \
                       it runs, the background work, the acceptances already given, and for each kind \
@@ -899,7 +1166,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "Print the project map, or one node",
-        description: "Print the project map (areas 14 and 18): each domain's declarations, where each \
+        description: "Print the project map (Tools; Review and records): each domain's declarations, where each \
                       is written, and what each calls, runs and raises, then a count. Given a name, \
                       print that one node: where it is, its description, its signature, a type's \
                       final fields with where each came from, and its edges both ways. --json \
@@ -932,7 +1199,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "List what a change to a name reaches",
-        description: "List what a change to one declaration reaches (areas 1 and 14): the domains \
+        description: "List what a change to one declaration reaches (Project layout and modules; Tools): the domains \
                       that call it, with how many calls each makes, or that use it; the routes, \
                       schedules and subscribers it reaches through them; the test files that reach \
                       it; and whether it is public. Run it before changing or removing anything \
@@ -957,7 +1224,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "Show prompts, record, usage",
-        description: "`show` prints what a prompt sends a model (area 21): its type, its file and its \
+        description: "`show` prints what a prompt sends a model (AI): its type, its file and its \
                       version, the first 8 hex characters of a SHA-256 over its two files, then the \
                       instructions as the system message, the conversation's turns, and the request \
                       as the user message. Placeholders are shown as the prompt's file writes them, \
@@ -969,7 +1236,9 @@ pub static COMMANDS: &[Command] = &[
                       this month (UTC) and their estimated cost, by prompt and model, against the \
                       daily limit, from the counts `ai: { limits: }` keeps; never a prompt or an \
                       answer. Its database is the one its store's connection's setting gives, or a \
-                      running jadpo dev's, or the one --url names.",
+                      running jadpo dev's, or the one --url names. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[
             Argument {
                 name: "action",
@@ -1001,6 +1270,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--url",
                 value: Some("url"),
                 description: "For usage: the database it reads",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
                 values: &[],
             },
         ],
@@ -1037,7 +1312,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Change safely",
         summary: "Rewrite the API records",
         description: "`update` rewrites each API's committed record, api/<api>.jadpo_record, from the \
-                      routes (areas 7 and 18): every route, the fields it takes and sends, and the \
+                      routes (HTTP; Review and records): every route, the fields it takes and sends, and the \
                       failure codes it can answer with. The OpenAPI document's version is a hash of \
                       the record. jadpo check fails while a record disagrees with the routes, so \
                       every change to an API is a diff of one file to review and commit with the \
@@ -1061,6 +1336,70 @@ pub static COMMANDS: &[Command] = &[
         run: commands::api,
     },
     Command {
+        name: "client",
+        synonyms: &[],
+        group: "Change safely",
+        summary: "Write a client for an API",
+        description: "`ts <folder | address>` writes a TypeScript client for one API of the Jadpo app \
+                      in that folder, or served at that address, into the `--out` folder, for a \
+                      frontend to commit (HTTP, A TypeScript client): package.json, index.js and \
+                      index.d.ts with a function for every route, runtime.js and runtime.d.ts, \
+                      failures/<locale>.json and jadpo-client.json, which records where it came from \
+                      and each file's digest. It is read from the API's OpenAPI document alone, as \
+                      `jadpo package add` reads it; `--api` names one of a folder's APIs. Running it \
+                      again writes the client again; a folder holding other files is refused. \
+                      jadpo check in the API's app says when a client in the same repository is out \
+                      of date, and fails when one was edited by hand.",
+        arguments: &[
+            Argument {
+                name: "language",
+                description: "The language to write the client in: ts",
+                required: true,
+                values: Values::Fixed(CLIENT_LANGUAGES),
+            },
+            Argument {
+                name: "source",
+                description: "The app's folder, or its API's address",
+                required: true,
+                values: Values::Path,
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--out",
+                value: Some("folder"),
+                description: "The folder the client is written into",
+                values: &[],
+            },
+            Flag {
+                name: "--api",
+                value: Some("name"),
+                description: "Which API, when a folder has more than one",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Write the client of the app in this folder for its web app",
+                command: "jadpo client ts . --out web/src/api",
+            },
+            Example {
+                description: "Write a client of one API of an app in another folder",
+                command: "jadpo client ts ../shop --api admin --out src/shop-admin",
+            },
+            Example {
+                description: "Write a client of an API from the document it serves",
+                command: "jadpo client ts https://api.shop.example --out src/shop",
+            },
+        ],
+        arguments_rule: &rule::CLI_CLIENT_ARGUMENTS,
+        raises: &[
+            &rule::INSTALL_FETCH_FAILED,
+            &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
+        ],
+        run: commands::client,
+    },
+    Command {
         name: "package",
         synonyms: &["packages"],
         group: "Build and check",
@@ -1070,7 +1409,7 @@ pub static COMMANDS: &[Command] = &[
                       `--publisher <handle>` names who publishes it, and without it the command asks on a \
                       terminal and leaves the key out elsewhere. \
                       `show <name>` prints a package's description, licence, version, kind and public \
-                      surface (area 11), installed in packages/ or the app's own in shared/providers/; \
+                      surface (External services), installed in packages/ or the app's own in shared/providers/; \
                       `show <name> <declaration>` prints one operation, function, type or failure in \
                       full with its file, and `--guide` prints the package's GUIDE.md. `check`, run in \
                       a package's own repository, checks it as the app's own integration, runs the \
@@ -1090,13 +1429,16 @@ pub static COMMANDS: &[Command] = &[
                       x-jadpo fields, any other's by its formats, with what it leaves out listed to \
                       check; importing again merges, keeping corrections. `protocol <document>` checks a \
                       registry's OpenAPI document, a file or an address, against the registry protocol \
-                      (area 11), exiting 1 if it differs. `record <connection> \
+                      (External services), exiting 1 if it differs. `record <connection> \
                       <resource>.<operation>` calls the provider's sandbox once, never live, with \
                       `--input` as the operation's input, checks the answer against the operation's \
                       types and keeps it in the package's recordings/ with its values as placeholders; \
                       `jadpo test` and `check` then decode it with every decoder. `add` installs a package from \
                       its folder or from a git repository at a release tag (`<repository>@v<version>`) \
-                      into packages/ and jadpo.lock, once its surface matches its code; `update` moves \
+                      into packages/ and jadpo.lock, once its surface matches its code, and makes \
+                      another Jadpo app's package from its folder or its API's address, exactly from \
+                      its OpenAPI document, with the events it publishes (`--api` picks one of a \
+                      folder's APIs, `--as` names it, JADPO_PACKAGE_KEY reads a served document); `update` moves \
                       one to its newest release, listing what changed; `remove` takes out one the app no \
                       longer uses; `link` compiles the app against a package's live checkout, which CI \
                       refuses, and `unlink` goes back to the installed version. `recipe <package> \
@@ -1104,21 +1446,24 @@ pub static COMMANDS: &[Command] = &[
                       where it becomes the app's own code, never writing over a file it has. `add \
                       @<publisher>/<name>` installs that exact name from the registry, checked against \
                       its public log; `update` then takes the newest release at least three days old, \
-                      or an urgent one at once, and `--to <version>` takes that release at once. \
+                      or an urgent one at once, and `--to <version>` takes that release at once, \
+                      an older one included; `--plan` shows what either would reach and changes nothing. \
                       `search <words>` finds packages and standard-library functions for a need, `audit` \
                       lists the advisories against the app's packages and whether the app reaches each, \
+                      `outdated` lists each installed package's newer releases and advisories, reading \
+                      only what the registry and git tags say, \
                       `publish [--dry-run]` asks the registry to release the package from its pushed tag, \
                       and `preview` serves the package's registry page on this machine.",
         arguments: &[
             Argument {
                 name: "action",
-                description: "What to do: show, check, verify, import, record, conform, protocol, add, update, remove, link, unlink, recipe, search, audit, publish or preview",
+                description: "What to do: show, check, verify, import, record, conform, protocol, add, update, remove, link, unlink, recipe, search, audit, outdated, publish or preview",
                 required: true,
                 values: Values::Fixed(crate::package::ACTIONS),
             },
             Argument {
                 name: "name",
-                description: "The package, such as holidays; for check, verify, link and preview, its folder; for add, @<publisher>/<name>, its folder or <repository>@v<version>; for search, the words; for import, openapi; for record, the connection; for conform and recipe, the package; for protocol, the registry's OpenAPI document, a file or an address",
+                description: "The package, such as holidays; for check, verify, link and preview, its folder; for add, @<publisher>/<name>, its folder, <repository>@v<version>, or another app's folder or API address; for search, the words; for import, openapi; for record, the connection; for conform and recipe, the package; for protocol, the registry's OpenAPI document, a file or an address",
                 required: false,
                 values: Values::Path,
             },
@@ -1139,7 +1484,13 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--as",
                 value: Some("name"),
-                description: "For import: its name, such as Tidepool.v1",
+                description: "For import and add: its name, Tidepool.v1",
+                values: &[],
+            },
+            Flag {
+                name: "--api",
+                value: Some("name"),
+                description: "For add and update: which of an app's APIs",
                 values: &[],
             },
             Flag {
@@ -1285,6 +1636,10 @@ pub static COMMANDS: &[Command] = &[
                 command: "jadpo package audit",
             },
             Example {
+                description: "See which packages have a newer release",
+                command: "jadpo package outdated",
+            },
+            Example {
                 description: "Run the registry's verifier on the pushed tag, publishing nothing",
                 command: "jadpo package publish --dry-run",
             },
@@ -1358,7 +1713,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Change safely",
         summary: "List and update the records",
-        description: "Every file Jadpo generates and the project commits is a record (area 18): each \
+        description: "Every file Jadpo generates and the project commits is a record (Review and records): each \
                       API's api/<api>.jadpo_record, who can do what (access.jadpo_record), the outside \
                       hosts (network.jadpo_record), the identity registry, each translations \
                       folder's sources, the suggestions the project ignored or taught, and jadpo.lock. \
@@ -1399,7 +1754,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Change safely",
         summary: "Draft a person's acceptance",
-        description: "Some changes need a person to accept them (area 18): an API break, a widening of \
+        description: "Some changes need a person to accept them (Review and records): an API break, a widening of \
                       who can do what, a new outside host, a new domain, a package from git. `new` \
                       writes acceptances/<stamp>_<purpose>.jadpo listing every such change since the \
                       default branch at its merge base that no acceptance this change adds lists yet, \
@@ -1443,7 +1798,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Change safely",
         summary: "Explain a change, decisions first",
-        description: "Writes the approval report a reviewer reads (area 17): build/review/approval.md \
+        description: "Writes the approval report a reviewer reads (Debugging): build/review/approval.md \
                       and approval.json, the difference between this change and its before side, the \
                       default branch at its merge base, or the branch or commit --before names. It \
                       builds the before side with this compiler and keeps its manifest in \
@@ -1452,15 +1807,25 @@ pub static COMMANDS: &[Command] = &[
                       that makes it true; then the declarations newly reachable; then the other \
                       behaviour: the API record, schema and migrations, failures, events and \
                       subscribers, integrations, who can do what and wording not yet accepted; then \
-                      the source by declaration. `jadpo check` is what fails until each decision has \
-                      its acceptance.",
+                      the source by declaration. Beside them, the queries the change adds to each \
+                      route, and with --production <file>, production path counts exported from a \
+                      monitoring tool, how much of what production uses the change touches. `jadpo \
+                      check` is what fails until each decision has its acceptance.",
         arguments: &[],
-        flags: &[Flag {
-            name: "--before",
-            value: Some("ref"),
-            description: "The branch or commit to compare with",
-            values: &[],
-        }],
+        flags: &[
+            Flag {
+                name: "--before",
+                value: Some("ref"),
+                description: "The branch or commit to compare with",
+                values: &[],
+            },
+            Flag {
+                name: "--production",
+                value: Some("file"),
+                description: "Say what share of production it touches",
+                values: &[],
+            },
+        ],
         examples: &[
             Example {
                 description: "Explain this branch's change against the default branch",
@@ -1470,12 +1835,17 @@ pub static COMMANDS: &[Command] = &[
                 description: "Explain what changed since a deployed commit",
                 command: "jadpo approval --before 8d113e6",
             },
+            Example {
+                description: "Say how much of what production used last week the change touches",
+                command: "jadpo approval --production paths.json",
+            },
         ],
         arguments_rule: &rule::CLI_APPROVAL_ARGUMENTS,
         raises: &[
             &rule::ACCEPTANCE_BASE_MISSING,
             &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+            &rule::CLI_PRODUCTION_COUNTS,
         ],
         run: commands::approval,
     },
@@ -1485,7 +1855,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Production",
         summary: "Watch and control schedules",
         description: "Every schedule's state and runs are recorded in the database its state is kept \
-                      in (area 12). `jadpo schedules` lists each schedule with its last run, when it \
+                      in (Background work). `jadpo schedules` lists each schedule with its last run, when it \
                       is next due or that it is paused, and the alerts that hold: no successful run \
                       within twice its interval, ticks no longer arriving, a run past 80% of the \
                       15-minute limit, three failures in a row, or a lease held past its expiry. \
@@ -1496,7 +1866,9 @@ pub static COMMANDS: &[Command] = &[
                       database a running jadpo dev started, and otherwise by asking the app's own \
                       next tick, waiting for that run's record. The database \
                       is the one --url names, or the one its connection's setting gives, or the one \
-                      a running jadpo dev started. Times are in UTC.",
+                      a running jadpo dev started. Times are in UTC. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[
             Argument {
                 name: "action",
@@ -1516,6 +1888,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--url",
                 value: Some("url"),
                 description: "The database the schedules' state is in",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
                 values: &[],
             },
             Flag {
@@ -1558,7 +1936,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &["file"],
         group: "Production",
         summary: "Read and copy stored files",
-        description: "A store of files is a connection with `Driver.disk` or `Driver.s3` (area 16). \
+        description: "A store of files is a connection with `Driver.disk` or `Driver.s3` (Built-in services). \
                       `jadpo files` lists the app's stores. `ls` lists the files a store keeps with \
                       their sizes, the erasure log's among them. `show` reads one file through and \
                       says its size, the type its first bytes look like and its hash. `get` writes \
@@ -1629,7 +2007,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &["flag"],
         group: "Production",
         summary: "Change and remove flags",
-        description: "Each flag's state is kept in the database `flags: { store: }` names (area 16). \
+        description: "Each flag's state is kept in the database `flags: { store: }` names (Built-in services). \
                       `jadpo flags` lists each flag with everyone's value, how many users are named, \
                       its shares, when it last changed, and whether it is ready to remove: every \
                       caller has had one value for seven days. `set` changes one part: with no \
@@ -1640,7 +2018,9 @@ pub static COMMANDS: &[Command] = &[
                       those users. Each change is logged with the operator's name and database role. \
                       `remove` rewrites the source as if the flag had always held --keep's value, \
                       and checks the result. The database is the one --url names, or the one its \
-                      connection's setting gives, or the one a running jadpo dev started.",
+                      connection's setting gives, or the one a running jadpo dev started. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[
             Argument {
                 name: "action",
@@ -1669,15 +2049,27 @@ pub static COMMANDS: &[Command] = &[
                 values: &[],
             },
             Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
+                values: &[],
+            },
+            Flag {
                 name: "--users",
                 value: Some("ids"),
                 description: "Users, by `id`, separated by commas",
                 values: &[],
             },
             Flag {
+                name: "--tenants",
+                value: Some("ids"),
+                description: "Tenants, by `id`, separated by commas",
+                values: &[],
+            },
+            Flag {
                 name: "--percent",
                 value: Some("n"),
-                description: "The share of users given it, 0 to 100",
+                description: "The share of users or tenants, 0 to 100",
                 values: &[],
             },
             Flag {
@@ -1707,6 +2099,10 @@ pub static COMMANDS: &[Command] = &[
                 command: "jadpo flags set banner_style --split old=50,new=50",
             },
             Example {
+                description: "Turn a flag decided by tenant on for one tenant",
+                command: "jadpo flags set beta_banner --tenants 0192f1c4-7a3e-7c1d-9b2a-5e6f7a8b9c0d",
+            },
+            Example {
                 description: "Remove a flag every user has had on for a week",
                 command: "jadpo flags remove beta_banner --keep true",
             },
@@ -1720,12 +2116,79 @@ pub static COMMANDS: &[Command] = &[
         run: commands::flags,
     },
     Command {
+        name: "services",
+        synonyms: &["service"],
+        group: "Production",
+        summary: "Show and manage the app's services",
+        description: "Shows each container a package runs beside the app (External services): its package, \
+                      image, state, health, CPU and memory, restarts and uptime. `start`, `stop` \
+                      and `restart` manage one, `logs` prints what it wrote (`--since`, \
+                      `--follow`) and `shell` opens a shell inside one, in development only. It \
+                      asks the running app, never the container engine: the project's running \
+                      `jadpo dev`, or with `--deployable` a native deployable running on this \
+                      machine, which supervises its services itself.",
+        arguments: &[
+            Argument {
+                name: "action",
+                description: "What to do: list, start, stop, restart, logs or shell",
+                required: false,
+                values: Values::Fixed(crate::services::ACTIONS),
+            },
+            Argument {
+                name: "service",
+                description: "The service, by its connection's name",
+                required: false,
+                values: Values::Id,
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--deployable",
+                value: Some("name"),
+                description: "Ask this deployable running here",
+                values: &[],
+            },
+            Flag {
+                name: "--follow",
+                value: None,
+                description: "Keep printing what the service writes",
+                values: &[],
+            },
+            Flag {
+                name: "--since",
+                value: Some("time"),
+                description: "Only lines since 10m, 2h, 1d or a UTC time",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "See how each service stands",
+                command: "jadpo services",
+            },
+            Example {
+                description: "Start a service afresh",
+                command: "jadpo services restart renderer",
+            },
+            Example {
+                description: "Follow what a production service writes",
+                command: "jadpo services logs renderer --follow --deployable app",
+            },
+        ],
+        arguments_rule: &rule::CLI_SERVICES_ARGUMENTS,
+        raises: &[
+            &rule::SERVICES_UNAVAILABLE,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::services,
+    },
+    Command {
         name: "deliveries",
         synonyms: &["delivery"],
         group: "Production",
         summary: "Retry, dismiss or cancel deliveries",
         description: "Lists the deliveries of events to subscribers, and the schedules' runs, that need \
-                      an operator (area 12): those that failed, those whose outcome is unknown, and \
+                      an operator (Background work): those that failed, those whose outcome is unknown, and \
                       those whose action, with several changing calls, diverged from the record of \
                       its steps, newest first, 20 a page; a route's steps whose client didn't retry \
                       within a day are listed as unfinished. --state lists those pending, running, \
@@ -1741,7 +2204,9 @@ pub static COMMANDS: &[Command] = &[
                       who did it, and runs none of the app's code. An id is the last 8 hex digits \
                       the list shows, or more. The databases are the ones the stores' connections' \
                       settings give, or a running jadpo dev's, or the one --url names (with --store \
-                      when there are several). Times are in UTC.",
+                      when there are several). Times are in UTC. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[
             Argument {
                 name: "action",
@@ -1785,6 +2250,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--url",
                 value: Some("url"),
                 description: "The database the deliveries are in",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
                 values: &[],
             },
             Flag {
@@ -1838,7 +2309,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &["batch"],
         group: "Production",
         summary: "Watch and stop batch runs",
-        description: "Lists the app's batch runs (area 12): its file reads and writes and its \
+        description: "Lists the app's batch runs (Background work): its file reads and writes and its \
                       `batches.each` runs, those running first, then those that ended, newest \
                       first, 20 a page, each with its state, how far it is against its estimated \
                       total, and its problems. --state lists one state's. `show` shows one run's \
@@ -1849,7 +2320,9 @@ pub static COMMANDS: &[Command] = &[
                       that has ended is left as it is. It runs none of the app's code. An id is the \
                       last 8 hex digits the list shows, or more. The databases are the ones the \
                       stores' connections' settings give, or a running jadpo dev's, or the one \
-                      --url names (with --store when there are several). Times are in UTC.",
+                      --url names (with --store when there are several). Times are in UTC. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[
             Argument {
                 name: "action",
@@ -1881,6 +2354,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--url",
                 value: Some("url"),
                 description: "The database the batch runs are in",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
                 values: &[],
             },
             Flag {
@@ -1916,13 +2395,15 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Production",
         summary: "List data requests",
-        description: "Lists the data requests people have made (area 15): `requests` shows those \
+        description: "Lists the data requests people have made (Personal data): `requests` shows those \
                       still to finish, the nearest legal deadline first, 20 a page, with what was \
                       asked, how it started and how it stands. --state lists those in one state and \
                       --all every request, newest first. An alert says how many are past their \
                       deadline or within a week of it. It shows no address, only each request's id. \
                       The database is the one the store's connection's setting gives, or a running \
-                      jadpo dev's, or the one --url names. Times are in UTC.",
+                      jadpo dev's, or the one --url names. Times are in UTC. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[Argument {
             name: "action",
             description: "What to do: requests",
@@ -1954,6 +2435,12 @@ pub static COMMANDS: &[Command] = &[
                 description: "The database the requests are in",
                 values: &[],
             },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
+                values: &[],
+            },
         ],
         examples: &[
             Example {
@@ -1977,7 +2464,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Production",
         summary: "Send manifests to monitoring",
-        description: "The manifest protocol (area 16): `send`, run as a deploy happens, checks the \
+        description: "The manifest protocol (Built-in services): `send`, run as a deploy happens, checks the \
                       project and gives the monitoring product at the app's telemetry endpoint each \
                       deployable's manifest, or the one deployable it names, which its telemetry's \
                       `jadpo.build`, `jadpo.identity` and `jadpo.source` decode against. It reads the \
@@ -2020,11 +2507,58 @@ pub static COMMANDS: &[Command] = &[
         run: commands::manifest,
     },
     Command {
+        name: "search",
+        synonyms: &[],
+        group: "Production",
+        summary: "Rebuild a search index",
+        description: "Rebuilds the index an engine keeps an entity's words in, from the entity's \
+                      records (Built-in services, \"An engine instead of PostgreSQL\"): `reindex <Entity>` \
+                      sends each record's document through the connection its `search:` names, as \
+                      the app keeps it after each commit, its searched fields and tenancy \
+                      reference and nothing else, and reads it again once the engine has answered, \
+                      so a record that changed or was erased meanwhile is sent again or taken out. \
+                      A record erased before is gone, so it is never sent. The engine's address \
+                      and credential are the connection's settings, read as jadpo dev reads them; \
+                      the database is the one --url names, else the store's connection's setting, \
+                      else a running jadpo dev's. It stops at the first refusal, saying how many \
+                      were sent; sending a record again changes nothing, so it can be run again.",
+        arguments: &[
+            Argument {
+                name: "action",
+                description: "What to do: reindex",
+                required: true,
+                values: Values::Fixed(crate::search::ACTIONS),
+            },
+            Argument {
+                name: "entity",
+                description: "The entity whose index to rebuild",
+                required: false,
+                values: Values::Declaration,
+            },
+        ],
+        flags: &[Flag {
+            name: "--url",
+            value: Some("url"),
+            description: "The database the entity's records are in",
+            values: &[],
+        }],
+        examples: &[Example {
+            description: "Rebuild the products' index after emptying it",
+            command: "jadpo search reindex Product",
+        }],
+        arguments_rule: &rule::CLI_SEARCH_ARGUMENTS,
+        raises: &[
+            &rule::SEARCH_REINDEX_FAILED,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::search,
+    },
+    Command {
         name: "runs",
         synonyms: &[],
         group: "Production",
         summary: "Check runs before a deploy",
-        description: "Run against production before a deploy (area 12, \"Deploys\"): `unfinished` \
+        description: "Run against production before a deploy (Background work, \"Deploys\"): `unfinished` \
                       lists the unfinished runs of actions with several changing calls, and the \
                       batch runs still going, that the build named by --build changes, so they can \
                       be let finish first. The build is the checkout's, which must make the build \
@@ -2034,7 +2568,9 @@ pub static COMMANDS: &[Command] = &[
                       reads no request, answer or key, and none of the app's settings beyond its \
                       connections' addresses. The databases are the ones the stores' connections' \
                       settings give, or a running jadpo dev's, or the one --url names (with --store \
-                      when there are several). Times are in UTC.",
+                      when there are several). Times are in UTC. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[Argument {
             name: "action",
             description: "What to list: unfinished",
@@ -2052,6 +2588,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--url",
                 value: Some("url"),
                 description: "The database the runs are in",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
                 values: &[],
             },
             Flag {
@@ -2074,7 +2616,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "Show provider calls in dev",
-        description: "Lists the provider calls `jadpo dev` made (area 17), oldest first: each \
+        description: "Lists the provider calls `jadpo dev` made (Debugging), oldest first: each \
                       call's id, its operation, where its answer came from (generated, scripted or \
                       sandbox), how it ended, how long it took and its request. Calls are faked \
                       unless a connection's `development: { sandbox: }` lets them through to the \
@@ -2150,7 +2692,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Look things up",
         summary: "Show what one request did",
         description: "Shows one request's timeline from what `jadpo dev` keeps on this machine \
-                      (area 17): the route and the caller, each action, query and write with its \
+                      (Debugging): the route and the caller, each action, query and write with its \
                       time, its rows and its SQL with placeholders, each provider call with what \
                       was sent and what came back, each step's state, the failure and where it \
                       was raised, and the outcome: committed or rolled back, the events emitted \
@@ -2185,12 +2727,240 @@ pub static COMMANDS: &[Command] = &[
         run: commands::trace,
     },
     Command {
+        name: "watch",
+        synonyms: &[],
+        group: "Look things up",
+        summary: "Wait for code to run and show it",
+        description: "Waits for one part of the code to run in `jadpo dev` on this machine and \
+                      shows each run of it (Debugging): a route, action, query, subscriber, schedule, \
+                      provider operation (`call`), domain or file, named as the compiler knows it. \
+                      Each match shows the step that ran: its inputs, its output or failure, the \
+                      queries, writes and calls inside it with their times and values, each step's \
+                      state, the events it emitted and its request id, which `jadpo trace` opens. \
+                      Values are shown in full, read from what `jadpo dev` keeps out of git, never a \
+                      secret. It watches from the moment it is run, so start it in the background, \
+                      trigger the flow, and wait for it to end: `--once` ends it after the first \
+                      match, `--count` after that many, and `--timeout` when that long passes, \
+                      which is an error when it saw too few. `--json` gives each match as a \
+                      document on a line of its own.",
+        arguments: &[
+            Argument {
+                name: "kind",
+                description: "What to watch",
+                required: true,
+                values: Values::Fixed(WATCH_KINDS),
+            },
+            Argument {
+                name: "name",
+                description: "Its name as the compiler knows it",
+                required: true,
+                values: Values::Fixed(&[]),
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--failed",
+                value: None,
+                description: "Show only runs that failed",
+                values: &[],
+            },
+            Flag {
+                name: "--faulted",
+                value: None,
+                description: "Show only runs that faulted",
+                values: &[],
+            },
+            Flag {
+                name: "--once",
+                value: None,
+                description: "Stop after the first match",
+                values: &[],
+            },
+            Flag {
+                name: "--count",
+                value: Some("n"),
+                description: "Stop after this many matches",
+                values: &[],
+            },
+            Flag {
+                name: "--timeout",
+                value: Some("duration"),
+                description: "Stop when this long has passed, as `30s`",
+                values: &[],
+            },
+            Flag {
+                name: "--full",
+                value: None,
+                description: "Show values whole, and what ran inside",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Wait for an action's next run, as data, then stop",
+                command: "jadpo watch action widgets.make_widget --once --json",
+            },
+            Example {
+                description: "Show everything a domain runs",
+                command: "jadpo watch domain billing",
+            },
+            Example {
+                description: "Show each failed call to a provider operation",
+                command: "jadpo watch call stripe.payment_intents.create --failed",
+            },
+            Example {
+                description: "Show what a file's code does when it runs",
+                command: "jadpo watch file domains/widgets/actions/make_widget.jadpo",
+            },
+        ],
+        arguments_rule: &rule::CLI_WATCH_ARGUMENTS,
+        raises: &[
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+            &rule::CLI_WATCH_TIMED_OUT,
+        ],
+        run: commands::watch,
+    },
+    Command {
+        name: "incident",
+        synonyms: &[],
+        group: "Look things up",
+        summary: "Explain a production event",
+        description: "Explains production events from log text (Debugging): a file, standard input \
+                      (`-`), or, with no argument in a terminal, text given at its prompt. It finds \
+                      each `operation.failed` and `failure.rejected` event inside whatever wraps it, \
+                      keeps one a request, and puts the requests that ended at the same place \
+                      in one block. For each it names the line in the build that ran, rebuilt from the \
+                      commit the event's build stamp names, with the release of Jadpo that made it, \
+                      fetched as a pinned release is, and checked against its build id, with \
+                      the lines around it, then where that code is now, found by its stable \
+                      identity, or says it changed, was removed or was split, and draws the event's \
+                      path against that build as `jadpo path` does. The text is read as \
+                      untrusted: nothing in it is run or followed.",
+        arguments: &[Argument {
+            name: "file",
+            description: "The log text: a file, or `-` for standard input",
+            required: false,
+            values: Values::Path,
+        }],
+        flags: &[Flag {
+            name: "--full",
+            value: None,
+            description: "List every place and request",
+            values: &[],
+        }],
+        examples: &[
+            Example {
+                description: "Explain the events saved to a file",
+                command: "jadpo incident event.json",
+            },
+            Example {
+                description: "Explain what the clipboard holds",
+                command: "pbpaste | jadpo incident -",
+            },
+        ],
+        arguments_rule: &rule::CLI_INCIDENT_ARGUMENTS,
+        raises: &[
+            &rule::CLI_INCIDENT_INVALID,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::incident,
+    },
+    Command {
+        name: "path",
+        synonyms: &[],
+        group: "Look things up",
+        summary: "Draw the way a request went",
+        description: "Draws the way one request went through the app from its path alone \
+                      (Built-in services, \"Path IDs\"): the route, each action and function it ran, \
+                      each choice and the line it took, the ways each loop's turns took, the \
+                      queries and writes on the way, and where each returned or stopped. A \
+                      request's telemetry carries its build as `jadpo.build` and its path as \
+                      `jadpo.path`, and its failure's and fault's events `path`; `dev` is the \
+                      build `jadpo dev` runs. It reads the path against that build's manifest, \
+                      as the manifest protocol gives a monitoring product, so it draws what the \
+                      product would; a build this source doesn't make can't be drawn.",
+        arguments: &[
+            Argument {
+                name: "build",
+                description: "The build the request ran: `dev`, or a build id",
+                required: true,
+                values: Values::Fixed(&[]),
+            },
+            Argument {
+                name: "path",
+                description: "The path the request carries, as `jadpo.path`",
+                required: true,
+                values: Values::Fixed(&[]),
+            },
+        ],
+        flags: &[],
+        examples: &[
+            Example {
+                description: "Draw a path `jadpo dev` recorded",
+                command: "jadpo path dev 37",
+            },
+            Example {
+                description: "Draw a path a deployed build recorded",
+                command: "jadpo path b_9a1f03c6d2e4 4177",
+            },
+        ],
+        arguments_rule: &rule::CLI_PATH_ARGUMENTS,
+        raises: &[&rule::TOOLCHAIN_PROJECT_NOT_FOUND],
+        run: commands::path,
+    },
+    Command {
+        name: "replay",
+        synonyms: &[],
+        group: "Look things up",
+        summary: "Replay a request a deployment recorded",
+        description: "Runs on this machine a failing request a deployment recorded and says \
+                      whether it gets the same results (Debugging, \"Replaying a production \
+                      request\"): the same status, code and path. A deployment that sets \
+                      JADPO_RECORD_FAILING_REQUESTS=true logs each failing request as a \
+                      `request.recorded` event, its personal data as keyed hashes. The command \
+                      reads that event from a file of the deployment's log, or from standard \
+                      input with `-`, and runs the request as a route test it never saves: the \
+                      records it read made in a throwaway database, its providers' answers given \
+                      by fakes, its clock and its random bytes as recorded, and personal data \
+                      given generated values. Nothing reaches production or a provider, and \
+                      nothing is written in the project.",
+        arguments: &[Argument {
+            name: "log",
+            description: "The file the recording was saved to, or - for standard input",
+            required: true,
+            values: Values::Path,
+        }],
+        flags: &[Flag {
+            name: "--request",
+            value: Some("id"),
+            description: "The request to replay: any start of its id",
+            values: &[],
+        }],
+        examples: &[
+            Example {
+                description: "Replay the recording saved from the log",
+                command: "jadpo replay recording.log",
+            },
+            Example {
+                description: "Replay one of several, piped in",
+                command: "pbpaste | jadpo replay - --request req_0b1e",
+            },
+        ],
+        arguments_rule: &rule::CLI_REPLAY_ARGUMENTS,
+        raises: &[
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+            &rule::REPLAY_DIFFERED,
+            &rule::TEST_DATABASE_UNAVAILABLE,
+        ],
+        run: commands::replay,
+    },
+    Command {
         name: "traces",
         synonyms: &[],
         group: "Look things up",
         summary: "List the requests jadpo dev traced",
         description: "Lists the requests `jadpo dev` answered, from the traces it keeps on this \
-                      machine (area 17): each request's id, route, how it ended, how long it took, \
+                      machine (Debugging): each request's id, route, how it ended, how long it took, \
                       how many spans it has and its trace's id, oldest first. The filters choose \
                       requests by route, action, domain, failure, slowness and request id; \
                       `--follow` keeps printing as new ones arrive. `jadpo dev` keeps every \
@@ -2217,7 +2987,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "Add up the metrics jadpo dev kept",
-        description: "Adds up the metrics of the requests `jadpo dev` answered (area 17): the \
+        description: "Adds up the metrics of the requests `jadpo dev` answered (Debugging): the \
                       runtime's own, per route, action, query and provider call, and the app's \
                       own from `monitoring.jadpo`, a line for each series, with how many values \
                       it has and what they come to. The filters choose which requests are added \
@@ -2243,7 +3013,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "List the log events jadpo dev kept",
-        description: "Lists the events the app logged under `jadpo dev` (area 17), oldest first: \
+        description: "Lists the events the app logged under `jadpo dev` (Debugging), oldest first: \
                       each one's time, level, event, request and fields, which never hold a \
                       value the log's rules hash. `--level` lists events from that level up; \
                       the other filters choose the requests whose events are listed; \
@@ -2269,7 +3039,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &["mail"],
         group: "Look things up",
         summary: "Read the dev inbox and check mail",
-        description: "Reads the inbox `jadpo dev` catches every mail in (area 16), so nothing \
+        description: "Reads the inbox `jadpo dev` catches every mail in (Built-in services), so nothing \
                       leaves the machine: `list` shows each mail's id, email, address, subject and \
                       health, oldest first; `show` prints one with its text (`--html` for its \
                       HTML), its links numbered, its attachments and what Jadpo's health checks \
@@ -2278,7 +3048,8 @@ pub static COMMANDS: &[Command] = &[
                       `clear` empties the inbox. A health score is an early indication only: it \
                       can't predict whether any provider puts a mail in the inbox. `check-domain` \
                       reads the sending domain's SPF, DKIM (with `--selector`) and DMARC records, \
-                      the domain given or `email: { from: }`'s. The inbox keeps the last 200 mails \
+                      the domain given or `email: { from: }`'s, and the records the email \
+                      connection's mail package says its provider needs. The inbox keeps the last 200 mails \
                       in build/dev/, which is never committed.",
         arguments: &[
             Argument {
@@ -2316,7 +3087,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--selector",
                 value: Some("name"),
-                description: "The DKIM selector check-domain reads",
+                description: "A DKIM selector check-domain reads",
                 values: &[],
             },
         ],
@@ -2334,8 +3105,8 @@ pub static COMMANDS: &[Command] = &[
                 command: "jadpo email open mail_3 1",
             },
             Example {
-                description: "Check the sending domain's records",
-                command: "jadpo email check-domain --selector resend",
+                description: "Check the sending domain's records, the provider's own included",
+                command: "jadpo email check-domain",
             },
         ],
         arguments_rule: &rule::CLI_EMAIL_ARGUMENTS,
@@ -2350,29 +3121,87 @@ pub static COMMANDS: &[Command] = &[
         name: "why",
         synonyms: &[],
         group: "Look things up",
-        summary: "Explain why a schedule didn't run",
-        description: "Answers why a schedule didn't run, or how its last run went (area 17), from its \
-                      state and run records: it is paused, a run still holds its lease, a lost run \
-                      held its lease past its expiry, ticks stopped arriving, or its last run failed, \
-                      with the failure's code and kind. The answer comes first, then its facts, then \
-                      the .jadpo place the schedule is declared in. Requests, events and records \
-                      come with debugging (area 17).",
-        arguments: &[Argument {
-            name: "name",
-            description: "The schedule's name",
-            required: true,
-            values: Values::Schedule,
-        }],
-        flags: &[Flag {
-            name: "--url",
-            value: Some("url"),
-            description: "The database the schedules' state is in",
-            values: &[],
-        }],
-        examples: &[Example {
-            description: "Find out why a schedule hasn't run",
-            command: "jadpo why nightly_digest",
-        }],
+        summary: "Explain a decision the language made",
+        description: "Explains one decision the language made for you (Debugging), from what the \
+                      compiler knows, what jadpo dev kept and the local database, saying so when it \
+                      doesn't know, and ends with the .jadpo place that made it. A request's id \
+                      (req_…) says whether policy concealed or refused a record, a lifecycle hid \
+                      one, the route needed signing in, or the app's own code failed, and which \
+                      reads a cache served and which events it emitted; --query says where one \
+                      query's read came from. An event's id (evt_…) says which subscribers ran \
+                      for it and why others didn't; a delivery's id, each attempt. A record and a \
+                      caller (<Entity> <id> --as <user>) says whether normal reads see it and \
+                      which grant lists were checked against which facts, and how the caller signed \
+                      in when a role needs a way in. With --log, a request's id is read from \
+                      production's log text instead, as jadpo incident reads it, explaining only \
+                      what the log recorded. A schedule's name says why it didn't run, or how its \
+                      last run went.",
+        arguments: &[
+            Argument {
+                name: "subject",
+                description: "A request, event or delivery id, an entity, or a schedule's name",
+                required: true,
+                values: Values::Schedule,
+            },
+            Argument {
+                name: "id",
+                description: "With an entity, the record's id",
+                required: false,
+                values: Values::Fixed(&[]),
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--query",
+                value: Some("name"),
+                description: "Where a request's query read came from",
+                values: &[],
+            },
+            Flag {
+                name: "--as",
+                value: Some("user"),
+                description: "The user a record's grants are checked for",
+                values: &[],
+            },
+            Flag {
+                name: "--log",
+                value: Some("file"),
+                description: "A production log to read it from; - is stdin",
+                values: &[],
+            },
+            Flag {
+                name: "--url",
+                value: Some("url"),
+                description: "The database to read from",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Find out why a request answered as it did",
+                command: "jadpo why req_0b1e",
+            },
+            Example {
+                description: "Find out where a query's read came from",
+                command: "jadpo why req_5d3e --query open_notes",
+            },
+            Example {
+                description: "Find out why a request failed in production",
+                command: "jadpo why req_0b1e --log export.txt",
+            },
+            Example {
+                description: "See which subscribers ran for an event",
+                command: "jadpo why evt_7c21",
+            },
+            Example {
+                description: "See why someone can't read a record",
+                command: "jadpo why Invoice 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1df1 --as 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7",
+            },
+            Example {
+                description: "Find out why a schedule hasn't run",
+                command: "jadpo why nightly_digest",
+            },
+        ],
         arguments_rule: &rule::CLI_WHY_ARGUMENTS,
         raises: &[
             &rule::SCHEDULES_UNAVAILABLE,
@@ -2438,7 +3267,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Change safely",
         summary: "Rename or reshape a domain",
-        description: "Move a domain's files and update every call into them (areas 1, 14 and 18). \
+        description: "Move a domain's files and update every call into them (Project layout and modules; Tools; Review and records). \
                       `rename` moves the domain's folder and every place code names the domain; \
                       the identity registry (database/identities.jadpo_record) gets one line, \
                       which its types, functions and constants follow, so stored data, \
@@ -2566,7 +3395,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Change safely",
         summary: "Rename a declaration or field everywhere",
-        description: "Rename a declaration or a field (areas 14 and 18): at its declaration and \
+        description: "Rename a declaration or a field (Tools; Review and records): at its declaration and \
                       every place code names it, the fields copied from it with `pick:` among \
                       them, moving the file named after it. The identity registry \
                       (database/identities.jadpo_record) records the name it was born with, so a \
@@ -2725,7 +3554,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Change safely",
         summary: "Keep translations up to date",
-        description: "The text the server writes for its readers is translated in Jadpo itself (area 10). \
+        description: "The text the server writes for its readers is translated in Jadpo itself (Configuration). \
                       `missing` lists, by language file, the wording a locale lacks (and what an \
                       in-progress locale falls back on), the translations made from default wording \
                       that has since changed, and, with `translations: { review: \
@@ -2827,14 +3656,21 @@ pub static COMMANDS: &[Command] = &[
                       written. Beside them: an AGENTS.md saying what Jadpo is and where its docs \
                       are, a .gitignore keeping build/ out of git, and a .gitattributes keeping \
                       record diffs readable. A folder that holds anything is refused, and nothing \
-                      in it is changed.",
+                      in it is changed. It writes GitHub's workflow running `jadpo ci`, \
+                      .github/workflows/jadpo.yml, its one hidden folder; `--ci gitlab` writes \
+                      .gitlab-ci.yml instead, and `--ci none` neither.",
         arguments: &[Argument {
             name: "name",
             description: "The project's folder, made if it doesn't exist",
             required: true,
             values: Values::Path,
         }],
-        flags: &[],
+        flags: &[Flag {
+            name: "--ci",
+            value: Some("<host>"),
+            description: "The CI file to write: github, gitlab or none",
+            values: NEW_CI,
+        }],
         examples: &[
             Example {
                 description: "Start a project in a new folder",
@@ -2843,6 +3679,10 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "Start one in the empty folder you're in",
                 command: "jadpo new .",
+            },
+            Example {
+                description: "Start one that GitLab runs `jadpo ci` for",
+                command: "jadpo new my-app --ci gitlab",
             },
         ],
         arguments_rule: &rule::CLI_NEW_ARGUMENTS,
@@ -2876,7 +3716,11 @@ pub static COMMANDS: &[Command] = &[
                       `set <key> --generate` stores a new key, 32 random bytes, in `.env.local` and \
                       prints nothing; `generate <key>` writes a new key into a pipe and refuses a \
                       terminal. `rotation` counts the sealed rows still under \
-                      `FIELD_ENCRYPTION_KEY_PREVIOUS`, so you know when it can go.",
+                      `FIELD_ENCRYPTION_KEY_PREVIOUS`, so you know when it can go. `push \
+                      --workers <program>` asks Cloudflare, through Wrangler, which of a Workers \
+                      program's settings it already holds, asks at a prompt for each one it \
+                      lacks, checks them and stores them all as the Worker's secrets; it never \
+                      deletes anything there, and `--dry-run` shows how each stands.",
         arguments: &[
             Argument {
                 name: "action",
@@ -2904,11 +3748,45 @@ pub static COMMANDS: &[Command] = &[
                 description: "With `rotation`, the database to read",
                 values: &[],
             },
+            Flag {
+                name: "--workers",
+                value: Some("program"),
+                description: "With `push`, the Workers program",
+                values: &[],
+            },
+            Flag {
+                name: "--env",
+                value: Some("name"),
+                description: "With `push`, the Wrangler environment",
+                values: &[],
+            },
+            Flag {
+                name: "--set",
+                value: Some("setting"),
+                description: "With `push`, also ask for this setting",
+                values: &[],
+            },
+            Flag {
+                name: "--reset",
+                value: Some("setting"),
+                description: "With `push`, ask again and replace it",
+                values: &[],
+            },
+            Flag {
+                name: "--dry-run",
+                value: None,
+                description: "With `push`, show how each stands",
+                values: &[],
+            },
         ],
         examples: &[
             Example {
                 description: "See which settings still need a value",
                 command: "jadpo config check",
+            },
+            Example {
+                description: "Store the values a Worker lacks on Cloudflare, typed at a prompt",
+                command: "jadpo config push --workers web",
             },
             Example {
                 description: "Make the key encrypted fields are sealed with, seen by no one",
@@ -2945,6 +3823,8 @@ pub static COMMANDS: &[Command] = &[
             &rule::CONFIGURATION_VALUE_INVALID,
             &rule::CLI_CONFIG_TTY_REQUIRED,
             &rule::CLI_CONFIG_PROMPT_FAILED,
+            &rule::CLI_CONFIG_PUSH_FAILED,
+            &rule::CLI_CONFIG_RESET_REFUSED,
             &rule::CONFIGURATION_LOCAL_READ_FAILED,
             &rule::CONFIGURATION_LOCAL_INVALID_ENCODING,
             &rule::CONFIGURATION_LOCAL_SYNTAX,
@@ -3204,6 +4084,12 @@ const REQUEST_FLAG: Flag = Flag {
     description: "Only the request whose id starts so",
     values: &[],
 };
+const PATH_FLAG: Flag = Flag {
+    name: "--path",
+    value: Some("path"),
+    description: "Only requests that took this path or key",
+    values: &[],
+};
 const FOLLOW_FLAG: Flag = Flag {
     name: "--follow",
     value: None,
@@ -3211,6 +4097,9 @@ const FOLLOW_FLAG: Flag = Flag {
     values: &[],
 };
 
+/// `jadpo traces`' and `jadpo metrics`' flags: the shared filters, the
+/// path a request took, which its root span and its duration's metric
+/// carry (chunks E1 and E1c), and following.
 const TELEMETRY_FLAGS: &[Flag] = &[
     ROUTE_FLAG,
     ACTION_FLAG,
@@ -3218,6 +4107,7 @@ const TELEMETRY_FLAGS: &[Flag] = &[
     FAILURE_FLAG,
     SLOWER_FLAG,
     REQUEST_FLAG,
+    PATH_FLAG,
     FOLLOW_FLAG,
 ];
 
@@ -3229,6 +4119,7 @@ const LOG_FLAGS: &[Flag] = &[
     FAILURE_FLAG,
     SLOWER_FLAG,
     REQUEST_FLAG,
+    PATH_FLAG,
     FOLLOW_FLAG,
     Flag {
         name: "--level",

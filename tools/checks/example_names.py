@@ -43,9 +43,11 @@ SOURCES = [ROOT / 'docs/language', ROOT / 'examples', ROOT / 'benchmarks/golden-
 def source_files(root: Path, pattern: str) -> list[Path]:
     """Committed sources only: an example's `build/` output is generated and
     ignored, and so is a package an example installed, which `jadpo.lock`
-    pins by digest and whose names are its publisher's, not the example's."""
+    pins by digest and whose names are its publisher's, not the example's,
+    and a web client's installed `node_modules/`."""
     return [p for p in sorted(root.rglob(pattern))
-            if 'build' not in p.relative_to(root).parts and not installed_package(root, p)]
+            if not {'build', 'node_modules'} & set(p.relative_to(root).parts)
+            and not installed_package(root, p)]
 
 
 def installed_package(root: Path, path: Path) -> bool:

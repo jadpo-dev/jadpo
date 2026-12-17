@@ -530,6 +530,12 @@ impl Lexer<'_> {
         let ends_line = ends_line
             && !matches!(self.last, Some((IDENT, from, to))
                 if crate::grammar::RESERVED_NAMES.contains(&&self.text[from..to]));
+        // SQL's capital `AND`, `OR` and `NOT` lex as names, but the parser
+        // reads them as `and`, `or` and `not`, and their edit writes those,
+        // which can't end a line: `milk: NOT; Percentage` can't be split.
+        let ends_line = ends_line
+            && !matches!(self.last, Some((IDENT, from, to))
+                if matches!(&self.text[from..to], "AND" | "OR" | "NOT"));
         self.pos += 1;
         // One error a line would take one `;` a round, so the run is one
         // token with one edit.

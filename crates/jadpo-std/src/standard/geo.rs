@@ -673,7 +673,7 @@ pub const POLYGON_RULES: &[StandardRule] = &[
         name: "rings_valid",
         written: "each ring closed and simple, no rings touching, holes inside the outer ring, every edge under half the globe",
         label: "these rings don't make a valid polygon",
-        reason: "A `Polygon`'s rings are closed with four points or more, never cross or meet themselves or each other, keep each hole inside the outer ring, and have every edge shorter than half the globe, so the polygon is the smaller side its outer ring bounds (area 20, \"Polygons are valid when built\").",
+        reason: "A `Polygon`'s rings are closed with four points or more, never cross or meet themselves or each other, keep each hole inside the outer ring, and have every edge shorter than half the globe, so the polygon is the smaller side its outer ring bounds (Geospatial, \"Polygons are valid when built\").",
         next: "Close each ring and move its points so no edge meets another, with each hole inside the outer ring",
         check: Check::By(|parts| {
             let (Some(outer), Some(holes)) = (
@@ -705,7 +705,7 @@ const fn altitudes_agree(check: fn(&dyn Parts) -> Verdict) -> StandardRule {
         name: "altitudes_agree",
         written: "every position with an altitude, or none",
         label: "positions with and without an altitude",
-        reason: "Every position in one geometry has an altitude or none does, since WKT can't write a mix and PostGIS can't store one (area 20, \"Altitudes are all or nothing\").",
+        reason: "Every position in one geometry has an altitude or none does, since WKT can't write a mix and PostGIS can't store one (Geospatial, \"Altitudes are all or nothing\").",
         next: "Give every position an altitude, or none of them",
         check: Check::By(check),
     }

@@ -68,6 +68,20 @@ updates:
       vscode-security:
         applies-to: security-updates
         patterns: ["*"]
+  # The issue agent's SDK, pinned by hash (tools/issue_agent/requirements.txt).
+  - package-ecosystem: pip
+    directory: /tools/issue_agent
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
+    groups:
+      issue-agent-updates:
+        applies-to: version-updates
+        patterns: ["*"]
+      issue-agent-security:
+        applies-to: security-updates
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -5,28 +5,29 @@ Code uses something the language declares and this compiler can't run yet.
 ## Why Jadpo refuses it
 
 The language decides some things ahead of what this compiler can run, such
-as the generated `oauth.approve`. Compiling a call to one would give you a
-program that can't run, or one that quietly does the wrong thing. So it's
-an error here, where you can still choose to do without it.
+as scanning every upload with the application's `scanning:`. Compiling one
+would give you a program that can't run, or one that quietly does the
+wrong thing: here, files kept unscanned. So it's an error here, where you
+can still choose to do without it.
 
 ## What it looks like
 
-```jadpo check project=e-not-built-yet expect=toolchain.not_built_yet
-type ConsentId = Uuid {}
-
-action approve_consent(consent: ConsentId) -> Unit {
-    oauth.approve(consent)
+```jadpo check project=e-not-built-yet file=app.jadpo expect=toolchain.not_built_yet
+application {
+    scanning: {
+        connection: clamav
+    }
 }
 ```
 
 ```text output
-error: `oauth.approve` isn't built yet
- --> main.jadpo:4:5
+error: The application's `scanning:` isn't built yet
+ --> app.jadpo:2:5
   |
-4 |     oauth.approve(consent)
-  |     ^^^^^^^^^^^^^ declared, not built
-  reason: The language declares `oauth.approve`, but this compiler has nothing to run it with yet, so a program that calls it couldn't run.
-  next: Do without `oauth.approve` for now (agent)
+2 |     scanning: {
+  |     ^^^^^^^^ decided, not built
+  reason: Scanning every upload through a `scanning` connection isn't built yet: accepted, files would be kept unscanned.
+  next: Leave `scanning:` out for now (agent)
   rule: toolchain.not_built_yet
   help: https://jadpo.dev/docs/errors/toolchain.not_built_yet
 
@@ -53,14 +54,16 @@ compile and never be sent
 
 ## How to fix it
 
-**If the app can do without it for now**, take the call out:
+**If the app can do without it for now**, take it out:
 
-```jadpo check project=e-not-built-yet-fix
-type ConsentId = Uuid {}
+```jadpo check project=e-not-built-yet-fix file=app.jadpo
+application {
+    display_name: "Acme"
+}
 ```
 
-The project compiles and runs without that step. Add it back when a
-release of Jadpo can run it.
+The project compiles and runs without it. Add it back when a release of
+Jadpo can run it.
 
 ## Related
 

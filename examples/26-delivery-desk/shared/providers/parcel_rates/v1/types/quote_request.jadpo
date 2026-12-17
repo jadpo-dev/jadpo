@@ -2,12 +2,15 @@
 public type QuoteRequest = Object {
     from_postcode: Text {
         max_length: 8
+        personal: PersonalData.contact
     }
     to_postcode: Text {
         max_length: 8
+        personal: PersonalData.contact
     }
     weight_grams: Int {
         min: 1
         max: 30000
+        personal: none
     }
 }

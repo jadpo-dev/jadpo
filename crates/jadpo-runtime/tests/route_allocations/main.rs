@@ -50,6 +50,7 @@ fn route(method: HttpMethod, path: &str, run: Run) -> RoutePlan {
         authentication: Authentication::Public,
         caller: None,
         confirm: false,
+        bot_check: false,
         rate_limit: None,
         file: "routes.jadpo".into(),
         line: 1,

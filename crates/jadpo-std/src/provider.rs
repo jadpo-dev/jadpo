@@ -73,10 +73,14 @@ pub enum WireEncoding {
     /// An amount of `Money` as a whole number of its currency's minor
     /// units, its one currency fixed by its type's `currency:`.
     MinorUnits,
+    /// In a reply written as XML (area 11, "Replies in XML"; chunk L2d),
+    /// the element's text rather than one of its attributes; anywhere
+    /// else the checker refuses it, and on JSON it is the contract's.
+    XmlText,
 }
 
 impl WireEncoding {
-    pub const ALL: [WireEncoding; 10] = [
+    pub const ALL: [WireEncoding; 11] = [
         WireEncoding::UnixSeconds,
         WireEncoding::UnixMilliseconds,
         WireEncoding::Iso8601,
@@ -87,6 +91,7 @@ impl WireEncoding {
         WireEncoding::Base64,
         WireEncoding::JsonText,
         WireEncoding::MinorUnits,
+        WireEncoding::XmlText,
     ];
 
     /// Its name after `Wire.`: `unix_seconds`.
@@ -102,6 +107,7 @@ impl WireEncoding {
             WireEncoding::Base64 => "base64",
             WireEncoding::JsonText => "json_text",
             WireEncoding::MinorUnits => "minor_units",
+            WireEncoding::XmlText => "xml_text",
         }
     }
 
@@ -126,6 +132,7 @@ impl WireEncoding {
             WireEncoding::Base64 => "`Text`",
             WireEncoding::JsonText => "any value",
             WireEncoding::MinorUnits => "`Money` in one currency, fixed by `currency:`",
+            WireEncoding::XmlText => "one value, as an XML element's text",
         }
     }
 }
@@ -448,9 +455,7 @@ pub struct CredentialPlan {
 
 /// Where a connection's credential comes from (chunk 10.3f). A call's
 /// asynchronous caller resolves it before the request is made, and it
-/// decides what the provider rejecting it means. A grant owned by one of
-/// the app's records (area 11, "Acting for each user: OAuth grants") will
-/// be another source, read from its owner's store and renewed there.
+/// decides what the provider rejecting it means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CredentialSource {
     /// One for the whole connection, `credential: config.<name>`: the
@@ -458,6 +463,12 @@ pub enum CredentialSource {
     /// for [`CredentialScheme::AwsSigV4`] the access key id the setting
     /// numbered `key_id` holds (`credential: { key_id: secret: }`).
     Setting { secret: u32, key_id: Option<u32> },
+    /// An OAuth grant owned by one of the app's records (area 11,
+    /// "Calling with a grant"; chunk K12b): the access token of the grant
+    /// the call's `on_behalf_of:` names, read from its owner's store and
+    /// renewed there. `grant` is the connection's place among the plan's
+    /// grant connections ([`crate::http::GrantsPlan::connections`]).
+    Grant { grant: u32 },
 }
 
 impl CredentialSource {
@@ -468,6 +479,8 @@ impl CredentialSource {
             CredentialSource::Setting { secret, key_id } => {
                 std::iter::once(*secret).chain(*key_id).collect()
             }
+            // A grant's client is read from the grants' own settings.
+            CredentialSource::Grant { .. } => Vec::new(),
         }
     }
 }
@@ -489,6 +502,11 @@ pub enum CredentialScheme {
     /// [`ConnectionPlan::credential_header`] names (chunk 5.5v7), as
     /// Anthropic's `x-api-key`.
     Header,
+    /// The secret alone, as the field of a form-encoded body the
+    /// connection's [`ConnectionPlan::credential_field`] names (chunk C5b),
+    /// as Cloudflare Turnstile's, hCaptcha's and reCAPTCHA's `secret`:
+    /// added to the body that goes out and to nothing shown of it.
+    FormField,
 }
 
 /// How a provider's bodies are sent (area 11, `protocol:`).
@@ -653,7 +671,11 @@ pub enum Address {
     },
     /// The connection's `host:`, the `Url` setting numbered here.
     Setting(u32),
-    /// Neither: a service Jadpo runs (`runs:`), not built yet.
+    /// A service Jadpo runs (`runs:`, chunk K11), at the address the host
+    /// that started it hands the connection: the plan's
+    /// [`ConnectionPlan::service`] says what it runs.
+    Service,
+    /// None that can be read: a setting it needs isn't declared.
     Unknown,
 }
 
@@ -692,11 +714,21 @@ pub struct ConnectionPlan {
     pub credential: Option<CredentialPlan>,
     /// The header [`CredentialScheme::Header`] sends the credential in.
     pub credential_header: Option<String>,
+    /// The form field [`CredentialScheme::FormField`] sends the credential
+    /// in (chunk C5b).
+    #[serde(default)]
+    pub credential_field: Option<String>,
     /// The header the provider's answers carry a request ID in, as its
     /// package's `request_id_header:` names it (chunk O2): kept on each
     /// call's span.
     #[serde(default)]
     pub request_id_header: Option<String>,
+    /// Whether its calls carry the work's trace context as `traceparent`
+    /// (area 16; chunk O8): its name is one `telemetry: { trusted_apps:
+    /// }` lists, another app of the installation. Every other provider is
+    /// sent none.
+    #[serde(default)]
+    pub trace_context: bool,
     /// The fixed headers every request carries, each its name and value
     /// (chunk 5.5v7).
     pub headers: Vec<(String, String)>,
@@ -723,6 +755,10 @@ pub struct ConnectionPlan {
     /// "Calling"; chunk 7.6c): its package's `max_concurrent:`, or the
     /// connection's lower one; `None` for no cap.
     pub max_concurrent: Option<u32>,
+    /// The service Jadpo runs for it, when its package has `runs:` and the
+    /// connection gives no `host:` (chunk K11).
+    #[serde(default)]
+    pub service: Option<crate::services::ServicePlan>,
 }
 
 impl ConnectionPlan {
@@ -733,7 +769,7 @@ impl ConnectionPlan {
         let address = match &self.address {
             Address::Hosts { environment, .. } => Some(*environment),
             Address::Setting(at) => Some(*at),
-            Address::Unknown => None,
+            Address::Service | Address::Unknown => None,
         };
         let fills = self.host_fills.iter().filter_map(|fill| match fill.value {
             HostValue::Setting(at) => Some(at),
@@ -846,6 +882,12 @@ pub struct OperationPlan {
     /// JSON (chunk K2).
     #[serde(default)]
     pub files: Vec<String>,
+    /// Whether its answer is read whole (area 11, "Decoding"; chunk C6c):
+    /// its `output:` is `Bytes`, so a success's whole body is its value,
+    /// carried, recorded and faked as the JSON text of its Base64, as
+    /// Jadpo's contract writes `Bytes`.
+    #[serde(default)]
+    pub whole: bool,
 }
 
 /// What the call at one site needs (chunk 7.2c2): the operation it calls,
@@ -860,6 +902,16 @@ pub struct CallSite {
     /// Whether a timeout is the call's `timed_out` failure, which its
     /// `attempt` maps, rather than the runtime's `unavailable`.
     pub timed_out: bool,
+    /// Whether the call is safe to send again whatever its operation says:
+    /// a published event's, whose message carries the event's id, so a
+    /// receiver that keeps ids keeps it once (chunk J5b).
+    #[serde(default)]
+    pub again: bool,
+    /// Whether its `attempt` maps `grant_missing:` or `grant_revoked:`, a
+    /// call through a grant's conditions (chunk K12b): where it maps
+    /// neither, either is a fault naming the call.
+    #[serde(default)]
+    pub grant: bool,
 }
 
 /// The operation a call's site calls (chunk 8.1d2).
@@ -1053,6 +1105,33 @@ pub struct WebhookReply {
     /// The reply type's number in the plan's JSON table, which the package
     /// encodes the reply with.
     pub number: u32,
+    /// The root element's name when the package's provider takes its
+    /// replies as XML, `reply_format: ReplyFormat.xml` (area 11, "Replies
+    /// in XML"; chunk L2d): the reply type's own `wire_name:`, or its name.
+    /// `None` for a reply sent as JSON.
+    #[serde(default)]
+    pub xml: Option<String>,
+}
+
+/// The XML declaration every reply written as XML starts with (chunk
+/// L2d): version 1.0, in UTF-8, with no document type after it.
+pub const XML_DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>";
+
+/// Whether `name` may name an element or an attribute an XML reply writes
+/// (chunk L2d): a letter or `_`, then letters, digits, `_`, `-` and `.`,
+/// with no `:` (no namespaces) and not starting with `xml` in any case,
+/// which XML keeps for itself. The checker holds every spelling to it, and
+/// the writer checks again.
+pub fn xml_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        && !name
+            .get(..3)
+            .is_some_and(|start| start.eq_ignore_ascii_case("xml"))
 }
 
 /// `address` when a call may be sent to it (area 11, question 9): HTTPS,
@@ -1247,6 +1326,7 @@ mod tests {
             changes: false,
             failures: Vec::new(),
             files: Vec::new(),
+            whole: false,
         };
         let plan = ProviderPlan {
             operations: vec![

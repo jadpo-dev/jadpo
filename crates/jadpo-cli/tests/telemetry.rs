@@ -88,10 +88,14 @@ pub(crate) struct Received {
 }
 
 /// A collector double on this machine: it answers every `POST` 200 and
-/// keeps what it was sent.
+/// keeps what it was sent, or, while it is down, closes each connection
+/// without reading or answering it, as a collector that can't be reached.
 pub(crate) struct Collector {
     pub address: String,
     received: Arc<Mutex<Vec<Received>>>,
+    down: Arc<std::sync::atomic::AtomicBool>,
+    /// How many connections it closed while down.
+    refused: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Collector {
@@ -100,14 +104,38 @@ impl Collector {
         let address = format!("http://{}", listener.local_addr().expect("an address"));
         let received = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&received);
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let refused = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (is_down, counted) = (Arc::clone(&down), Arc::clone(&refused));
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
+                if is_down.load(std::sync::atomic::Ordering::SeqCst) {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                    continue;
+                }
                 let kept = Arc::clone(&kept);
-                std::thread::spawn(move || answer(stream, &kept));
+                let (down, closed) = (Arc::clone(&is_down), Arc::clone(&counted));
+                std::thread::spawn(move || answer(stream, &kept, &down, &closed));
             }
         });
-        Collector { address, received }
+        Collector {
+            address,
+            received,
+            down,
+            refused,
+        }
+    }
+
+    /// Takes it down, or brings it back.
+    pub(crate) fn set_down(&self, down: bool) {
+        self.down.store(down, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// How many connections it closed while down.
+    pub(crate) fn refused(&self) -> usize {
+        self.refused.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub(crate) fn received(&self) -> Vec<Received> {
@@ -135,8 +163,15 @@ impl Collector {
     }
 }
 
-/// Reads each request on `stream`, keeping it, and answers 200.
-fn answer(stream: TcpStream, kept: &Mutex<Vec<Received>>) {
+/// Reads each request on `stream`, keeping it, and answers 200; once the
+/// collector is `down`, closes it instead, so a connection the client
+/// keeps open isn't answered either.
+fn answer(
+    stream: TcpStream,
+    kept: &Mutex<Vec<Received>>,
+    down: &std::sync::atomic::AtomicBool,
+    closed: &std::sync::atomic::AtomicUsize,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let mut writer = stream.try_clone().expect("a stream");
     let mut reader = BufReader::new(stream);
@@ -169,6 +204,10 @@ fn answer(stream: TcpStream, kept: &Mutex<Vec<Received>>) {
         if reader.read_exact(&mut body).is_err() {
             return;
         }
+        if down.load(std::sync::atomic::Ordering::SeqCst) {
+            closed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return;
+        }
         kept.lock().expect("kept").push(Received {
             path,
             headers,
@@ -182,7 +221,7 @@ fn answer(stream: TcpStream, kept: &Mutex<Vec<Received>>) {
 }
 
 /// Every span, metric or log record in what was sent on `path`.
-fn parts(received: &[Received], path: &str) -> Vec<Value> {
+pub(crate) fn parts(received: &[Received], path: &str) -> Vec<Value> {
     received
         .iter()
         .filter(|one| one.path == path)
@@ -190,7 +229,7 @@ fn parts(received: &[Received], path: &str) -> Vec<Value> {
         .collect()
 }
 
-fn spans(payloads: &[Value]) -> Vec<Value> {
+pub(crate) fn spans(payloads: &[Value]) -> Vec<Value> {
     payloads
         .iter()
         .flat_map(|payload| {
@@ -209,7 +248,7 @@ fn spans(payloads: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn metrics(payloads: &[Value]) -> Vec<Value> {
+pub(crate) fn metrics(payloads: &[Value]) -> Vec<Value> {
     payloads
         .iter()
         .flat_map(|payload| {
@@ -228,7 +267,7 @@ fn metrics(payloads: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn records(payloads: &[Value]) -> Vec<Value> {
+pub(crate) fn records(payloads: &[Value]) -> Vec<Value> {
     payloads
         .iter()
         .flat_map(|payload| {
@@ -248,7 +287,7 @@ fn records(payloads: &[Value]) -> Vec<Value> {
 }
 
 /// An attribute's value in an OTLP attribute list.
-fn attribute<'a>(list: &'a Value, key: &str) -> Option<&'a Value> {
+pub(crate) fn attribute<'a>(list: &'a Value, key: &str) -> Option<&'a Value> {
     list.as_array()?
         .iter()
         .find(|attribute| attribute["key"] == key)
@@ -375,6 +414,37 @@ pub(crate) fn reaches_the_collector(
             "{name} wasn't sent"
         );
     }
+    // Each request's duration is measured by the path it took, as its
+    // root span names it, so each way through the code, a flag's value's
+    // among them, has its own series (area 16, "Path IDs"; chunk E1c).
+    let durations: Vec<&Value> = metrics
+        .iter()
+        .filter(|metric| metric["name"] == "http.server.request.duration")
+        .flat_map(|metric| {
+            metric["histogram"]["dataPoints"]
+                .as_array()
+                .map(|points| points.iter().collect::<Vec<_>>())
+                .unwrap_or_default()
+        })
+        .collect();
+    for root in &roots {
+        let status = attribute(&root["attributes"], "http.response.status_code");
+        let key = attribute(&root["attributes"], "jadpo.path_key").expect("the root's path key");
+        let measured = durations
+            .iter()
+            .find(|point| attribute(&point["attributes"], "http.response.status_code") == status)
+            .expect("the request's duration");
+        assert_eq!(
+            attribute(&measured["attributes"], "jadpo.path_key"),
+            Some(key),
+            "{measured}"
+        );
+        assert_eq!(
+            attribute(&measured["attributes"], "jadpo.path"),
+            attribute(&root["attributes"], "jadpo.path"),
+            "{measured}"
+        );
+    }
     let counted = metrics
         .iter()
         .find(|metric| metric["name"] == "greeting.greetings")
@@ -397,6 +467,165 @@ pub(crate) fn reaches_the_collector(
         attribute(&rejected["attributes"], "code"),
         Some(&serde_json::json!({ "stringValue": "nobody_to_greet" }))
     );
+}
+
+/// While the collector can't be reached (area 16, "When the collector
+/// can't be reached"; chunk O6): requests sent through `send` are
+/// answered as ever, and what their telemetry was is kept; once the
+/// collector is back, the next requests send what was kept, oldest first,
+/// with no value from the app's data in any of it. The collector closes
+/// every connection while it is down, so nothing is read or answered.
+/// Refusals are sent, since a failed request's whole trace always goes,
+/// each named by the `X-Request-Id` it came with. Natively what is kept is
+/// on disk below `buffer`, each payload a file the app's user alone may
+/// read.
+pub(crate) fn outlasts_an_outage(
+    collector: &Collector,
+    buffer: Option<&Path>,
+    send: impl Fn(&str, &str, &[(&str, &str)], &str) -> u16,
+) {
+    collector.set_down(true);
+    let begun = Instant::now();
+    let greeted = send(
+        "POST",
+        "/greeting",
+        &[],
+        &format!("{{\"name\": \"{NAME}\"}}"),
+    );
+    assert_eq!(
+        greeted, 200,
+        "a request is answered while telemetry is down"
+    );
+    for _ in 0..3 {
+        let refused = send(
+            "POST",
+            "/greeting",
+            &[("X-Request-Id", "kept-while-down")],
+            "{\"name\": \"Nemo\"}",
+        );
+        assert_eq!(
+            refused, 422,
+            "a request is answered while telemetry is down"
+        );
+    }
+    // Answered without waiting for the collector, which a send gives ten
+    // seconds.
+    assert!(
+        begun.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        begun.elapsed()
+    );
+    // The collector was tried, and closed the connection.
+    let until = Instant::now() + Duration::from_secs(30);
+    while collector.refused() == 0 {
+        assert!(Instant::now() < until, "the collector was never tried");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let before = collector.received().len();
+    assert!(
+        !collector.received()[..before]
+            .iter()
+            .any(|one| one.body.contains("kept-while-down")),
+        "sent while the collector was down"
+    );
+    if let Some(buffer) = buffer {
+        let until = Instant::now() + Duration::from_secs(30);
+        let kept = loop {
+            let kept = kept_files(buffer);
+            if kept
+                .iter()
+                .any(|(_, text)| text.contains("kept-while-down"))
+            {
+                break kept;
+            }
+            assert!(
+                Instant::now() < until,
+                "the refusals' traces weren't kept below {}: {:?}",
+                buffer.display(),
+                kept.iter().map(|(path, _)| path).collect::<Vec<_>>()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        for (path, text) in &kept {
+            assert!(!text.contains(NAME), "{} holds a value", path.display());
+            assert!(!text.contains("Nemo"), "{} holds a value", path.display());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(path).expect("kept").permissions().mode();
+                assert_eq!(mode & 0o777, 0o600, "{}", path.display());
+            }
+        }
+    }
+    collector.set_down(false);
+    // Once the program's wait is over, a request sends what was kept.
+    let arrived = |received: &[Received]| {
+        received[before..]
+            .iter()
+            .any(|one| one.path == "/v1/traces" && one.body.contains("kept-while-down"))
+    };
+    let until = Instant::now() + Duration::from_secs(60);
+    while !arrived(&collector.received()) {
+        assert!(
+            Instant::now() < until,
+            "what was kept never arrived: {:#?}",
+            collector
+                .received()
+                .iter()
+                .map(|one| one.path.as_str())
+                .collect::<Vec<_>>()
+        );
+        let after = send(
+            "POST",
+            "/greeting",
+            &[("X-Request-Id", "sent-after")],
+            "{\"name\": \"Nemo\"}",
+        );
+        // Refused, or past the route's rate limit, which a long wait
+        // reaches.
+        assert!(matches!(after, 422 | 429), "{after}");
+        std::thread::sleep(Duration::from_millis(1_000));
+    }
+    let received = collector.received();
+    for one in &received[before..] {
+        assert!(!one.body.contains(NAME), "a value was sent: {}", one.body);
+        assert!(!one.body.contains("Nemo"), "a value was sent: {}", one.body);
+    }
+    // What was kept came before what was sent once the collector was back.
+    let first_kept = received[before..]
+        .iter()
+        .position(|one| one.body.contains("kept-while-down"))
+        .expect("kept");
+    let first_after = received[before..]
+        .iter()
+        .position(|one| one.body.contains("sent-after"));
+    assert!(
+        first_after.is_none_or(|after| first_kept < after),
+        "{:#?}",
+        received.iter().map(|one| &one.path).collect::<Vec<_>>()
+    );
+}
+
+/// Each payload kept below `folder`, however deep, and what it says.
+fn kept_files(folder: &Path) -> Vec<(std::path::PathBuf, String)> {
+    let mut out = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if path.is_dir() {
+                folders.push(path);
+            } else if !name.starts_with('.') {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                out.push((path, text));
+            }
+        }
+    }
+    out
 }
 
 /// `jadpo dev --export-telemetry`, interpreted, sends to the collector
@@ -441,6 +670,36 @@ fn jadpo_dev_sends_spans_metrics_and_logs_and_keeps_them() {
     let metrics = jadpo(&["metrics", "--action", "greet"]);
     assert!(metrics.contains("greeting.greetings"), "{metrics}");
     assert!(metrics.contains("warm=true"), "{metrics}");
+    // A request's duration is shown by its path.
+    assert!(metrics.contains("POST /greeting 200 path "), "{metrics}");
+    // The refusal's path chooses its metrics alone (chunk E1c).
+    let kept =
+        std::fs::read_to_string(dir.path().join("build/dev/telemetry/traces.jsonl")).expect("kept");
+    let refusal_key = kept
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .flat_map(|payload| spans(&[payload]))
+        .find(|span| {
+            span["kind"] == 2
+                && attribute(&span["attributes"], "jadpo.failure")
+                    == Some(&serde_json::json!({ "stringValue": "nobody_to_greet" }))
+        })
+        .and_then(|span| attribute(&span["attributes"], "jadpo.path_key").cloned())
+        .and_then(|key| key["stringValue"].as_str().map(str::to_string))
+        .expect("the refusal's path key");
+    let chosen = jadpo(&["metrics", "--path", &refusal_key, "--json"]);
+    let chosen: Value = serde_json::from_str(&chosen).expect("JSON");
+    let series = chosen["data"]["metrics"].as_array().expect("metrics");
+    assert!(!series.is_empty(), "{chosen}");
+    assert!(
+        series
+            .iter()
+            .filter(|one| one["name"] == "http.server.request.duration")
+            .all(|one| one.to_string().contains("nobody_to_greet")),
+        "{chosen}"
+    );
+    let shown = jadpo(&["metrics", "--path", &refusal_key]);
+    assert!(shown.contains("1 request"), "{shown}");
     let logs = jadpo(&["logs", "--failure", "nobody_to_greet"]);
     assert!(logs.contains("failure.rejected"), "{logs}");
     assert!(logs.contains("code=nobody_to_greet"), "{logs}");
@@ -450,6 +709,31 @@ fn jadpo_dev_sends_spans_metrics_and_logs_and_keeps_them() {
                 .expect("kept");
         assert!(!text.contains(NAME), "{kept} kept a value");
     }
+    drop(dev);
+}
+
+/// `jadpo dev --export-telemetry`, interpreted, keeps what its collector
+/// can't be sent in `build/dev/telemetry/unsent/`, answering every request
+/// meanwhile, and sends it once the collector is back (chunk O6).
+#[test]
+fn jadpo_dev_keeps_what_the_collector_cant_be_sent() {
+    let collector = Collector::start();
+    let dir = tempdir::Dir::new("telemetry-dev-outage");
+    project_at(dir.path(), APPLICATION);
+    std::fs::write(
+        dir.path().join(".env.local"),
+        format!("COLLECTOR={}\n", collector.address),
+    )
+    .expect("written");
+    let env = Environment::empty().with_cwd(dir.path());
+    let records = run(&["records".to_string(), "update".to_string()], &env);
+    assert_eq!(records.code, 0, "{}{}", records.stdout, records.stderr);
+    let dev = Dev::start_exporting(dir.path());
+    outlasts_an_outage(
+        &collector,
+        Some(&dir.path().join("build/dev/telemetry/unsent")),
+        |method, path, headers, body| dev.send(method, path, headers, body).status,
+    );
     drop(dev);
 }
 
@@ -525,17 +809,19 @@ fn a_personal_field_given_as_a_label_is_refused() {
     assert!(rules.contains(&"telemetry.personal_data"), "{rules:?}");
 }
 
-/// `trusted_callers:` lists services by their subject (chunk O2): an app
-/// whose services can't sign in has none to trust, and a list of anything
-/// but text is refused, each where it is written.
+/// `trusted_apps:` lists services by their subject (chunk O2) and
+/// connections by their name (chunks O8 and O9): in an app whose services
+/// can't sign in, a name no connection has names nothing, a list of
+/// anything but text is refused, and the list's old name, `trusted_callers:`,
+/// is refused with the edit to the new one, each where it is written.
 #[test]
-fn trusted_callers_name_services_that_sign_in() {
-    let titles = |trusted: &str| {
+fn trusted_apps_name_services_that_sign_in_or_connections() {
+    let refused = |key: &str, trusted: &str| {
         let dir = tempdir::Dir::new("telemetry-trusted");
         project_at(
             dir.path(),
             &format!(
-                "application {{\n    telemetry: {{\n        endpoint: config.collector\n        trusted_callers: {trusted}\n    }}\n}}\n"
+                "application {{\n    telemetry: {{\n        endpoint: config.collector\n        {key}: {trusted}\n    }}\n}}\n"
             ),
         );
         let env = Environment::empty().with_cwd(dir.path());
@@ -547,15 +833,39 @@ fn trusted_callers_name_services_that_sign_in() {
             .expect("diagnostics")
             .iter()
             .filter(|diagnostic| diagnostic["rule"] == "telemetry.settings_invalid")
-            .filter_map(|diagnostic| diagnostic["message"].as_str().map(str::to_string))
+            .map(|diagnostic| {
+                (
+                    diagnostic["message"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    diagnostic["next"]["edits"][0]["replacement"]
+                        .as_str()
+                        .map(str::to_string),
+                )
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        titles("[\"orders\"]"),
-        ["`trusted_callers:` names services, but no service signs in"]
+        refused("trusted_apps", "[\"orders\"]"),
+        [(
+            "`trusted_apps:` names `orders`, but no service signs in and no connection is called that"
+                .to_string(),
+            None
+        )]
     );
     assert_eq!(
-        titles("[orders, 3]"),
-        ["`telemetry:`'s `trusted_callers:` must list services by their subject"]
+        refused("trusted_apps", "[orders, 3]"),
+        [(
+            "`telemetry:`'s `trusted_apps:` must list services and connections by name".to_string(),
+            None
+        )]
+    );
+    assert_eq!(
+        refused("trusted_callers", "[\"orders\"]"),
+        [(
+            "`trusted_callers:` is now `trusted_apps:`".to_string(),
+            Some("trusted_apps".to_string())
+        )]
     );
 }

@@ -32,6 +32,10 @@ pub struct SystemColumn {
     pub name: &'static str,
     pub sql_type: SqlType,
     pub nullable: bool,
+    /// The value a row written without it holds, as SQL: what a column
+    /// added to a table that may hold rows starts them with, and what a
+    /// server still on the build before writes.
+    pub default: Option<&'static str>,
 }
 
 /// A unique rule over `columns`, with what it is for.
@@ -75,6 +79,17 @@ const fn column(name: &'static str, sql_type: SqlType, nullable: bool) -> System
         name,
         sql_type,
         nullable,
+        default: None,
+    }
+}
+
+/// A column never `NULL`, `default` in a row written without it.
+const fn column_or(name: &'static str, sql_type: SqlType, default: &'static str) -> SystemColumn {
+    SystemColumn {
+        name,
+        sql_type,
+        nullable: false,
+        default: Some(default),
     }
 }
 
@@ -400,6 +415,16 @@ pub const SESSIONS: SystemTable = SystemTable {
         // by spaces (area 8, "API tokens"; chunk 10.13b): `NULL` for one
         // that may do whatever its person may, and for a browser session.
         column("scopes", SqlType::Text, true),
+        // The OAuth client an access token was issued to (area 8, "Acting
+        // as an OAuth provider"): `NULL` for every other session or token.
+        // Only a project with `oauth_provider:` has it
+        // ([`SESSIONS_OAUTH`]), so no other needs a migration for it.
+        column("client_id", SqlType::Uuid, true),
+        // The MCP endpoint an access token was issued for, as its
+        // resource's address (area 7, "Actions as tools for agents"):
+        // `NULL` for every other session or token. Only a project with
+        // `oauth_provider:` has it, as `client_id`.
+        column("resource", SqlType::Text, true),
     ],
     primary_key: &["id"],
     unique: &[SystemUnique {
@@ -689,6 +714,277 @@ pub const PROVIDER_SIGN_INS: SystemTable = SystemTable {
     }],
 };
 
+/// The columns of [`SESSIONS`] only a project with `oauth_provider:`
+/// keeps: the client an access token was issued to, and the MCP endpoint
+/// it was issued for.
+pub const SESSIONS_OAUTH: [&str; 2] = ["client_id", "resource"];
+
+/// The client applications that may ask people for access (area 8,
+/// "Acting as an OAuth provider"), in the user store: each by its
+/// `client_id`, its redirect URIs separated by spaces, for a
+/// confidential client its secret's verifier, never the secret, and the
+/// service record a confidential client acts as with the
+/// `client_credentials` grant, when it was registered tied to one. A
+/// client named by a metadata document is kept by that document's
+/// address, with when what was read of it is to be read again.
+pub const OAUTH_CLIENTS: SystemTable = SystemTable {
+    table: "jadpo_oauth_clients",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("name", SqlType::Text, false),
+        column("redirect_uris", SqlType::Text, false),
+        column("secret_verifier", SqlType::Text, true),
+        column("registered_at", SqlType::Timestamp, false),
+        column("service_id", SqlType::Uuid, true),
+        // The address of the metadata document a client is named by (area
+        // 8, "Clients named by a metadata document"), its `client_id` as
+        // the client sends it, and until when the document read is kept.
+        column("metadata_address", SqlType::Text, true),
+        column("fresh_until", SqlType::Timestamp, true),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["metadata_address"],
+        rule: "system OAuth clients by metadata document",
+    }],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["registered_at"],
+        reason: "system OAuth clients",
+    }],
+};
+
+/// Authorization requests under way, for ten minutes each: the client's
+/// request as checked, the verifier of the cookie binding it to its
+/// browser, and once approved the verifier of its code, the person who
+/// approved it and how their session started. Taken once by its code.
+pub const OAUTH_REQUESTS: SystemTable = SystemTable {
+    table: "jadpo_oauth_requests",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("client_id", SqlType::Uuid, false),
+        column("redirect_uri", SqlType::Text, false),
+        column("scopes", SqlType::Text, false),
+        column("state", SqlType::Text, true),
+        column("code_challenge", SqlType::Text, false),
+        column("nonce", SqlType::Text, true),
+        column("binding", SqlType::Text, false),
+        column("code", SqlType::Text, true),
+        column("user_id", SqlType::Uuid, true),
+        column("sign_in_method", SqlType::Text, true),
+        column("strength", SqlType::Text, true),
+        column("auth_time", SqlType::Timestamp, true),
+        column("expires_at", SqlType::Timestamp, false),
+        // The MCP endpoint the client asked for a token for (RFC 8707's
+        // `resource`), when it did.
+        column("resource", SqlType::Text, true),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["code"],
+        rule: "system OAuth requests",
+    }],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["expires_at"],
+        reason: "system OAuth requests",
+    }],
+};
+
+/// Refresh tokens (area 8, "Acting as an OAuth provider"), each kept as
+/// its verifier, never the token: the approval it continues (`grant_id`,
+/// shared by every token rotated from one approval), its client and
+/// person, the scope-tokens approved, how the person's session started,
+/// and the access token issued with it. Using one marks it
+/// `replaced_at` and keeps it until it ends, so a second use is seen as
+/// a stolen token's and ends the whole grant (RFC 9700 §4.14.2).
+pub const OAUTH_REFRESH_TOKENS: SystemTable = SystemTable {
+    table: "jadpo_oauth_refresh_tokens",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("grant_id", SqlType::Uuid, false),
+        column("client_id", SqlType::Uuid, false),
+        column("principal_id", SqlType::Uuid, false),
+        column("verifier", SqlType::Text, false),
+        column("scopes", SqlType::Text, false),
+        column("sign_in_method", SqlType::Text, true),
+        column("strength", SqlType::Text, true),
+        column("access_id", SqlType::Uuid, false),
+        column("started_at", SqlType::Timestamp, false),
+        column("ends_at", SqlType::Timestamp, false),
+        column("replaced_at", SqlType::Timestamp, true),
+        // The MCP endpoint its access tokens are for, when the approval
+        // was for one.
+        column("resource", SqlType::Text, true),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["verifier"],
+        rule: "system OAuth refresh tokens",
+    }],
+    foreign_keys: &[],
+    indexes: &[
+        SystemIndex {
+            columns: &["grant_id"],
+            reason: "system OAuth refresh tokens",
+        },
+        SystemIndex {
+            columns: &["client_id"],
+            reason: "system OAuth refresh tokens",
+        },
+        SystemIndex {
+            columns: &["principal_id"],
+            reason: "system OAuth refresh tokens",
+        },
+        SystemIndex {
+            columns: &["ends_at"],
+            reason: "system OAuth refresh tokens",
+        },
+    ],
+};
+
+/// The access tokens the `client_credentials` grant gives (area 8,
+/// "Client credentials"), each kept as its verifier, never the token: the
+/// service it acts as, the client it was given to, and the scope-tokens
+/// it was asked for. Kept beside the service's record, in the user store
+/// with the clients, only where the app acts as an OAuth provider and
+/// declares a service; deleting the service takes them with it.
+pub const OAUTH_SERVICE_TOKENS: SystemTable = SystemTable {
+    table: "jadpo_oauth_service_tokens",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("principal_id", SqlType::Uuid, false),
+        column("client_id", SqlType::Uuid, false),
+        column("verifier", SqlType::Text, false),
+        column("scopes", SqlType::Text, false),
+        column("started_at", SqlType::Timestamp, false),
+        column("ends_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["verifier"],
+        rule: "system OAuth service tokens",
+    }],
+    foreign_keys: &[],
+    indexes: &[
+        SystemIndex {
+            columns: &["principal_id"],
+            reason: "system OAuth service tokens",
+        },
+        SystemIndex {
+            columns: &["client_id"],
+            reason: "system OAuth service tokens",
+        },
+        SystemIndex {
+            columns: &["ends_at"],
+            reason: "system OAuth service tokens",
+        },
+    ],
+};
+
+/// The key ID tokens are signed with: a P-256 key held as data, made once
+/// by the runtime and kept sealed with `field_encryption_key:`, by what it
+/// is for (`id_token`) and the `kid` the key set publishes it under.
+pub const OAUTH_KEYS: SystemTable = SystemTable {
+    table: "jadpo_oauth_keys",
+    columns: &[
+        column("purpose", SqlType::Text, false),
+        column("kid", SqlType::Text, false),
+        column("sealed", SqlType::Bytes, false),
+        column("made_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["purpose"],
+    unique: &[SystemUnique {
+        columns: &["kid"],
+        rule: "system OAuth keys",
+    }],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// OAuth grants (area 11, "Where grants are kept"; chunk K12): one for
+/// each connection and owner, in the owner entity's store, its tokens
+/// sealed with `grants: { encryption_key: }` and bound to the connection
+/// and the owner, so a token moved to another row opens for no one. The
+/// scopes are those the provider granted, space-separated.
+pub const GRANTS: SystemTable = SystemTable {
+    table: "jadpo_grants",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("connection", SqlType::Text, false),
+        column("owner", SqlType::Uuid, false),
+        column("scopes", SqlType::Text, false),
+        column("access_token", SqlType::Bytes, false),
+        column("refresh_token", SqlType::Bytes, true),
+        column("expires_at", SqlType::Timestamp, true),
+        column("connected_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["connection", "owner"],
+        rule: "one grant for each connection and owner",
+    }],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["owner"],
+        reason: "finding an erased owner's grants",
+    }],
+};
+
+/// Connections under way (area 11, "Connecting"; chunk K12): each found by
+/// its `state`'s digest and taken once, for the owner and the connection
+/// it was started for, bound to the browser session or API token that
+/// started it, with its PKCE verifier sealed as a grant's tokens are. Ten
+/// minutes each.
+pub const GRANT_STARTS: SystemTable = SystemTable {
+    table: "jadpo_grant_starts",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("connection", SqlType::Text, false),
+        column("owner", SqlType::Uuid, false),
+        column("state", SqlType::Text, false),
+        column("verifier", SqlType::Bytes, false),
+        column("session", SqlType::Uuid, true),
+        column("expires_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["state"],
+        rule: "system grant starts",
+    }],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["expires_at"],
+        reason: "system grant starts",
+    }],
+};
+
+/// Grants deleted and waiting to be revoked at their provider (area 11,
+/// "Disconnecting"; area 15, "What erasure reaches"; chunk K12): written
+/// with the deletion, by a disconnection or an erasure, its tokens still
+/// sealed as they were, and deleted once the provider confirms, retried
+/// until then.
+pub const GRANT_REVOCATIONS: SystemTable = SystemTable {
+    table: "jadpo_grant_revocations",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("connection", SqlType::Text, false),
+        column("owner", SqlType::Uuid, false),
+        column("access_token", SqlType::Bytes, false),
+        column("refresh_token", SqlType::Bytes, true),
+        column("since", SqlType::Timestamp, false),
+        column("attempts", SqlType::Int4, false),
+        column("next_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["next_at"],
+        reason: "finding the revocations due",
+    }],
+};
+
 /// Who a first sign-in linked (area 8, "A person the app has not seen";
 /// chunk A7): each way in and the subject it names, a provider's or an
 /// external token's, to the user `on_first_sign_in:`'s action gave, so
@@ -942,10 +1238,11 @@ pub const AI_USAGE: SystemTable = SystemTable {
 };
 
 /// The prompts and answers `ai: { keep_content: }` keeps (area 21,
-/// "Prompts and answers in logs"; chunk K6), in the store it names: one
-/// row per `ai.generate` call of a prompt it lists that a model answered,
-/// with the prompt's name, the model, when and the signed-in caller it was
-/// made for, if any. The messages sent and the answer are sealed with the
+/// "Prompts and answers in logs"; chunks K6 and K14), in the store it
+/// names: one row per `ai.generate` call of a prompt it lists that a model
+/// answered, and per `ai.stream` call of one once its stream has ended or
+/// been given up on, with the prompt's name, the model, when and the
+/// signed-in caller it was made for, if any. The messages sent and the answer are sealed with the
 /// field key, each bound to its column and the row's `id`, as an
 /// encrypted field is. Deleted with the caller's record, by erasure as
 /// with their sessions, and by the tick once `keep:` has passed.
@@ -963,6 +1260,10 @@ pub const AI_CONTENT: SystemTable = SystemTable {
         // `NULL` when the model answered with no text: a refusal or a
         // cut-off with none.
         column("answer", SqlType::Bytes, true),
+        // Whether the answer's end never came: a stream the client left,
+        // or that ran out of time or broke, before it ended, kept with
+        // what had been received (chunk K14).
+        column_or("partial", SqlType::Bool, "false"),
     ],
     primary_key: &["id"],
     unique: &[],
@@ -1008,8 +1309,14 @@ pub const AUDIT: SystemTable = SystemTable {
         // The W3C trace id it was made in, which a subscriber's delivery
         // keeps from the request that emitted its event.
         column("trace", SqlType::Text, true),
+        // For a change a delete's cascade made (chunk B16), the born name
+        // of the entity whose record's delete made it, and that record's
+        // `id`.
+        column("cause_entity", SqlType::Text, true),
+        column("cause_id", SqlType::Uuid, true),
         // Each changed field's name, and its value before and after as
-        // canonical text, server-only fields left out.
+        // canonical text, server-only fields left out; a field with its
+        // own retention with the `since:` its copy counts from.
         column("changes", SqlType::Json, false),
         // The encoding `changes` was written in (area 19, "Changing a
         // standard type's encoding").
@@ -1088,13 +1395,33 @@ pub const FILES: SystemTable = SystemTable {
     }],
 };
 
+/// Each record searched in an engine that changed since its change was
+/// last turned into an event (area 16, "An engine instead of PostgreSQL";
+/// chunk C4), by its entity's born name and its `id`: a trigger on its
+/// table notes it as the row changes, and the commit's end, or the tick's
+/// sweep, takes it out and leaves `jadpo.SearchChanged` for it in the
+/// outbox.
+pub const SEARCH_PENDING: SystemTable = SystemTable {
+    table: crate::search::PENDING,
+    columns: &[
+        column("entity", SqlType::Text, false),
+        column("id", SqlType::Uuid, false),
+    ],
+    primary_key: &["entity", "id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
 /// Each feature flag's current state (area 16, "Changing a flag"; chunk
 /// B9), in `flags: { store: }`: the value everyone gets, `NULL` for the
 /// flag's `default:`; the named users' fixed values, a JSON object of
 /// each user's `id` to a value; and the shares of users given a value by
 /// a stable percentage, a JSON array of `[value, percent]` pairs taken in
-/// order. A value is `true` or `false`, or an enum's variant by name. A
-/// flag with no row gives everyone its `default:`.
+/// order. A value is `true` or `false`, or an enum's variant by name. On
+/// a flag decided by tenant (chunk B17), the named tenants' fixed values,
+/// a JSON object of each tenant's `id` to a value, and the shares are of
+/// tenants. A flag with no row gives everyone its `default:`.
 pub const FLAGS: SystemTable = SystemTable {
     table: "jadpo_flags",
     columns: &[
@@ -1103,6 +1430,7 @@ pub const FLAGS: SystemTable = SystemTable {
         column("users", SqlType::Json, true),
         column("shares", SqlType::Json, true),
         column("set_at", SqlType::Timestamp, false),
+        column("tenants", SqlType::Json, true),
     ],
     primary_key: &["flag"],
     unique: &[],
@@ -1184,6 +1512,23 @@ pub const WEBHOOK_SENDS: SystemTable = SystemTable {
     indexes: &[],
 };
 
+/// The addresses that unsubscribed from the application's bulk mail (area
+/// 16, "Bulk mail"; chunk L2e), in `email: { bulk: { store: } }`: each by
+/// the digest of its lower-cased text, never the address, and when. A bulk
+/// email to one of them is sent to nobody. Kept for good, through a
+/// person's erasure, since the objection to bulk mail outlives the record.
+pub const UNSUBSCRIBES: SystemTable = SystemTable {
+    table: "jadpo_unsubscribes",
+    columns: &[
+        column("address", SqlType::Text, false),
+        column("unsubscribed_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["address"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
 /// What must commit with an action's own writes, in every store that
 /// holds an entity, since any of them can be written: the outbox, its
 /// deliveries, handled records and idempotency keys; the log of what
@@ -1210,7 +1555,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 35] = [
+pub const ALL: [&SystemTable; 45] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1226,6 +1571,14 @@ pub const ALL: [&SystemTable; 35] = [
     &SIGN_IN_REQUESTS,
     &SIGN_IN_LINKS,
     &PROVIDER_SIGN_INS,
+    &OAUTH_CLIENTS,
+    &OAUTH_REQUESTS,
+    &OAUTH_REFRESH_TOKENS,
+    &OAUTH_SERVICE_TOKENS,
+    &OAUTH_KEYS,
+    &GRANTS,
+    &GRANT_STARTS,
+    &GRANT_REVOCATIONS,
     &PRIVACY_ADDRESS_CHECKS,
     &PRIVACY_REQUESTS,
     &BATCH_RUNS,
@@ -1244,8 +1597,10 @@ pub const ALL: [&SystemTable; 35] = [
     &FLAG_CHANGES,
     &HOUSEKEEPING,
     &FILES,
+    &SEARCH_PENDING,
     &WEBHOOK_ADDRESSES,
     &WEBHOOK_SENDS,
+    &UNSUBSCRIBES,
 ];
 
 /// The system table called `name`, without its prefix; `None` for a name

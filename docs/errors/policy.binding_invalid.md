@@ -162,6 +162,85 @@ error: `borrow` belongs to domain `lending`
 check failed: 1 error, 3 files
 ```
 
+Another record's grant names the record's own reference to that entity,
+or a link entity's reference to the record
+([Another record's grant](../language/09-policy.md#another-records-grant)).
+A field that is neither can't say which record's grant decides:
+
+```jadpo check project=e-binding-hop expect=policy.binding_invalid
+type Handle = Text {
+    max_length: 40
+}
+
+entity Person {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [id]
+    }
+}
+
+principal {
+    user: {
+        subject: Person.handle
+    }
+}
+
+type Sharing = Enum {
+    household
+    chosen
+}
+
+entity ShoppingList {
+    id: Uuid
+    owner_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+    sharing: Sharing
+
+    policy: {
+        create: [owner_id]
+        read: [owner_id, Access.authenticated(when: sharing == Sharing.household)]
+        update: [owner_id]
+    }
+}
+
+entity Item {
+    id: Uuid
+    added_by_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+    list_id: ShoppingList.id {
+        on_delete: OnDelete.cascade
+    }
+
+    policy: {
+        read: [added_by_id, ShoppingList.read(added_by_id)]
+    }
+}
+```
+
+```text output
+error: `added_by_id` isn't a reference to `ShoppingList`
+ --> main.jadpo:51:29
+   |
+51 |         read: [added_by_id, ShoppingList.read(added_by_id)]
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not one of `Item`'s references to `ShoppingList`
+  reason: `ShoppingList.read(added_by_id)` lets in whoever may read the `ShoppingList` this record reaches, so it names `Item`'s reference to `ShoppingList`, or a link entity's reference to `Item`: `ShoppingList.read(<Link>.<reference>)`.
+  next: Write `ShoppingList.read(list_id)` (agent)
+  rule: policy.binding_invalid
+  help: https://jadpo.dev/docs/errors/policy.binding_invalid
+
+check failed: 1 error, 1 file
+```
+
+The same rule refuses `create` as the other record's effect, since that
+record already exists, a link in `create:`, either form under `actions:`,
+and a grant reaching into another domain, another store or Redis.
+
 ## How to fix it
 
 **If the field holds who the record belongs to**, type it as a reference to
@@ -293,9 +372,75 @@ action borrow() -> Unit {}
 The line now names the action as a call from another domain would, and
 `jadpo fmt` writes the `use` line for you.
 
+**If another record's grant names the wrong field**, name the record's
+reference to that entity:
+
+```jadpo fragment
+        read: [added_by_id, ShoppingList.read(list_id)]
+```
+
+```jadpo check project=e-binding-hop-fix hidden
+type Handle = Text {
+    max_length: 40
+}
+
+entity Person {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [id]
+    }
+}
+
+principal {
+    user: {
+        subject: Person.handle
+    }
+}
+
+type Sharing = Enum {
+    household
+    chosen
+}
+
+entity ShoppingList {
+    id: Uuid
+    owner_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+    sharing: Sharing
+
+    policy: {
+        create: [owner_id]
+        read: [owner_id, Access.authenticated(when: sharing == Sharing.household)]
+        update: [owner_id]
+    }
+}
+
+entity Item {
+    id: Uuid
+    added_by_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+    list_id: ShoppingList.id {
+        on_delete: OnDelete.cascade
+    }
+
+    policy: {
+        read: [added_by_id, ShoppingList.read(list_id)]
+    }
+}
+```
+
+The item is now read by whoever added it and by whoever may read its list.
+
 ## Related
 
 - [A user field on the record](../language/09-policy.md#a-user-field-on-the-record)
 - [A membership role](../language/09-policy.md#a-membership-role)
 - [Permissions on actions](../language/09-policy.md#permissions-on-actions)
 - [Anyone signed in, or anyone](../language/09-policy.md#anyone-signed-in-or-anyone)
+- [Another record's grant](../language/09-policy.md#another-records-grant)

@@ -107,7 +107,7 @@ type Sighting = Input {
 }
 ```
 
-```jadpo check project=e-event-store-required-fix-1 file=domains/notes/actions/glance.jadpo hidden
+```jadpo check project=e-event-store-required-fix-1 file=domains/notes/actions/glance.jadpo hidden migrate=initial
 use notes/types { Sighting }
 use notes/events { NoteSeen }
 

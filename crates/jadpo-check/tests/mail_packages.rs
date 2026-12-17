@@ -59,11 +59,11 @@ fn package(mapping: &str) -> Vec<(String, String)> {
         ),
         (
             format!("{HOME}/types/outgoing_email.jadpo"),
-            "/// One email to send.\npublic type OutgoingEmail = Object {\n    from: Text {\n        personal: PersonalData.contact\n    }\n    to: Text {\n        personal: PersonalData.contact\n    }\n    subject: Text {\n        personal: PersonalData.identifying\n    }\n    html: Text? {\n        personal: PersonalData.identifying\n    }\n    text: Text? {\n        personal: PersonalData.identifying\n    }\n    stream: Text\n    attachments: List<OutgoingAttachment>\n}\n".to_string(),
+            "/// One email to send.\npublic type OutgoingEmail = Object {\n    from: Text {\n        personal: PersonalData.contact\n    }\n    to: Text {\n        personal: PersonalData.contact\n    }\n    subject: Text {\n        personal: PersonalData.identifying\n    }\n    html: Text? {\n        personal: PersonalData.identifying\n    }\n    text: Text? {\n        personal: PersonalData.identifying\n    }\n    stream: Text {\n        personal: none\n    }\n    attachments: List<OutgoingAttachment>\n}\n".to_string(),
         ),
         (
             format!("{HOME}/types/outgoing_attachment.jadpo"),
-            "/// One file sent with an email.\npublic type OutgoingAttachment = Object {\n    filename: Text\n    content: Bytes\n    content_type: Text?\n}\n".to_string(),
+            "/// One file sent with an email.\npublic type OutgoingAttachment = Object {\n    filename: Text {\n        personal: PersonalData.identifying\n    }\n    content: Bytes {\n        personal: PersonalData.identifying\n    }\n    content_type: Text? {\n        personal: none\n    }\n}\n".to_string(),
         ),
         (
             format!("{HOME}/types/sent_receipt.jadpo"),
@@ -345,6 +345,147 @@ fn a_field_of_several_files_says_how_large_they_may_be_in_all() {
                 "domains/billing/emails/invoice_email.jadpo email.attachment_limit: `InvoiceEmail`'s attachments may be 12 MB, over the 10 MB `postbox` accepts"
             ],
             "{sized}"
+        );
+    }
+}
+
+/// `MAPPING` with `domain:`, the records the provider needs at the sending
+/// domain (area 16, "`jadpo email check-domain`"; chunk L2f).
+fn with_domain(domain: &str) -> String {
+    MAPPING.replace(
+        "    limits: {\n        attachments: 10mb\n    }\n",
+        &format!("    limits: {{\n        attachments: 10mb\n    }}\n{domain}"),
+    )
+}
+
+const DOMAIN: &str = "    domain: {
+        spf: {
+            at: \"bounces\"
+            include: \"spf.postbox.example\"
+        }
+        dkim: {
+            selectors: [\"pb1\", \"*pb\"]
+            cname: \"*.dkim.postbox.example\"
+        }
+        return_path: {
+            at: \"bounces\"
+            mx: \"feedback.*.postbox.example\"
+        }
+    }
+";
+
+/// The provider's records are read into its mapping, for `jadpo email
+/// check-domain` to look up.
+#[test]
+fn a_provider_declares_the_records_its_domain_needs() {
+    use jadpo_check::mail::{DkimRecords, DomainRecords, PointsTo, ReturnPath, SpfRecord};
+    let mapping = with_domain(DOMAIN);
+    assert_eq!(problems(&mapping), NONE);
+    let db = jadpo_db::Database::default();
+    let mut files = vec![
+        ("app.jadpo".to_string(), app("postbox")),
+        ("config.jadpo".to_string(), CONFIG.to_string()),
+    ];
+    files.extend(package(&mapping));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let project = support::project(&db, Layout::Project, &files);
+    let found = jadpo_check::mail::mapping_of(&db, project, "postbox").expect("a mapping");
+    assert_eq!(
+        found.domain,
+        Some(DomainRecords {
+            spf: Some(SpfRecord {
+                at: Some("bounces".to_string()),
+                include: "spf.postbox.example".to_string(),
+            }),
+            dkim: Some(DkimRecords {
+                selectors: vec!["pb1".to_string(), "*pb".to_string()],
+                cname: Some("*.dkim.postbox.example".to_string()),
+            }),
+            return_path: Some(ReturnPath {
+                at: "bounces".to_string(),
+                points_to: PointsTo::Mx("feedback.*.postbox.example".to_string()),
+            }),
+        })
+    );
+    // A package that declares none leaves the generic checks.
+    let bare = support::project(
+        &db,
+        Layout::Project,
+        &{
+            let mut files = vec![
+                ("app.jadpo".to_string(), app("postbox")),
+                ("config.jadpo".to_string(), CONFIG.to_string()),
+            ];
+            files.extend(package(MAPPING));
+            files
+        }
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect::<Vec<_>>(),
+    );
+    assert_eq!(
+        jadpo_check::mail::mapping_of(&db, bare, "postbox")
+            .expect("a mapping")
+            .domain,
+        None
+    );
+}
+
+/// Each record is data the command can look up: names, a pattern with `*`
+/// for what differs by account, one way a return path points.
+#[test]
+fn a_provider_s_records_are_checked_as_data() {
+    let cases = [
+        (
+            DOMAIN.replace("        spf: {", "        sfp: {"),
+            "`domain:` has no `sfp:`",
+        ),
+        (
+            DOMAIN.replace("            include: \"spf.postbox.example\"\n", ""),
+            "`spf:` doesn't give `include:`",
+        ),
+        (
+            DOMAIN.replace("include: \"spf.postbox.example\"", "include: \"*.postbox.example\""),
+            "`include:` isn't a domain name",
+        ),
+        (
+            DOMAIN.replace("at: \"bounces\"\n            include", "at: \"bounces.\"\n            include"),
+            "`at:` isn't a name under the sending domain",
+        ),
+        (
+            DOMAIN.replace("selectors: [\"pb1\", \"*pb\"]", "selectors: []"),
+            "`selectors:` names no selector",
+        ),
+        (
+            DOMAIN.replace("selectors: [\"pb1\", \"*pb\"]", "selectors: settings.stream"),
+            "`selectors:` isn't a list of selectors",
+        ),
+        (
+            DOMAIN.replace(
+                "            mx: \"feedback.*.postbox.example\"\n",
+                "            mx: \"feedback.*.postbox.example\"\n            cname: \"rp.postbox.example\"\n",
+            ),
+            "`return_path:` gives both `mx:` and `cname:`",
+        ),
+        (
+            DOMAIN.replace("            mx: \"feedback.*.postbox.example\"\n", ""),
+            "`return_path:` doesn't say where it points",
+        ),
+        (
+            DOMAIN.replace("        return_path: {\n            at: \"bounces\"\n", "        return_path: {\n"),
+            "`return_path:` doesn't give `at:`",
+        ),
+    ];
+    for (domain, headline) in cases {
+        assert_eq!(
+            problems(&with_domain(&domain)),
+            vec![format!(
+                "shared/providers/postbox/v1/provides/email.jadpo package.provider_invalid: {headline}"
+            )],
+            "{domain}"
         );
     }
 }

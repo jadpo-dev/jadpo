@@ -164,6 +164,7 @@ fn through_words(through: &Through) -> String {
         Through::File => "a file in the store".to_string(),
         Through::Prompt(name) => format!("prompt `{name}`"),
         Through::Embedding => "a text sent for an embedding".to_string(),
+        Through::Document => "a document's HTML sent to be made a PDF".to_string(),
         Through::Email(name) => format!("email `{name}`"),
         Through::Reply(name) => format!("the reply of `{name}`"),
         Through::Published(name) => format!("published event `{name}`"),
@@ -292,6 +293,29 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
         connection.set("sent", fields);
         connections.push(connection);
     }
+    // Personal data the app sends into a field its package labels
+    // `personal: none`, each declined with a reason (area 15, "What a
+    // package sends"; chunk K8).
+    let into_none: Vec<crate::declines::Decline> = crate::declines::declines(db, project)
+        .into_iter()
+        .filter(|decline| decline.rule == jadpo_diag::rule::DATA_PERSONAL_INTO_UNMARKED.id)
+        .collect();
+    if !into_none.is_empty() {
+        markdown.push_str(
+            "## Sent into fields that are never personal\n\nEach action or function that sends personal data into a field its package labels `personal: none`, and why.\n\n| Where | Reason |\n|---|---|\n",
+        );
+        for decline in &into_none {
+            let place = match &decline.subject {
+                Some(subject) => format!("`{subject}` in `{}`", decline.path),
+                None => format!("`{}`", decline.path),
+            };
+            markdown.push_str(&format!(
+                "| {place} | {} |\n",
+                decline.reason.as_deref().unwrap_or_default()
+            ));
+        }
+        markdown.push('\n');
+    }
     // A key that is itself personal data, copied into the outbox as the
     // person is erased (area 15, "Erasure at providers").
     let waiting = crate::provider_erasure::personal_keys(db, project);
@@ -310,7 +334,8 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
     if let Some((section, _)) = &kept {
         markdown.push_str(section);
     }
-    markdown.push_str(crate::personal_held::OAUTH);
+    let (grants, grants_json) = crate::personal_held::oauth_grants(db, project);
+    markdown.push_str(&grants);
     let (coverage, coverage_json) = crate::personal_held::coverage();
     markdown.push_str(&coverage);
     let mut json = Value::object();
@@ -334,11 +359,28 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
                 .collect::<Vec<_>>(),
         );
     }
+    if !into_none.is_empty() {
+        json.set(
+            "sent_into_not_personal",
+            into_none
+                .iter()
+                .map(|decline| {
+                    let mut entry = Value::object();
+                    entry.set("path", decline.path.as_str());
+                    if let Some(subject) = &decline.subject {
+                        entry.set("declaration", subject.as_str());
+                    }
+                    entry.set("reason", decline.reason.clone().unwrap_or_default());
+                    entry
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
     json.set("step_records", steps_json);
     if let Some((_, kept_json)) = kept {
         json.set("kept_prompts", kept_json);
     }
-    json.set("oauth_grants", Vec::<Value>::new());
+    json.set("oauth_grants", grants_json);
     json.set("coverage", coverage_json);
     Report { markdown, json }
 }
@@ -387,6 +429,11 @@ fn erasure_row(db: &dyn Db, project: Project, connection: &str, sends: &[&Sent])
             format!(
                 "**Erasure:** the provider's `{call}` erases its copy, with the key in `{key}`."
             )
+        }
+        Erasure::Service => {
+            json.set("status", "service");
+            "**Erasure:** a service Jadpo runs beside the app, which keeps nothing it is sent."
+                .to_string()
         }
         Erasure::OwnStore => {
             json.set("status", "own_store");
@@ -506,6 +553,14 @@ pub fn entries(json: &Value) -> BTreeMap<String, Vec<String>> {
             crate::personal_held::person_lines(person),
         );
     }
+    // Each connection holding OAuth grants, whose grants they are (chunk
+    // K12).
+    for grant in list("oauth_grants") {
+        out.insert(
+            format!("grants {}", text(grant, "connection")),
+            crate::personal_held::grant_lines(grant),
+        );
+    }
     for store in list("stores") {
         let where_set = match store.get("setting").and_then(Value::as_str) {
             Some(setting) => format!("set by `config.{setting}`"),
@@ -579,7 +634,7 @@ fn through_name(through: &Through) -> Option<&str> {
         | Through::Reply(name)
         | Through::Published(name)
         | Through::Failure(name) => Some(name),
-        Through::File | Through::Embedding => None,
+        Through::File | Through::Embedding | Through::Document => None,
     }
 }
 
@@ -615,7 +670,13 @@ pub fn package_sends(
             _ => None,
         })
         .collect();
-    let hosts = crate::surface::homes(db, project)
+    (package_hosts(db, project, folder), sends)
+}
+
+/// The hosts the package in `folder` sends to: its live and sandbox hosts,
+/// or what stands for them where it names none.
+pub fn package_hosts(db: &dyn Db, project: Project, folder: &str) -> Vec<String> {
+    crate::surface::homes(db, project)
         .get(folder)
         .and_then(|home| crate::connections::reach(db, project, home))
         .map(|reach| {
@@ -633,8 +694,39 @@ pub fn package_sends(
             }
             hosts
         })
-        .unwrap_or_default();
-    (hosts, sends)
+        .unwrap_or_default()
+}
+
+/// Each field the package in `folder` sends labelled `personal: none`
+/// (area 15, "What a package sends"; chunk K8), by operation, as a
+/// release's facts list it beside the marked ones: the operation's name and
+/// the field, `ChargeRequest.amount`, without the package's own name.
+pub fn package_not_personal(db: &dyn Db, project: Project, folder: &str) -> Vec<(String, String)> {
+    let lookup = Lookup::new(db, project);
+    let marks = ai_personal::marks(db, project);
+    let mut out = Vec::new();
+    for operation in crate::providers::operations(db, project).of(folder) {
+        let Some((input, _)) = &operation.input else {
+            continue;
+        };
+        for sent in ai_personal::sent_fields(&lookup, marks, input) {
+            if sent.label != ai_personal::Label::None {
+                continue;
+            }
+            let row = (
+                operation.full_name(),
+                crate::release::named_holder(&Holder::Field {
+                    host: sent.host,
+                    field: sent.field,
+                }),
+            );
+            if !out.contains(&row) {
+                out.push(row);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 #[cfg(test)]

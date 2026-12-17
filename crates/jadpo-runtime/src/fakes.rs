@@ -805,7 +805,7 @@ fn scalar_candidates(
         .min_by(|a, b| a.compare(*b));
     match builtin {
         B::Bool => vec![J::Bool(false), J::Bool(true)],
-        B::Int | B::PageSize | B::PluralCount => {
+        B::Int | B::PageSize | B::PluralCount | B::RecordVersion => {
             let mut numbers: Vec<i128> = Vec::new();
             if let Some(least) = least {
                 numbers.push(whole_at_least(least));

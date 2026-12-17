@@ -141,7 +141,7 @@ application {
         ),
         file(
             "shared/providers/acme_cards/v1/types/customer_key.jadpo",
-            "/// A customer to delete.\npublic type CustomerKey = Object {\n    /// Their id.\n    id: CustomerId\n}\n",
+            "/// A customer to delete.\npublic type CustomerKey = Object {\n    /// Their id.\n    id: CustomerId {\n        personal: none\n    }\n}\n",
         ),
         file(
             "shared/providers/acme_cards/v1/types/removed.jadpo",
@@ -172,7 +172,7 @@ application {
         ),
         file(
             "shared/providers/acme_mail/v1/types/forget_contact.jadpo",
-            "/// A contact to forget.\npublic type ForgetContact = Object {\n    /// Who.\n    address: ContactAddress {\n        wire_name: \"emailAddress\"\n    }\n    /// Why, if the app says.\n    note: Text?\n}\n",
+            "/// A contact to forget.\npublic type ForgetContact = Object {\n    /// Who.\n    address: ContactAddress {\n        wire_name: \"emailAddress\"\n        personal: PersonalData.contact\n    }\n    /// Why, if the app says.\n    note: Text? {\n        personal: PersonalData.identifying\n    }\n}\n",
         ),
         file(
             "shared/providers/acme_mail/v1/types/forgotten.jadpo",

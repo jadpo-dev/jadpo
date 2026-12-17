@@ -57,7 +57,10 @@
 //!   to https://sandbox.acme-pay.example
 //!   customers.create  CustomerRequest.name   identifying
 //!   customers.create  CustomerRequest.notes  health, sensitive
+//!   customers.create  CustomerRequest.plan   personal: none
 //! ```
+//!
+//! and after them each field it labels `personal: none` (chunk K8).
 //!
 //! The package is checked placed as the app's own integration in a scratch
 //! app (the golden rule: a package compiles as the app's own code does),
@@ -148,6 +151,10 @@ pub const ACTIONS: &[Value] = &[
         description: "List the advisories against the app's packages",
     },
     Value {
+        name: "outdated",
+        description: "List each installed package's newer releases and advisories",
+    },
+    Value {
         name: "publish",
         description: "Ask the registry to release the package from a tag",
     },
@@ -230,6 +237,7 @@ pub fn package(call: &Call) -> Reply {
         Some("recipe") => crate::package_recipe::recipe(call),
         Some("search") => crate::package_search::search(call),
         Some("audit") => crate::package_audit::audit(call),
+        Some("outdated") => crate::package_outdated::outdated(call),
         Some("publish") => crate::package_publish::publish(call),
         Some("preview") => crate::package_preview::preview(call),
         Some(other) => {
@@ -417,6 +425,9 @@ fn source_words(surface: &Surface, locked: Option<&Locked>) -> (Option<String>, 
         }) => (Some(version.clone()), format!("git {repository} tag {tag}")),
         Some(Source::Registry { version, name, .. }) => {
             (Some(version.clone()), format!("registry {name}"))
+        }
+        Some(source @ Source::App { version, .. }) => {
+            (Some(version.clone()), crate::install::source_words(source))
         }
         Some(Source::Link { path }) => (None, format!("a link to {path}")),
         None => (None, "not in jadpo.lock".to_string()),
@@ -2107,10 +2118,13 @@ pub(crate) fn bar(call: &Call, folder: &Path, mode: Mode) -> Reply {
     // with errors may hold calls that can't be followed.
     let sends =
         compiled_cleanly.then(|| jadpo_check::personal_data::package_sends(db, project, &mount));
+    // And each field it labels `personal: none` (area 15, "What a package
+    // sends"; chunk K8).
+    let unmarked = jadpo_check::personal_data::package_not_personal(db, project, &mount);
     if let Some((hosts, sends)) = &sends
-        && !sends.is_empty()
+        && !(sends.is_empty() && unmarked.is_empty())
     {
-        screen.push(personal_data_block(hosts, sends));
+        screen.push(personal_data_block(hosts, sends, &unmarked));
     }
     if let (Some(since), false) = (&since, record.is_empty()) {
         screen.push(package_release::changes_block(since, &record));
@@ -2264,7 +2278,7 @@ pub(crate) fn bar(call: &Call, folder: &Path, mode: Mode) -> Reply {
             (
                 "personal_data",
                 sends.as_ref().map_or(Json::Null, |(hosts, sends)| {
-                    personal_data_json(hosts, sends)
+                    personal_data_json(hosts, sends, &unmarked)
                 }),
             ),
             ("change_record", record_json),
@@ -2289,12 +2303,24 @@ pub(crate) fn bar(call: &Call, folder: &Path, mode: Mode) -> Reply {
 }
 
 /// What a package's operations send, a line for each: aligned columns of
-/// the operation, what it sends and its category, after the hosts.
-fn personal_data_block(hosts: &[String], sends: &[PackageSend]) -> Block {
+/// the operation, what it sends and its category, after the hosts, and
+/// then each field labelled `personal: none`, `unmarked`.
+fn personal_data_block(
+    hosts: &[String],
+    sends: &[PackageSend],
+    unmarked: &[(String, String)],
+) -> Block {
     let held = |send: &PackageSend| release::named_holder(&send.holder);
     let widest = |of: &dyn Fn(&PackageSend) -> usize| sends.iter().map(of).max().unwrap_or(0);
-    let operation = widest(&|send| send.operation.len());
-    let holder = widest(&|send| held(send).len());
+    let operation = widest(&|send| send.operation.len())
+        .max(unmarked.iter().map(|(op, _)| op.len()).max().unwrap_or(0));
+    let holder = widest(&|send| held(send).len()).max(
+        unmarked
+            .iter()
+            .map(|(_, field)| field.len())
+            .max()
+            .unwrap_or(0),
+    );
     // A host on a line of its own, so it copies whole.
     let mut lines: Vec<String> = hosts.iter().map(|host| format!("to {host}")).collect();
     for send in sends {
@@ -2321,6 +2347,11 @@ fn personal_data_block(hosts: &[String], sends: &[PackageSend]) -> Block {
             }
         ));
     }
+    for (sent_by, field) in unmarked {
+        lines.push(format!(
+            "{sent_by:operation$}  {field:holder$}  personal: none"
+        ));
+    }
     Block::Section {
         heading: "Personal data sent".to_string(),
         lines,
@@ -2328,8 +2359,21 @@ fn personal_data_block(hosts: &[String], sends: &[PackageSend]) -> Block {
 }
 
 /// [`personal_data_block`]'s facts, as `--json` gives them.
-fn personal_data_json(hosts: &[String], sends: &[PackageSend]) -> Json {
+fn personal_data_json(
+    hosts: &[String],
+    sends: &[PackageSend],
+    unmarked: &[(String, String)],
+) -> Json {
     Json::object([
+        (
+            "not_personal",
+            Json::array(unmarked.iter().map(|(operation, field)| {
+                Json::object([
+                    ("operation", Json::from(operation.as_str())),
+                    ("field", Json::from(field.as_str())),
+                ])
+            })),
+        ),
         (
             "hosts",
             Json::array(hosts.iter().map(|host| Json::from(host.as_str()))),

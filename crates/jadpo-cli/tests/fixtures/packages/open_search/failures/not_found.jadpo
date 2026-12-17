@@ -1,0 +1,6 @@
+/// OpenSearch holds no document with that id.
+public type NotFound = Failure {
+    kind: FailureKind.not_found
+    message: "OpenSearch holds no such document."
+    wire_status: 404
+}

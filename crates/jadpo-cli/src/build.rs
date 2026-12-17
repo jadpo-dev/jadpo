@@ -177,6 +177,7 @@ pub fn build(call: &Call) -> Reply {
             &plan,
             &jadpo_codegen::deployable::Deployable {
                 name,
+                app: project.name(db),
                 host,
                 stamp: jadpo_codegen::deployable::Stamp {
                     build: &build,
@@ -279,7 +280,53 @@ pub fn build(call: &Call) -> Reply {
                 if let Err(error) = place(&root, &compiled, &binary) {
                     return Reply::failed(write_failed(&binary, &error));
                 }
-                Artifact::Native { binary, tick }
+                // The services it runs beside it, written as Compose
+                // runs them (chunk K11b).
+                let services: Vec<(String, String, u16, Vec<String>)> = plan
+                    .package_connections()
+                    .filter_map(|(_, connection, planned)| {
+                        let service = planned.service.as_ref()?;
+                        Some((
+                            connection.to_string(),
+                            service.image.clone(),
+                            service.port,
+                            service.outbound.clone(),
+                        ))
+                    })
+                    .collect();
+                let compose = if services.is_empty() {
+                    None
+                } else {
+                    let path = format!("{out}/{}", crate::compose::FILE);
+                    let written = crate::compose::compose(
+                        name,
+                        &jadpo_codegen::workers::worker_name(project.name(db), name),
+                        &services
+                            .iter()
+                            .map(
+                                |(connection, image, port, outbound)| crate::compose::Service {
+                                    connection,
+                                    image,
+                                    port: *port,
+                                    outbound,
+                                },
+                            )
+                            .collect::<Vec<_>>(),
+                    );
+                    if let Err(error) = write_new(&root, &path, written.as_bytes()) {
+                        return Reply::failed(write_failed(&path, &error));
+                    }
+                    Some(path)
+                };
+                Artifact::Native {
+                    binary,
+                    tick,
+                    compose,
+                    services: services
+                        .into_iter()
+                        .map(|(connection, image, _, _)| (connection, image))
+                        .collect(),
+                }
             }
             Host::Workers(_) => {
                 say(&format!("Binding `{name}`"));
@@ -295,19 +342,16 @@ pub fn build(call: &Call) -> Reply {
                     }
                 };
                 let hyperdrive = hyperdrive(&plan, call);
-                let required: Vec<String> = plan
-                    .runtime()
-                    .config
-                    .fields
-                    .iter()
+                let d1 = d1(&plan, call, project.name(db));
+                let required: Vec<String> = worker_settings(&plan)
+                    .into_iter()
                     .filter(|field| field.default.is_none())
                     .map(|field| field.variable.clone())
-                    .filter(|variable| {
-                        !hyperdrive
-                            .iter()
-                            .any(|binding| &binding.binding == variable)
-                    })
                     .collect();
+                let producers: Vec<jadpo_std::publishing::QueueProducer> =
+                    jadpo_std::connections::queue_producers(plan.connections())
+                        .cloned()
+                        .collect();
                 let module = format!("{out}/{name}.wasm");
                 let wrangler = format!("{out}/{}", workers::WRANGLER);
                 let (bytes, gzip) = (bound.wasm.len(), gzipped(&bound.wasm));
@@ -326,17 +370,25 @@ pub fn build(call: &Call) -> Reply {
                             public_identity: plan.routes().identity.as_ref().is_some_and(
                                 |identity| {
                                     // A sign-in provider's discovery, keys
-                                    // and token endpoint too (chunk A7b).
+                                    // and token endpoint too (chunk A7b),
+                                    // and an OAuth grant's token and
+                                    // revocation addresses (chunk K12).
                                     identity.external_token.is_some()
                                         || identity.providers.is_some()
+                                        || identity.grants.is_some()
                                 },
                             )
                                 // And the addresses customers register for
                                 // outgoing webhooks, which only public
                                 // addresses may answer (chunk C1b).
-                                || plan.events().webhooks.is_some(),
+                                || !plan.events().webhooks.is_empty()
+                                // And the metadata documents clients name
+                                // themselves by while the app serves tools
+                                // (chunk V9b).
+                                || !plan.routes().mcp.is_empty(),
                             required: &required,
                             hyperdrive: &hyperdrive,
+                            d1: &d1,
                             ticks: plan.schedules().ticks(),
                             rate_limits: plan
                                 .routes()
@@ -346,6 +398,9 @@ pub fn build(call: &Call) -> Reply {
                             // Its queues on Cloudflare Queues, kept where
                             // it runs the subscribers (chunk 8.2k).
                             queues: &plan.providers().queues,
+                            // And the queues it publishes to, where its
+                            // deliveries run (chunk J5).
+                            producers: &producers,
                         })
                         .into_bytes(),
                     ),
@@ -360,6 +415,7 @@ pub fn build(call: &Call) -> Reply {
                     bytes,
                     gzipped: gzip,
                     hyperdrive,
+                    d1,
                 }
             }
         };
@@ -763,6 +819,7 @@ fn drivers(plan: &Plan) -> Drivers {
         postgres: any(|driver| matches!(driver, ConnectionDriver::Postgres { .. })),
         smtp: any(|driver| matches!(driver, ConnectionDriver::Smtp(_))),
         redis: any(|driver| matches!(driver, ConnectionDriver::Redis { .. })),
+        d1: any(|driver| matches!(driver, ConnectionDriver::D1 { .. })),
     }
 }
 
@@ -771,8 +828,27 @@ fn drivers(plan: &Plan) -> Drivers {
 /// and the id of the Hyperdrive configuration `JADPO_HYPERDRIVE_<variable>`
 /// names in the build's environment, if it names one.
 fn hyperdrive(plan: &Plan, call: &Call) -> Vec<workers::Hyperdrive> {
+    hyperdrive_variables(plan)
+        .into_iter()
+        .map(|variable| {
+            let id = call
+                .environment
+                .var(&format!("{HYPERDRIVE_ID}{variable}"))
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty());
+            workers::Hyperdrive {
+                binding: variable,
+                id,
+            }
+        })
+        .collect()
+}
+
+/// The variables a Worker's databases' addresses are read from, each once,
+/// which are Hyperdrive bindings rather than secrets.
+fn hyperdrive_variables(plan: &Plan) -> Vec<String> {
     let runtime = plan.runtime();
-    let mut bindings: Vec<workers::Hyperdrive> = Vec::new();
+    let mut variables: Vec<String> = Vec::new();
     for connection in &runtime.connections {
         let ConnectionDriver::Postgres { url: Some(at), .. } = connection.driver else {
             continue;
@@ -780,28 +856,59 @@ fn hyperdrive(plan: &Plan, call: &Call) -> Vec<workers::Hyperdrive> {
         let Some(field) = runtime.config.fields.get(at as usize) else {
             continue;
         };
-        if bindings
-            .iter()
-            .any(|binding| binding.binding == field.variable)
-        {
-            continue;
+        if !variables.contains(&field.variable) {
+            variables.push(field.variable.clone());
         }
-        let id = call
-            .environment
-            .var(&format!("{HYPERDRIVE_ID}{}", field.variable))
-            .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty());
-        bindings.push(workers::Hyperdrive {
-            binding: field.variable.clone(),
-            id,
-        });
     }
-    bindings
+    variables
+}
+
+/// The settings a Worker holds as its own bindings: every setting its plan
+/// reads but the databases' addresses, which are Hyperdrive's. Those
+/// without a default are the Wrangler file's `secrets.required`, and they
+/// are what `jadpo config push` stores (area 10, "Values on Workers").
+pub(crate) fn worker_settings(plan: &Plan) -> Vec<&jadpo_std::config::ConfigField> {
+    let hyperdrive = hyperdrive_variables(plan);
+    plan.runtime()
+        .config
+        .fields
+        .iter()
+        .filter(|field| !hyperdrive.contains(&field.variable))
+        .collect()
 }
 
 /// What a Hyperdrive binding's id is read from, before its variable:
 /// `JADPO_HYPERDRIVE_DATABASE_URL`.
 const HYPERDRIVE_ID: &str = "JADPO_HYPERDRIVE_";
+
+/// The D1 binding of each D1 store a Worker keeps data in (area 14, "The
+/// Wrangler file"; chunk Q20): the connection's name in capitals, the
+/// database's name, `<app>-<connection>`, and the id of the D1 database
+/// `JADPO_D1_<binding>` names in the build's environment, if it names one.
+fn d1(plan: &Plan, call: &Call, app: &str) -> Vec<workers::D1> {
+    plan.runtime()
+        .connections
+        .iter()
+        .filter(|connection| matches!(connection.driver, ConnectionDriver::D1 { .. }))
+        .map(|connection| {
+            let binding = jadpo_std::connections::d1_binding(&connection.name);
+            let id = call
+                .environment
+                .var(&format!("{D1_ID}{binding}"))
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty());
+            workers::D1 {
+                database_name: workers::worker_name(app, &connection.name),
+                binding,
+                id,
+            }
+        })
+        .collect()
+}
+
+/// What a D1 binding's database id is read from, before its binding:
+/// `JADPO_D1_MAIN`.
+const D1_ID: &str = "JADPO_D1_";
 
 /// One deployable as a build wrote it.
 struct Binary {
@@ -824,7 +931,14 @@ enum Artifact {
     /// A server's binary, and how often another scheduler runs its `tick`
     /// command, in milliseconds, when the server's own timer doesn't tick
     /// it.
-    Native { binary: String, tick: Option<u64> },
+    /// The Compose file of the services it runs beside it, and each
+    /// service's connection and image (chunk K11b).
+    Native {
+        binary: String,
+        tick: Option<u64>,
+        compose: Option<String>,
+        services: Vec<(String, String)>,
+    },
     /// A Worker: its Wrangler file and its module, beside the module's
     /// JavaScript and Jadpo's shim, the module's size, raw and gzipped,
     /// and its databases' Hyperdrive bindings.
@@ -834,6 +948,8 @@ enum Artifact {
         bytes: usize,
         gzipped: usize,
         hyperdrive: Vec<workers::Hyperdrive>,
+        /// Its D1 stores' bindings (chunk Q20).
+        d1: Vec<workers::D1>,
     },
 }
 
@@ -876,13 +992,26 @@ fn shown(built: Built) -> Reply {
     let one = built.binaries.len() == 1;
     for binary in &built.binaries {
         let mut fields = match &binary.artifact {
-            Artifact::Native { binary, tick } => {
+            Artifact::Native {
+                binary,
+                tick,
+                compose,
+                services,
+            } => {
                 let mut fields = vec![("binary".to_string(), binary.clone())];
                 if let Some(every) = tick {
                     fields.push((
                         "tick".to_string(),
                         format!("{binary} tick · {}", how_often(*every)),
                     ));
+                }
+                if let Some(compose) = compose {
+                    let names: Vec<String> = services
+                        .iter()
+                        .map(|(connection, _)| connection.clone())
+                        .collect();
+                    fields.push(("services".to_string(), joined(&names)));
+                    fields.push(("compose".to_string(), compose.clone()));
                 }
                 fields
             }
@@ -892,6 +1021,7 @@ fn shown(built: Built) -> Reply {
                 bytes,
                 gzipped,
                 hyperdrive,
+                d1,
             } => {
                 let mut fields = vec![
                     ("worker".to_string(), wrangler.clone()),
@@ -910,6 +1040,16 @@ fn shown(built: Built) -> Reply {
                         })
                         .collect();
                     fields.push(("database".to_string(), through.join(", ")));
+                }
+                if !d1.is_empty() {
+                    let on: Vec<String> = d1
+                        .iter()
+                        .map(|binding| match &binding.id {
+                            Some(id) => format!("{} on D1 {id}", binding.binding),
+                            None => format!("{} on D1, no id", binding.binding),
+                        })
+                        .collect();
+                    fields.push(("database".to_string(), on.join(", ")));
                 }
                 fields
             }
@@ -936,13 +1076,19 @@ fn shown(built: Built) -> Reply {
     }
     let mut alerts = Vec::new();
     for binary in &built.binaries {
-        let Artifact::Worker { hyperdrive, .. } = &binary.artifact else {
+        let Artifact::Worker { hyperdrive, d1, .. } = &binary.artifact else {
             continue;
         };
         for binding in hyperdrive.iter().filter(|binding| binding.id.is_none()) {
             let variable = &binding.binding;
             alerts.push(format!(
                 "`{variable}` has no Hyperdrive id: create one with caching off and build with it in `{HYPERDRIVE_ID}{variable}`"
+            ));
+        }
+        for binding in d1.iter().filter(|binding| binding.id.is_none()) {
+            alerts.push(format!(
+                "`{}` has no D1 database id: create `{}` with `wrangler d1 create` and build with its id in `{D1_ID}{}`",
+                binding.binding, binding.database_name, binding.binding
             ));
         }
     }
@@ -1006,8 +1152,8 @@ fn shown(built: Built) -> Reply {
         (
             "deployables",
             Json::array(built.binaries.iter().map(|binary| {
-                let (native, tick, wrangler, module, hyperdrive) = match &binary.artifact {
-                    Artifact::Native { binary, tick } => (
+                let (native, tick, wrangler, module, hyperdrive, d1) = match &binary.artifact {
+                    Artifact::Native { binary, tick, .. } => (
                         binary.as_str().into(),
                         tick.map_or(Json::Null, |every| {
                             Json::object([
@@ -1018,6 +1164,7 @@ fn shown(built: Built) -> Reply {
                         Json::Null,
                         Json::Null,
                         Json::Null,
+                        Json::Null,
                     ),
                     Artifact::Worker {
                         wrangler,
@@ -1025,6 +1172,7 @@ fn shown(built: Built) -> Reply {
                         bytes,
                         gzipped,
                         hyperdrive,
+                        d1,
                     } => (
                         Json::Null,
                         Json::Null,
@@ -1040,16 +1188,40 @@ fn shown(built: Built) -> Reply {
                                 ("id", binding.id.as_deref().map_or(Json::Null, Json::from)),
                             ])
                         })),
+                        Json::array(d1.iter().map(|binding| {
+                            Json::object([
+                                ("binding", binding.binding.as_str().into()),
+                                ("database_name", binding.database_name.as_str().into()),
+                                ("id", binding.id.as_deref().map_or(Json::Null, Json::from)),
+                            ])
+                        })),
                     ),
+                };
+                let (compose, services) = match &binary.artifact {
+                    Artifact::Native {
+                        compose, services, ..
+                    } => (
+                        compose.as_deref().map_or(Json::Null, Json::from),
+                        Json::array(services.iter().map(|(connection, image)| {
+                            Json::object([
+                                ("service", connection.as_str().into()),
+                                ("image", image.as_str().into()),
+                            ])
+                        })),
+                    ),
+                    Artifact::Worker { .. } => (Json::Null, Json::array(Vec::<Json>::new())),
                 };
                 Json::object([
                     ("deployable", binary.name.as_str().into()),
                     ("target", binary.target.into()),
                     ("binary", native),
+                    ("compose", compose),
+                    ("services", services),
                     ("tick", tick),
                     ("wrangler", wrangler),
                     ("module", module),
                     ("hyperdrive", hyperdrive),
+                    ("d1", d1),
                     (
                         "openapi",
                         Json::array(binary.openapi.iter().map(String::as_str)),
@@ -1513,6 +1685,7 @@ mod tests {
                 bytes: 12_800_000,
                 gzipped: 4_000_000,
                 hyperdrive: Vec::new(),
+                d1: Vec::new(),
             },
             openapi: Vec::new(),
             build: "b_1c5e09d2a7f3".to_string(),
@@ -1578,6 +1751,8 @@ mod tests {
                 artifact: Artifact::Native {
                     binary: "build/target/app/app".into(),
                     tick: None,
+                    compose: None,
+                    services: Vec::new(),
                 },
                 openapi: Vec::new(),
                 build: "b_e20fc10f5474".into(),
@@ -1642,6 +1817,57 @@ mod tests {
     }
 
     #[test]
+    fn a_deployable_that_runs_services_names_them_and_its_compose_file() {
+        let image =
+            "acme/pdf:1@sha256:4a2b7c1e9d0f3a5b6c8d7e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b";
+        let built = Built {
+            binaries: vec![Binary {
+                name: "app".into(),
+                declared: false,
+                target: "native",
+                artifact: Artifact::Native {
+                    binary: "build/target/app/app".into(),
+                    tick: None,
+                    compose: Some("build/target/app/compose.yaml".into()),
+                    services: vec![("pdfs".into(), image.into())],
+                },
+                openapi: Vec::new(),
+                build: "b_e20fc10f5474".into(),
+                serves: Vec::new(),
+                runs: Vec::new(),
+                per_instance: Vec::new(),
+            }],
+            commit: Some("8d113e6".into()),
+            modified: false,
+            settings: Vec::new(),
+            migrations: false,
+            rust: None,
+            crates: 0,
+            seconds: 1.0,
+        };
+        let Reply::Done {
+            text: crate::run::Text::Screen(screen),
+            data,
+        } = shown(built)
+        else {
+            panic!("a screen");
+        };
+        let text = screen.render(&jadpo_term::Style::new(jadpo_term::Mode::Plain));
+        assert!(text.contains("  services: pdfs\n"), "{text}");
+        assert!(
+            text.contains("  compose: build/target/app/compose.yaml\n"),
+            "{text}"
+        );
+        let data = data.to_line();
+        assert!(
+            data.contains(&format!(
+                r#""compose":"build/target/app/compose.yaml","services":[{{"service":"pdfs","image":"{image}"}}]"#
+            )),
+            "{data}"
+        );
+    }
+
+    #[test]
     fn a_deployable_another_scheduler_ticks_says_how_often_to_run_its_tick() {
         assert_eq!(how_often(60_000), "each minute");
         assert_eq!(how_often(10_000), "every 10 s");
@@ -1655,6 +1881,8 @@ mod tests {
                 artifact: Artifact::Native {
                     binary: "build/target/office/office".into(),
                     tick,
+                    compose: None,
+                    services: Vec::new(),
                 },
                 openapi: Vec::new(),
                 build: "b_e20fc10f5474".into(),

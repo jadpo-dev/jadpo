@@ -43,6 +43,11 @@ pub enum Act {
     /// `sessions.start`, `.end` or `.issue_token`: signing a caller in or
     /// out, which the application's own checks decide (area 8).
     SignsIn,
+    /// `OAuthClient.register`, `.list` or `.revoke` (area 8, "Acting as an
+    /// OAuth provider"): keeping the client applications that may ask
+    /// people for access, which only an action root `policy { actions: }`
+    /// lists may do, whatever else it reaches.
+    KeepsClients,
     /// A field its own body always changes, by entity and field name: an
     /// update's `set:`, or a create giving a field that can't be `none`.
     Field(String, String, Effect),
@@ -163,16 +168,13 @@ pub fn acts_of<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> BTree
                 // An outgoing webhook's address is its record's: listing
                 // them reads the record, registering or removing one
                 // changes it (area 16; chunk C1b).
-                Fact::Session(op) if op.on_webhooks() => {
-                    let Some(entity) = webhooks_entity(db, project) else {
-                        continue;
-                    };
+                Fact::Webhooks(entity, op) => {
                     let effect = if op.reads_only() {
                         Effect::Read
                     } else {
                         Effect::Update
                     };
-                    Act::Entity(entity, effect)
+                    Act::Entity(entity.clone(), effect)
                 }
                 Fact::Session(op) => {
                     let identity = crate::identity::identity(db, project);
@@ -182,6 +184,15 @@ pub fn acts_of<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> BTree
                     let service = identity
                         .variant(PrincipalKind::Service)
                         .map(|v| v.entity.clone());
+                    // A client tied to a service gets that service's
+                    // tokens, so registering one also changes the service,
+                    // as issuing it a key does (area 8, "Client
+                    // credentials").
+                    if *op == SessionOp::RegisterServiceClient
+                        && let Some(service) = &service
+                    {
+                        found.insert(Act::Entity(service.clone(), Effect::Update));
+                    }
                     match session_act(*op, user.as_deref(), service.as_deref()) {
                         Some(act) => act,
                         None => continue,
@@ -197,7 +208,10 @@ pub fn acts_of<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> BTree
                 // A lookup is behind the action's own line, never the
                 // entity's `read:` (chunk 10.13b), which
                 // `policy.lookup_unchecked` holds it to.
-                | Fact::LooksUp(_) => continue,
+                | Fact::LooksUp(_)
+                // Redeeming is behind the invitation's token, never the
+                // entity's `delete:` (chunk F3).
+                | Fact::Redeems(_) => continue,
             };
             found.insert(act);
         }
@@ -236,7 +250,19 @@ pub fn session_act(op: SessionOp, user: Option<&str>, service: Option<&str>) -> 
         | SessionOp::TestPasskeyRegister
         | SessionOp::TestPasskeySignIn
         | SessionOp::TestPasskeyConfirm
-        | SessionOp::TestProviderSignIn => Act::SignsIn,
+        | SessionOp::TestProviderSignIn
+        // A consent page's operations decide a client's request, which the
+        // runtime's own checks of the request and the person decide (area
+        // 8, "Acting as an OAuth provider").
+        | SessionOp::OAuthRequest
+        | SessionOp::OAuthApprove
+        | SessionOp::OAuthDeny => Act::SignsIn,
+        // A client is no record's: the action that keeps clients is let in
+        // by its own line under `actions:` alone.
+        SessionOp::RegisterClient
+        | SessionOp::Clients
+        | SessionOp::RevokeClient
+        | SessionOp::RegisterServiceClient => Act::KeepsClients,
         SessionOp::Tokens | SessionOp::BrowserSessions => {
             Act::Entity(user?.to_string(), Effect::Read)
         }
@@ -247,22 +273,25 @@ pub fn session_act(op: SessionOp, user: Option<&str>, service: Option<&str>) -> 
         SessionOp::IssueKey | SessionOp::RevokeKey => {
             Act::Entity(service?.to_string(), Effect::Update)
         }
-        // The webhooks entity's, which [`webhooks_entity`] names.
+        // A webhooks entity's, which [`Fact::Webhooks`] names.
         SessionOp::RegisterWebhook | SessionOp::Webhooks | SessionOp::RemoveWebhook => {
             return None;
         }
     })
 }
 
-/// The entity whose records register addresses for outgoing webhooks
-/// (area 16; chunk C1b): the first, in name order, with a `webhooks:`
-/// section, read cleanly or not.
-pub fn webhooks_entity(db: &dyn Db, project: Project) -> Option<String> {
-    crate::data::data_model(db, project)
+/// The entities whose records register addresses for outgoing webhooks
+/// (area 16; chunks C1b and C1c): each with a `webhooks:` section, read
+/// cleanly or not, in name order.
+pub fn webhooks_entities(db: &dyn Db, project: Project) -> Vec<String> {
+    let mut out: Vec<String> = crate::data::data_model(db, project)
         .entities
         .iter()
-        .find(|entity| entity.webhooks)
+        .filter(|entity| entity.webhooks)
         .map(|entity| entity.name.clone())
+        .collect();
+    out.sort();
+    out
 }
 
 /// The entities whose records the action called `action` creates, changes
@@ -318,17 +347,20 @@ pub fn query_reads(db: &dyn Db, project: Project, name: &str) -> Vec<String> {
 }
 
 /// One effect a route reaches, with the grants that decide it.
-struct Reached {
+pub(super) struct Reached {
     entity: String,
     effect: Effect,
-    grants: Vec<Grant>,
+    pub(super) grants: Vec<Grant>,
+    /// Who `grants` could ever let in: each whatever its `when:` says, and
+    /// another record's grant as that record's list (chunk F6).
+    pub(super) lets: Vec<Grant>,
     /// Whether the entity's records belong to a tenant.
-    tenant: bool,
+    pub(super) tenant: bool,
     /// For a field whose own `policy:` narrows the record's: its name.
     field: Option<String>,
     /// Whether the field is changed only when the request supplies it
     /// ([`Act::MaySet`]).
-    may: bool,
+    pub(super) may: bool,
     /// The line under `actions:` whose grants these are, as written, when
     /// a listed action's own body writes the record.
     line: Option<String>,
@@ -357,7 +389,7 @@ pub(super) fn calls_from(db: &dyn Db, project: Project, run: &str) -> Vec<String
 /// Everything the route running `action` (or the query `query`) reaches,
 /// with the grants deciding each; and whether it reaches any entity or
 /// signs anyone in.
-fn reached(
+pub(super) fn reached(
     db: &dyn Db,
     project: Project,
     access: &Policies<'_>,
@@ -383,10 +415,12 @@ fn reached(
         let tenant = access
             .entity(entity)
             .is_some_and(|policy| policy.tenancy.is_some());
+        let lets = access.reaching(&grants);
         out.push(Reached {
             entity: entity.to_string(),
             effect,
             grants,
+            lets,
             tenant,
             field: None,
             may: false,
@@ -434,6 +468,21 @@ fn reached(
                         _ => (own(entity, *effect), None),
                     };
                     push(entity, *effect, grants, line, Some(&current), &mut out);
+                    // A new link record needs `update` on the record it
+                    // links, whoever's line it is written under (chunk F6).
+                    if *effect == Effect::Create {
+                        for (linked, _) in access.links(entity) {
+                            let grants = own(&linked, Effect::Update);
+                            push(
+                                &linked,
+                                Effect::Update,
+                                grants,
+                                None,
+                                Some(&current),
+                                &mut out,
+                            );
+                        }
+                    }
                 }
                 // A slot's asker needs either grant, as one list.
                 Act::Uploads(entity) => {
@@ -468,6 +517,7 @@ fn reached(
                     }
                 }
                 Act::SignsIn => any = true,
+                Act::KeepsClients => {}
                 Act::Field(entity, field, effect) | Act::MaySet(entity, field, effect) => {
                     let may = matches!(act, Act::MaySet(..));
                     let narrowed = access
@@ -485,6 +535,7 @@ fn reached(
                                 entity: entity.clone(),
                                 effect: *effect,
                                 grants: grants.to_vec(),
+                                lets: access.reaching(grants),
                                 tenant: false,
                                 field: Some(field.clone()),
                                 may,
@@ -532,6 +583,7 @@ fn generated_reach(
         vec![Reached {
             entity,
             effect,
+            lets: access.reaching(&grants),
             grants,
             tenant,
             field: None,
@@ -609,326 +661,375 @@ pub fn reach_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
             else {
                 continue;
             };
-            // A query with problems of its own reaches nothing known; its
-            // problems are reported where it is declared.
-            if route.run.query
-                && route.run.generated.is_none()
-                && crate::data::queries::query_read(
-                    db,
-                    project,
-                    Name::new(db, route.run.name.clone()),
-                )
-                .as_ref()
-                .is_some_and(|read| read.model.is_none())
-            {
-                continue;
-            }
-            let anyone = !route.authentication.needs_caller();
-            let run = if route.run.query {
-                route.run.name.clone()
-            } else {
-                match crate::graph::declaration_key(&lookup, &route.run.name) {
-                    Some(key) => crate::graph::registry(db, project).now_name(&key),
-                    None => continue,
-                }
-            };
-            let (reached, any) = match route.run.generated {
-                Some(op) => generated_reach(db, project, access, op),
-                None => reached(db, project, access, &run, route.run.query),
-            };
-            // A listed query's line never names `Access.public` (area 9,
-            // "Listing a query"), so a route anyone may call can't run it.
-            if route.run.query
-                && anyone
-                && let Some(line) = access.root().query(&run)
-            {
-                out.push(public_missing(
-                    &label,
-                    span,
-                    &format!("`{}`'s line under `actions:`", line.written),
-                    &format!(
-                        "Remove `authentication: RouteAuthentication.none` from the route, since `{}`'s line can't name `Access.public`",
-                        line.written
-                    ),
-                ));
-                continue;
-            }
-            let listed = (!route.run.query)
-                .then(|| access.root().action(&run))
-                .flatten();
-            if let Some(line) = listed
-                && line_gate(db, project, &run) == Some(LineGate::Nobody)
-            {
-                out.push(nobody_passes(&label, span, &route.run.name, line, access));
-                continue;
-            }
-            if !any {
-                match listed {
-                    None => out.push(
-                        Diagnostic::new(
-                            &rule::POLICY_EFFECT_UNGRANTED,
-                            format!("`{label}` runs `{}`, which nobody may call", route.run.name),
-                        )
-                        .at(span, "reaches no entity")
-                        .reason(format!(
-                            "An action takes its permission from the entities it reaches, and `{}` reaches none, so it is refused to everyone unless root `policy {{ }}` lists who may call it under `actions:`.",
-                            route.run.name
-                        ))
-                        .next(format!(
-                            "List `{}: [...]` under `actions:` in `policy.jadpo`",
-                            written_action(&lookup, &route.run.name)
-                        )),
-                    ),
-                    Some(line) if anyone && !line.who.contains(&ActionWho::Public) => out.push(
-                        public_missing(&label, span, &format!("`{}`'s line under `actions:`", line.written), "Add `Access.public` to the line, or remove `authentication: RouteAuthentication.none` from the route"),
-                    ),
-                    Some(_) => {}
-                }
-                continue;
-            }
-            // A role that needs a way in counts only on an API that can
-            // carry it (chunk A10): one whose every letting-in grant is
-            // such a role can never succeed here.
-            let methods = crate::routes::apis::accepted_methods(db, project, &model.api);
-            let ways = super::requires::Ways::of(db, project);
-            let uncarried = |grants: &[Grant]| -> Option<String> {
-                let mut needs: Vec<String> = Vec::new();
-                for grant in grants {
-                    match grant {
-                        Grant::System => {}
-                        Grant::Role {
-                            membership, role, ..
-                        } => {
-                            let held = access
-                                .memberships()
-                                .iter()
-                                .find(|m| m.entity == *membership)?;
-                            let requirement = held.requirement(role)?;
-                            if ways.carried(requirement, &methods) {
-                                return None;
-                            }
-                            needs.push(format!(
-                                "`{}.{role}` counts only for someone {}",
-                                held.roles,
-                                requirement.describe()
-                            ));
-                        }
-                        _ => return None,
-                    }
-                }
-                (!needs.is_empty()).then(|| crate::and_list(&needs))
-            };
-            let mut carried_problem = None;
-            for reach in reached.iter().filter(|reach| reach.field.is_none()) {
-                if let Some(needs) = uncarried(&reach.grants) {
-                    carried_problem = Some(
-                        Diagnostic::new(
-                            &rule::POLICY_EFFECT_UNGRANTED,
-                            format!(
-                                "`{label}` {}, which no one signed in to API `{}` may do",
-                                doing(reach.effect, &reach.entity),
-                                model.api
-                            ),
-                        )
-                        .at(span.clone(), format!("{} here", reach.effect.word()))
-                        .reason(format!(
-                            "Only roles let anyone {} `{}` here, and {needs}, which a request to API `{}` can't carry: a provider's sign-in comes as a browser session, `external_token`'s as its token, and an API token or a service key carries neither, so this route could never succeed.",
-                            reach.effect.word(),
-                            reach.entity,
-                            model.api
-                        ))
-                        .next(format!(
-                            "Serve the route from an API that accepts the sign-in the role needs, or loosen `{}`'s requirement",
-                            reach.entity
-                        )),
-                    );
-                    break;
-                }
-            }
-            let line_grants: Option<Vec<Grant>> = if route.run.query {
-                access.root().query(&run).map(|line| {
-                    line.who
-                        .iter()
-                        .filter_map(|who| match who {
-                            ActionWho::Role { membership, role } => Some(Grant::Role {
-                                membership: membership.clone(),
-                                role: role.clone(),
-                                via: None,
-                            }),
-                            ActionWho::Signed => Some(Grant::Signed),
-                            ActionWho::Public => Some(Grant::Public),
-                            _ => None,
-                        })
-                        .collect()
-                })
-            } else {
-                match line_gate(db, project, &run) {
-                    Some(LineGate::Roles(roles)) => Some(
-                        roles
-                            .into_iter()
-                            .map(|(membership, role)| Grant::Role {
-                                membership,
-                                role,
-                                via: None,
-                            })
-                            .collect(),
-                    ),
-                    _ => None,
-                }
-            };
-            if carried_problem.is_none()
-                && let Some(grants) = line_grants
-                && let Some(needs) = uncarried(&grants)
-            {
-                carried_problem = Some(
-                    Diagnostic::new(
-                        &rule::POLICY_EFFECT_UNGRANTED,
-                        format!(
-                            "`{label}` runs `{}`, which no one signed in to API `{}` may",
-                            route.run.name, model.api
-                        ),
-                    )
-                    .at(span.clone(), "no one here may")
-                    .reason(format!(
-                        "Its line under `actions:` names only roles, and {needs}, which a request to API `{}` can't carry: a provider's sign-in comes as a browser session, `external_token`'s as its token, and an API token or a service key carries neither, so this route could never succeed.",
-                        model.api
-                    ))
-                    .next("Serve the route from an API that accepts the sign-in the role needs, or loosen the role's requirement"),
-                );
-            }
-            if let Some(problem) = carried_problem {
-                out.push(problem);
-                continue;
-            }
-            for reach in &reached {
-                let real = reach.grants.iter().any(|g| !matches!(g, Grant::System));
-                if !real && let Some(field) = &reach.field {
-                    let server_only = access
-                        .entity(&reach.entity)
-                        .and_then(|policy| policy.field(field))
-                        .is_some_and(|own| own.server_only);
-                    let why = if server_only {
-                        format!(
-                            "`{}.{field}` is `FieldAccess.server_only`, which no client may change",
-                            reach.entity
-                        )
-                    } else {
-                        format!(
-                            "`{}.{field}`'s own `{}:` names nobody",
-                            reach.entity,
-                            reach.effect.word()
-                        )
-                    };
-                    // Who may set a field is the owner's decision (chunk
-                    // 10.4b): a route that may set one nobody may is
-                    // refused here, whether it always sets it or only when
-                    // the request supplies it, and the way to allow it is
-                    // a line a person accepts.
-                    let (sets, outcome) = if reach.may {
-                        ("may set", "every request that supplies it is refused")
-                    } else {
-                        ("sets", "this route could never succeed")
-                    };
-                    let allow = if server_only {
-                        format!("remove `FieldAccess.server_only` from `{field}`")
-                    } else {
-                        format!("name who may in `{field}`'s own `{}:`", reach.effect.word())
-                    };
-                    out.push(
-                        Diagnostic::new(
-                            &rule::POLICY_EFFECT_UNGRANTED,
-                            format!(
-                                "`{label}` {sets} `{}.{field}`, which nobody may",
-                                reach.entity
-                            ),
-                        )
-                        .at(span, format!("{sets} `{field}`"))
-                        .reason(format!(
-                            "Policy is always on, and a field's own `policy:` narrows who may change it: {why}, so {outcome}. Who may set a field is the app owner's decision, not the code's, and letting more people set it is a widening a person accepts."
-                        ))
-                        .next(format!(
-                            "Leave `{field}` out of what this route's action writes, or ask the app's owner whether a request may set it: they {allow}"
-                        )),
-                    );
-                    break;
-                }
-                if reach.field.is_some() {
-                    continue;
-                }
-                if !real {
-                    let from = match &reach.line {
-                        Some(line) => {
-                            format!(
-                                "`{line}`'s line under `actions:` grants nobody on `{}`",
-                                reach.entity
-                            )
-                        }
-                        _ => format!(
-                            "`{}`'s policy grants nobody `{}`",
-                            reach.entity,
-                            reach.effect.word()
-                        ),
-                    };
-                    out.push(
-                        Diagnostic::new(
-                            &rule::POLICY_EFFECT_UNGRANTED,
-                            format!("`{label}` {}, which nobody may do", doing(reach.effect, &reach.entity)),
-                        )
-                        .at(span, format!("{} here", reach.effect.word()))
-                        .reason(format!(
-                            "Policy is always on: every create, read, update and delete a route reaches needs a grant, and {from}, so this route could never succeed."
-                        ))
-                        .next(format!(
-                            "Add `{}: [...]` to `{}`'s `policy:`, naming who may {} one",
-                            reach.effect.word(),
-                            reach.entity,
-                            reach.effect.word()
-                        )),
-                    );
-                    break;
-                }
-                if anyone && (reach.tenant || !reach.grants.contains(&Grant::Public)) {
-                    let why = if reach.tenant && reach.grants.contains(&Grant::Public) {
-                        format!(
-                            "`{}`'s records belong to a tenant, and every grant on them, `Access.public` included, applies only within the tenants where the caller has a membership",
-                            reach.entity
-                        )
-                    } else {
-                        format!(
-                            "`{}`'s `{}:` doesn't name `Access.public`",
-                            reach.entity,
-                            reach.effect.word()
-                        )
-                    };
-                    out.push(
-                        Diagnostic::new(
-                            &rule::POLICY_PUBLIC_GRANT_MISSING,
-                            format!(
-                                "`{label}` lets anyone call it, but not everyone may {} `{}`",
-                                reach.effect.word(),
-                                reach.entity
-                            ),
-                        )
-                        .at(span, "anyone may call it")
-                        .reason(format!(
-                            "A route with `authentication: RouteAuthentication.none` has no caller, so everything it reaches needs `Access.public`; {why}. Either alone is not enough."
-                        ))
-                        .next(if reach.tenant {
-                            "Remove `authentication: RouteAuthentication.none` from the route".to_string()
-                        } else {
-                            format!(
-                                "Add `Access.public` to `{}`'s `{}:`, or remove `authentication: RouteAuthentication.none` from the route",
-                                reach.entity,
-                                reach.effect.word()
-                            )
-                        }),
-                    );
-                    break;
-                }
-            }
+            route_reach(
+                db,
+                project,
+                (access, &lookup),
+                &model.api,
+                (&label, span),
+                &route.run,
+                !route.authentication.needs_caller(),
+                &mut out,
+            );
         }
     }
     out
+}
+
+/// The policy problem of one door into the app, at `span`: a route
+/// labelled `label` in API `api`, or a tool served there (area 7, "Actions
+/// as tools for agents"), running `run`, called by anyone when `anyone`.
+/// One problem at most, at the first thing it reaches that it may never
+/// do.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn route_reach(
+    db: &dyn Db,
+    project: Project,
+    (access, lookup): (&Policies<'_>, &Lookup<'_>),
+    api: &str,
+    (label, span): (&str, jadpo_diag::Span),
+    called: &crate::routes::Run,
+    anyone: bool,
+    out: &mut Vec<Diagnostic>,
+) {
+    let label = label.to_string();
+    // A query with problems of its own reaches nothing known; its
+    // problems are reported where it is declared.
+    if called.query
+        && called.generated.is_none()
+        && crate::data::queries::query_read(db, project, Name::new(db, called.name.clone()))
+            .as_ref()
+            .is_some_and(|read| read.model.is_none())
+    {
+        return;
+    }
+    let run = if called.query {
+        called.name.clone()
+    } else {
+        match crate::graph::declaration_key(lookup, &called.name) {
+            Some(key) => crate::graph::registry(db, project).now_name(&key),
+            None => return,
+        }
+    };
+    let (reached, any) = match called.generated {
+        Some(op) => generated_reach(db, project, access, op),
+        None => reached(db, project, access, &run, called.query),
+    };
+    // A listed query's line never names `Access.public` (area 9,
+    // "Listing a query"), so a route anyone may call can't run it.
+    if called.query
+        && anyone
+        && let Some(line) = access.root().query(&run)
+    {
+        out.push(public_missing(
+            &label,
+            span,
+            &format!("`{}`'s line under `actions:`", line.written),
+            &format!(
+                "Remove `authentication: RouteAuthentication.none` from the route, since `{}`'s line can't name `Access.public`",
+                line.written
+            ),
+        ));
+        return;
+    }
+    let listed = (!called.query)
+        .then(|| access.root().action(&run))
+        .flatten();
+    if let Some(line) = listed
+        && line_gate(db, project, &run) == Some(LineGate::Nobody)
+    {
+        out.push(nobody_passes(&label, span, &called.name, line, access));
+        return;
+    }
+    // Keeping OAuth clients is let in by the action's own line
+    // alone (area 8, "Acting as an OAuth provider").
+    if !called.query
+        && listed.is_none()
+        && calls_from(db, project, &run)
+            .iter()
+            .any(|action| acts(db, project, action).contains(&Act::KeepsClients))
+    {
+        out.push(
+            Diagnostic::new(
+                &rule::POLICY_EFFECT_UNGRANTED,
+                format!("`{label}` runs `{}`, which keeps OAuth clients", called.name),
+            )
+            .at(span, "no line under `actions:`")
+            .reason(format!(
+                "A client application may ask anyone for access to their data, so `OAuthClient`'s operations are let in only by the line root `policy {{ }}` gives the action under `actions:`, never by the entities `{}` also reaches.",
+                called.name
+            ))
+            .next(format!(
+                "List `{}: [...]` under `actions:` in `policy.jadpo`",
+                written_action(lookup, &called.name)
+            )),
+        );
+        return;
+    }
+    if !any {
+        match listed {
+            None => out.push(
+                Diagnostic::new(
+                    &rule::POLICY_EFFECT_UNGRANTED,
+                    format!("`{label}` runs `{}`, which nobody may call", called.name),
+                )
+                .at(span, "reaches no entity")
+                .reason(format!(
+                    "An action takes its permission from the entities it reaches, and `{}` reaches none, so it is refused to everyone unless root `policy {{ }}` lists who may call it under `actions:`.",
+                    called.name
+                ))
+                .next(format!(
+                    "List `{}: [...]` under `actions:` in `policy.jadpo`",
+                    written_action(lookup, &called.name)
+                )),
+            ),
+            Some(line) if anyone && !line.who.contains(&ActionWho::Public) => out.push(
+                public_missing(&label, span, &format!("`{}`'s line under `actions:`", line.written), "Add `Access.public` to the line, or remove `authentication: RouteAuthentication.none` from the route"),
+            ),
+            Some(_) => {}
+        }
+        return;
+    }
+    // A role that needs a way in counts only on an API that can
+    // carry it (chunk A10): one whose every letting-in grant is
+    // such a role can never succeed here.
+    let methods = crate::routes::apis::accepted_methods(db, project, api);
+    let ways = super::requires::Ways::of(db, project);
+    let uncarried = |grants: &[Grant]| -> Option<String> {
+        let mut needs: Vec<String> = Vec::new();
+        for grant in grants {
+            match grant {
+                Grant::System => {}
+                Grant::Role {
+                    membership, role, ..
+                } => {
+                    let held = access
+                        .memberships()
+                        .iter()
+                        .find(|m| m.entity == *membership)?;
+                    let requirement = held.requirement(role)?;
+                    if ways.carried(requirement, &methods) {
+                        return None;
+                    }
+                    needs.push(format!(
+                        "`{}.{role}` counts only for someone {}",
+                        held.roles,
+                        requirement.describe()
+                    ));
+                }
+                _ => return None,
+            }
+        }
+        (!needs.is_empty()).then(|| crate::and_list(&needs))
+    };
+    let mut carried_problem = None;
+    for reach in reached.iter().filter(|reach| reach.field.is_none()) {
+        if let Some(needs) = uncarried(&reach.lets) {
+            carried_problem = Some(
+                Diagnostic::new(
+                    &rule::POLICY_EFFECT_UNGRANTED,
+                    format!(
+                        "`{label}` {}, which no one signed in to API `{}` may do",
+                        doing(reach.effect, &reach.entity),
+                        api
+                    ),
+                )
+                .at(span.clone(), format!("{} here", reach.effect.word()))
+                .reason(format!(
+                    "Only roles let anyone {} `{}` here, and {needs}, which a request to API `{}` can't carry: a provider's sign-in comes as a browser session, `external_token`'s as its token, and an API token or a service key carries neither, so this route could never succeed.",
+                    reach.effect.word(),
+                    reach.entity,
+                    api
+                ))
+                .next(format!(
+                    "Serve the route from an API that accepts the sign-in the role needs, or loosen `{}`'s requirement",
+                    reach.entity
+                )),
+            );
+            break;
+        }
+    }
+    let line_grants: Option<Vec<Grant>> = if called.query {
+        access.root().query(&run).map(|line| {
+            line.who
+                .iter()
+                .filter_map(|who| match who {
+                    ActionWho::Role { membership, role } => Some(Grant::Role {
+                        membership: membership.clone(),
+                        role: role.clone(),
+                        via: None,
+                    }),
+                    ActionWho::Signed => Some(Grant::Signed),
+                    ActionWho::Public => Some(Grant::Public),
+                    _ => None,
+                })
+                .collect()
+        })
+    } else {
+        match line_gate(db, project, &run) {
+            Some(LineGate::Roles(roles)) => Some(
+                roles
+                    .into_iter()
+                    .map(|(membership, role)| Grant::Role {
+                        membership,
+                        role,
+                        via: None,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        }
+    };
+    if carried_problem.is_none()
+        && let Some(grants) = line_grants
+        && let Some(needs) = uncarried(&grants)
+    {
+        carried_problem = Some(
+            Diagnostic::new(
+                &rule::POLICY_EFFECT_UNGRANTED,
+                format!(
+                    "`{label}` runs `{}`, which no one signed in to API `{}` may",
+                    called.name, api
+                ),
+            )
+            .at(span.clone(), "no one here may")
+            .reason(format!(
+                "Its line under `actions:` names only roles, and {needs}, which a request to API `{}` can't carry: a provider's sign-in comes as a browser session, `external_token`'s as its token, and an API token or a service key carries neither, so this route could never succeed.",
+                api
+            ))
+            .next("Serve the route from an API that accepts the sign-in the role needs, or loosen the role's requirement"),
+        );
+    }
+    if let Some(problem) = carried_problem {
+        out.push(problem);
+        return;
+    }
+    for reach in &reached {
+        let real = reach.lets.iter().any(|g| !matches!(g, Grant::System));
+        if !real && let Some(field) = &reach.field {
+            let server_only = access
+                .entity(&reach.entity)
+                .and_then(|policy| policy.field(field))
+                .is_some_and(|own| own.server_only);
+            let why = if server_only {
+                format!(
+                    "`{}.{field}` is `FieldAccess.server_only`, which no client may change",
+                    reach.entity
+                )
+            } else {
+                format!(
+                    "`{}.{field}`'s own `{}:` names nobody",
+                    reach.entity,
+                    reach.effect.word()
+                )
+            };
+            // Who may set a field is the owner's decision (chunk
+            // 10.4b): a route that may set one nobody may is
+            // refused here, whether it always sets it or only when
+            // the request supplies it, and the way to allow it is
+            // a line a person accepts.
+            let (sets, outcome) = if reach.may {
+                ("may set", "every request that supplies it is refused")
+            } else {
+                ("sets", "this route could never succeed")
+            };
+            let allow = if server_only {
+                format!("remove `FieldAccess.server_only` from `{field}`")
+            } else {
+                format!("name who may in `{field}`'s own `{}:`", reach.effect.word())
+            };
+            out.push(
+                Diagnostic::new(
+                    &rule::POLICY_EFFECT_UNGRANTED,
+                    format!(
+                        "`{label}` {sets} `{}.{field}`, which nobody may",
+                        reach.entity
+                    ),
+                )
+                .at(span, format!("{sets} `{field}`"))
+                .reason(format!(
+                    "Policy is always on, and a field's own `policy:` narrows who may change it: {why}, so {outcome}. Who may set a field is the app owner's decision, not the code's, and letting more people set it is a widening a person accepts."
+                ))
+                .next(format!(
+                    "Leave `{field}` out of what this route's action writes, or ask the app's owner whether a request may set it: they {allow}"
+                )),
+            );
+            break;
+        }
+        if reach.field.is_some() {
+            return;
+        }
+        if !real {
+            let from = match &reach.line {
+                Some(line) => {
+                    format!(
+                        "`{line}`'s line under `actions:` grants nobody on `{}`",
+                        reach.entity
+                    )
+                }
+                _ => format!(
+                    "`{}`'s policy grants nobody `{}`",
+                    reach.entity,
+                    reach.effect.word()
+                ),
+            };
+            out.push(
+                Diagnostic::new(
+                    &rule::POLICY_EFFECT_UNGRANTED,
+                    format!("`{label}` {}, which nobody may do", doing(reach.effect, &reach.entity)),
+                )
+                .at(span, format!("{} here", reach.effect.word()))
+                .reason(format!(
+                    "Policy is always on: every create, read, update and delete a route reaches needs a grant, and {from}, so this route could never succeed."
+                ))
+                .next(format!(
+                    "Add `{}: [...]` to `{}`'s `policy:`, naming who may {} one",
+                    reach.effect.word(),
+                    reach.entity,
+                    reach.effect.word()
+                )),
+            );
+            break;
+        }
+        if anyone && (reach.tenant || !reach.lets.contains(&Grant::Public)) {
+            let why = if reach.tenant && reach.lets.contains(&Grant::Public) {
+                format!(
+                    "`{}`'s records belong to a tenant, and every grant on them, `Access.public` included, applies only within the tenants where the caller has a membership",
+                    reach.entity
+                )
+            } else {
+                format!(
+                    "`{}`'s `{}:` doesn't name `Access.public`",
+                    reach.entity,
+                    reach.effect.word()
+                )
+            };
+            out.push(
+                Diagnostic::new(
+                    &rule::POLICY_PUBLIC_GRANT_MISSING,
+                    format!(
+                        "`{label}` lets anyone call it, but not everyone may {} `{}`",
+                        reach.effect.word(),
+                        reach.entity
+                    ),
+                )
+                .at(span, "anyone may call it")
+                .reason(format!(
+                    "A route with `authentication: RouteAuthentication.none` has no caller, so everything it reaches needs `Access.public`; {why}. Either alone is not enough."
+                ))
+                .next(if reach.tenant {
+                    "Remove `authentication: RouteAuthentication.none` from the route".to_string()
+                } else {
+                    format!(
+                        "Add `Access.public` to `{}`'s `{}:`, or remove `authentication: RouteAuthentication.none` from the route",
+                        reach.entity,
+                        reach.effect.word()
+                    )
+                }),
+            );
+            break;
+        }
+    }
 }
 
 /// What the system, running an action or a query, reaches that it should
@@ -1062,16 +1163,16 @@ fn system_refused_reached(
 ) -> Option<SystemRefused> {
     let (reached, _) = reached(db, project, access, run, query);
     reached.into_iter().find_map(|reach| {
-        if reach.grants.contains(&Grant::System) {
+        if reach.lets.contains(&Grant::System) {
             return None;
         }
-        if reach.grants.contains(&Grant::Public) {
+        if reach.lets.contains(&Grant::Public) {
             return Some(SystemRefused::PublicEntity {
                 entity: reach.entity,
                 effect: reach.effect,
             });
         }
-        Some(match (reach.grants.is_empty(), reach.field, reach.line) {
+        Some(match (reach.lets.is_empty(), reach.field, reach.line) {
             (true, Some(field), _) => SystemRefused::UngrantedField {
                 entity: reach.entity,
                 field,

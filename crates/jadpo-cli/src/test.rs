@@ -21,6 +21,23 @@ use crate::watch::WatchArgs;
 const CONTRACT: &str = "contract";
 
 pub fn test(call: &Call) -> Reply {
+    // A captured test (area 17, "Capturing a failing request as a test";
+    // chunk E0c).
+    if call.arguments.first().map(String::as_str) == Some("new") {
+        return crate::capture::test_new(call);
+    }
+    for flag in ["--from", "--from-event", "--url"] {
+        if call.value(flag).is_some() {
+            return Reply::failed(
+                Diagnostic::new(
+                    &rule::CLI_TEST_ARGUMENTS,
+                    format!("`{flag}` goes with `jadpo test new`"),
+                )
+                .reason("`jadpo test new` writes a route test that replays a request; running tests takes no request.")
+                .next(format!("Run `jadpo test new {flag} …`")),
+            );
+        }
+    }
     let contract = call.value("--kind") == Some(CONTRACT);
     let kind = match call.value("--kind") {
         None => None,
@@ -69,7 +86,33 @@ pub fn test(call: &Call) -> Reply {
         full: call.flag("--full"),
         since: None,
         contract: None,
+        replay: None,
     };
+    // Production path counts, read before anything runs, so a file that
+    // isn't them stops the command at once (area 17, "Coverage by path";
+    // chunk E1c).
+    let production = match crate::production::given(call, &options.cwd) {
+        Ok(production) => production,
+        Err(problem) => return Reply::Failed(problem),
+    };
+    if production.is_some() {
+        for (flag, given) in [
+            ("--watch", call.flag("--watch")),
+            ("--interactive", call.flag("--interactive")),
+            ("--kind contract", contract),
+        ] {
+            if given {
+                return Reply::failed(
+                    Diagnostic::new(
+                        &rule::CLI_TEST_ARGUMENTS,
+                        format!("`--production` doesn't go with `{flag}`"),
+                    )
+                    .reason("`--production` compares the paths a whole run's tests take with the paths production took, so it needs one run that ends.")
+                    .next("Run `jadpo test --production <file>` on its own"),
+                );
+            }
+        }
+    }
     if call.flag("--interactive") {
         return interactive(call, options);
     }
@@ -126,10 +169,59 @@ pub fn test(call: &Call) -> Reply {
             }))),
         };
     }
+    let root = project_root(&options);
     let ran = jadpo_test::run(options);
-    match contract_root {
-        Some(root) => contract_reply(ran, call, &root),
-        None => reply(ran),
+    match (contract_root, production, root) {
+        (Some(root), _, _) => contract_reply(ran, call, &root),
+        (None, Some(counts), Some(root)) => production_reply(ran, &counts, &root),
+        _ => reply(ran),
+    }
+}
+
+/// A run's reply with what production path counts add (area 17,
+/// "Coverage by path"; chunk E1c): the paths production took that no test
+/// takes, and those it hasn't used for 90 days, before the run's footer.
+fn production_reply(
+    ran: Ran,
+    counts: &jadpo_graph::production::Counts,
+    root: &std::path::Path,
+) -> Reply {
+    let Ran::Done(run) = ran else {
+        return reply(ran);
+    };
+    let tables = crate::production::tables_at(root);
+    let (blocks, production, hint) = crate::production::test_view(&run, counts, &tables);
+    let (screen, data, diagnostics, sources) = view(Ran::Done(run));
+    // The production blocks go before the footer, and their hint after it
+    // when the run has none of its own.
+    let mut shown = screen.into_blocks();
+    let footer = shown
+        .iter()
+        .rposition(|block| matches!(block, Block::Summary { .. }))
+        .unwrap_or(shown.len());
+    let after: Vec<Block> = shown.split_off(footer);
+    let had_hint = after
+        .iter()
+        .any(|block| matches!(block, Block::Hint { .. }));
+    let mut screen = Screen::new();
+    for block in shown.into_iter().chain(blocks).chain(after) {
+        screen.push(block);
+    }
+    if !had_hint && let Some(hint) = hint {
+        screen.push(hint);
+    }
+    let data = match data {
+        Json::Object(mut entries) => {
+            entries.push(("production".to_string(), production));
+            Json::Object(entries)
+        }
+        _ => Json::object([("production", production)]),
+    };
+    Reply::Report {
+        screen,
+        data,
+        diagnostics,
+        sources,
     }
 }
 

@@ -16,8 +16,11 @@
 //! - `Driver.disk`: what the host's disk gives for its `path:`.
 //! - `Driver.webhook`: [`crate::webhook::Webhook`] for its address and
 //!   secret, over the host's HTTP and clock.
-//! - `Driver.cloudflare_queues`: nothing to build, since Cloudflare pushes
-//!   its batches to the Workers host's consumer, which calls no driver.
+//! - `Driver.cloudflare_queues`: nothing to build for a queue the app
+//!   receives, since Cloudflare pushes its batches to the Workers host's
+//!   consumer, which calls no driver; for one it publishes to,
+//!   [`crate::cloudflare_queues::Producer`] over the Worker's producer
+//!   binding, which the Workers host gives (chunk J5).
 //! - `Driver.cloudflare_rate_limits`: nothing to build, since the Workers
 //!   host counts rate limits in the Worker's bindings itself (chunk 8.2m2).
 //! - `Driver.redis`: [`crate::redis::Redis`] at its `url:`'s address, over
@@ -82,6 +85,21 @@ pub struct Supplies {
     /// What a request signed for now reads the time from (the S3 driver).
     #[cfg(feature = "package")]
     pub clock: Option<crate::s3::Clock>,
+    /// The Worker's producer bindings, which a queue the app publishes to
+    /// is sent to through (chunk J5): only the Workers host gives them.
+    #[cfg(feature = "package")]
+    pub queues: Option<Rc<dyn crate::cloudflare_queues::QueueSend>>,
+    /// Each `Driver.d1` connection's database (chunk Q20): the Worker's
+    /// binding on Workers, workerd's local D1 in development and tests.
+    #[cfg(feature = "d1")]
+    pub d1: Option<Rc<dyn D1Databases>>,
+}
+
+/// How a host reaches each `Driver.d1` connection's database (chunk Q20).
+#[cfg(feature = "d1")]
+pub trait D1Databases {
+    /// The database of connection `connection`, if the host has one.
+    fn database(&self, connection: &str) -> Option<Rc<dyn crate::d1::Client>>;
 }
 
 impl fmt::Debug for Supplies {
@@ -94,7 +112,10 @@ impl fmt::Debug for Supplies {
             .field("outward", &self.outward.is_some());
         out.field("disk", &self.disk.is_some());
         #[cfg(feature = "package")]
-        out.field("clock", &self.clock.is_some());
+        out.field("clock", &self.clock.is_some())
+            .field("queues", &self.queues.is_some());
+        #[cfg(feature = "d1")]
+        out.field("d1", &self.d1.is_some());
         out.finish()
     }
 }
@@ -112,7 +133,18 @@ impl Supplies {
             disk: None,
             #[cfg(feature = "package")]
             clock: None,
+            #[cfg(feature = "package")]
+            queues: None,
+            #[cfg(feature = "d1")]
+            d1: None,
         }
+    }
+
+    /// `d1`, how each D1 connection's database is reached (chunk Q20).
+    #[cfg(feature = "d1")]
+    pub fn with_d1(mut self, d1: Rc<dyn D1Databases>) -> Supplies {
+        self.d1 = Some(d1);
+        self
     }
 
     pub fn with_transport(mut self, transport: Rc<dyn Transport>) -> Supplies {
@@ -135,6 +167,13 @@ impl Supplies {
 
     pub fn with_disk(mut self, disk: Rc<dyn Disk>) -> Supplies {
         self.disk = Some(disk);
+        self
+    }
+
+    /// `queues`, the Worker's producer bindings (chunk J5).
+    #[cfg(feature = "package")]
+    pub fn with_queues(mut self, queues: Rc<dyn crate::cloudflare_queues::QueueSend>) -> Supplies {
+        self.queues = Some(queues);
         self
     }
 
@@ -219,6 +258,9 @@ impl jadpo_runtime::deployable::NotBuilt for Unbuilt {
 pub struct Drivers {
     #[cfg(feature = "postgres")]
     databases: BTreeMap<String, crate::postgres::Postgres>,
+    /// Each `Driver.d1` connection's store (chunk Q20).
+    #[cfg(feature = "d1")]
+    d1: BTreeMap<String, crate::d1::D1>,
     #[cfg(feature = "redis")]
     redis: BTreeMap<String, Rc<crate::redis::Redis>>,
     /// Each `Driver.memory` connection's cache, this process's memory
@@ -234,6 +276,8 @@ impl fmt::Debug for Drivers {
         let mut out = f.debug_struct("Drivers");
         #[cfg(feature = "postgres")]
         out.field("databases", &self.databases.keys().collect::<Vec<_>>());
+        #[cfg(feature = "d1")]
+        out.field("d1", &self.d1.keys().collect::<Vec<_>>());
         #[cfg(feature = "redis")]
         out.field("redis", &self.redis.keys().collect::<Vec<_>>());
         out.field("memory", &self.memory.keys().collect::<Vec<_>>());
@@ -250,6 +294,8 @@ impl fmt::Debug for Drivers {
 enum Built {
     #[cfg(feature = "postgres")]
     Database(crate::postgres::Postgres),
+    #[cfg(feature = "d1")]
+    D1(crate::d1::D1),
     #[cfg(feature = "redis")]
     Redis(crate::redis::Redis),
     /// A cache in this process's memory, `Driver.memory` (chunk Q9).
@@ -292,6 +338,10 @@ impl Drivers {
                 Ok(Built::Database(database)) => {
                     out.databases.insert(connection.name.clone(), database);
                 }
+                #[cfg(feature = "d1")]
+                Ok(Built::D1(database)) => {
+                    out.d1.insert(connection.name.clone(), database);
+                }
                 #[cfg(feature = "redis")]
                 Ok(Built::Redis(store)) => {
                     out.redis.insert(connection.name.clone(), Rc::new(store));
@@ -322,6 +372,20 @@ impl Drivers {
     #[cfg(feature = "postgres")]
     pub fn database(&self, connection: &str) -> Option<&crate::postgres::Postgres> {
         self.databases.get(connection)
+    }
+
+    /// The store `connection`, a database: PostgreSQL, or D1 (chunk Q20).
+    pub fn store(&self, connection: &str) -> Option<&dyn jadpo_runtime::Database> {
+        #[cfg(feature = "postgres")]
+        if let Some(database) = self.databases.get(connection) {
+            return Some(database);
+        }
+        #[cfg(feature = "d1")]
+        if let Some(database) = self.d1.get(connection) {
+            return Some(database);
+        }
+        let _ = connection;
+        None
     }
 
     /// The store `connection`, a Redis connection, that rate limits are
@@ -396,6 +460,8 @@ impl Drivers {
     pub fn keeping(mut self, keep: impl Fn(&str) -> bool) -> Drivers {
         #[cfg(feature = "postgres")]
         self.databases.retain(|name, _| keep(name));
+        #[cfg(feature = "d1")]
+        self.d1.retain(|name, _| keep(name));
         #[cfg(feature = "redis")]
         self.redis.retain(|name, _| keep(name));
         self.memory.retain(|name, _| keep(name));
@@ -423,6 +489,7 @@ fn build_one(
             };
             postgres(url, *tls, authority, supplies)
         }
+        ConnectionDriver::D1 { tables } => d1(&connection.name, tables, supplies),
         ConnectionDriver::Redis { url } => redis(text(url.ok_or(Why::Unset(None))?)?, supplies),
         ConnectionDriver::Memory => Ok(Built::Memory(jadpo_runtime::caches::MemoryCache::process(
             &connection.name,
@@ -453,8 +520,54 @@ fn build_one(
         ConnectionDriver::CloudflareQueues(_) | ConnectionDriver::CloudflareRateLimits { .. } => {
             Ok(Built::Nothing)
         }
+        ConnectionDriver::CloudflareQueueProducer(producer) => queue_producer(producer, supplies),
         ConnectionDriver::Webhook(target) => webhook(target, started, supplies),
     }
+}
+
+/// The D1 store `connection` (chunk Q20), over the database the host
+/// gives it.
+#[cfg(feature = "d1")]
+fn d1(
+    connection: &str,
+    tables: &jadpo_std::sqlite::Tables,
+    supplies: &Supplies,
+) -> Result<Built, Why> {
+    let databases = supplies.d1.as_ref().ok_or(Why::NotSupplied("D1"))?;
+    let client = databases
+        .database(connection)
+        .ok_or(Why::NotSupplied("its D1 database"))?;
+    Ok(Built::D1(crate::d1::D1::new(client, tables.clone())))
+}
+
+#[cfg(not(feature = "d1"))]
+fn d1(_: &str, _: &jadpo_std::sqlite::Tables, _: &Supplies) -> Result<Built, Why> {
+    Err(Why::NotInThisBuild)
+}
+
+/// The producer for a queue the app publishes to, over the Worker's
+/// producer bindings (chunk J5).
+#[cfg(feature = "package")]
+fn queue_producer(
+    producer: &jadpo_std::publishing::QueueProducer,
+    supplies: &Supplies,
+) -> Result<Built, Why> {
+    let queues = supplies
+        .queues
+        .clone()
+        .ok_or(Why::NotSupplied("a Worker's queue bindings"))?;
+    Ok(Built::Capability(Rc::new(
+        crate::cloudflare_queues::Producer::new(queues, &producer.binding),
+    )))
+}
+
+/// Without the `publishing` drivers in this build there is no producer.
+#[cfg(not(feature = "package"))]
+fn queue_producer(
+    _producer: &jadpo_std::publishing::QueueProducer,
+    _supplies: &Supplies,
+) -> Result<Built, Why> {
+    Err(Why::NotInThisBuild)
 }
 
 /// The webhook driver for a connection's address, over the host's HTTP
@@ -828,5 +941,45 @@ mod tests {
         assert!(native.capability("assets").is_some());
         let kept = native.keeping(|name| name == "assets");
         assert!(kept.unbuilt().is_empty() && kept.capability("assets").is_some());
+    }
+
+    /// A queue the app publishes to is a producer over the Worker's
+    /// bindings (chunk J5): unbuilt natively, and on a host that gives no
+    /// bindings.
+    #[test]
+    fn a_queue_the_app_publishes_to_is_a_producer_on_workers() {
+        struct Bindings;
+        impl crate::cloudflare_queues::QueueSend for Bindings {
+            fn send<'a>(
+                &'a self,
+                _binding: &'a str,
+                _message: &'a str,
+                _timeout_ms: u64,
+            ) -> jadpo_runtime::LocalFuture<'a, Result<(), crate::cloudflare_queues::QueueError>>
+            {
+                Box::pin(async { Ok(()) })
+            }
+        }
+        let table = [Connection::new(
+            "outbound",
+            ConnectionDriver::CloudflareQueueProducer(jadpo_std::publishing::QueueProducer {
+                queue: "outbound-events".into(),
+                binding: "OUTBOUND".into(),
+            }),
+        )];
+        let workers = Drivers::build(
+            &table,
+            &Started::default(),
+            &Supplies::on(Target::Workers).with_queues(Rc::new(Bindings)),
+        );
+        assert!(workers.capability("outbound").is_some());
+        assert!(workers.unbuilt().is_empty());
+        let bare = Drivers::build(&table, &Started::default(), &Supplies::on(Target::Workers));
+        assert_eq!(
+            bare.unbuilt()[0].why,
+            Why::NotSupplied("a Worker's queue bindings")
+        );
+        let native = Drivers::build(&table, &Started::default(), &Supplies::on(Target::Native));
+        assert_eq!(native.unbuilt()[0].why, Why::NotOnTarget(Target::Native));
     }
 }

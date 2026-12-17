@@ -39,14 +39,16 @@ const OPTIONS: [&str; 4] = ["secret", "default", "binding", "test"];
 /// may be a secret: the places the compiler itself owns (area 10,
 /// "Secrets"). A connection's address, an integration's credential (and a
 /// webhook's `secret:`), a signing key, and the key encrypted fields are
-/// sealed with (area 15).
-pub const SECRET_SINKS: [&str; 6] = [
+/// sealed with (area 15), and the erasure log's reader key (area 15, "What
+/// a backup service reads"; chunk O5).
+pub const SECRET_SINKS: [&str; 7] = [
     "url",
     "credential",
     "signing_key",
     "secret",
     "encryption_key",
     "field_encryption_key",
+    "reader",
 ];
 
 /// How a setting's value is read from its variable.
@@ -842,9 +844,11 @@ impl Reader<'_> {
             | Prim::ApiToken
             | Prim::ServiceKey
             | Prim::WebhookSecret
+            | Prim::ClientSecret
             | Prim::SignInCode
             | Prim::SignInToken
-            | Prim::PresentationText => {
+            | Prim::PresentationText
+            | Prim::RecordVersion => {
                 return Err(format!(
                     "`{}` is made by the runtime, not read from a deployment.",
                     base.name()
@@ -979,8 +983,9 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
         .and_then(|key| key.names().last())
         .and_then(|name| name_text(&name));
     // An SMTP server's `credential: { username: password: }` (area 16;
-    // chunk 7.3), and telemetry's `credential: { value: }` (chunk O1):
-    // their parts are the credential's.
+    // chunk 7.3), telemetry's `credential: { value: }` (chunk O1) and an
+    // OAuth grant's `credential: OAuthGrant { client_secret: }` (area 11;
+    // chunk K12): their parts are the credential's.
     let in_credential = || {
         member
             .syntax()
@@ -994,7 +999,8 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
     };
     let sink = key.as_deref().is_some_and(|key| {
         SECRET_SINKS.contains(&key)
-            || (matches!(key, "username" | "password" | "value") && in_credential())
+            || (matches!(key, "username" | "password" | "value" | "client_secret")
+                && in_credential())
     });
     if !sink {
         return false;
@@ -1642,7 +1648,7 @@ pub fn test_settings<'db>(
 
 /// The settings a test writes at the top of its body (area 13, "Test
 /// settings").
-const TEST_SETTINGS: [&str; 4] = ["clock", "config", "fakes", "flags"];
+const TEST_SETTINGS: [&str; 5] = ["clock", "config", "fakes", "flags", "grants"];
 
 /// A test's `clock:`: an instant written out, `"2026-01-15T12:00:00Z"`.
 fn test_clock(path: &str, value: &ast::Expr) -> Result<i64, Box<Diagnostic>> {

@@ -61,12 +61,14 @@ Build and check
   test          Run tests
   dev           Run the app and reload on every save
   build         Build the app to deploy
+  ci            Run what a change must pass   init
   fmt           Format source files
   package       Show, check, import and install packages
 
 Data
   migrate       Write and apply migrations    new, apply, status
   seed          Fill the development database from a seed
+  call          Run one query or action on your machine
   sql           Show the SQL a query or action sends
 
 Look things up
@@ -77,14 +79,19 @@ Look things up
   ai            Show prompts, record, usage   show, record, usage
   calls         Show provider calls in dev    list, show, script
   trace         Show what one request did
+  watch         Wait for code to run and show it
+  incident      Explain a production event
+  path          Draw the way a request went
+  replay        Replay a request a deployment recorded
   traces        List the requests jadpo dev traced
   metrics       Add up the metrics jadpo dev kept
   logs          List the log events jadpo dev kept
   email         Read the dev inbox and check mail
-  why           Explain why a schedule didn't run
+  why           Explain a decision the language made
 
 Change safely
   api           Rewrite the API records       update
+  client        Write a client for an API     ts
   records       List and update the records   update
   acceptance    Draft a person's acceptance   new
   approval      Explain a change, decisions first
@@ -99,10 +106,12 @@ Production
   schedules     Watch and control schedules   run, pause, resume, history
   files         Read and copy stored files    ls, show, get, put, copy
   flags         Change and remove flags       list, set, reset, remove
+  services      Show and manage the app's services
   deliveries    Retry, dismiss or cancel deliveries
   batches       Watch and stop batch runs     list, show, cancel
   privacy       List data requests            requests
   manifest      Send manifests to monitoring  send, protocol
+  search        Rebuild a search index        reindex
   runs          Check runs before a deploy    unfinished
 
 Set up
@@ -156,12 +165,14 @@ Build and check
   test          Run tests
   dev           Run the app and reload on every save
   build         Build the app to deploy
+  ci            Run what a change must pass   init
   fmt           Format source files
   package       Show, check, import and install packages
 
 Data
   migrate       Write and apply migrations    new · apply · status
   seed          Fill the development database from a seed
+  call          Run one query or action on your machine
   sql           Show the SQL a query or action sends
 
 Look things up
@@ -172,14 +183,19 @@ Look things up
   ai            Show prompts, record, usage   show · record · usage
   calls         Show provider calls in dev    list · show · script
   trace         Show what one request did
+  watch         Wait for code to run and show it
+  incident      Explain a production event
+  path          Draw the way a request went
+  replay        Replay a request a deployment recorded
   traces        List the requests jadpo dev traced
   metrics       Add up the metrics jadpo dev kept
   logs          List the log events jadpo dev kept
   email         Read the dev inbox and check mail
-  why           Explain why a schedule didn't run
+  why           Explain a decision the language made
 
 Change safely
   api           Rewrite the API records       update
+  client        Write a client for an API     ts
   records       List and update the records   update
   acceptance    Draft a person's acceptance   new
   approval      Explain a change, decisions first
@@ -194,10 +210,12 @@ Production
   schedules     Watch and control schedules   run · pause · resume · history
   files         Read and copy stored files    ls · show · get · put · copy
   flags         Change and remove flags       list · set · reset · remove
+  services      Show and manage the app's services
   deliveries    Retry, dismiss or cancel deliveries
   batches       Watch and stop batch runs     list · show · cancel
   privacy       List data requests            requests
   manifest      Send manifests to monitoring  send · protocol
+  search        Rebuild a search index        reindex
   runs          Check runs before a deploy    unfinished
 
 Set up
@@ -356,10 +374,12 @@ fn help_json_is_the_whole_command_reference() {
             "test",
             "dev",
             "build",
+            "ci",
             "fmt",
             "package",
             "migrate",
             "seed",
+            "call",
             "sql",
             "routes",
             "explain",
@@ -368,12 +388,17 @@ fn help_json_is_the_whole_command_reference() {
             "ai",
             "calls",
             "trace",
+            "watch",
+            "incident",
+            "path",
+            "replay",
             "traces",
             "metrics",
             "logs",
             "email",
             "why",
             "api",
+            "client",
             "records",
             "acceptance",
             "approval",
@@ -386,10 +411,12 @@ fn help_json_is_the_whole_command_reference() {
             "schedules",
             "files",
             "flags",
+            "services",
             "deliveries",
             "batches",
             "privacy",
             "manifest",
+            "search",
             "runs",
             "new",
             "config",
@@ -467,7 +494,8 @@ fn help_json_is_the_whole_command_reference() {
             "migration.extension_missing",
             "migration.extension_outdated",
             "toolchain.not_built_yet",
-            "toolchain.project_not_found"
+            "toolchain.project_not_found",
+            "cli.production_counts"
         ])
     );
     // So does `jadpo fmt`, its formatter's own refusal among them.
@@ -506,6 +534,10 @@ fn help_json_is_the_whole_command_reference() {
             ("--affected", &serde_json::Value::Null),
             ("--interactive", &serde_json::Value::Null),
             ("--keep-failed", &serde_json::Value::Null),
+            ("--production", &serde_json::json!("file")),
+            ("--from", &serde_json::json!("request id")),
+            ("--from-event", &serde_json::json!("file")),
+            ("--url", &serde_json::json!("url")),
         ]
     );
 }
@@ -593,12 +625,12 @@ fn an_unknown_command_with_nothing_near_points_at_help() {
 
 #[test]
 fn commands_that_are_not_built_yet_are_unknown() {
-    let output = jadpo(&["replay"]);
+    let output = jadpo(&["mcp"]);
     assert_eq!(output.code, 2);
     assert!(
         output
             .stderr
-            .starts_with("error: `replay` isn't a jadpo command"),
+            .starts_with("error: `mcp` isn't a jadpo command"),
         "{}",
         output.stderr
     );
@@ -738,13 +770,13 @@ fn completions_for_an_unknown_shell_suggests_one() {
 /// `next:` never names a command that doesn't exist.
 #[test]
 fn a_word_jadpo_dev_doesnt_have_is_answered_with_a_command_that_works() {
-    let output = jadpo(&["dev", "grants", "add", "x"]);
+    let output = jadpo(&["dev", "serve", "the", "app"]);
     assert_eq!(output.code, 2);
     assert_eq!(
         output.stderr,
-        "error: `jadpo dev` has no `grants`
-  reason: `jadpo dev` serves the app; `jadpo dev token <user-id>` signs a token from its local issuer.
-  next: Run `jadpo dev`, or `jadpo dev token <user-id>` (agent)
+        "error: `jadpo dev` has no `serve`
+  reason: `jadpo dev` serves the app; `jadpo dev token <user-id>` signs a token from its local issuer, and `jadpo dev grants add <connection> --owner <id>` gives a record a fake OAuth grant.
+  next: Run `jadpo dev`, `jadpo dev token <user-id>` or `jadpo dev grants add <connection> --owner <id>` (agent)
   rule: cli.dev_arguments
   help: https://jadpo.dev/docs/errors/cli.dev_arguments
 "
@@ -845,10 +877,12 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "test\tRun tests",
             "dev\tRun the app and reload on every save",
             "build\tBuild the app to deploy",
+            "ci\tRun what a change must pass",
             "fmt\tFormat source files",
             "package\tShow, check, import and install packages",
             "migrate\tWrite and apply migrations",
             "seed\tFill the development database from a seed",
+            "call\tRun one query or action on your machine",
             "sql\tShow the SQL a query or action sends",
             "routes\tList every route",
             "explain\tPrint a digest of the app",
@@ -857,12 +891,17 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "ai\tShow prompts, record, usage",
             "calls\tShow provider calls in dev",
             "trace\tShow what one request did",
+            "watch\tWait for code to run and show it",
+            "incident\tExplain a production event",
+            "path\tDraw the way a request went",
+            "replay\tReplay a request a deployment recorded",
             "traces\tList the requests jadpo dev traced",
             "metrics\tAdd up the metrics jadpo dev kept",
             "logs\tList the log events jadpo dev kept",
             "email\tRead the dev inbox and check mail",
-            "why\tExplain why a schedule didn't run",
+            "why\tExplain a decision the language made",
             "api\tRewrite the API records",
+            "client\tWrite a client for an API",
             "records\tList and update the records",
             "acceptance\tDraft a person's acceptance",
             "approval\tExplain a change, decisions first",
@@ -875,10 +914,12 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "schedules\tWatch and control schedules",
             "files\tRead and copy stored files",
             "flags\tChange and remove flags",
+            "services\tShow and manage the app's services",
             "deliveries\tRetry, dismiss or cancel deliveries",
             "batches\tWatch and stop batch runs",
             "privacy\tList data requests",
             "manifest\tSend manifests to monitoring",
+            "search\tRebuild a search index",
             "runs\tCheck runs before a deploy",
             "new\tStart a project",
             "config\tCheck and set local settings",
@@ -938,7 +979,10 @@ fn tab_completes_argument_values() {
         complete(&["help", "c"]),
         [
             "check\tCheck the project for errors",
+            "ci\tRun what a change must pass",
+            "call\tRun one query or action on your machine",
             "calls\tShow provider calls in dev",
+            "client\tWrite a client for an API",
             "config\tCheck and set local settings",
             "completions\tTurn on Tab completion"
         ]
@@ -954,7 +998,7 @@ fn help_with_a_rule_prints_its_page_offline() {
     assert!(
         output
             .stdout
-            .starts_with("import.unused, area 1, an agent can fix it\nA `use` line brings in something the file doesn't use.\n\nWhy Jadpo refuses it\n"),
+            .starts_with("import.unused, Project layout and modules, an agent can fix it\nA `use` line brings in something the file doesn't use.\n\nWhy Jadpo refuses it\n"),
         "the rule, its facts and summary, then the page's reason: {}",
         output.stdout
     );

@@ -67,6 +67,14 @@ python3 tools/docs/language_docs.py
 
 Use the [bug form](https://github.com/jadpo-dev/jadpo/issues/new?template=bug.yml): the version, what you ran, the smallest project that shows it, the full output and what you expected. A security problem goes to the private route in [SECURITY.md](SECURITY.md).
 
+A feature request or a question uses the [feature form](https://github.com/jadpo-dev/jadpo/issues/new?template=feature.yml).
+
+When it is switched on, an agent answers each new issue and, when a change
+settles it, opens a draft pull request, which a maintainer reviews and
+which passes the same gate as any other. It can't merge, release or read
+the repository's secrets; [security](docs/security.md), "The issue agent",
+says what it may do and how a maintainer turns it on.
+
 ## Changes
 
 Branch from `main`, keep one roadmap chunk per pull request, and merge when CI

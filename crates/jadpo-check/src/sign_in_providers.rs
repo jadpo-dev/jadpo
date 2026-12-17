@@ -125,7 +125,7 @@ pub fn oidc_connections(db: &dyn Db, project: Project) -> Providers {
                                 "Sign in with Apple isn't built yet",
                             )
                             .at(at, "decided, not built")
-                            .reason("`Driver.apple` is decided (area 8, \"Providers\") and not built yet: Apple's client secret is a token the app signs with its private key, and Apple sends the person back with a form post.")
+                            .reason("`Driver.apple` is decided (Sign-in and identity, \"Providers\") and not built yet: Apple's client secret is a token the app signs with its private key, and Apple sends the person back with a form post.")
                             .next(format!("Leave `{connection}` out for now, or sign in through `Driver.oidc` or `Driver.github`")),
                         );
                         continue;
@@ -252,7 +252,7 @@ pub fn oidc_connections(db: &dyn Db, project: Project) -> Providers {
                     let (title, reason) = if word == "credential" {
                         (
                             format!("`{connection}`'s `credential:` must read a secret setting"),
-                            "The client secret is a credential, so it is read from a `secret: true` setting (area 10), never written in source or kept where a plain setting is.".to_string(),
+                            "The client secret is a credential, so it is read from a `secret: true` setting (Configuration), never written in source or kept where a plain setting is.".to_string(),
                         )
                     } else {
                         (

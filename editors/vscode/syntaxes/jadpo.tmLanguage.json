@@ -288,7 +288,7 @@
         },
         {
           "comment": "callables and the named blocks, where they are declared.",
-          "match": "\\b(public)?\\s*\\b(action|function|query|fixture|library|routes|schedule|subscriber)\\b\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(public)?\\s*\\b(action|function|query|fixture|library|routes|schedule|subscriber|tools)\\b\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {
               "name": "storage.modifier.jadpo"
@@ -368,7 +368,7 @@
         },
         {
           "name": "keyword.declaration.jadpo",
-          "match": "\\b(type|entity|action|function|query|fixture|library|routes|schedule|subscriber)\\b"
+          "match": "\\b(type|entity|action|function|query|fixture|library|routes|schedule|subscriber|tools)\\b"
         }
       ]
     },

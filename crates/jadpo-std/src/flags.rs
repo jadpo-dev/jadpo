@@ -32,6 +32,23 @@ pub struct FlagPlan {
     /// API's generated `GET /flags` (chunk B10).
     #[serde(default)]
     pub client: bool,
+    /// `by: FlagKey.tenant` (chunk B17): each read names the tenant, and
+    /// its rules are named tenants and a share of tenants rather than
+    /// users.
+    #[serde(default)]
+    pub by_tenant: bool,
+}
+
+/// Whether the caller of `GET <prefix>/flags?tenant=<id>` holds a
+/// membership in that tenant (area 16, "A flag for each tenant"; chunk
+/// B17): a `SELECT 1` of their membership in the store memberships live
+/// in, its tenant the statement's argument 0. Only a member is answered a
+/// tenant's flags.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TenantMember {
+    pub store: String,
+    pub sql: String,
+    pub params: Vec<crate::read::Param>,
 }
 
 /// A `Bool` flag's values, in their order.

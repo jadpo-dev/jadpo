@@ -100,7 +100,9 @@ public resource bank_statements {
 ```jadpo check project=e-step-large-output file=shared/providers/acme_pay/v1/types/payment_request.jadpo hidden
 /// What a payment, a receipt or a statement is for.
 public type PaymentRequest = Object {
-    reference: Reference
+    reference: Reference {
+        personal: none
+    }
 }
 ```
 
@@ -342,7 +344,9 @@ public resource bank_statements {
 ```jadpo check project=e-step-large-output-fix-1 file=shared/providers/acme_pay/v1/types/payment_request.jadpo hidden
 /// What a payment, a receipt or a statement is for.
 public type PaymentRequest = Object {
-    reference: Reference
+    reference: Reference {
+        personal: none
+    }
 }
 ```
 
@@ -353,7 +357,7 @@ public type Payment = Object {
 }
 ```
 
-```jadpo check project=e-step-large-output-fix-1 file=shared/providers/acme_pay/v1/types/reference.jadpo hidden
+```jadpo check project=e-step-large-output-fix-1 file=shared/providers/acme_pay/v1/types/reference.jadpo hidden migrate=initial
 /// Acme Pay's reference for a record.
 public type Reference = Text {
     max_length: 40

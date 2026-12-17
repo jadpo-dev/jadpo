@@ -1,0 +1,44 @@
+# Runs `jadpo ci` on every push and pull request: the checks, tests and
+# builds a change must pass, in the order the project's Jadpo release
+# gives them, so a release that adds a step needs no change here.
+# `jadpo ci init github` wrote it, and it is yours to change: add a job
+# that deploys beside this one.
+name: jadpo
+
+on:
+  push:
+  pull_request:
+
+# Read access to the repository and nothing else; `jadpo ci` needs no
+# secret, so a pull request from a fork runs it as it is.
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # The whole history, so `jadpo check` finds the commit it compares
+      # the change with.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare with the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: git remote set-head origin "$DEFAULT_BRANCH"
+      # Jadpo's cache folder: its releases, the Rust toolchain and the
+      # crates a build compiles, fetched once.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/jadpo
+          key: jadpo-${{ runner.os }}-${{ hashFiles('app.jadpo', 'jadpo.lock') }}
+          restore-keys: jadpo-${{ runner.os }}-
+      # Its launcher runs the release the project names.
+      - name: Install jadpo
+        run: |
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/jadpo-dev/jadpo/releases/download/v{release}/jadpo-cli-installer.sh | sh
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: jadpo ci

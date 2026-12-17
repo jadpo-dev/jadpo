@@ -62,17 +62,34 @@ impl Authority {
 
     #[allow(dead_code)]
     pub fn server_config(&self) -> Arc<rustls::ServerConfig> {
-        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("versions")
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![self.certificate.clone().into()],
-            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.key.clone())),
-        )
-        .expect("a server configuration");
+        self.server_config_with(rustls::crypto::aws_lc_rs::default_provider())
+    }
+
+    /// A server's configuration that agrees a key only by one of `groups`.
+    #[allow(dead_code)]
+    pub fn server_offering(
+        &self,
+        groups: &[&'static dyn rustls::crypto::SupportedKxGroup],
+    ) -> Arc<rustls::ServerConfig> {
+        self.server_config_with(rustls::crypto::CryptoProvider {
+            kx_groups: groups.to_vec(),
+            ..rustls::crypto::aws_lc_rs::default_provider()
+        })
+    }
+
+    fn server_config_with(
+        &self,
+        provider: rustls::crypto::CryptoProvider,
+    ) -> Arc<rustls::ServerConfig> {
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .expect("versions")
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![self.certificate.clone().into()],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.key.clone())),
+            )
+            .expect("a server configuration");
         Arc::new(config)
     }
 }

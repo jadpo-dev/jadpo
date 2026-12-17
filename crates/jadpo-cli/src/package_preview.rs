@@ -308,6 +308,23 @@ fn facts_section(facts: &Value) -> String {
             })
             .unwrap_or_default();
         rows.push_str(&fact("personal data", &sent));
+        // Each field labelled `personal: none`, beside the marked ones
+        // (area 15, "What a package sends"; chunk K8).
+        let unmarked: Vec<String> = facts["not_personal"]
+            .as_array()
+            .map(|sent| {
+                sent.iter()
+                    .map(|fact| {
+                        format!(
+                            "{} to {}",
+                            fact["field"].as_str().unwrap_or(""),
+                            fact["host"].as_str().unwrap_or("")
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        rows.push_str(&fact("not personal", &unmarked));
         rows.push_str(&format!(
             "<dt>erasure</dt><dd>{}</dd>",
             if facts["erasure"] == true {
@@ -362,6 +379,7 @@ fn facts_section(facts: &Value) -> String {
 fn change_word(change: &str) -> String {
     match change {
         "personal_data_sent" => "personal data".to_string(),
+        "marked_not_personal" => "not personal".to_string(),
         other => other.replace('_', " "),
     }
 }

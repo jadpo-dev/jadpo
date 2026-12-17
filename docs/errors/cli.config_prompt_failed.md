@@ -1,6 +1,6 @@
 # `cli.config_prompt_failed`
 
-Nothing was typed at the prompt of `jadpo config set`, or the terminal couldn't hide what you type there.
+Nothing was typed at the prompt of `jadpo config set` or `jadpo config push`, or the terminal couldn't hide what you type there.
 
 ## Why Jadpo refuses it
 

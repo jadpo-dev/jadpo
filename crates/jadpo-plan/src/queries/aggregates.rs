@@ -170,6 +170,7 @@ impl Planner<'_> {
                     // A group's rows name no record.
                     versions: None,
                     sensitive: None,
+                    rules: Vec::new(),
                 },
                 page: None,
                 missing: None,
@@ -179,6 +180,8 @@ impl Planner<'_> {
                 gate: self.query_gate(&query.name),
                 redis: None,
                 every: None,
+                engine: None,
+                writes: false,
             },
             records: None,
         })
@@ -239,6 +242,7 @@ impl Planner<'_> {
                 includes: Vec::new(),
                 versions: None,
                 sensitive,
+                rules: Vec::new(),
             },
             recheck: Recheck {
                 checks,

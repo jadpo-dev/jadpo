@@ -784,14 +784,16 @@ impl Decls<'_> {
                 && longitude_named(&field.name)
                 && built_on(field, &[Prim::Int, Prim::Decimal])
         });
-        // The fields already marked `personal:`, which say what they hold.
+        // The fields already marked `personal:` with a category, which say
+        // what they hold; `personal: none` says a field holds none, which
+        // its name may question.
         let marked: Vec<&str> = lines
             .iter()
             .filter_map(|line| match line {
                 Line::Field { name, settings, .. }
-                    if settings
-                        .iter()
-                        .any(|(key, _)| key == crate::ai_personal::PERSONAL) =>
+                    if settings.iter().any(|(key, value)| {
+                        key == crate::ai_personal::PERSONAL && *value != Const::None
+                    }) =>
                 {
                     Some(name.as_str())
                 }
@@ -1533,17 +1535,21 @@ impl Decls<'_> {
                 continue;
             }
             seen.insert(key.clone(), (key_span.clone(), value.clone()));
-            if let Some(field) = field.filter(|field| field.later)
-                && let Some((what, why)) = unbuilt_field_setting(&key, field.entity)
+            // An event's or an email's field's `retention:` is read by
+            // [`crate::data::event_retention`] (chunk P13); a package's
+            // own event is kept as the app that installs it keeps it.
+            if field.is_some_and(|field| field.later && !field.entity)
+                && key == "retention"
+                && self.packaged
             {
                 self.out.push(
                     Diagnostic::new(
-                        &rule::TOOLCHAIN_NOT_BUILT_YET,
-                        format!("A field's `{key}:` isn't built yet"),
+                        &rule::TYPE_UNKNOWN_SETTING,
+                        "A package's field takes no `retention:`",
                     )
-                    .at(key_span, "decided, not built")
-                    .reason(why)
-                    .next(what),
+                    .at(key_span, "in a package")
+                    .reason("How long a value is kept is the app's to say, in a `Duration` setting of its own `config.jadpo`; an event or an email a package declares is kept as the app that installs it keeps it.")
+                    .next("Remove `retention:`"),
                 );
                 continue;
             }
@@ -1570,11 +1576,55 @@ impl Decls<'_> {
                 );
                 continue;
             }
-            if field.is_some_and(|field| field.later)
+            // `total:` is kept by the runtime from an entity's records
+            // (area 5, "Totals the runtime keeps"; chunk Q17); an event or
+            // an email is sent as written.
+            if let Some(field) = field.filter(|field| field.later && !field.entity)
+                && key == "total"
+            {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::DATA_TOTAL_INVALID,
+                        "`total:` is a setting of an entity's fields",
+                    )
+                    .at(key_span, "not on an entity")
+                    .reason(format!(
+                        "A total is kept on a stored record, changed in the same transaction as each write to the records it counts; `{}` is sent as it was written, and nothing keeps a total in it.",
+                        match &field.ty {
+                            Ty::Field(host, _) => host.clone(),
+                            other => other.to_string(),
+                        }
+                    ))
+                    .next("Remove `total:`, and keep the total on an entity's field"),
+                );
+                continue;
+            }
+            // `supplied:` lets a create give an entity's `id` (area 5, "Ids
+            // the client makes"; chunk F2); an event or an email has none.
+            if field.is_some_and(|field| field.later && !field.entity) && key == "supplied" {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::TYPE_UNKNOWN_SETTING,
+                        "`supplied` is a setting of an entity's `id`",
+                    )
+                    .at(key_span, "not on an entity")
+                    .reason("`supplied: true` lets a create give a stored record's identity, which a client makes before it reaches the server; an event or an email is sent as it was written, with no identity of its own to give.")
+                    .next("Remove `supplied:`"),
+                );
+                continue;
+            }
+            if let Some(later) = field.filter(|field| field.later)
                 && LATER_FIELD_SETTINGS.contains(&key.as_str())
             {
                 // Read for what reaches a model (area 21; chunk 5.5v5b).
-                if let Some(problem) = crate::ai_personal::mark_problem(&key, &value, value_span) {
+                // `personal: none` labels only what a package sends (area
+                // 15, "What a package sends"; chunk K8).
+                let problem = if key == crate::ai_personal::PERSONAL && value == Const::None {
+                    crate::ai_personal::none_problem(value_span, &later.ty, false, None)
+                } else {
+                    crate::ai_personal::mark_problem(&key, &value, value_span)
+                };
+                if let Some(problem) = problem {
                     self.out.push(problem);
                 }
                 continue;
@@ -1586,7 +1636,21 @@ impl Decls<'_> {
             if let Some(field) = field
                 && key == crate::ai_personal::PERSONAL
             {
-                if field.marked {
+                if field.marked && value == Const::None {
+                    // A package's field that never holds personal data
+                    // (area 15, "What a package sends"; chunk K8), unless
+                    // its type always may.
+                    let standard =
+                        crate::ai_personal::standard_personal(self.table, &field.declared);
+                    if let Some(problem) = crate::ai_personal::none_problem(
+                        value_span,
+                        &field.ty,
+                        true,
+                        standard.first().map(|(name, _)| name.as_str()),
+                    ) {
+                        self.out.push(problem);
+                    }
+                } else if field.marked {
                     if let Some(problem) =
                         crate::ai_personal::mark_problem(&key, &value, value_span)
                     {
@@ -1679,6 +1743,7 @@ impl Decls<'_> {
                         Subject::Collection => "a collection".to_string(),
                         Subject::ExchangeRate => "an `ExchangeRate` type".to_string(),
                         Subject::Vector => "a `Vector` type".to_string(),
+                        Subject::PhoneNumber => "a `PhoneNumber` type".to_string(),
                         Subject::Other => "this type".to_string(),
                     };
                     self.out.push(
@@ -2137,6 +2202,9 @@ impl Decls<'_> {
             WireEncoding::Base64 => representation == Some(Prim::Text),
             WireEncoding::JsonText => true,
             WireEncoding::MinorUnits => prim == Some(Prim::Money),
+            // Where it may be, and on what, is a reply written as XML's to
+            // say (`crate::xml_replies`; chunk L2d).
+            WireEncoding::XmlText => true,
         };
         let shown = field.declared.to_string();
         if !fits {
@@ -2425,6 +2493,60 @@ impl Decls<'_> {
         );
     }
 
+    /// A `PhoneNumber` type's `countries:` or `kinds:` listing a value the
+    /// type it builds on doesn't (chunk T10): a number must still follow
+    /// both lists, so the value would never apply. Whether one was found.
+    fn phone_lists_loosened(
+        &mut self,
+        seen: &BTreeMap<String, (Span, Const)>,
+        own: &Rules,
+        chain: &[(String, Rules)],
+    ) -> bool {
+        for (host, rules) in chain {
+            for (key, mine, theirs, list) in [
+                (
+                    "countries",
+                    &own.countries,
+                    &rules.countries,
+                    jadpo_std::standard::places::COUNTRY,
+                ),
+                (
+                    "kinds",
+                    &own.kinds,
+                    &rules.kinds,
+                    jadpo_std::standard::phones::PHONE_KIND,
+                ),
+            ] {
+                let (Some(mine), Some(theirs)) = (mine, theirs) else {
+                    continue;
+                };
+                let Some(extra) = mine.iter().find(|v| !theirs.contains(v)) else {
+                    continue;
+                };
+                let Some((span, _)) = seen.get(key) else {
+                    return false;
+                };
+                let listed: Vec<String> = theirs.iter().map(|v| format!("{list}.{v}")).collect();
+                let listed = format!("[{}]", listed.join(", "));
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::TYPE_CONSTRAINT_LOOSENED,
+                        format!("`{key}:` lists `{list}.{extra}`, which `{host}`'s `{key}: {listed}` doesn't"),
+                    )
+                    .at(span.clone(), format!("looser than `{key}: {listed}`"))
+                    .reason(format!(
+                        "A refinement only adds to the rules of the type it builds on, and every rule along the way still holds, so a number still needs `{key}: {listed}` and `{list}.{extra}` would never apply."
+                    ))
+                    .next(format!(
+                        "List only values of `{host}`'s `{key}:`, or remove `{key}:`"
+                    )),
+                );
+                return true;
+            }
+        }
+        false
+    }
+
     /// A refinement's bound looser than one it inherits (area 2: a
     /// refinement can only add to the rules of the type it builds on).
     /// Every rule along the chain still holds, so the looser one would
@@ -2435,6 +2557,9 @@ impl Decls<'_> {
         own: &Rules,
         chain: &[(String, Rules)],
     ) {
+        if self.phone_lists_loosened(seen, own, chain) {
+            return;
+        }
         for (host, rules) in chain {
             let show_duration = |d: Option<jadpo_std::Dur>| d.map(|d| d.to_string());
             let pairs: [(&str, bool, Option<String>, &str); 6] = [
@@ -2813,7 +2938,7 @@ impl Decls<'_> {
                     format!("`{name}` belongs to the runtime"),
                 )
                 .at(span, "read by the runtime")
-                .reason("The runtime reads `Idempotency-Key` to answer a retried write once, before anything runs, so the action never sees the key (area 7).")
+                .reason("The runtime reads `Idempotency-Key` to answer a retried write once, before anything runs, so the action never sees the key (HTTP).")
                 .next("Remove the field; a retry with the same key is answered by the runtime"),
             );
             return;
@@ -2829,7 +2954,7 @@ impl Decls<'_> {
                     format!("`{name}` belongs to authentication"),
                 )
                 .at(span, "read by authentication")
-                .reason("Credentials (`Authorization`, cookies) and Jadpo's own `X-Jadpo-` headers are read by authentication (area 8), so a route never sees them as input.")
+                .reason("Credentials (`Authorization`, cookies) and Jadpo's own `X-Jadpo-` headers are read by authentication (Sign-in and identity), so a route never sees them as input.")
                 .next("Remove the field, and take the caller as the route's `current_principal`"),
             );
             return;
@@ -2884,28 +3009,11 @@ struct FieldCtx {
     /// or a package's own type's (area 15; chunk V5).
     marked: bool,
     /// Whether it is an entity's field, whose `retention:` area 15 builds
-    /// (chunk P2).
+    /// (chunk P2), rather than an event's or an email's (chunk P13).
     entity: bool,
     /// The field type, `Type.field`.
     ty: Ty,
     declared: Ty,
-}
-
-/// An entity's or event's field setting area 15 decides and this
-/// compiler doesn't build: what to do instead, and why it is refused
-/// rather than skipped. Accepted, it would do nothing, and the app would
-/// believe personal data expires when it never does. An entity's field's
-/// `retention:` is built (chunk P2); an event's, or an email message's,
-/// isn't. An entity's field's `erase:` is read by [`crate::erasure`]
-/// (chunk P3), and refused on an event's.
-fn unbuilt_field_setting(key: &str, entity: bool) -> Option<(&'static str, &'static str)> {
-    match key {
-        "retention" if !entity => Some((
-            "Leave `retention:` out, and keep a value that must expire in an entity's field with a `retention:` of its own",
-            "Only an entity's fields are cleared when their time is up: an event or an email is sent as it was written and nothing clears a value inside one, so a `retention:` on its field isn't built yet. Accepted, the value would be kept as long as the event or email is.",
-        )),
-        _ => None,
-    }
 }
 
 /// Settings later areas give an entity's or event's fields: data (area 5),
@@ -2915,9 +3023,13 @@ fn unbuilt_field_setting(key: &str, entity: bool) -> Option<(&'static str, &'sta
 /// since chunk 5.5v5b, an entity's field's `retention:` by
 /// [`crate::data::retention`] (chunk P2), and its `erase:` by
 /// [`crate::erasure`] (chunk P3), and its `encrypted:` by
-/// [`crate::data::sealed`] (chunk P9). An event's `retention:` is refused
-/// before this ([`unbuilt_field_setting`]), and its `erase:` too.
-const LATER_FIELD_SETTINGS: [&str; 14] = [
+/// [`crate::data::sealed`] (chunk P9), and its `total:` by
+/// [`crate::data::totals`] (chunk Q17), and an entity's `id`'s
+/// `supplied:` by [`crate::data`] (chunk F2). An event's or an email's
+/// field's `retention:` is read by [`crate::data::event_retention`] (chunk
+/// P13), and its `erase:`, `total:` and `supplied:` are refused before
+/// this.
+const LATER_FIELD_SETTINGS: [&str; 16] = [
     "encrypted",
     "erase",
     "generated",
@@ -2929,7 +3041,9 @@ const LATER_FIELD_SETTINGS: [&str; 14] = [
     "retention",
     "role",
     "store",
+    "supplied",
     "to_models",
+    "total",
     "types",
     "unique",
 ];

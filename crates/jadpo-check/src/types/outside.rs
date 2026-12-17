@@ -75,6 +75,7 @@ pub(super) fn does(node: &Node) -> Does<'_> {
         Node::Expr(Expr::Call { callee, .. }) => match callee {
             Callee::Provider { .. }
             | Callee::Files { .. }
+            | Callee::Pdf { .. }
             | Callee::Generate { .. }
             | Callee::Stream { .. }
             | Callee::Embed { .. } => Does::Calls,
@@ -92,7 +93,7 @@ pub(super) fn does(node: &Node) -> Does<'_> {
             {
                 Does::Writes
             }
-            Callee::Session(op) if !op.reads_only() => Does::Writes,
+            Callee::Session(op) | Callee::Webhooks { op, .. } if !op.reads_only() => Does::Writes,
             // Starting a run keeps its row, and a cancel one of its own.
             Callee::Batch(op) if *op != BatchOp::Status => Does::Writes,
             _ => Does::Nothing,
@@ -104,7 +105,7 @@ pub(super) fn does(node: &Node) -> Does<'_> {
 /// The sites a site runs first, in the order it runs them, but an inline
 /// function's body, which a run or a standard operation runs, never the
 /// site itself.
-pub(super) fn children(node: &Node) -> Vec<SiteId> {
+pub(crate) fn children(node: &Node) -> Vec<SiteId> {
     let mut out = Vec::new();
     match node {
         Node::Stmt(stmt) => match stmt {
@@ -153,8 +154,12 @@ pub(super) fn children(node: &Node) -> Vec<SiteId> {
                 out.extend(fields.iter().map(|(_, site)| *site));
             }
             Expr::List { items } => out.extend(items.iter().copied()),
+            Expr::Map { entries } => {
+                out.extend(entries.iter().flat_map(|(key, value)| [*key, *value]))
+            }
             Expr::Binary { lhs, rhs, .. } => out.extend([*lhs, *rhs]),
             Expr::Unary { operand, .. } => out.push(*operand),
+            Expr::Flag { tenant, .. } => out.extend(*tenant),
             Expr::Match { subject, arms, .. } => {
                 out.extend(*subject);
                 for arm in arms {
@@ -171,11 +176,13 @@ pub(super) fn children(node: &Node) -> Vec<SiteId> {
                 set,
                 patch,
                 when_supplied,
+                expected_version,
                 ..
             } => {
                 out.extend(*target);
                 out.extend(set.iter().map(|(_, site)| *site));
                 out.extend(*patch);
+                out.extend(*expected_version);
                 for (_, fields) in when_supplied {
                     out.extend(fields.iter().map(|(_, site)| *site));
                 }
@@ -219,7 +226,6 @@ pub(super) fn children(node: &Node) -> Vec<SiteId> {
             | Expr::Stored { .. }
             | Expr::Propagate { .. }
             | Expr::Config { .. }
-            | Expr::Flag { .. }
             | Expr::Constant { .. }
             | Expr::Now
             | Expr::Made { .. }

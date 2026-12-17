@@ -142,47 +142,57 @@ pub fn rule_members(list: Option<ast::MemberList>) -> Vec<ast::RuleMember> {
 }
 
 /// Whether a declaration with fields may name rules across them: only an
-/// `Object`, `Input` or `Output`.
+/// `Object`, `Input` or `Output`, and an entity, whose rules hold across
+/// its stored fields (area 5, "Rules across an entity's fields").
 pub fn has_rules(base: FieldsBase) -> bool {
-    base.is_area_two()
+    base.is_area_two() || base == FieldsBase::Entity
 }
 
-/// Where a rule is written: the type declaration whose own block holds
-/// it, when that is an `Object`, `Input` or `Output`.
-fn holder(rule: &ast::RuleMember) -> Option<ast::TypeDecl> {
+/// Where a rule is written: the type declaration or entity whose own block
+/// holds it, when that may name rules, with its name and, for an entity,
+/// the names its `unique:` gives its rules.
+fn holder(rule: &ast::RuleMember) -> Option<(SyntaxNode, String, Vec<String>)> {
     let list = rule.syntax().parent().and_then(ast::MemberList::cast)?;
-    let decl = list.syntax().parent().and_then(ast::TypeDecl::cast)?;
+    let parent = list.syntax().parent()?;
+    if let Some(entity) = ast::EntityDecl::cast(parent.clone()) {
+        let name = entity.name().as_ref().and_then(tree::name_text)?;
+        let unique = tree::members(Some(list))
+            .into_iter()
+            .filter(|(key, _)| tree::name_text(key).as_deref() == Some("unique"))
+            .flat_map(|(_, member)| tree::members(member.block()))
+            .filter_map(|(key, _)| tree::name_text(&key))
+            .collect();
+        return Some((parent, name, unique));
+    }
+    let decl = ast::TypeDecl::cast(parent.clone())?;
     let base = decl.base().map(|base| tree::written(base.syntax()))?;
+    let name = decl.name().as_ref().and_then(tree::name_text)?;
     FieldsBase::from_base(&base)
-        .is_some_and(has_rules)
-        .then_some(decl)
+        .is_some_and(|base| base.is_area_two())
+        .then_some((parent, name, Vec::new()))
 }
 
 /// `type.rule_outside_object` for every rule written anywhere but an
-/// `Object`'s, `Input`'s or `Output`'s own block, and
-/// `type.rule_name_taken` for a rule named like a field, an earlier rule
-/// or `invalid`. `fields` gives a type's fields by its name.
+/// `Object`'s, `Input`'s, `Output`'s or entity's own block, and
+/// `type.rule_name_taken` for a rule named like a field, an earlier rule,
+/// an entity's unique rule or `invalid`. `fields` gives a type's fields by
+/// its name.
 pub fn rule_problems(
     path: &str,
     source: &SyntaxNode,
     fields: &dyn Fn(&str) -> Vec<String>,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let mut seen: Vec<(ast::TypeDecl, Vec<(String, jadpo_diag::Span)>)> = Vec::new();
+    let mut seen: Vec<(SyntaxNode, Vec<(String, jadpo_diag::Span)>)> = Vec::new();
     for rule in source.descendants().filter_map(ast::RuleMember::cast) {
         let head = head_span(path, &rule);
-        let Some(decl) = holder(&rule) else {
+        let Some((decl, host, unique)) = holder(&rule) else {
             out.push(outside_object(&rule, head));
             continue;
         };
         let Some(name) = rule.name().as_ref().and_then(tree::name_text) else {
             continue;
         };
-        let host = decl
-            .name()
-            .as_ref()
-            .and_then(tree::name_text)
-            .unwrap_or_default();
         let name_span = rule
             .name()
             .map_or(head.clone(), |n| tree::node_span(path, n.syntax()));
@@ -209,6 +219,13 @@ pub fn rule_problems(
             Some((
                 format!(
                     "`{host}` has a field `{name}`; a rule's name is its own, so `{name}:` in an `attempt` or a report can only mean one thing."
+                ),
+                None,
+            ))
+        } else if unique.contains(&name) {
+            Some((
+                format!(
+                    "`{host}` has a unique rule `{name}`; a `conflict:` arm names a rule as `{host}.{name}`, so each of an entity's rules has a name of its own."
                 ),
                 None,
             ))
@@ -265,16 +282,6 @@ fn outside_object(rule: &ast::RuleMember, head: jadpo_diag::Span) -> Diagnostic 
                 format!("in a type built on `{base}`"),
             )
         }
-        Some(SyntaxKind::ENTITY_DECL) => {
-            let name = parent
-                .clone()
-                .and_then(ast::EntityDecl::cast)
-                .and_then(|d| d.name())
-                .as_ref()
-                .and_then(tree::name_text)
-                .unwrap_or_default();
-            (format!("The entity `{name}`"), "in an entity".to_string())
-        }
         _ => (
             "This block".to_string(),
             "not an object's block".to_string(),
@@ -282,11 +289,11 @@ fn outside_object(rule: &ast::RuleMember, head: jadpo_diag::Span) -> Diagnostic 
     };
     Diagnostic::new(
         &rule::TYPE_RULE_OUTSIDE_OBJECT,
-        "Only an `Object`, `Input` or `Output` names rules across its fields",
+        "Only an `Object`, `Input`, `Output` or entity names rules across its fields",
     )
     .at(head, label)
     .reason(format!(
-        "{what} can't hold a rule: a rule relates the fields of one object, so it is written in the block of an `Object`, `Input` or `Output`, and checked whenever a value of it is made."
+        "{what} can't hold a rule: a rule relates the fields of one object, so it is written in the block of an `Object`, `Input` or `Output`, and checked whenever a value of it is made, or in an entity's, and kept by every write."
     ))
     .next("Move the rule into the object type whose fields it reads, or remove it")
 }

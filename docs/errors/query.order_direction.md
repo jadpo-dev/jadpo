@@ -135,7 +135,7 @@ error: `geo.distance` sorts nearest first only
    |
 14 |     order: [geo.distance(Shop.spot, doorstep) desc]
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not `asc`
-  reason: Records are sorted by distance only inside the radius a `geo.within(..., distance:)` line gives, which bounds what is read nearest first; farthest first has nothing to bound it (area 20, question 4).
+  reason: Records are sorted by distance only inside the radius a `geo.within(..., distance:)` line gives, which bounds what is read nearest first; farthest first has nothing to bound it (Geospatial).
   next: Write `asc` (agent)
   rule: query.order_direction
   help: https://jadpo.dev/docs/errors/query.order_direction

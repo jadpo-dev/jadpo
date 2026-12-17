@@ -1,0 +1,23 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "{Text}"
+          }
+        ],
+        "role": "{Text}"
+      },
+      "finishReason": "{Text}",
+      "index": "{Int}"
+    }
+  ],
+  "modelVersion": "{Text}",
+  "responseId": "{Text}",
+  "usageMetadata": {
+    "candidatesTokenCount": "{Int}",
+    "promptTokenCount": "{Int}",
+    "totalTokenCount": "{Int}"
+  }
+}

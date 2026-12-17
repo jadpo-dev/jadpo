@@ -67,28 +67,26 @@ fn text(text: &str) -> Literal {
     Literal::string(text)
 }
 
-/// What taking `edge` adds to its region's path number, kept only in a
-/// test's build, where a run's paths are recorded (chunk 9.3).
+/// What taking `edge` adds to its region's path number: a test's record
+/// keeps a run's paths (chunk 9.3), and every build a request's (area 16,
+/// "Path IDs"; chunk E1).
 fn took(edge: Option<jadpo_graph::paths::Edge>) -> TokenStream {
     match edge {
         Some(jadpo_graph::paths::Edge { region, increment }) => {
             let (region, increment) = (number(region), Literal::u64_unsuffixed(increment));
-            quote!(#[cfg(feature = "testing")] cx.branch(#region, #increment);)
+            quote!(cx.branch(#region, #increment);)
         }
         None => TokenStream::new(),
     }
 }
 
-/// The start and end of a turn of region `region`, kept only in a test's
-/// build (chunk 9.3); nothing for a body that opens none.
+/// The start and end of a turn of region `region` (chunks 9.3 and E1);
+/// nothing for a body that opens none.
 fn turns(region: Option<u32>) -> (TokenStream, TokenStream) {
     match region {
         Some(region) => {
             let region = number(region);
-            (
-                quote!(#[cfg(feature = "testing")] cx.turn(#region);),
-                quote!(#[cfg(feature = "testing")] cx.turned(#region);),
-            )
+            (quote!(cx.turn(#region);), quote!(cx.turned(#region);))
         }
         None => (TokenStream::new(), TokenStream::new()),
     }
@@ -380,7 +378,7 @@ impl Emitter<'_> {
         match self.callable.paths.cut(id) {
             Some(region) => {
                 let (region, at) = (number(region), number(id.0));
-                quote!(#code #[cfg(feature = "testing")] cx.cut(#region, #at);)
+                quote!(#code cx.cut(#region, #at);)
             }
             None => code,
         }
@@ -743,6 +741,23 @@ impl Emitter<'_> {
                     rt::list(vec![#(#names),*], #set, #map)
                 })
             }
+            // Each key and then its value, worked out in the order written.
+            Expr::Map { entries } => {
+                let keys: Vec<TokenStream> =
+                    entries.iter().map(|(key, _)| self.expr(*key)).collect();
+                let values: Vec<TokenStream> =
+                    entries.iter().map(|(_, value)| self.expr(*value)).collect();
+                let key_names: Vec<proc_macro2::Ident> = (0..entries.len())
+                    .map(|at| format_ident!("k{}", at))
+                    .collect();
+                let value_names: Vec<proc_macro2::Ident> = (0..entries.len())
+                    .map(|at| format_ident!("v{}", at))
+                    .collect();
+                quote!({
+                    #(let #key_names = #keys; let #value_names = #values;)*
+                    Value::map(vec![#((#key_names, #value_names)),*])
+                })
+            }
             Expr::Binary { op, lhs, rhs } => self.binary(id, op, lhs, rhs),
             Expr::Unary { op, operand } => {
                 let operand = self.expr(operand);
@@ -901,10 +916,21 @@ impl Emitter<'_> {
                     quote!({ #defect })
                 }
             },
-            Expr::Flag { .. } => match self.decoded(id) {
+            Expr::Flag { tenant, .. } => match self.decoded(id) {
                 Some(Decoded::Flag(Some(flag))) => {
                     let flag = number(*flag);
-                    self.tri(quote!(rt::flag(cx, #flag, #at)))
+                    match tenant {
+                        // Read for the tenant it names (chunk B17).
+                        Some(tenant) => {
+                            let tenant = self.expr(tenant);
+                            let read = self.tri(quote!(rt::flag_for(cx, #flag, &tenant, #at)));
+                            quote!({
+                                let tenant = #tenant;
+                                #read
+                            })
+                        }
+                        None => self.tri(quote!(rt::flag(cx, #flag, #at))),
+                    }
                 }
                 _ => {
                     let defect = self.defect("a flag the checker would have refused", id);
@@ -1140,6 +1166,17 @@ impl Emitter<'_> {
                     false,
                 )
             }
+            Callee::Webhooks { entity, op } => {
+                let (lets, names) = self.arguments(args, id);
+                let op = format_ident!("{}", format!("{op:?}"));
+                let (entity, at) = (text(entity.name()), number(id.0));
+                self.waited(
+                    id,
+                    lets,
+                    quote!(rt::webhooks(cx, p, #entity, jadpo_std::http::SessionOp::#op, &[#(#names),*], #at).await),
+                    false,
+                )
+            }
             Callee::Batch(op) => self.batch(id, *op, args),
             Callee::AdvanceClock => {
                 let [Some(arg)] = args else {
@@ -1170,19 +1207,43 @@ impl Emitter<'_> {
                     false,
                 )
             }
-            Callee::Provider { .. } => {
+            // A PDF made from the HTML its one value is (area 16, chunk
+            // C6b).
+            Callee::Pdf { .. } => {
                 let (lets, names) = self.arguments(args, id);
-                let input = match names.first() {
-                    Some(input) => quote!(Some(#input)),
-                    None => quote!(None),
+                let Some(html) = names.first() else {
+                    let defect = self.defect("a PDF rendered from no HTML", id);
+                    return quote!({ #defect });
                 };
+                let at = number(id.0);
+                self.waited(
+                    id,
+                    lets,
+                    quote!(rt::documents_pdf(cx, p, &#html, #at).await),
+                    false,
+                )
+            }
+            Callee::Provider { .. } => {
+                // Its input, and through a grant its owner last (chunk K12b).
+                let (lets, names) = self.arguments(args, id);
                 let (call, at) = (self.call_number(id), number(id.0));
                 self.waited(
                     id,
                     lets,
-                    quote!(rt::provider(cx, p, #call, #input, #at).await),
+                    quote!(rt::provider(cx, p, #call, vec![#(#names),*], #at).await),
                     false,
                 )
+            }
+            // A grant ended from code, or a test's fake grant (chunk K12b).
+            Callee::GrantDisconnect { connection } | Callee::FakeGrant { connection } => {
+                let (lets, names) = self.arguments(args, id);
+                let (connection, at) = (text(connection), number(id.0));
+                let made = if matches!(callee, Callee::FakeGrant { .. }) {
+                    quote!(rt::fake_grant(cx, p, #connection, &[#(#names),*], #at).await)
+                } else {
+                    quote!(rt::disconnect(cx, p, #connection, &[#(#names),*], #at).await)
+                };
+                self.waited(id, lets, made, false)
             }
             Callee::Fake {
                 connection,

@@ -352,8 +352,11 @@ is how many rows a run moved. It does nothing while no `_PREVIOUS` is set.
 An entity whose [lifecycle](05-data.md#lifecycle) has `purge:`, or which
 has a [`retention:`](15-personal-data.md#retention) of its own or on a
 field, and which is kept in a store, gets a schedule of its own that
-deletes its old records and clears its expired values every hour. You
-don't write it. It is named after the entity and its operation,
+deletes its old records and clears its expired values every hour. So does
+an event or an email with a `retention:` on a field, which replaces that
+field's value with `none` in the outbox of every store and in the queue
+messages parked as the event, keyed by the type's born name and placed at
+its first field's `retention:`. You don't write it. It is named after the entity and its operation,
 `Member.purge`, as `Member.delete` is. It is keyed by the entity's born
 name, the name it was first declared with, so renaming the entity keeps
 its state and run records. Its `.jadpo` place, which `jadpo why` gives,
@@ -617,7 +620,8 @@ such a field, as `after: PageCursor?`, and an input with none is
 `type.batch_from_invalid`. A page may be asked for again when its batch
 is undone before it commits, so the operation must be one its package
 marks `changes: false`. Each page is one batch, whatever its size, since
-the provider says where its pages end.
+the provider says where its pages end, unless `each:`'s action makes
+outside calls, as below.
 
 Here a club greets every member Acme Clubs lists, a page at a time, and
 keeps how many it went through. The list operation gives a `Page` of
@@ -701,7 +705,9 @@ public type Member = Object {
 ```jadpo check project=batches-provider-list file=shared/providers/acme_clubs/v1/types/members_asked.jadpo
 /// Which page of the club's members to list.
 public type MembersAsked = Object {
-    after: PageCursor?
+    after: PageCursor? {
+        personal: none
+    }
 }
 ```
 
@@ -831,6 +837,223 @@ The test scripts the provider's two pages. The run asks for the first
 with the input as it was saved, and for the second with the first page's
 `next`, `"page-2"`, in `after:`.
 
+When `each:`'s action makes outside calls, the run takes the list one
+item at a time, each item a batch of its own
+([Items that make outside calls](#items-that-make-outside-calls)). The
+list's items then need an `id` field holding the provider's own ID for
+each item. The item's calls are keyed by it, and it marks how far
+through its page the run has got. `Member` above has one. Here the club
+sends each member a welcome pack through Acme Clubs, whose
+`welcome_packs.create` takes an idempotency key:
+
+```jadpo check project=batches-provider-calls file=app.jadpo hidden
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        clubs: {
+            package: AcmeClubs.v1
+            domains: [club]
+            environment: config.clubs_environment
+        }
+    }
+}
+```
+
+```jadpo check project=batches-provider-calls file=config.jadpo hidden
+config {
+    clubs_environment: ProviderEnvironment {
+        default: ProviderEnvironment.sandbox
+    }
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/package.jadpo hidden
+/// Acme Clubs' membership API.
+package AcmeClubs.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/provider.jadpo hidden
+/// Acme Clubs' membership API.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://api.acme-clubs.example"
+        sandbox: "https://sandbox.acme-clubs.example"
+    }
+    idempotency: {
+        header: "Idempotency-Key"
+        window: 24h
+        max_length: 255
+    }
+    error_code: "error.code"
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/resources/members.jadpo hidden
+public resource members {
+    list: {
+        method: HttpMethod.get
+        path: "/v1/members"
+        input: MembersAsked
+        output: Page<Member>
+        changes: false
+        source: PackageSource.written
+        docs: "https://docs.acme-clubs.example/members"
+    }
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/types/member_id.jadpo hidden
+/// The club's reference for a member.
+public type MemberId = Text {
+    max_length: 40
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/types/member.jadpo hidden
+/// One member of the club.
+public type Member = Object {
+    id: MemberId
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/types/members_asked.jadpo hidden
+/// Which page of the club's members to list.
+public type MembersAsked = Object {
+    after: PageCursor? {
+        personal: none
+    }
+}
+```
+
+`shared/providers/acme_clubs/v1/resources/welcome_packs.jadpo`:
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/resources/welcome_packs.jadpo
+public resource welcome_packs {
+    create: {
+        method: HttpMethod.post
+        path: "/v1/welcome-packs"
+        input: WelcomePackAsked
+        output: WelcomePack
+        changes: true
+        idempotent: true
+        source: PackageSource.written
+        docs: "https://docs.acme-clubs.example/welcome-packs"
+    }
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/types/welcome_pack_asked.jadpo hidden
+/// Which member a welcome pack goes to.
+public type WelcomePackAsked = Object {
+    member: MemberId {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/types/welcome_pack.jadpo hidden
+/// A welcome pack on its way.
+public type WelcomePack = Object {
+    id: Text
+}
+```
+
+```jadpo check project=batches-provider-calls file=domains/club/actions/welcome_progress.jadpo hidden
+/// How far sending the welcome packs has got.
+action welcome_progress(welcomes: BatchRun) -> BatchProgress {
+    return batches.status(welcomes)
+}
+```
+
+`domains/club/actions/send_welcome.jadpo`:
+
+```jadpo check project=batches-provider-calls file=domains/club/actions/send_welcome.jadpo
+use app { clubs }
+use shared/providers/acme_clubs
+
+/// Sends one member a welcome pack.
+action send_welcome(member: AcmeClubs.Member) -> Unit {
+    var asked: AcmeClubs.WelcomePackAsked = AcmeClubs.WelcomePackAsked {
+        member: member.id
+    }
+    var sent_pack: AcmeClubs.WelcomePack = clubs.welcome_packs.create(asked)
+    assert sent_pack.id != ""
+}
+```
+
+`domains/club/actions/send_welcome_packs.jadpo`:
+
+```jadpo check project=batches-provider-calls file=domains/club/actions/send_welcome_packs.jadpo migrate=initial
+use app { clubs }
+use club/actions { send_welcome }
+use shared/providers/acme_clubs
+
+/// Starts sending every member of the club a welcome pack, one at a time.
+action send_welcome_packs() -> BatchRun {
+    var asked_for: AcmeClubs.MembersAsked = AcmeClubs.MembersAsked {
+        after: none
+    }
+    return batches.each(from: clubs.members.list(asked_for), each: member -> send_welcome(member))
+}
+```
+
+`domains/club/actions/send_welcome_packs.test.jadpo`:
+
+```jadpo check project=batches-provider-calls file=domains/club/actions/send_welcome_packs.test.jadpo
+use app { clubs }
+use club/actions { welcome_progress }
+use shared/providers/acme_clubs
+
+test "every member is sent one welcome pack" {
+    fakes: {
+        clubs.members.list: [
+            Page {
+                items: [
+                    AcmeClubs.Member {
+                        id: "m-1"
+                    },
+                    AcmeClubs.Member {
+                        id: "m-2"
+                    }
+                ]
+                next: "page-2"
+            },
+            Page {
+                items: [
+                    AcmeClubs.Member {
+                        id: "m-3"
+                    }
+                ]
+                next: none
+            }
+        ]
+    }
+    var welcomes: BatchRun = send_welcome_packs()
+    var welcome_state: BatchProgress = welcome_progress(welcomes)
+    assert welcome_state.items_done == 3
+    assert welcome_state.state == BatchState.finished
+    assert list.map(clubs.welcome_packs.create.requests, sent -> sent.member) == [
+        "m-1",
+        "m-2",
+        "m-3"
+    ]
+}
+```
+
+Each member's pack is sent under a key made from the run and the
+member's `id`. A run that stops partway through a page asks for that
+page again and sends a pack to each member on it whose `id` isn't among
+those done, so a member the club adds or removes in the meantime never
+makes another be sent a second pack or be passed over. A list whose items have no `id` can't be
+walked this way, and is
+[`type.batch_from_invalid`](../errors/type.batch_from_invalid.md).
+
 ### `each:` and `finished:`
 
 `each:` and `finished:` are written in the inline `->` form that
@@ -889,7 +1112,8 @@ problem, while the rest carry on.
 item, since an action can't make outside calls inside `for`
 ([Loops](03-logic.md#loops)). When `each:`'s action makes outside calls,
 each item is a batch of its own, run as a subscriber's delivery is. Its
-calls go first, under keys made from the run and the item's position.
+calls go first, under keys made from the run and the item's place: its
+position in a query's walk or a file, or its `id` in a provider's list.
 Then its writes and the run's position commit together. So an item run
 again replays its calls rather than sending them again.
 
@@ -905,8 +1129,8 @@ and logs.
 
 Only a problem with the whole file stops a run, at the place it occurs
 or before: a missing required column, a quote that never closes (named
-by the line where it opened), an encoding the format doesn't declare, or
-bytes that aren't text.
+by the line where it opened), or bytes that aren't text in the file's
+encoding.
 
 "All rows or none" isn't a setting. To get it, run the batch twice: once
 to check the rows without writing, then again to write.
@@ -929,8 +1153,8 @@ looks like a formula. `CsvFormat.standard` writes CRLF line endings only.
 A write without `format:` is a compile error.
 
 Reading takes UTF-8 (a byte-order mark is removed), UTF-16 with a mark,
-and older encodings the format declares. It never guesses. Writing is
-UTF-8. A gzip file is read only when you give `max_unpacked_size:`, and
+and the older encoding a reader's `encoding:` declares. It never
+guesses. Writing is UTF-8. A gzip file is read only when you give `max_unpacked_size:`, and
 no archives are opened. The format helpers themselves are described in
 [Data formats](19-standard-library.md#data-formats-json-csv-tsv-and-json-lines).
 
@@ -1174,7 +1398,9 @@ Each item goes like this:
 
 1. The run's place is read in a statement of its own, locking nothing.
 2. The item is read in a snapshot: a query's page of one item, or a
-   file's next row. Its first call closes the snapshot.
+   file's next row. Its first call closes the snapshot. A provider's
+   list's item is the next on the page the runner holds, asked for
+   once with no transaction open.
 3. Its action runs as the system, as a subscriber's delivery does.
 4. In the transaction its writes are in, the run's row is locked and
    held to the position the item was read at. The item's problem, if it
@@ -1188,12 +1414,60 @@ go out again under the keys they were first sent with. A change by
 another transaction runs the item again, up to three times, as it would
 a page.
 
+A provider's list keeps its place by its items' own IDs, since the
+provider, not the run, says what each page holds. The item's type needs
+an `id` field that every item has, holding text, a whole number or a
+`Uuid`. When the provider spells it another way, its package names the
+provider's field with `wire_name:`. A run whose `each:` action makes
+outside calls over items with no such field is
+[`type.batch_from_invalid`](../errors/type.batch_from_invalid.md).
+
+- **Its place** is the cursor the page in hand was asked with and the
+  `id`s of that page's items done so far. Once no item of the page is
+  left, it is the next page's cursor, with none of that page done, so
+  the run keeps at most a page of `id`s.
+- **Each item's calls** are keyed from the run and the item's `id`,
+  never its position on the page.
+- **A run taken up partway through a page**, after a crash, a deploy, a
+  paused item or the end of an invocation's budget, asks for that page
+  again and does each item on it whose `id` isn't among those done, in
+  the page's order. An item the provider added, removed or took off the
+  list in the meantime never shifts what is done, so no item is done
+  twice and none still on the page is passed over. An item that has gone
+  is simply not there to do, and the run carries on.
+- **An item started and not committed** is finished first. As an
+  item's first outside call starts, the run keeps a copy of it, its `id`
+  and what `each:`'s action is given, with its place, in a statement of
+  its own, as it keeps the values it saves; the item's commit clears it.
+  A run taken up after a crash does that item from the page while the
+  page lists it, and from its copy once the provider no longer does, as
+  when its own call took it off the list. Its calls with keys go out
+  again under the keys they were first sent with. A changing call with
+  no key may have acted, so it is never sent again: it is
+  `outcome_unknown`, the item's problem, for an operator. No item is
+  lost and none is sent twice.
+- **A page that lists one `id` twice** ends the run `failed`, since its
+  place and its keys couldn't tell the two items apart.
+
+A consuming walk, whose items leave the list as they are done (a list
+of what is still to send, say), is taken up partway through a page the
+same way: the page asked for again lists only what is left, and an item
+started and not committed is finished from its copy. One thing follows
+from the provider, not the run. A provider that pages by offset
+(`page=2`, `offset=50`) can pass items over in a consuming walk: each
+item that leaves moves later ones onto pages the run has already read
+past. Jadpo can't tell an offset from a cursor, so it can't prevent
+this. Walk such a list by a cursor where the provider offers one, or
+start the walk again from the first page until the list is empty.
+
 A `finished:` whose action makes outside calls runs the same way: its
 calls are keyed from the run, and the run's end commits with its writes.
 
 An unkeyed call that may have acted (`outcome_unknown`) is the item's
-problem, and is never sent again. One lost with its runner waits for the
-step record that several changing calls keep, as a subscriber's does
+problem, and is never sent again. For an item of a provider's list, one
+lost with its runner is `outcome_unknown` too, as above. For a query's
+or a file's item, it waits for the step record that several changing
+calls keep, as a subscriber's does
 ([Several changing calls in one action](#several-changing-calls-in-one-action)).
 
 ### Who runs it
@@ -1320,12 +1594,6 @@ never deleted, however old.
 
 `batches` is a standard namespace, so, as with every standard namespace,
 no variable may be named `batches`.
-
-### Not built yet
-
-A provider's list walked with an `each:` action that makes outside calls
-is `toolchain.not_built_yet`: such an item is a batch of its own, read on
-its own, and a provider's list gives a page at a time.
 
 ## How a file's run is kept
 <!-- topic: file-batch-runs (was how-a-file-s-run-is-kept) -->
@@ -1478,8 +1746,12 @@ saves, so a deploy may change it under a running run.
 ### Encodings
 
 A file is read as UTF-8, with any byte-order mark removed, or as UTF-16
-with its mark, little- or big-endian. The encoding is never guessed:
-anything else isn't text.
+with its mark, little- or big-endian. A file with no mark is read in the
+legacy encoding its reader's `encoding:` declares, when it declares one
+([A file in a legacy encoding](19-standard-library.md#a-file-in-a-legacy-encoding)),
+and a mark wins over what it declares. The encoding is never guessed:
+anything else isn't text. `encoding:` is saved with the run, so a run
+reads its whole file in one encoding.
 
 ## How an export's run is kept
 <!-- topic: export-batch-runs (was how-an-export-s-run-is-kept) -->
@@ -2358,6 +2630,11 @@ in, and how deep in a chain of events it is. A route whose action emits
 but writes no store keeps its `Idempotency-Key`s beside its events
 ([Idempotent writes](07-http.md#idempotent-writes)).
 
+A field with a [`retention:`](15-personal-data.md#on-an-events-or-an-emails-field)
+of its own has its value replaced with `none` in the row once its time is
+up, by the event's purge schedule below; the row stays, with its
+deliveries, which read `none`.
+
 ### Limits
 
 More than 1,000 events in one action, or an event whose JSON is over
@@ -2793,7 +3070,10 @@ its own, and continues a valid W3C `traceparent` it brings, in a span of
 its own, only when its caller is trusted
 ([Trace context and request IDs from outside](16-built-in-services.md#trace-context-and-request-ids-from-outside)).
 An event keeps the trace context of the action that emitted it, so what a
-delivery emits keeps it too.
+delivery emits keeps it too. Each attempt is a span of that trace, under
+the span that emitted the event, which the `telemetry:` section sends with
+the attempt's duration and failure
+([What is sent](16-built-in-services.md#what-is-sent)).
 
 A delivery to a subscriber the build no longer has fails as a defect. An
 event 16 deep in a chain of events fails with `event_chain_limit`.
@@ -2988,9 +3268,8 @@ run resumed under a changed build still stops as `diverged`.
 Fakes honour keys and can answer `lost` and `in_use`. `jadpo test` runs
 every multi-step test again with a crash at each step boundary, on by
 default ([Fakes for integrations](13-testing.md#fakes-for-integrations)).
-`jadpo dev` and `jadpo deliveries show` list each step's state, and
-`jadpo watch` will once it is built
-([Debugging](17-debugging-and-review.md)).
+`jadpo dev`, `jadpo deliveries show` and `jadpo watch` list each step's
+state ([Debugging](17-debugging-and-review.md)).
 
 ### Providers that take no key
 
@@ -3172,7 +3451,9 @@ public resource payments {
 ```jadpo check project=several-steps file=shared/providers/acme_pay/v1/types/payment_request.jadpo hidden
 /// What a payment, a receipt or a statement is for.
 public type PaymentRequest = Object {
-    reference: Reference
+    reference: Reference {
+        personal: none
+    }
 }
 ```
 
@@ -3376,11 +3657,13 @@ off with `settle:`
 An outside queue is never how events reach your subscribers. A
 connection can *publish* chosen public events outward, so other systems
 can react to them. That is a bridge fed from the outbox after the
-commit, at least once, with the trace context attached, to a webhook,
-and later to Cloudflare Queues, SQS or Pub/Sub. Reading a queue the
-other way, through `receiving`, turns each message into one of the app's
-own events in its own outbox ([Events from outside](#events-from-outside)),
-so the runtime still delivers it to subscribers.
+commit, at least once, to a webhook, from a Worker to a queue on
+Cloudflare Queues, or through a package, to SQS, Pub/Sub or Cloudflare
+Queues from a native server, with the trace context attached for an app
+you trust. Reading a queue the other way, through `receiving`, turns each
+message into one of the app's own events in its own outbox
+([Events from outside](#events-from-outside)), so the runtime still
+delivers it to subscribers.
 
 ### Publishing events outward
 
@@ -3486,6 +3769,33 @@ action ship_parcel(tracking_code: TrackingCode) -> Unit {
 }
 ```
 
+```jadpo check project=publishing-events file=domains/shipping/types/ship_request.jadpo hidden
+use shipping/types { TrackingCode }
+
+/// A parcel to ship.
+type ShipRequest = Input {
+    tracking_code: TrackingCode
+}
+```
+
+```jadpo check project=publishing-events file=domains/shipping/routes/parcels.jadpo hidden
+use shipping/types { ShipRequest }
+use shipping/actions { ship_parcel }
+
+/// The depot's parcels.
+routes Parcels {
+    prefix: /parcels
+
+    /// Ships a parcel, and announces it.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: ShipRequest
+        status: SuccessStatus.no_content
+        run: ship_parcel(input.tracking_code)
+    }
+}
+```
+
 - **What may leave.** Each listed event is a `public` event of one of
   your domains, since it becomes another system's contract, or the
   built-in `AuditEntryRecorded` while an entity keeps an audit trail
@@ -3500,7 +3810,20 @@ action ship_parcel(tracking_code: TrackingCode) -> Unit {
   `url:`, a `Url` setting or an address written out, HTTPS, or plain
   HTTP only to this machine; and `secret:`, a `secret: true` setting
   each event is signed with. It is listed in the network report like any
-  connection, and runs natively and on Workers.
+  connection, and runs natively and on Workers. One with `driver:
+  Driver.cloudflare_queues` and `queue:` alone is a queue on Cloudflare
+  Queues each event is sent to from a Worker, through a producer binding
+  `jadpo build` writes into the Wrangler file
+  ([The Cloudflare Queues driver](11-integrations.md#the-cloudflare-queues-driver)):
+  it names no dead-letter queue, since whatever consumes the queue owns
+  that, and a queue the app receives is never published to, since its
+  messages would come back as the app's own events. One with `package:`
+  names a package that provides `publishing`, such as SQS's, each event
+  sent through the operation its `provides/publishing.jadpo` maps
+  ([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)),
+  and runs on every target; it needs no `domains:`, since only the
+  runtime calls it, and a queue the app receives through it is never
+  published to either.
 - **What is sent.** A `POST` of `application/json`, the body holding the
   event's id, the type it is named by outside and its payload as the
   contract's JSON:
@@ -3512,8 +3835,20 @@ action ship_parcel(tracking_code: TrackingCode) -> Unit {
   `webhook-signature` is `v1,` and the Base64 of the HMAC-SHA-256 of
   `<id>.<timestamp>.<body>` under the secret: the Base64 after `whsec_`,
   or the secret's own bytes. A Jadpo app receives it with
-  `SignatureScheme.standard_webhooks`. `traceparent` carries the trace of
-  the work that emitted it.
+  `SignatureScheme.standard_webhooks`.
+- **Trace context only to an app you trust.** A connection
+  `telemetry: { trusted_apps: }` names, another app of the installation,
+  is sent `traceparent` naming the delivery's span in the trace of the
+  work that emitted the event; any other is sent none, and never
+  `tracestate`
+  ([Jadpo's own calls to the apps it trusts](16-built-in-services.md#jadpos-own-calls-to-the-apps-it-trusts)).
+- **On a queue, one message.** A queue is sent the same JSON as one
+  message, unsigned, since only the Worker's binding can send to it, its
+  content type `json`, so a Worker consuming it is handed
+  the object; a message carries no headers, so the trace context, for an
+  app you trust, is its `traceparent` member, after `data`, as
+  CloudEvents carries it. Through a package, that JSON is `event.message`, sent where the mapping puts it:
+  SQS's `MessageBody` as text, Pub/Sub's `data` as its bytes.
 - **At least once, then retried.** Each event's delivery to each
   connection is tried as a subscriber's is: 10 attempts within 24 hours,
   each wait longer than the last
@@ -3525,16 +3860,47 @@ action ship_parcel(tracking_code: TrackingCode) -> Unit {
   `403` fail it as `misconfigured`, since the address or secret is wrong;
   any other refusal fails it as `refused`, since the same event would be
   refused again. A failed one waits in `jadpo deliveries` for an operator.
+  A queue's send that settles ends it; one Cloudflare refuses, or that
+  doesn't settle within 15 seconds, is tried again the same way, and a
+  Worker without the producer binding fails it as `misconfigured`. A
+  package's answer ends it, and its failures are the delivery's, as a
+  subscriber's call's are: `unavailable` and `rate_limited` tried again,
+  any other failing it under the package's own code, such as
+  `queue_does_not_exist`. Its call is sent again whatever its operation
+  says, since the message carries the event's id, so no answer is tried
+  again too.
 - **In development and tests nothing leaves.** `jadpo dev` logs each
   event in place of sending it, and a test's host catches it; neither
   needs the connection's settings. Each API's OpenAPI document lists the
   events the app publishes in `x-jadpo-events`
   ([The `x-jadpo` fields](07-http.md#the-x-jadpo-fields)).
 
-Addresses your customers register are posted to the same way, each
-signed with its own secret, through the runtime's one network exception
+Addresses your customers register, on the records of each entity whose
+`webhooks:` lists events, are posted to the same way, each signed with
+its own secret, through the runtime's one network exception
 ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)).
-Publishing to Cloudflare Queues, SQS or Pub/Sub isn't built yet.
+Through a package, the connection is the package's and nothing else
+changes. Here the SQS package sends each `ParcelShipped` to a queue:
+
+```jadpo fragment
+// app.jadpo
+connections: {
+    partner_queue: {
+        package: AmazonSqs.v2012_11_05
+        credential: {
+            key_id: config.aws_key_id
+            secret: config.aws_secret_key
+        }
+        host: config.sqs_endpoint
+        queue_url: config.partner_queue_url
+    }
+}
+publishing: {
+    partner_queue: {
+        events: [ParcelShipped]
+    }
+}
+```
 
 ### Running background work
 
@@ -3913,8 +4279,11 @@ You don't write anything for this.
   ([System tables](05-data.md#system-tables)), in every store that keeps
   deliveries, each store's breakers holding its own deliveries. Every
   change is one conditional statement, so the breaker holds across
-  processes and on Workers. The sweep also releases any delivery whose
-  breaker has closed, which a release racing a hold can leave.
+  processes and on Workers. On a D1 store closing it is two, the breaker
+  closed and then what it held released
+  ([Actions on D1](05-data.md#actions-on-d1)). The sweep also releases
+  any delivery whose breaker has closed, which a release racing a hold,
+  or a release that never ran, can leave.
 - **The alert.** The tick raises one alert for each outage,
   `connection_unavailable`, recorded on the breaker's row as a
   schedule's alerts are on its state, so of several instances only one
@@ -3991,12 +4360,14 @@ digits are its time.
   is, and settle the item in the log.
 - **Who did it.** Every command writes a row of `jadpo_operator_actions`
   ([System tables](05-data.md#system-tables)) in the store the item is
-  in, in the same statement as its change. The row holds when, which
-  command, the item and its state then, the name the operator's machine
-  gives (`USER`, else `LOGNAME` or `USERNAME`), and the database role
-  PostgreSQL authenticated, which the statement reads itself
-  (`session_user`), so it can't be faked. The CLI shows both under the
-  result: `logged  sam · role app_owner`. A row is kept 30 days, as a
+  in, in the same statement as its change, or on D1 in the same batch.
+  The row holds when, which command, the item and its state then, the
+  name the operator's machine gives (`USER`, else `LOGNAME` or
+  `USERNAME`), and the database role PostgreSQL authenticated, which the
+  statement reads itself (`session_user`), so it can't be faked. D1 has
+  no roles, so a D1 store's row holds `d1`
+  ([Actions on D1](05-data.md#actions-on-d1)). The CLI shows both under
+  the result: `logged  sam · role app_owner`. A row is kept 30 days, as a
   run record is, and after that until its delivery or run is gone. So an
   item still on record keeps the last thing done to it, and a dismissed
   run stays dismissed; then the tick deletes the row. Jadpo has no
@@ -4007,7 +4378,8 @@ digits are its time.
   entity, which is where deliveries are, and `schedules: { store: }`.
   Each is found as `jadpo schedules` finds its database: `--url` (with
   `--store` when there are several), else the connection's setting,
-  else a running `jadpo dev`'s database. The commands run none of the
+  else a running `jadpo dev`'s database, and a store on D1 on the local
+  D1. The commands run none of the
   app's code, and read none of its settings beyond those addresses.
 
 ### Unfinished multi-step runs
@@ -4106,7 +4478,9 @@ records and checks every part of a schedule's life, so you find out.
   gives ([Database and other connection URLs](10-configuration-and-time.md#database-and-other-connection-urls)),
   else the one a running `jadpo dev` started for the session. `jadpo dev`
   notes that one in `build/dev/stores.json`, and removes it when it
-  stops. There is no `--env` flag: an environment is its configuration.
+  stops. A store on D1 is read on this machine's local D1 under
+  `.jadpo/d1/` unless `--url` names another
+  ([Actions on D1](05-data.md#actions-on-d1)). There is no `--env` flag: an environment is its configuration.
   Times are UTC, as schedules count them.
 - **`jadpo why <schedule>`** answers "why didn't it run?", in the shape
   of every `jadpo why` answer ([Debugging](17-debugging-and-review.md)).
@@ -4120,13 +4494,16 @@ records and checks every part of a schedule's life, so you find out.
   place is the schedule's declaration, or its doc comment's line when it
   has one. Other alerts follow. The answer is the runtime's, as data (the
   answer, the alerts that hold, a standing request), which the CLI says
-  in words, and the console and the MCP server read too.
+  in words, and the console reads too.
 - **Metrics.** Each run's lateness (its start minus its due time) and
   duration, measured on the monotonic clock from the run's own time, are
   carried by the tick's result and `jadpo dev`'s `--json` lines, and by
   `history` for each schedule. So are skipped ticks and failures for each
-  schedule ([Telemetry](16-built-in-services.md)). Items per run wait
-  for a schedule run that counts them, as a purge does.
+  schedule. The `telemetry:` section sends them, each run as a trace of
+  its own, with the queue's size and its oldest delivery's age for each
+  subscriber, once the tick has ended
+  ([What is sent](16-built-in-services.md#what-is-sent)). Items per run
+  wait for a schedule run that counts them, as a purge does.
 - **Alerts with no setup.** Each alert is a condition worked out from the
   rows at a given time:
   - ticks stopped, when the last tick any schedule received is older
@@ -4139,7 +4516,8 @@ records and checks every part of a schedule's life, so you find out.
     `last_succeeded_at`, so a monthly schedule isn't lost with its
     30-day records) or else from its first due time.
 
-  Each is a log event, `{"event": "schedule.alert", "alert": …}`.
+  Each is a log event, `{"event": "schedule.alert", "alert": …}`, which
+  the `telemetry:` section sends as a warning.
 - **The tick raises the alerts.** Once a tick's schedules have run, it
   works out the alerts that hold for each schedule, as any reader does.
   It records them on the schedule's state row (`alerts`: each alert's id
@@ -4214,9 +4592,8 @@ database:
 
 ### Not built yet
 
-Two things aren't built yet: sending the metrics and alerts to a
-monitoring tool, and the console's timeline of each schedule's runs and
-ticks ([Debugging](17-debugging-and-review.md)).
+The console's timeline of each schedule's runs and ticks isn't built
+yet ([Debugging](17-debugging-and-review.md)).
 
 ## Limits and runtime faults
 <!-- topic: limits-and-runtime-faults -->
@@ -4238,10 +4615,10 @@ These limits may change once they have been measured on real runs.
 | Feature | Status |
 |---|---|
 | Everything else on this page | Built. |
-| Publishing chosen public events outward | Partly built: through `Driver.webhook`, to one address, and to the addresses customers register ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)), signed and retried; to Cloudflare Queues, SQS and Pub/Sub not built yet ([Publishing events outward](#publishing-events-outward)). |
-| `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Built, but for a `batches.each` whose `each:` action makes outside calls, which is `toolchain.not_built_yet` ([How a run is kept](#how-a-run-is-kept)). |
-| Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Partly built: each step under its action in `jadpo trace`, with where its answer came from and its state. Not built yet: in `jadpo watch`. |
-| Sending the metrics and the alerts' log events to a monitoring tool | Not built yet: waits for [telemetry](16-built-in-services.md). |
+| Publishing chosen public events outward | Built: through `Driver.webhook`, to one address, and to the addresses customers register ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)), signed and retried; through `Driver.cloudflare_queues` to a queue from a Worker; and through a package that provides `publishing`, such as SQS's, on every target ([Publishing events outward](#publishing-events-outward)). |
+| `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Items that make outside calls](#items-that-make-outside-calls)). |
+| Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
+| Sending the metrics and the alerts' log events to a monitoring tool | Built: each schedule run and delivery a span of its own with its duration, lateness and failure, the tick's skipped ticks and queue, and each alert raised as a log event, sent by the `telemetry:` section once the tick or invocation has ended, natively and from a Worker's cron ([What is sent](16-built-in-services.md#what-is-sent)). |
 | The console's timeline | Not built yet ([Debugging](17-debugging-and-review.md)). |
 
 ## Errors

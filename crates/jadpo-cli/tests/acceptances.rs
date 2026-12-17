@@ -569,6 +569,92 @@ fn an_acceptance_on_the_before_side_is_history() {
     );
 }
 
+/// Turning a rate limit off (area 16, "Turning a limit off"; chunk B18)
+/// needs a person, on a route or on an API: the API record says
+/// `rate_limit none`, the change the acceptance matches. Putting a limit
+/// back needs no one.
+#[test]
+fn turning_a_rate_limit_off_needs_a_person() {
+    let root = library("rate-limit-off");
+    edit(
+        &root,
+        "domains/lending/routes/books.jadpo",
+        "    POST /{book_id: Book.id}/borrow {\n",
+        "    POST /{book_id: Book.id}/borrow {\n        rate_limit: none\n",
+    );
+    assert_eq!(jadpo(&root, &["fmt"]).code, 0);
+    assert_eq!(jadpo(&root, &["records", "update"]).code, 0);
+    let record = fs::read_to_string(root.join("api/main.jadpo_record")).expect("the record");
+    assert!(
+        record
+            .contains("POST /books/{book_id: Uuid}/borrow\n    caller user\n    rate_limit none\n"),
+        "{record}"
+    );
+    assert_eq!(
+        problems(&root),
+        [
+            "acceptance.missing: turning a rate limit off lets a caller send as many requests as they like: \"main POST /books/{book_id: Uuid}/borrow\""
+        ]
+    );
+    let drafted = jadpo(&root, &["acceptance", "new", "unlimited_borrowing"]);
+    assert_eq!(drafted.code, 0, "{}", drafted.stdout);
+    let files = acceptance_files(&root);
+    let text = fs::read_to_string(&files[0]).expect("read");
+    assert_eq!(
+        text,
+        "acceptance {\n    changes: {\n        \"main POST /books/{book_id: Uuid}/borrow\": PolicyChange.rate_limit_removed\n    }\n}\n"
+    );
+    fs::write(
+        &files[0],
+        format!("/// Sam, in chat: the desk's gateway counts borrowing already.\n{text}"),
+    )
+    .expect("written");
+    assert_eq!(problems(&root), Vec::<String>::new());
+
+    // An API's limits turned off are one decision, named by the API.
+    edit(
+        &root,
+        "app.jadpo",
+        "application {\n",
+        "application {\n    apis: {\n        main: {\n            prefix: /\n            rate_limit: none\n        }\n    }\n",
+    );
+    assert_eq!(jadpo(&root, &["fmt"]).code, 0);
+    assert_eq!(jadpo(&root, &["records", "update"]).code, 0);
+    let record = fs::read_to_string(root.join("api/main.jadpo_record")).expect("the record");
+    assert!(
+        record.contains("    rate_limit none\n\nGET /books\n"),
+        "{record}"
+    );
+    assert_eq!(
+        problems(&root),
+        [
+            "acceptance.missing: turning a rate limit off lets a caller send as many requests as they like: main"
+        ]
+    );
+    write(
+        &root,
+        "acceptances/20261130T1200_unlimited_api.jadpo",
+        "/// Sam, in chat: the gateway counts every request to the desk.\nacceptance {\n    changes: {\n        main: PolicyChange.rate_limit_removed\n    }\n}\n",
+    );
+    assert_eq!(problems(&root), Vec::<String>::new());
+
+    // Once in, putting the limits back needs no one.
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "No limits"]);
+    git(&root, &["checkout", "-q", "main"]);
+    git(&root, &["merge", "-q", "--ff-only", "change"]);
+    git(&root, &["checkout", "-q", "-b", "limits-back"]);
+    edit(&root, "app.jadpo", "            rate_limit: none\n", "");
+    edit(
+        &root,
+        "domains/lending/routes/books.jadpo",
+        "        rate_limit: none\n",
+        "",
+    );
+    assert_eq!(jadpo(&root, &["records", "update"]).code, 0);
+    assert_eq!(problems(&root), Vec::<String>::new());
+}
+
 /// Who may set a field is policy (area 9, "Who may set a field"; chunk
 /// 10.4b): letting callers set one only the store set, or change one that
 /// never changed, needs a person, and so does naming who may change a

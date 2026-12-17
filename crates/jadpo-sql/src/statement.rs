@@ -440,6 +440,12 @@ pub fn equal(column: &str, value: &str) -> String {
     format!("{} = {value}", ident(column))
 }
 
+/// `column <> value`: a record's version other than the one a change was
+/// made from (area 6, "A change made from an old copy"; chunk Q16).
+pub fn not_equal(column: &str, value: &str) -> String {
+    format!("{} <> {value}", ident(column))
+}
+
 /// `column < value`.
 pub fn less_than(column: &str, value: &str) -> String {
     format!("{} < {value}", ident(column))
@@ -630,6 +636,73 @@ pub fn returning<S: AsRef<str>>(sql: &mut String, columns: &[S]) {
     sql.push_str(&format!("\nRETURNING {}", idents(columns)));
 }
 
+/// The tenants a caller belongs to, `$1` their user's `id` (chunk Q15):
+/// each membership's table, the column naming its tenant and the one
+/// naming its member, every tenant any of them names the caller in, each
+/// once.
+pub fn tenants_of(memberships: &[(&str, &str, &str)]) -> String {
+    memberships
+        .iter()
+        .map(|(table, scope, member)| {
+            format!(
+                "SELECT {} FROM {} WHERE {} = $1",
+                ident(scope),
+                ident(table),
+                ident(member)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\nUNION\n")
+}
+
+/// What an update calls the row as it was before it, in its own statement
+/// (area 5, "What a change clears"; chunk Q15): a name no field can take.
+pub const BEFORE: &str = "jadpo before";
+
+/// Adds to `sql`, an `UPDATE` of `table` before its `WHERE`, a `FROM` of
+/// the row whose `id` is `id` holding `columns` as they are before the
+/// update, locked as the update locks it (chunk Q15). The lock is taken
+/// as the row is read, so at read committed a row another transaction
+/// changed meanwhile is read as that one left it, and the values the
+/// update gives back as before ([`before`]) are those it replaced. Each
+/// column is renamed, so a column the statement names bare is still the
+/// updated row's.
+pub fn from_before(sql: &mut String, table: &str, columns: &[String], id: &str) {
+    let held: Vec<String> = columns
+        .iter()
+        .map(|column| format!("{} AS {}", ident(column), ident(&before_name(column))))
+        .collect();
+    sql.push_str(&format!(
+        "\nFROM (SELECT {} FROM {} WHERE {} = {id} FOR NO KEY UPDATE) AS {}",
+        held.join(", "),
+        ident(table),
+        ident("id"),
+        ident(BEFORE)
+    ));
+}
+
+/// The name [`from_before`] gives `column`.
+fn before_name(column: &str) -> String {
+    format!("{BEFORE} {column}")
+}
+
+/// `column`'s value before the update [`from_before`] reads it for, as
+/// its `RETURNING` names it.
+pub fn before(column: &str) -> String {
+    format!("{}.{}", ident(BEFORE), ident(&before_name(column)))
+}
+
+/// Adds `RETURNING` of `columns`, then of `also`, each already SQL, to
+/// `sql`.
+pub fn returning_also<S: AsRef<str>>(sql: &mut String, columns: &[S], also: &[String]) {
+    let mut listed: Vec<String> = columns
+        .iter()
+        .map(|column| ident(column.as_ref()))
+        .collect();
+    listed.extend(also.iter().cloned());
+    sql.push_str(&format!("\nRETURNING {}", listed.join(", ")));
+}
+
 /// `column = CASE WHEN when THEN value ELSE column END`: `column` set to
 /// `value` only when `when` holds, as a patch sets a field it supplied.
 pub fn set_when(column: &str, when: &str, value: &str) -> String {
@@ -752,12 +825,43 @@ pub fn with_removed(
     cascades: &[Cascade<'_>],
     removed: &[(usize, &str, &str)],
 ) -> String {
+    with_removed_giving(delete, cascades, removed, &[])
+}
+
+/// [`with_removed`] of a `delete` that also returns `giving` after `id`,
+/// which the statement gives back after each `id` too: the values a
+/// cache's entries are kept apart by (chunk Q15).
+pub fn with_removed_giving(
+    delete: &str,
+    cascades: &[Cascade<'_>],
+    removed: &[(usize, &str, &str)],
+    giving: &[String],
+) -> String {
+    with_removed_granted(delete, cascades, removed, giving, &[])
+}
+
+/// [`with_removed_giving`] that also takes the OAuth grants of each record
+/// of `granted` it deletes or reaches through `cascades` (area 11, "A
+/// grant follows its owner's record"; chunk K12c): deleted from
+/// `jadpo_grants` in the same statement, and those of a connection whose
+/// provider takes a revocation moved, still sealed, to
+/// `jadpo_grant_revocations` for the tick, as an erasure's are
+/// ([`erase`]), so no sealed token outlives its owner's record.
+pub fn with_removed_granted(
+    delete: &str,
+    cascades: &[Cascade<'_>],
+    removed: &[(usize, &str, &str)],
+    giving: &[String],
+    granted: &[Granted<'_>],
+) -> String {
     let mut parts = vec![format!(
         "{} AS (\n{}\n)",
         ident("expired"),
         indented(delete, "  ")
     )];
-    let reaching = removed.iter().any(|(entity, ..)| *entity > 0) && !cascades.is_empty();
+    let reaching = (removed.iter().any(|(entity, ..)| *entity > 0)
+        || granted.iter().any(|granted| granted.entity > 0))
+        && !cascades.is_empty();
     if reaching {
         let edges: Vec<String> = cascades
             .iter()
@@ -784,8 +888,8 @@ pub fn with_removed(
             edges.join("\n    UNION ALL\n    ")
         ));
     }
-    for (i, (entity, table, column)) in removed.iter().enumerate() {
-        let whose = if reaching {
+    let whose = |entity: usize| {
+        if reaching {
             format!(
                 "SELECT {} FROM {} WHERE {} = {entity}",
                 ident("id"),
@@ -794,19 +898,27 @@ pub fn with_removed(
             )
         } else {
             format!("SELECT {} FROM {}", ident("id"), ident("expired"))
-        };
+        }
+    };
+    for (i, (entity, table, column)) in removed.iter().enumerate() {
         parts.push(format!(
-            "{} AS (\n  DELETE FROM {}\n  WHERE {} IN ({whose})\n)",
+            "{} AS (\n  DELETE FROM {}\n  WHERE {} IN ({})\n)",
             ident(&format!("removed{}", i + 1)),
             ident(table),
             ident(column),
+            whose(*entity),
         ));
     }
+    for (i, granted) in granted.iter().enumerate() {
+        parts.extend(grants_ended(i, granted, &whose(granted.entity)));
+    }
+    let mut given = vec![ident("id")];
+    given.extend(giving.iter().map(|column| ident(column)));
     format!(
         "WITH{} {}\nSELECT {} FROM {}",
         if reaching { " RECURSIVE" } else { "" },
         parts.join(", "),
-        ident("id"),
+        given.join(", "),
         ident("expired")
     )
 }
@@ -943,6 +1055,9 @@ pub struct Keeps<'a> {
     /// to a person: its marked fields are cleared only on a record none of
     /// these holds one the erasure keeps (chunks P4 and P4b).
     pub others: Vec<Other<'a>>,
+    /// For an audited entity, what it rewrites in the history of each
+    /// record it keeps (chunk B16).
+    pub history: Option<KeptHistory>,
 }
 
 /// One of a kept record's own references to a person (area 15, "Records
@@ -972,6 +1087,9 @@ pub struct Own<'a> {
     /// Each column set on the record, to the SQL beside it: a
     /// `Generated.on_change` field, to the operation's time.
     pub set: Vec<(String, String)>,
+    /// For an audited entity, what it rewrites in the history of each
+    /// record it keeps (chunk B16): every marked field it clears is erased.
+    pub history: Option<KeptHistory>,
 }
 
 /// The condition, on a record of `table`, that none of `others` holds a
@@ -1039,6 +1157,329 @@ pub fn audit_purge(entity: &str, cutoff: &str, batch: u32) -> String {
         ident("seq"),
         ident("seq"),
         table = ident("jadpo_audit"),
+    )
+}
+
+/// Which records of an audited entity a delete's cascade reaches (area
+/// 16, "Changes a delete's cascade makes"; chunk B16).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CascadeRead<'a> {
+    /// Those of the entity numbered `entity` among those reached that the
+    /// cascade deletes; of the deleted record's own entity, 0, every one
+    /// but the record itself.
+    Deleted { entity: usize },
+    /// Those one of whose `references`, each a column and the number of
+    /// the entity it refers to, refers to a record the cascade deletes,
+    /// which it keeps with that reference cleared, leaving out those it
+    /// deletes when their entity is numbered `entity` among those reached.
+    Cleared {
+        references: &'a [(String, usize)],
+        entity: Option<usize>,
+    },
+}
+
+/// `columns` of the records of `table` a delete of the record whose `id`
+/// is `$1` reaches as `read` says, through `cascades`, each numbered as a
+/// purge numbers them, however deep they go (a recursive walk, each record
+/// once): read before the delete runs, locked as it will change them, `FOR
+/// UPDATE` where it deletes them and `FOR NO KEY UPDATE` where it clears a
+/// reference.
+pub fn cascade_reach<S: AsRef<str>>(
+    table: &str,
+    columns: &[S],
+    cascades: &[Cascade<'_>],
+    read: CascadeRead<'_>,
+) -> String {
+    let reached = |entity: usize| {
+        format!(
+            "SELECT {} FROM {} WHERE {} = {entity}",
+            ident("id"),
+            ident("reached"),
+            ident("entity")
+        )
+    };
+    let (condition, lock) = match read {
+        CascadeRead::Deleted { entity } => {
+            let mut condition = format!("{} IN ({})", ident("id"), reached(entity));
+            if entity == 0 {
+                condition.push_str(&format!(" AND {} <> $1::uuid", ident("id")));
+            }
+            (condition, "")
+        }
+        CascadeRead::Cleared { references, entity } => {
+            let any: Vec<String> = references
+                .iter()
+                .map(|(column, target)| format!("{} IN ({})", ident(column), reached(*target)))
+                .collect();
+            let mut condition = match any.as_slice() {
+                [one] => one.clone(),
+                _ => format!("({})", any.join(" OR ")),
+            };
+            if let Some(entity) = entity {
+                condition.push_str(&format!(
+                    " AND {} NOT IN ({})",
+                    ident("id"),
+                    reached(entity)
+                ));
+            }
+            (condition, "NO KEY ")
+        }
+    };
+    let walk = if cascades.is_empty() {
+        format!(
+            "{} ({}, {}) AS (\n  SELECT 0, $1::uuid\n)",
+            ident("reached"),
+            ident("entity"),
+            ident("id")
+        )
+    } else {
+        let edges: Vec<String> = cascades
+            .iter()
+            .enumerate()
+            .map(|(i, cascade)| {
+                let alias = ident(&format!("edge{}", i + 1));
+                format!(
+                    "SELECT {} AS \"parent\", {alias}.{} AS \"parent_id\", {} AS \"entity\", {alias}.\"id\" AS \"id\" FROM {} AS {alias}",
+                    cascade.from,
+                    ident(cascade.column),
+                    cascade.to,
+                    ident(cascade.table)
+                )
+            })
+            .collect();
+        format!(
+            "{} ({}, {}) AS (\n  SELECT 0, $1::uuid\n  UNION\n  SELECT \"edge\".\"entity\", \"edge\".\"id\"\n  FROM \"reached\"\n  JOIN (\n    {}\n  ) AS \"edge\" ON \"edge\".\"parent\" = \"reached\".\"entity\" AND \"edge\".\"parent_id\" = \"reached\".\"id\"\n)",
+            ident("reached"),
+            ident("entity"),
+            ident("id"),
+            edges.join("\n    UNION ALL\n    ")
+        )
+    };
+    format!(
+        "WITH RECURSIVE {walk}\nSELECT {}\nFROM {}\nWHERE {condition}\nORDER BY {}\nFOR {lock}UPDATE",
+        idents(columns),
+        ident(table),
+        ident("id"),
+    )
+}
+
+/// `changes`, a `jsonb` array of an entry's changed fields, with each
+/// change `when` holds for (a condition on the change, `"c"`) rewritten as
+/// `rewrite` (an expression of it), in order.
+fn rewritten_changes(changes: &str, cases: &[(String, String)]) -> String {
+    let mut case = String::from("CASE");
+    for (when, rewrite) in cases {
+        case.push_str(&format!("\n      WHEN {when} THEN {rewrite}"));
+    }
+    case.push_str("\n      ELSE \"c\"\n    END");
+    format!(
+        "(\n    SELECT COALESCE(jsonb_agg(\n    {case}\n    ORDER BY \"n\"), '[]'::jsonb)\n    FROM jsonb_array_elements({changes}) WITH ORDINALITY AS \"e\"(\"c\", \"n\")\n  )"
+    )
+}
+
+/// A change of the field called `field`.
+fn change_of(field: &str) -> String {
+    format!("\"c\"->>'field' = {}", crate::text_literal(field))
+}
+
+/// A field's change blanked: its name alone, so its value before and after
+/// read as `none` and nothing counts its copy's time again.
+const BLANKED: &str = "jsonb_build_object('field', \"c\"->'field')";
+
+/// `json ->> since`, the time at `since` (a parameter naming a field) in
+/// the JSON object `json`, before `cutoff`: a value that doesn't read as a
+/// time is never before it, so its row stays as it is.
+fn json_time_before(json: &str, since: &str, cutoff: &str) -> String {
+    format!(
+        "(CASE WHEN pg_input_is_valid({json} ->> {since}::text, 'timestamptz') THEN ({json} ->> {since}::text)::timestamptz END) < {cutoff}"
+    )
+}
+
+/// One batch of an event's or an email's field retention in the outbox
+/// `outbox` (area 15, "On an event's or an email's field"; chunk P13):
+/// each row of the event `event`, a parameter, whose payload holds a
+/// value at `field` and whose `since` reads as a time before `cutoff`, at
+/// most `batch` of them, oldest first, with the value replaced by JSON
+/// `null`, each returning its `id`.
+pub fn outbox_field_expiry(
+    outbox: &str,
+    event: &str,
+    field: &str,
+    since: &str,
+    cutoff: &str,
+    batch: u32,
+) -> String {
+    let payload = ident("payload");
+    format!(
+        "UPDATE {table}\nSET {payload} = jsonb_set({payload}, ARRAY[{field}::text], 'null'::jsonb)\nWHERE {id} IN (\n  SELECT {id}\n  FROM {table}\n  WHERE {event_column} = {event} AND jsonb_typeof({payload} -> {field}::text) <> 'null' AND {due}\n  ORDER BY {emitted}, {id}\n  LIMIT {batch}\n  FOR UPDATE SKIP LOCKED\n)\nRETURNING {id}",
+        table = ident(outbox),
+        id = ident("id"),
+        event_column = ident("event"),
+        emitted = ident("emitted_at"),
+        due = json_time_before(&payload, since, cutoff),
+    )
+}
+
+/// `outbox_field_expiry` over the parked queue messages `parked`: each
+/// parked as the event `event` whose body reads as a JSON object holding
+/// a value at `field`, with the value replaced by JSON `null` in its
+/// body's text; a body that isn't JSON stays as it is.
+pub fn parked_field_expiry(
+    parked: &str,
+    event: &str,
+    field: &str,
+    since: &str,
+    cutoff: &str,
+    batch: u32,
+) -> String {
+    let body = ident("body");
+    let json = format!("{}.{}", ident("b"), ident("j"));
+    let id = format!("{}.{}", ident("m"), ident("id"));
+    format!(
+        "UPDATE {table}\nSET {body} = jsonb_set({body}::jsonb, ARRAY[{field}::text], 'null'::jsonb)::text\nWHERE {plain_id} IN (\n  SELECT {id}\n  FROM {table} AS {m}\n  CROSS JOIN LATERAL (SELECT CASE WHEN pg_input_is_valid({m}.{body}, 'jsonb') THEN {m}.{body}::jsonb END AS {j}) AS {b}\n  WHERE {m}.{event_column} = {event} AND jsonb_typeof({json}) = 'object' AND jsonb_typeof({json} -> {field}::text) <> 'null' AND {due}\n  ORDER BY {m}.{parked_at}, {id}\n  LIMIT {batch}\n  FOR UPDATE OF {m} SKIP LOCKED\n)\nRETURNING {plain_id}",
+        table = ident(parked),
+        plain_id = ident("id"),
+        m = ident("m"),
+        b = ident("b"),
+        j = ident("j"),
+        event_column = ident("event"),
+        parked_at = ident("parked_at"),
+        due = json_time_before(&json, since, cutoff),
+    )
+}
+
+/// One batch of a field's retention in an audited entity's history (area
+/// 16, "A field with its own retention"; chunk B16): each entry of the
+/// entity whose born name is `entity`, a parameter, holding a copy of
+/// `field` kept since before `cutoff`, at most `batch` of them, oldest
+/// first, with each such copy blanked, each returning its `seq`.
+pub fn audit_field_expiry(entity: &str, field: &str, cutoff: &str, batch: u32) -> String {
+    let key = idents(&["entity", "record_id", "seq"]);
+    let due = format!(
+        "{} AND (\"c\"->>'since')::timestamptz < {cutoff}",
+        change_of(field)
+    );
+    format!(
+        "UPDATE {table}\nSET {} = {}\nWHERE ({key}) IN (\n  SELECT {key}\n  FROM {table}\n  WHERE {} = {entity} AND EXISTS (\n    SELECT 1 FROM jsonb_array_elements({}) AS \"e\"(\"c\") WHERE {due}\n  )\n  ORDER BY {}, {}, {}\n  LIMIT {batch}\n  FOR UPDATE SKIP LOCKED\n)\nRETURNING {}",
+        ident("changes"),
+        rewritten_changes(&ident("changes"), &[(due.clone(), BLANKED.to_string())]),
+        ident("entity"),
+        ident("changes"),
+        ident("at"),
+        ident("record_id"),
+        ident("seq"),
+        ident("seq"),
+        table = ident("jadpo_audit"),
+    )
+}
+
+/// `clear`, a field retention's batch returning the `id`s of the records
+/// it cleared the field on, with every copy of `field` the entries of
+/// those records hold blanked in the same statement (chunk B16): the
+/// history of the entity whose born name is `entity`, a parameter.
+pub fn with_history_copies_blanked(clear: &str, entity: &str, field: &str) -> String {
+    format!(
+        "WITH {} AS (\n{}\n), {} AS (\n  UPDATE {}\n  SET {} = {}\n  WHERE {} = {entity} AND {} IN (SELECT {} FROM {}) AND {} @> jsonb_build_array(jsonb_build_object('field', {}::text))\n)\nSELECT {} FROM {}",
+        ident("cleared"),
+        indented(clear, "  "),
+        ident("copies"),
+        ident("jadpo_audit"),
+        ident("changes"),
+        rewritten_changes(
+            &ident("changes"),
+            &[(change_of(field), BLANKED.to_string())]
+        ),
+        ident("entity"),
+        ident("record_id"),
+        ident("id"),
+        ident("cleared"),
+        ident("changes"),
+        crate::text_literal(field),
+        ident("id"),
+        ident("cleared"),
+    )
+}
+
+/// What an erasure rewrites in the history of each audited record it keeps
+/// (area 16, "Erasure and the records it keeps"; chunk B16): every value of
+/// a reference that names a record it deletes, and every value of the
+/// marked fields it clears, become [`jadpo_std::audit::ERASED`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptHistory {
+    /// The entity's born name, as a parameter.
+    pub born: String,
+    /// Each reference field, by name, with the number of the entity whose
+    /// erased records' `id`s its values are erased where they name.
+    pub references: Vec<(String, usize)>,
+    /// The marked fields it clears, by name.
+    pub clears: Vec<String>,
+}
+
+/// The common table expression called `name` rewriting the entries of the
+/// records `kept` finds (a query giving each one's `"id"` and whether its
+/// marked fields are cleared, `"cleared"`) as `history` says.
+fn kept_history(name: &str, history: &KeptHistory, kept: &str) -> String {
+    let erased_text = crate::text_literal(jadpo_std::audit::ERASED);
+    let naming = |side: &str, entity: usize| {
+        format!(
+            "CASE WHEN \"c\"->>'{side}' IN (SELECT {}::text FROM {} WHERE {} = {entity}) THEN to_jsonb({erased_text}::text) ELSE \"c\"->'{side}' END",
+            ident("id"),
+            ident("erased"),
+            ident("entity")
+        )
+    };
+    let any = |side: &str| {
+        format!(
+            "CASE WHEN jsonb_typeof(\"c\"->'{side}') = 'string' THEN to_jsonb({erased_text}::text) ELSE \"c\"->'{side}' END"
+        )
+    };
+    let mut cases = Vec::new();
+    for (field, entity) in &history.references {
+        cases.push((
+            change_of(field),
+            format!(
+                "\"c\" || jsonb_build_object('before', {}, 'after', {})",
+                naming("before", *entity),
+                naming("after", *entity)
+            ),
+        ));
+    }
+    if !history.clears.is_empty() {
+        let names: Vec<String> = history
+            .clears
+            .iter()
+            .map(|field| crate::text_literal(field))
+            .collect();
+        cases.push((
+            format!(
+                "{}.{} AND \"c\"->>'field' IN ({})",
+                ident("kept"),
+                ident("cleared"),
+                names.join(", ")
+            ),
+            format!(
+                "\"c\" || jsonb_build_object('before', {}, 'after', {})",
+                any("before"),
+                any("after")
+            ),
+        ));
+    }
+    format!(
+        "{} AS (\n  UPDATE {} AS {}\n  SET {} = {}\n  FROM (\n{}\n  ) AS {}\n  WHERE {}.{} = {} AND {}.{} = {}.{}\n)",
+        ident(name),
+        ident("jadpo_audit"),
+        ident("entry"),
+        ident("changes"),
+        rewritten_changes(&format!("{}.{}", ident("entry"), ident("changes")), &cases),
+        indented(kept, "    "),
+        ident("kept"),
+        ident("entry"),
+        ident("entity"),
+        history.born,
+        ident("entry"),
+        ident("record_id"),
+        ident("kept"),
+        ident("id"),
     )
 }
 
@@ -1184,6 +1625,79 @@ pub struct Erase<'a> {
     /// two tables are in this store: each person it erases leaves them
     /// (area 16, "The log").
     pub flags: Option<&'a str>,
+    /// The records it deletes that own OAuth grants (area 11, "OAuth
+    /// grants"; chunk K12), whose grants go with them.
+    pub grants: &'a [Granted<'a>],
+}
+
+/// The records of the entity numbered `entity` own grants through
+/// `connections` (chunk K12): an erasure deletes them, and moves those of
+/// `revocable`, whose provider takes a revocation, to
+/// `jadpo_grant_revocations` at `now`, their tokens as they were sealed, for
+/// the runtime to revoke once it commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Granted<'a> {
+    pub entity: usize,
+    pub connections: &'a [String],
+    pub revocable: &'a [String],
+    pub now: &'a str,
+}
+
+/// The parts of a statement that end the OAuth grants of the records
+/// `whose` selects, the `i`th such: each grant of `granted`'s connections
+/// deleted, and those of its revocable ones moved, as they were sealed, to
+/// `jadpo_grant_revocations` from `now` (chunks K12 and K12c).
+fn grants_ended(i: usize, granted: &Granted<'_>, whose: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let ended = format!("grants_ended{}", i + 1);
+    parts.push(format!(
+        "{} AS (\n  DELETE FROM {}\n  WHERE {} IN ({}) AND {} IN ({})\n  RETURNING {}, {}, {}, {}, {}\n)",
+        ident(&ended),
+        ident(jadpo_std::system::GRANTS.table),
+        ident("owner"),
+        whose,
+        ident("connection"),
+        text_list(granted.connections),
+        ident("id"),
+        ident("connection"),
+        ident("owner"),
+        ident("access_token"),
+        ident("refresh_token"),
+    ));
+    if !granted.revocable.is_empty() {
+        let now = granted.now;
+        parts.push(format!(
+            "{} AS (\n  INSERT INTO {} ({}, {}, {}, {}, {}, {}, {}, {})\n  SELECT {}, {}, {}, {}, {}, {now}, 0, {now} FROM {}\n  WHERE {} IN ({})\n)",
+            ident(&format!("grants_revoking{}", i + 1)),
+            ident(jadpo_std::system::GRANT_REVOCATIONS.table),
+            ident("id"),
+            ident("connection"),
+            ident("owner"),
+            ident("access_token"),
+            ident("refresh_token"),
+            ident("since"),
+            ident("attempts"),
+            ident("next_at"),
+            ident("id"),
+            ident("connection"),
+            ident("owner"),
+            ident("access_token"),
+            ident("refresh_token"),
+            ident(&ended),
+            ident("connection"),
+            text_list(granted.revocable),
+        ));
+    }
+    parts
+}
+
+/// `values` as a list of SQL text literals, each escaped: `'a', 'b'`.
+fn text_list(values: &[String]) -> String {
+    values
+        .iter()
+        .map(|value| format!("'{}'", value.replace('\'', "''")))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// One person's erasure in one store (area 15, "Erasure"; chunks P3 and
@@ -1218,6 +1732,7 @@ pub fn erase(erasure: Erase<'_>) -> String {
         people,
         keys,
         flags,
+        grants,
     } = erasure;
     let mut parts = vec![walk(root, tables, follows)];
     for (i, keep) in keeps.iter().enumerate() {
@@ -1284,6 +1799,14 @@ pub fn erase(erasure: Erase<'_>) -> String {
                 None => set.push(set_when(column, &anonymising.join(" OR "), "NULL")),
             }
         }
+        // Whether a record it keeps has its marked fields cleared, as the
+        // history's rewrite asks it.
+        let cleared_when = match &last {
+            _ if keep.clears.is_empty() => "FALSE".to_string(),
+            Some(last) => last.clone(),
+            None if every => "TRUE".to_string(),
+            None => format!("({})", anonymising.join(" OR ")),
+        };
         set.extend(
             keep.set
                 .iter()
@@ -1306,12 +1829,46 @@ pub fn erase(erasure: Erase<'_>) -> String {
                 erased(entity)
             ));
         }
+        // The history of each record it keeps, read from the same
+        // snapshot as the change.
+        if let Some(history) = &keep.history {
+            let kept = format!(
+                "SELECT {}, {cleared_when} AS {}\nFROM {}\nWHERE {condition}",
+                ident("id"),
+                ident("cleared"),
+                ident(keep.table)
+            );
+            parts.push(kept_history(
+                &format!("kept_history{}", i + 1),
+                history,
+                &kept,
+            ));
+        }
         parts.push(format!(
             "{} AS (\n  UPDATE {}\n  SET {}\n  WHERE {condition}\n)",
             ident(&format!("kept{}", i + 1)),
             ident(keep.table),
             set.join(",\n    ")
         ));
+    }
+    // A person's own record kept field by field keeps its history, every
+    // marked field it clears erased in it.
+    for own in own {
+        if let Some(history) = &own.history {
+            let kept = format!(
+                "SELECT {}, TRUE AS {}\nFROM {}\nWHERE {} IN ({})",
+                ident("id"),
+                ident("cleared"),
+                ident(tables[own.entity]),
+                ident("id"),
+                erased(own.entity)
+            );
+            parts.push(kept_history(
+                &format!("own_history{}", own.entity),
+                history,
+                &kept,
+            ));
+        }
     }
     for (i, (entity, table, column)) in signed_in.iter().enumerate() {
         parts.push(format!(
@@ -1321,6 +1878,12 @@ pub fn erase(erasure: Erase<'_>) -> String {
             ident(column),
             erased(*entity)
         ));
+    }
+    // Each record's OAuth grants go with it, those a provider revokes
+    // kept to be revoked once it commits (area 15, "What erasure reaches";
+    // chunk K12).
+    for (i, granted) in grants.iter().enumerate() {
+        parts.extend(grants_ended(i, granted, &erased(granted.entity)));
     }
     // An audited record's history goes with it (area 16, "Audit trail";
     // chunk B11): each of `audited`, the number of an entity and its born
@@ -1571,6 +2134,17 @@ pub fn reseal_count(table: &str, column: &str) -> String {
     )
 }
 
+/// Whether a value of a sealed column sealed with neither `$1`'s key nor
+/// `$2`'s is among its first and last `sample` values by `id`: a row if so.
+/// Each end reads the primary key's index, so the statement stays quick
+/// however large the table.
+pub fn reseal_probe(table: &str, column: &str, sample: u32) -> String {
+    let (table, column) = (crate::ident(table), crate::ident(column));
+    format!(
+        "SELECT 1 FROM ((SELECT {column} AS \"sealed\" FROM {table} WHERE {column} IS NOT NULL ORDER BY \"id\" LIMIT {sample}) UNION ALL (SELECT {column} FROM {table} WHERE {column} IS NOT NULL ORDER BY \"id\" DESC LIMIT {sample})) AS \"sampled\" WHERE substring(\"sealed\" FROM 3 FOR 4) IS DISTINCT FROM $1 AND substring(\"sealed\" FROM 3 FOR 4) IS DISTINCT FROM $2 LIMIT 1"
+    )
+}
+
 /// `EXISTS (SELECT 1 FROM <table> WHERE <table>.<column> =
 /// <outer>.<outer_column> AND <tests>)`, `NOT EXISTS` when `negated`: the
 /// related records a condition asks for (area 6, "Filtering by a related
@@ -1607,6 +2181,110 @@ pub fn joined(parts: &[String], and: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An update reads, in its own statement and locked, the values it
+    /// replaces under names no field takes, and gives them back after
+    /// what it gives of the row (area 5, "What a change clears"; chunk
+    /// Q15).
+    #[test]
+    fn an_update_reads_the_values_it_replaces_in_its_own_statement() {
+        let mut sql = update("product", &[equal("category_id", "$2")]);
+        from_before(
+            &mut sql,
+            "product",
+            &["category_id".to_string(), "id".to_string()],
+            "$1",
+        );
+        where_clause(&mut sql, &[equal("id", "$1")], "");
+        returning_also(
+            &mut sql,
+            &["id", "category_id"],
+            &[before("category_id"), before("id")],
+        );
+        assert_eq!(
+            sql,
+            "UPDATE \"product\"\nSET \"category_id\" = $2\nFROM (SELECT \"category_id\" AS \"jadpo before category_id\", \"id\" AS \"jadpo before id\" FROM \"product\" WHERE \"id\" = $1 FOR NO KEY UPDATE) AS \"jadpo before\"\nWHERE \"id\" = $1\nRETURNING \"id\", \"category_id\", \"jadpo before\".\"jadpo before category_id\", \"jadpo before\".\"jadpo before id\""
+        );
+    }
+
+    /// The tenants a caller belongs to, through each membership.
+    #[test]
+    fn the_tenants_a_caller_belongs_to_are_each_memberships() {
+        assert_eq!(
+            tenants_of(&[
+                ("seat", "company_id", "user_id"),
+                ("guest", "company_id", "member_id")
+            ]),
+            "SELECT \"company_id\" FROM \"seat\" WHERE \"user_id\" = $1\nUNION\nSELECT \"company_id\" FROM \"guest\" WHERE \"member_id\" = $1"
+        );
+    }
+
+    /// A delete taking someone's sign-in state gives back what else its
+    /// delete returns after each `id`.
+    #[test]
+    fn a_delete_with_its_sign_in_state_gives_back_what_it_removed() {
+        let sql = with_removed_giving(
+            "DELETE FROM \"member\" WHERE \"id\" = $1 RETURNING \"id\", \"team_id\"",
+            &[],
+            &[(0, "session", "member_id")],
+            &["team_id".to_string()],
+        );
+        assert!(
+            sql.ends_with("\nSELECT \"id\", \"team_id\" FROM \"expired\""),
+            "{sql}"
+        );
+    }
+
+    /// What a delete's cascade reads of an audited entity (chunk B16): the
+    /// records the walk from `$1` reaches, locked as the delete changes
+    /// them, the deleted record's own entity's but the record itself.
+    #[test]
+    fn a_cascade_reads_what_it_reaches_however_deep() {
+        let cascades = [
+            Cascade {
+                from: 0,
+                to: 1,
+                table: "folder",
+                column: "owner_id",
+            },
+            Cascade {
+                from: 1,
+                to: 1,
+                table: "folder",
+                column: "parent_id",
+            },
+        ];
+        let deleted = cascade_reach(
+            "folder",
+            &["id", "title"],
+            &cascades,
+            CascadeRead::Deleted { entity: 1 },
+        );
+        assert!(
+            deleted.starts_with("WITH RECURSIVE \"reached\""),
+            "{deleted}"
+        );
+        assert!(
+            deleted.ends_with("WHERE \"id\" IN (SELECT \"id\" FROM \"reached\" WHERE \"entity\" = 1)\nORDER BY \"id\"\nFOR UPDATE"),
+            "{deleted}"
+        );
+        let own = cascade_reach("owner", &["id"], &[], CascadeRead::Deleted { entity: 0 });
+        assert!(own.contains("AND \"id\" <> $1::uuid"), "{own}");
+        let references = [("owner_id".to_string(), 0), ("folder_id".to_string(), 1)];
+        let cleared = cascade_reach(
+            "review",
+            &["id"],
+            &cascades,
+            CascadeRead::Cleared {
+                references: &references,
+                entity: None,
+            },
+        );
+        assert!(
+            cleared.ends_with("WHERE (\"owner_id\" IN (SELECT \"id\" FROM \"reached\" WHERE \"entity\" = 0) OR \"folder_id\" IN (SELECT \"id\" FROM \"reached\" WHERE \"entity\" = 1))\nORDER BY \"id\"\nFOR NO KEY UPDATE"),
+            "{cleared}"
+        );
+    }
 
     #[test]
     fn a_page_starts_after_its_cursor_in_each_direction() {

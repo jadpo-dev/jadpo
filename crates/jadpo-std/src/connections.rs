@@ -76,6 +76,13 @@ impl Connection {
     }
 }
 
+/// The name of the Worker's D1 binding a `Driver.d1` connection is reached
+/// through (area 14, "The Wrangler file"; chunk Q20): its name in capitals,
+/// `MAIN` for `main`.
+pub fn d1_binding(connection: &str) -> String {
+    connection.to_ascii_uppercase()
+}
+
 /// A connection's driver (area 11, "Capabilities"): a built-in one,
 /// `driver: Driver.x`, or the package driver, `package: X.vN`, each with
 /// the settings it is built from, settings by their numbers in the plan's
@@ -88,6 +95,11 @@ pub enum ConnectionDriver {
     /// development and tests give a database. `tls` is how it is secured
     /// (area 5, "PostgreSQL over TLS"; chunk 8.1n).
     Postgres { url: Option<u32>, tls: DatabaseTls },
+    /// `Driver.d1`, a store on Cloudflare's D1, SQLite (area 5, "Actions
+    /// on D1"; chunk Q20): the Worker's D1 binding named after the
+    /// connection ([`d1_binding`]), and the store's tables as the driver
+    /// reads them. It takes no setting.
+    D1 { tables: crate::sqlite::Tables },
     /// `Driver.redis`, a cache and a store rate limits are counted in
     /// (area 16): its `url:` setting.
     Redis { url: Option<u32> },
@@ -117,6 +129,10 @@ pub enum ConnectionDriver {
     /// `Driver.cloudflare_queues`, a queue whose batches Cloudflare pushes
     /// to the app's consumer on Workers (area 11, "Queues"; chunk 7.7c2).
     CloudflareQueues(CloudflareQueue),
+    /// `Driver.cloudflare_queues` naming a queue the app publishes to
+    /// (area 12, "Publishing events outward"; chunk J5): the Worker's
+    /// producer binding that sends to it.
+    CloudflareQueueProducer(crate::publishing::QueueProducer),
     /// `Driver.cloudflare_rate_limits`, Cloudflare's rate-limiting binding,
     /// a store `rate_limits:` counts route rate limits in on Workers (area
     /// 16, "Rate limits"; chunk 8.2m2): the first of the namespaces its
@@ -140,8 +156,15 @@ impl ConnectionDriver {
         match self {
             ConnectionDriver::Disk { .. } | ConnectionDriver::Memory => vec![Target::Native],
             ConnectionDriver::CloudflareQueues(_)
+            | ConnectionDriver::CloudflareQueueProducer(_)
             | ConnectionDriver::CloudflareRateLimits { .. } => vec![Target::Workers],
-            ConnectionDriver::Package(plan) if plan.address == Address::Unknown => {
+            // A Worker's binding in a deployable, which `jadpo check`
+            // refuses natively; natively, `jadpo dev` and tests run it on
+            // workerd's local D1, which their hosts give (chunk Q20).
+            ConnectionDriver::D1 { .. } => EVERY_TARGET.to_vec(),
+            ConnectionDriver::Package(plan)
+                if matches!(plan.address, Address::Service | Address::Unknown) =>
+            {
                 vec![Target::Native]
             }
             ConnectionDriver::Postgres { .. }
@@ -159,13 +182,15 @@ impl ConnectionDriver {
     pub fn name(&self) -> &'static str {
         match self {
             ConnectionDriver::Postgres { .. } => "Driver.postgres",
+            ConnectionDriver::D1 { .. } => "Driver.d1",
             ConnectionDriver::Redis { .. } => "Driver.redis",
             ConnectionDriver::Memory => "Driver.memory",
             ConnectionDriver::Disk { .. } => "Driver.disk",
             ConnectionDriver::S3(_) => "Driver.s3",
             ConnectionDriver::Smtp(_) => "Driver.smtp",
             ConnectionDriver::OpenAiCompatible { .. } => "Driver.openai_compatible",
-            ConnectionDriver::CloudflareQueues(_) => "Driver.cloudflare_queues",
+            ConnectionDriver::CloudflareQueues(_)
+            | ConnectionDriver::CloudflareQueueProducer(_) => "Driver.cloudflare_queues",
             ConnectionDriver::CloudflareRateLimits { .. } => "Driver.cloudflare_rate_limits",
             ConnectionDriver::Webhook(_) => "Driver.webhook",
             ConnectionDriver::Package(_) => "package",
@@ -215,8 +240,10 @@ impl ConnectionDriver {
                 .chain([target.secret])
                 .collect(),
             ConnectionDriver::Disk { .. }
+            | ConnectionDriver::D1 { .. }
             | ConnectionDriver::Memory
             | ConnectionDriver::CloudflareQueues(_)
+            | ConnectionDriver::CloudflareQueueProducer(_)
             | ConnectionDriver::CloudflareRateLimits { .. } => Vec::new(),
             ConnectionDriver::Package(plan) => {
                 let credential = plan
@@ -327,12 +354,31 @@ pub fn packages(table: &[Connection]) -> impl Iterator<Item = (u32, &str, &Conne
 }
 
 /// The connections in `table` that publish events outward (area 12,
-/// "Where events travel"): every `Driver.webhook` connection, by name.
-pub fn webhooks(table: &[Connection]) -> impl Iterator<Item = &str> {
+/// "Where events travel"): every `Driver.webhook` connection, and every
+/// queue on Cloudflare Queues the app publishes to (chunk J5), by name.
+pub fn publishers(table: &[Connection]) -> impl Iterator<Item = &str> {
     table
         .iter()
-        .filter(|connection| matches!(connection.driver, ConnectionDriver::Webhook(_)))
+        .filter(|connection| {
+            matches!(
+                connection.driver,
+                ConnectionDriver::Webhook(_) | ConnectionDriver::CloudflareQueueProducer(_)
+            )
+        })
         .map(|connection| connection.name.as_str())
+}
+
+/// The queues on Cloudflare Queues the app publishes to (chunk J5): each
+/// a producer in a Worker's Wrangler file.
+pub fn queue_producers(
+    table: &[Connection],
+) -> impl Iterator<Item = &crate::publishing::QueueProducer> {
+    table
+        .iter()
+        .filter_map(|connection| match &connection.driver {
+            ConnectionDriver::CloudflareQueueProducer(producer) => Some(producer),
+            _ => None,
+        })
 }
 
 /// The Redis connections in `table`, by name: what a test's host and
@@ -386,7 +432,9 @@ mod tests {
             address,
             credential: None,
             credential_header: None,
+            credential_field: None,
             request_id_header: None,
+            trace_context: false,
             headers: Vec::new(),
             protocol: crate::provider::Protocol::JsonHttp,
             aws: None,
@@ -397,6 +445,7 @@ mod tests {
             sandbox: Vec::new(),
             host_fills: Vec::new(),
             max_concurrent: None,
+            service: None,
         }))
     }
 
@@ -421,6 +470,15 @@ mod tests {
             }),
         );
         assert!(queue.runs_on(Target::Workers) && !queue.runs_on(Target::Native));
+        let producer = Connection::new(
+            "partner_queue",
+            ConnectionDriver::CloudflareQueueProducer(crate::publishing::QueueProducer {
+                queue: "parcel-events".into(),
+                binding: crate::publishing::producer_binding("partner_queue"),
+            }),
+        );
+        assert!(producer.runs_on(Target::Workers) && !producer.runs_on(Target::Native));
+        assert_eq!(producer.driver.name(), "Driver.cloudflare_queues");
         let limits = Connection::new(
             "limits",
             ConnectionDriver::CloudflareRateLimits { namespace: 1001 },
@@ -429,7 +487,7 @@ mod tests {
         assert!(limits.driver.settings().is_empty());
         let api = Connection::new("couriers", package(Address::Setting(0)));
         assert_eq!(api.targets, EVERY_TARGET);
-        let service = Connection::new("pdfs", package(Address::Unknown));
+        let service = Connection::new("pdfs", package(Address::Service));
         assert_eq!(service.targets, [Target::Native]);
         let mail = Connection::new(
             "mail",

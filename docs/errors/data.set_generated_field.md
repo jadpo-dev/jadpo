@@ -240,6 +240,53 @@ action jot_down(title: Note.title, at: Note.written_at) -> Note {
 `written_at` is now set by whoever calls the action, with the value they
 choose.
 
+**If a client makes the record's `id`**, such as a phone that creates
+records while offline, say so on the entity's `id`, and map a taken id
+in the create's `conflict:`
+([Ids the client makes](../language/05-data.md#ids-the-client-makes)).
+Only a create gives it; nothing changes it afterwards:
+
+```jadpo fragment
+entity Note {
+    id: Uuid {
+        supplied: true
+    }
+    title: Title
+}
+```
+
+```jadpo check project=e-set-generated-fix-4 hidden
+type Title = Text {
+    max_length: 80
+}
+
+type NoteIdTaken = Failure {
+    kind: FailureKind.conflict
+}
+
+entity Note {
+    id: Uuid {
+        supplied: true
+    }
+    title: Title
+}
+
+action jot_down(note_id: Note.id, title: Note.title) fails NoteIdTaken -> Note {
+    return attempt Note.create {
+        set: {
+            id: note_id
+            title: title
+        }
+        conflict: {
+            Note.id: NoteIdTaken
+        }
+    }
+}
+```
+
+Each new note now keeps the id its client made, and a create with an id
+another note holds fails `NoteIdTaken`.
+
 ## Related
 
 - [Fields and their settings](../language/05-data.md#fields-and-their-settings)

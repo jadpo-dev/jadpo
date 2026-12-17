@@ -39,7 +39,7 @@ Why [Geospatial](../20-geospatial.md) is the way it is: the decisions behind it,
   the list read as its `points`; a `Polygon` is the application's own
   edit. `jadpo suggest` leaves the shape to the error, as it is only ever
   a type's whole. `Feature` and `FeatureCollection` are in release 0.1.0
-  beside the others, so 259 standard types are built, and
+  beside the others, among the 260 standard types built, and
   `type.type_argument_count` lists them beside `List`, `Set`, `Map` and
   `Range`.
 

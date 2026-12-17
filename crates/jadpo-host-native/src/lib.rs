@@ -64,16 +64,21 @@
     )
 )]
 
+pub mod control;
 pub mod deployable;
+mod deployable_services;
 pub mod dns;
 pub mod fetch;
 pub mod files;
 pub mod http;
 mod instance;
+pub mod services;
 mod signals;
 pub mod spamassassin;
+pub mod supervisor;
 pub mod tls;
 mod tracked;
+pub mod unsent;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -306,6 +311,9 @@ pub struct NativeHost {
     /// `jadpo dev`'s call log, which keeps each provider call with its
     /// values (chunk 7.2d).
     call_log: Option<CallLog>,
+    /// The address of each service Jadpo runs, by connection (chunk K11),
+    /// as whoever started them hands them over.
+    services: Option<services::Addresses>,
     /// Where each request's timeline goes, when every invocation keeps
     /// one, as `jadpo dev`'s do (chunk E0).
     timelines: Option<Timelines>,
@@ -422,6 +430,16 @@ impl NativeHost {
         self
     }
 
+    /// Fetches what the runtime asks for on its own account through
+    /// `outbound`: a test's [`fetch::Outward::reaching`], under the same
+    /// guard but for the one host it stands in for. Never built outside a
+    /// test.
+    #[cfg(any(test, feature = "test-outbound"))]
+    pub fn with_outbound(mut self, outbound: fetch::Outward) -> NativeHost {
+        self.outbound = outbound;
+        self
+    }
+
     /// Adds store `name`, a PostgreSQL database, in place of the one the
     /// factory built for it: `jadpo dev`'s, which it chooses itself, and a
     /// test's.
@@ -483,6 +501,14 @@ impl NativeHost {
     /// Keeps each provider call with its values in `log` (chunk 7.2d).
     pub fn with_call_log(mut self, log: Rc<dyn jadpo_runtime::call_log::CallLog>) -> NativeHost {
         self.call_log = Some(CallLog(log));
+        self
+    }
+
+    /// Hands each connection to a service Jadpo runs the address in
+    /// `addresses`, which whoever starts the services keeps current
+    /// (chunk K11).
+    pub fn with_services(mut self, addresses: services::Addresses) -> NativeHost {
+        self.services = Some(addresses);
         self
     }
 
@@ -552,6 +578,10 @@ impl Host for NativeHost {
         self.call_log.as_ref().map(|log| log.0.as_ref())
     }
 
+    fn service_address(&self, connection: &str) -> Option<String> {
+        self.services.as_ref()?.get(connection)
+    }
+
     fn keeps_timelines(&self) -> bool {
         self.timelines.is_some()
     }
@@ -576,8 +606,8 @@ impl Host for NativeHost {
     fn database(&self, store: &str) -> Option<&dyn Database> {
         self.stores
             .get(store)
-            .or_else(|| self.drivers.database(store))
             .map(|store| store as &dyn Database)
+            .or_else(|| self.drivers.store(store))
     }
 
     /// HTTPS to public addresses only ([`fetch::Outward`]).

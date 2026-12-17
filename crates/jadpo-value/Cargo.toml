@@ -60,5 +60,10 @@ x509-parser.workspace = true
 rsa.workspace = true
 p256.workspace = true
 
+[dev-dependencies]
+# A calendar file read back by a parser Jadpo didn't write (area 19, "Calendar
+# files").
+ical.workspace = true
+
 [lints]
 workspace = true

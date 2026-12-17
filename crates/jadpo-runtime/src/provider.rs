@@ -91,6 +91,10 @@ pub struct Reading {
     /// The header the provider's answers carry a request ID in, as its
     /// package's `request_id_header:` names it, in lowercase (chunk O2).
     pub request_id: Option<String>,
+    /// Whether a success is read whole as `Bytes` (area 11, "Decoding";
+    /// chunk C6c): its body, whatever it holds, carried as the JSON text
+    /// of its Base64, as Jadpo's contract writes `Bytes`.
+    pub whole: bool,
 }
 
 /// What a provider rejecting a call's credential, a `401` or `403`, means
@@ -104,6 +108,12 @@ pub enum Rejected {
     /// credential's meaning, and a call's that sends none.
     #[default]
     Misconfigured,
+    /// An OAuth grant's access token was refused (area 11, "Calling with
+    /// a grant"; chunk K12b): a `401` is the grant's, read as
+    /// `grant_revoked`, which the call renews the grant for and sends
+    /// again, once, before it ends the grant; a `403` is the connection's
+    /// still.
+    Grant,
 }
 
 /// An AWS error type as the failure code it names: what follows its
@@ -259,7 +269,16 @@ impl fmt::Debug for Response {
 /// driver classifies it.
 pub fn classify(request: &Request, response: &Response) -> Answer {
     if response.body.len() > MOST_ANSWER {
-        return Answer::Unknown;
+        return if request.reading.whole {
+            Answer::TooLong
+        } else {
+            Answer::Unknown
+        };
+    }
+    // An answer read whole (chunk C6c): a success's body is the value,
+    // whatever it holds, carried as its Base64's JSON text.
+    if request.reading.whole && (200..=299).contains(&response.status) {
+        return Answer::Wire(Rc::from(whole_answer(&response.body)));
     }
     let text = String::from_utf8_lossy(&response.body);
     let json = if text.trim().is_empty() {
@@ -316,7 +335,10 @@ pub fn classify(request: &Request, response: &Response) -> Answer {
         300..=399 => Answer::Misconfigured,
         // A rejected credential, as its source says (chunk 10.3f).
         401 | 403 => match reading.rejected {
-            Rejected::Misconfigured => Answer::Misconfigured,
+            Rejected::Grant if response.status == 401 => {
+                Answer::Failed(jadpo_std::http::GRANT_REVOKED_CONDITION.to_string())
+            }
+            Rejected::Misconfigured | Rejected::Grant => Answer::Misconfigured,
         },
         // It did nothing: sending it again is safe, after the wait it
         // asks for, if any (chunk 7.2c2).
@@ -334,6 +356,22 @@ pub fn classify(request: &Request, response: &Response) -> Answer {
         // A server's error may come after it acted.
         _ => Answer::Unknown,
     }
+}
+
+/// `body`, an answer read whole, as the JSON text it is carried, recorded
+/// and faked as (chunk C6c): its Base64 in a string, as Jadpo's contract
+/// writes `Bytes`.
+pub fn whole_answer(body: &[u8]) -> String {
+    format!("\"{}\"", jadpo_value::encoding::to_base64(body))
+}
+
+/// What a fault says of `name`, a call whose answer read whole was longer
+/// than [`MOST_ANSWER`] (chunk C6c).
+pub fn too_long(name: &str) -> String {
+    format!(
+        "{name} answered more than the {} MB an answer read whole may hold, so it wasn't read",
+        MOST_ANSWER >> 20
+    )
 }
 
 /// The wait a refusal's `Retry-After` asks for, in milliseconds: a whole
@@ -501,6 +539,8 @@ impl Credentials {
         // A setting's credential, the connection's for every call.
         let setting = |at: usize| match package(at)?.credential?.source {
             CredentialSource::Setting { secret, key_id } => Some((secret, key_id)),
+            // A grant's token is read for each call, from its owner's store.
+            CredentialSource::Grant { .. } => None,
         };
         Credentials {
             held: (0..table.len())
@@ -628,6 +668,9 @@ pub(crate) fn credential<'a>(
                 rejected: Rejected::Misconfigured,
             }))
         }
+        // Read for each call by [`made`], from the grant it names; nothing
+        // else calls through a grant.
+        CredentialSource::Grant { .. } => Err(Unready::Misconfigured),
     }
 }
 
@@ -878,6 +921,19 @@ pub fn whole_site(number: u32) -> CallSite {
 /// of the settings its address reads from what `ctx` reaches: a test's
 /// own, else the ones the program started with (chunk 7.9e).
 pub async fn call(ctx: &mut Ctx<'_>, calling: Calling<'_>, input: Option<Value>) -> Done {
+    call_for(ctx, calling, input, None).await
+}
+
+/// [`call`] through a connection whose credential is an OAuth grant, with
+/// the grant of `owner`, the record its `on_behalf_of:` names (area 11,
+/// "Calling with a grant"; chunk K12b); a package action's own operation
+/// uses the grant its action was called with.
+pub async fn call_for(
+    ctx: &mut Ctx<'_>,
+    calling: Calling<'_>,
+    input: Option<Value>,
+    owner: Option<[u8; 16]>,
+) -> Done {
     let started = ctx.started();
     let Some(providers) = calling.plan.providers(&started) else {
         return Done::Fault(FaultKind::Defect(
@@ -914,11 +970,41 @@ pub async fn call(ctx: &mut Ctx<'_>, calling: Calling<'_>, input: Option<Value>)
         }
         other => other,
     };
-    made(ctx, &providers, number, input, &settings, calling.site).await
+    let grants = calling
+        .plan
+        .routes
+        .and_then(|routes| routes.identity.as_ref())
+        .and_then(|identity| identity.grants.as_ref());
+    let owner = owner.or_else(|| ctx.package_owner());
+    let done = made(
+        ctx,
+        &providers,
+        number,
+        input,
+        &settings,
+        calling.site,
+        (grants, owner),
+    )
+    .await;
+    // What it answered, for `jadpo test new --from` (chunk E0c).
+    if ctx.watching()
+        && let Some((_, op, connection)) = providers.numbered(number)
+    {
+        let answer = match &done {
+            Done::Value(value) => Some(Ok(value.clone())),
+            Done::Failed(failure) => Some(Err(failure.code.clone())),
+            Done::Fault(_) => None,
+        };
+        if let Some(answer) = answer {
+            ctx.timeline_called(format!("{connection}.{}", op.name), answer);
+        }
+    }
+    done
 }
 
 /// [`call`] of the operation numbered `number`, with `providers` and the
 /// values `settings` gives the settings [`settings_read`] names.
+#[allow(clippy::too_many_arguments)]
 async fn made(
     ctx: &mut Ctx<'_>,
     providers: &Providers<'_>,
@@ -926,11 +1012,25 @@ async fn made(
     input: Option<Value>,
     settings: &[(u32, Value)],
     site: Site<'_>,
+    (grants, owner): (Option<&jadpo_std::http::GrantsPlan>, Option<[u8; 16]>),
 ) -> Done {
     let Some((plan, op, connection)) = providers.numbered(number) else {
         return Done::Fault(FaultKind::Defect(
             "a provider's operation the plan doesn't have".into(),
         ));
+    };
+    // A published event's call is safe to send again whatever its
+    // operation says, since its message carries the event's id (chunk
+    // J5b): no answer is tried again, never parked.
+    let again;
+    let op = if site.call.again && op.repeat == Repeat::Unkeyed {
+        again = OperationPlan {
+            repeat: Repeat::Safe,
+            ..op.clone()
+        };
+        &again
+    } else {
+        op
     };
     let operation = op.name.as_str();
     let name = format!("{connection}.{operation}");
@@ -941,9 +1041,49 @@ async fn made(
         input.clone().unwrap_or(Value::Unit),
         op.repeat,
     );
+    // A grant's access token, read from its owner's store and renewed
+    // there before the request is made (area 11, "Calling with a grant";
+    // chunk K12b).
+    let grant = match plan.credential.map(|credential| credential.source) {
+        Some(CredentialSource::Grant { grant }) => {
+            let Some(owner) = owner else {
+                return Done::Fault(FaultKind::Defect(format!(
+                    "`{connection}.{operation}` was called through a grant naming no owner"
+                )));
+            };
+            let Some(found) =
+                grants.and_then(|grants| crate::grant_calls::Grant::of(grants, grant, owner))
+            else {
+                return Done::Fault(FaultKind::Defect(
+                    "a grant connection the plan doesn't have".into(),
+                ));
+            };
+            Some(found)
+        }
+        _ => None,
+    };
+    let mut held = None;
+    if let Some(grant) = grant {
+        match crate::boxed(|| crate::grant_calls::token(ctx, grant, None)).await {
+            Ok(token) => held = Some(token),
+            Err(unready) => {
+                let now = ctx.now();
+                ctx.capabilities_mut().refused(&made, now);
+                return ungranted(unready, site, &name);
+            }
+        }
+    }
     // Resolved here, before the request is made, so a source read from a
     // store resolves the same way (chunk 10.3f).
-    let made_request = credential(providers.credentials, plan, at).and_then(|credential| {
+    let resolved = match &held {
+        Some(token) => Ok(Some(Credential {
+            secret: Cow::Borrowed(token.access.as_str()),
+            key_id: None,
+            rejected: Rejected::Grant,
+        })),
+        None => credential(providers.credentials, plan, at),
+    };
+    let made_request = resolved.and_then(|credential| {
         request(
             ctx,
             providers,
@@ -1088,6 +1228,40 @@ async fn made(
             Err(Unanswered::Fault(kind)) => return Done::Fault(kind),
         };
     }
+    // A grant's token refused: renewed, unless another call renewed it
+    // since, and sent again, once; refused again, or not renewable, the
+    // grant is ended and the call fails `grant_revoked` (chunk K12b). A
+    // `401` acts on nothing, so sending it again is safe.
+    if let (Some(grant), Some(refused)) = (grant, held.as_ref())
+        && matches!(&answer, Answer::Failed(code) if code == jadpo_std::http::GRANT_REVOKED_CONDITION)
+    {
+        let newer = crate::boxed(|| crate::grant_calls::token(ctx, grant, Some(refused))).await;
+        let newer = match newer {
+            Ok(newer) => newer,
+            Err(unready) => return ungranted(unready, site, &name),
+        };
+        if let Some(request) = made.request.as_mut() {
+            request
+                .headers
+                .retain(|(header, _)| !header.eq_ignore_ascii_case("authorization"));
+            request.headers.push((
+                "authorization".to_string(),
+                format!("Bearer {}", newer.access),
+            ));
+        }
+        let sending = crate::outside::Sending::provider(plan, ctx.host());
+        answer = match crate::boxed(|| crate::outside::send(ctx, &made, sending)).await {
+            Ok(sent) => sent.whole(),
+            Err(Unanswered::Failed(code)) => return failed(providers, op, &name, &code),
+            Err(Unanswered::Failure(failure)) => return Done::Failed(failure),
+            Err(Unanswered::Fault(kind)) => return Done::Fault(kind),
+        };
+        if matches!(&answer, Answer::Failed(code) if code == jadpo_std::http::GRANT_REVOKED_CONDITION)
+        {
+            let ended = crate::boxed(|| crate::grant_calls::end_refused(ctx, grant, &newer)).await;
+            return ungranted(ended, site, &name);
+        }
+    }
     // A fake's generated default or recording, made as the provider
     // would send it, is an answer as sent from here: a step keeps it as it
     // keeps any other.
@@ -1112,6 +1286,10 @@ async fn made(
     let done = if answer == Answer::TimedOut && site.call.timed_out && op.repeat != Repeat::Unkeyed
     {
         Done::Failed(Box::new(timed_out()))
+    } else if answer == Answer::TooLong {
+        // An answer read whole past the limit (chunk C6c): reading it
+        // again gives the same, so it is never tried again.
+        Done::Fault(FaultKind::Provider(too_long(&format!("`{name}`"))))
     } else {
         match crate::effects::answered(op.repeat, answer) {
             Ok(Given::Value(value)) => Done::Value(value),
@@ -1278,6 +1456,47 @@ fn recorded_answer(
     }
 }
 
+/// What a call through a grant that gave no token ends in: a missing or
+/// ended grant is the call's `grant_missing` or `grant_revoked`, which its
+/// `attempt` maps, or a fault naming the call where it maps neither (area
+/// 11, "Calling with a grant"; chunk K12b).
+fn ungranted(unready: crate::grant_calls::Unready, site: Site<'_>, name: &str) -> Done {
+    use crate::grant_calls::Unready;
+    let (failure, said) = match unready {
+        Unready::Missing => (grant_missing(), "found no grant for its owner"),
+        Unready::Revoked => (grant_revoked(), "found its owner's grant revoked"),
+        Unready::Unavailable => return Done::Failed(Box::new(crate::unavailable())),
+        Unready::Misconfigured => return Done::Failed(Box::new(crate::misconfigured())),
+    };
+    if site.call.grant {
+        Done::Failed(Box::new(failure))
+    } else {
+        Done::Fault(FaultKind::Provider(format!(
+            "`{name}` {said}, which its call maps to nothing"
+        )))
+    }
+}
+
+/// What the runtime raises when the owner a call names has no grant on
+/// its connection (chunk K12b), for its site to map.
+pub fn grant_missing() -> Failure {
+    Failure::new(
+        "runtime grant_missing",
+        "GrantMissing",
+        jadpo_std::http::GRANT_MISSING,
+    )
+}
+
+/// What the runtime raises when the grant a call names can act no longer
+/// and was ended (chunk K12b), for its site to map.
+pub fn grant_revoked() -> Failure {
+    Failure::new(
+        "runtime grant_revoked",
+        "GrantRevoked",
+        jadpo_std::http::GRANT_REVOKED_CONDITION,
+    )
+}
+
 /// What the runtime raises when a call safe to send again gets no answer
 /// within its timeout, for its site to map (area 4: `timed_out`, 504, "a
 /// dependency or deadline ran out of time"; chunk 7.2c2).
@@ -1296,7 +1515,9 @@ pub(crate) enum Unready {
 }
 
 /// `value` written at `place`, dotted, in `members`, each object on the
-/// way made where it isn't there.
+/// way made where it isn't there; an object's members written beside
+/// those of an object already there (chunk L2h: Gemini's envelope in the
+/// `generationConfig` its mapping writes).
 fn add_at(
     members: &mut serde_json::Map<String, serde_json::Value>,
     place: &str,
@@ -1319,7 +1540,14 @@ fn add_at(
         };
         at = inner;
     }
-    at.insert(last.to_string(), value);
+    match (at.get_mut(last), value) {
+        (Some(serde_json::Value::Object(there)), serde_json::Value::Object(added)) => {
+            there.extend(added);
+        }
+        (_, value) => {
+            at.insert(last.to_string(), value);
+        }
+    }
 }
 
 /// The request the operation numbered `number` sends with `input`,
@@ -1412,8 +1640,19 @@ fn request(
             Some(Value::Text(text)) => (text.to_string(), text.to_string()),
             _ => return Err(Unready::Misconfigured),
         },
+        // A service Jadpo runs (chunk K11): the address the host that
+        // started it hands over, which no setting chose; with none, an
+        // address that never answers, so the call is the provider down,
+        // and a fake answers it in a test.
+        Address::Service => {
+            let base = ctx
+                .service_address(name)
+                .unwrap_or_else(|| format!("http://{name}.service.invalid"));
+            (base.clone(), base)
+        }
         Address::Unknown => return Err(Unready::Misconfigured),
     };
+    let handed = matches!(plan.address, Address::Service);
     // A host's placeholder takes its setting's value only as one DNS label
     // (chunk K2), so no value moves the call elsewhere.
     let mut base = base;
@@ -1435,7 +1674,13 @@ fn request(
     if base.contains(['{', '}']) {
         return Err(Unready::Misconfigured);
     }
-    let base = sendable(&base).ok_or(Unready::Misconfigured)?;
+    // An address the host handed a service over is plain HTTP on this
+    // machine or the app's own network, which no setting can move.
+    let base = if handed {
+        base
+    } else {
+        sendable(&base).ok_or(Unready::Misconfigured)?
+    };
     // The input as the package's JSON, each secret as its kind alone: what
     // a step's fingerprint and the development call log are made from
     // (area 19, "Where a secret can go").
@@ -1478,6 +1723,48 @@ fn request(
             address_and_body(plan.protocol, op, &base, shown_members, &shown_numbers)?;
         (url, body, None)
     };
+    // A credential sent as a field of the body (chunk C5b): added to the
+    // body that goes out, last, and never to what shows of it, which the
+    // call log, a recording and a step's fingerprint are made from, as no
+    // header's credential shows.
+    let form_field = match (plan.credential, credential) {
+        (Some(sent), Some(credential)) if sent.scheme == CredentialScheme::FormField => {
+            Some(credential)
+        }
+        _ => None,
+    };
+    let (body, shown) = match form_field {
+        None => (body, shown),
+        Some(credential) => {
+            let Some(name) = plan.credential_field.as_ref() else {
+                return Err(Unready::Misconfigured);
+            };
+            let text = match body {
+                Body::Form(text) => text,
+                Body::None if !op.method.reads_query() => String::new(),
+                // A body that isn't a form, or none for a `GET`: the
+                // credential has nowhere to go, and nothing is sent.
+                _ => return Err(Unready::Misconfigured),
+            };
+            let shown = shown.or_else(|| {
+                Some(Shown {
+                    url: url.clone(),
+                    body: (!text.is_empty()).then(|| text.clone()),
+                })
+            });
+            let field = format!(
+                "{}={}",
+                jadpo_value::encoding::to_url_component(name),
+                jadpo_value::encoding::to_url_component(credential.secret.as_ref())
+            );
+            let sent = if text.is_empty() {
+                field
+            } else {
+                format!("{text}&{field}")
+            };
+            (Body::Form(sent), shown)
+        }
+    };
     let (content_type, body, raw_body) = match body {
         Body::None => (None, None, None),
         Body::Json(text) => (Some("application/json".to_string()), Some(text), None),
@@ -1493,8 +1780,10 @@ fn request(
         ),
     };
     let aws_json = plan.protocol == Protocol::AwsJson;
+    // An answer read whole may be any type, a PDF or an image (chunk C6c).
+    let accept = if op.whole { "*/*" } else { "application/json" };
     let mut headers = vec![
-        ("Accept".to_string(), "application/json".to_string()),
+        ("Accept".to_string(), accept.to_string()),
         ("user-agent".to_string(), "jadpo".to_string()),
     ];
     // The package's own fixed headers (chunk 5.5v7), as its API's version.
@@ -1539,6 +1828,8 @@ fn request(
                 };
                 headers.push((name.clone(), secret.to_string()));
             }
+            // In the body already, above.
+            CredentialScheme::FormField => {}
             CredentialScheme::Basic => headers.push((
                 "Authorization".to_string(),
                 format!(
@@ -1601,6 +1892,7 @@ fn request(
         aws: aws_json,
         rejected: credential.map_or_else(Rejected::default, |credential| credential.rejected),
         request_id: plan.request_id_header.clone(),
+        whole: op.whole,
     };
     let mut keying = None;
     if let Some(idempotency) = &plan.idempotency {
@@ -1795,7 +2087,8 @@ fn address_and_body(
             }
         }
         if !query.is_empty() {
-            url.push('?');
+            // After a path's own fixed query, as `&` (chunk L2h).
+            url.push(if url.contains('?') { '&' } else { '?' });
             url.push_str(&query.join("&"));
         }
         Body::None
@@ -2237,6 +2530,51 @@ mod tests {
         }
     }
 
+    /// An answer read whole (chunk C6c): a success's body, whatever bytes
+    /// it holds, is carried as its Base64's JSON text; a refusal is read
+    /// as any is; and one longer than the most an answer may be is
+    /// `TooLong`, where an answer read as JSON is one that may have acted.
+    #[test]
+    fn an_answer_read_whole_is_its_base64() {
+        let whole = request(Reading {
+            whole: true,
+            error_code: Some("error.code".into()),
+            ..Reading::default()
+        });
+        let pdf = Response {
+            status: 200,
+            headers: vec![("content-type".into(), "application/pdf".into())],
+            body: b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec(),
+        };
+        assert_eq!(
+            classify(&whole, &pdf),
+            Answer::Wire(Rc::from("\"JVBERi0xLjcKJeLjz9MK\""))
+        );
+        assert_eq!(
+            classify(&whole, &answer(200, "")),
+            Answer::Wire(Rc::from("\"\""))
+        );
+        assert_eq!(
+            classify(&whole, &answer(400, r#"{"error": {"code": "bad_page"}}"#)),
+            Answer::Failed("bad_page".into())
+        );
+        assert_eq!(classify(&whole, &answer(503, "busy")), Answer::Unknown);
+        let long = Response {
+            status: 200,
+            headers: Vec::new(),
+            body: vec![b'%'; MOST_ANSWER + 1],
+        };
+        assert_eq!(classify(&whole, &long), Answer::TooLong);
+        assert_eq!(
+            classify(&request(Reading::default()), &long),
+            Answer::Unknown
+        );
+        assert_eq!(
+            too_long("`pdfs.chromium.convert_html`"),
+            "`pdfs.chromium.convert_html` answered more than the 10 MB an answer read whole may hold, so it wasn't read"
+        );
+    }
+
     /// The driver reads a provider's answer: a success as sent, unless
     /// `failed_when:` marks it a failure, whose code `error_code:` gives; a
     /// refusal's code; a rejected credential; a refusal that did nothing;
@@ -2252,6 +2590,7 @@ mod tests {
             aws: false,
             rejected: Rejected::Misconfigured,
             request_id: None,
+            whole: false,
         };
         let sent = request(reading);
         assert_eq!(
@@ -2359,7 +2698,9 @@ mod tests {
             address: Address::Setting(0),
             credential,
             credential_header: None,
+            credential_field: None,
             request_id_header: None,
+            trace_context: false,
             headers: Vec::new(),
             protocol: Protocol::JsonHttp,
             aws: None,
@@ -2370,6 +2711,7 @@ mod tests {
             error_code: None,
             sandbox: Vec::new(),
             max_concurrent: None,
+            service: None,
         }
     }
 

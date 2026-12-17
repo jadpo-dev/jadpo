@@ -689,26 +689,41 @@ pub const SUBTITLE_CUE_ENTRY: StandardType = StandardType {
 /// The classification bodies a `ContentRating` is by, each coded as it
 /// writes its own name: the UK's BBFC for films, the US's Motion Picture
 /// Association (the MPAA until 2019) for films, Europe's PEGI and North
-/// America's ESRB for games.
+/// America's ESRB for games; and, from chunk L2a, Germany's USK for games,
+/// Australia's Classification Board for films and games, and US
+/// television's Parental Guidelines, which have no short name of their own
+/// and are coded `US-TV` as Apple's iTunes rating codes write them
+/// (`us-tv`).
 pub const CONTENT_RATING_SCHEMES: &[(&str, &str)] = &[
     ("bbfc", "BBFC"),
     ("mpa", "MPA"),
     ("pegi", "PEGI"),
     ("esrb", "ESRB"),
+    ("usk", "USK"),
+    ("acb", "ACB"),
+    ("us_tv", "US-TV"),
 ];
 
 /// Each body's categories, as it writes them, in `CONTENT_RATING_SCHEMES`'
 /// order: BBFC's seven, the MPA's five, PEGI's five ages and ESRB's six
-/// with Rating Pending.
+/// with Rating Pending; the USK's five ages (Jugendschutzgesetz §14(2));
+/// the ACB's seven, from the Classification (Publications, Films and
+/// Computer Games) Act 1995, its legally restricted ages written with
+/// their space and X 18+ for films only; and the TV Parental Guidelines'
+/// six, their content descriptors (`FV`, `D`, `L`, `S`, `V`) left out.
 pub const CONTENT_RATINGS: &[&[&str]] = &[
     &["U", "PG", "12A", "12", "15", "18", "R18"],
     &["G", "PG", "PG-13", "R", "NC-17"],
     &["3", "7", "12", "16", "18"],
     &["E", "E10+", "T", "M", "AO", "RP"],
+    &["0", "6", "12", "16", "18"],
+    &["G", "PG", "M", "MA 15+", "R 18+", "X 18+", "RC"],
+    &["TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA"],
 ];
 
-/// A rating's text: one of a body's categories.
-pub const RATING_PATTERN: &str = r"[0-9A-Z+\-]{1,5}";
+/// A rating's text: one of a body's categories, the ACB's with an age
+/// after a space (`MA 15+`).
+pub const RATING_PATTERN: &str = r"[0-9A-Z+\-]{1,5}(?: [0-9]{2}\+)?";
 
 /// A classification body.
 pub const CONTENT_RATING_SCHEME_ENTRY: StandardType = StandardType {
@@ -722,8 +737,15 @@ pub const CONTENT_RATING_SCHEME_ENTRY: StandardType = StandardType {
     validator: None,
     shape: None,
     examples: examples(
-        &[("BBFC", "BBFC"), ("MPA", "MPA"), ("ESRB", "ESRB")],
-        &["MPAA", "USK", "BBFC ", ""],
+        &[
+            ("BBFC", "BBFC"),
+            ("MPA", "MPA"),
+            ("ESRB", "ESRB"),
+            ("USK", "USK"),
+            ("ACB", "ACB"),
+            ("US-TV", "US-TV"),
+        ],
+        &["MPAA", "FSK", "US TV", "BBFC ", ""],
     ),
     release: FIRST_RELEASE,
     signals: crate::standard::NO_SIGNALS,
@@ -778,10 +800,16 @@ pub const CONTENT_RATING_ENTRY: StandardType = StandardType {
             ("MPA PG-13", "MPA PG-13"),
             ("PEGI 16", "PEGI 16"),
             ("ESRB E10+", "ESRB E10+"),
+            ("USK 12", "USK 12"),
+            ("ACB MA 15+", "ACB MA 15+"),
+            ("US-TV TV-14", "US-TV TV-14"),
         ],
         &[
             "BBFC PG-13",
             "PEGI 15",
+            "USK 15",
+            "ACB MA15+",
+            "US-TV TV-Y7-FV",
             "MPAA R",
             "BBFC12A",
             "BBFC  12A",

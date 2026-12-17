@@ -59,6 +59,34 @@ pub enum SessionEffect {
     End,
 }
 
+/// The start of a batch item of a provider's list whose `each:` action
+/// makes outside calls (area 12, "Items that make outside calls"; chunk
+/// J6): the run's place with a copy of the item in it, written in a
+/// statement of its own before the item's first outside call goes out, so
+/// a run taken up after a crash finishes the item from its copy when the
+/// provider no longer lists it.
+#[derive(Clone, Debug)]
+pub(crate) struct ItemStart {
+    /// The store the run is kept in.
+    pub store: String,
+    /// The run's id.
+    pub run: SqlValue,
+    /// The run's place as the item was read, which the write is held to.
+    pub from: Option<String>,
+    /// The place with the item's copy in it.
+    pub to: String,
+    /// It has been written, by this runner or, for an item started
+    /// before, by the one before it.
+    pub written: bool,
+    /// The item was started before, by a runner that may have sent its
+    /// calls: a changing call with no key isn't sent again.
+    pub resumed: bool,
+}
+
+/// Marks a batch item started: the run's place, held to where it was as
+/// the item was read, given the item's copy.
+pub(crate) const ITEM_STARTED: &str = "UPDATE \"jadpo_batch_runs\" SET \"position\" = $2 WHERE \"id\" = $1 AND \"state\" = 'running' AND \"position\" IS NOT DISTINCT FROM $3 RETURNING \"id\"";
+
 /// Why a sign-in was refused (area 8, "Events"; chunk 7.3b4), which the
 /// log keeps while the person sees only the refusal's own failure: a
 /// `SignInRefusal`'s name, and for `refused_by_app` the failure the
@@ -224,6 +252,10 @@ pub enum EmitRefused {
 /// One invocation's context.
 pub struct Ctx<'p> {
     places: &'p Places,
+    /// The executor running it, when it was made for one ([`Ctx::of`]):
+    /// what a search in an engine runs the package's encoders with (area
+    /// 16; chunk C4).
+    executor: Option<&'p dyn crate::Executor>,
     env: Env,
     /// Outermost first.
     frames: Vec<Frame>,
@@ -237,6 +269,9 @@ pub struct Ctx<'p> {
     /// The next action to open a boundary of its own runs what a `GET` runs
     /// ([`Ctx::read_only`]).
     read_only: bool,
+    /// The next action to open a boundary of its own answers a `HEAD`, so
+    /// it keeps none of the events it emits ([`Ctx::set_serves_nothing`]).
+    serves_nothing: bool,
     /// What a held boundary left open.
     held: Option<Held>,
     /// The signed-in caller of the request being answered (area 8).
@@ -252,12 +287,19 @@ pub struct Ctx<'p> {
     /// The cookie binding a `same_browser:` magic link to this browser,
     /// as the request being answered sent it (area 8; chunk 7.3b3).
     sign_in_cookie: Option<String>,
+    /// The cookie binding an OAuth client's request for access to this
+    /// browser, as the request being answered sent it (area 8, "Acting as
+    /// an OAuth provider").
+    oauth_cookie: Option<String>,
     /// Why a sign-in was refused while answering the request, for the
     /// host's log line (area 8, "Events"; chunk 7.3b4).
     sign_in_refused: Option<SignInRefused>,
     /// Whether the statements it runs leave their policy out: only for a
     /// call a test, fixture or seed makes without a caller (area 9).
     unpoliced: bool,
+    /// Whether an action in a boundary of its own rolls back where it
+    /// would commit: `jadpo call --rollback` (area 17; chunk E0d).
+    rolls_back: bool,
     /// When the request being answered runs out of time, on the host's
     /// monotonic clock (area 7, "Time limits").
     deadline: Option<u64>,
@@ -274,12 +316,15 @@ pub struct Ctx<'p> {
     /// What a generated test gives the next request in place of signing
     /// in and of what its route runs (area 13, "Tests generated for each route").
     generated: Option<Generated>,
+    /// The caller an MCP endpoint signed in, for the tool it calls next
+    /// (area 7, "Actions as tools for agents").
+    admitted: Option<Caller>,
     /// What a test's `flags:` gives, by flag and value number (area 16).
     test_flags: Vec<(u32, u32)>,
     /// The flags' state the operation's first flag fixed, and each flag's
     /// value once worked out, by number: fixed for the operation.
     flag_state: Option<std::rc::Rc<crate::flags::State>>,
-    flag_values: Vec<(u32, Value)>,
+    flag_values: Vec<(u32, Option<String>, Value)>,
     /// The credentials a route test's `as:` signed its callers in with,
     /// each sent again by the same caller's later requests (area 13,
     /// "Signing in for a route test"; chunk A11).
@@ -296,6 +341,9 @@ pub struct Ctx<'p> {
     /// identity key, in the order they committed: what `assert emitted`
     /// reads (area 13, "Events and query cost").
     emitted: Vec<(String, Value)>,
+    /// The span each of `emitted` was emitted in, the innermost open when
+    /// its step committed: what a failed test's report tells (chunk W3).
+    emitted_in: Vec<Option<u32>>,
     /// What background work carries while it runs.
     background: Background,
     /// What it reaches outside itself, through its host.
@@ -320,6 +368,10 @@ pub struct Ctx<'p> {
     /// per record"; chunk 7.5b). `None` for anything else, which keeps no
     /// record of its steps.
     resumable: Option<i64>,
+    /// The start of the batch item it runs, an item of a provider's list
+    /// whose `each:` action makes outside calls (area 12, "Items that make
+    /// outside calls"; chunk J6): written before its first outside call.
+    item_start: Option<ItemStart>,
     /// The record of the steps of the action its outermost boundary runs,
     /// while that is open (chunk 7.5b).
     record: Option<crate::steps::Record>,
@@ -327,6 +379,9 @@ pub struct Ctx<'p> {
     /// through, innermost last (area 11, "What package code may do";
     /// chunk 7.6): a package action's own operations go through it.
     through: Vec<String>,
+    /// The owner each of `through`'s package actions acts for, where its
+    /// connection's credential is an OAuth grant (chunk K12b).
+    acting_for: Vec<Option<[u8; 16]>>,
     /// The steps it reached under a record, and the crash `jadpo test`
     /// asked for, if any (chunk 7.5d).
     #[cfg(feature = "testing")]
@@ -348,7 +403,10 @@ pub struct Ctx<'p> {
     ai_spent: (u32, u64),
     /// The paths its bodies took, while a test's record keeps them
     /// ([`Ctx::track_paths`]; chunk 9.3).
-    paths: Option<Box<crate::paths::PathLog>>,
+    /// And the path of the request being answered (area 16, "Path IDs";
+    /// chunk E1): both boxed together, so a context holds one word for
+    /// them, which a WebAssembly module's stack has little room for.
+    paths: Option<Box<crate::path_ids::Tracked>>,
     /// What it did: a span for each action, read, write and outside call,
     /// in the order each started (chunk 10.3c).
     spans: crate::spans::Spans,
@@ -398,6 +456,7 @@ impl<'p> Ctx<'p> {
         }
         Ctx {
             places,
+            executor: None,
             env,
             frames: Vec::new(),
             recording: None,
@@ -405,24 +464,29 @@ impl<'p> Ctx<'p> {
             actions: 0,
             hold: false,
             read_only: false,
+            serves_nothing: false,
             held: None,
             caller: None,
             client: None,
             outside: None,
             sign_in_cookie: None,
+            oauth_cookie: None,
             sign_in_refused: None,
             unpoliced: false,
+            rolls_back: false,
             deadline: None,
             inline: 0,
             settings: Vec::new(),
             confirming: None,
             generated: None,
+            admitted: None,
             test_flags: Vec::new(),
             flag_state: None,
             flag_values: Vec::new(),
             signed_in: Vec::new(),
             erased: Vec::new(),
             emitted: Vec::new(),
+            emitted_in: Vec::new(),
             started: None,
             background: Background::default(),
             capabilities,
@@ -431,8 +495,10 @@ impl<'p> Ctx<'p> {
             request_id: None,
             standalone_calls: false,
             resumable: None,
+            item_start: None,
             record: None,
             through: Vec::new(),
+            acting_for: Vec::new(),
             #[cfg(feature = "testing")]
             crashes: crate::crashes::Crashes::default(),
             reused: Vec::new(),
@@ -452,10 +518,16 @@ impl<'p> Ctx<'p> {
     /// delivery, a tick.
     pub fn of(executor: &'p dyn crate::Executor, host: &'p dyn Host, env: Env) -> Ctx<'p> {
         let mut ctx = Ctx::new(executor.places(), host, env);
+        ctx.executor = Some(executor);
         if let Some(started) = executor.started() {
             ctx.start(started);
         }
         ctx
+    }
+
+    /// The executor it was made for, when it was.
+    pub(crate) fn executor(&self) -> Option<&'p dyn crate::Executor> {
+        self.executor
     }
 
     /// Gives it what the program running in it started with: its
@@ -534,12 +606,26 @@ impl<'p> Ctx<'p> {
 
     /// A package action called through `connection` starts (chunk 7.6).
     pub fn enter_package(&mut self, connection: &str) {
+        self.enter_package_for(connection, None);
+    }
+
+    /// A package action called through `connection` starts, acting with
+    /// `owner`'s grant where its credential is an OAuth grant (chunk
+    /// K12b).
+    pub fn enter_package_for(&mut self, connection: &str, owner: Option<[u8; 16]>) {
         self.through.push(connection.to_string());
+        self.acting_for.push(owner);
     }
 
     /// The package action [`Ctx::enter_package`] started has ended.
     pub fn leave_package(&mut self) {
         self.through.pop();
+        self.acting_for.pop();
+    }
+
+    /// The owner whose grant the package action running was called with.
+    pub fn package_owner(&self) -> Option<[u8; 16]> {
+        self.acting_for.last().copied().flatten()
     }
 
     /// The connection the package action running was called through, which
@@ -565,6 +651,49 @@ impl<'p> Ctx<'p> {
             scope: scope.into(),
             key: key.into(),
         });
+    }
+
+    /// Gives the batch item it runs its start, or takes it away (chunk
+    /// J6), giving back what it had: written before its first outside
+    /// call unless it was already.
+    pub(crate) fn set_item_start(&mut self, start: Option<ItemStart>) -> Option<ItemStart> {
+        std::mem::replace(&mut self.item_start, start)
+    }
+
+    /// Whether a changing call with no key must not go out: the batch item
+    /// it runs was started before and may have sent it, so sending it again
+    /// could act twice (area 12, "Items that make outside calls").
+    pub(crate) fn unkeyed_in_doubt(&self) -> bool {
+        self.item_start.as_ref().is_some_and(|start| start.resumed)
+    }
+
+    /// Writes the start of the batch item it runs, once, before its first
+    /// outside call goes out, in a statement of its own: its copy kept
+    /// with the run's place. `Err` when it couldn't be, the store
+    /// unreachable or the run's place not where the item was read.
+    pub(crate) async fn item_starting(&mut self) -> Result<(), ()> {
+        let host = self.host();
+        let Some(start) = self.item_start.as_mut().filter(|start| !start.written) else {
+            return Ok(());
+        };
+        let Some(database) = host.database(&start.store) else {
+            return Err(());
+        };
+        let params = [
+            start.run.clone(),
+            SqlValue::Text(start.to.clone()),
+            start
+                .from
+                .clone()
+                .map_or(SqlValue::Null(SqlType::Text), SqlValue::Text),
+        ];
+        match database.query_once(ITEM_STARTED, &params).await {
+            Ok(rows) if !rows.is_empty() => {
+                start.written = true;
+                Ok(())
+            }
+            _ => Err(()),
+        }
     }
 
     /// Puts `key` in place of the scope and key its provider calls' keys
@@ -658,6 +787,14 @@ impl<'p> Ctx<'p> {
     /// The open stream numbered `number`, taken to be sent.
     pub(crate) fn take_stream(&mut self, number: u32) -> Option<Box<dyn crate::stream::Events>> {
         self.streams.get_mut(number as usize)?.take()
+    }
+
+    /// Every open stream not taken to be sent, taken to be given up.
+    pub(crate) fn take_open_streams(&mut self) -> Vec<Box<dyn crate::stream::Events>> {
+        self.streams
+            .iter_mut()
+            .filter_map(|slot| slot.take())
+            .collect()
     }
 
     /// How many keyed calls it has made.
@@ -771,8 +908,21 @@ impl<'p> Ctx<'p> {
     #[inline(never)]
     pub fn timeline(&self) -> Option<Box<crate::timeline::Timeline>> {
         let watch = self.capabilities.timeline()?;
-        watch.set_caller(self.caller.as_ref().map(|caller| caller.key.clone()));
+        if let Some(caller) = &self.caller {
+            watch.set_caller(Some(caller));
+        }
         Some(Box::new(watch.taken()))
+    }
+
+    /// Keeps in its timeline, under the write running now, the version a
+    /// write made from an old copy expected and the one its record holds
+    /// (area 6, "A change made from an old copy"; chunk E2).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_version(&self, expected: i64, found: i64) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.version(expected, found);
+        }
     }
 
     /// Keeps the failure that ended the invocation in its timeline.
@@ -784,10 +934,151 @@ impl<'p> Ctx<'p> {
         }
     }
 
+    /// Keeps what a cache did for a route's display read (area 6, "Where a
+    /// read comes from"; chunk E0b): in the timeline, when one is kept, for
+    /// `jadpo why --query`, and in a test's record, so the executors are
+    /// held to the same. Out of line, so a cache's read keeps no room for
+    /// it on the stack.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn cache_seen(
+        &self,
+        cache: &jadpo_std::caches::RouteCache,
+        revision: Option<i64>,
+        how: crate::timeline::CacheHow,
+    ) {
+        let key = cache
+            .key
+            .rsplit_once(' ')
+            .map_or(cache.key.as_str(), |(key, _)| key);
+        #[cfg(feature = "testing")]
+        if let Some(record) = self.host().record() {
+            record.push(crate::record::Entry::Cache(format!("{key} {}", how.word())));
+        }
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.cached(crate::timeline::Cached {
+                key: key.to_string(),
+                store: cache.store.clone(),
+                keep_ms: cache.keep_ms,
+                revision,
+                how,
+            });
+        }
+    }
+
+    /// Keeps a route's values as it read them, for `jadpo test new
+    /// --from` (chunk E0c).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_route(
+        &self,
+        params: &[Option<jadpo_value::Value>],
+        input: Option<&jadpo_value::Value>,
+    ) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.route_read(self.now(), params, input);
+        }
+    }
+
+    /// Keeps each record a read gave, for `jadpo test new --from` (chunk
+    /// E0c).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_records(&self, plan: &jadpo_std::read::ReadPlan, value: &Value) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.records_read(plan, value);
+        }
+    }
+
+    /// Keeps what a provider call answered, for `jadpo test new --from`
+    /// (chunk E0c).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_called(&self, operation: String, answer: Result<Value, String>) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.called(operation, answer);
+        }
+    }
+
+    /// How many things this invocation's timeline has kept in order so
+    /// far, or 0 when it keeps none: where a part of it starting now
+    /// begins (chunk E6).
+    pub(crate) fn timeline_seen(&self) -> usize {
+        self.capabilities
+            .timeline()
+            .map_or(0, crate::timeline::Watch::seen_len)
+    }
+
+    /// The part of this invocation from span `from` and timeline entry
+    /// `seen_from` as `jadpo watch` reads it, with `fields` added (chunk
+    /// E6); `None` unless its host keeps timelines.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn watched_part(
+        &self,
+        from: usize,
+        seen_from: usize,
+        fields: serde_json::Map<String, serde_json::Value>,
+    ) -> Option<serde_json::Value> {
+        if !self.host().keeps_timelines() {
+            return None;
+        }
+        let timeline = self.timeline()?;
+        let mut document = crate::timeline::document_of(
+            self.spans.as_slice(),
+            from,
+            self.spans.dropped(),
+            &timeline,
+            seen_from,
+            self.places,
+        );
+        crate::timeline::with_values(&mut document, &timeline, from);
+        if let Some(object) = document.as_object_mut() {
+            object.extend(fields);
+        }
+        Some(document)
+    }
+
+    /// Keeps the input of the span `begun` started, for `jadpo watch`
+    /// (chunk E6), when its host keeps timelines.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_input(&self, begun: crate::spans::Begun, args: &[Value]) {
+        if let (Some(watch), Some(at)) = (self.capabilities.timeline(), begun.index()) {
+            watch.input(at, args);
+        }
+    }
+
+    /// Keeps what the span `begun` started gave, for `jadpo watch` (chunk
+    /// E6), when its host keeps timelines.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_output(&self, begun: crate::spans::Begun, value: &Value) {
+        if let (Some(watch), Some(at)) = (self.capabilities.timeline(), begun.index()) {
+            watch.output(at, value);
+        }
+    }
+
+    /// Keeps what the call span `begun` started was answered with, as its
+    /// provider sent it, for `jadpo watch` (chunk E6).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_output_text(&self, begun: crate::spans::Begun, text: &str) {
+        if let (Some(watch), Some(at)) = (self.capabilities.timeline(), begun.index()) {
+            watch.output_text(at, text);
+        }
+    }
+
     /// Keeps a provider's request ID on the call span `begun` started
     /// (chunk O2).
     pub(crate) fn span_request_id(&mut self, begun: crate::spans::Begun, id: String) {
         self.spans.request_id(begun, id);
+    }
+
+    /// Keeps the span id the call span `begun` started was named by in
+    /// its `traceparent` (chunk O8).
+    pub(crate) fn span_sent_as(&mut self, begun: crate::spans::Begun, id: [u8; 8]) {
+        self.spans.sent_as(begun, id);
     }
 
     /// Where the operation at `site` of the frame on top is, for its span:
@@ -937,7 +1228,7 @@ impl<'p> Ctx<'p> {
     }
 
     /// Continues the trace context the request named, once its caller,
-    /// `caller`, is known to be one `telemetry: { trusted_callers: }` lists (chunk O2):
+    /// `caller`, is known to be one `telemetry: { trusted_apps: }` lists (chunk O2):
     /// the request's trace becomes a new span of it, in place of the trace
     /// of its own it started, and the link to it goes.
     pub fn continue_trusted(
@@ -971,6 +1262,18 @@ impl<'p> Ctx<'p> {
         self.sign_in_cookie = cookie;
     }
 
+    /// The cookie binding an OAuth client's request to the browser the
+    /// request being answered came from, when it sent one.
+    pub fn oauth_cookie(&self) -> Option<&str> {
+        self.oauth_cookie.as_deref()
+    }
+
+    /// Sets the cookie binding an OAuth client's request to the request's
+    /// browser.
+    pub fn set_oauth_cookie(&mut self, cookie: Option<String>) {
+        self.oauth_cookie = cookie;
+    }
+
     /// Gives the test passkey, by its device's number, that the next
     /// request a route test makes to a route with `confirm:` is confirmed
     /// with, and where `test_passkeys.confirm` was called (chunk R1).
@@ -994,7 +1297,17 @@ impl<'p> Ctx<'p> {
     /// The caller a generated test's request is answered as, in place of
     /// one it signs in, once.
     pub fn take_admitted(&mut self) -> Option<Caller> {
+        if let Some(caller) = self.admitted.take() {
+            return Some(caller);
+        }
         self.generated.as_mut()?.caller.take()
+    }
+
+    /// Gives the tool an MCP endpoint calls next the caller it signed in
+    /// (area 7, "Actions as tools for agents"), in place of one the tool's
+    /// route would sign in.
+    pub(crate) fn admit(&mut self, caller: Caller) {
+        self.admitted = Some(caller);
     }
 
     /// What a generated test's request is answered with in place of what
@@ -1064,9 +1377,22 @@ impl<'p> Ctx<'p> {
     /// policy compiled into each statement applies to it (area 9). Whoever
     /// signed in, or no one, it is never the system.
     pub fn set_caller(&mut self, caller: Option<Caller>) {
+        if caller.is_some() && self.capabilities.watching() {
+            self.timeline_caller(caller.as_ref());
+        }
         self.caller = caller;
         self.background.set_system(None);
         self.unpoliced = false;
+    }
+
+    /// Keeps who signed in in the timeline as they do, since the request's
+    /// caller is cleared before its timeline is handed on (chunk E0b).
+    #[cold]
+    #[inline(never)]
+    fn timeline_caller(&self, caller: Option<&Caller>) {
+        if let (Some(watch), Some(caller)) = (self.capabilities.timeline(), caller) {
+            watch.set_caller(Some(caller));
+        }
     }
 
     /// Runs what follows with no caller and without policy: a call a test,
@@ -1128,6 +1454,22 @@ impl<'p> Ctx<'p> {
     /// Takes the work left for after the response.
     pub fn take_deferred(&mut self) -> Vec<Deferred> {
         self.background.take_deferred()
+    }
+
+    /// Rolls back every action this invocation runs in a boundary of its
+    /// own where it would commit, so nothing it writes is kept and nothing
+    /// it emits is delivered: what `jadpo call --rollback` runs an action
+    /// in (area 17, "Writes, on your machine only"; chunk E0d). The action
+    /// runs as it always does up to its commit, its outbox written in its
+    /// transaction, so the timeline shows what it would have kept.
+    pub fn roll_back_actions(&mut self) {
+        self.rolls_back = true;
+    }
+
+    /// Whether actions roll back where they would commit
+    /// ([`Ctx::roll_back_actions`]).
+    pub(crate) fn rolls_back(&self) -> bool {
+        self.rolls_back
     }
 
     /// Whether statements leave their policy out ([`Ctx::set_unpoliced`]).
@@ -1228,6 +1570,15 @@ impl<'p> Ctx<'p> {
         self.capabilities.recorded()
     }
 
+    /// Gives `bytes`, a production request's random bytes, to the request
+    /// this context answers next, once its route is found: what `jadpo
+    /// replay` gives the request its test sends, whose fixtures draw as
+    /// any test's do (area 17, "Replaying a production request"; chunk
+    /// E1b). Its outside calls stay the test's fakes'.
+    pub fn replay_random_on_request(&mut self, bytes: Vec<u8>) {
+        self.capabilities.replay_random_on_request(bytes);
+    }
+
     /// Gives `recording`, a recorded run's, as the invocation's random
     /// bytes and its outside calls' answers, in order, so it makes the
     /// same tokens, codes and shuffles and no call leaves the process;
@@ -1269,6 +1620,12 @@ impl<'p> Ctx<'p> {
         self.capabilities.host()
     }
 
+    /// The address of the service Jadpo runs for `connection`, as the host
+    /// that started it hands it over (chunk K11).
+    pub fn service_address(&self, connection: &str) -> Option<String> {
+        self.host().service_address(connection)
+    }
+
     pub fn env(&self) -> &Env {
         &self.env
     }
@@ -1308,16 +1665,26 @@ impl<'p> Ctx<'p> {
             site: Frame::ENTRY,
         });
         if let Some(paths) = &mut self.paths {
-            paths.enter(callable);
+            paths.enter(callable, site);
         }
         Ok(())
     }
 
-    /// Leaves the current callable.
+    /// Leaves the current callable, which ran to its end or returned.
     pub fn leave(&mut self) {
         self.frames.pop();
         if let Some(paths) = &mut self.paths {
-            paths.leave();
+            paths.leave(None);
+        }
+    }
+
+    /// Leaves the current callable, which stopped at the site it is at: a
+    /// failure or a fault raised there, or one a call there stopped with.
+    pub fn leave_stopped(&mut self) {
+        let site = self.frames.last().map_or(Frame::ENTRY, |frame| frame.site);
+        self.frames.pop();
+        if let Some(paths) = &mut self.paths {
+            paths.leave(Some(site));
         }
     }
 
@@ -1327,12 +1694,13 @@ impl<'p> Ctx<'p> {
     /// test's record (docs/compiler-runtime.md §2.5, "Differential test";
     /// chunk 9.3).
     pub fn track_paths(&mut self) {
-        self.paths = Some(Box::default());
+        self.paths.get_or_insert_with(Box::default).track_test();
     }
 
-    /// Whether the paths its bodies take are kept.
+    /// Whether the paths its bodies take are kept: for a test's record, or
+    /// for the request being answered.
     pub fn tracks_paths(&self) -> bool {
-        self.paths.is_some()
+        self.paths.as_ref().is_some_and(|paths| paths.tracking())
     }
 
     /// The current frame took a branch, left through a `return` or worked
@@ -1367,12 +1735,73 @@ impl<'p> Ctx<'p> {
         }
     }
 
+    /// From here on, the path of the request being answered is recorded
+    /// (area 16, "Path IDs"; chunk E1): it took route `route` of the
+    /// table's `routes`, keyed `key`, whose action, when it runs one, is
+    /// callable `root`.
+    #[inline(never)]
+    pub fn record_path(&mut self, route: u32, routes: u32, key: &str, root: Option<u32>) {
+        self.paths
+            .get_or_insert_with(Box::default)
+            .request
+            .start(route, routes, key, root);
+    }
+
+    /// The path of the request being answered, written with each
+    /// callable's shape once its action has ended, and kept: `None` for a
+    /// request that took no route.
+    #[inline(never)]
+    pub fn finish_path(
+        &mut self,
+        shapes: &[jadpo_std::path_ids::Shape],
+    ) -> Option<Box<crate::path_ids::PathId>> {
+        self.paths.as_mut()?.request.finish(shapes)
+    }
+
+    /// The path of the request being answered, once it is written.
+    pub fn path_id(&self) -> Option<&crate::path_ids::PathId> {
+        self.paths.as_ref()?.request.written()
+    }
+
+    /// Keeps the path of the request just answered by route `route` with
+    /// `status` and `code` for a test, when the test keeps its record
+    /// (chunk E1) or its requests (chunk E1b), and forgets it for the next
+    /// request.
+    #[inline(never)]
+    pub fn keep_request_path(&mut self, route: &str, status: u16, code: Option<&str>) {
+        if let Some(paths) = &mut self.paths {
+            let keep = paths.keeps_requests();
+            paths.request.answered(route, (status, code), keep);
+        }
+    }
+
+    /// The request being answered has found its route: random bytes a
+    /// replay gave it are drawn from now on (chunk E1b).
+    pub(crate) fn request_found(&mut self) {
+        self.capabilities.request_found();
+    }
+
+    /// Keeps each request this context answers, with its path and how it
+    /// was answered, for a test's path coverage (area 17, "Coverage by
+    /// path"; chunk E1b).
+    pub fn keep_requests(&mut self) {
+        self.paths.get_or_insert_with(Box::default).keep_requests = true;
+    }
+
+    /// Each request a test kept, with its path, in order.
+    pub fn request_paths(&self) -> &[crate::path_ids::RequestRun] {
+        self.paths
+            .as_ref()
+            .map_or(&[], |paths| paths.request.kept())
+    }
+
     /// Every path its bodies took, each open frame closed first; nothing
     /// when they aren't kept.
     pub fn paths_taken(&mut self) -> Vec<crate::paths::Taken> {
         self.paths
             .as_mut()
-            .map(|paths| paths.taken())
+            .and_then(|paths| paths.test.as_mut())
+            .map(|log| log.taken())
             .unwrap_or_default()
     }
 
@@ -1608,7 +2037,23 @@ impl<'p> Ctx<'p> {
     /// out once per operation, and never failing: a flag no state names
     /// gives its `default:`. `None` for a number no flag has.
     pub fn flag(&mut self, at: u32) -> Option<Value> {
-        if let Some((_, value)) = self.flag_values.iter().find(|(number, _)| *number == at) {
+        self.flag_for(at, None)
+    }
+
+    /// `flags.<name>(<tenant>)`, flag number `at` read for the tenant whose
+    /// `id` is `tenant` (area 16, "A flag for each tenant"; chunk B17): on
+    /// a flag decided by tenant, what the state gives that tenant, whoever
+    /// is calling, so everyone in it and the background work done for it
+    /// get one value; a test's own value is every tenant's. With no tenant
+    /// a flag decided by tenant gives everyone's value. Worked out once per
+    /// operation for each tenant.
+    pub fn flag_for(&mut self, at: u32, tenant: Option<&Value>) -> Option<Value> {
+        let tenant = crate::flags::tenant_of(tenant);
+        if let Some((_, _, value)) = self
+            .flag_values
+            .iter()
+            .find(|(number, kept, _)| *number == at && *kept == tenant)
+        {
             return Some(value.clone());
         }
         let started = self.started();
@@ -1619,12 +2064,16 @@ impl<'p> Ctx<'p> {
                 let state = self
                     .flag_state
                     .get_or_insert_with(|| started.flags().state());
-                let user = crate::flags::user_of(self.caller.as_ref());
-                state.choose(at, flag, user.as_deref())
+                let key = if flag.by_tenant {
+                    tenant.clone()
+                } else {
+                    crate::flags::user_of(self.caller.as_ref())
+                };
+                state.choose(at, flag, key.as_deref())
             }
         };
         let value = crate::flags::value(flag, place);
-        self.flag_values.push((at, value.clone()));
+        self.flag_values.push((at, tenant, value.clone()));
         Some(value)
     }
 
@@ -1675,7 +2124,16 @@ impl<'p> Ctx<'p> {
 
     /// Keeps, in a test, the events a step that committed kept.
     pub(crate) fn note_emitted(&mut self, emitted: Vec<(String, Value)>) {
+        let span = self.spans.innermost();
+        self.emitted_in
+            .extend(std::iter::repeat_n(span, emitted.len()));
         self.emitted.extend(emitted);
+    }
+
+    /// The span each event [`Ctx::emitted`] holds was emitted in, by its
+    /// place in [`Ctx::spans`], in the same order (chunk W3).
+    pub fn emitted_in(&self) -> &[Option<u32>] {
+        &self.emitted_in
     }
 
     /// In a test, every event its committed steps kept so far, by its
@@ -1888,6 +2346,17 @@ impl<'p> Ctx<'p> {
         std::mem::take(&mut self.read_only)
     }
 
+    /// Whether the request being answered is a `HEAD`, which serves
+    /// nothing: the action it runs keeps none of the events it emits (area
+    /// 7, "A `GET` that runs an action"; chunk Q16).
+    pub fn set_serves_nothing(&mut self, serves_nothing: bool) {
+        self.serves_nothing = serves_nothing;
+    }
+
+    pub(crate) fn take_serves_nothing(&mut self) -> bool {
+        std::mem::take(&mut self.serves_nothing)
+    }
+
     /// Whether what is running runs as a `GET` runs.
     pub(crate) fn running_read_only(&self) -> bool {
         self.boundary.as_ref().is_some_and(Boundary::read_only)
@@ -1934,12 +2403,45 @@ impl<'p> Ctx<'p> {
 fn stack_low() -> bool {
     let here = 0u8;
     let at = std::ptr::addr_of!(here) as usize;
+    DEEPEST_AT.fetch_min(at, std::sync::atomic::Ordering::Relaxed);
     at < crate::WASM_STACK_RESERVE
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn stack_low() -> bool {
     false
+}
+
+/// The least address of the module's own stack a callable has been
+/// entered at since [`reset_deepest_stack`]: what [`stack_low`] read.
+#[cfg(target_arch = "wasm32")]
+static DEEPEST_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// How much of a WebAssembly module's own stack, in bytes, was in use at
+/// the deepest a callable was entered since [`reset_deepest_stack`], as
+/// [`Ctx::enter`] measures what is left: [`crate::WASM_STACK_BYTES`] less
+/// that. A test Worker answers it with each run, so a test can hold the
+/// routes it runs to a share of the stack (docs/compiler-runtime.md §2.6,
+/// "Route tests on workerd"). Natively, and before any callable, it is 0.
+#[cfg(target_arch = "wasm32")]
+pub fn deepest_stack() -> usize {
+    match DEEPEST_AT.load(std::sync::atomic::Ordering::Relaxed) {
+        usize::MAX => 0,
+        at => crate::WASM_STACK_BYTES.saturating_sub(at),
+    }
+}
+
+/// How much of a WebAssembly module's own stack was in use at the deepest
+/// a callable was entered: natively, where there is none, 0.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn deepest_stack() -> usize {
+    0
+}
+
+/// Starts [`deepest_stack`]'s measure again.
+pub fn reset_deepest_stack() {
+    #[cfg(target_arch = "wasm32")]
+    DEEPEST_AT.store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[cfg(test)]
@@ -2093,6 +2595,34 @@ mod tests {
             !format!("{recorded:?}").contains("90, 90"),
             "never the bytes"
         );
+    }
+
+    /// A replayed production request's random bytes are its alone: a
+    /// test's fixtures draw from its seed until the request's route is
+    /// found, then the request draws the recorded bytes, and none past
+    /// them (area 17, "Replaying a production request"; chunk E1b).
+    #[test]
+    fn a_replayed_request_draws_its_recorded_bytes_once_its_route_is_found() {
+        let places = places();
+        let none = MemoryHost::new();
+        let seeded = Env {
+            seed: Some(7),
+            clock: crate::Clock::TEST,
+        };
+        let draw = |ctx: &mut Ctx<'_>| {
+            let mut bytes = [0u8; 4];
+            assert!(ctx.random_bytes(&mut bytes));
+            bytes
+        };
+        let mut plain = Ctx::new(&places, &none, seeded);
+        let fixture = draw(&mut plain);
+        let mut ctx = Ctx::new(&places, &none, seeded);
+        ctx.replay_random_on_request(vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(draw(&mut ctx), fixture, "the seed's, before the route");
+        ctx.request_found();
+        assert_eq!(draw(&mut ctx), [1, 2, 3, 4]);
+        assert_eq!(draw(&mut ctx), [5, 6, 7, 8]);
+        assert!(!ctx.random_bytes(&mut [0u8; 1]), "none past the tape");
     }
 
     #[test]

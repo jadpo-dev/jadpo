@@ -32,13 +32,18 @@
 # `AuditEntry` and `AuditFieldChange` are what an audited entity's
 # `history` gives, and `AuditEntryRecorded` the event each entry is also
 # emitted as (area 16), their fields in `jadpo-std`'s `audit`.
-# `PersonErased` is the event an erasure emits and `PersonalDataExport`
+# `GrantRevoked` is the event a grant its provider no longer honours
+# publishes (area 11, "Calling with a grant"). `PersonErased` is the event an erasure emits and `PersonalDataExport`
 # what a person's export gives (area 15), their fields in `jadpo-std`'s
 # `erasure`. `AnyObject` is a provider package's input field that takes
 # any of the app's object types (areas 2 and 11), in `jadpo-std`'s
 # `provider`. `RegisteredWebhook` is what the webhooks entity's `webhooks`
 # lists of the addresses its records register (area 16), its fields in
-# `jadpo-std`'s `outgoing`.
+# `jadpo-std`'s `outgoing`. `OAuthClient` holds the client applications an
+# OAuth provider keeps, and `OAuthRequest`, `OAuthRequestedScope`,
+# `OAuthRedirect`, `RegisteredClient` and `IssuedClient` are what its
+# operations give (area 8, "Acting as an OAuth provider"), their names in
+# `jadpo-std`'s `oauth`.
 [types]
 Page Nearest
 File FileContents FileUpload UploadSlot Principal Response Access AiStream
@@ -47,7 +52,7 @@ MagicLinkRequest
 MagicLinkRedeemed SignedIn SignInRefused SignInCodesDisabled PasskeyAdded
 PasskeyRemoved TestPasskey SentEmail MagicLinkAsk MagicLinkConfirmation
 PrivacyAsk PrivacyConfirmation PrivacyCancellation PrivacyRequestAccepted
-PrivacyDownload
+PrivacyDownload EmailUnsubscribe
 PrivacyRequestReceived PrivacyErasureScheduled PrivacyExportReady
 PrivacyErasureCompleted PrivacyRequestOverdue
 PrivacyAddressCheckEmail PrivacyAddressCheckRequest
@@ -59,9 +64,11 @@ MagicLinkCode MagicLinkConfirmed MagicLinkToken TestAccount
 BatchRun BatchProgress RowProblem ImportSummary ExportSummary
 Driver Engine ProviderEnvironment CredentialScheme PackageSource Protocol
 FieldAccess OnDelete Generated FieldChange EntityChange
-ApiChange PersonalData Erasure SearchLanguage RateLimitKey
+ApiChange PersonalData Erasure SearchLanguage RateLimitKey FlagKey
 AuditEntry AuditFieldChange AuditEntryRecorded AuditChange AuditBy
-PersonErased PersonalDataExport AnyObject
+PersonErased PersonalDataExport AnyObject GrantRevoked
+OAuthClient OAuthRequest OAuthRequestedScope OAuthRedirect RegisteredClient
+IssuedClient
 
 # Standard-library namespaces and the operations the pages name so far,
 # always called through the namespace (area 10); none waits for a stub
@@ -91,7 +98,9 @@ ai: generate stream embed embed_all
 # authenticator only route tests call, and `test_providers.sign_in` a
 # provider only route tests sign in through (area 8). `email.sent` is
 # every email a test sent, rendered whole, read only in tests (area 16,
-# "Email"; chunk 7.3c).
+# "Email"; chunk 7.3c). `documents.html` is a document rendered to its
+# HTML in the locale given (area 16, "Documents"; chunk C6); `pdf` comes
+# with chunk C6b.
 [generated]
 clock: now advance
 config:
@@ -108,6 +117,7 @@ tsv:
 json_lines:
 oauth:
 prompts: render
+documents: html
 email: sent
 make:
 telemetry: note

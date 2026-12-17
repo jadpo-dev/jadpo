@@ -87,7 +87,7 @@ impl Body<'_> {
                 )
                 .at(span, "asks a model")
                 .reason(format!(
-                    "`{written}` asks a model; a test reaches one through the application's actions, with every answer from the `ai` fake (area 21, \"Tests\")."
+                    "`{written}` asks a model; a test reaches one through the application's actions, with every answer from the `ai` fake (AI, \"Tests\")."
                 ))
                 .next("Call an action that asks the model, and script its answers in `fakes: { ai.<prompt>: [...] }`"),
             );

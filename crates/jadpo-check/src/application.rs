@@ -16,15 +16,17 @@ use crate::tree::{self, node_span};
 
 /// The sections `application { }` holds and this compiler builds, in the
 /// order the error lists them, each read by its area's check.
-pub const SECTIONS: [&str; 21] = [
+pub const SECTIONS: [&str; 24] = [
     // Area 1: the Jadpo release line.
     "jadpo",
     // Area 8: the app's name, and how long a revoked caller may act.
     "display_name",
     "revocation_delay",
-    // Area 11: every connection, and your own company's repositories.
+    // Area 11: every connection, your own company's repositories, and the
+    // key OAuth grants' tokens are sealed with.
     "connections",
     "packages",
+    "grants",
     // Area 14: the deployables.
     "deployables",
     // Area 7: the APIs and their versions.
@@ -32,10 +34,13 @@ pub const SECTIONS: [&str; 21] = [
     // Area 10: the client's address, and the root translations' review.
     "client_address",
     "translations",
-    // Area 16: rate limits' store, flags' store, email, and telemetry.
+    // Area 16: rate limits' store, flags' store, email, documents, and
+    // telemetry. Of `documents:`, the layout; its `connection:` is
+    // refused where it is written (`crate::documents`).
     "rate_limits",
     "flags",
     "email",
+    "documents",
     "telemetry",
     // Area 12: where events, schedules and steps are kept, queues read,
     // and the events published outward.
@@ -51,28 +56,16 @@ pub const SECTIONS: [&str; 21] = [
     // written (`crate::privacy`).
     "field_encryption_key",
     "privacy",
+    // Area 16: the connection bot checks are made through.
+    "bot_check",
 ];
 
 /// The sections an area page decides that this compiler doesn't build,
 /// each with why accepting it would mislead.
-pub const NOT_BUILT: [(&str, &str); 4] = [
-    (
-        "bot_check",
-        "Checking a challenge token before a route or Jadpo's own public endpoints run is bot protection, which isn't built yet: accepted, every request would get through.",
-    ),
-    (
-        "documents",
-        "Turning the documents Jadpo renders into PDFs through a `documents` connection isn't built yet: accepted, no document would be made.",
-    ),
-    (
-        "grants",
-        "Encrypting the tokens of OAuth grants isn't built yet, nor the grants themselves: accepted, the key would guard nothing.",
-    ),
-    (
-        "scanning",
-        "Scanning every upload through a `scanning` connection isn't built yet: accepted, files would be kept unscanned.",
-    ),
-];
+pub const NOT_BUILT: [(&str, &str); 1] = [(
+    "scanning",
+    "Scanning every upload through a `scanning` connection isn't built yet: accepted, files would be kept unscanned.",
+)];
 
 /// The problems with the sections of each `application { }`.
 #[salsa::tracked(returns(ref))]

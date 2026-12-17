@@ -507,6 +507,7 @@ fn table(keys: Option<&str>, required: bool) -> RouteTable {
                 Idempotency::Optional
             },
             methods: Vec::new(),
+            origins: Vec::new(),
         }],
         routes: vec![RoutePlan {
             cache: None,
@@ -535,6 +536,7 @@ fn table(keys: Option<&str>, required: bool) -> RouteTable {
             authentication: jadpo_std::http::Authentication::Public,
             caller: None,
             confirm: false,
+            bot_check: false,
             rate_limit: None,
             file: "domains/widgets/routes/widgets.jadpo".into(),
             line: 1,
@@ -1287,15 +1289,15 @@ fn two_clients_behind_a_proxy_are_counted_apart() {
 }
 
 /// A limit of `requests` a minute of a route's own, by `by`.
-fn own_limit(requests: u32, by: jadpo_std::RateLimitKey) -> jadpo_std::http::RouteRateLimit {
-    jadpo_std::http::RouteRateLimit {
+fn own_limit(requests: u32, by: jadpo_std::RateLimitKey) -> jadpo_std::http::RouteLimit {
+    jadpo_std::http::RouteLimit::Own(jadpo_std::http::RouteRateLimit {
         limit: jadpo_std::http::RateLimit {
             requests,
             window_ms: 60_000,
         },
         by,
         counted: "route POST /widgets".to_string(),
-    }
+    })
 }
 
 fn counting_as_asked() -> Fake {
@@ -1453,6 +1455,55 @@ fn a_refused_credential_counts_against_the_default_whatever_the_route_says() {
             "address 10.0.0.1 120/60000",
         ]
     );
+}
+
+/// `rate_limit: none` (area 16, "Turning a limit off"): a thousand
+/// requests a minute from one address all run, and nothing is counted for
+/// them, with a credential or without.
+#[test]
+fn a_route_with_its_limit_off_takes_a_thousand_requests_a_minute() {
+    let mut table = table(Some("main"), false);
+    table.routes[0].rate_limit = Some(jadpo_std::http::RouteLimit::Off);
+    let program = Program::new(Ends::Writes);
+    let host = counting_as_asked();
+    for at in 0..1_000 {
+        assert_eq!(
+            send(&table, &program, &host, &from("10.0.0.1"), NOW + at * 50).status,
+            204
+        );
+    }
+    let mut junk = from("10.0.0.1");
+    junk.headers.push(("Authorization".into(), "junk".into()));
+    assert_eq!(send(&table, &program, &host, &junk, NOW).status, 204);
+    assert_eq!(program.runs.get(), 1_001);
+    assert_eq!(counted_as(&host), Vec::<String>::new());
+}
+
+/// Turning a route's limit off never makes guessing a credential cheaper:
+/// one it refuses still counts against its address's default allowance,
+/// and is refused once that is used.
+#[test]
+fn a_refused_credential_still_counts_on_a_route_with_its_limit_off() {
+    let mut table = table(Some("main"), false);
+    table.routes[0].rate_limit = Some(jadpo_std::http::RouteLimit::Off);
+    table.routes[0].authentication = jadpo_std::http::Authentication::Required;
+    let program = Program::new(Ends::Writes);
+    let host = counting_as_asked();
+    let mut junk = from("10.0.0.1");
+    junk.headers.push(("Authorization".into(), "junk".into()));
+    for _ in 0..120 {
+        assert_eq!(send(&table, &program, &host, &junk, NOW).status, 401);
+    }
+    let refused = send(&table, &program, &host, &junk, NOW);
+    assert_eq!(
+        (refused.status, code(&refused)),
+        (429, Some("rate_limited"))
+    );
+    assert_eq!(
+        counted_as(&host).first().map(String::as_str),
+        Some("address 10.0.0.1 120/60000")
+    );
+    assert_eq!(program.runs.get(), 0);
 }
 
 #[test]
@@ -1699,7 +1750,7 @@ fn traced(
     let program = Traced {
         program: Program::new(Ends::Emits),
         telemetry: jadpo_std::telemetry::TelemetryPlan {
-            trusted_callers: vec!["orders".into()],
+            trusted_apps: vec!["orders".into()],
             ..jadpo_std::telemetry::TelemetryPlan::default()
         },
     };
@@ -1756,7 +1807,7 @@ fn parent(response: &Response) -> Option<[u8; 8]> {
     response.outside.as_ref().and_then(|outside| outside.parent)
 }
 
-/// A service `trusted_callers:` lists has the trace its `traceparent`
+/// A service `trusted_apps:` lists has the trace its `traceparent`
 /// names continued, by what the request answers and by what it emits; a
 /// service the list doesn't name keeps a trace of its own, linked to the
 /// one named, and so does a request whose header doesn't read.

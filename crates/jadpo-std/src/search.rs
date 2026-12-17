@@ -143,3 +143,195 @@ mod tests {
         assert_eq!((0..6).map(weight).collect::<String>(), "ABCDDD".to_string());
     }
 }
+
+// --- an engine instead of PostgreSQL (area 16; chunk C4) ---------------------
+
+/// The capability an engine's package fills (area 11, "Capabilities").
+pub const CAPABILITY: &str = "search";
+
+/// The event a committed change to a record searched in an engine leaves
+/// in the outbox (area 16, "An engine instead of PostgreSQL"; chunk C4):
+/// its payload is `{"entity": <born name>, "id": <uuid>}`, and its
+/// subscriber, [`subscriber`], keeps the record in the engine as it now
+/// is, or takes it out once it is gone.
+pub const CHANGED: &str = "jadpo.SearchChanged";
+
+/// The generated subscriber that keeps entity `entity`'s records in its
+/// engine: `search Product`.
+pub fn subscriber(entity: &str) -> String {
+    format!("search {entity}")
+}
+
+/// The table a store keeps each record changed since its last commit's
+/// end in, by its entity's born name and its `id`, which a trigger on each
+/// table searched in an engine fills as rows change, cascades and every
+/// other statement included; the commit's end, or the tick's sweep, turns
+/// each into a [`CHANGED`] event.
+pub const PENDING: &str = "jadpo_search_pending";
+
+/// The function each table searched in an engine runs after a row changes.
+pub const PENDING_FUNCTION: &str = "jadpo_search_changed";
+
+/// The trigger's name on each table searched in an engine.
+pub const PENDING_TRIGGER: &str = "jadpo_search";
+
+/// How many records the tick's sweep turns into events at a time in each
+/// store, and how many a commit's end takes.
+pub const SWEEP: u32 = 100;
+
+/// Takes at most [`SWEEP`] noted records out of [`PENDING`], each once
+/// whoever else takes them at the same time, giving each one's entity and
+/// `id` as text (in no order: the runtime sorts them).
+pub const TAKE_PENDING: &str = "DELETE FROM \"jadpo_search_pending\" WHERE (\"entity\", \"id\") IN (SELECT \"entity\", \"id\" FROM \"jadpo_search_pending\" ORDER BY \"entity\", \"id\" LIMIT 100 FOR UPDATE SKIP LOCKED) RETURNING \"entity\", \"id\"::text";
+
+/// How many records an engine is asked for at a time beyond what a page
+/// still needs, as those it finds are read through the query and its
+/// policy may hide some.
+pub const ASK_AT_LEAST: i64 = 20;
+
+/// The most of an engine's best matches a search reads through, however
+/// many policy hides: one asked past this finds no more.
+pub const MOST_HITS: i64 = 1000;
+
+/// Each entity searched in an engine, in name order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct EnginesPlan {
+    pub engines: Vec<EnginePlan>,
+}
+
+impl EnginesPlan {
+    /// The engine entity `entity` is searched in.
+    pub fn of(&self, entity: &str) -> Option<&EnginePlan> {
+        self.engines.iter().find(|engine| engine.entity == entity)
+    }
+
+    /// The engine whose pending records are kept under born name `born`.
+    pub fn born(&self, born: &str) -> Option<&EnginePlan> {
+        self.engines.iter().find(|engine| engine.born == born)
+    }
+
+    /// Whether database store `store` keeps records searched in an engine.
+    pub fn keeps(&self, store: &str) -> bool {
+        self.engines.iter().any(|engine| engine.store == store)
+    }
+
+    /// Every database store keeping records searched in an engine, once
+    /// each, in name order.
+    pub fn stores(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = self.engines.iter().map(|e| e.store.as_str()).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
+/// One entity searched in an engine, and how its package's mapping calls
+/// the engine.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct EnginePlan {
+    /// The entity's name, `Product`.
+    pub entity: String,
+    /// Its born name, which its pending records are kept under.
+    pub born: String,
+    /// The connection to the engine's package.
+    pub connection: String,
+    /// The database store its records are kept in.
+    pub store: String,
+    pub table: String,
+    /// Its `id`'s column.
+    pub id: String,
+    /// Each field a document holds, by its name and its column: the
+    /// searched fields in `fields:` order, then the tenancy reference.
+    pub fields: Vec<(String, String)>,
+    /// The language PostgreSQL's search reads its words in, in
+    /// development and tests.
+    pub language: crate::SearchLanguage,
+    /// The statement reading one record's document by its `id`, `$1`:
+    /// each of `fields`' columns as text, in turn; no row once it is gone.
+    pub read: String,
+    pub upsert: EngineCall,
+    pub remove: EngineCall,
+    /// The remove's failure codes that say the engine held no such record.
+    pub gone: Vec<String>,
+    pub query: EngineCall,
+    /// Where the list of what the query found is in its answer, and each
+    /// one's id, by field names.
+    pub hits: Vec<String>,
+    pub hit_id: Vec<String>,
+}
+
+/// One of the capability's operations as the package's mapping calls it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct EngineCall {
+    /// `documents.search`.
+    pub operation: String,
+    /// Its number in the plan's provider operations.
+    pub called: u32,
+    /// Its input type's name, which its value is made as.
+    pub ty: String,
+    /// Each member of its input, by its field's name.
+    pub input: Vec<(String, EngineInput)>,
+}
+
+/// A value a mapping gives an operation's input: data, never code.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum EngineInput {
+    /// The value of the setting numbered here, from the connection's
+    /// setting of the package.
+    Setting(u32),
+    Text(String),
+    Int(i64),
+    Bool(bool),
+    /// `record.id`.
+    Id,
+    /// `record.document`: each field's text by its name.
+    Document,
+    /// `search.phrase`.
+    Phrase,
+    /// `search.filters`: each equality filter's field and text.
+    Filters,
+    /// `search.limit`.
+    Limit,
+    /// `search.offset`.
+    Offset,
+    /// An object of type `ty`, each of its fields by name.
+    Object {
+        ty: String,
+        members: Vec<(String, EngineInput)>,
+    },
+}
+
+/// What a query of a record searched in an engine asks the engine, beside
+/// the read of the records it finds by their ids (area 16, "Ids from the
+/// engine, records through policy"; chunk C4).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct EngineRead {
+    /// The entity whose engine is asked.
+    pub entity: String,
+    /// Where what was typed is: a parameter, or a field inside one.
+    pub phrase: (u32, Vec<String>),
+    /// Each equality filter: the field's name, and where the text it must
+    /// equal is, a parameter's or written out; a filter whose parameter is
+    /// `none` (a `where_present:` line's) is left out.
+    pub filters: Vec<(String, FilterValue)>,
+    /// The column of the read's rows that holds each record's `id`.
+    pub id_column: u32,
+    /// How many records a list holds, or a page: its `limit:`, or its
+    /// page's `size:`.
+    pub limit: Option<crate::read::Size>,
+    /// The statement `jadpo dev` and tests ask in the engine's place,
+    /// PostgreSQL's search of the same records: `$1` the phrase, `$2` how
+    /// many, `$3` how many to pass over, then each filter's text in turn,
+    /// `NULL` for one left out; it gives each record's `id` as text, best
+    /// first.
+    pub on_postgres: String,
+}
+
+/// Where an equality filter's text comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum FilterValue {
+    /// A parameter, or a field inside one.
+    Param(u32, Vec<String>),
+    /// Text written out.
+    Text(String),
+}

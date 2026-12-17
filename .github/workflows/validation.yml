@@ -3,7 +3,11 @@ name: Validation
 on:
   push:
     branches: [main]
+  # `ready_for_review` too: a draft the issue agent opens starts no run of
+  # its own, so marking it ready is what starts CI (docs/security.md,
+  # "The issue agent").
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       require-examples:
@@ -56,7 +60,7 @@ jobs:
       # chain"), at the versions tools/verify.py names, from their
       # releases, checked against install-action's own digests.
       - name: Install cargo-audit and cargo-deny
-        uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-audit@0.22.2,cargo-deny@0.20.2
       - name: Install Node for the pinned benchmark baseline type check
@@ -127,7 +131,7 @@ jobs:
 
   tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     # The live PostgreSQL steps share one server, named by
     # JADPO_TEST_DATABASE_URL, and run at once; local runs start one
     # disposable server for the run instead.

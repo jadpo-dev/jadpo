@@ -10,16 +10,20 @@
 //! position so the same source always gives the same output.
 
 pub mod acceptances;
+pub mod added_lines;
 pub mod ai;
 pub mod ai_keep;
 pub mod ai_limits;
 pub mod ai_mapping;
 pub mod ai_personal;
+pub mod app_breaks;
 pub mod application;
 pub mod approval;
 pub mod assets;
 pub mod batches;
 pub mod born_names;
+pub mod bot_check;
+mod bulk_sends;
 pub mod caches;
 mod case;
 pub mod client_address;
@@ -32,6 +36,8 @@ pub mod databases;
 pub mod declines;
 pub mod deployables;
 pub mod disk;
+pub mod documents;
+pub mod documents_mapping;
 pub mod domain_move;
 pub mod emails;
 pub mod erasure;
@@ -41,6 +47,7 @@ pub mod fixes;
 pub mod flag_remove;
 pub mod flags;
 pub mod formatting;
+pub mod grants;
 pub mod graph;
 pub mod identity;
 pub mod imports;
@@ -56,6 +63,7 @@ mod not_value;
 pub mod outgoing;
 pub mod own_sources;
 pub mod package_code;
+pub mod package_labels;
 pub mod packages;
 pub mod personal_data;
 pub mod personal_held;
@@ -69,6 +77,7 @@ pub mod prompts;
 pub mod provider_erasure;
 pub mod providers;
 pub mod provides;
+pub mod publish_mapping;
 pub mod published;
 pub mod publishing;
 pub mod rate_limits;
@@ -82,6 +91,8 @@ pub mod review;
 pub mod routes;
 pub mod s3;
 pub mod schedules;
+pub mod search_engines;
+pub mod search_mapping;
 pub mod setting_move;
 pub mod sign_in_providers;
 mod std_lib;
@@ -89,12 +100,14 @@ pub mod suggest;
 pub mod surface;
 pub mod telemetry;
 pub mod thresholds;
+pub mod tools;
 pub mod translations;
 mod tree;
 pub mod types;
 mod usage;
 mod visibility;
 pub mod webhooks;
+pub mod xml_replies;
 
 pub use failures::{
     DECLARABLE_KINDS, FailureInfo, FailureTable, MEMBERS as FAILURE_MEMBERS, failure_problems,
@@ -269,7 +282,22 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .cloned(),
             );
             out.extend(naming_problems(db, project, file).iter().cloned());
-            out.extend(resolve_file(db, project, file).iter().cloned());
+            // A name a package's `use` line brought in from the app is that
+            // line's `package.reads_app`, said once (area 11).
+            let read_in = package_use_names(db, project, file);
+            out.extend(
+                resolve_file(db, project, file)
+                    .iter()
+                    .filter(|problem| {
+                        problem.rule.id != rule::PACKAGE_READS_APP.id
+                            || !read_in.iter().any(|name| {
+                                problem
+                                    .message
+                                    .starts_with(&format!("`{name}` is the app's"))
+                            })
+                    })
+                    .cloned(),
+            );
             out.extend(import_problems(db, project, file).iter().cloned());
             out.extend(usage_problems(db, project, file).iter().cloned());
             out.extend(
@@ -285,6 +313,11 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             out.extend(config::use_problems(db, project, file).iter().cloned());
             out.extend(types::type_problems(db, project, file).iter().cloned());
             out.extend(
+                package_labels::unlabelled_problems(db, project, file)
+                    .iter()
+                    .cloned(),
+            );
+            out.extend(
                 constants::constant_problems(db, project, file)
                     .iter()
                     .cloned(),
@@ -298,6 +331,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .iter()
                     .cloned(),
             );
+            out.extend(types::d1_order_problems(db, project, file).iter().cloned());
             out.extend(types::step_problems(db, project, file).iter().cloned());
             out.extend(types::read_only_problems(db, project, file).iter().cloned());
             out.extend(types::store_problems(db, project, file).iter().cloned());
@@ -316,6 +350,11 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             );
             out.extend(
                 data::retention::retention_problems(db, project, file)
+                    .iter()
+                    .cloned(),
+            );
+            out.extend(
+                data::event_retention::event_retention_problems(db, project, file)
                     .iter()
                     .cloned(),
             );
@@ -352,6 +391,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .cloned(),
             );
             out.extend(routes::route_problems(db, project, file).iter().cloned());
+            out.extend(tools::tools_problems(db, project, file).iter().cloned());
             out.extend(
                 events::subscriber_problems(db, project, file)
                     .iter()
@@ -437,6 +477,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         );
         out.extend(prompts::prompt_problems(db, project).iter().cloned());
         out.extend(emails::email_problems(db, project).iter().cloned());
+        out.extend(documents::problems(db, project).iter().cloned());
         out.extend(assets::asset_problems(db, project).iter().cloned());
         out.extend(personal_reads::unread_problems(db, project).iter().cloned());
         out.extend(disk::disk_problems(db, project).iter().cloned());
@@ -461,6 +502,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(privacy::privacy(db, project).problems.iter().cloned());
         out.extend(privacy::request_problems(db, project).iter().cloned());
         out.extend(routes::table_problems(db, project).iter().cloned());
+        out.extend(tools::table_problems(db, project).iter().cloned());
         out.extend(routes::signin_problems(db, project).iter().cloned());
         out.extend(records::record_problems(db, project).iter().cloned());
         out.extend(acceptances::problems(db, project).iter().cloned());
@@ -478,12 +520,39 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .iter()
                 .cloned(),
         );
+        out.extend(grants::grants(db, project).problems.iter().cloned());
         out.extend(webhooks::webhooks(db, project).problems.iter().cloned());
         out.extend(events::system_run_problems(db, project).iter().cloned());
         out.extend(receiving::mappings(db, project).problems.iter().cloned());
         out.extend(mail::mappings(db, project).problems.iter().cloned());
+        out.extend(
+            publish_mapping::mappings(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(ai_mapping::mappings(db, project).problems.iter().cloned());
+        out.extend(bot_check::mappings(db, project).problems.iter().cloned());
+        out.extend(bot_check::settings(db, project).problems.iter().cloned());
         out.extend(provides::problems(db, project).iter().cloned());
+        out.extend(
+            documents_mapping::mappings(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
+        out.extend(
+            search_mapping::mappings(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
+        out.extend(
+            search_engines::engines(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(receiving::receiving(db, project).problems.iter().cloned());
         out.extend(
             published::webhook_connections(db, project)
@@ -497,6 +566,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(polls::polls(db, project).problems.iter().cloned());
         out.extend(rate_limits::rate_limits_problems(db, project));
         out.extend(caches::memory_problems(db, project).iter().cloned());
+        out.extend(connections::asks_problems(db, project).iter().cloned());
         out.extend(
             receiving::cloudflare_queues(db, project)
                 .problems
@@ -654,4 +724,24 @@ pub(crate) fn or_list(items: &[String]) -> String {
         [only] => only.clone(),
         [init @ .., last] => format!("{} or {last}", init.join(", ")),
     }
+}
+
+/// The names a package's file lists on its `use` lines: each one reads the
+/// app, since package code writes its own names bare, and the line says so.
+fn package_use_names(db: &dyn Db, project: Project, file: jadpo_db::File) -> Vec<String> {
+    if jadpo_db::location(db, project, file)
+        .ownership
+        .package()
+        .is_none()
+    {
+        return Vec::new();
+    }
+    let Some(source) = tree::source(db, file) else {
+        return Vec::new();
+    };
+    imports::use_lines(jadpo_syntax::ast::AstNode::syntax(&source))
+        .into_iter()
+        .flat_map(|line| line.names.map(|names| names.entries).unwrap_or_default())
+        .map(|(name, _, _)| name)
+        .collect()
 }

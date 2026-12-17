@@ -1673,6 +1673,98 @@ with the undated ones. A page can't be ordered by an optional value kept
 in several columns, since its cursor holds one value per column.
 A page's cursor holds each column it sorts by.
 
+An identity sorts too: `id`, a `Uuid` field, a reference such as
+`Todo.owner_id` and a type built on `Uuid`, in ascending or descending
+order, in a list as on a page. Jadpo orders them as the database does,
+by the identity's bytes (its lowercase text, written as it is stored), so
+sorting by one groups records by it. `<`, `<=`, `>` and `>=` on an
+identity stay refused in `where:`: an identity has an order, not a size
+([`query.condition_unsupported`](../errors/query.condition_unsupported.md)).
+This query lists scans grouped by device, and this one pages through them,
+the highest device first:
+
+```jadpo check project=order-by-uuid file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=order-by-uuid file=domains/tracking/types/device_id.jadpo hidden
+/// Which device made a scan.
+type DeviceId = Uuid {}
+```
+
+```jadpo check project=order-by-uuid file=domains/tracking/entities/scan.jadpo hidden
+use tracking/types { DeviceId }
+
+/// One reading from a device.
+entity Scan {
+    id: Uuid
+    scanner_ref: DeviceId
+}
+```
+
+```jadpo check project=order-by-uuid file=domains/tracking/queries/scans_by_device.jadpo
+use tracking/entities { Scan }
+
+/// Every scan, grouped by the device that made it.
+query scans_by_device() -> List<Scan> {
+    from: Scan
+    order: [Scan.scanner_ref asc]
+    limit: 100
+}
+```
+
+```jadpo check project=order-by-uuid file=domains/tracking/queries/scan_page.jadpo
+use tracking/entities { Scan }
+
+/// The scans a page at a time, the highest device first.
+query scan_page(after: PageCursor?) -> Page<Scan> {
+    from: Scan
+    order: [Scan.scanner_ref desc]
+    page: {
+        size: 1
+        after: after
+    }
+}
+```
+
+```jadpo check project=order-by-uuid file=domains/tracking/actions/add_scan.jadpo hidden migrate=initial
+use tracking/entities { Scan }
+use tracking/types { DeviceId }
+
+/// Records a scan from `scanner_ref`.
+action add_scan(scanner_ref: DeviceId) -> Scan {
+    return Scan.create {
+        set: {
+            scanner_ref: scanner_ref
+        }
+    }
+}
+```
+
+```jadpo check project=order-by-uuid file=domains/tracking/actions/add_scan.test.jadpo
+use tracking/entities { Scan }
+use tracking/types { DeviceId }
+use tracking/queries { scan_page, scans_by_device }
+
+test "scans sort by device, in a list and on a page" {
+    var late: Scan = add_scan(DeviceId("0190a000-0000-7000-8000-000000000002"))
+    var first_scan: Scan = add_scan(DeviceId("0190a000-0000-7000-8000-000000000001"))
+    assert list.map(scans_by_device(), scan -> scan.id) == [first_scan.id, late.id]
+    var first: Page<Scan> = scan_page(none)
+    assert list.map(first.items, scan -> scan.id) == [late.id]
+    match first.next {
+        none -> {
+            assert false
+        }
+        some(cursor) -> {
+            var second: Page<Scan> = scan_page(cursor)
+            assert list.map(second.items, scan -> scan.id) == [first_scan.id]
+            assert second.next == none
+        }
+    }
+}
+```
+
 ### Nearest first
 
 A vector field is ordered by nearness instead: `order: [F nearest v]`.
@@ -2993,7 +3085,9 @@ An update gives its fields in `set:`, or the request's changes with
 
 A create and an update give back the record as stored; a delete gives
 nothing. Each fills the fields the store owns: a new version 7 UUID as the
-`id` on create (`Ctx::new_id`, from the invocation's seed), and the
+`id` on create (`Ctx::new_id`, from the invocation's seed), unless the
+create gives one its entity takes
+([A create that gives its `id`](#a-create-that-gives-its-id)), and the
 operation's time in each generated field, `on_create` once and `on_change`
 on every update.
 
@@ -3226,11 +3320,15 @@ third, when its `when:` doesn't hold
   record: a bad `project_id` is `ProjectNotFound`.
 - **A database rule refuses it:** a unique rule, or a `restricted`
   reference blocking a delete.
+- **A rule across the entity's fields refuses it:** the record it would
+  store breaks one, such as a booking ending before it starts
+  ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
 
 Map each rule a write can break in its `conflict:` block, keyed by the
 rule: `Project.name_per_owner` (a named unique rule), `User.email` (a
-unique field) or `Todo.project_id` (a reference that blocks deleting a
-project). The compiler knows which rules every write can break, so a
+unique field), `Booking.ends_after_start` (a rule across the entity's
+fields), `Todo.project_id` (a reference that blocks deleting a
+project) or `Note.id` (the identity, when a create gives it). The compiler knows which rules every write can break, so a
 missing mapping is a compile error, and there is no catch-all. The
 database's own error is kept as the failure's internal cause
 ([Failures](04-failures.md)).
@@ -3303,8 +3401,12 @@ action close_project(project: Project) fails ProjectHasTodos -> Unit {
 
 What a write can break follows from what it writes:
 
-- a create: every unique rule of its entity;
-- an update: the unique rules over the fields it sets;
+- a create: every unique rule of its entity, its identity when it gives
+  the `id` ([A create that gives its `id`](#a-create-that-gives-its-id)),
+  and every rule across its fields that the values it gives don't prove;
+- an update: the unique rules over the fields it sets, and each rule
+  across the entity's fields over a field it writes that the values it
+  gives don't prove;
 - a delete: each `restricted` reference to the record, or to a record its
   delete cascades to.
 
@@ -3320,6 +3422,248 @@ concurrent delete of it is a concurrent change
 The runtime maps the store's constraint name back to the rule, since
 Jadpo names every constraint itself ([Entities, stores and migrations](05-data.md)).
 
+### A create that gives its `id`
+
+A phone that makes a note while offline gives the note an id there, and
+sends it with the create when it is back online
+([Ids the client makes](05-data.md#ids-the-client-makes)). The create
+gives `id` in `set:` like any other field. Another record may already
+hold that id, so the create maps the refusal in `conflict:`, keyed by the
+identity, `Note.id`:
+
+```jadpo check project=supplied-id file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=supplied-id file=domains/notes/types/note_body.jadpo hidden
+type NoteBody = Text {
+    min_length: 1
+    max_length: 2000
+}
+```
+
+`domains/notes/entities/note.jadpo`:
+
+```jadpo check project=supplied-id file=domains/notes/entities/note.jadpo
+use notes/types { NoteBody }
+
+/// A note, made on a phone that may be offline.
+entity Note {
+    id: Uuid {
+        supplied: true
+    }
+    body: NoteBody
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+`domains/notes/failures/note_id_taken.jadpo`:
+
+```jadpo check project=supplied-id file=domains/notes/failures/note_id_taken.jadpo
+type NoteIdTaken = Failure {
+    kind: FailureKind.conflict
+    message: "That id is taken."
+}
+```
+
+`domains/notes/types/new_note.jadpo`:
+
+```jadpo check project=supplied-id file=domains/notes/types/new_note.jadpo
+use notes/entities { Note }
+
+/// A note as the phone made it, with its id.
+type NewNote = Input {
+    pick: [Note.id, Note.body]
+}
+```
+
+`domains/notes/actions/save_note.jadpo`:
+
+```jadpo check project=supplied-id file=domains/notes/actions/save_note.jadpo
+use notes/entities { Note }
+use notes/types { NewNote }
+use notes/failures { NoteIdTaken }
+
+action save_note(note: NewNote) fails NoteIdTaken -> Note {
+    return attempt Note.create {
+        set: {
+            id: note.id  // the id the phone made
+            body: note.body
+        }
+        conflict: {
+            Note.id: NoteIdTaken  // another record holds it
+        }
+    }
+}
+```
+
+```jadpo check project=supplied-id file=domains/notes/actions/edit_note.jadpo hidden
+use notes/entities { Note, NoteNotFound }
+
+action edit_note(note_id: Note.id, body: Note.body) fails NoteNotFound -> Note {
+    return attempt Note.update(note_id) {
+        set: {
+            body: body
+        }
+    }
+}
+```
+
+```jadpo check project=supplied-id file=domains/notes/types/note_view.jadpo hidden
+use notes/entities { Note }
+
+/// A note as anyone sees it.
+type NoteView = Output {
+    pick: [Note.id, Note.body]
+}
+```
+
+```jadpo check project=supplied-id file=domains/notes/actions/send_note.jadpo hidden
+use notes/entities { Note }
+use notes/types { NewNote, NoteView }
+use notes/failures { NoteIdTaken }
+use notes/actions { save_note }
+
+action send_note(note: NewNote) fails NoteIdTaken -> NoteView {
+    var saved: Note = attempt save_note(note)
+    return NoteView {
+        id: saved.id
+        body: saved.body
+    }
+}
+```
+
+```jadpo check project=supplied-id file=domains/notes/routes/notes.jadpo migrate=initial hidden
+use notes/types { NewNote, NoteView }
+use notes/actions { send_note }
+
+/// Notes a phone sends once it is online.
+routes Notes {
+    prefix: /notes
+
+    /// Adds a note with the id the phone made.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: NewNote
+        output: NoteView
+        status: SuccessStatus.created
+        run: send_note(input)
+    }
+}
+```
+
+The phone's note is then changed by the id it gave, and a second create
+with that id is refused:
+
+`domains/notes/actions/save_note.test.jadpo`:
+
+```jadpo check project=supplied-id file=domains/notes/actions/save_note.test.jadpo
+use notes/entities { Note }
+use notes/types { NewNote }
+use notes/failures { NoteIdTaken }
+use notes/actions { edit_note }
+
+test "a note keeps the id its phone made" {
+    clock: "2026-12-12T12:00:00Z"
+    var made_offline: NewNote = NewNote {
+        id: "01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e"  // made at 09:30
+        body: "Buy milk"
+    }
+    var saved: Note = attempt save_note(made_offline)
+    assert saved.id == "01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e"
+    var edited: Note = attempt edit_note(saved.id, "Buy oat milk")
+    assert edited.body == "Buy oat milk"
+    assert save_note(made_offline) fails NoteIdTaken
+    var kept: Note = attempt Note.get(saved.id)
+    assert kept.body == "Buy oat milk"
+}
+
+test "an id from more than a day ahead, or of another version, is refused" {
+    clock: "2026-12-12T12:00:00Z"
+    var within_a_day: NewNote = NewNote {
+        id: "01a26f0f-3f80-7c1a-9d2e-4f6a8b0c1d2e"  // 23 hours ahead
+        body: "Water the plants"
+    }
+    var early_note: Note = attempt save_note(within_a_day)
+    assert early_note.body == "Water the plants"
+    var two_days_ahead: NewNote = NewNote {
+        id: "01a2746c-8a00-7c1a-9d2e-4f6a8b0c1d2e"
+        body: "Pay rent"
+    }
+    assert save_note(two_days_ahead) fails NoteIdTaken
+    var version_4: NewNote = NewNote {
+        id: "0b9a5f8e-3c1d-4e2f-8a7b-6c5d4e3f2a1b"
+        body: "Pay rent"
+    }
+    assert save_note(version_4) fails NoteIdTaken
+}
+```
+
+- **A taken id is the create's conflict, wherever the record is.** The
+  identity is unique across the whole store, so the create is refused
+  whether the record holding the id is in this tenant or another, and
+  whether its lifecycle hides it or not. The refusal is the same each
+  time and says nothing about that record. It is mapped under `Note.id`
+  with no catch-all, and a create that gives no `id` can't break it
+  ([`data.conflict_cannot_break`](../errors/data.conflict_cannot_break.md)).
+- **An id from more than a day ahead, or of a version other than 7,** is
+  refused with the same failure, before anything is sent to the
+  database. The trace of the request says which it was, and the client
+  is told only that it can't use the id.
+- **The same create sent again is refused too,** even with the same
+  body: a create never answers with a record it didn't make. A phone that
+  sends a create again because it never got the answer sends the same
+  `Idempotency-Key` with it ([Idempotent writes](07-http.md#idempotent-writes)),
+  so for 24 hours a repeat gets the first answer: 201 and the note. After
+  that a repeat is refused, and the phone reads the note by its id.
+
+Over HTTP, the repeat sent with its key gets the first answer, and a
+create with the id but without the key is a 409:
+
+```jadpo check project=supplied-id file=domains/notes/routes/notes.test.jadpo hidden
+use notes/types { NewNote }
+
+test "a note sent again with its key is saved once" {
+    clock: "2026-12-12T12:00:00Z"
+    var first: Response = request {
+        method: HttpMethod.post
+        path: "/notes"
+        idempotency_key: "note-01a26996"
+        input: NewNote {
+            id: "01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e"
+            body: "Buy milk"
+        }
+    }
+    assert first.status == 201
+    var resent: Response = request {
+        method: HttpMethod.post
+        path: "/notes"
+        idempotency_key: "note-01a26996"
+        input: NewNote {
+            id: "01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e"
+            body: "Buy milk"
+        }
+    }
+    assert resent.status == 201
+    assert resent.output == first.output
+    var second_try: Response = request {
+        method: HttpMethod.post
+        path: "/notes"
+        input: NewNote {
+            id: "01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e"
+            body: "Buy milk"
+        }
+    }
+    assert second_try.status == 409
+    assert second_try.code == "note_id_taken"
+}
+```
+
 ### A failed action inside another
 
 An action whose failure its caller handles with `match` runs inside a
@@ -3332,6 +3676,556 @@ An action that passes its failure on with `attempt` needs no savepoint:
 the failure ends its caller too, up to a `match` that undoes both, or up
 to the outermost action, which rolls back. [An import that skips duplicates](#an-import-that-skips-duplicates)
 uses this to carry on past each create a unique rule refuses.
+
+### A change made from an old copy
+
+Someone opens a todo to edit it, and before they save, someone else
+changes it. Without a check, the first save writes over the second and
+nobody is told. An entity whose records people change from a copy they
+read earlier keeps a version, and a change says which version it was
+made from:
+
+```jadpo check project=old-copy file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=old-copy file=domains/planning/types/todo_title.jadpo hidden
+type TodoTitle = Text {
+    min_length: 1
+    max_length: 200
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/types/times_viewed.jadpo hidden
+type TimesViewed = Int {
+    min: 0
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/entities/todo.jadpo migrate=initial
+use planning/types { TimesViewed, TodoTitle }
+
+entity Todo {
+    id: Uuid
+    title: TodoTitle
+    times_viewed: TimesViewed
+    version: RecordVersion
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/failures/todo_changed.jadpo
+type TodoChanged = Failure {
+    kind: FailureKind.conflict
+    message: "Someone changed this todo since you opened it."
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/types/new_title.jadpo
+use planning/entities { Todo }
+
+type NewTitle = Input {
+    title: Todo.title
+    version: Todo.version
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/actions/rename_todo.jadpo
+use planning/entities { Todo, TodoNotFound }
+use planning/types { NewTitle }
+use planning/failures { TodoChanged }
+
+action rename_todo(todo_id: Todo.id, input: NewTitle) fails TodoNotFound, TodoChanged -> Todo {
+    return attempt Todo.update(todo_id) {
+        expected_version: input.version
+        set: {
+            title: input.title
+        }
+        conflict: {
+            Todo.version: TodoChanged
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/actions/view_todo.jadpo
+use planning/entities { Todo, TodoNotFound }
+use planning/types { TimesViewed }
+
+action view_todo(todo_id: Todo.id) fails TodoNotFound -> Todo {
+    return attempt Todo.update(todo_id) {
+        set: {
+            times_viewed: TimesViewed(Todo.times_viewed + 1)
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/actions/add_todo.jadpo hidden
+use planning/entities { Todo }
+
+action add_todo(title: Todo.title) -> Todo {
+    return Todo.create {
+        set: {
+            title: title
+            times_viewed: 0
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/types/todo_view.jadpo hidden
+use planning/entities { Todo }
+
+type TodoView = Output {
+    pick: [Todo.id, Todo.title, Todo.version]
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/actions/retitle.jadpo hidden
+use planning/entities { Todo, TodoNotFound }
+use planning/types { NewTitle, TodoView }
+use planning/failures { TodoChanged }
+use planning/actions { rename_todo }
+
+action retitle(todo_id: Todo.id, input: NewTitle) fails TodoNotFound, TodoChanged -> TodoView {
+    var todo: Todo = attempt rename_todo(todo_id, input)
+    return TodoView {
+        id: todo.id
+        title: todo.title
+        version: todo.version
+    }
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/routes/todos.jadpo hidden
+use planning/entities { Todo }
+use planning/types { NewTitle, TodoView }
+use planning/actions { retitle }
+
+routes Todos {
+    prefix: /todos
+
+    PUT /{todo_id: Todo.id}/title {
+        authentication: RouteAuthentication.none
+        input: NewTitle
+        output: TodoView
+        run: retitle(todo_id, input)
+    }
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/actions/rename_todo.test.jadpo hidden
+use planning/entities { Todo, TodoNotFound }
+use planning/types { NewTitle }
+use planning/failures { TodoChanged }
+use planning/actions { add_todo, view_todo }
+
+test "two renames from one read_copy end in one TodoChanged" {
+    var read_copy: Todo = add_todo("Buy milk")
+    assert read_copy.version == 1
+    var renamed_todo: Todo = attempt rename_todo(
+        read_copy.id,
+        NewTitle {
+            title: "Buy oat milk"
+            version: read_copy.version
+        }
+    )
+    assert renamed_todo.version == 2
+    assert rename_todo(
+        read_copy.id,
+        NewTitle {
+            title: "Buy soy milk"
+            version: read_copy.version
+        }
+    ) fails TodoChanged
+    var kept: Todo = attempt Todo.get(read_copy.id)
+    assert kept.title == "Buy oat milk"
+}
+
+test "a counter beside them still commits" {
+    var read_copy: Todo = add_todo("Buy milk")
+    var viewed: Todo = attempt view_todo(read_copy.id)
+    assert viewed.times_viewed == 1
+    assert viewed.version == 2
+    assert rename_todo(
+        read_copy.id,
+        NewTitle {
+            title: "Buy oat milk"
+            version: read_copy.version
+        }
+    ) fails TodoChanged
+    var renamed_todo: Todo = attempt rename_todo(
+        read_copy.id,
+        NewTitle {
+            title: "Buy oat milk"
+            version: viewed.version
+        }
+    )
+    assert renamed_todo.version == 3
+    assert renamed_todo.times_viewed == 1
+}
+
+test "a todo that isn't there is not found, whatever version is sent" {
+    assert rename_todo(
+        "0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1d2e",
+        NewTitle {
+            title: "Buy milk"
+            version: 1
+        }
+    ) fails TodoNotFound
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/routes/todos.test.jadpo hidden
+use planning/entities { Todo }
+use planning/types { NewTitle, TodoView }
+use planning/actions { add_todo }
+
+test "the second rename from one read_copy answers 409" {
+    var read_copy: Todo = add_todo("Buy milk")
+    var first: Response = request {
+        method: HttpMethod.put
+        path: "/todos/{todo_id}/title"
+        params: {
+            todo_id: read_copy.id
+        }
+        input: NewTitle {
+            title: "Buy oat milk"
+            version: read_copy.version
+        }
+    }
+    assert first.status == 200
+    assert first.output == TodoView {
+        id: read_copy.id
+        title: "Buy oat milk"
+        version: 2
+    }
+    var second: Response = request {
+        method: HttpMethod.put
+        path: "/todos/{todo_id}/title"
+        params: {
+            todo_id: read_copy.id
+        }
+        input: NewTitle {
+            title: "Buy soy milk"
+            version: read_copy.version
+        }
+    }
+    assert second.status == 409
+    assert second.code == "todo_changed"
+}
+```
+
+- **`RecordVersion` is kept by Jadpo.** It is 1 when the record is
+  created, and one more after every change Jadpo makes to it, in that
+  change's own statement: an update, a patch, a transition, a counter, a
+  backfill and an erasure. Code never sets it, and an entity has at most
+  one ([`data.record_version_invalid`](../errors/data.record_version_invalid.md)).
+- **The client keeps the version it read.** An `Output` picks it, so the
+  client gets it with the record, and sends it back in the body of its
+  change, in an `Input` field typed `Todo.version`.
+- **`expected_version:`** on an update, a transition or a delete, by `id`
+  or of a loaded record, lets the write go ahead only while the stored
+  version is that one. It is checked in the write's own statement, so two
+  changes made from one copy can't both win. Another version is the
+  conflict the write maps under `Todo.version` in `conflict:`, a 409, with
+  no catch-all; a record that isn't there is still its not-found failure.
+  An entity without a version has nothing to expect
+  ([`data.expected_version_unversioned`](../errors/data.expected_version_unversioned.md)).
+- **Only where you ask.** A write without `expected_version:` changes the
+  record whatever version it holds, as a counter, a job or an import
+  should. Only the writes a person makes from a copy say which one they
+  saw: above, the counter commits from any copy, and moves the version on.
+- **In the body, not a header.** Jadpo sends no `ETag` and reads no
+  `If-Match` ([Conditional headers](07-http.md#conditional-headers)), so
+  the version is a field like any other, in OpenAPI, the API record and a
+  route test.
+- **A stale version beside a broken rule.** A rule across the entity's
+  fields that the change's own values break
+  ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields))
+  is refused before anything is sent, whatever version the copy was
+  made from, since the change is wrong from any copy. A rule checked in
+  the statement, against fields the change leaves as stored, comes after
+  the version: those stored values may be the ones someone else saved,
+  so the client reads the record again first.
+
+```jadpo check project=old-copy-rules file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/types/moment.jadpo hidden
+/// A moment a booking starts or ends.
+type Moment = Instant {}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/failures/booking_backwards.jadpo hidden
+/// The booking would end before it starts.
+type BookingBackwards = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/failures/booking_changed.jadpo hidden
+/// Someone changed the booking since this copy was read.
+type BookingChanged = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/entities/booking.jadpo hidden migrate=initial
+use stays/types { Moment }
+
+/// A room booked from one moment to another.
+entity Booking {
+    id: Uuid
+    starts: Moment
+    ends: Moment
+    version: RecordVersion
+
+    rule ends_after_start: ends > starts
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/actions/rebook.jadpo hidden
+use stays/entities { Booking, BookingNotFound }
+use stays/types { Moment }
+use stays/failures { BookingBackwards, BookingChanged }
+
+/// Moves a booking to new times, from the copy at `version`.
+action rebook(
+    booking_id: Booking.id,
+    starts: Moment,
+    ends: Moment,
+    version: Booking.version
+) fails BookingNotFound, BookingBackwards, BookingChanged -> Booking {
+    return attempt Booking.update(booking_id) {
+        expected_version: version
+        set: {
+            starts: starts
+            ends: ends
+        }
+        conflict: {
+            Booking.ends_after_start: BookingBackwards
+            Booking.version: BookingChanged
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/actions/move_end.jadpo hidden
+use stays/entities { Booking, BookingNotFound }
+use stays/types { Moment }
+use stays/failures { BookingBackwards, BookingChanged }
+
+/// Moves a booking's end, leaving its start as it is stored.
+action move_end(
+    booking_id: Booking.id,
+    ends: Moment,
+    version: Booking.version
+) fails BookingNotFound, BookingBackwards, BookingChanged -> Booking {
+    return attempt Booking.update(booking_id) {
+        expected_version: version
+        set: {
+            ends: ends
+        }
+        conflict: {
+            Booking.ends_after_start: BookingBackwards
+            Booking.version: BookingChanged
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/actions/rebook.test.jadpo hidden
+use stays/entities { Booking }
+use stays/failures { BookingBackwards, BookingChanged }
+use stays/actions { move_end }
+
+test "a rule the change's own times break comes before a stale version" {
+    var opened: Booking = make.Booking {
+        starts: "2026-03-02T09:00:00Z"
+        ends: "2026-03-02T10:00:00Z"
+    }
+    var rebooked: Booking = attempt move_end(opened.id, "2026-03-02T11:00:00Z", opened.version)
+    assert rebooked.version == 2
+    assert rebook(
+        opened.id,
+        "2026-03-02T12:00:00Z",
+        "2026-03-02T08:00:00Z",
+        opened.version
+    ) fails BookingBackwards
+    assert rebook(
+        opened.id,
+        "2026-03-02T12:00:00Z",
+        "2026-03-02T13:00:00Z",
+        opened.version
+    ) fails BookingChanged
+}
+
+test "a rule checked against the stored start comes after a stale version" {
+    var opened: Booking = make.Booking {
+        starts: "2026-03-02T09:00:00Z"
+        ends: "2026-03-02T10:00:00Z"
+    }
+    var rebooked: Booking = attempt rebook(
+        opened.id,
+        "2026-03-02T09:30:00Z",
+        "2026-03-02T10:00:00Z",
+        opened.version
+    )
+    assert rebooked.version == 2
+    assert move_end(opened.id, "2026-03-02T09:15:00Z", opened.version) fails BookingChanged
+    assert move_end(opened.id, "2026-03-02T09:15:00Z", rebooked.version) fails BookingBackwards
+}
+```
+
+- **In Redis it is the record's revision**, which Jadpo keeps on every
+  record there ([Reading and writing entities in Redis](#reading-and-writing-entities-in-redis)):
+  it moves on once each time an action that changed the record commits,
+  however many writes the action made to it, and a write with
+  `expected_version:` is held to the revision it saw when its action
+  commits.
+
+```jadpo check project=old-copy-redis file=app.jadpo hidden
+application {
+    connections: {
+        drafts: {
+            driver: Driver.redis
+            url: config.redis_url
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy-redis file=config.jadpo hidden
+config {
+    redis_url: RedisUrl
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/types/draft_text.jadpo hidden
+/// What a draft says.
+type DraftText = Text {
+    max_length: 2000
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/types/times_saved.jadpo hidden
+/// How many times a draft was saved.
+type TimesSaved = Int {
+    min: 0
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/entities/draft.jadpo hidden
+use writing/types { DraftText, TimesSaved }
+
+/// A draft someone is writing, kept a day after it last changed.
+entity Draft {
+    id: Uuid
+    text: DraftText
+    times_saved: TimesSaved
+    version: RecordVersion
+
+    store: drafts
+    expires_after: 1d
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/failures/draft_changed.jadpo hidden
+/// Someone saved the draft since this read_copy was read.
+type DraftChanged = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/actions/save_draft.jadpo hidden
+use writing/entities { Draft, DraftNotFound }
+use writing/failures { DraftChanged }
+
+/// TimesSaved a draft's text from the read_copy at `version`.
+action save_draft(
+    draft_id: Draft.id,
+    draft_words: Draft.text,
+    version: Draft.version
+) fails DraftNotFound, DraftChanged -> Draft {
+    return attempt Draft.update(draft_id) {
+        expected_version: version
+        set: {
+            text: draft_words
+        }
+        conflict: {
+            Draft.version: DraftChanged
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/actions/count_save.jadpo hidden
+use writing/entities { Draft, DraftNotFound }
+use writing/types { TimesSaved }
+
+/// Counts a save, whatever version the draft is at.
+action count_save(draft_id: Draft.id) fails DraftNotFound -> Draft {
+    return attempt Draft.update(draft_id) {
+        set: {
+            times_saved: TimesSaved(Draft.times_saved + 1)
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/actions/start_draft.jadpo hidden
+use writing/entities { Draft }
+
+/// Starts a draft.
+action start_draft(draft_words: Draft.text) -> Draft {
+    return Draft.create {
+        set: {
+            text: draft_words
+            times_saved: 0
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/actions/save_draft.test.jadpo hidden
+use writing/entities { Draft }
+use writing/failures { DraftChanged }
+use writing/actions { count_save, start_draft }
+
+test "two times_saved from one read_copy of a draft in Redis end in one DraftChanged" {
+    var read_copy: Draft = start_draft("Dear Sam")
+    assert read_copy.version == 1
+    var saved: Draft = attempt save_draft(read_copy.id, "Dear Sam,", read_copy.version)
+    assert saved.version == 2
+    assert save_draft(read_copy.id, "Hello Sam", read_copy.version) fails DraftChanged
+    var counted_draft: Draft = attempt count_save(read_copy.id)
+    assert counted_draft.times_saved == 1
+    assert counted_draft.version == 3
+    var kept: Draft = attempt Draft.get(read_copy.id)
+    assert kept.text == "Dear Sam,"
+    assert kept.version == 3
+}
+```
 
 ## An import that skips duplicates
 <!-- topic: an-import-that-skips-duplicates -->
@@ -3808,7 +4702,9 @@ record. Its values may use only parameters, constants
 fields, so no increment is ever lost.
 
 The statement is `UPDATE "video" SET "view_count" = ("view_count" + $1), ...`,
-and no row is `VideoNotFound`.
+and no row is `VideoNotFound`. A count or a sum of other records that
+only their writes change needs no counter at all: the runtime keeps it
+([Totals the runtime keeps](05-data.md#totals-the-runtime-keeps)).
 
 The database works a stored field out only with `+` and `-`, which give
 the same result in SQL as in Jadpo (`+` joining text is written `||`).
@@ -3961,6 +4857,20 @@ test "a product that isn't there is not found, not out of stock" {
   `data.stored_value_unproven`, as is a rule no arm maps.
 - **An arm for a rule that can't break** is `failure.rule_cannot_break`,
   as on any construction.
+- **A rule across the entity's fields** is checked the same way when an
+  update by `id` leaves a field it reads as stored, or works one out:
+  its condition joins the `WHERE`, each field the update sets replaced
+  by its new value, and the probe asks it after the others, in the order
+  the entity names its rules, a guarded transition's `when:` first. Its arm is
+  in the write's `conflict:` block, keyed by the rule
+  ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
+- **A total's bound** refuses a write to the records it counts in its
+  statement too: the database moves the total as the statement adds,
+  changes or removes them, and the check holding its bound refuses the
+  statement that would pass it, the second of two racing writes waiting
+  for the first. Its arm is in the write's `conflict:` block, keyed by
+  the total, `Appeal.pledged: TargetReached`
+  ([Totals the runtime keeps](05-data.md#totals-the-runtime-keeps)).
 
 ### Which isolation level an action runs at
 
@@ -4463,6 +5373,7 @@ var owners: List<OwnerView> = identity.users_by_ids(owner_ids)
 | Everything else on this page | Built. |
 | Where a read comes from | Built: a route's display read of a query with `cache:` comes from its cache, and one of a record by `id` from its entity's record cache, each skipped by a later revision ("Where a read comes from"). |
 | Entities in Redis | Built: every read and write the table in "Reading and writing entities in Redis" allows, natively and on Workers. |
+| A record's version (`RecordVersion`, `expected_version:`) | Built: a version kept in each change's statement and in Redis as the record's revision, and a change made from an old copy refused as the conflict mapped under the version, on PostgreSQL and Redis ([A change made from an old copy](#a-change-made-from-an-old-copy)). |
 
 ## Errors
 
@@ -4538,6 +5449,7 @@ below. A write placed before a later outside call is
 - [`data.conflict_unmapped`](../errors/data.conflict_unmapped.md)
 - [`data.conflict_unknown`](../errors/data.conflict_unknown.md)
 - [`data.conflict_cannot_break`](../errors/data.conflict_cannot_break.md)
+- [`data.expected_version_unversioned`](../errors/data.expected_version_unversioned.md)
 ### Patches
 
 - [`data.patch_not_input`](../errors/data.patch_not_input.md)

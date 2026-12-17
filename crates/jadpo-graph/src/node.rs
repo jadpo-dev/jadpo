@@ -71,12 +71,17 @@ pub enum Base {
     Failure,
     Event,
     EmailMessage,
+    /// `type X = BulkEmailMessage` (area 16, "Bulk mail"): an email sent
+    /// as bulk mail, with a one-click unsubscribe.
+    BulkEmailMessage,
     /// `type X = EmailPartial` (area 16).
     EmailPartial,
     /// `type X = Message` (area 10).
     Message,
     /// `type X = Prompt` (area 21).
     Prompt,
+    /// `type X = Document` (area 16, "Documents").
+    Document,
     /// A refinement of a built-in or named type.
     Refines(TypeRef),
 }
@@ -92,9 +97,11 @@ impl Base {
             Base::Failure => "Failure".to_string(),
             Base::Event => "Event".to_string(),
             Base::EmailMessage => "EmailMessage".to_string(),
+            Base::BulkEmailMessage => "BulkEmailMessage".to_string(),
             Base::EmailPartial => "EmailPartial".to_string(),
             Base::Message => "Message".to_string(),
             Base::Prompt => "Prompt".to_string(),
+            Base::Document => "Document".to_string(),
             Base::Refines(parent) => parent.render(name),
         }
     }

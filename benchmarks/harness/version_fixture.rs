@@ -82,9 +82,12 @@ provider {{
             "shared/providers/acme_couriers/v1/types/create_booking.jadpo",
             r#"/// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
     slot_id: SlotId {
         wire_name: "slotId"
+        personal: none
     }
 }
 "#

@@ -1578,6 +1578,7 @@ fn is_declaration(kind: SyntaxKind) -> bool {
             | PACKAGE_DECL
             | RESOURCE_DECL
             | PROVIDE_DECL
+            | TOOLS_DECL
             | SINGLETON_DECL
     )
 }

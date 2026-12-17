@@ -1,0 +1,12 @@
+public resource chromium {
+    convert_html: {
+        method: HttpMethod.post
+        path: "/forms/chromium/convert/html"
+        input: ConvertHtml
+        output: Bytes
+        changes: false
+        failures: []
+        source: PackageSource.written
+        docs: "https://gotenberg.dev/docs/chromium/convert-html"
+    }
+}
