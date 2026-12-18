@@ -11,6 +11,7 @@ time limit, so a parser that stops moving fails rather than hangs.
 import hashlib
 import json
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -935,6 +936,129 @@ class WhatTheSkillTellsAnAgentToRun(unittest.TestCase):
             (root / docs.SKILL).parent.mkdir(parents=True)
             (root / docs.SKILL).write_text('`jadpo reach`\n')
             self.assertEqual(docs.skill_command_problems([], root), [])
+
+
+class WhatTheSkillLinksInARelease(unittest.TestCase):
+    """The skill's links to the site go to a release's docs, `/v/X.Y/`, or
+    the latest release's: each names a page that release has, so a topic
+    only on `main` isn't linked until a release has it (issue #771)."""
+
+    BUILT = [('primer', 'primer', 'primer.md', 'Primer', None, '', set()),
+             ('topic', 'old', 'topics/old.md', 'Old', 1, '', set()),
+             ('topic', 'new', 'topics/new.md', 'New', 1, '', set()),
+             ('error', 'a.b', 'errors/a.b.md', 'a.b', 1, '', set()),
+             ('command', 'jadpo-fresh', 'commands/jadpo-fresh.md', 'jadpo fresh', 14, '', set())]
+    TAGS = ['v0.5.0', 'v0.5.1', 'v0.6.0']
+
+    def problems(self, skill, version='0.6.0', tags=None):
+        asked = []
+
+        def released(tag, root):
+            asked.append(tag)
+            return {'v0.5.1': {'/docs/primer', '/docs/old'},
+                    'v0.6.0': {'/docs/primer', '/docs/old', '/docs/errors/a.b'}}[tag]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / docs.SKILL).parent.mkdir(parents=True)
+            (root / docs.SKILL).write_text(skill)
+            found = docs.skill_release_problems(self.BUILT, version, root,
+                                                tags=self.TAGS if tags is None else tags, released=released)
+        self.asked = asked
+        return found
+
+    def test_pages_the_latest_release_has_pass(self):
+        self.assertEqual(self.problems('Read https://jadpo.dev/docs/primer.md, then https://jadpo.dev/docs/old.md.\n'
+                                       'See `https://jadpo.dev/docs/errors/a.b` and https://jadpo.dev/llms.txt.\n'
+                                       'Use the same addresses under `https://jadpo.dev/v/<version>/`.\n'), [])
+
+    def test_a_topic_only_on_main_is_a_problem(self):
+        problems = self.problems('Intro.\nSee https://jadpo.dev/docs/new.md.\n')
+        self.assertEqual(len(problems), 1)
+        self.assertIn(f'{docs.SKILL}:2:', problems[0])
+        self.assertIn('https://jadpo.dev/v/0.6/docs/new.md', problems[0])
+        self.assertIn('0.6.0', problems[0])
+
+    def test_a_link_already_under_v_is_checked_against_that_release(self):
+        problems = self.problems('See https://jadpo.dev/v/0.5/docs/old.md and https://jadpo.dev/v/0.5/docs/errors/a.b.\n')
+        self.assertEqual(len(problems), 1)
+        self.assertIn('errors/a.b', problems[0])
+        self.assertIn('0.5.1', problems[0])
+        self.assertEqual(self.asked, ['v0.5.1'])
+
+    def test_a_release_this_commit_makes_isnt_asked(self):
+        # The release pull request: the bundle it builds is the one /v/0.7/
+        # will serve, and the docs check already holds its links.
+        self.assertEqual(self.problems('See https://jadpo.dev/docs/new.md.\n', version='0.7.0'), [])
+        self.assertEqual(self.asked, [])
+
+    def test_a_clone_without_the_tags_checks_nothing(self):
+        self.assertEqual(self.problems('See https://jadpo.dev/docs/new.md.\n', tags=[]), [])
+
+    def test_commands_and_pages_the_site_doesnt_serve_are_left_to_other_checks(self):
+        # A command's page comes from the release's compiler, and an address
+        # no page has is agent_reading_problems' to report.
+        self.assertEqual(self.problems('Run https://jadpo.dev/docs/jadpo-fresh.md or https://jadpo.dev/docs/gone.md.\n'),
+                         [])
+
+    def test_a_tagged_releases_pages_are_read_from_its_own_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args):
+                subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', *args], cwd=root,
+                               check=True, capture_output=True)
+            (root / 'docs/language').mkdir(parents=True)
+            (root / 'docs/errors').mkdir()
+            (root / 'docs/primer.md').write_text('# Primer\n')
+            (root / 'docs/errors/a.b.md').write_text('# a.b\n')
+            (root / 'docs/reference.toml').write_text('[[group]]\nid = "language"\ntitle = "Language"\n')
+            (root / 'docs/language/01-one.md').write_text(
+                '# One\n<!-- topic: one -->\n\nText.\n\n## Old\n<!-- topic: old (was older) -->\n\nText.\n')
+            git('init', '-q')
+            git('add', '.')
+            git('commit', '-q', '-m', 'one')
+            git('tag', 'v0.1.0')
+            (root / 'docs/language/01-one.md').write_text('# One\n<!-- topic: one -->\n\n## New\n<!-- topic: new -->\n')
+            git('commit', '-q', '-am', 'two')
+            self.assertEqual(docs.release_tags(root), ['v0.1.0'])
+            self.assertEqual(docs.released_pages('v0.1.0', root),
+                             {'/docs/primer', '/docs/one', '/docs/old', '/docs/older', '/docs/language',
+                              '/docs/errors/a.b'})
+            self.assertIsNone(docs.released_pages('v9.9.9', root))
+
+
+class TheClaudeCodePlugin(unittest.TestCase):
+    """The skill's folder is a Claude Code plugin of the skill's name, and the
+    repository's marketplace lists it there (docs/documentation.md, "The
+    Claude Code plugin")."""
+
+    def problems(self, plugin, marketplace):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / docs.SKILL).parent.mkdir(parents=True)
+            (root / docs.SKILL).write_text('---\nname: jadpo\ndescription: x\n---\n')
+            for path, value in ((docs.PLUGIN_MANIFEST, plugin), (docs.MARKETPLACE, marketplace)):
+                if value is not None:
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).write_text(json.dumps(value))
+            return docs.plugin_problems(root)
+
+    ENTRY = {'name': 'jadpo', 'source': './docs/agent-skill'}
+
+    def test_the_repositorys_own_plugin_passes(self):
+        self.assertEqual(docs.plugin_problems(), [])
+
+    def test_a_plugin_listed_where_the_skill_is_passes(self):
+        self.assertEqual(self.problems({'name': 'jadpo'}, {'name': 'jadpo', 'plugins': [self.ENTRY]}), [])
+
+    def test_a_missing_manifest_or_marketplace_is_a_problem(self):
+        self.assertEqual(len(self.problems(None, {'name': 'jadpo', 'plugins': [self.ENTRY]})), 1)
+        self.assertEqual(len(self.problems({'name': 'jadpo'}, None)), 1)
+
+    def test_a_plugin_of_another_name_or_place_is_a_problem(self):
+        problems = self.problems({'name': 'other'}, {'name': 'jadpo', 'plugins': [
+            {'name': 'jadpo', 'source': './plugins/jadpo'}]})
+        self.assertEqual(len(problems), 2, problems)
 
 
 class TheSkillsParts(unittest.TestCase):
