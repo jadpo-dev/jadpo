@@ -51,8 +51,8 @@ area page lists it under `## Errors`.
 | Commands | generated from `jadpo help --json` |
 | Standard types | each type's own words in `crates/jadpo-std/src/standard/pages/`, with its shape, JSON, storage and operations from the compiler's data and its golden file, rendered by the compiler (`jadpo help <Type>`, `jadpo help types --json`) |
 | Teaching projects | `examples/` |
-| The agent skill: how a coding agent writes Jadpo apps | `docs/agent-skill/SKILL.md` |
-| The Claude Code plugin that holds the skill, and the marketplace that lists it | `docs/agent-skill/.claude-plugin/plugin.json`, `docs/agent-skill/README.md`, `.claude-plugin/marketplace.json` |
+| The agent skill: how a coding agent writes Jadpo apps | `docs/agent-skill/skills/jadpo/SKILL.md` |
+| The Claude Code and Codex plugin that holds the skill, and the marketplaces that list it | `docs/agent-skill/.claude-plugin/plugin.json`, `docs/agent-skill/plugin.json`, `docs/agent-skill/README.md`, `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json` |
 
 ## Topic IDs
 
@@ -362,7 +362,7 @@ as pages of kind `guide`, so the site keeps no task list of its own.
 
 ## The agent skill
 
-`docs/agent-skill/SKILL.md` is a skill in the standard `SKILL.md` format,
+`docs/agent-skill/skills/jadpo/SKILL.md` is a skill in the standard `SKILL.md` format,
 for a coding agent that writes Jadpo apps (it does not cover changing
 Jadpo). Its front matter has a `name`, `jadpo`, and a one-line
 `description`. Its body tells the agent to read the primer and `llms.txt`
@@ -409,21 +409,33 @@ check already holds, and a clone without the tags checks nothing. A
 command's or a standard type's page comes from the release's compiler,
 which the check doesn't have, so it doesn't hold those.
 
-### The Claude Code plugin
+### The plugin
 
-`docs/agent-skill/` is also a Claude Code plugin, `jadpo`, holding the
-skill as written: `.claude-plugin/plugin.json` is its manifest, and a
-`SKILL.md` at a plugin's root loads as its one skill, so there is no
-copy to keep in step. Its `README.md` says what the plugin does and how
-to install it. The repository is the plugin's marketplace, also `jadpo`:
-`.claude-plugin/marketplace.json` at its root lists the plugin with the
-source `./docs/agent-skill`, so `claude plugin marketplace add
-jadpo-dev/jadpo` adds it and `claude plugin install jadpo@jadpo`
-installs it. The manifest's `version` is Jadpo's: release-please writes
-it with the others (`release-please-config.json`), and
-`tools/release/versions.py --check` fails while it differs from
+`docs/agent-skill/` is also a plugin, `jadpo`, for Claude Code and for
+Codex, holding the skill as written: both tools load a plugin's skills
+from `skills/<name>/SKILL.md`, so the one file is the skill of both and
+there is no copy to keep in step. `.claude-plugin/plugin.json` is its
+Claude Code manifest, and `plugin.json` at the folder's root its Codex
+manifest, in the Agent Plugins format (its `$schema` is
+`https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`, which
+makes Codex read it). Its `README.md` says what the plugin does and how
+to install it.
+
+The repository is the plugin's marketplace, also `jadpo`, for each tool:
+`.claude-plugin/marketplace.json` for Claude Code and
+`.agents/plugins/marketplace.json` for Codex both list the plugin with
+the source `./docs/agent-skill`, so an install copies that folder alone.
+`claude plugin marketplace add jadpo-dev/jadpo` adds it and
+`claude plugin install jadpo@jadpo` installs it; in Codex it is `codex
+plugin marketplace add jadpo-dev/jadpo` and `codex plugin add
+jadpo@jadpo`. The repository's own `.agents/skills/`, the design skills
+its contributors use, is outside the plugin's folder, so no install
+holds them. Each manifest's `version` is Jadpo's: release-please writes
+them with the others (`release-please-config.json`), and
+`tools/release/versions.py --check` fails while one differs from
 `Cargo.toml`'s, so an installed plugin is offered an update at each
-release.
+release. The docs check holds the rest: each manifest names the plugin
+as the skill is named, and each marketplace lists it at its folder.
 
 ## How an agent uses it
 

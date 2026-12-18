@@ -27,6 +27,11 @@
           "type": "json",
           "path": "docs/agent-skill/.claude-plugin/plugin.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "docs/agent-skill/plugin.json",
+          "jsonpath": "$.version"
         }
       ]
     }

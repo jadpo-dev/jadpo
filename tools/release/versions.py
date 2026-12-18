@@ -4,8 +4,9 @@
 
 release-please writes the next version into the files
 release-please-config.json names: Cargo.toml's `[workspace.package]`,
-editors/vscode/package.json and the Claude Code plugin's manifest,
-docs/agent-skill/.claude-plugin/plugin.json, which `--check` holds to it.
+editors/vscode/package.json and the agent skill plugin's two manifests,
+docs/agent-skill/.claude-plugin/plugin.json for Claude Code and
+docs/agent-skill/plugin.json for Codex, which `--check` holds to it.
 This writes it into the files that repeat it: Cargo.lock's entry for each crate of the workspace, by
 `cargo update --workspace`, and editors/vscode/package-lock.json's own
 two. Nothing else in a lock file may change, or it fails.
@@ -29,7 +30,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTENSION = Path('editors/vscode')
-PLUGIN = Path('docs/agent-skill/.claude-plugin/plugin.json')
+# The plugin's manifests: Claude Code's, then Codex's.
+PLUGINS = (Path('docs/agent-skill/.claude-plugin/plugin.json'), Path('docs/agent-skill/plugin.json'))
 
 
 def workspace_version(root: Path) -> str:
@@ -111,17 +113,19 @@ def sync_extension(root: Path, write: bool) -> list[str]:
 
 
 def plugin_problems(root: Path) -> list[str]:
-    """Whether the Claude Code plugin is at the workspace's version, as
-    release-please writes them both."""
-    version = json.loads((root / PLUGIN).read_text()).get('version')
-    if version == workspace_version(root):
-        return []
-    return [f'{PLUGIN} is at {version}, Cargo.toml at {workspace_version(root)}']
+    """Whether each of the plugin's manifests is at the workspace's
+    version, as release-please writes them all."""
+    problems = []
+    for manifest in PLUGINS:
+        version = json.loads((root / manifest).read_text()).get('version')
+        if version != workspace_version(root):
+            problems.append(f'{manifest} is at {version}, Cargo.toml at {workspace_version(root)}')
+    return problems
 
 
 def check(root: Path) -> list[str]:
     """Without writing anything: whether Cargo.lock, package-lock.json and
-    the plugin's manifest are at the workspace's version."""
+    the plugin's manifests are at the workspace's version."""
     crates = members(root)
     entries = lock_entries(root)
     problems = [f'Cargo.lock: {name} is {entries.get((name, None))}, not {version}'
