@@ -141,6 +141,79 @@ error: `Note.update` changes `Note.reference`, which an update can't change
 check failed: 1 error, 1 file
 ```
 
+A field that decides who may reach a record is fixed the same way: one a
+grant's `when:` tests, a reference another record's grant goes through,
+and a link entity's references
+([What decides who may reach a record](../language/09-policy.md#what-decides-who-may-reach-a-record)).
+Changing who a list is for changes who may read it:
+
+```jadpo check project=e-field-update-decides expect=type.field_update_forbidden
+type Handle = Text {
+    max_length: 40
+}
+
+entity Person {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [id]
+    }
+}
+
+principal {
+    user: {
+        subject: Person.handle
+    }
+}
+
+type Sharing = Enum {
+    household
+    chosen
+}
+
+entity ShoppingList {
+    id: Uuid
+    owner_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+    sharing: Sharing
+
+    policy: {
+        create: [owner_id]
+        read: [owner_id, Access.authenticated(when: sharing == Sharing.household)]
+        update: [owner_id]
+    }
+}
+
+action reshare(
+    list_id: ShoppingList.id,
+    sharing: Sharing
+) fails ShoppingListNotFound -> ShoppingList {
+    return attempt ShoppingList.update(list_id) {
+        set: {
+            sharing: sharing
+        }
+    }
+}
+```
+
+```text output
+error: `ShoppingList.update` changes `ShoppingList.sharing`, which an update can't change
+ --> main.jadpo:47:13
+   |
+47 |             sharing: sharing
+   |             ^^^^^^^ named in policy
+  reason: `ShoppingList.sharing` decides who may reach its record, through a grant's `when:` or another record's grant, so changing it changes who may read or change the record. That is a named action, listed with who may call it under `actions:` in `policy.jadpo`.
+  next: Remove `sharing` from the update, or list `reshare` under `actions:` in `policy.jadpo` (agent)
+  rule: type.field_update_forbidden
+  help: https://jadpo.dev/docs/errors/type.field_update_forbidden
+
+check failed: 1 error, 1 file
+```
+
 ## How to fix it
 
 If the update wasn't meant to change the field, remove the field from its
@@ -211,6 +284,11 @@ policy {
 The owner of a note may now give it to another user. On `give_note`'s
 own update, its line replaces `Note`'s `update:` grant, so nobody else
 may hand the note over.
+
+An action that changes who may reach a record, such as one turning a list
+from `Sharing.chosen` to `Sharing.household`, is listed in the same way,
+with who may run it
+([Shared lists, end to end](../language/09-policy.md#shared-lists-end-to-end)).
 
 **If a field marked `immutable: true` should be able to change**, ask the
 app's owner first: who may change a field is theirs to decide, as policy

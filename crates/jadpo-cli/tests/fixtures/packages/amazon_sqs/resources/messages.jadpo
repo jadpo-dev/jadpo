@@ -19,4 +19,14 @@ public resource messages {
         source: PackageSource.written
         docs: "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_DeleteMessage.html"
     }
+    send_message: {
+        method: HttpMethod.post
+        path: "/"
+        input: SendMessageRequest
+        output: SendMessageResult
+        changes: true
+        failures: [QueueDoesNotExist]
+        source: PackageSource.written
+        docs: "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_SendMessage.html"
+    }
 }

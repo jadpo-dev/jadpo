@@ -27,6 +27,9 @@ pub struct Facts {
     pub changing_calls: Vec<String>,
     /// Each marked field, for each host it reaches.
     pub personal_data: Vec<PersonalDataFact>,
+    /// Each field labelled `personal: none`, for each host it reaches
+    /// (area 15, "What a package sends"; chunk K8).
+    pub not_personal: Vec<NotPersonalFact>,
     /// Whether `provider.jadpo` declares an `erasure:` call.
     pub erasure: bool,
     /// Types an app may store: a library package's public types, and of a
@@ -84,6 +87,16 @@ pub struct PersonalDataFact {
     pub decided_only: bool,
 }
 
+/// A field labelled `personal: none` and a host it reaches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotPersonalFact {
+    /// `ChargeRequest.amount`.
+    pub field: String,
+    pub host: String,
+    /// `charges.create`.
+    pub operation: String,
+}
+
 /// An operation, action or function and the failures it can give.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FailureFact {
@@ -132,6 +145,16 @@ pub fn facts(db: &dyn Db, project: Project, folder: &str) -> Option<Facts> {
             });
         }
     }
+    let mut not_personal = Vec::new();
+    for (operation, field) in crate::personal_data::package_not_personal(db, project, folder) {
+        for host in &to {
+            not_personal.push(NotPersonalFact {
+                field: field.clone(),
+                host: host.clone(),
+                operation: operation.clone(),
+            });
+        }
+    }
     let library = surface.provider.is_none();
     Some(Facts {
         kind: surface.kind,
@@ -140,6 +163,7 @@ pub fn facts(db: &dyn Db, project: Project, folder: &str) -> Option<Facts> {
         hosts,
         changing_calls: named(|what| matches!(what, What::Operation { changes: true, .. })),
         personal_data,
+        not_personal,
         erasure: surface.provider.as_ref().is_some_and(|p| p.erasure),
         storable_types: storable(&surface),
         failures: failures(&surface),

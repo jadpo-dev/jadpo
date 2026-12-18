@@ -15,7 +15,8 @@
 //!   as values, text and personal data as a hash, and a secret not at all.
 //! - **Access records** ([`exported`], [`erased`], [`read`]): every export,
 //!   erasure and read of a sensitive field, as a long-kept event with who
-//!   asked, for which person's `id`, and when, never a value.
+//!   asked, for which person's `id`, and when, never a value; and each
+//!   tool an agent calls ([`tool_called`]), never with its arguments.
 
 use std::sync::OnceLock;
 
@@ -66,6 +67,14 @@ impl Hasher {
         }
     }
 
+    /// A hasher with `key`, for a unit test.
+    #[cfg(test)]
+    pub(crate) fn with_key(key: &[u8]) -> Hasher {
+        Hasher {
+            key: Some(key.to_vec()),
+        }
+    }
+
     /// This hasher, or one with `key`'s when it has none of its own.
     pub(crate) fn or_key(self, key: impl FnOnce() -> Vec<u8>) -> Hasher {
         Hasher {
@@ -93,7 +102,7 @@ pub fn key_source(host: &dyn Host) -> &'static str {
 
 /// `value` as a log's hash of the whole of it: `null` for none, and for a
 /// secret, which no hash covers.
-fn hashed(value: &Value, hasher: &Hasher) -> Option<Json> {
+pub(crate) fn hashed(value: &Value, hasher: &Hasher) -> Option<Json> {
     match value {
         Value::Unit | Value::None => Some(Json::Null),
         Value::Secret(_) | Value::Key(_) => None,
@@ -295,6 +304,11 @@ pub(crate) fn rejected(ctx: &Ctx<'_>, failure: &Failure, route: Option<&str>) {
         "request_id".to_string(),
         ctx.request_id().map_or(Json::Null, Json::from),
     );
+    // The path the request took (area 16, "Path IDs"; chunk E1).
+    if let Some(id) = ctx.path_id() {
+        fields.insert("path".to_string(), Json::from(id.path.as_str()));
+        fields.insert("path_key".to_string(), Json::from(id.key.as_str()));
+    }
     host.log("failure.rejected", fields);
 }
 
@@ -405,6 +419,32 @@ pub(crate) fn erased(ctx: &Ctx<'_>, entity: &str, id: &str) -> Map<String, Json>
     let mut fields = access(ctx, entity);
     fields.insert("person_id".to_string(), id.into());
     fields
+}
+
+/// An agent called a tool (area 7, "Actions as tools for agents"): who
+/// for, through which OAuth client, which tool of which API, and how it
+/// ended, `ok` or its failure's code; kept for a long time, as an access
+/// record is, and never with an argument.
+pub(crate) fn tool_called(
+    ctx: &Ctx<'_>,
+    (user, client): (&str, &[u8; 16]),
+    (api, tool): (&str, &str),
+    outcome: &str,
+) {
+    let mut fields = Map::new();
+    fields.insert("at".to_string(), instant(ctx.now()));
+    fields.insert("by".to_string(), jadpo_std::AuditBy::User.name().into());
+    fields.insert("user_id".to_string(), user.into());
+    fields.insert("client_id".to_string(), uuid_text(client).into());
+    fields.insert("api".to_string(), api.into());
+    fields.insert("tool".to_string(), tool.into());
+    fields.insert("outcome".to_string(), outcome.into());
+    fields.insert("kept".to_string(), KEPT.into());
+    fields.insert(
+        "request_id".to_string(),
+        ctx.request_id().map_or(Json::Null, Json::from),
+    );
+    ctx.host().log("mcp.tool_called", fields);
 }
 
 /// What a read of a sensitive field read, for its access record.

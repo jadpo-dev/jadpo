@@ -1,0 +1,92 @@
+{
+  "ambiguous_credentials": {
+    "formats": {},
+    "text": "More than one way of signing in was sent. Use one."
+  },
+  "authentication_required": {
+    "formats": {},
+    "text": "Sign in to continue."
+  },
+  "authentication_unavailable": {
+    "formats": {},
+    "text": "Signing in isn't available right now. Try again soon."
+  },
+  "confirmation_required": {
+    "formats": {},
+    "text": "Confirm this with your passkey to go on."
+  },
+  "csrf_rejected": {
+    "formats": {},
+    "text": "That request didn't come from this site. Reload the page and try again."
+  },
+  "deadline_exceeded": {
+    "formats": {},
+    "text": "That took too long, and nothing was saved. Try again."
+  },
+  "hall_unavailable": {
+    "formats": {},
+    "text": "The assistant can't answer now. Ask at the office."
+  },
+  "idempotency_key_reused": {
+    "formats": {},
+    "text": "That request was already sent with different details. Start again."
+  },
+  "internal_fault": {
+    "formats": {},
+    "text": "Something went wrong on our side. Try again soon."
+  },
+  "invalid_credentials": {
+    "formats": {},
+    "text": "Your sign-in is invalid or has expired. Sign in again."
+  },
+  "invalid_input": {
+    "formats": {},
+    "text": "Some of the information sent isn't valid. Check it and try again."
+  },
+  "invalid_request": {
+    "formats": {},
+    "text": "The request couldn't be read. Try again."
+  },
+  "method_not_allowed": {
+    "formats": {},
+    "text": "That isn't something this address can do."
+  },
+  "not_permitted": {
+    "formats": {},
+    "text": "You can't do that."
+  },
+  "precondition_failed": {
+    "formats": {},
+    "text": "That couldn't be saved safely. Reload and try again."
+  },
+  "price_too_low": {
+    "formats": {
+      "floor": "decimal"
+    },
+    "text": "Pitches cost at least £{floor} a day."
+  },
+  "rate_limited": {
+    "formats": {},
+    "text": "Too many requests. Wait a moment, then try again."
+  },
+  "request_too_large": {
+    "formats": {},
+    "text": "What was sent is too big. Send less and try again."
+  },
+  "route_not_found": {
+    "formats": {},
+    "text": "We couldn't find what you were looking for."
+  },
+  "stall_not_found": {
+    "formats": {},
+    "text": "There's no such stall."
+  },
+  "unavailable": {
+    "formats": {},
+    "text": "A service this depends on isn't available right now. Try again soon."
+  },
+  "user_disabled": {
+    "formats": {},
+    "text": "This account is disabled."
+  }
+}

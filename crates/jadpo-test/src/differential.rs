@@ -372,6 +372,7 @@ mod tests {
                     },
                     failure: None,
                     record: record.clone(),
+                    requests: Vec::new(),
                 })
                 .collect(),
             alerts: Vec::new(),

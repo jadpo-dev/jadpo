@@ -1,4 +1,4 @@
-ShoeSizeSystem: every form its examples take (area 19, "Changing a standard type's encoding")
+ShoeSizeSystem: every form its examples take (Standard library, "Changing a standard type's encoding")
 encoding 1
 column text
 
@@ -16,3 +16,8 @@ example US
 text US
 json "US"
 stored 'US'
+
+example JP
+text JP
+json "JP"
+stored 'JP'

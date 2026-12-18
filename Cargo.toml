@@ -34,6 +34,7 @@ tooling = [
     "jadpo-cldr",
     "jadpo-registry",
     "jadpo-verifier",
+    "jadpo-gateway",
     "jadpo-cli",
 ]
 
@@ -45,7 +46,7 @@ tooling = [
 native_only = ["jadpo-host-native"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -81,7 +82,7 @@ serde_json = "1"
 # serde's traits, for reading a JSON object while refusing a member named
 # twice (`crypto.verify_jwt`'s header and claims, area 19, chunk 5.5r;
 # jadpo-value only): already in the lock under serde_json.
-serde = { version = "=1.0.229", default-features = false, features = ["std"] }
+serde = { version = "=1.0.230", default-features = false, features = ["std"] }
 # Linear-time regular expressions: `pattern:` settings are checked while
 # compiling (area 2, question 9), and the runtime will use the same crate.
 regex = "=1.11.1"
@@ -240,6 +241,23 @@ p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 # a run never holds more than it reads. The gzip members around the
 # deflate data (RFC 1952) and their CRC-32 are jadpo-runtime's own.
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+# The compression codecs a Kafka producer may write a record batch in
+# (area 11, "The Kafka driver"; chunk L2g; jadpo-drivers' `kafka` only):
+# gzip through miniz_oxide above, and Snappy, LZ4's frame format and
+# Zstandard through these three, each pure Rust, permissively licensed
+# (BSD-3-Clause, MIT, MIT) and fuzzed by their authors. A consumer that
+# couldn't read one would stall its partition. The double writes batches
+# in each, so the encoders come too.
+snap = { version = "=1.1.2", default-features = false }
+lz4_flex = { version = "=0.14.2", default-features = false, features = ["frame", "safe-decode", "safe-encode"] }
+ruzstd = { version = "=0.9.1", default-features = false, features = ["hash", "std"] }
+# The legacy encodings a file reader's `encoding:` declares (area 19,
+# "`csv`"; chunk L2b): encoding_rs, Firefox's decoder, (Apache-2.0 OR MIT)
+# AND BSD-3-Clause, whose tables are the WHATWG Encoding Standard's
+# indexes; pure Rust, its one dependency `cfg-if`, built for wasm32. Only
+# its decoders are reached, without replacement, so a byte its encoding
+# doesn't map stops the run rather than becoming U+FFFD.
+encoding_rs = { version = "=0.8.35" }
 # The code generator (jadpo-codegen only; docs/compiler-runtime.md §2.5,
 # "Compiled code"; chunk 8.1f): Rust built with `quote!` as tokens, parsed
 # into `syn`'s syntax tree, so output that doesn't parse is the generator's
@@ -313,17 +331,21 @@ sigstore-types = { version = "=0.15.1", default-features = false }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 # TLS for the native host (jadpo-host-native only; chunk 8.1b): the one
 # stack every connection a deployable makes is secured with, rustls, so no
-# OpenSSL on the request path. `ring` is its cryptography: built with only
-# a C compiler, where aws-lc-rs wants a much larger C build for the
-# post-quantum key exchange it would add, which one provider value can
-# switch on later. No `logging`. `tokio-rustls` turns a driver's stream
-# into TLS (`Transport::upgrade`). The roots are Mozilla's, compiled in
-# (`webpki-roots`, CDLA-Permissive-2.0), not the platform's verifier: a
-# deployable checks a server the same way on every machine, a container
-# image with no CA bundle included, and a test can't pass because of what
-# a developer's keychain trusts.
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+# OpenSSL on the request path. Its cryptography is aws-lc-rs (AWS-LC, the
+# provider rustls itself defaults to), for the hybrid post-quantum key
+# exchange X25519MLKEM768, which `prefer-post-quantum` offers first, with
+# X25519, P-256 and P-384 for a server without it; `ring` has no ML-KEM.
+# AWS-LC builds with only a C compiler on every target Jadpo is released
+# for (`aws-lc-sys`'s `cc` builder, pregenerated bindings, and its
+# prebuilt NASM objects on Windows): no CMake, Go or Clang. No `logging`.
+# `tokio-rustls` turns a driver's stream into TLS (`Transport::upgrade`).
+# The roots are Mozilla's, compiled in (`webpki-roots`,
+# CDLA-Permissive-2.0), not the platform's verifier: a deployable checks a
+# server the same way on every machine, a container image with no CA
+# bundle included, and a test can't pass because of what a developer's
+# keychain trusts.
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 webpki-roots = { version = "=1.0.10", default-features = false }
 # The disk driver's file system calls on Unix (jadpo-host-native only;
 # area 16, "The disk driver"; chunk B2): opening each folder and file
@@ -340,8 +362,14 @@ rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"
 # of our own would need.
 stats_alloc = "=0.1.10"
 # A test's own certificates (jadpo-host-native's tests only): an authority
-# and a server's certificate it signs, made as the test runs.
-rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring"] }
+# and a server's certificate it signs, made as the test runs, with the
+# same AWS-LC as rustls.
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "aws_lc_rs"] }
+# A calendar file read back by a parser Jadpo didn't write (jadpo-value's
+# tests only, area 19, "Calendar files"): ical-rs, Apache-2.0, whose only
+# dependency, thiserror, is already in the lock; its line reader unfolds
+# what `icalendar.write` folds. A dev-dependency, so it is never shipped.
+ical = { version = "=0.11.0", default-features = false, features = ["ical"] }
 # HTTP for the native host (jadpo-host-native only; docs/compiler-runtime.md §2.6).
 hyper = { version = "=1.12.0", default-features = false }
 hyper-util = { version = "=0.1.21", default-features = false }

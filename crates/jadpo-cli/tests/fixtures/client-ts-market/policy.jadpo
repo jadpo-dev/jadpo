@@ -1,0 +1,8 @@
+use market
+
+policy {
+    actions: {
+        market.ask_the_hall: [Access.public]
+        market.close_stall: [Access.authenticated]
+    }
+}

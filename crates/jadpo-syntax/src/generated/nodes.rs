@@ -87,6 +87,7 @@ pub enum Decl {
     PackageDecl(PackageDecl),
     ResourceDecl(ResourceDecl),
     ProvideDecl(ProvideDecl),
+    ToolsDecl(ToolsDecl),
     MetricDecl(MetricDecl),
     SingletonDecl(SingletonDecl),
 }
@@ -109,6 +110,7 @@ impl AstNode for Decl {
             || kind == PACKAGE_DECL
             || kind == RESOURCE_DECL
             || kind == PROVIDE_DECL
+            || kind == TOOLS_DECL
             || kind == METRIC_DECL
             || kind == SINGLETON_DECL
     }
@@ -162,6 +164,9 @@ impl AstNode for Decl {
         if kind == PROVIDE_DECL {
             return Some(Self::ProvideDecl(ProvideDecl { syntax }));
         }
+        if kind == TOOLS_DECL {
+            return Some(Self::ToolsDecl(ToolsDecl { syntax }));
+        }
         if kind == METRIC_DECL {
             return Some(Self::MetricDecl(MetricDecl { syntax }));
         }
@@ -188,6 +193,7 @@ impl AstNode for Decl {
             Self::PackageDecl(it) => it.syntax(),
             Self::ResourceDecl(it) => it.syntax(),
             Self::ProvideDecl(it) => it.syntax(),
+            Self::ToolsDecl(it) => it.syntax(),
             Self::MetricDecl(it) => it.syntax(),
             Self::SingletonDecl(it) => it.syntax(),
         }
@@ -287,6 +293,12 @@ impl From<ResourceDecl> for Decl {
 impl From<ProvideDecl> for Decl {
     fn from(node: ProvideDecl) -> Decl {
         Decl::ProvideDecl(node)
+    }
+}
+
+impl From<ToolsDecl> for Decl {
+    fn from(node: ToolsDecl) -> Decl {
+        Decl::ToolsDecl(node)
     }
 }
 
@@ -1414,6 +1426,39 @@ impl ProvideDecl {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ToolsDecl {
+    pub(crate) syntax: SyntaxNode,
+}
+
+impl AstNode for ToolsDecl {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == TOOLS_DECL
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl ToolsDecl {
+    pub fn tools_kw_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, TOOLS_KW)
+    }
+    pub fn name(&self) -> Option<Name> {
+        support::child(&self.syntax)
+    }
+    pub fn member_list(&self) -> Option<MemberList> {
+        support::child(&self.syntax)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MetricDecl {
     pub(crate) syntax: SyntaxNode,
 }
@@ -1810,6 +1855,7 @@ pub enum Expr {
     RecordExpr(RecordExpr),
     ParenExpr(ParenExpr),
     ListExpr(ListExpr),
+    MapExpr(MapExpr),
     OrderedExpr(OrderedExpr),
     BinExpr(BinExpr),
     PrefixExpr(PrefixExpr),
@@ -1834,6 +1880,7 @@ impl AstNode for Expr {
             || kind == RECORD_EXPR
             || kind == PAREN_EXPR
             || kind == LIST_EXPR
+            || kind == MAP_EXPR
             || kind == ORDERED_EXPR
             || kind == BIN_EXPR
             || kind == PREFIX_EXPR
@@ -1870,6 +1917,9 @@ impl AstNode for Expr {
         }
         if kind == LIST_EXPR {
             return Some(Self::ListExpr(ListExpr { syntax }));
+        }
+        if kind == MAP_EXPR {
+            return Some(Self::MapExpr(MapExpr { syntax }));
         }
         if kind == ORDERED_EXPR {
             return Some(Self::OrderedExpr(OrderedExpr { syntax }));
@@ -1921,6 +1971,7 @@ impl AstNode for Expr {
             Self::RecordExpr(it) => it.syntax(),
             Self::ParenExpr(it) => it.syntax(),
             Self::ListExpr(it) => it.syntax(),
+            Self::MapExpr(it) => it.syntax(),
             Self::OrderedExpr(it) => it.syntax(),
             Self::BinExpr(it) => it.syntax(),
             Self::PrefixExpr(it) => it.syntax(),
@@ -1977,6 +2028,12 @@ impl From<ParenExpr> for Expr {
 impl From<ListExpr> for Expr {
     fn from(node: ListExpr) -> Expr {
         Expr::ListExpr(node)
+    }
+}
+
+impl From<MapExpr> for Expr {
+    fn from(node: MapExpr) -> Expr {
+        Expr::MapExpr(node)
     }
 }
 
@@ -3032,6 +3089,42 @@ impl ListExpr {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MapExpr {
+    pub(crate) syntax: SyntaxNode,
+}
+
+impl AstNode for MapExpr {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == MAP_EXPR
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl MapExpr {
+    pub fn l_brack_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, L_BRACK)
+    }
+    pub fn map_entrys(&self) -> AstChildren<MapEntry> {
+        support::children(&self.syntax)
+    }
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, COMMA)
+    }
+    pub fn r_brack_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, R_BRACK)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OrderedExpr {
     pub(crate) syntax: SyntaxNode,
 }
@@ -3502,6 +3595,39 @@ impl Arg {
     }
     pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MapEntry {
+    pub(crate) syntax: SyntaxNode,
+}
+
+impl AstNode for MapEntry {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == MAP_ENTRY
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl MapEntry {
+    pub fn key(&self) -> Option<Expr> {
+        support::children(&self.syntax).nth(0)
+    }
+    pub fn colon_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, COLON)
+    }
+    pub fn value(&self) -> Option<Expr> {
+        support::children(&self.syntax).nth(1)
     }
 }
 

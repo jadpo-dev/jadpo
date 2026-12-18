@@ -1,0 +1,21 @@
+use planning/entities { Todo }
+use planning/types { NewTodo, TodoView }
+use planning/actions { add_todo, complete_todo }
+
+/// The caller's todos.
+routes Todos {
+    prefix: /todos
+
+    /// Adds a todo.
+    POST / {
+        input: NewTodo
+        output: TodoView
+        run: add_todo(current_principal.user, input)
+    }
+
+    /// Marks a todo done.
+    POST /{todo_id: Todo.id}/complete {
+        output: TodoView
+        run: complete_todo(todo_id)
+    }
+}

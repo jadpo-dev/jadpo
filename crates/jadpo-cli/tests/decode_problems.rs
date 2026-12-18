@@ -301,7 +301,10 @@ fn the_openapi_document_describes_the_problem() {
     let schemas = &document["components"]["schemas"];
     assert_eq!(
         schemas["ImportInvalid"]["properties"]["error"]["properties"]["details"]["properties"]["problem"],
-        serde_json::json!({ "$ref": "#/components/schemas/DecodeProblem" })
+        serde_json::json!({
+            "$ref": "#/components/schemas/DecodeProblem",
+            "x-jadpo-constraints": "DecodeProblem"
+        })
     );
     let problem = &schemas["DecodeProblem"];
     assert_eq!(problem["required"], serde_json::json!(["field", "rule"]));

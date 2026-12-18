@@ -81,12 +81,20 @@ package Mailer.v1 {
 
 const TEMPLATED_EMAIL: &str = r#"/// An email made from one of the account's templates.
 public type TemplatedEmail = Object {
-    to: Text
-    template: Text
+    to: Text {
+        personal: PersonalData.contact
+    }
+    template: Text {
+        personal: none
+    }
     /// What the template's placeholders read, by name.
-    variables: AnyObject
+    variables: AnyObject {
+        personal: PersonalData.identifying
+    }
     /// Kept with the email and sent back on its events.
-    metadata: AnyObject?
+    metadata: AnyObject? {
+        personal: PersonalData.identifying
+    }
 }
 "#;
 

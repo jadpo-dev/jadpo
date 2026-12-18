@@ -7,6 +7,9 @@
 //! `jadpo api update`, from the routes just written, so it can't drift
 //! from them.
 //!
+//! It writes GitHub's workflow running `jadpo ci` too, the project's one
+//! hidden folder, or with `--ci` GitLab's file or neither.
+//!
 //! The screen is one status line with what was made, then the one
 //! command to run next. A folder that holds anything is refused, and a
 //! write that fails partway removes what this run wrote.
@@ -46,6 +49,36 @@ pub fn new(call: &Call) -> Reply {
             ));
         }
     };
+    // GitHub's workflow unless `--ci` says otherwise (area 14, "Generated
+    // CI").
+    let ci = match call.value("--ci") {
+        None => crate::ci_init::find("github"),
+        Some("none") => None,
+        Some(name) => match crate::ci_init::find(name) {
+            Some(host) => Some(host),
+            None => {
+                let mut takes = crate::ci_init::names();
+                takes.push("none".to_string());
+                let takes = crate::run::quoted(&takes);
+                let diagnostic = Diagnostic::new(
+                    &rule::CLI_NEW_ARGUMENTS,
+                    format!("`--ci` takes {}, not `{name}`", crate::run::either(&takes)),
+                );
+                return Reply::failed(
+                    match crate::suggest::nearest(name, ["github", "gitlab", "none"]) {
+                        Some(near) => diagnostic
+                            .reason(format!(
+                                "It names the CI service whose file the project gets. Did you mean `{near}`?"
+                            ))
+                            .next(format!("Use `--ci {near}` instead")),
+                        None => diagnostic
+                            .reason("It names the CI service whose file the project gets. For another service, use `--ci none` and run `jadpo ci` in its job.")
+                            .next("Use `--ci github`, `--ci gitlab` or `--ci none`"),
+                    },
+                );
+            }
+        },
+    };
     let cwd = call.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
     let destination = cwd.join(typed);
     let Some(name) = folder_name(typed, &destination) else {
@@ -70,7 +103,7 @@ pub fn new(call: &Call) -> Reply {
         folders: Vec::new(),
         root: destination.clone(),
     };
-    match write_project(&destination, &name, &line, &mut written) {
+    match write_project(&destination, &name, &line, ci, &mut written) {
         Ok(routes) => done(typed, &destination, &line, &routes, &written),
         Err((path, error)) => {
             written.undo();
@@ -211,6 +244,7 @@ fn write_project(
     root: &Path,
     name: &str,
     line: &str,
+    ci: Option<&crate::ci_init::Host>,
     written: &mut Written,
 ) -> Result<Vec<String>, (String, std::io::Error)> {
     // A token is written whenever `share` first needs one, so a machine
@@ -230,6 +264,12 @@ fn write_project(
         written
             .file(path, &text)
             .map_err(|error| (path.to_string(), error))?;
+    }
+    // The CI service's file, as `jadpo ci init` writes it.
+    if let Some(host) = ci {
+        written
+            .file(host.path, &host.text())
+            .map_err(|error| (host.path.to_string(), error))?;
     }
     for folder in EMPTY_FOLDERS {
         written

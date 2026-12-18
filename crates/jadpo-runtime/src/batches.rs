@@ -53,6 +53,7 @@ use jadpo_std::read::Size;
 use jadpo_std::types::FailurePlan;
 use jadpo_value::Value;
 
+use crate::boundary::KeyedRun;
 use crate::budget::{Budget, Invocation};
 use crate::read::{JsonCodecs, uuid_text};
 use crate::runner::{Batch, Deferred};
@@ -134,6 +135,16 @@ pub const MOST_ITEMS_PER_BATCH: u32 = 1000;
 /// `key:` in its tenant (chunk 6.6c), keeping the encoding its saved
 /// values are written in (chunk 6.8).
 pub(crate) const START: &str = "WITH \"started\" AS (INSERT INTO \"jadpo_batch_runs\" (\"id\", \"batch\", \"shape\", \"key\", \"captured\", \"state\", \"position\", \"read_all\", \"items_done\", \"problems\", \"failure\", \"lease_until\", \"started_at\", \"stepped_at\", \"finished_at\", \"depth\", \"tenant\", \"encoding\") VALUES ($1, $2, $3, $4, $5, 'running', NULL, FALSE, 0, 0, NULL, NULL, $6, $6, NULL, $7, $8, $9) ON CONFLICT (\"batch\", \"tenant\", \"key\") DO NOTHING RETURNING \"id\") SELECT \"id\" FROM \"started\" UNION ALL SELECT \"id\" FROM \"jadpo_batch_runs\" WHERE \"batch\" = $2 AND \"tenant\" = $8 AND \"key\" = $4 AND NOT EXISTS (SELECT 1 FROM \"started\")";
+
+/// [`START`] on a store that runs no write inside a `WITH` (D1; chunk
+/// Q20d), in the action's transaction: the run of batch `$1` for tenant
+/// `$2` with key `$3` already there, read first ...
+pub(crate) const STARTED: &str = "SELECT \"id\" FROM \"jadpo_batch_runs\" WHERE \"batch\" = $1 AND \"tenant\" = $2 AND \"key\" = $3";
+
+/// ... and when there is none, the run, with [`START`]'s parameters:
+/// none when another with the same key comes first, which the action
+/// meets as a concurrent change and runs again to find.
+pub(crate) const START_ALONE: &str = "INSERT INTO \"jadpo_batch_runs\" (\"id\", \"batch\", \"shape\", \"key\", \"captured\", \"state\", \"position\", \"read_all\", \"items_done\", \"problems\", \"failure\", \"lease_until\", \"started_at\", \"stepped_at\", \"finished_at\", \"depth\", \"tenant\", \"encoding\") VALUES ($1, $2, $3, $4, $5, 'running', NULL, FALSE, 0, 0, NULL, NULL, $6, $6, NULL, $7, $8, $9) ON CONFLICT (\"batch\", \"tenant\", \"key\") DO NOTHING RETURNING \"id\"";
 
 pub(crate) const CLAIM: &str = "UPDATE \"jadpo_batch_runs\" SET \"lease_until\" = $2 WHERE \"id\" = $1 AND \"state\" = 'running' AND (\"lease_until\" IS NULL OR \"lease_until\" < $3) RETURNING \"batch\", \"shape\", \"captured\", \"key\", \"depth\", \"encoding\"";
 
@@ -224,6 +235,14 @@ pub(crate) const CANCEL_COPY: &str = "INSERT INTO \"jadpo_batch_cancels\" (\"run
 /// Runs that ended (finished, failed or cancelled) at or before `$1`, at
 /// most `$2`, with their cancels; their problems go with them.
 pub(crate) const ENDED: &str = "WITH \"gone\" AS (DELETE FROM \"jadpo_batch_runs\" WHERE \"id\" IN (SELECT \"id\" FROM \"jadpo_batch_runs\" WHERE \"state\" <> 'running' AND \"finished_at\" <= $1 ORDER BY \"finished_at\" LIMIT $2) RETURNING \"id\"), \"asked\" AS (DELETE FROM \"jadpo_batch_cancels\" WHERE \"run_id\" IN (SELECT \"id\" FROM \"gone\")) SELECT 1 FROM \"gone\"";
+
+/// [`ENDED`] on D1 (chunk Q20d), in one transaction: the runs deleted,
+/// giving back their ids ...
+pub(crate) const ENDED_RUNS: &str = "DELETE FROM \"jadpo_batch_runs\" WHERE \"id\" IN (SELECT \"id\" FROM \"jadpo_batch_runs\" WHERE \"state\" <> 'running' AND \"finished_at\" <= $1 ORDER BY \"finished_at\" LIMIT $2) RETURNING \"id\"";
+
+/// ... and the cancels asked of runs `$1`.
+pub(crate) const ENDED_CANCELS: &str =
+    "DELETE FROM \"jadpo_batch_cancels\" WHERE \"run_id\" = ANY($1::uuid[]) RETURNING 1";
 
 /// Cancels asked for at or before `$1` of runs no store keeps, at most
 /// `$2`: a run the caller held after it was deleted.
@@ -357,11 +376,37 @@ pub async fn start(
         // 6.8).
         crate::read::encoding_value(),
     ];
+    let sqlite = ctx
+        .host()
+        .database(&plan.store)
+        .is_some_and(|database| database.speaks_sqlite());
+    // On D1 a run this action started with the same key is found first:
+    // its insert is held for the action's commit, so no read finds it.
+    let keyed = match (&params[1], &params[3]) {
+        (SqlValue::Text(batch), SqlValue::Text(key)) if sqlite => Some(KeyedRun {
+            store: plan.store.clone(),
+            batch: batch.clone(),
+            tenant,
+            key: key.clone(),
+        }),
+        _ => None,
+    };
+    if let Some(run) = keyed
+        .as_ref()
+        .and_then(|keyed| ctx.boundary()?.started_run(keyed))
+    {
+        return Stored::Value(run_value(&run));
+    }
     let transaction = match ctx.transaction(&plan.store).await {
         Ok(transaction) => transaction,
         Err(error) => return refused(ctx, error, site),
     };
-    let rows = match transaction.query(START, &params).await {
+    let rows = if sqlite {
+        start_apart(transaction, &params).await
+    } else {
+        transaction.query(START, &params).await
+    };
+    let rows = match rows {
         Ok(rows) => rows,
         Err(error) => return refused(ctx, error, site),
     };
@@ -372,11 +417,36 @@ pub async fn start(
         Some(SqlValue::Uuid(found)) => *found,
         _ => return refused(ctx, StoreError::ConcurrentChange, site),
     };
+    if let (Some(keyed), Some(boundary)) = (keyed, ctx.boundary_mut()) {
+        boundary.note_started(keyed, found);
+    }
     ctx.defer(Deferred::Batch(BatchStart {
         store: plan.store.clone(),
         run: found,
     }));
     Stored::Value(run_value(&found))
+}
+
+/// [`START`]'s rows on D1 (chunk Q20d): the run already started with
+/// the same key, else the one inserted. A run with no key is never one
+/// already started. The run is read beside the action's held writes,
+/// which a second start's are, since a run the action itself started is
+/// found before (chunk Q20e).
+async fn start_apart(
+    transaction: &mut dyn crate::Transaction,
+    params: &[SqlValue],
+) -> Result<Vec<crate::Row>, StoreError> {
+    if let [_, batch, _, key, _, _, _, tenant, ..] = params
+        && !matches!(key, SqlValue::Null(_))
+    {
+        let found = transaction
+            .query_beside_held(STARTED, &[batch.clone(), tenant.clone(), key.clone()])
+            .await?;
+        if !found.is_empty() {
+            return Ok(found);
+        }
+    }
+    transaction.query(START_ALONE, params).await
 }
 
 /// The system a run works as (area 12, "A batch's tenant"; chunk 6.4c):
@@ -797,12 +867,17 @@ async fn run_inner(
         }
     };
     let mut pages = 0;
+    // Items committed on their own, their page still in hand (chunk J6):
+    // progress, though not a page a test's runner stops after.
+    let mut items = 0;
     let mut attempts = 0;
     // A file helper's file, opened at its first page in this invocation.
     let mut opened: Option<file::Opened> = None;
+    // The page of a provider's list being taken one item at a time.
+    let mut in_hand: Option<listed::InHand> = None;
     loop {
         if budget.spent() {
-            return handed_on(database, budget, start, &lease, pages, left).await;
+            return handed_on(database, budget, start, &lease, pages + items, left).await;
         }
         // A cancel kept in another store is copied beside the run, where
         // its next batch finds it (chunk J2).
@@ -822,7 +897,7 @@ async fn run_inner(
                 plan,
                 start,
                 saved,
-                (&mut opened, left),
+                (&mut opened, &mut in_hand, left),
             ))
             .await;
         match stepped {
@@ -830,8 +905,12 @@ async fn run_inner(
                 pages += 1;
                 attempts = 0;
                 if most_pages.is_some_and(|most| pages >= most) {
-                    return handed_on(database, budget, start, &lease, pages, left).await;
+                    return handed_on(database, budget, start, &lease, pages + items, left).await;
                 }
+            }
+            Ok(Step::Item) => {
+                items += 1;
+                attempts = 0;
             }
             Ok(Step::Changed) if attempts + 1 < BATCH_ATTEMPTS => attempts += 1,
             Ok(Step::Changed) => {
@@ -841,7 +920,9 @@ async fn run_inner(
             // the run is handed on as at any budget's end.
             Ok(Step::Ended(Ran::Paused(_))) if budget.spent() => {}
             Ok(Step::Ended(ran)) => return ran,
-            Err(_) => return handed_on(database, budget, start, &lease, pages, left).await,
+            Err(_) => {
+                return handed_on(database, budget, start, &lease, pages + items, left).await;
+            }
         }
     }
 }
@@ -906,6 +987,11 @@ async fn handed_on(
 enum Step {
     /// It committed: on to the next.
     Next,
+    /// An item of a provider's page committed on its own, the page still
+    /// in hand (chunk J6): on to its next item. A test's runner, which
+    /// stops after a batch, stops after a page rather than an item, since
+    /// a page's scripted answer is given once.
+    Item,
     /// A concurrent change undid it: try it again.
     Changed,
     Ended(Ran),
@@ -929,7 +1015,11 @@ async fn step(
     plan: &BatchPlan,
     start: &BatchStart,
     saved: Saved<'_>,
-    (opened, left): (&mut Option<file::Opened>, &mut Vec<Deferred>),
+    (opened, in_hand, left): (
+        &mut Option<file::Opened>,
+        &mut Option<listed::InHand>,
+        &mut Vec<Deferred>,
+    ),
 ) -> Step {
     let host = budget.host();
     let Some(now) = now_on(host) else {
@@ -992,6 +1082,22 @@ async fn step(
                 plan,
                 start,
                 saved,
+                (now, lease_until),
+            ))
+            .await
+        }
+        // A provider's list whose `each:` action makes outside calls,
+        // taken one item at a time from the page in hand (chunk J6).
+        (BatchFrom::Listed(listed), None) if calling::calls(plan.each.action()) => {
+            Box::pin(listed::item(
+                executor,
+                &mut ctx,
+                batches,
+                plan,
+                listed,
+                start,
+                saved,
+                in_hand,
                 (now, lease_until),
             ))
             .await
@@ -1768,10 +1874,13 @@ pub async fn clean(executor: &dyn Executor, host: &dyn Host, now: i64) -> u64 {
                 if budget.spent() {
                     break;
                 }
-                let Ok(rows) = database
-                    .query_once(sql, &[before.clone(), SqlValue::Int8(DELETE_BATCH)])
-                    .await
-                else {
+                let params = [before.clone(), SqlValue::Int8(DELETE_BATCH)];
+                let rows = if sql == ENDED && database.speaks_sqlite() {
+                    ended_apart(database, params).await
+                } else {
+                    database.query_once(sql, &params).await
+                };
+                let Ok(rows) = rows else {
                     break;
                 };
                 deleted += rows.len() as u64;
@@ -1782,6 +1891,27 @@ pub async fn clean(executor: &dyn Executor, host: &dyn Host, now: i64) -> u64 {
         }
     }
     deleted
+}
+
+/// [`ENDED`]'s rows on D1 (chunk Q20d): the runs deleted and their
+/// cancels with them, in one transaction.
+async fn ended_apart(
+    database: &dyn crate::Database,
+    params: [SqlValue; 2],
+) -> Result<Vec<crate::Row>, StoreError> {
+    let gone = crate::apart::in_one(database, move |tx| {
+        Box::pin(async move {
+            let gone = tx.query(ENDED_RUNS, &params).await?;
+            let ids: Vec<SqlValue> = gone.iter().filter_map(|row| row.first().cloned()).collect();
+            if !ids.is_empty() {
+                tx.query(ENDED_CANCELS, &[SqlValue::Array(SqlType::Uuid, ids)])
+                    .await?;
+            }
+            Ok(Some(gone))
+        })
+    })
+    .await?;
+    Ok(gone.unwrap_or_default())
 }
 
 #[cfg(test)]

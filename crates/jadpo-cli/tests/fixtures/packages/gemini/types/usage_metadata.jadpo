@@ -1,0 +1,20 @@
+/// The tokens a request took: the prompt's, the cached content's among
+/// them, the answer's, and the model's thinking, which is billed as
+/// output.
+public type UsageMetadata = Object {
+    prompt_token_count: TokenCount? {
+        wire_name: "promptTokenCount"
+    }
+    cached_content_token_count: TokenCount? {
+        wire_name: "cachedContentTokenCount"
+    }
+    candidates_token_count: TokenCount? {
+        wire_name: "candidatesTokenCount"
+    }
+    thoughts_token_count: TokenCount? {
+        wire_name: "thoughtsTokenCount"
+    }
+    total_token_count: TokenCount? {
+        wire_name: "totalTokenCount"
+    }
+}

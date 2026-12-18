@@ -1,0 +1,8 @@
+use planning/actions { count_completion }
+use planning/events { TodoCompleted }
+
+/// Counts each todo done.
+subscriber update_statistics {
+    on: TodoCompleted
+    run: count_completion(event.todo_id)
+}

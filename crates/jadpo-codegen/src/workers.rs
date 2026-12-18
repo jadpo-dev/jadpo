@@ -188,6 +188,17 @@ pub struct Hyperdrive {
     pub id: Option<String>,
 }
 
+/// A D1 store on Workers (area 14, "The Wrangler file"; chunk Q20): the
+/// binding named after its connection, `MAIN` for `main`, the database's
+/// name, the app's and the connection's, and the D1 database's id when the
+/// build was given one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct D1 {
+    pub binding: String,
+    pub database_name: String,
+    pub id: Option<String>,
+}
+
 /// What a Worker's Wrangler file says.
 #[derive(Clone, Copy, Debug)]
 pub struct Wrangler<'a> {
@@ -200,16 +211,22 @@ pub struct Wrangler<'a> {
     pub required: &'a [String],
     /// Each database's address, bound to Hyperdrive.
     pub hyperdrive: &'a [Hyperdrive],
+    /// Each D1 store's binding (chunk Q20).
+    pub d1: &'a [D1],
     /// Whether its tick has a store to keep or sweep.
     pub ticks: bool,
     /// What the runtime fetches on its own account must use the public
-    /// Internet on Workers: external identity discovery, and the addresses
-    /// customers register for outgoing webhooks (chunk C1b).
+    /// Internet on Workers: external identity discovery, the addresses
+    /// customers register for outgoing webhooks (chunk C1b), and the
+    /// metadata documents clients name themselves by (chunk V9b).
     pub public_identity: bool,
     /// The rate-limiting bindings its rate limits are counted in.
     pub rate_limits: &'a [jadpo_std::http::RateLimitBinding],
     /// The queues it receives, those on Cloudflare Queues consumed.
     pub queues: &'a [jadpo_std::receiving::QueuePlan],
+    /// The queues on Cloudflare Queues it publishes to (chunk J5), each a
+    /// producer.
+    pub producers: &'a [jadpo_std::publishing::QueueProducer],
 }
 
 /// The Wrangler file `file` says, as JSON, built as one value and written
@@ -226,16 +243,21 @@ pub struct Wrangler<'a> {
 /// - `hyperdrive`, each database's address, with its id when the build was
 ///   given one; without one, Wrangler refuses to deploy until it is
 ///   (chunk 8.2i);
+/// - `d1_databases`, each D1 store's binding, its database's name and, when
+///   the build was given one, its id; without one, Wrangler refuses to
+///   deploy until it is (chunk Q20);
 /// - `triggers: { crons }`, the minute's cron trigger, when it ticks
 ///   (chunk 8.2f);
 /// - `ratelimits`, Cloudflare's rate-limiting bindings (area 16, "Rate
 ///   limits"; chunk 8.2m2): each its name, its namespace id, as text as
 ///   Wrangler takes it, and the limit it counts, `simple: { limit, period
 ///   }`, the period in seconds;
-/// - `queues: { consumers }`, a consumer for each queue on Cloudflare
-///   Queues and for its dead-letter queue, as
-///   [`jadpo_std::receiving::wrangler_queues`] writes them (area 11,
-///   "The Cloudflare Queues driver").
+/// - `queues: { producers, consumers }`: a producer for each queue on
+///   Cloudflare Queues it publishes to, its binding and its queue, as
+///   [`jadpo_std::publishing::wrangler_producers`] writes them (chunk J5),
+///   and a consumer for each queue it receives and for that queue's
+///   dead-letter queue, as [`jadpo_std::receiving::wrangler_queues`]
+///   writes them (area 11, "The Cloudflare Queues driver").
 ///
 /// Each part it has nothing for is left out.
 pub fn wrangler(file: &Wrangler<'_>) -> String {
@@ -285,6 +307,19 @@ pub fn wrangler(file: &Wrangler<'_>) -> String {
         });
         entries.push(("hyperdrive", Json::List(bindings.collect())));
     }
+    if !file.d1.is_empty() {
+        let bindings = file.d1.iter().map(|binding| {
+            let mut entry = vec![
+                ("binding", text(&binding.binding)),
+                ("database_name", text(&binding.database_name)),
+            ];
+            if let Some(id) = &binding.id {
+                entry.push(("database_id", text(id)));
+            }
+            object(entry)
+        });
+        entries.push(("d1_databases", Json::List(bindings.collect())));
+    }
     if file.ticks {
         entries.push((
             "triggers",
@@ -310,8 +345,17 @@ pub fn wrangler(file: &Wrangler<'_>) -> String {
         });
         entries.push(("ratelimits", Json::List(bindings.collect())));
     }
-    if let Some(queues) = jadpo_std::receiving::wrangler_queues(file.queues) {
-        entries.push(("queues", Json::from(queues)));
+    let producers = jadpo_std::publishing::wrangler_producers(file.producers);
+    let consumers = jadpo_std::receiving::wrangler_queues(file.queues);
+    if !producers.is_empty() || consumers.is_some() {
+        let mut queues = Vec::new();
+        if !producers.is_empty() {
+            queues.push(("producers", Json::from(serde_json::Value::Array(producers))));
+        }
+        if let Some(consumers) = consumers.and_then(|queues| queues.get("consumers").cloned()) {
+            queues.push(("consumers", Json::from(consumers)));
+        }
+        entries.push(("queues", object(queues)));
     }
     let mut out = String::new();
     object(entries).write(0, 0, &mut out);

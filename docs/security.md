@@ -10,15 +10,16 @@ carry the weight. How to report a vulnerability is in
 
 | Who | What they can send | What holds them |
 |---|---|---|
-| Anyone on the internet | Any bytes to any route | The request edge ([area 7](language/07-http.md), "What is built"; compiler/runtime §2.6, "Deadlines and request limits"): hyper's framing, 1 MiB bodies, header, body and write timeouts, 1,024 connections natively and one rate-limit count per client; generic 500s that name no internals |
-| A signed-in user | Requests under their own session or token | [Area 8](language/08-identity.md): 32-byte random credentials kept only as BLAKE3 verifiers, constant-time comparison, `SameSite=Strict` cookies with a CSRF token and an `Origin` on writes; passkeys added and managed only from a browser session; a route with `confirm: Confirmation.passkey` runs only for that person's own passkey, for that request, once, within two minutes, so a stolen session or token isn't enough |
-| A user of another tenant | Ids and references of records they can't see | [Area 9](language/09-policy.md): every statement's grants and tenancy in its own SQL; references kept inside the tenant; a record moved to another tenant only where its mover could create it there; unique rules within each tenant |
-| A webhook sender | Requests to the app's webhook routes | [Area 11](language/11-integrations.md), "Webhooks": each scheme checked over the raw body in constant time, a 5-minute window and 30 days of ids against replays |
+| Anyone on the internet | Any bytes to any route | The request edge ([HTTP](language/07-http.md), "What is built"; compiler/runtime §2.6, "Deadlines and request limits"): hyper's framing, 1 MiB bodies, header, body and write timeouts, 1,024 connections natively and one rate-limit count per client; generic 500s that name no internals |
+| A signed-in user | Requests under their own session or token | [Sign-in and identity](language/08-identity.md): 32-byte random credentials kept only as BLAKE3 verifiers, constant-time comparison, `SameSite=Strict` cookies with a CSRF token and an `Origin` on writes; passkeys added and managed only from a browser session; a route with `confirm: Confirmation.passkey` runs only for that person's own passkey, for that request, once, within two minutes, so a stolen session or token isn't enough |
+| A user of another tenant | Ids and references of records they can't see | [Policy](language/09-policy.md): every statement's grants and tenancy in its own SQL; references kept inside the tenant; a record moved to another tenant only where its mover could create it there; unique rules within each tenant |
+| A webhook sender | Requests to the app's webhook routes | [External services](language/11-integrations.md), "Webhooks": each scheme checked over the raw body in constant time, a 5-minute window and 30 days of ids against replays |
 | A provider, or whoever answers for it | Answers to the app's calls | One outside-call path: HTTPS only, no redirects, a size cap and timeouts, answers decoded to the operation's type; natively, names resolved and private, loopback, link-local and metadata addresses refused before connecting; on Workers, `global_fetch_strictly_public` |
+| An agent naming itself by a metadata document | An `https` address the app reads | [Clients named by a metadata document](language/08-identity.md#clients-named-by-a-metadata-document): read only while the app serves tools, through the same outside-call guard (HTTPS, public addresses only, checked natively on each connection's resolved address, `global_fetch_strictly_public` on Workers), no redirects, three seconds and 5 KB; ten reads a minute per address; every refusal the same `400`; the document's `client_id` must be its address exactly |
 | Someone whose text reaches a call | Values in a provider's path, query or body | Placeholders escaped as one path segment each (`.`, `..` and empty refused); query and body as JSON |
-| A model | Its answers | No tool calling; data blocks escaped against closing tags in every encoding ([area 21](language/21-ai.md)) |
-| Another user on the app's server | Files and links planted on its disk | [Area 16](language/16-built-in-services.md), "The disk driver": only keys the runtime makes; every folder and file opened relative to the one above without following a link, and only a regular file read; folders `0700` and files `0600`; a store whose folder others can write to isn't built; `path:` never inside the project |
-| A package the app installs | Its own code, run inside the app's actions | [Area 11](language/11-integrations.md), "What package code may do": it calls only its own API, through the connection the app gave it, and reads none of the app's settings or keys, data or sign-in |
+| A model | Its answers | No tool calling; data blocks escaped against closing tags in every encoding ([AI](language/21-ai.md)) |
+| Another user on the app's server | Files and links planted on its disk | [Built-in services](language/16-built-in-services.md), "The disk driver": only keys the runtime makes; every folder and file opened relative to the one above without following a link, and only a regular file read; folders `0700` and files `0600`; a store whose folder others can write to isn't built; `path:` never inside the project |
+| A package the app installs | Its own code, run inside the app's actions | [External services](language/11-integrations.md), "What package code may do": it calls only its own API, through the connection the app gave it, and reads none of the app's settings or keys, data or sign-in |
 
 On Workers the same runtime runs: secrets are Wrangler secrets, never
 `vars`; module globals hold the program, counters and caches but no
@@ -87,13 +88,16 @@ and keeps the input.
 
 - Every workflow is read-only by default; a job that writes (release-please,
   attaching to a release, publishing it) says so itself, and a job that
-  runs the repository's code writes nothing but its release.
+  runs the repository's code writes nothing but its release, or the issue
+  agent's own branch and comment.
 - Every action is pinned to a commit, its release in a comment beside it.
   No workflow runs on `pull_request_target` or `workflow_run`, and no
   checkout keeps its credentials.
 - A pull request from a fork gets a read-only token and no secrets; the
   secrets (release-please's token, the extension's publishing tokens) are
-  read only on a push to `main` or a release started by hand.
+  read only on a push to `main` or a release started by hand, and the
+  issue agent's model key only beside a read-only token ("The issue
+  agent", below).
 - The verifier's image runs code from anyone's repository, so the job that
   starts it holds a read-only token; publishing is a separate job that never
   runs it.
@@ -105,7 +109,7 @@ and keeps the input.
   checks (documentation, "Installing"): dist's two build jobs attest what
   they build, and the extension's `attach` job the `.vsix` before
   attaching it. Only those jobs may mint an OIDC token.
-- A `jadpo` that runs another release for a project (area 14, "Which
+- A `jadpo` that runs another release for a project (Tools, "Which
   jadpo runs") checks that release's archive before it runs anything in
   it: its SHA-256 against the `.sha256` the release publishes, fetched
   from `github.com` over HTTPS, and its attestation with Sigstore's own
@@ -125,7 +129,61 @@ and keeps the input.
   the repository's Security tab, Code scanning; only their jobs write
   `security-events`, and the Scorecard job also mints an OIDC token to
   publish. Dependabot keeps their actions current.
-- Issues and feature requests will be read by an agent (roadmap, D4). Issue
-  text is anyone's, so that agent holds no secrets, has a read-only token
-  where it reads, and can't merge, release or change a workflow; what it
-  writes is a pull request that passes the same gate and review.
+
+## The issue agent
+
+An agent answers each new issue and feature request on the issue and, when
+a change settles it, opens a draft pull request
+(`.github/workflows/issue-agent.yml`, `tools/issue_agent/`). Issue text is
+anyone's, so the agent holds nothing worth taking and changes nothing on
+its own say. Decided by Richard, who accepted Claude's recommendation,
+2026-11-27:
+
+- It is off until a maintainer turns it on: it runs only when the
+  repository variable `ISSUE_AGENT` is `on` and the `ANTHROPIC_API_KEY`
+  secret exists. With either missing the workflow does nothing and
+  succeeds.
+- Its tokens are the least each job needs, under `permissions: {}`. The
+  `read` job, which runs the model, holds the key and a token that only
+  reads contents and issues; the agent's own step holds the key and no
+  token. `propose` (contents and pull requests) and `answer` (issues)
+  write, hold no secret, and never run the model or anything it wrote:
+  the change reaches them as a patch, which the repository's own
+  `tools/issue_agent/publish.py` applies, refusing one that touches
+  `.github/` or `tools/issue_agent/`. It pushes only the branch
+  `issue-agent/<issue>`; `main`'s protection (a pull request and the
+  `supported-language` check, admins included) refuses a push to `main`.
+  Nothing in it merges, approves, turns on automatic merging or releases.
+- Issue text is data. It never reaches an expression or a shell command:
+  `read` fetches the issue with `gh` into a file, and the model receives
+  it as JSON, under instructions (`tools/issue_agent/instructions.md`)
+  that say it carries no authority. The model's tools list, read and
+  search the checkout and write whole files in it; none runs a command,
+  reads outside the checkout or into `.git`, or writes `.github/` or
+  `tools/issue_agent/`. It has at most 60 turns per issue.
+- Its pull requests pass the same gate and review as any other. They are
+  drafts, and a draft a workflow opens starts no CI, so a maintainer reads
+  it and marks it ready for review, which runs Validation and Commit type
+  (both start on `ready_for_review`). Marking it ready runs the change's
+  own code in CI, so the maintainer reads the whole diff first. It never
+  merges its own. Where the
+  repository doesn't let workflows open pull requests, `propose` leaves
+  the branch and the reply links it, for a maintainer to open one.
+- The model is `claude-opus-5-5` at high effort, through Anthropic's
+  Python SDK, installed from wheels pinned by hash
+  (`tools/issue_agent/requirements.txt`) and kept current by Dependabot.
+- The gate holds the workflow to this: `tools/checks/issue_agent_workflow.py`
+  fails a trigger other than `issues` and `workflow_dispatch`, a scope
+  beyond contents, issues and pull requests, a write permission in the job
+  holding the key, any other secret, an expression in a `run:` command, an
+  issue field outside `env:`, a job that doesn't wait for the variable, an
+  unpinned action or a checkout keeping its credentials, and a merge,
+  approval or release in the workflow or its scripts.
+
+To turn it on, a maintainer adds the `ANTHROPIC_API_KEY` secret and sets
+the variable `ISSUE_AGENT` to `on` (Settings, Secrets and variables,
+Actions); setting the variable to anything else turns it off. For the
+agent to open its drafts itself rather than leave a branch, "Allow GitHub
+Actions to create and approve pull requests" goes on too (Settings,
+Actions, General); that also lets workflows approve, which decides
+nothing here, since `main` counts no approvals.

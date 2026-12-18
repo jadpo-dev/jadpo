@@ -5,7 +5,10 @@
 //! standards' known answers: XChaCha20-Poly1305's draft, RFC 4231's
 //! HMAC-SHA-256, RFC 8032's Ed25519 and OpenSSL's Argon2id, and a JWT
 //! `verify_jwt` checks (chunk 5.5r), and RFC 7515's RS256 and ES256 tokens
-//! (chunk 5.5r4); and a UK postcode's parts by Royal Mail's format.
+//! (chunk 5.5r4); RFC 6238's one-time codes under SHA-1, SHA-256 and
+//! SHA-512 and RFC 7519's HS256 token under a shared secret (chunk P10);
+//! a UK postcode's parts by Royal Mail's format; and a calendar file's
+//! bytes, its zone and its folded lines (chunk L2c).
 //! Shared by this example, which the gate runs
 //! under WebAssembly, and the native test
 //! (crates/jadpo-runtime/tests/formats.rs), so both targets are held to
@@ -422,7 +425,9 @@ pub fn mismatches() -> (Vec<String>, usize) {
         &format!("{:?}", Err::<Value, _>(Unread::Malformed)),
     );
     crypto_checks(&mut expect);
+    one_time_code_checks(&mut expect);
     postal_checks(&mut expect);
+    calendar_checks(&mut expect);
     (wrong, count)
 }
 
@@ -667,6 +672,77 @@ fn postal_checks(expect: &mut impl FnMut(String, String, &str)) {
     }
 }
 
+/// A calendar file (area 19, "Calendar files"): a half-term walk and a
+/// weekly night shift in London, with London's `VTIMEZONE`, and a line
+/// folded before a character the 75th octet is part of, each through
+/// `jadpo_value::run` as both executors call it.
+/// A calendar file's events, each its UID and its text; the stamp; and
+/// the file's text.
+type CalendarFile = (
+    &'static [(&'static str, &'static str)],
+    &'static str,
+    &'static str,
+);
+
+const CALENDAR_FILES: &[CalendarFile] = &[
+    (
+        &[
+            (
+                "6f2d9c84-1e3b-4a7d-8c55-9b0e7a2f3d18",
+                "BEGIN:VEVENT\nDTSTART;TZID=Europe/London:20261024T220000\nDTEND;TZID=Europe/London:20261025T020000\nSUMMARY:Night shift\nDESCRIPTION:Keys at the front desk\\; sign in\\, then out\nRRULE:FREQ=WEEKLY;COUNT=4\nEND:VEVENT",
+            ),
+            (
+                "0b7c6f1e-5d0a-4c39-9a52-3f1d2e8a4b61",
+                "BEGIN:VEVENT\nDTSTART;VALUE=DATE:20261024\nDTEND;VALUE=DATE:20261027\nSUMMARY:Half-term walk\nLOCATION:Keswick\\, Cumbria\nEND:VEVENT",
+            ),
+        ],
+        "2026-10-20T18:00:00.750Z",
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Jadpo//Jadpo//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/London\r\nBEGIN:DAYLIGHT\r\nDTSTART:20260329T010000\r\nTZOFFSETFROM:+0000\r\nTZOFFSETTO:+0100\r\nTZNAME:BST\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:20261025T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0000\r\nTZNAME:GMT\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:0b7c6f1e-5d0a-4c39-9a52-3f1d2e8a4b61\r\nDTSTAMP:20261020T180000Z\r\nDTSTART;VALUE=DATE:20261024\r\nDTEND;VALUE=DATE:20261027\r\nSUMMARY:Half-term walk\r\nLOCATION:Keswick\\, Cumbria\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:6f2d9c84-1e3b-4a7d-8c55-9b0e7a2f3d18\r\nDTSTAMP:20261020T180000Z\r\nDTSTART;TZID=Europe/London:20261024T220000\r\nDTEND;TZID=Europe/London:20261025T020000\r\nSUMMARY:Night shift\r\nDESCRIPTION:Keys at the front desk\\; sign in\\, then out\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    ),
+    (
+        &[(
+            "9c1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e6",
+            "BEGIN:VEVENT\nDTSTART;VALUE=DATE:20260801\nDTEND;VALUE=DATE:20260802\nSUMMARY:Lakeside tea\nDESCRIPTION:Tea on the terrace\\, then round the lake to the little old caf\u{e9} for cr\u{e8}me br\u{fb}l\u{e9}e and a long sit in the sun by the water\nEND:VEVENT",
+        )],
+        "2026-07-20T09:00:00Z",
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Jadpo//Jadpo//EN\r\nBEGIN:VEVENT\r\nUID:9c1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e6\r\nDTSTAMP:20260720T090000Z\r\nDTSTART;VALUE=DATE:20260801\r\nDTEND;VALUE=DATE:20260802\r\nSUMMARY:Lakeside tea\r\nDESCRIPTION:Tea on the terrace\\, then round the lake to the little old caf\r\n \u{e9} for cr\u{e8}me br\u{fb}l\u{e9}e and a long sit in the sun by the water\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    ),
+];
+
+/// Each of [`CALENDAR_FILES`]: its events read from their text, then
+/// written as a file.
+fn calendar_checks(expect: &mut impl FnMut(String, String, &str)) {
+    let none = &mut |_: &[Value]| None;
+    for (events, stamp, file) in CALENDAR_FILES {
+        let mut entries = std::collections::BTreeMap::new();
+        for (uid, text) in *events {
+            let parsed = run(
+                Op::TextParse,
+                &[
+                    Value::text(text),
+                    Value::text("CalendarEvent"),
+                    Value::None,
+                    Value::None,
+                ],
+                None,
+                none,
+            );
+            entries.insert(Value::Uuid(Rc::from(*uid)), parsed.unwrap_or(Value::None));
+        }
+        let at = Value::Instant(jadpo_std::instant_millis(stamp).unwrap_or(0));
+        let got = match run(
+            Op::IcalendarWrite,
+            &[Value::Map(Rc::new(entries)), at],
+            None,
+            none,
+        ) {
+            Ok(Value::Bytes(bytes)) => String::from_utf8_lossy(&bytes).to_string(),
+            other => format!("{other:?}"),
+        };
+        expect(format!("icalendar.write stamped {stamp}"), got, file);
+    }
+}
+
 /// draft-irtf-cfrg-xchacha-03, appendix A.3.1: the key (as an
 /// `EncryptionKey` setting's text), the nonce, the plaintext and the
 /// ciphertext, which the associated data doesn't change.
@@ -881,6 +957,99 @@ fn crypto_checks(expect: &mut impl FnMut(String, String, &str)) {
             ),
         );
     }
+}
+
+/// RFC 6238, Appendix B: each time in seconds and its eight-digit codes
+/// under SHA-1, SHA-256 and SHA-512, with the seed each is made from as a
+/// `TotpSecret` (20, 32 and 64 bytes of ASCII digits).
+const RFC_6238_SEEDS: [(&str, &str); 3] = [
+    ("sha1", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+    (
+        "sha256",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA",
+    ),
+    (
+        "sha512",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA",
+    ),
+];
+const RFC_6238: [(i64, [&str; 3]); 6] = [
+    (59, ["94287082", "46119246", "90693936"]),
+    (1_111_111_109, ["07081804", "68084774", "25091201"]),
+    (1_111_111_111, ["14050471", "67062674", "99943326"]),
+    (1_234_567_890, ["89005924", "91819424", "93441116"]),
+    (2_000_000_000, ["69279037", "90698825", "38618901"]),
+    (20_000_000_000, ["65353130", "77737706", "47863826"]),
+];
+
+/// RFC 7519 §3.1's token, HS256 under RFC 7515 §A.1's 64-byte key.
+const RFC_7519: &str = "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const RFC_7515_HMAC_KEY: &str =
+    "AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow";
+
+/// `crypto.verify_totp`'s known answers, each code checked as both
+/// executors make the call, at its time and two steps on; and
+/// `crypto.verify_jwt` with a shared secret (chunk P10).
+fn one_time_code_checks(expect: &mut impl FnMut(String, String, &str)) {
+    use jadpo_value::crypto;
+    let secret = |kind: &'static str, text: &str| {
+        Value::Secret(jadpo_value::secret::Secret::new(kind, text))
+    };
+    for (seconds, codes) in RFC_6238 {
+        for ((algorithm, seed), code) in RFC_6238_SEEDS.into_iter().zip(codes) {
+            let check = |at: i64| {
+                let values = [
+                    secret("OneTimeCode", code),
+                    secret("TotpSecret", seed),
+                    Value::Variant(Rc::new(jadpo_value::Variant {
+                        ty: Rc::from("TotpAlgorithm"),
+                        ordinal: 0,
+                        name: Rc::from(algorithm),
+                        fields: Vec::new(),
+                    })),
+                    Value::Int(8),
+                ];
+                format!(
+                    "{:?}",
+                    crypto::run(
+                        Op::CryptoVerifyTotp,
+                        &values,
+                        None,
+                        &mut |_: &mut [u8]| false,
+                        at * 1000,
+                    )
+                )
+            };
+            expect(
+                format!("RFC 6238's {algorithm} code at {seconds}"),
+                check(seconds),
+                &format!("{:?}", Ok::<_, Fault>(Value::Bool(true))),
+            );
+            expect(
+                format!("RFC 6238's {algorithm} code two steps after {seconds}"),
+                check(seconds + 60),
+                &format!("{:?}", Ok::<_, Fault>(Value::Bool(false))),
+            );
+        }
+    }
+    let key =
+        jadpo_std::standard::security::decode_base64url(RFC_7515_HMAC_KEY).unwrap_or_default();
+    let issuer = jadpo_value::jwt::verify_jwt_with_secret(
+        RFC_7519,
+        &key,
+        Some("joe"),
+        None,
+        1_300_819_320_000,
+    )
+    .map(|claims| match claims {
+        Value::Record(record) => format!("{:?}", record.get("iss")),
+        other => format!("{other:?}"),
+    });
+    expect(
+        "RFC 7519's HS256 token under its shared secret".to_string(),
+        issuer.unwrap_or_else(|fault| format!("{fault:?}")),
+        &format!("{:?}", Some(&Value::text("joe"))),
+    );
 }
 
 /// A `Jwk` value with these parts, each other part `none`.

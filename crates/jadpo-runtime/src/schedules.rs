@@ -80,6 +80,7 @@ pub mod watch;
 pub mod why;
 
 use crate::race::join_all;
+use std::collections::BTreeSet;
 
 use jadpo_std::schedule::{SchedulePlan, ScheduleRun, SchedulesPlan};
 
@@ -203,11 +204,24 @@ pub const EXPIRED_KEYS: &str = "DELETE FROM \"jadpo_idempotency_keys\" WHERE (\"
 /// nothing subscribes to), and whether its handled record was here.
 pub const SETTLED: &str = "WITH \"gone\" AS (DELETE FROM \"jadpo_outbox\" WHERE \"id\" IN (SELECT \"o\".\"id\" FROM \"jadpo_outbox\" AS \"o\" WHERE \"o\".\"emitted_at\" <= $1 AND NOT EXISTS (SELECT 1 FROM \"jadpo_deliveries\" AS \"d\" WHERE \"d\".\"outbox_id\" = \"o\".\"id\" AND \"d\".\"status\" <> 'succeeded') ORDER BY \"o\".\"emitted_at\" LIMIT $2) RETURNING \"id\"), \"their_deliveries\" AS (SELECT \"d\".\"id\", \"d\".\"outbox_id\" FROM \"jadpo_deliveries\" AS \"d\" WHERE \"d\".\"outbox_id\" IN (SELECT \"id\" FROM \"gone\")), \"handled\" AS (DELETE FROM \"jadpo_handled_deliveries\" WHERE \"id\" IN (SELECT \"id\" FROM \"their_deliveries\") RETURNING \"id\") SELECT \"g\".\"id\", \"v\".\"id\", \"h\".\"id\" IS NOT NULL FROM \"gone\" AS \"g\" LEFT JOIN \"their_deliveries\" AS \"v\" ON \"v\".\"outbox_id\" = \"g\".\"id\" LEFT JOIN \"handled\" AS \"h\" ON \"h\".\"id\" = \"v\".\"id\"";
 
+/// [`SETTLED`] on a store that runs no write inside a `WITH` (D1; chunk
+/// Q20c), in one transaction, which D1 commits as one batch: the events
+/// it would take, each with its deliveries ([`SETTLED_FOUND`]); those
+/// events deleted, the condition checked again ([`SETTLED_EVENTS`]); then
+/// the handled records here of the deliveries of those that went
+/// ([`HANDLED`]).
+pub const SETTLED_FOUND: &str = "SELECT \"o\".\"id\", \"d\".\"id\" FROM \"jadpo_outbox\" AS \"o\" LEFT JOIN \"jadpo_deliveries\" AS \"d\" ON \"d\".\"outbox_id\" = \"o\".\"id\" WHERE \"o\".\"id\" IN (SELECT \"e\".\"id\" FROM \"jadpo_outbox\" AS \"e\" WHERE \"e\".\"emitted_at\" <= $1 AND NOT EXISTS (SELECT 1 FROM \"jadpo_deliveries\" AS \"s\" WHERE \"s\".\"outbox_id\" = \"e\".\"id\" AND \"s\".\"status\" <> 'succeeded') ORDER BY \"e\".\"emitted_at\" LIMIT $2)";
+
+/// Events `$1` that every subscriber has had, deleted with their delivery
+/// records: [`SETTLED`]'s first half, its condition checked again.
+pub const SETTLED_EVENTS: &str = "DELETE FROM \"jadpo_outbox\" WHERE \"id\" = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM \"jadpo_deliveries\" AS \"s\" WHERE \"s\".\"outbox_id\" = \"jadpo_outbox\".\"id\" AND \"s\".\"status\" <> 'succeeded') RETURNING \"id\"";
+
 /// The handled records, among deliveries `$1`, that a subscriber writing
 /// another store kept here, once [`SETTLED`] has deleted those deliveries
-/// with their event in the event's store (chunk 6.10).
+/// with their event in the event's store (chunk 6.10); on D1, the ones
+/// [`SETTLED_EVENTS`] and [`BY_HAND_DELIVERIES`] took kept here too.
 pub const HANDLED: &str =
-    "DELETE FROM \"jadpo_handled_deliveries\" WHERE \"id\" = ANY($1::uuid[]) RETURNING 1";
+    "DELETE FROM \"jadpo_handled_deliveries\" WHERE \"id\" = ANY($1::uuid[]) RETURNING \"id\"";
 
 /// Deliveries an operator dismissed, cancelled or abandoned (chunk 7.5c),
 /// with no action on them logged after `$1`, at most `$2` (chunk 6.13):
@@ -215,6 +229,11 @@ pub const HANDLED: &str =
 /// store go in the same statement, as [`SETTLED`]'s do. A row for each:
 /// its id, and whether its handled record was here.
 pub const SETTLED_BY_HAND: &str = "WITH \"gone\" AS (DELETE FROM \"jadpo_deliveries\" WHERE \"id\" IN (SELECT \"d\".\"id\" FROM \"jadpo_deliveries\" AS \"d\" WHERE \"d\".\"status\" IN ('dismissed', 'cancelled', 'abandoned') AND NOT EXISTS (SELECT 1 FROM \"jadpo_operator_actions\" AS \"a\" WHERE \"a\".\"item\" = \"d\".\"id\" AND \"a\".\"acted_at\" > $1) LIMIT $2) AND \"status\" IN ('dismissed', 'cancelled', 'abandoned') RETURNING \"id\"), \"handled\" AS (DELETE FROM \"jadpo_handled_deliveries\" WHERE \"id\" IN (SELECT \"id\" FROM \"gone\") RETURNING \"id\") SELECT \"g\".\"id\", \"h\".\"id\" IS NOT NULL FROM \"gone\" AS \"g\" LEFT JOIN \"handled\" AS \"h\" ON \"h\".\"id\" = \"g\".\"id\"";
+
+/// [`SETTLED_BY_HAND`]'s first half on D1 (chunk Q20c): the deliveries
+/// it takes, deleted; their handled records here go after, by
+/// [`HANDLED`], in the same transaction.
+pub const BY_HAND_DELIVERIES: &str = "DELETE FROM \"jadpo_deliveries\" WHERE \"id\" IN (SELECT \"d\".\"id\" FROM \"jadpo_deliveries\" AS \"d\" WHERE \"d\".\"status\" IN ('dismissed', 'cancelled', 'abandoned') AND NOT EXISTS (SELECT 1 FROM \"jadpo_operator_actions\" AS \"a\" WHERE \"a\".\"item\" = \"d\".\"id\" AND \"a\".\"acted_at\" > $1) LIMIT $2) AND \"status\" IN ('dismissed', 'cancelled', 'abandoned') RETURNING \"id\"";
 
 /// An operator's log rows on deliveries, written at or before `$1`, whose
 /// delivery is gone, at most `$2` (chunk 6.13): a delivery still on
@@ -340,7 +359,34 @@ pub struct Ticked {
     /// record for a day, or left by a commit without the event that
     /// deletes them (area 16, "Deleting and erasing"; chunk B3).
     pub files: u64,
+    /// What became of the OAuth grants' revocations it sent, when it sent
+    /// any (chunk K12).
+    pub revoked: Option<crate::http::grants::Revoked>,
+    /// The queue once its work was done, for the program's telemetry
+    /// (chunk O7): the deliveries still to make for each subscriber with
+    /// any, across the stores, and when the oldest one's event was
+    /// emitted. `None` when it wasn't measured: the program sends no
+    /// telemetry, or runs no subscribers, or the budget was spent.
+    pub waiting: Option<Vec<Waiting>>,
 }
+
+/// The deliveries waiting for one subscriber (chunk O7): pending, running,
+/// held while a provider is unavailable, or being sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    /// The subscriber's identity key.
+    pub subscriber: String,
+    pub count: u64,
+    /// When the oldest one's event was emitted, in milliseconds since
+    /// 1970.
+    pub oldest: Option<i64>,
+}
+
+/// For each subscriber with deliveries still to make in a store, how many
+/// and when the oldest one's event was emitted (chunk O7): a delivery
+/// waits from its event until it succeeds, fails for good or is parked
+/// for an operator.
+pub const WAITING: &str = "SELECT \"d\".\"subscriber\", count(*), min(\"o\".\"emitted_at\") FROM \"jadpo_deliveries\" AS \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" WHERE \"d\".\"status\" IN ('pending', 'running', 'held', 'sending') GROUP BY \"d\".\"subscriber\"";
 
 /// How many rows a tick deleted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -492,6 +538,34 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
             .deliveries
             .extend(runner::run_within(executor, host, &budget, sweeping.deferred).await);
     }
+    // Records searched in an engine that a statement outside an action
+    // changed, kept there within what is left of the budget (area 16;
+    // chunk C4).
+    if !budget.spent() && runs.subscribers {
+        let sweeping = crate::search::sweep(executor, &budget, now).await;
+        ticked.problems.extend(sweeping.problems);
+        ticked
+            .deliveries
+            .extend(runner::run_within(executor, host, &budget, sweeping.deferred).await);
+    }
+    // Grants deleted by a disconnection or an erasure, revoked at their
+    // provider until it takes them (area 11, "Disconnecting"; chunk K12).
+    if !budget.spent()
+        && runs.subscribers
+        && let Some(grants) = executor
+            .plan()
+            .routes
+            .and_then(|routes| routes.identity.as_ref())
+            .and_then(|identity| identity.grants.as_ref())
+        && let Some(started) = executor.started()
+    {
+        match crate::http::grants::revoke_due(host, grants, &started, now).await {
+            Ok(revoked) => {
+                ticked.revoked = Some(revoked).filter(|revoked| *revoked != Default::default())
+            }
+            Err(error) => ticked.problems.push(("grants".to_string(), error)),
+        }
+    }
     // Unfinished-record metrics and alerts remain prompt; their retention
     // work belongs to hourly housekeeping (chunk 9.1b2).
     for store in &plan.steps {
@@ -522,8 +596,50 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
             .deliveries
             .extend(runner::run_within(executor, host, &budget, left).await);
     }
+    // The queue as the tick leaves it, for the program's telemetry
+    // (chunk O7).
+    if !budget.spent() && runs.subscribers && host.telemetry().is_some() {
+        ticked.waiting = waiting(host, &plan.stores).await;
+    }
     housekeeping(host, &budget, plan, now, &mut ticked).await;
     ticked
+}
+
+/// The deliveries waiting in `stores`, by subscriber ([`WAITING`]), added
+/// up across them; `None` when a store can't say, which the next tick
+/// asks again.
+async fn waiting(host: &dyn Host, stores: &[String]) -> Option<Vec<Waiting>> {
+    let mut each: std::collections::BTreeMap<String, (u64, Option<i64>)> =
+        std::collections::BTreeMap::new();
+    for store in stores {
+        let rows = host.database(store)?.query_once(WAITING, &[]).await.ok()?;
+        for row in rows {
+            let (Some(SqlValue::Text(subscriber)), Some(SqlValue::Int8(count))) =
+                (row.first(), row.get(1))
+            else {
+                continue;
+            };
+            let oldest = match row.get(2) {
+                Some(SqlValue::Timestamp(at)) => Some(at.div_euclid(1000)),
+                _ => None,
+            };
+            let entry = each.entry(subscriber.clone()).or_default();
+            entry.0 = entry.0.saturating_add(u64::try_from(*count).unwrap_or(0));
+            entry.1 = match (entry.1, oldest) {
+                (Some(kept), Some(found)) => Some(kept.min(found)),
+                (kept, found) => kept.or(found),
+            };
+        }
+    }
+    Some(
+        each.into_iter()
+            .map(|(subscriber, (count, oldest))| Waiting {
+                subscriber,
+                count,
+                oldest,
+            })
+            .collect(),
+    )
 }
 
 /// Raises at `now` the alerts that have started to hold for `plan`'s
@@ -1000,6 +1116,8 @@ pub(crate) async fn run_claimed(
         )
         .await;
     ctx.set_trace(Some(trace));
+    let seen_from = ctx.timeline_seen();
+    let spans_from = ctx.spans().len();
     let (ran, purged) = match &schedule.run {
         ScheduleRun::Action(callable) => (
             run_action(executor, budget, &mut ctx, *callable).await,
@@ -1056,6 +1174,55 @@ pub(crate) async fn run_claimed(
             ],
         )
         .await;
+    // The run whole, with its values, for `jadpo watch` (chunk E6).
+    if ctx.watching()
+        && let Some(log) = host.call_log()
+    {
+        watched_run(
+            &ctx,
+            log,
+            schedule,
+            &ran,
+            &trace,
+            ended_at - now,
+            (spans_from, seen_from),
+        );
+    }
+    // The run's span, under which its action's are, and its metrics, for
+    // the program's telemetry to send once the tick ends (chunk O7).
+    if let Some(telemetry) = host.telemetry() {
+        let (failure, fault) = match &ran {
+            // A failure the action gave has its kind; the runtime's own
+            // fault, or a run's limit, has none.
+            Ran::Failed {
+                code,
+                kind: Some(_),
+            } => (Some(code.as_str()), None),
+            Ran::Failed { code, kind: None } => (None, Some(code.as_str())),
+            _ => (None, None),
+        };
+        let invocation = crate::telemetry::Invocation {
+            what: crate::telemetry::What::Schedule {
+                key: &schedule.key,
+                delay_ms: now.saturating_sub(due_slot),
+                by_hand: reason == Some(BY_HAND),
+            },
+            trace: Some(trace),
+            parent: None,
+            link: None,
+            outside: &[],
+            start_ms: now,
+            began,
+            ms: u64::try_from(ended_at.saturating_sub(now)).unwrap_or(0),
+            spans: ctx.spans(),
+            recorded: ctx.recorded(),
+            failure,
+            fault,
+            path: None,
+            program: executor,
+        };
+        telemetry.ran(host, &invocation);
+    }
     lease.succeeded = match &ran {
         Ran::Succeeded { .. } => Some(now),
         _ => None,
@@ -1075,6 +1242,42 @@ pub(crate) async fn run_claimed(
         },
         ctx.take_deferred(),
     )
+}
+
+/// Hands `log` the run of `schedule` in `ctx` from span and timeline entry
+/// `from`, which went as `ran` in `ms`, for `jadpo watch` (chunk E6).
+#[cold]
+#[inline(never)]
+fn watched_run(
+    ctx: &Ctx<'_>,
+    log: &dyn crate::call_log::CallLog,
+    schedule: &SchedulePlan,
+    ran: &Ran,
+    trace: &crate::outbox::Trace,
+    ms: i64,
+    (spans_from, seen_from): (usize, usize),
+) {
+    let (state, code) = match ran {
+        Ran::Succeeded { .. } => ("succeeded", None),
+        Ran::Failed { code, .. } => ("failed", Some(code.as_str())),
+        Ran::Skipped(_) => ("skipped", None),
+    };
+    let fields = serde_json::json!({
+        "kind": "schedule",
+        "schedule": schedule.name,
+        "state": state,
+        "code": code,
+        "traceId": crate::telemetry::otlp::hex(&trace.trace_id),
+        "ms": ms.max(0),
+    });
+    if let serde_json::Value::Object(fields) = fields
+        && let Some(document) = ctx.watched_part(spans_from, seen_from, fields)
+    {
+        log.watched(&crate::call_log::Watched {
+            document,
+            steps: &[],
+        });
+    }
 }
 
 /// A schedule's action, called with nothing as the system with no tenant
@@ -1227,10 +1430,13 @@ async fn settle(
         if budget.spent() {
             return Ok(false);
         }
-        let rows = database
-            .query_once(SETTLED, &[micros(before), SqlValue::Int8(DELETE_BATCH)])
-            .await
-            .map_err(|error| (store.to_string(), error))?;
+        let params = [micros(before), SqlValue::Int8(DELETE_BATCH)];
+        let rows = if database.speaks_sqlite() {
+            settled_apart(database, &params).await
+        } else {
+            database.query_once(SETTLED, &params).await
+        }
+        .map_err(|error| (store.to_string(), error))?;
         let mut events = std::collections::BTreeSet::new();
         let mut elsewhere = Vec::new();
         for row in &rows {
@@ -1273,13 +1479,13 @@ async fn settle_by_hand(
         if budget.spent() {
             return Ok(false);
         }
-        let rows = database
-            .query_once(
-                SETTLED_BY_HAND,
-                &[micros(before), SqlValue::Int8(DELETE_BATCH)],
-            )
-            .await
-            .map_err(|error| (store.to_string(), error))?;
+        let params = [micros(before), SqlValue::Int8(DELETE_BATCH)];
+        let rows = if database.speaks_sqlite() {
+            by_hand_apart(database, &params).await
+        } else {
+            database.query_once(SETTLED_BY_HAND, &params).await
+        }
+        .map_err(|error| (store.to_string(), error))?;
         let mut elsewhere = Vec::new();
         for row in &rows {
             match row.as_slice() {
@@ -1295,6 +1501,122 @@ async fn settle_by_hand(
         }
     }
     Ok(false)
+}
+
+/// [`SETTLED`]'s rows on a store that runs no write inside a `WITH` (D1;
+/// chunk Q20c), its statements in one transaction, which D1 commits as
+/// one batch whose guards hold each write to what it read.
+async fn settled_apart(
+    database: &dyn Database,
+    params: &[SqlValue],
+) -> Result<Vec<crate::Row>, StoreError> {
+    let mut tx = database.begin().await?;
+    let rows = settled_in(&mut *tx, params).await;
+    finish(tx, rows).await
+}
+
+async fn settled_in(
+    tx: &mut dyn crate::Transaction,
+    params: &[SqlValue],
+) -> Result<Vec<crate::Row>, StoreError> {
+    let found = tx.query(SETTLED_FOUND, params).await?;
+    let events: BTreeSet<[u8; 16]> = found.iter().filter_map(|row| first_id(row)).collect();
+    if events.is_empty() {
+        return Ok(Vec::new());
+    }
+    let events = events.into_iter().map(SqlValue::Uuid).collect();
+    let gone = ids(tx
+        .query(SETTLED_EVENTS, &[SqlValue::Array(SqlType::Uuid, events)])
+        .await?);
+    let found: Vec<([u8; 16], SqlValue)> = found
+        .into_iter()
+        .filter_map(|row| match row.as_slice() {
+            [SqlValue::Uuid(event), delivery] if gone.contains(event) => {
+                Some((*event, delivery.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let deliveries: Vec<SqlValue> = found
+        .iter()
+        .filter(|(_, delivery)| matches!(delivery, SqlValue::Uuid(_)))
+        .map(|(_, delivery)| delivery.clone())
+        .collect();
+    let here = handled_here(tx, deliveries).await?;
+    Ok(found
+        .into_iter()
+        .map(|(event, delivery)| {
+            let kept = matches!(&delivery, SqlValue::Uuid(id) if here.contains(id));
+            vec![SqlValue::Uuid(event), delivery, SqlValue::Bool(kept)]
+        })
+        .collect())
+}
+
+/// [`SETTLED_BY_HAND`]'s rows on D1, as [`settled_apart`] gives
+/// [`SETTLED`]'s.
+async fn by_hand_apart(
+    database: &dyn Database,
+    params: &[SqlValue],
+) -> Result<Vec<crate::Row>, StoreError> {
+    let mut tx = database.begin().await?;
+    let rows = by_hand_rows(&mut *tx, params).await;
+    finish(tx, rows).await
+}
+
+async fn by_hand_rows(
+    tx: &mut dyn crate::Transaction,
+    params: &[SqlValue],
+) -> Result<Vec<crate::Row>, StoreError> {
+    let gone = ids(tx.query(BY_HAND_DELIVERIES, params).await?);
+    let here = handled_here(tx, gone.iter().copied().map(SqlValue::Uuid).collect()).await?;
+    Ok(gone
+        .into_iter()
+        .map(|id| vec![SqlValue::Uuid(id), SqlValue::Bool(here.contains(&id))])
+        .collect())
+}
+
+/// Deletes the handled records here of `deliveries` ([`HANDLED`]): the
+/// deliveries whose records went.
+async fn handled_here(
+    tx: &mut dyn crate::Transaction,
+    deliveries: Vec<SqlValue>,
+) -> Result<BTreeSet<[u8; 16]>, StoreError> {
+    if deliveries.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let rows = tx
+        .query(HANDLED, &[SqlValue::Array(SqlType::Uuid, deliveries)])
+        .await?;
+    Ok(ids(rows))
+}
+
+/// The ids heading `rows`.
+fn ids(rows: Vec<crate::Row>) -> BTreeSet<[u8; 16]> {
+    rows.iter().filter_map(|row| first_id(row)).collect()
+}
+
+fn first_id(row: &[SqlValue]) -> Option<[u8; 16]> {
+    match row.first() {
+        Some(SqlValue::Uuid(id)) => Some(*id),
+        _ => None,
+    }
+}
+
+/// Commits `tx` when `rows` came, or rolls it back.
+async fn finish(
+    tx: Box<dyn crate::Transaction>,
+    rows: Result<Vec<crate::Row>, StoreError>,
+) -> Result<Vec<crate::Row>, StoreError> {
+    match rows {
+        Ok(rows) => {
+            tx.commit().await?;
+            Ok(rows)
+        }
+        Err(error) => {
+            let _ = tx.rollback().await;
+            Err(error)
+        }
+    }
 }
 
 /// Deletes the handled records of deliveries `ids`, whose records `store`

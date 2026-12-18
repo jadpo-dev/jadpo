@@ -155,13 +155,19 @@ pub(crate) const TEMPLATE_OUT: &str = "written";
 /// taking the names it is given and returning the text it writes, built
 /// up in one `var mut` from each piece of text, each value written out
 /// and each `{{ if }}` and `{{ for }}`.
+///
+/// A document's template (area 16, "Documents"; chunk C6) is given the
+/// document and the locale instead: it unpacks the document's fields into
+/// the names the template reads, and hands what it writes to the document
+/// layout's callable, when there is a layout, with the locale.
 pub(super) fn lower_template(
     checker: &Body<'_>,
     lookup: &Lookup<'_>,
     text: &str,
     template: &ast::Template,
-    html: bool,
+    host: &crate::emails::TemplateHost,
 ) -> typed::Body {
+    let html = host.html;
     let mut lower = Lower {
         facts: &checker.facts,
         names: lookup,
@@ -180,15 +186,26 @@ pub(super) fn lower_template(
         template_locale: None,
     };
     let mut body = typed::Body::default();
+    // A document's callable takes the document and the locale, the first
+    // two; its fields, after them, are set from the document.
+    let document = host.document.as_ref();
+    let mut unpacked: Vec<LocalId> = Vec::new();
     for (id, local) in checker.facts.locals.iter().enumerate() {
+        let field = document.is_some() && local.kind == LocalKind::Param && id > 1;
         body.locals.push(typed::Local {
             name: local.name.clone(),
             ty: type_ref(lookup, &local.ty),
-            kind: local_kind(local.kind),
+            kind: if field {
+                typed::LocalKind::Var
+            } else {
+                local_kind(local.kind)
+            },
             start: local.span.start,
             end: local.span.end,
         });
-        if local.kind == LocalKind::Param {
+        if field {
+            unpacked.push(LocalId(id as u32));
+        } else if local.kind == LocalKind::Param {
             body.params.push(LocalId(id as u32));
         }
     }
@@ -222,12 +239,62 @@ pub(super) fn lower_template(
             value: Some(empty),
         }),
     )];
+    // Each of a document's fields, read from the document it is given.
+    if let Some(document) = document {
+        let given = LocalId(0);
+        let given_ty = body.locals[0].ty.clone();
+        for local in &unpacked {
+            let (name, ty) = {
+                let local = &body.locals[local.0 as usize];
+                (local.name.clone(), local.ty.clone())
+            };
+            let receiver = lower.made(
+                (0, 0),
+                given_ty.clone(),
+                typed::Node::Expr(typed::Expr::Local(given)),
+            );
+            let field = crate::graph::field_key(lookup, &document.canonical, &[name]);
+            let value = lower.made(
+                (0, 0),
+                ty,
+                typed::Node::Expr(typed::Expr::Field { receiver, field }),
+            );
+            block.push(lower.made(
+                (0, 0),
+                TypeRef::Builtin(Prim::Unit),
+                typed::Node::Stmt(TypedStmt::Var {
+                    local: Some(*local),
+                    value: Some(value),
+                }),
+            ));
+        }
+    }
     block.extend(lower.template_parts(template.template_body(), &writing));
-    let written = lower.made(
+    let mut written = lower.made(
         (end, end),
         TypeRef::Builtin(Prim::Text),
         typed::Node::Expr(typed::Expr::Local(out)),
     );
+    // A document's HTML wrapped in the document layout, given the locale.
+    if let Some(layout) = document.and_then(|document| document.layout.clone()) {
+        let locale = locale.map(|locale| {
+            let ty = body.locals[locale.0 as usize].ty.clone();
+            lower.made(
+                (end, end),
+                ty,
+                typed::Node::Expr(typed::Expr::Local(locale)),
+            )
+        });
+        written = lower.made(
+            (end, end),
+            TypeRef::Builtin(Prim::Text),
+            typed::Node::Expr(typed::Expr::Call {
+                callee: Callee::Function(layout),
+                args: vec![Some(written), locale],
+                fallible: typed::Fallible::Never,
+            }),
+        );
+    }
     block.push(lower.made(
         (end, end),
         TypeRef::Builtin(Prim::Unit),
@@ -423,7 +490,20 @@ impl Lower<'_> {
     /// with no typed form yet (an entity write's block, area 6).
     fn scan(&mut self, node: &SyntaxNode) {
         for (named, key) in self.resolver.named(node) {
-            self.refer(&named, Refers::Node { key, uses: true });
+            // Each name of a dotted chain refers to what the names up to it
+            // mean: `Verbosity` in `Verbosity.verbose` is the type.
+            let refs: Vec<ast::NameRef> = match ast::Path::cast(named.clone()) {
+                Some(path) => path.name_refs().collect(),
+                None => Expr::cast(named.clone())
+                    .and_then(|expr| dotted(&expr))
+                    .map(|(first, rest)| std::iter::once(first).chain(rest).collect())
+                    .unwrap_or_default(),
+            };
+            if refs.len() > 1 {
+                self.path_names(&refs);
+            } else {
+                self.refer(&named, Refers::Node { key, uses: true });
+            }
         }
         for name in node.descendants().filter_map(ast::NameRef::cast) {
             if self.facts.reads.contains_key(&node_key(name.syntax())) {
@@ -473,13 +553,17 @@ impl Lower<'_> {
                     | Callee::Query(_)
                     | Callee::Entity { .. }
                     | Callee::Session(_)
+                    | Callee::Webhooks { .. }
                     | Callee::Batch(_)
                     | Callee::Files { .. }
                     | Callee::Provider { .. }
                     | Callee::PackageAction { .. }
+                    | Callee::Pdf { .. }
                     | Callee::Generate { .. }
                     | Callee::Stream { .. }
                     | Callee::Embed { .. }
+                    | Callee::GrantDisconnect { .. }
+                    | Callee::FakeGrant { .. }
             ),
             // `create`, `update` and `delete` write a record, and a
             // route test's request goes through the HTTP boundary.
@@ -515,6 +599,23 @@ impl Lower<'_> {
             .locals
             .get(local.0 as usize)
             .map_or(TypeRef::Builtin(Prim::Unit), |fact| self.ty(&fact.ty))
+    }
+
+    /// A document and its `locale:`, lowered in the order its template's
+    /// callable takes them (area 16, "Documents").
+    fn document_args(&mut self, arguments: &[ast::Arg]) -> Vec<Option<SiteId>> {
+        let mut value = None;
+        let mut locale = None;
+        for arg in arguments {
+            let Some(given) = arg.expr() else { continue };
+            let lowered = Some(self.expr(&given));
+            match arg.name().as_ref().and_then(tree::name_text).as_deref() {
+                None => value = value.or(lowered),
+                Some("locale") => locale = locale.or(lowered),
+                Some(_) => {}
+            }
+        }
+        vec![value, locale]
     }
 
     /// A site made by lowering rather than written: at `range`, of `ty`.
@@ -1179,6 +1280,13 @@ impl Lower<'_> {
             Expr::ListExpr(list) => typed::Expr::List {
                 items: list.exprs().map(|item| self.expr(&item)).collect(),
             },
+            Expr::MapExpr(map) => typed::Expr::Map {
+                entries: map
+                    .entries()
+                    .filter_map(|entry| Some((entry.key()?, entry.value()?)))
+                    .map(|(key, value)| (self.expr(&key), self.expr(&value)))
+                    .collect(),
+            },
             Expr::BinExpr(binary) => {
                 let op = binary
                     .op()
@@ -1323,7 +1431,10 @@ impl Lower<'_> {
         let (library, name) = self.facts.constants.get(&node_key(expr.syntax()))?;
         let key = constant_key(self.names, library.as_deref(), name)?;
         if let Some((first, rest)) = dotted(expr) {
-            if let Some(library) = library
+            // `deposits.cap_weeks` names its library first; a library's own
+            // code reads `cap_weeks` bare, which names only the constant.
+            if !rest.is_empty()
+                && let Some(library) = library
                 && let Some(lib) = self.names.library(library)
                 && let Some(kind) = crate::graph::kind_of(&lib.kind)
             {
@@ -1353,6 +1464,7 @@ impl Lower<'_> {
                     .names
                     .registry()
                     .key(jadpo_graph::Kind::Flag, name, None),
+                tenant: None,
             };
         }
         if let Some(name) = self.facts.settings.get(&key) {
@@ -1458,6 +1570,23 @@ impl Lower<'_> {
             let block = self.write_block.take().or_else(|| fact.block.clone());
             return self.write(fact, call.expr(), Some(call), block);
         }
+        // A flag read for the tenant it names (area 16; chunk B17).
+        if let Some(name) = self.facts.flags.get(&key).cloned() {
+            let tenant = call
+                .arg_list()
+                .iter()
+                .flat_map(ast::ArgList::args)
+                .next()
+                .and_then(|arg| arg.expr())
+                .map(|value| self.expr(&value));
+            return typed::Expr::Flag {
+                flag: self
+                    .names
+                    .registry()
+                    .key(jadpo_graph::Kind::Flag, &name, None),
+                tenant,
+            };
+        }
         let reach = self
             .facts
             .reaches
@@ -1492,6 +1621,13 @@ impl Lower<'_> {
             },
             Reach::Caller(kind) => Callee::Caller(*kind),
             Reach::Session(op) => Callee::Session(*op),
+            Reach::Webhooks { entity, op } => match self.type_key(entity) {
+                Some(key) => Callee::Webhooks {
+                    entity: key,
+                    op: *op,
+                },
+                None => Callee::Unknown,
+            },
             Reach::Batch(op) => Callee::Batch(*op),
             Reach::Files(connection, op) => Callee::Files {
                 connection: connection.clone(),
@@ -1515,6 +1651,9 @@ impl Lower<'_> {
             } => Callee::Provider {
                 connection: connection.clone(),
                 operation: operation.clone(),
+            },
+            Reach::GrantDisconnect(connection) => Callee::GrantDisconnect {
+                connection: connection.clone(),
             },
             Reach::AdvanceClock => Callee::AdvanceClock,
             Reach::Telemetry(recording) => Callee::Telemetry(recording.clone()),
@@ -1540,6 +1679,14 @@ impl Lower<'_> {
             Reach::Schedule { action: None, .. } => Callee::Unknown,
             Reach::Translation { key, .. } => Callee::Translation(key.clone()),
             Reach::Prompt(key) => Callee::Prompt(key.clone()),
+            // A document rendered by its template's callable, which takes
+            // the document and the locale (area 16, "Documents").
+            Reach::Document(key) => Callee::Function(key.clone()),
+            // A PDF made from the HTML the template's call gives (chunk
+            // C6b): that call is its one argument.
+            Reach::Pdf { connection, .. } => Callee::Pdf {
+                connection: connection.clone(),
+            },
             Reach::Generate {
                 prompt,
                 model,
@@ -1575,7 +1722,7 @@ impl Lower<'_> {
                 all: *all,
                 dimensions: *dimensions,
             },
-            Reach::Unknown => Callee::Unknown,
+            Reach::Flag(_) | Reach::Unknown => Callee::Unknown,
         };
         if let Some(head) = call.expr() {
             self.callee_names(&head, &reach, &callee);
@@ -1646,6 +1793,26 @@ impl Lower<'_> {
                 }
                 args
             }
+            // `documents.html`'s document, then its `locale:` (area 16,
+            // "Documents"): the two its template's callable takes.
+            (Reach::Document(_), _) => self.document_args(&arguments),
+            // `documents.pdf`'s one value is the HTML its template's call
+            // gives, made here from the document and its `locale:` (chunk
+            // C6b), so each executor renders it as `documents.html` does.
+            (Reach::Pdf { key: document, .. }, _) => {
+                let args = self.document_args(&arguments);
+                let html = typed::Expr::Call {
+                    callee: Callee::Function(document.clone()),
+                    args,
+                    fallible: typed::Fallible::Never,
+                };
+                let text = TypeRef::Builtin(Prim::Text);
+                vec![Some(self.made(
+                    range(call.syntax()),
+                    text,
+                    typed::Node::Expr(html),
+                ))]
+            }
             // `ai.generate`'s prompt, its one value; its options and `as:`
             // are written out, so they are part of the call (chunk 5.5v3).
             (Reach::Generate { .. } | Reach::Stream { .. } | Reach::Embed { .. }, _) => {
@@ -1698,17 +1865,95 @@ impl Lower<'_> {
                 }
                 args
             }
+            // A call through a grant: its own arguments in order, then
+            // `on_behalf_of:`'s owner last, which the runtime reads the
+            // grant by (area 11, "Calling with a grant"; chunk K12b).
+            (Reach::Provider { own: false, .. } | Reach::GrantDisconnect(_), _)
+                if self.facts.grant_calls.contains(&key) =>
+            {
+                self.grant_args(&arguments)
+            }
             _ => arguments
                 .iter()
                 .map(|arg| arg.expr().map(|value| self.expr(&value)))
                 .collect(),
         };
         let fallible = self.fallible(self.facts.fallible.get(&key));
-        typed::Expr::Call {
-            callee,
-            args,
-            fallible,
+        self.fake_granted(
+            &reach,
+            &key,
+            call,
+            typed::Expr::Call {
+                callee,
+                args,
+                fallible,
+            },
+        )
+    }
+
+    /// The arguments of a call through a grant, its own in order and then
+    /// `on_behalf_of:`'s owner. Kept out of [`Lower::call`], which every
+    /// nested call runs through, so its frame stays as it was.
+    #[inline(never)]
+    fn grant_args(&mut self, arguments: &[ast::Arg]) -> Vec<Option<SiteId>> {
+        let behalf = |arg: &ast::Arg| {
+            arg.name()
+                .and_then(|name| name.ident_token())
+                .is_some_and(|token| token.text() == jadpo_std::http::ON_BEHALF_OF)
+        };
+        let mut args: Vec<Option<SiteId>> = arguments
+            .iter()
+            .filter(|arg| !behalf(arg))
+            .map(|arg| arg.expr().map(|value| self.expr(&value)))
+            .collect();
+        args.push(
+            arguments
+                .iter()
+                .find(|arg| behalf(arg))
+                .and_then(ast::Arg::expr)
+                .map(|value| self.expr(&value)),
+        );
+        args
+    }
+
+    /// `made`, a call; for a fixture a test's `grants:` names, wrapped in
+    /// each fake grant made as the test's call of it gives its value back
+    /// (area 13, "OAuth grants"; chunk K12b).
+    #[inline(never)]
+    fn fake_granted(
+        &mut self,
+        reach: &Reach,
+        key: &NodeKey,
+        call: &ast::CallExpr,
+        made: typed::Expr,
+    ) -> typed::Expr {
+        let granted = match reach {
+            Reach::Callable {
+                kind: jadpo_db::ItemKind::Fixture,
+                name,
+                ..
+            } => self.facts.fake_grants.get(name).cloned(),
+            _ => None,
+        };
+        let Some(connections) = granted else {
+            return made;
+        };
+        let ty = self
+            .facts
+            .types
+            .get(key)
+            .map_or(TypeRef::Builtin(Prim::Unit), |ty| self.ty(ty));
+        let range = range(call.syntax());
+        let mut made = made;
+        for connection in connections {
+            let inner = self.made(range, ty.clone(), typed::Node::Expr(made));
+            made = typed::Expr::Call {
+                callee: Callee::FakeGrant { connection },
+                args: vec![Some(inner)],
+                fallible: typed::Fallible::Never,
+            };
         }
+        made
     }
 
     /// In a template, a translation's or `text.format`'s locale left out
@@ -1840,14 +2085,19 @@ impl Lower<'_> {
             }
             Reach::Std(_)
             | Reach::Session(_)
+            | Reach::Webhooks { .. }
             | Reach::Batch(_)
             | Reach::Files(..)
             | Reach::Provider { .. }
+            | Reach::GrantDisconnect(_)
             | Reach::AdvanceClock
             | Reach::Telemetry(_)
             | Reach::FixtureFile { .. }
             | Reach::Translation { .. }
             | Reach::Prompt(_)
+            | Reach::Document(_)
+            | Reach::Pdf { .. }
+            | Reach::Flag(_)
             | Reach::Generate { .. }
             | Reach::Stream { .. }
             | Reach::Embed { .. } => {}
@@ -2166,6 +2416,7 @@ impl Lower<'_> {
         let mut patch_input: Option<String> = None;
         let mut when_supplied = Vec::new();
         let mut conflicts = Vec::new();
+        let mut expected_version = None;
         // The arms of each construction over stored fields `set:` gives,
         // after the `conflict:` arms (area 6, "A one-step update that
         // refuses"; chunk Q2b).
@@ -2195,6 +2446,12 @@ impl Lower<'_> {
                     }
                     self.stored_arms = outer;
                 }
+                Some("expected_version") => match member.value() {
+                    Some(value) if fact.expected_version => {
+                        expected_version = Some(self.expr(&value));
+                    }
+                    _ => self.scan(member.syntax()),
+                },
                 Some("patch") => {
                     if let Some(value) = member.value() {
                         if let Some(Ty::Named(input)) =
@@ -2280,6 +2537,21 @@ impl Lower<'_> {
                                 entity: holder,
                                 name,
                             } => transition_key(self.names.registry(), holder, name),
+                            Breach::Version {
+                                entity: holder,
+                                field,
+                            } => field_key(self.names, holder, std::slice::from_ref(field)),
+                            // A rule across the entity's fields (chunk Q14).
+                            Breach::Rule {
+                                entity: holder,
+                                name,
+                            } => crate::graph::rule_key(self.names, holder, name),
+                            // A total's bound, keyed by its field (chunk
+                            // Q17).
+                            Breach::Total {
+                                entity: holder,
+                                field,
+                            } => field_key(self.names, holder, std::slice::from_ref(field)),
                         };
                         if let Some(key) = arm.member_key() {
                             let names: Vec<ast::Name> = key.names().collect();
@@ -2347,6 +2619,7 @@ impl Lower<'_> {
             set,
             patch,
             when_supplied,
+            expected_version,
             conflicts,
             missing,
             not_found: fact
@@ -2479,6 +2752,7 @@ impl Lower<'_> {
             set,
             patch: None,
             when_supplied: Vec::new(),
+            expected_version: None,
             conflicts: Vec::new(),
             missing,
             not_found: None,

@@ -149,7 +149,9 @@ public type BookingId = Text {
 ```jadpo check project=e72d-sandbox-unknown file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 

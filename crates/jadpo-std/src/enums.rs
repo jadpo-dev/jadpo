@@ -186,6 +186,57 @@ std_enum! {
 }
 
 std_enum! {
+    /// The legacy encoding a file helper's read is told its file is in
+    /// (area 19, "`csv`"; chunk L2b): what `encoding:` declares, each the
+    /// WHATWG Encoding Standard's encoding of that name, decoded by its
+    /// index. Without it a file is UTF-8, and a byte-order mark, UTF-8's
+    /// or UTF-16's, wins over it, as the standard's decode does.
+    TextEncoding: "TextEncoding" {
+        /// Western European: what Excel on Windows writes in the
+        /// Americas and Western Europe. The standard reads a file labelled
+        /// ISO-8859-1, Latin-1 or ASCII as this.
+        Windows1252: "windows_1252",
+        /// Central European, Excel on Windows there.
+        Windows1250: "windows_1250",
+        /// Cyrillic, Excel on Windows there.
+        Windows1251: "windows_1251",
+        /// Greek, Excel on Windows there.
+        Windows1253: "windows_1253",
+        /// Turkish, Excel on Windows there. The standard reads a file
+        /// labelled ISO-8859-9 as this.
+        Windows1254: "windows_1254",
+        /// Hebrew, Excel on Windows there.
+        Windows1255: "windows_1255",
+        /// Arabic, Excel on Windows there.
+        Windows1256: "windows_1256",
+        /// Baltic, Excel on Windows there.
+        Windows1257: "windows_1257",
+        /// Vietnamese, Excel on Windows there.
+        Windows1258: "windows_1258",
+        /// Thai, Excel on Windows there. The standard reads a file labelled
+        /// TIS-620 or ISO-8859-11 as this.
+        Windows874: "windows_874",
+        /// Western European with the euro sign, which Unix systems wrote
+        /// where Windows wrote windows-1252.
+        Iso885915: "iso_8859_15",
+        /// Mac OS Roman, what Excel for Mac wrote before 2016.
+        Macintosh: "macintosh",
+        /// Japanese, Excel on Windows there (code page 932).
+        ShiftJis: "shift_jis",
+        /// Japanese, as Unix systems wrote it.
+        EucJp: "euc_jp",
+        /// Korean, Excel on Windows there (code page 949).
+        EucKr: "euc_kr",
+        /// Simplified Chinese, Excel on Windows there (code page 936,
+        /// GBK, which it holds whole).
+        Gb18030: "gb18030",
+        /// Traditional Chinese, Excel on Windows there (code page 950),
+        /// with Hong Kong's additions.
+        Big5: "big5",
+    }
+}
+
+std_enum! {
     /// Which instant a local time takes when a zone's clocks change around
     /// it (area 10, "Time library and formatting"): an `overlap` happens twice, a `gap` never.
     /// Without `dst:`, or with `reject`, such a time is a failure the
@@ -357,6 +408,9 @@ std_enum! {
     Driver: "Driver" {
         /// PostgreSQL, the `database` capability.
         Postgres: "postgres",
+        /// Cloudflare's D1, SQLite, the `database` capability on Workers
+        /// (area 5, "Actions on D1"; chunk Q20).
+        D1: "d1",
         /// Redis, the `cache` capability.
         Redis: "redis",
         /// Each server's own memory, a cache's store on the native target
@@ -397,6 +451,24 @@ std_enum! {
         /// signed, the `publishing` capability (area 12, "Where events
         /// travel"; area 16, "Outgoing webhooks").
         Webhook: "webhook",
+        /// A Kafka topic, the `receiving` capability through a consumer
+        /// group and the `publishing` capability, natively (area 11, "The
+        /// Kafka driver"; chunk L2g).
+        Kafka: "kafka",
+    }
+}
+
+std_enum! {
+    /// How a connection with `driver: Driver.kafka` signs in to its
+    /// brokers, SASL's mechanism (area 11, "The Kafka driver"; chunk L2g).
+    SaslMechanism: "SaslMechanism" {
+        /// The username and password sent as they are: only over TLS or
+        /// to this machine.
+        Plain: "plain",
+        /// SCRAM with SHA-256 (RFC 7677): the password is never sent.
+        ScramSha256: "scram_sha_256",
+        /// SCRAM with SHA-512, as Amazon MSK signs in.
+        ScramSha512: "scram_sha_512",
     }
 }
 
@@ -493,6 +565,19 @@ std_enum! {
         Caller: "caller",
         /// Each address.
         Ip: "ip",
+    }
+}
+
+std_enum! {
+    /// What a feature flag's rules are decided by (area 16, "A flag for
+    /// each tenant"; chunk B17).
+    FlagKey: "FlagKey" {
+        /// The signed-in user, the default: named users and a share of
+        /// users.
+        User: "user",
+        /// The tenant each read names: named tenants and a share of
+        /// tenants, so everyone in a company gets one value.
+        Tenant: "tenant",
     }
 }
 
@@ -768,6 +853,23 @@ std_enum! {
 }
 
 std_enum! {
+    /// The HMAC a time-based one-time code is made with (area 19, "One-time
+    /// codes"; RFC 6238 §1.2): `crypto.verify_totp`'s `algorithm:`.
+    /// HMAC-SHA-1 is RFC 6238's default and the one authenticator apps use,
+    /// so a call that names none uses it; SHA-1 is used nowhere else
+    /// (decided by Richard, who accepted Claude's recommendation,
+    /// 2026-11-27).
+    TotpAlgorithm: "TotpAlgorithm" {
+        /// HMAC-SHA-1, RFC 4226's and the authenticator apps' default.
+        Sha1: "sha1",
+        /// HMAC-SHA-256.
+        Sha256: "sha256",
+        /// HMAC-SHA-512.
+        Sha512: "sha512",
+    }
+}
+
+std_enum! {
     /// How a vector type's vectors are compared (area 21, "Storing a
     /// vector"; decision 14): a property of the model that made them, so
     /// `distance:` sets it on the type and every comparison and index
@@ -899,6 +1001,7 @@ pub fn enums() -> Vec<(&'static str, Vec<&'static str>)> {
         (TranslationReview::NAME, TranslationReview::NAMES.to_vec()),
         (BatchState::NAME, BatchState::NAMES.to_vec()),
         (CsvFormat::NAME, CsvFormat::NAMES.to_vec()),
+        (TextEncoding::NAME, TextEncoding::NAMES.to_vec()),
         (Dst::NAME, Dst::NAMES.to_vec()),
         (InvalidDay::NAME, InvalidDay::NAMES.to_vec()),
         (ComponentStyle::NAME, ComponentStyle::NAMES.to_vec()),
@@ -911,6 +1014,7 @@ pub fn enums() -> Vec<(&'static str, Vec<&'static str>)> {
         (FieldChange::NAME, FieldChange::NAMES.to_vec()),
         (EntityChange::NAME, EntityChange::NAMES.to_vec()),
         (Driver::NAME, Driver::NAMES.to_vec()),
+        (SaslMechanism::NAME, SaslMechanism::NAMES.to_vec()),
         (DeployTarget::NAME, DeployTarget::NAMES.to_vec()),
         (Trigger::NAME, Trigger::NAMES.to_vec()),
         (ScheduleTrigger::NAME, ScheduleTrigger::NAMES.to_vec()),
@@ -958,9 +1062,11 @@ pub fn enums() -> Vec<(&'static str, Vec<&'static str>)> {
         (crate::CURRENCY, names(crate::CURRENCIES)),
         (CodeForm::NAME, CodeForm::NAMES.to_vec()),
         (NormalForm::NAME, NormalForm::NAMES.to_vec()),
+        (TotpAlgorithm::NAME, TotpAlgorithm::NAMES.to_vec()),
         (VectorDistance::NAME, VectorDistance::NAMES.to_vec()),
         (SearchLanguage::NAME, SearchLanguage::NAMES.to_vec()),
         (RateLimitKey::NAME, RateLimitKey::NAMES.to_vec()),
+        (FlagKey::NAME, FlagKey::NAMES.to_vec()),
     ];
     // The standard enums, and the choices, whose variants carry data
     // (chunk 5.5i3).
@@ -996,6 +1102,7 @@ pub fn variant_ordinal(name: &str, variant: &str) -> Option<u32> {
         TranslationReview::NAME => position(TranslationReview::NAMES),
         BatchState::NAME => position(BatchState::NAMES),
         CsvFormat::NAME => position(CsvFormat::NAMES),
+        TextEncoding::NAME => position(TextEncoding::NAMES),
         Dst::NAME => position(Dst::NAMES),
         InvalidDay::NAME => position(InvalidDay::NAMES),
         ComponentStyle::NAME => position(ComponentStyle::NAMES),
@@ -1039,9 +1146,11 @@ pub fn variant_ordinal(name: &str, variant: &str) -> Option<u32> {
         crate::CURRENCY => crate::CURRENCIES.iter().position(|(v, _)| *v == variant),
         CodeForm::NAME => position(CodeForm::NAMES),
         NormalForm::NAME => position(NormalForm::NAMES),
+        TotpAlgorithm::NAME => position(TotpAlgorithm::NAMES),
         VectorDistance::NAME => position(VectorDistance::NAMES),
         SearchLanguage::NAME => position(SearchLanguage::NAMES),
         RateLimitKey::NAME => position(RateLimitKey::NAMES),
+        FlagKey::NAME => position(FlagKey::NAMES),
         other => crate::QuantityKind::of_unit_enum(other)
             .and_then(|kind| kind.units().iter().position(|unit| unit.name == variant))
             .or_else(|| {

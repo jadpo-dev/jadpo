@@ -9,8 +9,10 @@
 //! whether only the store sets it or no update changes it (chunk 10.4b), the
 //! actions and queries listed under `actions:`, every decline of a rule
 //! the catalogue marks as a security rule, the sign-in settings that have
-//! a limit (area 8, "Magic links"), and the company's own git locations
-//! (area 11, "Installing safely"). Routes made public are read from the
+//! a limit (area 8, "Magic links"), the bot check's connection and whether
+//! it lets requests through while its provider is down (area 16, "Bot
+//! protection"), and the company's own git locations (area 11,
+//! "Installing safely"). Routes made public are read from the
 //! API record, which says so already.
 //!
 //! ```text
@@ -96,8 +98,9 @@ fn entries(db: &dyn Db, project: Project) -> Vec<Entry> {
     }
     // The scopes tokens are narrowed to, each by its name and the
     // scope-token it reads (chunk N2), and the ways in that narrow by them,
-    // external tokens and API tokens issued with scopes (chunk 10.13b):
-    // removing them, or a name reading another token, lets tokens do more.
+    // external tokens, API tokens issued with scopes (chunk 10.13b) and
+    // the tokens the app issues as an OAuth provider: removing them, or a
+    // name reading another token, lets tokens do more.
     if let Some(scopes) = identity.scopes.as_ref().filter(|_| access.narrows) {
         let mut ways = Vec::new();
         if identity.external_narrows() {
@@ -105,6 +108,9 @@ fn entries(db: &dyn Db, project: Project) -> Vec<Entry> {
         }
         if identity.issued_scopes.is_some() {
             ways.push("api_token");
+        }
+        if identity.oauth().is_some() {
+            ways.push("oauth_token");
         }
         let mut entry = Entry::new(format!("scopes {}", ways.join(" ")));
         let mut scopes: Vec<&crate::identity::Scope> = scopes.iter().collect();
@@ -176,10 +182,14 @@ fn entries(db: &dyn Db, project: Project) -> Vec<Entry> {
         // so, so a change that lets callers set it is a widening.
         if let Some(model) = models.get(&policy.entity) {
             for field in &model.fields {
+                // An `id` a create may give (chunk F2) says so: every other
+                // `id` only the store sets, which the record leaves unsaid.
                 let fact = if field.generated.is_some() {
                     "generated"
                 } else if field.immutable {
                     "immutable"
+                } else if field.supplied {
+                    "supplied"
                 } else {
                     continue;
                 };
@@ -259,6 +269,17 @@ fn entries(db: &dyn Db, project: Project) -> Vec<Entry> {
         entry.push(format!(
             "failed_codes_per_day: {}",
             magic.failed_codes_per_day
+        ));
+        out.push(entry);
+    }
+    // The bot check (area 16, "Bot protection"; chunk C5): letting
+    // requests through while its provider can't be reached needs a person.
+    let bot = crate::bot_check::settings(db, project);
+    if let Some(connection) = &bot.connection {
+        let mut entry = Entry::new(format!("bot_check {connection}"));
+        entry.push(format!(
+            "pass_when_unreachable: {}",
+            bot.pass_when_unreachable
         ));
         out.push(entry);
     }

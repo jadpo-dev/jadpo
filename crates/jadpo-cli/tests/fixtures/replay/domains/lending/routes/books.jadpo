@@ -1,0 +1,16 @@
+use lending/entities { Book }
+use lending/types { Lent, Loan }
+use lending/actions { lend_book }
+
+/// The lending's books.
+routes Books {
+    prefix: /books
+
+    /// Lends a book.
+    POST /{book_id: Book.id}/lend {
+        authentication: RouteAuthentication.none
+        input: Loan
+        output: Lent
+        run: lend_book(book_id, input)
+    }
+}

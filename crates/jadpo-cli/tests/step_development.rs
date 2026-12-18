@@ -60,10 +60,17 @@ impl CallLog for Heard {
 }
 
 fn step(position: u32, operation: &str, state: StepState, source: Option<Source>) -> Shown {
+    // A step sent on this run was recorded, then sent, on its way to its
+    // last state; one given back from the record passed through neither.
+    let trail = match state {
+        StepState::Replayed | StepState::Diverged => Vec::new(),
+        _ => vec![StepState::Recorded, StepState::Sent],
+    };
     Shown {
         position,
         operation: operation.to_string(),
         state,
+        trail,
         source,
     }
 }
@@ -212,6 +219,22 @@ fn a_routes_response_carries_what_became_of_each_step() {
         };
         assert_eq!(first.steps.len(), 1);
         assert_eq!(first.steps[0].action, "subscribe_now");
+        // Each step's states as its record kept them while it was under
+        // way: recorded, then sent, then answered or still in doubt.
+        let trails: Vec<(u32, Vec<StepState>)> = first.steps[0]
+            .steps
+            .iter()
+            .map(|shown| (shown.position, shown.trail.clone()))
+            .collect();
+        let under_way = vec![StepState::Recorded, StepState::Sent];
+        assert_eq!(
+            trails,
+            [
+                (1, under_way.clone()),
+                (2, under_way.clone()),
+                (3, under_way.clone()),
+            ]
+        );
         assert_eq!(
             states(&first.steps),
             [
@@ -235,6 +258,12 @@ fn a_routes_response_carries_what_became_of_each_step() {
                 (3, StepState::Answered),
             ]
         );
+        let trails: Vec<Vec<StepState>> = again.steps[0]
+            .steps
+            .iter()
+            .map(|shown| shown.trail.clone())
+            .collect();
+        assert_eq!(trails, [Vec::new(), Vec::new(), under_way]);
         let replayed: Vec<(Option<u32>, Source)> = again
             .calls
             .iter()

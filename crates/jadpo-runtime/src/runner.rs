@@ -160,9 +160,10 @@ pub async fn settle_within(
                 let mut stop: LocalFuture<'_, ()> = Box::pin(async {
                     let _ = race(within.as_mut(), host.stopping()).await;
                 });
-                let attempted =
+                let attempted = crate::boxed(|| {
                     attempt_delivery(executor, ctx, &budget, delivery.clone(), Some(&mut stop))
-                        .await;
+                })
+                .await;
                 match attempted {
                     Some((_, state))
                         if state == SUCCEEDED || state == FAILED || state == OUTCOME_UNKNOWN =>
@@ -407,9 +408,18 @@ async fn drive(
         let mut ctx = Ctx::of(executor, host, env);
         let outcome = match piece {
             Piece::Delivery(delivery) => {
-                attempt_delivery(executor, &mut ctx, budget, delivery, None)
-                    .await
-                    .map(|(outcome, _)| outcome)
+                let sent = host
+                    .telemetry()
+                    .map(|_| (Sent::of(&delivery), now, host.monotonic_ms()));
+                let attempted =
+                    crate::boxed(|| attempt_delivery(executor, &mut ctx, budget, delivery, None))
+                        .await;
+                if let Some((sent, start_ms, began)) = sent
+                    && let Some((outcome, state)) = &attempted
+                {
+                    sent.ran(executor, &mut ctx, outcome, state, (start_ms, began));
+                }
+                attempted.map(|(outcome, _)| outcome)
             }
             // A batch run makes a context per batch, and hands itself on
             // once the budget is spent (chunk 6.7). Its future is boxed,
@@ -417,7 +427,8 @@ async fn drive(
             // inline.
             Piece::Batch(start) => {
                 let (ran, more) =
-                    Box::pin(crate::batches::run_within(executor, host, budget, &start)).await;
+                    crate::boxed(|| crate::batches::run_within(executor, host, budget, &start))
+                        .await;
                 split(runs, more, &mut queue);
                 Some(match ran {
                     crate::batches::Ran::Failed(why) => Outcome::Fault(Box::new(crate::Fault {
@@ -435,6 +446,85 @@ async fn drive(
         outcomes,
         left: unsplit(queue),
         ran,
+    }
+}
+
+/// What a delivery's own trace is sent with (area 12, "How a delivery
+/// runs"; chunk O7): its subscriber, its event, its id and the trace its
+/// event carried, read before the delivery is run.
+struct Sent {
+    subscriber: String,
+    event: String,
+    id: String,
+    parent: Option<crate::outbox::Trace>,
+}
+
+impl Sent {
+    fn of(delivery: &Delivery) -> Sent {
+        Sent {
+            subscriber: delivery.subscriber.clone(),
+            event: delivery.event.clone(),
+            id: crate::uuid_text(&delivery.id),
+            parent: delivery.trace,
+        }
+    }
+
+    /// Hands the program's telemetry the attempt that ran in `ctx`, from
+    /// `start_ms` (and `began` on the monotonic clock), ending as
+    /// `outcome` with its record left `state`: a span of the event's
+    /// trace, the one its subscriber's work ran in, with the spans of what
+    /// that work did under it, and its metrics, never the event's value.
+    fn ran(
+        self,
+        executor: &dyn Executor,
+        ctx: &mut Ctx<'_>,
+        outcome: &Outcome,
+        state: &str,
+        (start_ms, began): (i64, Option<u64>),
+    ) {
+        let host = ctx.host();
+        let Some(telemetry) = host.telemetry() else {
+            return;
+        };
+        let span = match ctx.background_mut().take_delivery_span() {
+            Some(span) => span,
+            None => match self.parent {
+                Some(parent) => ctx.new_span(parent),
+                None => ctx.new_trace(),
+            },
+        };
+        let ms = match (began, host.monotonic_ms()) {
+            (Some(began), Some(end)) => end.saturating_sub(began),
+            _ => 0,
+        };
+        let (failure, fault) = match outcome {
+            Outcome::Failed(failure) => (Some(failure.code.as_str()), None),
+            Outcome::Fault(fault) => (None, Some(fault.kind.classification())),
+            Outcome::Assertion(_) => (None, Some("internal_fault")),
+            Outcome::Value(_) => (None, None),
+        };
+        let invocation = crate::telemetry::Invocation {
+            what: crate::telemetry::What::Delivery {
+                key: &self.subscriber,
+                event: &self.event,
+                delivery: &self.id,
+                state,
+            },
+            trace: Some(span),
+            parent: self.parent.map(|parent| parent.span_id),
+            link: None,
+            outside: &[],
+            start_ms,
+            began,
+            ms,
+            spans: ctx.spans(),
+            recorded: ctx.recorded(),
+            failure,
+            fault,
+            path: None,
+            program: executor,
+        };
+        telemetry.ran(host, &invocation);
     }
 }
 
@@ -500,6 +590,8 @@ pub(crate) async fn attempt_delivery(
             delivery.event.clone(),
             delivery.trace.map(|trace| trace.trace_id),
             ctx.spans().len(),
+            delivery.outbox,
+            ctx.timeline_seen(),
         ))
     });
     // Each attempt counts its keyed calls from none under its own key,
@@ -510,16 +602,21 @@ pub(crate) async fn attempt_delivery(
     ctx.set_steps(0);
     let call_key = ctx.swap_call_key(None);
     let reused = ctx.swap_reused(Vec::new());
-    let attempted = attempt(executor, ctx, budget, delivery, within).await;
+    let attempted = crate::boxed(|| attempt(executor, ctx, budget, delivery, within)).await;
     ctx.set_steps(counted);
     ctx.swap_call_key(call_key);
     ctx.swap_reused(reused);
     let steps = ctx.take_steps(from);
-    if let Some((_, state)) = &attempted
+    if let Some((outcome, state)) = &attempted
         && let Some(log) = ctx.host().call_log()
         && let Some(logged) = logged
     {
-        let (event, trace, spans_from) = *logged;
+        let (event, trace, spans_from, outbox, seen_from) = *logged;
+        let code = match outcome {
+            Outcome::Failed(failure) => Some(failure.code.as_str()),
+            Outcome::Fault(fault) => Some(fault.kind.classification()),
+            _ => None,
+        };
         let events = executor.plan().events();
         let name = events
             .and_then(|events| events.plan.subscriber(&subscriber))
@@ -537,6 +634,10 @@ pub(crate) async fn attempt_delivery(
                     .find(|span| span.kind == crate::spans::Kind::Action)
             })
             .and_then(crate::spans::Span::ms);
+        // What the subscriber's run did, when its timeline is kept.
+        let spans = ctx.timeline().map(|timeline| {
+            crate::timeline::attempt_spans(ctx.spans(), &timeline, ctx.places(), spans_from)
+        });
         log.attempt_ended(&crate::call_log::DeliveryAttempt {
             delivery: id,
             subscriber: name,
@@ -545,7 +646,32 @@ pub(crate) async fn attempt_delivery(
             event,
             trace,
             ms,
+            outbox,
+            code,
+            spans: spans.as_ref(),
         });
+        // The attempt whole, with its values, for `jadpo watch` (chunk E6).
+        if ctx.watching() {
+            let fields = serde_json::json!({
+                "kind": "delivery",
+                "subscriber": name,
+                "event": event,
+                "delivery": crate::uuid_text(&id),
+                "outbox": crate::uuid_text(&outbox),
+                "state": state,
+                "code": code,
+                "traceId": trace.map(|trace| crate::telemetry::otlp::hex(&trace)),
+                "ms": ms,
+            });
+            if let serde_json::Value::Object(fields) = fields
+                && let Some(document) = ctx.watched_part(spans_from, seen_from, fields)
+            {
+                log.watched(&crate::call_log::Watched {
+                    document,
+                    steps: &steps,
+                });
+            }
+        }
     }
     attempted
 }
@@ -779,15 +905,42 @@ async fn attempt(
         Target::Publish {
             connection,
             type_name,
+            package,
+            trace_context,
         } => {
-            // The work posting it is a span of the event's trace.
-            let traceparent = delivery
-                .trace
-                .map(|parent| ctx.new_span(parent))
+            // The work posting it is a span of the event's trace, which
+            // its own trace is sent as (chunk O7); only an app of the
+            // installation `trusted_apps:` names is sent `traceparent`
+            // for it (chunk O9).
+            let span = delivery.trace.map(|parent| ctx.new_span(parent));
+            ctx.background_mut().set_delivery_span(span);
+            let traceparent = span
                 .or_else(|| ctx.trace())
+                .filter(|_| *trace_context)
                 .map(|trace| trace.header());
+            // A package's mapped operation (chunk J5b), unless the host
+            // catches the event in its place, as a test's and `jadpo dev`
+            // do.
+            let caught = ctx
+                .host()
+                .capability(connection)
+                .is_some_and(|driver| driver.catches_published());
             match crate::publishing::published(&events, &delivery, type_name, traceparent) {
-                Ok(published) => send(ctx, published.call(connection), budget, within).await,
+                Ok(published) => match package.as_ref().filter(|_| !caught) {
+                    Some(package) => {
+                        let sending = cut_short(
+                            || {
+                                crate::publishing::send_package(
+                                    executor, ctx, connection, package, &published,
+                                )
+                            },
+                            budget,
+                            within,
+                        );
+                        sending.await
+                    }
+                    None => send(ctx, published.call(connection), budget, within).await,
+                },
                 Err(what) => Ok(Outcome::Fault(
                     ctx.fault(FaultKind::Defect(what), Frame::ENTRY),
                 )),
@@ -796,22 +949,19 @@ async fn attempt(
         // A chosen event posted to each address the record it names has
         // registered (area 16, "Outgoing webhooks"; chunk C1b), each signed
         // with its own secret, under the event's id.
-        Target::Webhooks { type_name, holder } => {
-            let traceparent = delivery
-                .trace
-                .map(|parent| ctx.new_span(parent))
-                .or_else(|| ctx.trace())
-                .map(|trace| trace.header());
-            Box::pin(to_addresses(
-                ctx,
-                &events,
-                &delivery,
-                type_name,
-                holder,
-                traceparent,
-                budget,
-                within,
-            ))
+        Target::Webhooks {
+            entity,
+            type_name,
+            holder,
+        } => {
+            // The delivery is a span of the event's trace (chunk O7).
+            let span = delivery.trace.map(|parent| ctx.new_span(parent));
+            ctx.background_mut().set_delivery_span(span);
+            crate::boxed(|| {
+                to_addresses(
+                    ctx, &events, &delivery, entity, type_name, holder, budget, within,
+                )
+            })
             .await
         }
         // A person's erasure in another store, or their entry in the log,
@@ -819,17 +969,12 @@ async fn attempt(
         // and each settled as any delivery is, so a store that can't do it
         // yet is tried again, and at last left for an operator.
         Target::ErasureIn { store } => {
-            let applying = crate::erasure::apply_delivery(ctx, store, &delivery);
-            match within {
-                Some(stop) => match race(applying, stop).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(()) => Err(Cut::ShuttingDown),
-                },
-                None => match race(applying, budget.cut()).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(cut) => Err(cut),
-                },
-            }
+            let applying = cut_short(
+                || crate::erasure::apply_delivery(ctx, store, &delivery),
+                budget,
+                within,
+            );
+            applying.await
         }
         Target::ErasureLog(log) => {
             match crate::erasure::log_write(ctx, log, &delivery.value) {
@@ -860,35 +1005,36 @@ async fn attempt(
                 )),
             }
         }
+        // A record searched in an engine, kept there as it now is or
+        // taken out once gone (area 16; chunk C4), settled as any delivery
+        // is.
+        Target::Search { entity, .. } => {
+            let keeping = cut_short(
+                || searched(executor, ctx, entity, &delivery.value),
+                budget,
+                within,
+            );
+            keeping.await
+        }
         // A person's erasure asked of a provider, after the main commit
         // (area 15, "Erasure at providers"), settled as any delivery is.
         Target::ErasureAt { connection } => {
-            let asking = crate::erasure::at_provider(executor, ctx, connection, &delivery);
-            match within {
-                Some(stop) => match race(asking, stop).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(()) => Err(Cut::ShuttingDown),
-                },
-                None => match race(asking, budget.cut()).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(cut) => Err(cut),
-                },
-            }
+            let asking = cut_short(
+                || crate::erasure::at_provider(executor, ctx, connection, &delivery),
+                budget,
+                within,
+            );
+            asking.await
         }
         // One step of a data request (area 15, "Data requests"), settled
         // as any delivery is.
         Target::PrivacySteps { .. } => {
-            let stepping = crate::http::privacy_steps::deliver(executor, ctx, &delivery);
-            match within {
-                Some(stop) => match race(stepping, stop).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(()) => Err(Cut::ShuttingDown),
-                },
-                None => match race(stepping, budget.cut()).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(cut) => Err(cut),
-                },
-            }
+            let stepping = cut_short(
+                || crate::http::privacy_steps::deliver(executor, ctx, &delivery),
+                budget,
+                within,
+            );
+            stepping.await
         }
         // A file held by no record (area 16, "Deleting and erasing";
         // chunk B3): its bytes deleted under its key, which a repeat sends
@@ -899,7 +1045,7 @@ async fn attempt(
         Target::Files { connection } => match crate::files::released_parts(&delivery.value) {
             Some((store, key)) if store == *connection => {
                 let now = crate::steps::wall(ctx);
-                match Box::pin(crate::files::decide(ctx, connection, &key, now)).await {
+                match crate::boxed(|| crate::files::decide(ctx, connection, &key, now)).await {
                     // Another database's records hold it: it stays.
                     Ok(crate::files::Decided::Held) => Ok(Outcome::Value(Value::Unit)),
                     Err(_) => Ok(Outcome::Failed(Box::new(crate::unavailable()))),
@@ -908,7 +1054,8 @@ async fn attempt(
                         let sent = send(ctx, call, budget, within).await;
                         if matches!(sent, Ok(Outcome::Value(_))) {
                             let gone = if ctx.started().files().counting(connection).len() > 1 {
-                                Box::pin(crate::files::record_gone(ctx, connection, &key)).await
+                                crate::boxed(|| crate::files::record_gone(ctx, connection, &key))
+                                    .await
                             } else {
                                 database
                                     .query_once(
@@ -942,7 +1089,10 @@ async fn attempt(
         Target::Email { connection } => {
             let emails = &events.plan.emails;
             let rendered = match emails.email(&subscriber.event) {
-                Some(email) => crate::email::message(executor, ctx, emails, email, &delivery).await,
+                Some(email) => {
+                    crate::boxed(|| crate::email::message(executor, ctx, emails, email, &delivery))
+                        .await
+                }
                 None => Err(Outcome::Fault(ctx.fault(
                     FaultKind::Defect("an email this build doesn't have".into()),
                     Frame::ENTRY,
@@ -966,21 +1116,20 @@ async fn attempt(
                         .host()
                         .capability(connection)
                         .is_some_and(|driver| driver.catches_mail());
-                    match (&emails.package, caught) {
+                    // Each kind of mail through its own connection's
+                    // package (chunk L2e).
+                    match (emails.package_of(connection), caught) {
                         (Some(package), false) => {
-                            let sending = crate::email::send_package(
-                                executor, ctx, connection, package, &message,
+                            let sending = cut_short(
+                                || {
+                                    crate::email::send_package(
+                                        executor, ctx, connection, package, &message,
+                                    )
+                                },
+                                budget,
+                                within,
                             );
-                            match within {
-                                Some(stop) => match race(sending, stop).await {
-                                    First::Left(outcome) => Ok(outcome),
-                                    First::Right(()) => Err(Cut::ShuttingDown),
-                                },
-                                None => match race(sending, budget.cut()).await {
-                                    First::Left(outcome) => Ok(outcome),
-                                    First::Right(cut) => Err(cut),
-                                },
-                            }
+                            sending.await
                         }
                         _ => {
                             let mut call = Call::new(
@@ -1054,7 +1203,9 @@ async fn attempt(
                             tenant: outbox::tenant(subscriber, &delivery.value),
                         },
                     };
-                    run_job(executor, ctx, &delivery, subscriber, job, budget, within).await
+                    let running =
+                        || run_job(executor, ctx, &delivery, subscriber, job, budget, within);
+                    crate::boxed(running).await
                 }
             }
         }
@@ -1066,12 +1217,9 @@ async fn attempt(
                 && (jadpo_std::email::PrivacyNotice::with_key(&subscriber.event).is_some()
                     || subscriber.event == jadpo_std::email::PRIVACY_ADDRESS_CHECK_EMAIL) =>
         {
-            let made = Box::pin(crate::email::privacy_request(
-                executor,
-                ctx,
-                &subscriber.event,
-                &delivery,
-            ))
+            let made = crate::boxed(|| {
+                crate::email::privacy_request(executor, ctx, &subscriber.event, &delivery)
+            })
             .await;
             match made {
                 Err(outcome) => Ok(outcome),
@@ -1084,7 +1232,9 @@ async fn attempt(
                             tenant: outbox::tenant(subscriber, &delivery.value),
                         },
                     };
-                    run_job(executor, ctx, &delivery, subscriber, job, budget, within).await
+                    let running =
+                        || run_job(executor, ctx, &delivery, subscriber, job, budget, within);
+                    crate::boxed(running).await
                 }
             }
         }
@@ -1115,7 +1265,8 @@ async fn attempt(
             if let Some(connection) = &subscriber.through {
                 ctx.enter_package(connection);
             }
-            let ran = run_job(executor, ctx, &delivery, subscriber, job, budget, within).await;
+            let running = || run_job(executor, ctx, &delivery, subscriber, job, budget, within);
+            let ran = crate::boxed(running).await;
             if subscriber.through.is_some() {
                 ctx.leave_package();
             }
@@ -1220,6 +1371,7 @@ async fn run_job(
     };
     ctx.set_trace(Some(continued));
     let background = ctx.background_mut();
+    background.set_delivery_span(Some(continued));
     background.set_chain(delivery.depth.saturating_add(1));
     background.set_handled(subscriber.store.clone().map(|store| crate::ctx::Handled {
         store,
@@ -1251,19 +1403,7 @@ async fn send(
     within: Option<&mut crate::LocalFuture<'_, ()>>,
 ) -> Result<Outcome, Cut> {
     let name = call.name();
-    let sent = {
-        let sending = crate::effects::call(ctx, call);
-        match within {
-            Some(stop) => match race(sending, stop).await {
-                First::Left(sent) => sent,
-                First::Right(()) => return Err(Cut::ShuttingDown),
-            },
-            None => match race(sending, budget.cut()).await {
-                First::Left(sent) => sent,
-                First::Right(cut) => return Err(cut),
-            },
-        }
-    };
+    let sent = cut_short(|| crate::effects::call(ctx, call), budget, within).await?;
     Ok(match sent {
         Ok(value) => Outcome::Value(value),
         Err(Unanswered::Failed(code)) => {
@@ -1272,6 +1412,48 @@ async fn send(
         Err(Unanswered::Failure(failure)) => Outcome::Failed(failure),
         Err(Unanswered::Fault(kind)) => Outcome::Fault(ctx.fault(kind, Frame::ENTRY)),
     })
+}
+
+/// The future `make` makes raced against `within` while a route waits for
+/// it, or else against `budget`'s limit, as [`send`] races a call: what it
+/// gave, or why it was cut. Made and boxed outside the caller's frame
+/// ([`crate::boxed`]), so a delivery's many kinds of work keep none of
+/// their futures in [`attempt`]'s.
+fn cut_short<'a, F: Future + 'a>(
+    make: impl FnOnce() -> F,
+    budget: &'a Budget<'_>,
+    within: Option<&'a mut crate::LocalFuture<'_, ()>>,
+) -> crate::LocalFuture<'a, Result<F::Output, Cut>> {
+    let work = crate::boxed(make);
+    match within {
+        Some(stop) => Box::pin(async move {
+            match race(work, stop).await {
+                First::Left(done) => Ok(done),
+                First::Right(()) => Err(Cut::ShuttingDown),
+            }
+        }),
+        None => Box::pin(async move {
+            match race(work, budget.cut()).await {
+                First::Left(done) => Ok(done),
+                First::Right(cut) => Err(cut),
+            }
+        }),
+    }
+}
+
+/// A record kept in its search engine as it now is, or taken out once
+/// gone (area 16; chunk C4): a delivery's outcome.
+async fn searched(
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    entity: &str,
+    value: &Value,
+) -> Outcome {
+    match crate::search::deliver(executor, ctx, entity, value).await {
+        crate::search::Kept::Done => Outcome::Value(Value::Unit),
+        crate::search::Kept::Failed(failure) => Outcome::Failed(failure),
+        crate::search::Kept::Fault(kind) => Outcome::Fault(ctx.fault(kind, Frame::ENTRY)),
+    }
 }
 
 /// The event `delivery` carries posted to each address the record its
@@ -1288,9 +1470,9 @@ async fn to_addresses(
     ctx: &mut Ctx<'_>,
     events: &crate::outbox::Events<'_>,
     delivery: &crate::outbox::Delivery,
+    entity: &str,
     type_name: &str,
     holder: &str,
-    traceparent: Option<String>,
     budget: &Budget<'_>,
     mut within: Option<&mut crate::LocalFuture<'_, ()>>,
 ) -> Result<Outcome, Cut> {
@@ -1299,8 +1481,11 @@ async fn to_addresses(
             ctx.fault(FaultKind::Defect(what), Frame::ENTRY),
         ))
     };
-    let Some(plan) = events.plan.webhooks.as_ref() else {
-        return defect(ctx, "an event for addresses with no `webhooks:`".into());
+    let Some(plan) = crate::outgoing::plan(&events.plan.webhooks, entity) else {
+        return defect(
+            ctx,
+            format!("an event for the addresses `{entity}` registers, which has no `webhooks:`"),
+        );
     };
     let Value::Record(record) = &delivery.value else {
         return defect(ctx, "an event that isn't a record".into());
@@ -1311,7 +1496,9 @@ async fn to_addresses(
             format!("an event without its record's field `{holder}`"),
         );
     };
-    let published = match crate::publishing::published(events, delivery, type_name, traceparent) {
+    // Sent with no trace context: a customer's address is never another
+    // app of the installation (area 16; chunk O9).
+    let published = match crate::publishing::published(events, delivery, type_name, None) {
         Ok(published) => published,
         Err(what) => return defect(ctx, what),
     };
@@ -1523,6 +1710,14 @@ async fn deliveries(
             .get(8)
             .cloned()
             .unwrap_or(SqlValue::Null(crate::SqlType::Int2));
+        // How long a circuit breaker held it, which its `within:` doesn't
+        // count (chunk 7.2b).
+        let held_ms = match row.get(9) {
+            Some(SqlValue::Int8(ms)) => *ms,
+            Some(SqlValue::Int4(ms)) => i64::from(*ms),
+            _ => 0,
+        };
+        let emitted = emitted.saturating_add(held_ms.saturating_mul(1000));
         match events.read(event, payload, &encoding) {
             Ok(value) => work.push(Delivery {
                 store: store.to_string(),
@@ -1601,6 +1796,13 @@ fn invocation(
         let worked = drive(executor.as_ref(), host.as_ref(), &budget, work, None).await;
         let stopping = budget.stopping();
         drop(budget);
+        // What the deliveries' telemetry left goes before the invocation
+        // ends, which waits for it (chunk O7).
+        if let Some(telemetry) = host.telemetry()
+            && let Some(sending) = telemetry.left(host.as_ref())
+        {
+            sending.await;
+        }
         if stopping || !worked.ran || worked.left.is_empty() {
             return;
         }
@@ -2004,6 +2206,14 @@ pub struct Backfill<'v> {
     /// conversion by its shape that runs in place of `callable`: the one
     /// column read is the old one's JSON.
     pub swap: Option<jadpo_std::migration::Swap>,
+    /// How many of the fields read, first, are `callable`'s parameters (or
+    /// the swap's one column); the rest are read only for `rules`.
+    pub params: usize,
+    /// The rules across the entity's fields each record it would write is
+    /// held to before it writes (area 5, "Rules across an entity's
+    /// fields"; chunk Q18): one it would break stops the backfill at that
+    /// record, naming the rule and never a value.
+    pub rules: Vec<jadpo_std::migration::HeldRule>,
 }
 
 /// Works out the latest migration's backfills that have no SQL form with
@@ -2082,16 +2292,42 @@ impl crate::Backfills for InJadpo<'_> {
             .iter()
             .find(|backfill| backfill.migration == migration && backfill.field == field)
             .ok_or(Unworked::Unavailable)?;
-        // A swapped field's stored values, converted by their shape (chunk
-        // Q7): no code of its own runs.
-        if let Some(swap) = &backfill.swap {
-            return swapped(backfill, swap, rows, self.executor.places());
-        }
-        let mut args = Vec::with_capacity(rows.len());
+        let places = self.executor.places();
+        // A structured value is written through its type's route codec
+        // (chunk 5.9c).
+        let json = match backfill.write.as_slice() {
+            [SqlType::Json] => Some(
+                self.json_of(migration, field)
+                    .ok_or(Unworked::Unavailable)?,
+            ),
+            _ => None,
+        };
+        // Each row's fields, as the batch read them, and which of them wait
+        // for this migration's refit before a rule reads them (chunk Q18).
+        let mut read: Vec<Vec<Value>> = Vec::with_capacity(rows.len());
+        let mut waits: Vec<Vec<bool>> = Vec::with_capacity(rows.len());
+        let refits: Vec<u32> = backfill
+            .rules
+            .iter()
+            .flat_map(|rule| &rule.fields)
+            .filter_map(|field| match field {
+                jadpo_std::migration::RuleField::Read {
+                    at, refit: true, ..
+                } => Some(*at),
+                _ => None,
+            })
+            .collect();
         for (at, row) in rows.iter().enumerate() {
             let stopped = |reason: String| Unworked::Stopped { at, reason };
             if row.len() != backfill.reads.len() {
                 return Err(stopped("its row didn't hold every column it reads".into()));
+            }
+            // A swapped field's one column is its old JSON, which the swap
+            // reads itself (chunk Q7).
+            if backfill.swap.is_some() && backfill.rules.is_empty() {
+                read.push(Vec::new());
+                waits.push(Vec::new());
+                continue;
             }
             // Each field it reads from its columns, as a query reads it: a
             // compound type's from its several, one kept as JSON through
@@ -2106,43 +2342,85 @@ impl crate::Backfills for InJadpo<'_> {
                 .collect::<Result<Vec<_>, String>>()
                 .map_err(|why| stopped(format!("a column it reads held {why}")))?;
             // Each stored value read keeps its field's rules, as a query's
-            // read holds it to them (chunk 5.9d).
-            for (value, held) in values.iter().zip(&backfill.held) {
-                if let Some((field, validator)) = held {
-                    crate::kept_by(field, validator, value)
-                        .map_err(|why| stopped(format!("it read {why}")))?;
+            // read holds it to them (chunk 5.9d), but for one this
+            // migration refits, which waits for the refit.
+            let mut waiting = vec![false; values.len()];
+            for (place, (value, held)) in values.iter().zip(&backfill.held).enumerate() {
+                if let Some((field, validator)) = held
+                    && let Err(why) = crate::kept_by(field, validator, value)
+                {
+                    if place >= backfill.params
+                        && refits.contains(&(place as u32))
+                        && let Some(waits) = waiting.get_mut(place)
+                    {
+                        *waits = true;
+                    } else {
+                        return Err(stopped(format!("it read {why}")));
+                    }
                 }
             }
-            args.push(values);
+            read.push(values);
+            waits.push(waiting);
         }
+        // Each record as it would be written, held to the rules across its
+        // entity's fields before anything is written (chunk Q18), then its
+        // value laid out for its columns.
+        let finish = |at: usize, value: Value| -> Result<Vec<SqlValue>, Unworked> {
+            let stopped = |reason: String| Unworked::Stopped { at, reason };
+            let value = kept(backfill, value).map_err(stopped)?;
+            let (Some(read), Some(waits)) = (read.get(at), waits.get(at)) else {
+                return Err(stopped("its row wasn't read".into()));
+            };
+            if let Some(why) = breaks(backfill, &value, read, waits) {
+                return Err(stopped(why));
+            }
+            columns(backfill, value, json).map_err(stopped)
+        };
+        // A swapped field's stored values, converted by their shape (chunk
+        // Q7): no code of its own runs. One inside a value kept as JSON is
+        // converted where it is and read whole by the field's type now
+        // (chunk Q19).
+        if let Some(swap) = &backfill.swap {
+            let values = match (&swap.held, json) {
+                (jadpo_std::migration::Held::Inside { within, number }, Some((codecs, field))) => {
+                    swapped_inside(swap, within, (codecs, *number, field), rows)?
+                }
+                (jadpo_std::migration::Held::Inside { .. }, None) => {
+                    return Err(Unworked::Unavailable);
+                }
+                _ => swapped(swap, rows)?,
+            };
+            return values
+                .into_iter()
+                .enumerate()
+                .map(|(at, value)| finish(at, value))
+                .collect();
+        }
+        let args: Vec<Vec<Value>> = read
+            .iter()
+            .map(|values| values.iter().take(backfill.params).cloned().collect())
+            .collect();
         // A backfill is a function: it waits on nothing, so it runs to its
         // end here, on a host with no store.
-        // A structured value is written through its type's route codec
-        // (chunk 5.9c).
-        let json = match backfill.write.as_slice() {
-            [SqlType::Json] => Some(
-                self.json_of(migration, field)
-                    .ok_or(Unworked::Unavailable)?,
-            ),
-            _ => None,
-        };
         let host = MemoryHost::new();
         let mut ctx = Ctx::of(self.executor, &host, Env::default());
         let mut out: Vec<Vec<SqlValue>> = Vec::with_capacity(rows.len());
         let mut stop: Option<Unworked> = None;
-        let places = self.executor.places();
         let ran = crate::block_on(items(
             self.executor,
             &mut ctx,
             backfill.callable,
             args,
-            &mut |at, outcome| match written(backfill, outcome, places, json) {
+            &mut |at, outcome| match outcome_value(outcome, places)
+                .map_err(|reason| Unworked::Stopped { at, reason })
+                .and_then(|value| finish(at, value))
+            {
                 Ok(value) => {
                     out.push(value);
                     ControlFlow::Continue(())
                 }
-                Err(reason) => {
-                    stop = Some(Unworked::Stopped { at, reason });
+                Err(stopped) => {
+                    stop = Some(stopped);
                     ControlFlow::Break(())
                 }
             },
@@ -2194,22 +2472,96 @@ impl crate::Backfills for InJadpo<'_> {
 
 /// Each of `rows`' values of a field `jadpo fix` swapped for a standard
 /// type (area 19, "Swap to the standard type"; chunk Q7), from its old
-/// column's JSON: each of the standard type's parts read from the member
-/// the swap renamed, by the part's own reader, then kept, checked and
-/// written as any backfill's value is. `NULL` is `none`. Why a value
-/// doesn't convert names the type, the member and the rule, never the
-/// value.
+/// column: from its JSON, each of the standard type's parts read from the
+/// member the swap renamed, by the part's own reader; or, held as text
+/// (chunk Q19), the whole text read by the standard type's own reader;
+/// then kept, checked and written as any backfill's value is. `NULL` is
+/// `none`. Why a value doesn't convert names the type, the member and the
+/// rule, never the value.
 fn swapped(
-    backfill: &Backfill<'_>,
     swap: &jadpo_std::migration::Swap,
     rows: &[&[SqlValue]],
-    places: &crate::Places,
-) -> Result<Vec<Vec<SqlValue>>, crate::Unworked> {
+) -> Result<Vec<Value>, crate::Unworked> {
     use crate::Unworked;
     let entry = jadpo_std::standard_type(&swap.standard).ok_or(Unworked::Unavailable)?;
+    let from = &swap.from;
+    let mut out = Vec::with_capacity(rows.len());
+    for (at, row) in rows.iter().enumerate() {
+        let stopped = |reason: String| Unworked::Stopped { at, reason };
+        let value = match (row.first(), &swap.held) {
+            (Some(SqlValue::Null(_)), _) => Value::None,
+            (Some(SqlValue::Text(text)), jadpo_std::migration::Held::Text) => {
+                jadpo_value::standard::parse(text, entry.name).map_err(|_| {
+                    stopped(format!(
+                        "its stored text doesn't read as {} `{}`",
+                        article(entry.name),
+                        entry.name
+                    ))
+                })?
+            }
+            (Some(SqlValue::Json(text)), jadpo_std::migration::Held::Object) => {
+                let json: serde_json::Value = serde_json::from_str(text)
+                    .map_err(|_| stopped(format!("its stored `{from}` isn't JSON")))?;
+                swapped_object(swap, entry, &json).map_err(stopped)?
+            }
+            _ => return Err(stopped(format!("its old column held no stored `{from}`"))),
+        };
+        out.push(value);
+    }
+    Ok(out)
+}
+
+/// One stored object of a swapped type, `json`, as the standard type
+/// `entry` (chunk Q7): each part read from the member the swap renamed;
+/// why not, never the value.
+fn swapped_object(
+    swap: &jadpo_std::migration::Swap,
+    entry: &'static jadpo_std::StandardType,
+    json: &serde_json::Value,
+) -> Result<Value, String> {
+    let from = &swap.from;
     let jadpo_std::standard::Holds::Object(parts) = entry.holds else {
-        return Err(Unworked::Unavailable);
+        return Err(format!("`{}` isn't held by its parts", entry.name));
     };
+    let object = json
+        .as_object()
+        .ok_or_else(|| format!("its stored `{from}` isn't an object"))?;
+    let mut fields = Vec::with_capacity(parts.len());
+    for ((part, member), (_, kind)) in swap.parts.iter().zip(parts) {
+        let held = member.as_ref().and_then(|member| object.get(member));
+        let value = swapped_part(kind, held).map_err(|why| {
+            format!(
+                "its stored `{from}`'s `{}` {why}, so it isn't {} `{}`'s `{part}`",
+                member.as_deref().unwrap_or(part),
+                article(entry.name),
+                entry.name
+            )
+        })?;
+        fields.push((Rc::from(part.as_str()), value));
+    }
+    Ok(Value::Record(Rc::new(jadpo_value::Record {
+        ty: Rc::from(entry.name),
+        fields,
+        omitted: None,
+    })))
+}
+
+/// Each of `rows`' values of a structured field kept as JSON that holds a
+/// swapped type inside (chunk Q19): each object `within` names converted
+/// where it is, as [`swapped_object`] converts one, and written by the
+/// standard type's codec (`standard`); then the whole value read by the
+/// field's type now (`field`), as a request's body is, which holds every
+/// rule inside it. `NULL` is `none`. Why a value doesn't convert names the
+/// type and the rule, and where, never the value.
+fn swapped_inside(
+    swap: &jadpo_std::migration::Swap,
+    within: &jadpo_std::migration::Within,
+    (codecs, standard, field): (crate::JsonCodecs<'_>, u32, u32),
+    rows: &[&[SqlValue]],
+) -> Result<Vec<Value>, crate::Unworked> {
+    use crate::Unworked;
+    let entry = jadpo_std::standard_type(&swap.standard).ok_or(Unworked::Unavailable)?;
+    let codec = codecs.codec_of(standard).ok_or(Unworked::Unavailable)?;
     let from = &swap.from;
     let mut out = Vec::with_capacity(rows.len());
     for (at, row) in rows.iter().enumerate() {
@@ -2217,42 +2569,82 @@ fn swapped(
         let value = match row.first() {
             Some(SqlValue::Null(_)) => Value::None,
             Some(SqlValue::Json(text)) => {
-                let json: serde_json::Value = serde_json::from_str(text)
-                    .map_err(|_| stopped(format!("its stored `{from}` isn't JSON")))?;
-                let object = json
-                    .as_object()
-                    .ok_or_else(|| stopped(format!("its stored `{from}` isn't an object")))?;
-                let mut fields = Vec::with_capacity(parts.len());
-                for ((part, member), (_, kind)) in swap.parts.iter().zip(parts) {
-                    let held = member.as_ref().and_then(|member| object.get(member));
-                    let value = swapped_part(kind, held).map_err(|why| {
-                        stopped(format!(
-                            "its stored `{from}`'s `{}` {why}, so it isn't {} `{}`'s `{part}`",
-                            member.as_deref().unwrap_or(part),
-                            if entry.name.starts_with(['A', 'E', 'I', 'O', 'U']) {
-                                "an"
-                            } else {
-                                "a"
-                            },
-                            entry.name
-                        ))
-                    })?;
-                    fields.push((Rc::from(part.as_str()), value));
+                let mut json: serde_json::Value = serde_json::from_str(text)
+                    .map_err(|_| stopped("its stored value isn't JSON".to_string()))?;
+                let convert = |object: &serde_json::Value| -> Result<serde_json::Value, String> {
+                    let value = swapped_object(swap, entry, object)?;
+                    serde_json::from_str(&codecs.codecs.write_value(codec, &value))
+                        .map_err(|_| format!("its `{}` couldn't be written as JSON", entry.name))
+                };
+                converted_within(within, &mut json, &convert).map_err(stopped)?;
+                let text = json.to_string();
+                if let Some(why) = codecs.unread(field, &text) {
+                    return Err(stopped(format!(
+                        "its stored value, each `{from}` in it converted to {} `{}`, breaks {why}",
+                        article(entry.name),
+                        entry.name
+                    )));
                 }
-                Value::Record(Rc::new(jadpo_value::Record {
-                    ty: Rc::from(entry.name),
-                    fields,
-                    omitted: None,
-                }))
+                codecs.read(field, &text).map_err(stopped)?
             }
             _ => return Err(stopped(format!("its old column held no stored `{from}`"))),
         };
-        out.push(
-            written(backfill, Outcome::Value(value), places, None)
-                .map_err(|reason| Unworked::Stopped { at, reason })?,
-        );
+        out.push(value);
     }
     Ok(out)
+}
+
+/// Converts, with `convert`, each object of `json` that `within` names
+/// (chunk Q19). A place the value doesn't have, JSON's `null` where `none`
+/// may be, or a variant it isn't, has nothing to convert; anything else
+/// the field's type then refuses as it reads the whole.
+fn converted_within(
+    within: &jadpo_std::migration::Within,
+    json: &mut serde_json::Value,
+    convert: &dyn Fn(&serde_json::Value) -> Result<serde_json::Value, String>,
+) -> Result<(), String> {
+    use jadpo_std::migration::Within;
+    use serde_json::Value as Json;
+    let members = |members: &[(String, Within)],
+                   object: &mut serde_json::Map<String, Json>|
+     -> Result<(), String> {
+        for (member, within) in members {
+            if let Some(json) = object.get_mut(member) {
+                converted_within(within, json, convert)?;
+            }
+        }
+        Ok(())
+    };
+    match (within, json) {
+        (Within::Here, json) => {
+            let converted = convert(json)?;
+            *json = converted;
+        }
+        (_, Json::Null) => {}
+        (Within::Optional(within), json) => converted_within(within, json, convert)?,
+        (Within::Items(within), Json::Array(items)) => {
+            for item in items {
+                converted_within(within, item, convert)?;
+            }
+        }
+        (Within::Values(within), Json::Object(entries)) => {
+            for value in entries.values_mut() {
+                converted_within(within, value, convert)?;
+            }
+        }
+        (Within::Members(list), Json::Object(object)) => members(list, object)?,
+        (Within::Variants(variants), Json::Object(object)) => {
+            let tag = object.get("tag").and_then(Json::as_str).map(str::to_string);
+            if let Some((_, list)) = variants
+                .iter()
+                .find(|(variant, _)| Some(variant.as_str()) == tag.as_deref())
+            {
+                members(list, object)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// A standard type's part read from the JSON member `held` (chunk Q7):
@@ -2326,22 +2718,16 @@ fn refused(
     crate::kept_by(field, validator, &read).err()
 }
 
-/// The value a backfill's run gave, kept and checked as its field keeps
-/// a value, bound for its column, through `json`'s codec for a structured
-/// value (chunk 5.9c); why not, never the value.
-fn written(
-    backfill: &Backfill<'_>,
-    outcome: Outcome,
-    places: &crate::Places,
-    json: Option<(crate::JsonCodecs<'_>, u32)>,
-) -> Result<Vec<SqlValue>, String> {
-    let value = match outcome {
-        Outcome::Value(value) => value,
+/// The value a backfill's callable gave for one row, or why it gave none:
+/// a fault, named by its kind and where it happened, never a value.
+fn outcome_value(outcome: Outcome, places: &crate::Places) -> Result<Value, String> {
+    match outcome {
+        Outcome::Value(value) => Ok(value),
         Outcome::Fault(fault) => {
             let place = fault
                 .stack(places)
                 .into_iter()
-                .next()
+                .find(|place| !place.starts_with(crate::RUNTIME_FRAME))
                 .map(|place| format!(" at {place}"))
                 .unwrap_or_default();
             let what = match &fault.kind {
@@ -2351,27 +2737,85 @@ fn written(
                 | FaultKind::FileRefused { why: what, .. } => format!(" ({what})"),
                 _ => String::new(),
             };
-            return Err(format!(
+            Err(format!(
                 "it faulted with `{}`{what}{place}",
                 fault.kind.classification()
-            ));
+            ))
         }
         Outcome::Failed(_) | Outcome::Assertion(_) => {
-            return Err("it failed, which the checker rules out".into());
+            Err("it failed, which the checker rules out".into())
         }
+    }
+}
+
+/// `value` kept and checked by the field's rules, as a value of its type
+/// is stored: a decimal at the type's places, rounded half to even.
+fn kept(backfill: &Backfill<'_>, value: Value) -> Result<Value, String> {
+    let Some(validator) = backfill.validator else {
+        return Ok(value);
     };
-    let value = match backfill.validator {
-        Some(validator) => {
-            let kept = validator
-                .store(value)
-                .ok_or_else(|| "its value has more than 38 digits".to_string())?;
-            validator
-                .check(&kept)
-                .map_err(|invalid| format!("its value breaks {}", invalid.broken(None)))?;
-            kept
+    let kept = validator
+        .store(value)
+        .ok_or_else(|| "its value has more than 38 digits".to_string())?;
+    validator
+        .check(&kept)
+        .map_err(|invalid| format!("its value breaks {}", invalid.broken(None)))?;
+    Ok(kept)
+}
+
+/// The first rule across the entity's fields the record a backfill would
+/// write breaks (area 5, "Rules across an entity's fields"; chunk Q18):
+/// the value it worked out, `value`, with the fields the batch read for
+/// the row, `read`. A rule reading a field this migration has yet to fill
+/// for the row, or to refit (`waits`), is held when that field is.
+/// Names the entity and the rule, never a value.
+fn breaks(
+    backfill: &Backfill<'_>,
+    value: &Value,
+    read: &[Value],
+    waits: &[bool],
+) -> Option<String> {
+    use jadpo_std::migration::RuleField;
+    'rules: for held in &backfill.rules {
+        let mut fields = Vec::with_capacity(held.fields.len());
+        for field in &held.fields {
+            fields.push(match *field {
+                RuleField::Written => value.clone(),
+                RuleField::Unread => Value::None,
+                RuleField::Read { at, filled, refit } => {
+                    let at = at as usize;
+                    let Some(stored) = read.get(at) else {
+                        return Some(format!(
+                            "its row didn't hold every field the rule `{}` reads",
+                            held.name
+                        ));
+                    };
+                    if (filled && matches!(stored, Value::None))
+                        || (refit && waits.get(at).copied().unwrap_or(false))
+                    {
+                        continue 'rules;
+                    }
+                    stored.clone()
+                }
+            });
         }
-        None => value,
-    };
+        if !jadpo_value::across::holds(&held.rule, &fields) {
+            let (entity, rule) = held.name.rsplit_once('.').unwrap_or(("", &held.name));
+            return Some(format!(
+                "the `{entity}` it would write breaks its rule `{rule}`"
+            ));
+        }
+    }
+    None
+}
+
+/// `value`, kept for its field, laid out for the field's columns: one, a
+/// compound type's several, or a structured value's JSON through `json`.
+fn columns(
+    backfill: &Backfill<'_>,
+    value: Value,
+    json: Option<(crate::JsonCodecs<'_>, u32)>,
+) -> Result<Vec<SqlValue>, String> {
     // A value held in several columns, each its part (chunk Q3b).
     if let [_, _, ..] = backfill.write.as_slice() {
         if matches!(value, Value::None) {
@@ -3200,6 +3644,8 @@ mod tests {
                 refits: None,
                 swap: None,
                 stored: Vec::new(),
+                params: 1,
+                rules: Vec::new(),
             }],
         );
         let rows: Vec<Vec<SqlValue>> = ["2.345", "2.355", "7"]
@@ -3264,6 +3710,8 @@ mod tests {
                 refits: None,
                 swap: None,
                 stored: Vec::new(),
+                params: 1,
+                rules: Vec::new(),
             }],
         );
         let kept = [SqlValue::Numeric("12.50".into())];
@@ -3274,6 +3722,107 @@ mod tests {
             Err(Unworked::Stopped {
                 at: 1,
                 reason: "it read a stored `Order.price` that breaks `max: 100`".into()
+            })
+        );
+    }
+
+    /// A backfill worked out in Jadpo holds each record it would write to
+    /// the rules across its entity's fields before it writes (chunk Q18):
+    /// a rule reading a field this migration has yet to fill, or a stored
+    /// value its refit will replace, waits for that field's backfill; one
+    /// it breaks stops it at that record, naming the rule, never a value.
+    #[test]
+    fn a_backfill_holds_each_record_to_its_entitys_rules() {
+        use crate::{Backfills, Unworked};
+        use jadpo_std::across::{CrossRule, RuleExpr, RuleOp};
+        use jadpo_std::migration::{HeldRule, RuleField};
+        let program = Program::new(&[Does::Echoes]);
+        let cap = Validator::new(
+            Some(jadpo_std::Builtin::Int),
+            vec![jadpo_std::Rules {
+                max: jadpo_std::Num::parse("100"),
+                ..jadpo_std::Rules::default()
+            }],
+        );
+        let rule = |name: &str, op: RuleOp, fields: [RuleField; 2]| HeldRule {
+            name: format!("Course.{name}"),
+            rule: CrossRule {
+                name: name.into(),
+                locals: 2,
+                check: RuleExpr::Binary {
+                    op,
+                    lhs: Box::new(RuleExpr::Local(0)),
+                    rhs: Box::new(RuleExpr::Local(1)),
+                    rounding: jadpo_std::Rounding::HalfEven,
+                },
+            },
+            fields: fields.to_vec(),
+        };
+        let read = |at: u32, filled: bool, refit: bool| RuleField::Read { at, filled, refit };
+        let in_jadpo = InJadpo::new(
+            &program,
+            vec![Backfill {
+                migration: "20261020T1401_max_seats".into(),
+                field: "Course.max_seats".into(),
+                callable: 0,
+                // The parameter, `min_seats`; then `floor`, which this
+                // migration fills, and `cap`, which it refits.
+                reads: vec![
+                    jadpo_std::read::Column::Int,
+                    jadpo_std::read::Column::Int,
+                    jadpo_std::read::Column::Int,
+                ],
+                held: vec![None, None, Some(("Course.cap".into(), &cap))],
+                write: vec![SqlType::Int8],
+                validator: None,
+                refits: None,
+                swap: None,
+                stored: Vec::new(),
+                params: 1,
+                rules: vec![
+                    rule(
+                        "enough_seats",
+                        RuleOp::GreaterEqual,
+                        [RuleField::Written, read(0, false, false)],
+                    ),
+                    rule(
+                        "over_floor",
+                        RuleOp::Greater,
+                        [RuleField::Written, read(1, true, false)],
+                    ),
+                    rule(
+                        "under_cap",
+                        RuleOp::Less,
+                        [RuleField::Written, read(2, false, true)],
+                    ),
+                ],
+            }],
+        );
+        let null = SqlValue::Null(SqlType::Int8);
+        // `floor` not yet filled and `cap` to be refitted: both wait.
+        let waits = [SqlValue::Int8(3), null.clone(), SqlValue::Int8(150)];
+        // `floor` filled, and the record would break `over_floor`.
+        let floor = [SqlValue::Int8(3), SqlValue::Int8(5), SqlValue::Int8(50)];
+        // `cap` kept, and the record would break `under_cap`.
+        let capped = [SqlValue::Int8(3), null, SqlValue::Int8(1)];
+        let field = "Course.max_seats";
+        let migration = "20261020T1401_max_seats";
+        assert_eq!(
+            in_jadpo.work_out(migration, field, &[&waits]),
+            Ok(vec![vec![SqlValue::Int8(3)]])
+        );
+        assert_eq!(
+            in_jadpo.work_out(migration, field, &[&waits, &floor]),
+            Err(Unworked::Stopped {
+                at: 1,
+                reason: "the `Course` it would write breaks its rule `over_floor`".into()
+            })
+        );
+        assert_eq!(
+            in_jadpo.work_out(migration, field, &[&capped]),
+            Err(Unworked::Stopped {
+                at: 0,
+                reason: "the `Course` it would write breaks its rule `under_cap`".into()
             })
         );
     }

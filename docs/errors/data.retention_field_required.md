@@ -8,7 +8,10 @@ A `retention:` on a field clears its value when its time is up and keeps
 the record. A field whose type doesn't end in `?` must always hold a
 value, so there is nothing to clear it to. Here `signup_ip` is an
 `IpAddress`, which can't be `none`, so the address would be kept for
-ever, however long the retention says.
+ever, however long the retention says. On an event's or an email's field
+the value is replaced with `none` in every copy Jadpo keeps, and a
+delivery still waiting reads it, so that field must be able to be `none`
+too.
 
 ## What it looks like
 

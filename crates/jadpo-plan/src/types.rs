@@ -321,6 +321,38 @@ impl Types {
         id
     }
 
+    /// The shape of a tool's arguments, `name` (area 7, "Actions as tools
+    /// for agents"): a field for each of `fields`, which holds `none` when
+    /// one that may be left out is.
+    pub(crate) fn arguments_shape(
+        &mut self,
+        name: &str,
+        fields: &[(String, TypeRef, bool)],
+    ) -> ShapeId {
+        let fields = fields
+            .iter()
+            .map(|(field, ty, optional)| FieldPlan {
+                key: format!("field {name}.{field}"),
+                name: field.clone(),
+                validator: self.validator_id(ty),
+                absent: optional.then_some(jadpo_std::Constant::None),
+                omittable: false,
+                none_left_out: false,
+                section: None,
+                hashed: false,
+                wire: None,
+            })
+            .collect();
+        let id = ShapeId(self.shapes.len() as u32);
+        self.shapes.push(ShapePlan {
+            ty: name.to_string(),
+            open: false,
+            variant: None,
+            fields,
+        });
+        id
+    }
+
     pub(crate) fn typed_shape(&mut self, name: &str, fields: &[(&str, TypeRef)]) -> ShapeId {
         let key = Key::new(Kind::Type, name);
         if let Some(id) = self.shape_ids.get(&key) {

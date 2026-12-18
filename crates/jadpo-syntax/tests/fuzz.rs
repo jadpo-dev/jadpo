@@ -137,6 +137,17 @@ fn a_semicolon_before_an_infix_word_is_not_split() {
     );
 }
 
+/// A `;` after SQL's `NOT`, `AND` or `OR` isn't split onto a line of its
+/// own: their edit makes them `not`, `and` or `or`, which can't end a line.
+#[test]
+fn a_semicolon_after_a_capital_logical_word_is_not_split() {
+    check(
+        "/// What a cup of coffee is made with.\ntype Recipe = Object {\n    milk:NOT ; Percentage\n}\n\nentity Coffee {\n    id: Uuid\n    recipe: Recipe\n}\n",
+    );
+    check("function f(a: Flag, b: Flag) -> Flag {\n    return a AND; b\n}\n");
+    check("function f(a: Flag, b: Flag) -> Flag {\n    return a OR; b\n}\n");
+}
+
 #[test]
 fn a_semicolon_opening_a_line_keeps_its_indent() {
     check("library security {\n    constant a: Int = 5\n    /// B.\n;    constant b: Int = 3\n}\n");
@@ -159,6 +170,9 @@ fn mutated_examples_never_break_the_parser() {
 #[test]
 fn hostile_input_is_survived() {
     let mut inputs = vec![
+        // An arm with no pattern whose result is a statement (found by the
+        // seeded fuzz).
+        "function f(s: Int) -> Int {\n    return match s {\n        1 -> 1\n        ->var mut  2\n    }\n}\n".to_string(),
         "(".repeat(20_000),
         "{".repeat(20_000),
         "[".repeat(20_000),

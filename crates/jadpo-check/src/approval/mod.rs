@@ -21,6 +21,7 @@
 //! `jadpo approval` builds the before side, caches its manifest, and
 //! writes [`Report::markdown`] and [`Report::json`] to `build/review/`.
 
+pub mod evidence;
 pub mod markdown;
 pub mod paths;
 pub mod view;
@@ -33,6 +34,7 @@ use jadpo_graph::json::Value;
 
 use crate::acceptances::first::Notice;
 use crate::acceptances::{self, Need, access, files, network};
+pub use evidence::{Evidence, QueryCost, Traffic};
 pub use paths::{Paths, Reachable, Step};
 use view::{Node, View};
 
@@ -207,6 +209,7 @@ fn noun(section: &str, heading: &str) -> &'static str {
         (_, "connection") => "connection",
         ("personal_data", "person") => "person",
         ("personal_data", "store") => "store",
+        ("personal_data", "grants") => "connection's grants",
         ("api", "api") => "API setting",
         (_, "entity") => "entity's grants",
         (_, "field") => "field's grants",
@@ -229,6 +232,7 @@ pub fn plural(noun: &str, n: usize) -> String {
         "person" => "people".to_string(),
         "entity's grants" => "entities' grants".to_string(),
         "field's grants" => "fields' grants".to_string(),
+        "connection's grants" => "connections' grants".to_string(),
         "tenancy" => "tenancies".to_string(),
         "lock entry" => "lock entries".to_string(),
         "entry" => "entries".to_string(),
@@ -270,6 +274,12 @@ pub struct Report {
     /// compared with nothing (area 18, "Comparing two builds").
     pub not_judged: Vec<String>,
     pub reachable: Vec<Reachable>,
+    /// How much of what production uses the change touches, when
+    /// production path counts were given (chunk E1c).
+    pub traffic: Option<Traffic>,
+    /// Each route, schedule and subscriber whose most queries changed
+    /// (chunk E1c).
+    pub queries: Vec<QueryCost>,
     pub other: Vec<Section>,
     pub source: Vec<SourceChange>,
 }
@@ -310,7 +320,9 @@ impl Report {
 
 /// The report of the change from `before`, the base's manifest, to
 /// `after`, today's, for the project whose before side `jadpo check`
-/// read from git.
+/// read from git, with what `evidence` adds: production's traffic and the
+/// queries each route sends.
+#[allow(clippy::too_many_arguments)]
 pub fn report(
     db: &dyn Db,
     project: Project,
@@ -319,9 +331,21 @@ pub fn report(
     before_declines: &Value,
     before_personal: &Value,
     after: &Value,
+    evidence: Evidence<'_>,
 ) -> Report {
     let was = View::of(before);
     let now = View::of(after);
+    let (traffic, by_route) = match evidence.counts {
+        Some(counts) => {
+            let (traffic, by_route) = evidence::traffic(counts, evidence.before, &was, &now);
+            (Some(traffic), Some(by_route))
+        }
+        None => (None, None),
+    };
+    let queries = match (evidence.queries_before, evidence.queries_now) {
+        (Some(before), Some(now)) => evidence::query_costs(before, now, by_route.as_ref()),
+        _ => Vec::new(),
+    };
     let side = match project.before(db) {
         Before::At(side) => Some(side),
         _ => None,
@@ -397,6 +421,8 @@ pub fn report(
             .map(str::to_string)
             .collect(),
         reachable: paths::newly_reachable(&was, &now),
+        traffic,
+        queries,
         other,
         source: source(&was, &now),
     }
@@ -417,6 +443,8 @@ pub fn first_report(db: &dyn Db, project: Project, reason: &str) -> Report {
         decisions: Vec::new(),
         not_judged: Vec::new(),
         reachable: Vec::new(),
+        traffic: None,
+        queries: Vec::new(),
         other: Vec::new(),
         source: Vec::new(),
     }
@@ -1450,6 +1478,12 @@ fn json(report: &Report) -> Value {
             })
             .collect::<Vec<_>>(),
     );
+    // What production uses, and the queries each route sends (chunk
+    // E1c).
+    if let Some(traffic) = &report.traffic {
+        out.set("production", evidence::traffic_json(traffic));
+    }
+    out.set("queries", evidence::queries_json(&report.queries));
     let mut other = Value::object();
     for section in &report.other {
         let mut items: Vec<Value> = section

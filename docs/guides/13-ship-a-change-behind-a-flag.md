@@ -273,7 +273,7 @@ jadpo flags list
 ```
 
 ```text
-  flag          everyone  users  shares    changed     state
+  flag          everyone  named  shares    changed     state
   new_checkout  false         –  true 10%  2026-11-04  * rolling out
 
 1 flag: main  /tmp/jadpo-pg/jadpo_dev_main

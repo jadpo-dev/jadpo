@@ -16,6 +16,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "Email",
             "EmailWithName",
             "PhoneNumber",
+            "PhoneKind",
             "PhoneExtension",
             "PostalAddress",
             "PostalCode",

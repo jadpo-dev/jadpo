@@ -383,9 +383,7 @@ fn a_local_model_answers_through_the_driver_in_jadpo_dev() {
 #[test]
 fn a_model_that_cant_be_reached_is_unavailable() {
     let root = desk("unreached");
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-    let port = closed.local_addr().expect("address").port();
-    drop(closed);
+    let (_held, port) = crate::support::unlistened_port();
     write(
         &root,
         ".env.local",

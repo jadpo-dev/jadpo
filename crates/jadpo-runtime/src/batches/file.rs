@@ -10,7 +10,8 @@
 //! batch open its transaction, lock the run's row, hold it to the same
 //! position, run the rows' items and commit their writes with the problems
 //! and the position after the last row read. A runner reads the file's
-//! opening once per invocation ([`Opened`]): its encoding and, for CSV and
+//! opening once per invocation ([`Opened`]): its encoding (its mark's, or
+//! with none the one `encoding:` declares, chunk L2b) and, for CSV and
 //! TSV, its header, held to the row type's fields, and for JSON the way to
 //! its list of items.
 //!
@@ -37,9 +38,9 @@
 
 use std::ops::ControlFlow;
 
-use jadpo_std::BatchState;
 use jadpo_std::batch::{BatchPlan, FileRows, RowFormat};
 use jadpo_std::http::CodecId;
+use jadpo_std::{BatchState, TextEncoding};
 use jadpo_value::Value;
 
 use super::{
@@ -50,7 +51,9 @@ use crate::effects::Unanswered;
 use crate::files::{Stored, WINDOW, read, stored};
 use crate::rows::gzip::{GzipFault, Unpacker};
 use crate::rows::json::{Walked, Walker};
-use crate::rows::{Encoding, OPENING_BYTES, Opening, Record, RowFault, Stop, opening, records};
+use crate::rows::{
+    Encoding, OPENING_BYTES, Opening, Record, RowFault, Stop, opening, read_in, records,
+};
 use crate::runner::Batch;
 use crate::{Ctx, Executor, SqlValue, StoreError};
 
@@ -410,6 +413,7 @@ async fn open(
     batches: Batches<'_>,
     rows: &FileRows,
     file: &Value,
+    declared: Option<TextEncoding>,
 ) -> Result<Opened, Halt> {
     let Some(file) = stored(file) else {
         return Err(Halt::Fail("its saved file isn't a stored `File`".into()));
@@ -445,10 +449,14 @@ async fn open(
         }
         (Opening::Text { .. }, _) => (Source::Plain(file), first),
     };
-    // What a gzip file unpacks to is text, never gzip again.
+    // What a gzip file unpacks to is text, never gzip again. With no
+    // byte-order mark, it is in the encoding `encoding:` declares.
     let (encoding, start) = match opening(&first) {
         Opening::Gzip => (Encoding::Utf8, 0),
-        Opening::Text { encoding, start } => (encoding, start.min(first.len() as u64)),
+        Opening::Text { encoding, start } => {
+            let start = start.min(first.len() as u64);
+            (read_in(encoding, start, declared), start)
+        }
     };
     let codec = batches
         .json
@@ -763,7 +771,19 @@ pub(super) async fn page(
         let Some(file) = saved.values.first() else {
             return failed(ctx, start, "it saved no file").await;
         };
-        match open(ctx, batches, rows, file).await {
+        // The legacy encoding `encoding:` declares, saved with the run
+        // (chunk L2b).
+        let declared = match rows.encoding.map(|at| saved.values.get(at as usize)) {
+            None => None,
+            Some(Some(Value::Variant(variant))) => match TextEncoding::from_name(&variant.name) {
+                Some(declared) => Some(declared),
+                None => {
+                    return failed(ctx, start, "its saved encoding isn't one Jadpo reads").await;
+                }
+            },
+            Some(_) => return failed(ctx, start, "it saved no encoding").await,
+        };
+        match open(ctx, batches, rows, file, declared).await {
             Ok(file) => *opened = Some(file),
             Err(Halt::Fail(why)) => return failed(ctx, start, &why).await,
             Err(Halt::Pause(why)) => return Step::Ended(Ran::Paused(why)),

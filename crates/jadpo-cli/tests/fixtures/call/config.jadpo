@@ -1,0 +1,8 @@
+config {
+    audience: Text {
+        default: "planning"
+    }
+    issuer: Url {
+        default: "https://id.planning.example/"
+    }
+}

@@ -69,7 +69,7 @@ pub(crate) fn desk(name: &str, test: &str) -> PathBuf {
     write(
         &root,
         "shared/providers/acme_couriers/v1/types/create_booking.jadpo",
-        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode\n}\n",
+        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode {\n        personal: PersonalData.contact\n    }\n}\n",
     );
     write(
         &root,
@@ -184,6 +184,11 @@ FAIL  a taken slot is reported
   reason: A scripted operation answers each call with the next scripted answer, so a call past the last means the code calls it more often than the test says; that call was answered with the generated default.
   next: Script an answer for every call of `couriers.bookings.create`, or find why the code calls it again (agent)
 
+  what ran: action book                      failed slot_gone
+              call couriers.bookings.create  failed slot_taken
+            action book
+              call couriers.bookings.create  answered
+  clock: 2000-01-01T00:00:00Z
   rule: test.fake_exhausted
   rerun: jadpo test domains/shipping/actions/book.test.jadpo:6 --seed 1
 
@@ -221,6 +226,9 @@ FAIL  a taken slot is reported
   reason: Each scripted answer is for a call the test expects, so one left over means the code calls the operation less often than the test says.
   next: Remove the answers no call takes, or find why the code doesn't call `couriers.bookings.create` (agent)
 
+  what ran: action book                      failed slot_gone
+              call couriers.bookings.create  failed slot_taken
+  clock: 2000-01-01T00:00:00Z
   rule: test.fake_unused
   rerun: jadpo test domains/shipping/actions/book.test.jadpo:6 --seed 1
 
@@ -323,7 +331,7 @@ fn a_secret_field_of_a_request_reads_as_redacted() {
     write(
         &root,
         "shared/providers/acme_couriers/v1/types/signed_booking.jadpo",
-        "/// A booking signed with the customer's key.\npublic type SignedBooking = Object {\n    postcode: Postcode\n    signing_key: ApiKey\n}\n",
+        "/// A booking signed with the customer's key.\npublic type SignedBooking = Object {\n    postcode: Postcode {\n        personal: PersonalData.contact\n    }\n    signing_key: ApiKey {\n        personal: none\n    }\n}\n",
     );
     write(
         &root,

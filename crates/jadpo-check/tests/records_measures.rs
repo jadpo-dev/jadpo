@@ -132,6 +132,43 @@ fn other_parts_are_checked_by_their_standards() {
         ["type.invalid_literal"],
         "a GTIN's check digit"
     );
+    // The systems and symbologies chunk L2a adds.
+    let literal = |body: &str| rules(&format!("function made() -> {body}\n"));
+    assert_eq!(
+        literal(
+            "ClothingSize {\n    return ClothingSize {\n        system: ClothingSizeSystem.fr\n        size: \"38\"\n    }\n}"
+        ),
+        NONE
+    );
+    assert_eq!(
+        literal(
+            "ShoeSize {\n    return ShoeSize {\n        system: ShoeSizeSystem.jp\n        size: \"26.5\"\n    }\n}"
+        ),
+        NONE
+    );
+    assert_eq!(
+        literal("Barcode {\n    return Barcode.code39 {\n        data: \"CODE 39\"\n    }\n}"),
+        NONE
+    );
+    assert_eq!(
+        literal("Barcode {\n    return Barcode.code39 {\n        data: \"code 39\"\n    }\n}"),
+        ["type.invalid_literal"],
+        "Code 39 has no lower-case letters"
+    );
+    assert_eq!(
+        literal("Barcode {\n    return Barcode.data_matrix {\n        data: \"Crème\"\n    }\n}"),
+        NONE
+    );
+    assert_eq!(
+        literal("Barcode {\n    return Barcode.pdf417 {\n        data: \"Crème\"\n    }\n}"),
+        ["type.invalid_literal"],
+        "PDF417's data is ASCII"
+    );
+    assert_eq!(
+        literal("Barcode {\n    return Barcode.aztec {\n        data: \"🍰\"\n    }\n}"),
+        ["type.invalid_literal"],
+        "an Aztec code's byte mode has no code for it"
+    );
     assert_eq!(
         rules(
             "function twice() -> DosageInstruction {\n    return DosageInstruction {\n        dose: Dose.mass {\n            amount: 500mg\n        }\n        route: RouteOfAdministration.oral\n        times: 0\n        per: 24h\n        as_needed: false\n    }\n}\n"

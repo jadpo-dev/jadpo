@@ -52,6 +52,15 @@ type WelcomeEmail = EmailMessage {
 Hello, {{ name }}.
 ```
 
+```jadpo check project=e-email-connection-required file=domains/accounts/entities/member.jadpo hidden migrate=initial
+use accounts/types { DisplayName }
+
+entity Member {
+    id: Uuid
+    name: DisplayName
+}
+```
+
 `domains/accounts/actions/welcome.jadpo`:
 
 ```jadpo check project=e-email-connection-required file=domains/accounts/actions/welcome.jadpo expect=email.connection_required
@@ -79,7 +88,7 @@ error: `WelcomeEmail` is emitted, but nothing sends email
   rule: email.connection_required
   help: https://jadpo.dev/docs/errors/email.connection_required
 
-check failed: 1 error, 5 files
+check failed: 1 error, 6 files
 ```
 
 `(agent)` at the end of the `next:` line means your coding agent can make
@@ -139,7 +148,7 @@ type WelcomeEmail = EmailMessage {
 Hello, {{ name }}.
 ```
 
-```jadpo check project=e-email-connection-required-fix file=domains/accounts/actions/welcome.jadpo hidden
+```jadpo check project=e-email-connection-required-fix file=domains/accounts/actions/welcome.jadpo hidden migrate=initial
 use accounts/types { DisplayName }
 use accounts/emails { WelcomeEmail }
 

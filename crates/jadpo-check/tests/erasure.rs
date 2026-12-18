@@ -547,7 +547,6 @@ fn a_persons_own_field_keeps_their_record_field_by_field() {
     assert_eq!(erasure.own[0].entity, 0);
     assert_eq!(erasure.own[0].retained, ["policy_number"]);
     assert_eq!(erasure.own[0].clears, ["email"], "the plan isn't marked");
-    assert!(erasure.unbuilt.is_empty());
 }
 
 #[test]
@@ -728,19 +727,13 @@ entity Household {{
     assert_eq!(problems(&parent), CLEAN);
 }
 
-/// The history an `audit:` keeps would still hold what erasure clears, so
-/// keeping an audited person's record isn't built yet.
+/// Erasure keeps an audited person's record field by field, and its
+/// history with `<erased>` in place of what it clears (area 16, "Erasure
+/// and the records it keeps"; chunk B16).
 #[test]
-fn keeping_an_audited_persons_record_is_not_built_yet() {
+fn keeping_an_audited_persons_record_checks() {
     let source = CUSTOMER.replace("    person: true", "    audit: {}\n\n    person: true");
-    let found = problems(&source);
-    assert!(
-        found.contains(
-            &"main.jadpo toolchain.not_built_yet: Erasing a `Customer` here isn't built yet"
-                .to_string()
-        ),
-        "{found:?}"
-    );
+    assert_eq!(problems(&source), CLEAN);
 }
 
 /// A person whose records a customer's household belongs to.

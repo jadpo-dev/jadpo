@@ -1,6 +1,6 @@
 # `email.template_value_invalid`
 
-An email template writes out a value that isn't text, a number or an enum with wording, such as a date.
+An email's or a document's template writes out a value that isn't text, a number or an enum with wording, such as a date.
 
 ## Why Jadpo refuses it
 

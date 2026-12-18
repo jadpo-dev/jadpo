@@ -9,7 +9,11 @@
 //!
 //! - **Its state** is a row of `jadpo_circuit_breakers` in the store whose
 //!   deliveries it holds, so it holds across processes and on Workers,
-//!   every change one conditional statement.
+//!   every change one conditional statement. On D1, which runs no write
+//!   inside a `WITH` (chunk Q20c), closing a breaker is two: [`CLOSE`],
+//!   then [`release_held_sql`] for the breaker it closed; what a crash between
+//!   them leaves held, the sweep releases, as it does what a release
+//!   racing a hold leaves.
 //! - **What counts.** A delivery attempt counts once per connection its
 //!   run called through, by how the last such call ended, and only a call
 //!   to the connection's own driver ([`Source::Live`]): one that found the
@@ -60,8 +64,10 @@ pub const PROBING: &str = "probing";
 /// The state a delivery is left in while a breaker holds it.
 pub const HELD: &str = "held";
 
-/// The breakers of connections `$1`.
-pub const READ: &str = "SELECT \"connection\", \"state\", \"failures\", \"probe_at\", \"probe_until\", \"pauses\" FROM \"jadpo_circuit_breakers\" WHERE \"connection\" = ANY($1::text[])";
+/// The breakers of connections `$1`, read after a delivery's claim on a
+/// store that runs no write inside a `WITH` (D1; chunk Q20c), where
+/// [`crate::outbox::claim_breakers_sql`] reads them with it.
+pub const READ: &str = "SELECT \"connection\", \"state\", \"failures\", \"probe_at\", \"probe_until\", \"pauses\" FROM \"jadpo_circuit_breakers\" WHERE \"connection\" = ANY($1::text[]) ORDER BY \"connection\"";
 
 /// Makes delivery `$2` the probe of connection `$1`'s breaker at `$4`,
 /// its claim lasting until `$3`: once its pause has passed, or the last
@@ -82,7 +88,7 @@ pub const FAILED: &str = "INSERT INTO \"jadpo_circuit_breakers\" AS \"b\" (\"con
 
 /// How long a delivery released at `$2` was held, added to what it was
 /// held before: what its `within:` doesn't count.
-const HELD_MS: &str = "COALESCE(\"held_ms\", 0) + GREATEST(0, (extract(epoch FROM ($2::timestamptz - COALESCE(\"held_since\", $2::timestamptz))) * 1000)::bigint)";
+const HELD_MS: &str = "COALESCE(\"held_ms\", 0) + GREATEST(0, round(extract(epoch FROM ($2::timestamptz - COALESCE(\"held_since\", $2::timestamptz))) * 1000)::bigint)";
 
 /// Closes connection `$1`'s breaker at `$2` after a call its provider
 /// answered, ending the run, and releases every delivery it held:
@@ -91,6 +97,20 @@ const HELD_MS: &str = "COALESCE(\"held_ms\", 0) + GREATEST(0, (extract(epoch FRO
 pub fn succeeded_sql() -> String {
     format!(
         "WITH \"b\" AS (UPDATE \"jadpo_circuit_breakers\" SET \"state\" = 'closed', \"failures\" = 0, \"opened_at\" = NULL, \"pauses\" = 0, \"probe_at\" = NULL, \"probe_id\" = NULL, \"probe_until\" = NULL, \"alerted_at\" = NULL WHERE \"connection\" = $1 AND (\"state\" <> 'closed' OR \"failures\" > 0) RETURNING \"connection\"), \"d\" AS (UPDATE \"jadpo_deliveries\" SET \"status\" = 'pending', \"next_attempt_at\" = $2, \"held_ms\" = {HELD_MS}, \"held_for\" = NULL, \"held_since\" = NULL WHERE \"status\" = 'held' AND \"held_for\" IN (SELECT \"connection\" FROM \"b\") RETURNING \"id\") SELECT (SELECT count(*) FROM \"b\"), (SELECT count(*) FROM \"d\")"
+    )
+}
+
+/// [`succeeded_sql`]'s first half, on a store that runs no write inside
+/// a `WITH` (D1; chunk Q20c): closes connection `$1`'s breaker after a
+/// call its provider answered, ending the run. The connection, when it
+/// closed one.
+pub const CLOSE: &str = "UPDATE \"jadpo_circuit_breakers\" SET \"state\" = 'closed', \"failures\" = 0, \"opened_at\" = NULL, \"pauses\" = 0, \"probe_at\" = NULL, \"probe_id\" = NULL, \"probe_until\" = NULL, \"alerted_at\" = NULL WHERE \"connection\" = $1 AND (\"state\" <> 'closed' OR \"failures\" > 0) RETURNING \"connection\"";
+
+/// [`succeeded_sql`]'s second half: releases at `$2` every delivery
+/// connection `$1`'s breaker held, `pending`, due at once.
+pub fn release_held_sql() -> String {
+    format!(
+        "UPDATE \"jadpo_deliveries\" SET \"status\" = 'pending', \"next_attempt_at\" = $2, \"held_ms\" = {HELD_MS}, \"held_for\" = NULL, \"held_since\" = NULL WHERE \"status\" = 'held' AND \"held_for\" = $1 RETURNING \"id\""
     )
 }
 
@@ -106,7 +126,7 @@ pub const PROBE_UNUSED: &str = "UPDATE \"jadpo_circuit_breakers\" SET \"state\" 
 /// once.
 pub fn wake_sql() -> String {
     format!(
-        "UPDATE \"jadpo_deliveries\" AS \"d\" SET \"status\" = 'pending', \"next_attempt_at\" = $1, \"held_ms\" = {}, \"held_for\" = NULL, \"held_since\" = NULL WHERE \"d\".\"status\" = 'held' AND (NOT EXISTS (SELECT 1 FROM \"jadpo_circuit_breakers\" AS \"b\" WHERE \"b\".\"connection\" = \"d\".\"held_for\" AND \"b\".\"state\" <> 'closed') OR \"d\".\"id\" IN (SELECT DISTINCT ON (\"h\".\"held_for\") \"h\".\"id\" FROM \"jadpo_deliveries\" AS \"h\" JOIN \"jadpo_circuit_breakers\" AS \"b\" ON \"b\".\"connection\" = \"h\".\"held_for\" WHERE \"h\".\"status\" = 'held' AND ((\"b\".\"state\" = 'open' AND \"b\".\"probe_at\" <= $1) OR (\"b\".\"state\" = 'probing' AND (\"b\".\"probe_until\" IS NULL OR \"b\".\"probe_until\" <= $1))) ORDER BY \"h\".\"held_for\", \"h\".\"held_since\", \"h\".\"id\")) RETURNING \"d\".\"id\"",
+        "UPDATE \"jadpo_deliveries\" AS \"d\" SET \"status\" = 'pending', \"next_attempt_at\" = $1, \"held_ms\" = {}, \"held_for\" = NULL, \"held_since\" = NULL WHERE \"d\".\"status\" = 'held' AND (NOT EXISTS (SELECT 1 FROM \"jadpo_circuit_breakers\" AS \"b\" WHERE \"b\".\"connection\" = \"d\".\"held_for\" AND \"b\".\"state\" <> 'closed') OR \"d\".\"id\" IN (SELECT (SELECT \"h\".\"id\" FROM \"jadpo_deliveries\" AS \"h\" WHERE \"h\".\"held_for\" = \"b\".\"connection\" AND \"h\".\"status\" = 'held' ORDER BY \"h\".\"held_since\", \"h\".\"id\" LIMIT 1) FROM \"jadpo_circuit_breakers\" AS \"b\" WHERE (\"b\".\"state\" = 'open' AND \"b\".\"probe_at\" <= $1) OR (\"b\".\"state\" = 'probing' AND (\"b\".\"probe_until\" IS NULL OR \"b\".\"probe_until\" <= $1)))) RETURNING \"d\".\"id\"",
         HELD_MS
             .replace("$2", "$1")
             .replace("\"held_", "\"d\".\"held_")
@@ -334,12 +354,21 @@ pub(crate) async fn record(
             // the delivery ran closes on its answer too (area 12; chunk
             // 7.9c). A closed breaker with no run is left as it is.
             Called::Answered => {
-                let _ = database
-                    .query_once(
-                        &succeeded_sql(),
-                        &[SqlValue::Text(connection.clone()), micros(now)],
-                    )
-                    .await;
+                let params = [SqlValue::Text(connection.clone()), micros(now)];
+                if !database.speaks_sqlite() {
+                    let _ = database.query_once(&succeeded_sql(), &params).await;
+                    continue;
+                }
+                // D1 runs no write inside a `WITH`: the breaker is closed,
+                // then what it held released; what a crash between the two
+                // leaves held, the sweep releases ([`wake_sql`]).
+                let closed = database
+                    .query_once(CLOSE, &params[..1])
+                    .await
+                    .is_ok_and(|rows| !rows.is_empty());
+                if closed {
+                    let _ = database.query_once(&release_held_sql(), &params).await;
+                }
             }
         }
     }

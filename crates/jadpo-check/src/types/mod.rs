@@ -15,6 +15,13 @@ pub fn holds_file(lookup: &crate::lookups::Lookup<'_>, ty: &ty::Ty) -> bool {
     decl::held_file(lookup, ty, &mut Vec::new()).is_some()
 }
 
+/// Whether a value of `ty` is or holds a `PasswordHash`, however deep: what
+/// an audited entity's history keeps as having changed, never as itself
+/// (area 16, "Personal data in a history"; chunk B16).
+pub fn holds_password_hash(lookup: &crate::lookups::Lookup<'_>, ty: &ty::Ty) -> bool {
+    decl::holds_password_hash(lookup, ty, &mut Vec::new())
+}
+
 /// The members of object type `ty`, by their spellings on the wire, that a
 /// body of parts sends as files (area 11, "How provider calls are made";
 /// chunk K2): each field holding `Bytes`, `FileContents` or a `File`, or
@@ -44,6 +51,7 @@ pub fn file_members(lookup: &crate::lookups::Lookup<'_>, ty: &ty::Ty) -> Vec<Str
 pub(crate) mod across;
 mod body;
 mod connections;
+mod d1;
 pub(crate) mod decl;
 mod facts;
 mod formats;
@@ -79,17 +87,19 @@ pub(crate) fn is_feature_type(name: &str) -> bool {
     name == jadpo_std::standard::geo::FEATURE
         || name == jadpo_std::standard::geo::FEATURE_COLLECTION
 }
+pub use d1::d1_order_problems;
 pub use facts::{
     BodyFacts, Fact, Write, body_facts, fact_of, facts_at, named, resolve, run_places,
 };
 pub use loading::{Decided, Loading, Loads, file_loading, has_isolation, isolation};
+pub(crate) use outside::children as site_children;
 pub use outside::{Outside, call_order_problems, outside_calls};
 pub use read_only::{Change, NotReadOnly, not_read_only, read_only_problems};
 pub use recursion::{Cycles, action_calls, action_cycles, recursion_problems};
 pub use rules::{CONSTRAINTS, Const, FIELD_SETTINGS, Num, Rules, show as show_number};
 pub use shape::{
     COPY_LINES, DECODE, ENCODE, FieldsBase, Line, REPLY, Shape, ShapeKind, WIRE, WIRE_NAME,
-    is_wire_name, looks_like_type, type_shapes, variant_block,
+    is_wire_name, looks_like_type, shape, type_shapes, variant_block,
 };
 pub use signatures::{Callables, Sig, callables};
 pub use steps::{

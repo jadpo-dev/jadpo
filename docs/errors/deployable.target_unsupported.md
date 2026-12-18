@@ -7,8 +7,8 @@ A deployable reaches something its target can't run.
 A deployable is held to what it reaches, from the routes of the APIs it
 serves and the background work it runs. Some of that can't work on its
 target: a Worker has no disk, runs no service beside the app and can't send
-mail on port 25, and only a Worker receives a Cloudflare queue or counts in
-Cloudflare's rate-limiting binding. Catching it here means the app doesn't
+mail on port 25, and only a Worker receives or publishes to a Cloudflare
+queue or counts in Cloudflare's rate-limiting binding. Catching it here means the app doesn't
 fail in production, the first time a request gets that far.
 
 Jadpo won't pick the replacement for you, since it decides where your data

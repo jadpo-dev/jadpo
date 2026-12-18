@@ -192,10 +192,14 @@ pub fn file_loading(db: &dyn Db, project: Project, file: File) -> BTreeMap<Key, 
                 // (area 12).
                 Fact::Function(_)
                 | Fact::Session(_)
+                | Fact::Webhooks(..)
                 | Fact::Emits(_)
                 | Fact::Batch(_)
                 | Fact::Runs(_)
-                | Fact::Uploads(_) => {}
+                | Fact::Uploads(_)
+                // A redeemed invitation is gone, so no later write rests
+                // on the copy it gave back (chunk F3).
+                | Fact::Redeems(_) => {}
             }
         }
         out.insert(key, loading);

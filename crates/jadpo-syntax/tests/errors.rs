@@ -986,3 +986,23 @@ fn a_statement_as_an_arms_result_is_written_in_a_block() {
     assert_eq!(error.rule.id, "syntax.expected_expression");
     assert_eq!(covered, "return");
 }
+
+#[test]
+fn a_map_literal_gives_every_entry_a_key() {
+    // A map's later entry without its key's `:`.
+    let text = "function f() -> Charges {\n    return [\"rye\": 450, \"bap\"]\n}\n";
+    let (error, covered) = one_error(text);
+    assert_eq!(error.rule.id, "syntax.unexpected_token");
+    assert_eq!(error.message, "Expected `:` after this key");
+    assert_eq!(covered, "]");
+    // A list's later item with one.
+    let text = "function f() -> Loaves {\n    return [\"rye\", \"bap\": 450]\n}\n";
+    let (error, covered) = one_error(text);
+    assert_eq!(error.message, "A list item can't have a key");
+    assert_eq!(covered, ":");
+    // An entry with no value.
+    let text = "function f() -> Charges {\n    return [\"rye\": ]\n}\n";
+    let (error, covered) = one_error(text);
+    assert_eq!(error.message, "Expected this entry's value");
+    assert_eq!(covered, "]");
+}

@@ -1,0 +1,6 @@
+use planning/entities { Todo }
+
+/// A todo in a list.
+type TodoRow = Output {
+    pick: [Todo.id, Todo.title]
+}

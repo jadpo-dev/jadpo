@@ -1,0 +1,4 @@
+/// The PDF printed, its bytes in Base64.
+public type RenderedPdf = Object {
+    pdf: Bytes
+}

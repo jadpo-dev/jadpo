@@ -122,6 +122,7 @@ provider {{
 public type ParcelLookup = Object {
     parcel_id: ParcelId {
         wire_name: "parcelId"
+        personal: none
     }
 }
 "#
@@ -325,6 +326,155 @@ fn load(name: &str, sandbox: &str) -> Option<Loaded> {
     })
 }
 
+/// The shipping app with its `main` store on D1 and a schedule, as chunk
+/// Q20c runs it: `hourly_dispatch` ships parcel `p-8` each hour, as the
+/// system, and `track` notes each parcel it finds, so each delivery keeps
+/// a handled record.
+fn files_on_d1(sandbox: &str) -> Vec<(&'static str, String)> {
+    let mut files = files(sandbox);
+    for (path, text) in &mut files {
+        match *path {
+            "app.jadpo" => {
+                *text = text.replace(
+                    "    connections: {\n",
+                    "    schedules: {\n        store: main\n        trigger: ScheduleTrigger.external\n    }\n    connections: {\n        main: {\n            driver: Driver.d1\n        }\n",
+                );
+            }
+            "domains/shipping/entities/shipment.jadpo" => {
+                *text = text.replace(
+                    "create: [Access.public]",
+                    "create: [Access.public, Access.system]",
+                );
+            }
+            // Each lookup is noted, so its delivery's handled record is
+            // kept with the note, for the sweep to delete.
+            "domains/shipping/actions/track.jadpo" => {
+                *text = text
+                    .replace(
+                        "use shipping/failures { ParcelMissing }",
+                        "use shipping/entities { Sighting }\nuse shipping/failures { ParcelMissing }",
+                    )
+                    .replace(
+                        "    return attempt couriers.parcels.get(AcmeCouriers.ParcelLookup {\n        parcel_id: parcel\n    }) {\n        parcel_unknown: ParcelMissing\n    }\n",
+                        "    var found: AcmeCouriers.Parcel = attempt couriers.parcels.get(AcmeCouriers.ParcelLookup {\n        parcel_id: parcel\n    }) {\n        parcel_unknown: ParcelMissing\n    }\n    Sighting.create {\n        set: {\n            parcel: parcel\n        }\n    }\n    return found\n",
+                    );
+                assert!(text.contains("Sighting.create"), "{text}");
+            }
+            _ => {}
+        }
+    }
+    files.push((
+        "domains/shipping/entities/sighting.jadpo",
+        r#"use shared/providers/acme_couriers
+
+/// A parcel looked up at the courier.
+entity Sighting {
+    id: Uuid
+    parcel: AcmeCouriers.ParcelId
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
+}
+"#
+        .to_string(),
+    ));
+    files.push((
+        "domains/shipping/actions/dispatch.jadpo",
+        r#"use shipping/entities { Shipment }
+use shipping/events { Shipped }
+
+/// Ships the hour's parcel.
+action dispatch() -> Unit {
+    var shipment: Shipment = Shipment.create {
+        set: {
+            parcel: "p-8"
+        }
+    }
+    emit Shipped {
+        parcel: shipment.parcel
+    }
+}
+"#
+        .to_string(),
+    ));
+    files.push((
+        "domains/shipping/schedules/hourly_dispatch.jadpo",
+        r#"use shipping/actions { dispatch }
+
+/// Ships a parcel every hour.
+schedule hourly_dispatch {
+    every: 1h
+    run: dispatch()
+}
+"#
+        .to_string(),
+    ));
+    files
+}
+
+/// [`files_on_d1`] made in `name`, migrated, checked and given a database
+/// of its own on the local D1.
+struct OnD1 {
+    program: Program,
+    _databases: jadpo_test::database::TestDatabases,
+    url: String,
+    tables: jadpo_std::sqlite::Tables,
+}
+
+fn load_on_d1(name: &str, sandbox: &str) -> OnD1 {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("circuit-breaker-d1-{name}"));
+    let _ = fs::remove_dir_all(&root);
+    for (path, text) in files_on_d1(sandbox) {
+        write(&root, path, &text);
+    }
+    for args in [
+        &["migrate", "new", "initial"][..],
+        &["records", "update"],
+        &["check"],
+    ] {
+        let out = jadpo(&root, T0, args);
+        assert_eq!(out.code, 0, "{args:?}: {}{}", out.stdout, out.stderr);
+    }
+    let loaded = jadpo_db::load(&root);
+    let steps = jadpo_check::data::migrations::store_steps(
+        jadpo_check::data::migrations::migrations(&loaded.db, loaded.project),
+    );
+    let prepared = Prepared::load(&loaded.db, loaded.project).unwrap_or_else(|problems| {
+        panic!(
+            "the project checks: {:?}",
+            problems.iter().map(|p| &p.message).collect::<Vec<_>>()
+        )
+    });
+    let variables = |name: &str| -> Option<String> {
+        match name {
+            "COURIERS_API_KEY" => Some("ck_test_123".into()),
+            "COURIERS_ENVIRONMENT" => Some("sandbox".into()),
+            _ => None,
+        }
+    };
+    let values = prepared
+        .config(
+            &variables,
+            jadpo_runtime::config::Mode::Environment,
+            &|_: &mut [u8]| false,
+        )
+        .unwrap_or_else(|problems| panic!("the settings read: {problems:?}"));
+    let program = Program::new(prepared).with_config(&values);
+    let d1 = jadpo_test::database::d1_stores(program.plan().connections());
+    let tables = d1.get("main").expect("`main` is on D1").clone();
+    let databases = jadpo_test::database::TestDatabases::new(steps, false).with_d1(d1);
+    let copy = databases.acquire().expect("a test database");
+    let (_, url) = copy.stores.get("main").expect("main").clone();
+    OnD1 {
+        program,
+        _databases: databases,
+        url,
+        tables,
+    }
+}
+
 /// The courier's answer for a parcel it knows.
 const FOUND: &str = r#"{"id": "p-1", "status": "out_for_delivery"}"#;
 
@@ -376,8 +526,8 @@ fn in_state(rows: &[(String, String, i32)], status: &str) -> usize {
 }
 
 /// The `couriers` breaker's state, failures in a row and next probe.
-async fn breaker(
-    harness: &Harness<jadpo_host_native::Postgres>,
+async fn breaker<D: jadpo_runtime::Database>(
+    harness: &Harness<D>,
 ) -> Option<(String, i32, Option<i64>)> {
     harness
         .rows(
@@ -930,5 +1080,131 @@ fn a_release_racing_a_waiting_hold_is_recovered_without_spending_an_attempt() {
         harness.store().query_once(&wake,&[SqlValue::Timestamp((T0+5000)*1000)]).await.unwrap();
         assert_eq!(harness.rows("SELECT status,attempts,held_ms,held_for,held_since FROM jadpo_deliveries").await,
             vec![vec![SqlValue::Text("pending".into()),SqlValue::Int4(0),SqlValue::Int8(5000),SqlValue::Null(jadpo_runtime::SqlType::Text),SqlValue::Null(jadpo_runtime::SqlType::Timestamp)]]);
+    });
+}
+
+/// The same outage with the store on D1 (area 5, "Actions on D1"; chunk
+/// Q20c), and the tick around it: the first tick keeps the schedule's
+/// state; five refused deliveries open the breaker and the next are held;
+/// a tick raises the alert once; a refused probe holds them longer and
+/// one that succeeds closes the breaker and releases them, each delivered.
+/// An hour on, the tick runs the schedule under its lease and delivers
+/// what it emitted; a day after that, the events every subscriber had go
+/// with their deliveries and handled records.
+#[test]
+fn on_d1_a_schedule_runs_and_deliveries_are_held_released_and_swept() {
+    jadpo_interp::on_large_stack(on_d1_on_its_stack).expect("a thread");
+}
+
+fn on_d1_on_its_stack() {
+    use jadpo_runtime::schedules::Ran;
+    const HOUR: i64 = 3_600 * SECOND;
+    let provider = FakeProvider::start();
+    let loaded = load_on_d1("held", &provider.url);
+    let store = jadpo_drivers::d1::D1::new(
+        jadpo_test::local_d1::client(&loaded.url),
+        loaded.tables.clone(),
+    );
+    let harness = Harness::new(store).at(T0).random_from(0);
+    let host = faked(&harness);
+    let program = &loaded.program;
+    let runtime = Runtime::new().expect("runtime");
+    for _ in 0..6 * TRIES {
+        provider.answer(503, "");
+    }
+    for _ in 0..9 {
+        provider.answer(200, FOUND);
+    }
+    runtime.block_on(async {
+        let first = tick(program, &host, T0).await;
+        assert!(first.due.is_empty(), "{:?}", first.due);
+        assert!(first.problems.is_empty(), "{:?}", first.problems);
+
+        for n in 1..=7 {
+            let work = ship(&harness, &host, program, &format!("p-{n}")).await;
+            run_deferred(program, &host, work).await;
+        }
+        assert_eq!(provider.requests().len(), 5 * TRIES, "only five sent");
+        let rows = deliveries(&harness).await;
+        assert_eq!(in_state(&rows, "pending"), 5, "{rows:?}");
+        assert_eq!(in_state(&rows, "held"), 2, "{rows:?}");
+        assert_eq!(
+            breaker(&harness).await,
+            Some(("open".to_string(), 5, Some(T0 + 60 * SECOND)))
+        );
+
+        harness.set_now(T0 + 30 * SECOND);
+        let ticked = tick(program, &host, T0 + 30 * SECOND).await;
+        assert!(ticked.problems.is_empty(), "{:?}", ticked.problems);
+        assert_eq!(in_state(&deliveries(&harness).await, "held"), 7);
+        let alerts: Vec<_> = ticked
+            .raised
+            .iter()
+            .filter(|alert| matches!(alert.kind, AlertKind::ConnectionUnavailable { .. }))
+            .collect();
+        assert_eq!(alerts.len(), 1, "{:?}", ticked.raised);
+        harness.set_now(T0 + 31 * SECOND);
+        let again = tick(program, &host, T0 + 31 * SECOND).await;
+        assert!(again.raised.is_empty(), "{:?}", again.raised);
+
+        harness.set_now(T0 + 61 * SECOND);
+        tick(program, &host, T0 + 61 * SECOND).await;
+        assert_eq!(provider.requests().len(), 6 * TRIES, "one probe sent");
+        assert_eq!(
+            breaker(&harness).await,
+            Some(("open".to_string(), 6, Some(T0 + 181 * SECOND)))
+        );
+        // The probe's retry, due while the breaker is still open, is held.
+        harness.set_now(T0 + 130 * SECOND);
+        tick(program, &host, T0 + 130 * SECOND).await;
+        assert_eq!(in_state(&deliveries(&harness).await, "held"), 7);
+
+        harness.set_now(T0 + 661 * SECOND);
+        tick(program, &host, T0 + 661 * SECOND).await;
+        assert_eq!(provider.requests().len(), 6 * TRIES + 1, "a second probe");
+        assert_eq!(
+            breaker(&harness).await,
+            Some(("closed".to_string(), 0, None))
+        );
+        harness.set_now(T0 + 662 * SECOND);
+        tick(program, &host, T0 + 662 * SECOND).await;
+        let rows = deliveries(&harness).await;
+        assert_eq!(in_state(&rows, "succeeded"), 7, "{rows:?}");
+        let attempts: i32 = rows.iter().map(|(_, _, attempts)| attempts).sum();
+        assert_eq!(attempts, 13, "none spent on being held: {rows:?}");
+
+        harness.set_now(T0 + HOUR);
+        let hourly = tick(program, &host, T0 + HOUR).await;
+        assert!(hourly.problems.is_empty(), "{:?}", hourly.problems);
+        assert_eq!(hourly.due.len(), 1, "{:?}", hourly.due);
+        assert_eq!(hourly.due[0].ran, Ran::Succeeded { events: 1 });
+        assert_eq!(in_state(&deliveries(&harness).await, "succeeded"), 8);
+        assert_eq!(
+            harness
+                .rows("SELECT \"outcome\" FROM \"jadpo_schedule_runs\"")
+                .await,
+            [vec![SqlValue::Text("succeeded".into())]]
+        );
+
+        let later = T0 + HOUR + 24 * HOUR + 60 * SECOND;
+        harness.set_now(later);
+        let day = tick(program, &host, later).await;
+        assert!(day.problems.is_empty(), "{:?}", day.problems);
+        assert_eq!(day.deleted.events, 8, "{:?}", day.deleted);
+        assert_eq!(day.deleted.handled, 8, "{:?}", day.deleted);
+        // The run this tick made is too new to go.
+        for (table, left) in [
+            ("jadpo_outbox", 1),
+            ("jadpo_deliveries", 1),
+            ("jadpo_handled_deliveries", 1),
+        ] {
+            assert_eq!(
+                harness
+                    .count(&format!("SELECT count(*) FROM \"{table}\""))
+                    .await,
+                left,
+                "{table}"
+            );
+        }
     });
 }

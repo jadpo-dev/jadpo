@@ -620,9 +620,16 @@ impl TypeTable {
         let derived = deriver.done;
         let cyclic = deriver.cyclic;
         let placeholder = |raw: &RawField| FieldDef {
+            // A record's version is kept by Jadpo as a generated field is
+            // (area 6, "A change made from an old copy"; chunk Q16).
+            // A total is kept by the runtime from the records it counts
+            // (area 5, "Totals the runtime keeps"; chunk Q17).
             generated: matches!(
                 &raw.source,
-                Source::Written { settings, .. } if settings.iter().any(|(key, _)| key == "generated")
+                Source::Written { settings, ty } if settings.iter().any(|(key, _)| key == "generated" || key == "total")
+                    || matches!(ty, TypeRef::Path(names, args)
+                        if args.is_empty() && names.len() == 1
+                            && names[0] == jadpo_std::Builtin::RecordVersion.name())
             ),
             name: raw.name.clone(),
             declared: Ty::Error,
@@ -1327,6 +1334,11 @@ pub trait TypeView {
                 // (chunk 5.5s2).
                 Ty::Named(name) if name == jadpo_std::standard::ai::VECTOR => {
                     return Subject::Vector;
+                }
+                // The standard `PhoneNumber`, whose regions and kinds
+                // `countries:` and `kinds:` narrow (chunk T10).
+                Ty::Named(name) if name == jadpo_std::standard::phones::PHONE_NUMBER.name => {
+                    return Subject::PhoneNumber;
                 }
                 Ty::Field(host, path) => match self.field(host, path) {
                     Some(field) => current = field.declared.strip_nullable().clone(),

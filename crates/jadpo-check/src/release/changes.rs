@@ -23,6 +23,9 @@ pub enum Change {
     NewFailure,
     NewHost,
     PersonalDataSent,
+    /// A field that was marked with a category now labelled `personal:
+    /// none` (area 15, "What a package sends").
+    MarkedNotPersonal,
     BehaviourChanged,
 }
 
@@ -36,6 +39,7 @@ impl Change {
             Change::NewFailure => "new_failure",
             Change::NewHost => "new_host",
             Change::PersonalDataSent => "personal_data_sent",
+            Change::MarkedNotPersonal => "marked_not_personal",
             Change::BehaviourChanged => "behaviour_changed",
         }
     }
@@ -49,6 +53,7 @@ impl Change {
             Change::NewFailure => "new failure",
             Change::NewHost => "new host",
             Change::PersonalDataSent => "personal data",
+            Change::MarkedNotPersonal => "not personal",
             Change::BehaviourChanged => "behaviour changed",
         }
     }
@@ -96,6 +101,9 @@ impl ChangeEntry {
             Change::NewHost => format!("new host `{detail}`"),
             Change::PersonalDataSent => {
                 format!("personal data sent by {kind} `{name}`: {detail}")
+            }
+            Change::MarkedNotPersonal => {
+                format!("marked not personal by {kind} `{name}`: {detail}")
             }
             Change::BehaviourChanged => format!("behaviour changed `{name}`: {detail}"),
         }
@@ -211,7 +219,9 @@ fn new_host<'a>(kind: &str, line: &'a str) -> Option<&'a str> {
 }
 
 /// Each personal-data field going to a host it didn't reach in the last
-/// release, once per field and host, on the first operation that sends it.
+/// release, once per field and host, on the first operation that sends it,
+/// and each field the last release marked with a category now labelled
+/// `personal: none`, once per field (area 15, "What a package sends").
 /// With no facts of the last release (a release this compiler can't read),
 /// everything counts as new, so nothing is hidden.
 pub fn personal_data_changes(before: Option<&Facts>, now: &Facts) -> Vec<ChangeEntry> {
@@ -237,6 +247,27 @@ pub fn personal_data_changes(before: Option<&Facts>, now: &Facts) -> Vec<ChangeE
             Change::PersonalDataSent,
             Some(format!("{} to {}", sent.field, sent.host)),
         ));
+    }
+    let mut moved: Vec<&str> = Vec::new();
+    for none in &now.not_personal {
+        if moved.contains(&none.field.as_str()) {
+            continue;
+        }
+        let was = before.and_then(|facts| {
+            facts
+                .personal_data
+                .iter()
+                .find(|sent| sent.field == none.field && !sent.categories.is_empty())
+        });
+        if let Some(was) = was {
+            moved.push(&none.field);
+            out.push(ChangeEntry::new(
+                &none.operation,
+                "operation",
+                Change::MarkedNotPersonal,
+                Some(format!("{}, was {}", none.field, was.categories.join(", "))),
+            ));
+        }
     }
     out
 }

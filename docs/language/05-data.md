@@ -19,8 +19,8 @@ is needed.
 ## Stores
 <!-- topic: stores -->
 
-A store is somewhere your app keeps records: a PostgreSQL database, or a
-Redis server. Every entity lives in exactly one store, `main` unless its
+A store is somewhere your app keeps records: a PostgreSQL database, a D1
+database on Cloudflare, or a Redis server. Every entity lives in exactly one store, `main` unless its
 file says `store: <name>`. With no database declared, `main` is a
 PostgreSQL database and you don't declare it yourself. Anything your app
 never saves is a `type`, not an entity.
@@ -99,11 +99,11 @@ of the type its driver needs: `url: config.database_url`, with
 `jadpo migrate apply` and `jadpo migrate status` read it from the
 environment, then `.env.local`, or take the URL with `--url`. A
 connection's other settings are described under
-[External services](11-integrations.md).
+[External services](11-integrations.md). A D1 store has no address
+([Actions on D1](#actions-on-d1)).
 
 Not built yet: the "only once something needs one" part, which comes with
-the first feature that can run without a database, and the D1 driver
-([Actions on D1](#actions-on-d1)).
+the first feature that can run without a database.
 
 ### PostgreSQL over TLS
 
@@ -365,9 +365,95 @@ from `JADPO_HYPERDRIVE_<variable>`
 
 Not built yet: checking a configuration's caching on a real deploy.
 
-### Actions on D1
+## Actions on D1
+<!-- topic: actions-on-d1 -->
 
-D1 is Cloudflare's SQLite database. It has no interactive transaction: it
+D1 is Cloudflare's SQLite database. A connection with `driver: Driver.d1`
+keeps a store's records in one, and takes no other key:
+
+```jadpo check project=d1-store file=app.jadpo
+// app.jadpo in an app that keeps its records in D1
+application {
+    connections: {
+        main: {
+            driver: Driver.d1
+        }
+    }
+}
+```
+
+On Cloudflare the Worker reaches the database through a D1 binding named
+after the connection in capitals, `MAIN` for `main`, which `jadpo build`
+writes into the Wrangler file ([The Wrangler
+file](14-tooling.md#the-wrangler-file)). Only a Worker can reach D1, so a
+native deployable that keeps records in a D1 store is refused when it is
+checked (`deployable.target_unsupported`).
+
+**On your machine.** `jadpo dev`, `jadpo test` and `jadpo migrate` run a D1
+store on workerd's own local D1, the SQLite engine D1 runs, on the workerd
+Jadpo already runs Workers tests on, so there is nothing else to install.
+`jadpo dev` and `jadpo migrate` keep each store's database under
+`.jadpo/d1/`, named after its connection. Each test gets a fresh database
+of its own, removed when the run ends.
+
+**The same statements, in SQLite.** A D1 store runs the statements a
+PostgreSQL store runs, translated to SQLite in one place, so a query reads
+and writes the same on both, and [`jadpo sql`](14-tooling.md#jadpo-sql)
+shows what D1 is sent. SQLite keeps fewer types, so a `Bool` is kept as 0
+or 1, a `Uuid` as its lower-case text, an `Instant` as ISO text to the
+millisecond, a list as JSON text, `Bytes` as a blob, and a `Decimal` or a
+structured value as text. A refusal is named as on PostgreSQL, by the
+unique rule, check or reference it broke.
+
+**Its migrations.** `jadpo migrate new` writes a D1 store's statements in
+SQLite to `sqlite.sql`, beside `snapshot.json`. A project whose stores
+are all on D1 has no `postgres.sql`. A migration creates a table whole,
+with its keys, references and checks, creates or drops an index, and adds
+a column that may be empty or has a default as PostgreSQL would.
+
+- **A table made again.** SQLite changes anything else in a table it
+  holds, such as a column that becomes required, a changed type or a
+  check, only by making the table again, so the migration does: it
+  creates the table under another name, copies every row with its row
+  version, drops the old one, renames the new and makes its indexes
+  again. A table whose references reach one made again is made again
+  with it, so dropping the old one deletes none of its rows, and
+  references are checked once the migration's statements have all run.
+- **A backfill, in Jadpo.** A backfill is worked out in Jadpo, as on
+  PostgreSQL when it has no SQL form
+  ([How a backfill runs](#how-a-backfill-runs)): each row is read with
+  its row version and its new value written in the migration's batch,
+  held to the version it was read at. A changed type moves the field to
+  a new column, filled this way before its table is made again with the
+  column required.
+- **One batch.** `jadpo migrate apply` applies each migration as one
+  batch with its record in `jadpo_migrations`, so it is applied whole or
+  not at all. A row another request changed while the batch was made
+  makes it again, at most three times.
+- **The checks SQLite can hold.** A table holds a column's variants, an
+  integer's or a real's bounds, a text's or bytes' lengths, and a rule
+  across fields with an exact SQL form
+  ([Rules across an entity's fields](#rules-across-an-entitys-fields))
+  that reads no decimal. A decimal is text on SQLite, which would compare
+  it as text, so its bounds, and a rule that reads one, are the
+  application's alone, as a pattern is.
+- **A type that allows less, in Jadpo.** When a field's type allows
+  less than it did, such as an `Int` whose `max:` is lowered, each
+  stored value is read with its row version and checked in Jadpo with
+  the field's rules now, since SQLite keeps a decimal as text and holds
+  no pattern. Those it refuses get the decision's value
+  ([Changing what a field allows](#changing-what-a-field-allows)),
+  written in the migration's batch and held to the version each was read
+  at; a row the field still allows is never touched.
+- **A structured value that may not read.** When a structured field's
+  type may no longer read every value stored, each one is read and
+  checked with the type now. With no decision the migration is refused
+  while one doesn't read, naming how many and the first rule broken but
+  never a value, and nothing of it is applied; with a `backfill:`, those
+  that don't read are rewritten with it and the rest left as they are
+  ([Migrating structured values](#migrating-structured-values)).
+
+**How an action runs on D1.** D1 has no interactive transaction: it
 refuses `BEGIN TRANSACTION`. The one way to commit several statements
 together is a batch, which runs them in order as one SQL transaction and
 rolls the whole batch back when any of them fails. So an action on D1
@@ -407,7 +493,68 @@ A batch counts as one query against D1's limit per invocation, but each
 statement in it keeps D1's own limits: 100 bound parameters and 100 KB of
 SQL. The whole batch has 30 seconds.
 
-Not built yet: D1 itself. This is the rule its driver is built to.
+**How each write is checked.** The driver reads what each write would
+do before it joins the batch: the rows it would change, with their
+versions, what its `RETURNING` would give, and whether it would break a
+unique rule, a reference or a restricted delete. A row an earlier
+write in the batch adds counts as there, as an action's delivery
+records refer to its events'. A refusal is given back then, as
+PostgreSQL would give it, and what the write returns is known as the
+action runs. In the batch each write follows a guard that reads
+the same again and fails the batch unless it is unchanged, so a row
+another request changed, or a refusal it brought, is a concurrent
+change. A write to a row the action loaded is held to the version it
+was loaded at. A write that would change no row joins the batch as its
+guard alone.
+
+**What it refuses.** [`data.batch_write_order`](../errors/data.batch_write_order.md)
+is the action whose writes can't all wait. A statement SQLite has no
+form of yet, such as ordering by an enum's declared order, is
+[`data.sqlite_unsupported`](../errors/data.sqlite_unsupported.md) at the query or
+write that needs it, once the project has no other error.
+
+**Fixtures.** A fixture only sets up a test's database, so on D1 its
+writes are sent as they come, each committed on its own, and it may
+create records that refer to one another.
+
+**On Cloudflare.** `jadpo migrate apply --remote` applies a D1 store's
+migrations to its database on Cloudflare
+([`jadpo migrate`](14-tooling.md#jadpo-migrate)), and the operator's
+commands take `--remote` to read and change it there
+([Commands for background work](14-tooling.md#commands-for-background-work)).
+
+**Events and schedules.** A D1 store delivers its events and runs its
+schedules as a PostgreSQL store does
+([Delivery](12-jobs-and-events.md#delivery-at-least-once-safe-to-repeat),
+[Schedules](12-jobs-and-events.md#schedules)): an action's events and
+their deliveries go in its batch, and the tick claims a schedule's run,
+holds and releases a connection's deliveries by its circuit breaker,
+raises its alerts and sweeps the runtime's tables. Where PostgreSQL takes
+one of those steps in a single statement that writes inside a `WITH`,
+which SQLite can't run, D1 takes it in two or three, each as conditional
+as the one.
+
+**The rest of the runtime.** Everything else the runtime keeps in a
+store runs on D1 too: a batch's run, a feature flag's change, AI
+budgets, passkeys, a grant's revocation and privacy requests,
+[acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)
+with its clients, requests, refresh tokens and a service's tokens, and
+the operator's commands on deliveries, runs and batches
+([`jadpo deliveries`](14-tooling.md#jadpo-deliveries)), on the local D1
+or with `--remote` on Cloudflare. Where PostgreSQL
+writes inside a `WITH`, D1 takes the steps apart in one batch, each as
+conditional as the one statement, so a change and its log row commit
+together. Deleting a record that signs in removes its sessions, keys,
+OAuth requests and tokens and its grants after it, in the action's
+batch, reading the `id`s of the records it deletes and of those it
+reaches through their references
+([Retention](15-personal-data.md#retention)). An action may start
+several keyed batch runs: a start finds a run its key already started,
+in this action or committed before it, and starts one otherwise
+([Starting a run, and `key:`](12-jobs-and-events.md#starting-a-run-and-key)). Where PostgreSQL calls a function SQLite lacks, such as a
+schedule's median duration, the runtime works it out from the rows. An
+operator's log row holds the database role that made the change, which
+D1 doesn't have, so on D1 it holds `d1`.
 
 ## Entities and the `id`
 <!-- topic: entities-and-the-id -->
@@ -440,7 +587,8 @@ type only this file uses lives in this file.
 
 Every entity's identity is one field, `id`, based on `Uuid`. Jadpo
 generates it as a version 7 UUID when the record is created, or as the
-version its named type pins, and callers never supply it. Other code
+version its named type pins. Callers don't supply it, unless the entity
+says they may ([Ids the client makes](#ids-the-client-makes)). Other code
 refers to the field as `Project.id`.
 
 There is no compound identity. A link between two entities is an entity
@@ -448,6 +596,72 @@ of its own, with its own `id` and a unique rule over the two references.
 
 An entity value is a snapshot that never changes: reading one of its
 fields never touches the database.
+
+### Ids the client makes
+
+An app whose clients create records while offline, such as a phone with
+no signal, needs each new record's id before the record reaches the
+server. A note written on a train is shown, changed and linked to straight
+away, and sent when the phone is back online. An entity whose `id` says
+`supplied: true` takes that id from its create:
+
+`domains/notes/entities/note.jadpo`:
+
+```jadpo check project=supplied-ids file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=supplied-ids file=domains/notes/entities/note.jadpo migrate=initial
+type NoteBody = Text {
+    max_length: 2000
+}
+
+/// A note, made on a phone that may be offline.
+entity Note {
+    id: Uuid {
+        supplied: true  // a create may give it
+    }
+    body: NoteBody
+}
+```
+
+The create gives the id in its `set:` like any other field, and maps a
+taken one in `conflict:`
+([A create that gives its `id`](06-reads-and-writes.md#a-create-that-gives-its-id)).
+
+- **A version 7 UUID.** The client makes it from its clock and random
+  bits, as RFC 9562 describes, so records sort by when they were made,
+  as generated ones do. A create given another version is refused. An
+  `id` whose type pins another version can't say `supplied: true`
+  ([`data.identity_type`](../errors/data.identity_type.md)).
+- **No more than a day ahead.** The time an id holds may be at most a day
+  after the server's clock. A phone whose clock is a time zone or a few
+  hours out still creates, while an id from far ahead, which would sort
+  after every record made until then, is refused. An id made offline
+  reaches the server after its time, so its age never matters.
+- **Unique in the whole store.** A create is refused when another record
+  holds its id, hidden or not, in any tenant, and an id of another
+  version or from more than a day ahead is refused the same way. The refusal says nothing about the
+  record that holds the id, and the random part of a version 7 UUID
+  means nobody finds a taken id by guessing. Once a record is deleted,
+  or purged after its lifecycle hid it, its id is free again.
+- **Generated when left out.** A create that gives no `id` gets a
+  generated one, as on any entity, so a client that is online can leave
+  it to the server. An entity without `supplied: true` never takes one.
+- **Never changed.** Only a create gives an id. An update, a patch, a
+  lifecycle and a test's data builder never set one
+  ([`data.set_generated_field`](../errors/data.set_generated_field.md)).
+- **Who may choose it.** Whoever the entity's `create:` lets in. Saying
+  `supplied: true` on an entity that already exists lets callers choose
+  what only the store chose before, a widening a person accepts,
+  `PolicyChange.restriction_removed`
+  ([Protecting policy](09-policy.md#protecting-policy)).
+- **What else stays the same.** The id is its table's primary key on
+  PostgreSQL and on D1, so `supplied: true` changes no column and needs
+  no migration. `Note.id` is still a `Uuid` to every route and `Input`
+  that takes one, so the API record and OpenAPI don't change, and a
+  route by id answers as before. An entity in Redis can't take a supplied id
+  ([`data.redis_unsupported`](../errors/data.redis_unsupported.md)).
 
 ## Fields and their settings
 <!-- topic: fields-and-their-settings -->
@@ -485,6 +699,681 @@ rather than the caller, is the lifecycle's `initial:`
 `encrypted: true` keeps a field sealed in one `bytea`, whatever its type,
 which only the application can read
 ([Encrypted fields](15-personal-data.md#encrypted-fields)).
+
+A field typed `RecordVersion` is the record's version, which Jadpo keeps:
+1 when the record is created and one more after every change it makes,
+so a change made from an old copy can be refused
+([A change made from an old copy](06-reads-and-writes.md#a-change-made-from-an-old-copy)).
+Like a generated field, code never sets it, and it is never in a create's
+`set:`; an `Input` field typed `Todo.version` takes the version a client
+read. It is a `bigint`; an entity keeps at
+most one, never optional
+([`data.record_version_invalid`](../errors/data.record_version_invalid.md)),
+and added to an entity with records, each starts at 1.
+
+### Rules across an entity's fields
+
+A rule can hold across an entity's stored fields, as one holds across an
+object's ([Rules across fields](02-values-and-types.md#rules-across-fields)):
+a booking never ends before it starts, whichever action writes it.
+
+```jadpo check project=entity-rules file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=entity-rules file=domains/stays/types/moment.jadpo hidden
+/// A moment a booking starts or ends.
+type Moment = Instant {}
+```
+
+```jadpo check project=entity-rules file=domains/stays/failures/booking_backwards.jadpo hidden
+/// The booking would end before it starts.
+type BookingBackwards = Failure {
+    kind: FailureKind.conflict
+    message: "A booking ends after it starts."
+}
+```
+
+```jadpo check project=entity-rules file=domains/stays/entities/booking.jadpo migrate=initial
+use stays/types { Moment }
+
+/// A room booked from one moment to another.
+entity Booking {
+    id: Uuid
+    starts: Moment
+    ends: Moment
+
+    rule ends_after_start: ends > starts
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+Creating a booking maps the rule, since nothing it is given proves it,
+and so does moving its end by `id`, which leaves `starts` as it is
+stored:
+
+```jadpo check project=entity-rules file=domains/stays/actions/book.jadpo
+use stays/entities { Booking }
+use stays/types { Moment }
+use stays/failures { BookingBackwards }
+
+/// Books a room from `starts` to `ends`.
+action book(starts: Moment, ends: Moment) fails BookingBackwards -> Booking {
+    return attempt Booking.create {
+        set: {
+            starts: starts
+            ends: ends
+        }
+        conflict: {
+            Booking.ends_after_start: BookingBackwards
+        }
+    }
+}
+```
+
+```jadpo check project=entity-rules file=domains/stays/actions/move_end.jadpo
+use stays/entities { Booking, BookingNotFound }
+use stays/types { Moment }
+use stays/failures { BookingBackwards }
+
+/// Moves a booking's end, leaving its start as it is stored.
+action move_end(
+    booking_id: Booking.id,
+    ends: Moment
+) fails BookingNotFound, BookingBackwards -> Booking {
+    return attempt Booking.update(booking_id) {
+        set: {
+            ends: ends
+        }
+        conflict: {
+            Booking.ends_after_start: BookingBackwards
+        }
+    }
+}
+```
+
+These tests run on PostgreSQL:
+
+```jadpo check project=entity-rules file=domains/stays/actions/book.test.jadpo
+use stays/entities { Booking }
+use stays/failures { BookingBackwards }
+
+test "a booking that ends before it starts is refused" {
+    assert book("2026-03-02T10:00:00Z", "2026-03-02T09:00:00Z") fails BookingBackwards
+    var booking: Booking = attempt book("2026-03-02T09:00:00Z", "2026-03-02T10:00:00Z")
+    assert booking.ends == "2026-03-02T10:00:00Z"
+}
+```
+
+```jadpo check project=entity-rules file=domains/stays/actions/move_end.test.jadpo
+use stays/entities { Booking }
+use stays/failures { BookingBackwards }
+
+test "a booking moved to end before it starts is refused" {
+    var booking: Booking = make.Booking {
+        starts: "2026-03-02T09:00:00Z"
+        ends: "2026-03-02T10:00:00Z"
+    }
+    assert move_end(booking.id, "2026-03-02T08:00:00Z") fails BookingBackwards
+    var later: Booking = attempt move_end(booking.id, "2026-03-02T11:00:00Z")
+    assert later.ends == "2026-03-02T11:00:00Z"
+}
+```
+
+The first migration holds the rule in the database, and the update
+checks it in its statement, against the stored start:
+
+```sql
+ALTER TABLE "booking" ADD CONSTRAINT "booking_ends_after_start_rule" CHECK ("ends" > "starts");
+
+UPDATE "booking"
+SET "ends" = $1
+WHERE "id" = $2
+  AND $1 > "starts"
+  ...
+```
+
+- **Written as an object's are.** `rule name: condition`, after the
+  fields, names the entity's own stored fields bare and uses what an
+  object's rule may use, and nothing else: no other record, not even
+  through a reference, no caller and no clock. Its name is its own among
+  the entity's fields, rules and unique rules (`type.rule_name_taken`).
+- **Every write keeps it.** A create keeps every rule, and an update, a
+  patch, a counter and a transition every rule over the fields they
+  write. Where what the write gives proves the rule, as a
+  construction is proved (the values given, their declared ranges and
+  the conditions around the write), there is nothing more to write.
+  Otherwise the write maps the rule in its `conflict:` block, keyed
+  `Booking.ends_after_start`, to a failure of kind `conflict`, with no
+  catch-all, as it maps a unique rule
+  ([When a write is refused](06-reads-and-writes.md#when-a-write-is-refused)).
+  A data builder makes its record through the entity's create, so it is
+  given every field a rule reads (`type.missing_field`), and a record it
+  makes that breaks a rule fails the test. A migration's backfill keeps
+  every rule that reads the field it fills, each record held to it
+  before the batch writes
+  ([How a backfill runs](#how-a-backfill-runs)), so it stops at a record
+  that would break one, naming it.
+- **Say it on the `Input` too.** `pick:` copies fields, never rules, so
+  write the same rule on the `Input` a route takes, and a request that
+  breaks it answers 422 before anything runs.
+- **Checked in the write.** A create, a change to a record the action
+  loaded, and a change by `id` that gives every field the rule reads are
+  checked before anything is sent. A change by `id` that leaves a field
+  the rule reads as it is, or works one out from what is stored, and a
+  transition, check the rule in their statement, against the stored
+  value, as [a one-step update that
+  refuses](06-reads-and-writes.md#a-one-step-update-that-refuses) does:
+  writing no row asks which it was, a missing record or the rule. A rule
+  with no SQL form can't be checked there, so that write is refused while
+  compiling (`data.stored_value_unproven`), and its next step loads the
+  record first. An entity in Redis runs no statement, so every rule there
+  is checked before the write, from a loaded record or the values given.
+- **The database holds it.** A rule whose condition has an exact SQL
+  form is also a `CHECK` constraint, `<table>_<rule>_rule`, added, proved
+  and changed as a field's check is
+  ([A field's rules in the database](#a-fields-rules-in-the-database)), so
+  `jadpo migrate apply` won't add one while stored records break it, and
+  says how many do. An exact SQL form reads only fields kept whole in one
+  column that can't be `none` (numbers, durations, instants, dates,
+  `Bool`, `Uuid`, text and enums without data), number and `Bool`
+  literals and variants, with `and`, `or`, `not`, `+` and `-` of numbers
+  and durations, `==` and `!=`, and the orderings of numbers, durations,
+  instants and dates, never of text, which PostgreSQL orders by its
+  collation. Any other rule is the application's alone, as a pattern is.
+- **Checked when it is read.** A read that holds every field a rule
+  reads holds each record to it, as it holds each field to its own
+  rules: a stored record that breaks one is a defect, naming the rule and
+  never a value: `` a stored `Booking` that breaks its rule
+  `ends_after_start` ``.
+- **Erasure never breaks one.** A rule may not read a field that erasure
+  or retention clears, since erasing a person must always succeed
+  (`data.rule_erased_field`;
+  [What erasure reaches](15-personal-data.md#what-erasure-reaches)).
+
+### Totals the runtime keeps
+
+A count or a sum of related records can be kept on the record they belong
+to, such as how many readers cheered a story, so a list shows it and is
+ordered by it without counting each time. The field says what it totals
+with `total:`, and Jadpo keeps it right on every write to the records it
+counts, in the same transaction:
+
+```jadpo check project=totals file=app.jadpo hidden
+use news/entities { Fan }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        erasures: {
+            driver: Driver.postgres
+        }
+    }
+    schedules: {
+        store: main
+    }
+    privacy: {
+        erasure_log: {
+            store: erasures
+        }
+    }
+}
+
+principal {
+    user: {
+        subject: Fan.handle
+    }
+}
+
+authentication {
+    api_token: {}
+}
+```
+
+```jadpo check project=totals file=domains/news/types/handle.jadpo hidden
+/// The name a fan goes by.
+type Handle = Text {
+    max_length: 40
+}
+```
+
+```jadpo check project=totals file=domains/news/types/headline.jadpo hidden
+/// What a story is called.
+type Headline = Text {
+    max_length: 120
+}
+```
+
+```jadpo check project=totals file=domains/news/types/cheer_count.jadpo
+/// How many readers cheered a story.
+type CheerCount = Int {
+    min: 0
+}
+```
+
+```jadpo check project=totals file=domains/news/entities/fan.jadpo hidden
+use news/types { Handle }
+
+/// Someone who follows the news, who may erase only themselves.
+entity Fan {
+    id: Uuid
+    handle: Handle {
+        unique: true
+        personal: PersonalData.identifying
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+        delete: [id]
+    }
+
+    person: true
+}
+```
+
+```jadpo check project=totals file=domains/news/entities/story.jadpo
+use news/entities { Cheer }
+use news/types { CheerCount, Headline }
+
+/// A story anyone may read, with how many readers cheered it.
+entity Story {
+    id: Uuid
+    headline: Headline
+    cheers: CheerCount {
+        total: count(Cheer.story_id)
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=totals file=domains/news/entities/cheer.jadpo
+use news/entities { Fan, Story }
+
+/// A fan's cheer for a story, which only they may see.
+entity Cheer {
+    id: Uuid
+    story_id: Story.id {
+        on_delete: OnDelete.cascade
+    }
+    fan_id: Fan.id {
+        on_delete: OnDelete.cascade
+        erase: Erasure.deleted
+    }
+
+    policy: {
+        create: [fan_id]
+        read: [fan_id]
+        update: [fan_id]
+        delete: [fan_id]
+    }
+}
+```
+
+Each cheer is its reader's alone, and every reader of a story sees how
+many it has, so the count shows what the cheers' policy keeps from them.
+That is the editor's decision, made once in an acceptance (who may read
+a total is below):
+
+```jadpo check project=totals file=acceptances/20261130T0900_public_cheer_count.jadpo
+/// Sam Okafor (editor), in chat on 2026-11-30: "Show everyone how many cheers a story has; who cheered stays private."
+acceptance {
+    changes: {
+        "news.Cheer.story_id -> news.Story.cheers": PolicyChange.field_copied
+    }
+}
+```
+
+The actions write cheers as any action writes records, and none of them
+names the count:
+
+```jadpo check project=totals file=domains/news/actions/cheer_story.jadpo
+use news/entities { Cheer, Story, StoryNotFound }
+
+/// The caller cheers a story.
+action cheer_story(story_id: Story.id, me: Principal.user) fails StoryNotFound -> Cheer {
+    return attempt Cheer.create {
+        set: {
+            story_id: story_id
+            fan_id: me.id
+        }
+    }
+}
+```
+
+```jadpo check project=totals file=domains/news/actions/move_cheer.jadpo hidden
+use news/entities { Cheer, CheerNotFound, Story, StoryNotFound }
+
+/// Moves one of the caller's cheers to another story.
+action move_cheer(
+    cheer_id: Cheer.id,
+    story_id: Story.id,
+    me: Principal.user
+) fails CheerNotFound, StoryNotFound -> Cheer {
+    return attempt Cheer.update(cheer_id) {
+        set: {
+            story_id: story_id
+        }
+    }
+}
+```
+
+```jadpo check project=totals file=domains/news/actions/take_back.jadpo hidden
+use news/entities { Cheer, CheerNotFound }
+
+/// Takes one of the caller's cheers back.
+action take_back(cheer_id: Cheer.id, me: Principal.user) fails CheerNotFound -> Unit {
+    attempt Cheer.delete(cheer_id)
+}
+```
+
+```jadpo check project=totals file=domains/news/actions/stop_following.jadpo hidden
+use news/entities { Fan, FanNotFound }
+
+/// The caller stops following: their account goes, and their cheers with it.
+action stop_following(me: Principal.user) fails FanNotFound -> Unit {
+    attempt Fan.delete(me.id)
+}
+```
+
+```jadpo check project=totals file=domains/news/actions/forget_me.jadpo hidden
+use news/entities { Fan, FanNotFound }
+
+/// Erases the caller, and every cheer of theirs.
+action forget_me(me: Principal.user) fails FanNotFound -> Unit {
+    attempt Fan.erase(me.id)
+}
+```
+
+A query orders and filters by a total as by any field:
+
+```jadpo check project=totals file=domains/news/queries/most_cheered.jadpo migrate=initial
+use news/entities { Story }
+
+/// The stories readers cheered most.
+query most_cheered() -> List<Story> {
+    from: Story
+    order: [Story.cheers desc]
+    limit: 10
+}
+```
+
+This test runs on PostgreSQL, interpreted and compiled. The count holds
+through a create, a move, a delete, a cascade and an erasure:
+
+```jadpo check project=totals file=domains/news/actions/cheer_story.test.jadpo
+use news/entities { Cheer, Story }
+use news/actions { forget_me, move_cheer, stop_following, take_back }
+use news/queries { most_cheered }
+
+test "the cheer count holds through every write to the cheers" {
+    var ann: Principal.user = Principal.user(
+        make.Fan {
+            handle: "ann"
+        }
+    )
+    var cyd: Principal.user = Principal.user(
+        make.Fan {
+            handle: "cyd"
+        }
+    )
+    var harbour: Story = make.Story {
+        headline: "The harbour reopens"
+    }
+    var comet: Story = make.Story {
+        headline: "A comet returns"
+    }
+    attempt cheer_story(harbour.id, ann)
+    var cyds: Cheer = attempt cheer_story(harbour.id, cyd)
+    var anns: Cheer = attempt cheer_story(comet.id, ann)
+    var cheered_twice: Story = attempt Story.get(harbour.id)
+    assert cheered_twice.cheers == 2
+    assert list.map(most_cheered(), story -> story.cheers) == [2, 1]
+
+    // A move takes the cheer off one story and adds it to the other.
+    attempt move_cheer(cyds.id, comet.id, cyd)
+    var harbour_after: Story = attempt Story.get(harbour.id)
+    var comet_after: Story = attempt Story.get(comet.id)
+    assert harbour_after.cheers == 1
+    assert comet_after.cheers == 2
+
+    attempt take_back(anns.id, ann)
+    var one_left: Story = attempt Story.get(comet.id)
+    assert one_left.cheers == 1
+
+    // Cyd's account goes, and their cheer with it, by its cascade.
+    attempt stop_following(cyd)
+    var after_leaving: Story = attempt Story.get(comet.id)
+    assert after_leaving.cheers == 0
+
+    // Erasing Ann deletes her last cheer.
+    attempt forget_me(ann)
+    var ann_erased: Story = attempt Story.get(harbour.id)
+    assert ann_erased.cheers == 0
+}
+```
+
+- **What it totals.** `count(Cheer.story_id)` counts the records whose
+  reference names this one: a reference to this entity from another
+  entity of the same domain and store. `sum(Pledge.appeal_id,
+  Pledge.amount)` adds up a field of those records: a required `Int`, a
+  `Decimal` with a `scale:`, or an amount of money whose type fixes its
+  currency. Either takes a condition on the counted record's own stored
+  fields last, `count(Comment.story_id, Comment.hidden == false)`, written
+  as a lifecycle's `when:` is, each field named with its entity, but
+  without `clock.now`, since a total changes only when a record does, and
+  only as SQL can test it exactly. It counts every linked record its
+  condition holds of, hidden ones included; a condition on the field a
+  lifecycle sets leaves those out. Anything else is
+  [`data.total_invalid`](../errors/data.total_invalid.md).
+- **Its type.** A count's type is built on `Int` with `min: 0`, and a
+  sum's on what it adds up, the same `Int`, `Decimal` places or currency,
+  with bounds of its own; either allows 0, the total of nothing, and is
+  never `none` ([`data.total_type`](../errors/data.total_type.md)). A
+  bound on it is a limit: a write that would take the total past it is
+  refused, so "at most 100 todos in a project" holds however many
+  requests race. The write maps the refusal in its `conflict:` block,
+  keyed by the total, as here, where an appeal never raises more than its
+  target:
+
+```jadpo check project=totals-limit file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/types/appeal_name.jadpo hidden
+/// What an appeal is called.
+type AppealName = Text {
+    max_length: 80
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/types/pledge_amount.jadpo hidden
+/// What one supporter pledges: at least £1.
+type PledgeAmount = Money {
+    currency: Currency.gbp
+    min: 100
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/types/pledged.jadpo
+/// What an appeal has been pledged: never more than its target of £500.
+type Pledged = Money {
+    currency: Currency.gbp
+    min: 0
+    max: 50000
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/failures/target_reached.jadpo hidden
+/// The pledge would take the appeal past its target.
+type TargetReached = Failure {
+    kind: FailureKind.conflict
+    message: "That would take the appeal past its target."
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/entities/appeal.jadpo
+use appeals/entities { Pledge }
+use appeals/types { AppealName, Pledged }
+
+/// An appeal for money, with what its pledges still standing add up to.
+entity Appeal {
+    id: Uuid
+    name: AppealName
+    pledged: Pledged {
+        total: sum(Pledge.appeal_id, Pledge.amount, Pledge.withdrawn == false)
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/entities/pledge.jadpo hidden migrate=initial
+use appeals/entities { Appeal }
+use appeals/types { PledgeAmount }
+
+/// A pledge to an appeal, which its supporter may withdraw.
+entity Pledge {
+    id: Uuid
+    appeal_id: Appeal.id {
+        on_delete: OnDelete.cascade
+    }
+    amount: PledgeAmount
+    withdrawn: Bool
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/actions/make_pledge.jadpo
+use appeals/entities { Appeal, AppealNotFound, Pledge }
+use appeals/types { PledgeAmount }
+use appeals/failures { TargetReached }
+
+/// Pledges `amount` to an appeal, refused past its target.
+action make_pledge(
+    appeal_id: Appeal.id,
+    amount: PledgeAmount
+) fails AppealNotFound, TargetReached -> Pledge {
+    return attempt Pledge.create {
+        set: {
+            appeal_id: appeal_id
+            amount: amount
+            withdrawn: false
+        }
+        conflict: {
+            Appeal.pledged: TargetReached
+        }
+    }
+}
+```
+
+  A write the declared ranges and its own values prove can't pass the
+  bound needs no arm: a delete only takes a part off, since a total with
+  a bound adds parts of one sign, and withdrawing a pledge leaves it out
+  of what its condition counts:
+
+```jadpo check project=totals-limit file=domains/appeals/actions/withdraw_pledge.jadpo
+use appeals/entities { Pledge, PledgeNotFound }
+
+/// Withdraws a pledge, which no longer counts towards its appeal.
+action withdraw_pledge(pledge_id: Pledge.id) fails PledgeNotFound -> Pledge {
+    return attempt Pledge.update(pledge_id) {
+        set: {
+            withdrawn: true
+        }
+    }
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/actions/make_pledge.test.jadpo
+use appeals/entities { Appeal, Pledge }
+use appeals/types { PledgeAmount }
+use appeals/failures { TargetReached }
+use appeals/actions { withdraw_pledge }
+
+test "pledges add up to the target and never past it" {
+    var roof: Appeal = make.Appeal {
+        name: "A new roof"
+    }
+    var first: Pledge = attempt make_pledge(
+        roof.id,
+        PledgeAmount(money.from_minor(30000, Currency.gbp))
+    )
+    attempt make_pledge(roof.id, PledgeAmount(money.from_minor(15000, Currency.gbp)))
+    var pledged_so_far: Appeal = attempt Appeal.get(roof.id)
+    assert pledged_so_far.pledged == money.from_minor(45000, Currency.gbp)
+    assert make_pledge(
+        roof.id,
+        PledgeAmount(money.from_minor(10000, Currency.gbp))
+    ) fails TargetReached
+    attempt withdraw_pledge(first.id)
+    attempt make_pledge(roof.id, PledgeAmount(money.from_minor(10000, Currency.gbp)))
+    var after: Appeal = attempt Appeal.get(roof.id)
+    assert after.pledged == money.from_minor(25000, Currency.gbp)
+}
+```
+
+- **Kept in the same transaction, by the database.** Every statement
+  that adds, removes or changes counted records moves the total by what
+  they add and take off before it ends: a create; an update or
+  transition that changes the reference, the summed field or what the
+  condition reads, its old part taken off and its new part added; a
+  delete, a cascade, a purge and an erasure. The database does it, with a
+  trigger on the counted table that runs after each statement, so what
+  the database changes by itself, a cascade among them, is kept as
+  anything Jadpo writes, and a total never drifts. Two writes to one
+  total race as two counters do: the second waits for the first, and a
+  bound refuses the one that would pass it, whichever comes second.
+- **Code never sets it.** It is in no `set:`, patch, lifecycle, data
+  builder or seed ([`data.set_generated_field`](../errors/data.set_generated_field.md)),
+  and a new record starts at 0. It reads as any field does, a query may
+  order and filter by it, and an `Output` may pick it. It is a field of
+  its own record without being a change to it: a total moving doesn't
+  move the record's `RecordVersion` or a field generated on change, and
+  isn't kept in its history. A rule across the entity's fields and a
+  unique rule don't read one, since a write to another record moves it;
+  its limit is its type's bound.
+
+- **Who may read it.** A total shows what it counts to everyone who may
+  read its field, so it is proved as a stored copy is
+  ([What else shows a field](09-policy.md#what-else-shows-a-field)):
+  everyone who may read it must be able to read the counted records and
+  the fields it tests and sums, or `policy.output_field_unproved` names
+  it. Only a person's approval lets a total show more,
+  `"news.Cheer.story_id -> news.Story.cheers": PolicyChange.field_copied`
+  ([Acceptances](18-records-and-manifest.md#acceptances)), as for any
+  copy: a public count of cheers that only their authors may read is that
+  approval, above. A field it tests or sums with a narrower `read:` of its
+  own needs its own, `"appeals.Pledge.amount -> appeals.Appeal.pledged"`.
+- **Added to stored records.** The migration that adds a total, or
+  changes what one counts, works it out from the records there, in a step
+  of its own with the counted table locked against writes, so no record
+  is written between the count and the trigger that keeps it from then
+  on; `jadpo migrate apply` is refused, by count, while a worked-out total
+  would pass its bound. A server still on the build before adds records
+  under the same trigger, and a record of the entity it is kept on starts
+  at 0, so nothing is left to work out again.
+- **Not across stores or domains**, and not on an entity in Redis. Count
+  those with an event and a subscriber's counter.
 
 ## Unique rules
 <!-- topic: unique-rules -->
@@ -1300,9 +2189,10 @@ entity Product {
   names cache keys.
 - **The running app keeps caches current.** Jadpo generates the code that,
   after every committed change, clears each cached entry the change could
-  affect. A change to a `Product` clears every cached result of every
-  query that reads products: some extra database reads, but never a stale
-  list. A query reads the entities its statements name: its own, its
+  affect. A change to a `Product` clears every cached result of a query
+  that reads products and could hold it
+  ([What a change clears](#what-a-change-clears)): some extra database
+  reads, but never a stale list. A query reads the entities its statements name: its own, its
   includes', and those its policy reads. Deleting a record changes the
   records that refer to it too, so it clears what reads them.
 - **Only pages read caches.** Reads inside actions, policy checks and
@@ -1407,8 +2297,616 @@ test "a new count shows at once, though the list is cached" {
 }
 ```
 
-Clearing only the affected entries, for example the category pages a
-product moved out of and into, isn't designed yet.
+### What a change clears
+
+A change clears the cached entries it could have changed, and leaves the
+rest. Most entries are kept apart by a value their query tests, so a
+change reaches few of them:
+
+- **By a field tested against an argument.** A query with a `where:` line
+  `Product.category_id == category_id`, a field of its own entity compared
+  with `==` to an argument, keeps each category's entries apart. A change
+  to a product clears the entries for the category it was in and the one
+  it is in now, and no other category's. An update that moves a product
+  finds out which category it was in within its own statement. Several
+  such lines, or parts of one joined with `and`, keep entries apart by
+  all their values together. The field is an id or a reference, text, an
+  enum without data, a whole number, a duration or a `Bool`. A line with
+  `in`, `or` or any other test, and a `where_present:` line, keep nothing
+  apart.
+- **By tenant.** On a tenant's records a query's entries are kept apart by
+  tenant, since policy lets each caller read only their own company's
+  records: a change in one company clears nothing of another's
+  ([Tenancy](09-policy.md#tenancy)). A query that names its company by an
+  argument is kept apart as above; one that reads every company its
+  caller belongs to finds which those are as it keeps an entry.
+- **By record.** A record cache clears only the copy of each record a
+  change wrote ([A record cache](#a-record-cache)).
+- **Everything else clears as before.** A query with no such line, the
+  entities a query reads through an include or its policy, a query that
+  reads its own entity again through an include, a change the database
+  makes itself, such as a cascade or `OnDelete.cleared`, and anything an
+  erasure clears, which is every cache.
+
+Here each category's page of products is cached for ten minutes:
+
+```jadpo check project=change-clears file=app.jadpo hidden
+application {
+    connections: {
+        cache: {
+            driver: Driver.redis
+            url: config.redis_url
+        }
+    }
+}
+```
+
+```jadpo check project=change-clears file=config.jadpo hidden
+config {
+    redis_url: RedisUrl
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/types/label.jadpo hidden
+type Label = Text {
+    min_length: 1
+    max_length: 80
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/entities/category.jadpo hidden
+use shop/types { Label }
+
+/// A shelf of the shop.
+entity Category {
+    id: Uuid
+    name: Label
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        delete: [Access.public]
+    }
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/entities/product.jadpo hidden
+use shop/entities { Category }
+use shop/types { Label }
+
+/// Something the shop sells, on one category's shelf.
+entity Product {
+    id: Uuid
+    category_id: Category.id {
+        on_delete: OnDelete.cascade
+    }
+    name: Label
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/types/product_card.jadpo hidden
+use shop/entities { Product }
+
+/// A product as a category's page shows it.
+type ProductCard = Output {
+    pick: [Product.id, Product.name]
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/queries/products_in.jadpo migrate=initial
+use shop/entities { Category, Product }
+use shop/types { ProductCard }
+
+/// A category's products, by name.
+query products_in(category_id: Category.id) -> List<ProductCard> {
+    from: Product
+    where: Product.category_id == category_id
+    order: [Product.name asc]
+    limit: 50
+    cache: {
+        store: cache
+        keep: 10m
+    }
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/actions/rename_product.jadpo hidden
+use shop/entities { Product, ProductNotFound }
+use shop/types { Label }
+
+/// Gives a product a new name.
+action rename_product(product_id: Product.id, name: Label) fails ProductNotFound -> Product {
+    return attempt Product.update(product_id) {
+        set: {
+            name: name
+        }
+    }
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/actions/move_product.jadpo hidden
+use shop/entities { Category, CategoryNotFound, Product, ProductNotFound }
+
+/// Puts a product on another category's shelf.
+action move_product(
+    product_id: Product.id,
+    category_id: Category.id
+) fails CategoryNotFound, ProductNotFound -> Product {
+    return attempt Product.update(product_id) {
+        set: {
+            category_id: category_id
+        }
+    }
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/actions/close_category.jadpo hidden
+use shop/entities { Category, CategoryNotFound }
+
+/// Closes a category, and with it every product on its shelf.
+action close_category(category_id: Category.id) fails CategoryNotFound -> Unit {
+    attempt Category.delete(category_id)
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/routes/categories.jadpo hidden
+use shop/entities { Category }
+use shop/types { ProductCard }
+use shop/queries { products_in }
+
+routes Categories {
+    prefix: /categories
+
+    GET /{category_id: Category.id}/products {
+        authentication: RouteAuthentication.none
+        output: List<ProductCard>
+        run: products_in(category_id)
+    }
+}
+```
+
+Renaming tea clears the Drinks page alone, so the Snacks page is still
+served from the cache; moving tea to Snacks clears both, and closing a
+category clears its page through the cascade:
+
+```jadpo check project=change-clears file=domains/shop/routes/categories.test.jadpo
+use shop/entities { Category, Product }
+use shop/types { ProductCard }
+use shop/actions { close_category, move_product, rename_product }
+
+test "a change clears its own category's page, and a move both" {
+    var drinks: Category = make.Category {
+        name: "Drinks"
+    }
+    var snacks: Category = make.Category {
+        name: "Snacks"
+    }
+    var tea: Product = make.Product {
+        category_id: drinks.id
+        name: "Tea"
+    }
+    var crisps: Product = make.Product {
+        category_id: snacks.id
+        name: "Crisps"
+    }
+    var shelf: Response = request {
+        method: HttpMethod.get
+        path: "/categories/{category_id}/products"
+        params: {
+            category_id: snacks.id
+        }
+    }
+    assert shelf.output == [
+        ProductCard {
+            id: crisps.id
+            name: "Crisps"
+        }
+    ]
+    var green_tea: Product = attempt rename_product(tea.id, "Green tea")
+    assert green_tea.name == "Green tea"
+    var kept: Response = request {
+        method: HttpMethod.get
+        path: "/categories/{category_id}/products"
+        params: {
+            category_id: snacks.id
+        }
+    }
+    assert kept.output == shelf.output
+    var tea_moved: Product = attempt move_product(tea.id, snacks.id)
+    assert tea_moved.category_id == snacks.id
+    var emptied: Response = request {
+        method: HttpMethod.get
+        path: "/categories/{category_id}/products"
+        params: {
+            category_id: drinks.id
+        }
+    }
+    assert emptied.output == []
+    var snacks_after: Response = request {
+        method: HttpMethod.get
+        path: "/categories/{category_id}/products"
+        params: {
+            category_id: snacks.id
+        }
+    }
+    assert snacks_after.output == [
+        ProductCard {
+            id: crisps.id
+            name: "Crisps"
+        },
+        ProductCard {
+            id: tea.id
+            name: "Green tea"
+        }
+    ]
+}
+
+test "closing a category clears its page through the cascade" {
+    var drinks: Category = make.Category {
+        name: "Drinks"
+    }
+    var tea: Product = make.Product {
+        category_id: drinks.id
+        name: "Tea"
+    }
+    var open: Response = request {
+        method: HttpMethod.get
+        path: "/categories/{category_id}/products"
+        params: {
+            category_id: drinks.id
+        }
+    }
+    assert open.output == [
+        ProductCard {
+            id: tea.id
+            name: "Tea"
+        }
+    ]
+    attempt close_category(drinks.id)
+    var closed: Response = request {
+        method: HttpMethod.get
+        path: "/categories/{category_id}/products"
+        params: {
+            category_id: drinks.id
+        }
+    }
+    assert closed.output == []
+}
+```
+
+Here each member's chores, across every company they belong to, are
+cached. A chore added at Contoso clears nothing Ada, who belongs to
+Northwind alone, has kept, and Bob joining Northwind clears his own:
+
+```jadpo check project=change-clears-tenants file=app.jadpo hidden
+use work/entities { Member }
+
+application {
+    connections: {
+        cache: {
+            driver: Driver.redis
+            url: config.redis_url
+        }
+    }
+}
+
+principal {
+    user: {
+        subject: Member.handle
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "work_session"
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=config.jadpo hidden
+config {
+    redis_url: RedisUrl
+}
+```
+
+```jadpo check project=change-clears-tenants file=policy.jadpo hidden
+use work/entities { Company }
+use work
+
+policy {
+    tenant: Company
+    actions: {
+        work.found_company: [Access.authenticated]
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/types/handle.jadpo hidden
+type Handle = Text {
+    min_length: 3
+    max_length: 40
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/types/label.jadpo hidden
+type Label = Text {
+    min_length: 1
+    max_length: 80
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/types/company_role.jadpo hidden
+/// What a member may do in a company.
+type CompanyRole = Enum {
+    owner
+    viewer
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/failures/handle_taken.jadpo hidden
+type HandleTaken = Failure {
+    kind: FailureKind.conflict
+    message: "That handle is taken."
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/entities/member.jadpo hidden
+use work/types { Handle }
+
+/// Someone who signs in.
+entity Member {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+        tenant: Tenancy.shared
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/entities/company.jadpo hidden
+use work/types { CompanyRole, Label }
+
+/// A customer: the tenant every other record belongs to.
+entity Company {
+    id: Uuid
+    name: Label
+
+    policy: {
+        read: [CompanyRole.owner, CompanyRole.viewer]
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/entities/company_membership.jadpo hidden
+use work/entities { Company, Member }
+use work/types { CompanyRole }
+
+/// A member's role in a company.
+entity CompanyMembership {
+    id: Uuid
+    company_id: Company.id {
+        on_delete: OnDelete.cascade
+    }
+    member_id: Member.id {
+        on_delete: OnDelete.cascade
+    }
+    role: CompanyRole
+
+    membership: {
+        scope: company_id
+        member: member_id
+        role: role
+    }
+
+    policy: {
+        create: [CompanyRole.owner]
+        read: [CompanyRole.owner, member_id]
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/entities/chore.jadpo hidden
+use work/entities { Company }
+use work/types { CompanyRole, Label }
+
+/// Something a company has to do.
+entity Chore {
+    id: Uuid
+    company_id: Company.id {
+        on_delete: OnDelete.cascade
+    }
+    title: Label
+
+    policy: {
+        create: [CompanyRole.owner]
+        read: [CompanyRole.owner, CompanyRole.viewer]
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/types/chore_card.jadpo hidden
+use work/entities { Chore }
+
+/// A chore as a list shows it.
+type ChoreCard = Output {
+    pick: [Chore.id, Chore.title]
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/actions/register.jadpo hidden
+use work/entities { Member }
+use work/types { Handle }
+use work/failures { HandleTaken }
+
+/// Signs a new member up; anyone may.
+action register(handle: Handle) fails HandleTaken -> Member {
+    return attempt Member.create {
+        set: {
+            handle: handle
+        }
+        conflict: {
+            Member.handle: HandleTaken
+        }
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/actions/found_company.jadpo hidden
+use work/entities { Company, CompanyMembership }
+use work/types { CompanyRole, Label }
+
+/// Starts a company with its founder as its owner.
+action found_company(name: Label, founder: Principal.user) -> Company {
+    var company: Company = Company.create {
+        set: {
+            name: name
+        }
+    }
+    var owner: CompanyMembership = CompanyMembership.create {
+        set: {
+            company_id: company.id
+            member_id: founder.id
+            role: CompanyRole.owner
+        }
+    }
+    assert owner.role == CompanyRole.owner
+    return company
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/actions/add_member.jadpo hidden
+use work/entities { Company, CompanyMembership, CompanyNotFound, Member, MemberNotFound }
+use work/types { CompanyRole }
+
+/// Gives a member a role in a company; only its owners may.
+action add_member(
+    company_id: Company.id,
+    member_id: Member.id,
+    role: CompanyRole
+) fails CompanyNotFound, MemberNotFound -> CompanyMembership {
+    return attempt CompanyMembership.create {
+        set: {
+            company_id: company_id
+            member_id: member_id
+            role: role
+        }
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/actions/add_chore.jadpo hidden
+use work/entities { Chore, Company, CompanyNotFound }
+use work/types { ChoreCard, Label }
+
+/// Adds a chore to a company's list.
+action add_chore(company_id: Company.id, title: Label) fails CompanyNotFound -> ChoreCard {
+    var chore: Chore = attempt Chore.create {
+        set: {
+            company_id: company_id
+            title: title
+        }
+    }
+    return ChoreCard {
+        id: chore.id
+        title: chore.title
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/queries/my_chores.jadpo migrate=initial
+use work/entities { Chore }
+use work/types { ChoreCard }
+
+/// The chores of every company the caller belongs to, by title.
+query my_chores() -> List<ChoreCard> {
+    from: Chore
+    order: [Chore.title asc]
+    limit: 100
+    cache: {
+        store: cache
+        keep: 10m
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/routes/chores.jadpo hidden
+use work/types { ChoreCard }
+use work/queries { my_chores }
+
+/// The caller's chores.
+routes Chores {
+    prefix: /chores
+
+    /// The chores of every company the caller belongs to.
+    GET / {
+        output: List<ChoreCard>
+        run: my_chores()
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/routes/chores.test.jadpo hidden
+use work/entities { Company, CompanyMembership, Member }
+use work/types { ChoreCard, CompanyRole }
+use work/actions { add_chore, add_member, found_company, register }
+
+test "a chore added in one company clears nothing of another's" {
+    var ada: Member = attempt register("ada")
+    var bob: Member = attempt register("bob")
+    var northwind: Company = found_company("Northwind", Principal.user(ada))
+    var contoso: Company = found_company("Contoso", Principal.user(bob))
+    var kickoff: ChoreCard = attempt add_chore(northwind.id, "Kickoff")
+    var adas: Response = request {
+        method: HttpMethod.get
+        path: "/chores"
+        as: Principal.user(ada)
+    }
+    assert adas.output == [kickoff]
+    var bobs: Response = request {
+        method: HttpMethod.get
+        path: "/chores"
+        as: Principal.user(bob)
+    }
+    assert bobs.output == []
+    var hire: ChoreCard = attempt add_chore(contoso.id, "Hire")
+    var kept: Response = request {
+        method: HttpMethod.get
+        path: "/chores"
+        as: Principal.user(ada)
+    }
+    assert kept.output == [kickoff]
+    var bobs_after: Response = request {
+        method: HttpMethod.get
+        path: "/chores"
+        as: Principal.user(bob)
+    }
+    assert bobs_after.output == [hire]
+    var seat: CompanyMembership = attempt add_member(northwind.id, bob.id, CompanyRole.viewer)
+    assert seat.role == CompanyRole.viewer
+    var bobs_joined: Response = request {
+        method: HttpMethod.get
+        path: "/chores"
+        as: Principal.user(bob)
+    }
+    assert bobs_joined.output == [hire, kickoff]
+}
+```
+
+The query report lists, for each cached query, what its entries are kept
+apart by ([The `build/` folder](14-tooling.md#the-build-folder)).
 
 ### A record cache
 
@@ -1631,9 +3129,9 @@ test "a cached note is shown only to its owner, and a new title at once" {
   is checked, so an entity with a role in its `read:` grants, or a tenant,
   is `data.cache_invalid`; a query's `cache:`, kept per caller, serves it
   instead.
-- **What clears it.** A change to any of the entity's records clears every
-  record it keeps, as it clears every cached query result reading the
-  entity.
+- **What clears it.** A change to a record clears its own copy and no
+  other, and a change the database makes itself, such as a cascade,
+  clears every copy ([What a change clears](#what-a-change-clears)).
 
 ## Entities in Redis
 <!-- topic: entities-in-redis -->
@@ -2276,7 +3774,10 @@ reads as its shape.
 **Any other change may read less.** The migration checks every stored
 value in batches, before anything else in the migration, and `jadpo
 migrate apply` refuses it while any value doesn't read. A `backfill:`
-rewrites those values instead; you need to write one only then. Here `Tag`
+rewrites those values instead; you need to write one only then. A type
+`jadpo fix` swapped for a standard one inside such a value needs none:
+the migration converts each where it is and rewrites the value
+([Swap to the standard type](19-standard-library.md#swap-to-the-standard-type)). Here `Tag`
 gets shorter, and parcels whose label no longer fits are relabelled:
 
 ```jadpo check project=structured-migration file=app.jadpo hidden
@@ -2524,7 +4025,8 @@ variant, a structured value or a value in several columns isn't
 offered, so such a field's value is worked out from the record's other
 fields. A field whose type `jadpo fix` swapped for a standard type needs
 no backfill: each value its old column holds as JSON is converted by its
-shape
+shape, and each it holds as text is read by the standard type's own
+reader
 ([Swap to the standard type](19-standard-library.md#swap-to-the-standard-type)).
 A type that takes other columns, an `Int` becoming an amount of
 money, moves the same way. Here a code held as a number becomes text:
@@ -2900,6 +4402,78 @@ nothing needs working out, so a new database takes every migration at
 once. `jadpo dev` applies migrations with the same interpreter; `jadpo
 test` builds its database on empty tables, so nothing needs it there.
 
+**Held to the entity's rules.** A backfill is a write, so it keeps every
+[rule across the entity's fields](#rules-across-an-entitys-fields) that
+reads the field it fills. Only Jadpo holds a record to every rule, so
+such a backfill is always worked out in Jadpo, even one with a SQL form
+or a value written out. Here each course gets the most seats it offers,
+which may never be fewer than its least:
+
+```jadpo check project=backfill-rules file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=backfill-rules file=domains/school/types/seats.jadpo hidden
+/// A number of seats on a course.
+type Seats = Int {}
+```
+
+```jadpo check project=backfill-rules file=domains/school/entities/course.jadpo hidden migrate=initial
+use school/types { Seats }
+
+/// A course people book seats on.
+entity Course {
+    id: Uuid
+    min_seats: Seats
+}
+```
+
+```jadpo check project=backfill-rules file=domains/school/entities/course.jadpo migrate=max_seats
+use school/types { Seats }
+
+/// A course people book seats on.
+entity Course {
+    id: Uuid
+    min_seats: Seats
+    max_seats: Seats
+
+    rule enough_seats: max_seats >= min_seats
+}
+```
+
+database/migrations/20261020T1401_max_seats/changes.jadpo:
+
+```jadpo check project=backfill-rules file=database/migrations/20261020T1401_max_seats/changes.jadpo migrate=finish
+// changes.jadpo
+/// Offers at least 12 seats on every course stored.
+migration {
+    Course.max_seats: {
+        backfill: Seats(integer.max(Course.min_seats, 12))
+    }
+}
+```
+
+Its line in the migration's SQL says why it runs in Jadpo (`-- backfill
+Course.max_seats: in Jadpo, …, slower than by UPDATE since each record
+is first held to the rule Course.enough_seats`), and each batch reads
+what the rule reads beside what the backfill reads, each column once
+(`SELECT "id", "min_seats" FROM "course" …`). Before a batch writes,
+each record is held to the rule as it would be once filled. One that
+breaks it stops the run at that record, as a defect does: its batch rolls
+back, every batch before it stays, and `jadpo migrate apply` names the
+record's key and the rule, never a value (`` Working out
+`Course.max_seats` in Jadpo stopped at record `…` ``, since `` the
+`Course` it would write breaks its rule `enough_seats` ``). Had the
+backfill been `12`, a course already stored with `min_seats` of 20
+would stop it so. Once that record keeps the rule, the run carries on
+from where it stopped.
+
+A rule over two fields the same migration fills is held when the second
+is filled, since until then the first has nothing to be held against:
+each backfill passes over a rule reading a field still without a value,
+or a stored value that field's own refit will replace, and that field's
+backfill holds the record to it.
+
 ### Batches, locks and resuming
 
 Every step of such a migration takes `jadpo_migrations`' lock first, as
@@ -3007,8 +4581,9 @@ can't turn back into the secret.
 
 - `jadpo_sessions`, browser sessions and API tokens: each one's user, the
   verifiers of its token and a browser session's CSRF token, when it
-  started and ends, and the scopes an API token was issued narrowed to. Only in the store the principal's user entity lives
-  in.
+  started and ends, and the scopes an API token was issued narrowed to;
+  and, in an app that is an OAuth provider, the client an access token was
+  given to. Only in the store the principal's user entity lives in.
 - `jadpo_service_keys`: each key's service, its verifier, and when it was
   issued and expires. Only in the store its service entity lives in.
 - `jadpo_passkeys`: each passkey's user, its credential ID, the user
@@ -3023,8 +4598,20 @@ can't turn back into the secret.
   a user, when `on_first_sign_in:` decides an external token's first
   sign-in ([A person the app has not seen](08-identity.md#a-person-the-app-has-not-seen)).
   Only in the store the principal's user entity lives in.
+- `jadpo_oauth_clients`, `jadpo_oauth_requests`,
+  `jadpo_oauth_refresh_tokens` and `jadpo_oauth_keys`, when the app is an
+  OAuth provider: each client, with its secret's verifier; each request
+  for access under way, with its code's verifier; each refresh token's
+  verifier, with the approval it continues; and the key ID tokens are
+  signed with, sealed
+  ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)).
+  With a service in `principal`, `jadpo_oauth_service_tokens` too: each
+  [client credentials](08-identity.md#client-credentials) token's
+  verifier, with the service it acts as and its client.
+  Beside the sessions they start.
 - `jadpo_ai_content`: each model call `ai: { keep_content: }` keeps, by
-  the caller it was made for, with its messages and answer sealed
+  the caller it was made for, with its messages and answer sealed and
+  whether a streamed answer was given up before its end
   ([Keeping prompts and answers](21-ai.md#keeping-prompts-and-answers)).
   Beside the sessions, so it goes with them.
 
@@ -3037,10 +4624,13 @@ an `audit:` ([Audit trail](16-built-in-services.md#audit-trail)):
 - `jadpo_audit`: each change to an audited record, by the entity's born
   name, the record's `id` and its place among the record's changes; when
   it was made, what kind of change, who made it, through which action,
-  request and trace, and each changed field before and after as text,
-  with the encoding that was written in. Rows are only ever added, then
-  deleted when the entity's audit retention ends, or with their record
-  when erasure deletes it.
+  request and trace, the record whose delete's cascade made it, and each
+  changed field before and after as text, with the encoding that was
+  written in. Rows are only ever added, then deleted when the entity's
+  audit retention ends, or with their record when erasure deletes it. A
+  field's own retention and an erasure that keeps the record blank the
+  values they reach
+  ([Erasure and the records it keeps](16-built-in-services.md#erasure-and-the-records-it-keeps)).
 
 ### Tables for schedules and other state
 
@@ -3176,22 +4766,26 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Feature | Status |
 |---|---|
 | Entities, their fields, references, unique rules, indexes and stores | Built. |
+| Ids the client makes (`supplied: true`) | Built: a create's `id`, held to version 7 and to a day ahead of the clock, a taken one refused in any tenant, on PostgreSQL and D1 ([Ids the client makes](#ids-the-client-makes)). |
 | Migrations, computed backfills and the test database | Built. |
 | PostgreSQL over TLS and through Hyperdrive | Partly built: both connect. Not built yet: checking a Hyperdrive configuration's caching on a real deploy. |
-| D1, and actions on it as reads first and one checked batch of writes | Not built yet. |
+| D1, and actions on it as reads first and one checked batch of writes | Built: a D1 store's actions as reads first and one checked batch of writes, on Cloudflare and on workerd's local D1, with `jadpo check` refusing what can't run that way, and its migrations in SQLite, applied on this machine or on Cloudflare, a table made again, a backfill worked out in Jadpo, and a type that allows less or may no longer read every value stored, each value checked in Jadpo and those it refuses replaced ([Actions on D1](#actions-on-d1), "Its migrations"). Delivering events and running schedules on D1, the tick's sweep and a connection's circuit breaker among them, and the rest of the runtime: a batch's run, several keyed in one action, a feature flag's change, AI budgets, passkeys, privacy requests, a deleted record's sign-in state, acting as an OAuth provider, and the operator's commands, on the local D1 or with `--remote` on Cloudflare ([Actions on D1](#actions-on-d1), "Events and schedules", "The rest of the runtime"). |
 | Lifecycles | Built. |
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |
 | `CHECK` constraints holding fields' rules in the database | Built: variants, bounds and lengths, widened at once and narrowed by the migration after a refit ([A field's rules in the database](#a-fields-rules-in-the-database)). |
+| Rules across an entity's fields | Built: an entity's `rule`, kept by every create, update, patch, transition and backfill, checked before the write or in its statement, mapped in `conflict:`, held by a `CHECK` constraint where it has an exact SQL form, and checked on read ([Rules across an entity's fields](#rules-across-an-entitys-fields)); a backfill of a field a rule reads is worked out in Jadpo, each record held to the rule before its batch writes ([How a backfill runs](#how-a-backfill-runs)). |
+| Totals the runtime keeps (`total:`) | Built: a `count` or `sum` of related records, with a condition, kept on a field by the database in the same statement as each write to them, cascades, purges and erasures among them, a bound on it refusing the write, proved as a stored copy, and worked out by the migration that adds it ([Totals the runtime keeps](#totals-the-runtime-keeps)). |
 | Standard types stored in named columns, and the standard collections | Built: each is stored, read back, and compared and ordered in a query as code compares and orders it. |
 | Manifest nodes | Built: a node for each entity's placement, unique rule, index and reference, with `references` edges between entities, one for each system table and migration snapshot, and one for each lifecycle and transition (`lifecycle Todo`, `transition Todo.delete`, with its `when:`, whether it can refuse a record and the fields it sets). |
 | Removing data | Built: retiring a field or an entity, moving an entity to another store and `--drop`, each needing its [acceptance](18-records-and-manifest.md#acceptances) ([Removing data](#removing-data)). Copying an entity's records to its new store is yours to do. |
 | Other schema changes in `jadpo migrate new` | Built: a new `pattern:` on a stored field, refitted in Jadpo, and a column type changed other than by widening, by the rename pattern ([Changing a column's type](#changing-a-columns-type)). Turning `encrypted:` on or off is refused for good: it needs a data migration ([Encrypted fields](15-personal-data.md#encrypted-fields)). |
 | A worked-out backfill for a field that allows less | Built: by `UPDATE` in batches, or in Jadpo. |
 | A backfill in Jadpo that fills a value held in several columns, or reads a field held so or as JSON | Built. |
-| A query's `cache:` | Built: a route's display read served from the query's cache in Redis or `Driver.memory`, per caller and arguments, and every cached result reading an entity a committed change wrote cleared, an erasure's and a purge's included ([Caches](#caches)). |
+| A query's `cache:` | Built: a route's display read served from the query's cache in Redis or `Driver.memory`, per caller and arguments, and every cached result a committed change could have changed cleared, an erasure's and a purge's included ([Caches](#caches)). |
 | Entities in Redis | Built: `expires_after:`, get, create, update and delete by `id`, counters, lookup by a unique field, a page or a count by equality on an indexed field, revisions and grants checked after reading, natively and on Workers ([Entities in Redis](#entities-in-redis)). |
-| Record caches (`caches:`) | Built: each record kept whole by `id` but for a sensitive, encrypted or `File` field, a route's read of one by `id` served from it and held to the entity's `read:` grants as it is read, and every copy cleared by a change to the entity ([A record cache](#a-record-cache)). Clearing only the copies a change affects isn't designed yet. |
+| Record caches (`caches:`) | Built: each record kept whole by `id` but for a sensitive, encrypted or `File` field, a route's read of one by `id` served from it and held to the entity's `read:` grants as it is read, and the copy of each record a change wrote cleared ([A record cache](#a-record-cache)). |
+| Clearing only the cache entries a change affects | Built: entries kept apart by the fields a query compares with `==` to an argument and by tenant, the values a write held read in its own statement, and a record cache's copy by record, natively and on Workers, everything else cleared by entity ([What a change clears](#what-a-change-clears)). |
 | Index kinds: geographic, HNSW and JSON | Built. |
 | A database implied only when something needs one | Not built yet: it comes with the first feature that can run without one. |
 | Seeds and `jadpo seed` | Built. |
@@ -3211,6 +4805,7 @@ source.
 - [`data.entity_in_field`](../errors/data.entity_in_field.md)
 - [`data.field_without_json`](../errors/data.field_without_json.md)
 - [`data.generated_type`](../errors/data.generated_type.md)
+- [`data.record_version_invalid`](../errors/data.record_version_invalid.md)
 - [`data.on_delete_required`](../errors/data.on_delete_required.md)
 - [`data.on_delete_not_reference`](../errors/data.on_delete_not_reference.md)
 - [`data.cleared_required_reference`](../errors/data.cleared_required_reference.md)

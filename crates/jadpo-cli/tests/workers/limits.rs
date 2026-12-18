@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::route_limits::{
-    answers_as_every_host_does, project_at, redis_project_at, worker_application,
+    answers_as_every_host_does, project_at, redis_project_at, takes_a_thousand_as_every_host_does,
+    worker_application,
 };
 
 use super::{Workerd, jadpo};
@@ -87,6 +88,17 @@ fn a_routes_limit_is_counted_in_its_own_binding_on_workers() {
     );
     // The binding answered, so nothing fell back to the isolate's memory.
     assert!(!log.contains("rate_limits.fallback"), "{log}");
+    // `rate_limit: none` (chunk B18): a thousand a minute from the same
+    // address, none of them asked of the binding.
+    takes_a_thousand_as_every_host_does(|method, path| {
+        let (status, head, _) = worker.exchange(method, path, &from, "");
+        (status, head)
+    });
+    assert!(
+        !worker.log().contains("route POST /unlimited"),
+        "{}",
+        worker.log()
+    );
     // Another address has its own allowance.
     let (status, _, _) = worker.exchange(
         "POST",

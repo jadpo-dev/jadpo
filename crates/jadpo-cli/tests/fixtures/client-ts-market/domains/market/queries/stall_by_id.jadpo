@@ -1,0 +1,12 @@
+use market/entities { Stall }
+use market/types { StallView }
+use market/failures { StallNotFound }
+
+/// One stall.
+query stall_by_id(stall_id: Stall.id) fails StallNotFound -> StallView {
+    from: Stall
+    where: Stall.id == stall_id
+    missing: StallNotFound {
+        stall_id: stall_id
+    }
+}

@@ -1,0 +1,6 @@
+use planning/types { PhraseAccepted }
+
+/// What checking a pass phrase answers.
+type PhraseAnswer = Output {
+    accepted: PhraseAccepted
+}

@@ -1,0 +1,9 @@
+/// A document taken out of the index by its id.
+public type DeleteDocument = Object {
+    index: Text {
+        personal: none
+    }
+    id: Text {
+        personal: none
+    }
+}

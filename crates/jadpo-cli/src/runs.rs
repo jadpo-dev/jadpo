@@ -29,8 +29,9 @@ use jadpo_diag::{Diagnostic, rule};
 use jadpo_term::{Block, Cell, Fact, Json, Outcome, Screen, Symbol, Table};
 
 use crate::database::Address;
+use crate::migrate::Where;
 use crate::run::{Call, Reply, quoted};
-use crate::schedules::{clock, now, plural, unreadable, url_of};
+use crate::schedules::{clock, now, plural, unreadable, where_of};
 
 /// What `jadpo runs` does.
 pub const ACTIONS: &[crate::table::Value] = &[crate::table::Value {
@@ -410,7 +411,7 @@ fn databases(
     call: &Call,
     root: &std::path::Path,
     loaded: &jadpo_db::Loaded,
-) -> Result<Vec<(String, Address, Keeps)>, Reply> {
+) -> Result<Vec<(String, Where, Keeps)>, Reply> {
     let schema = jadpo_check::data::schema(&loaded.db, loaded.project);
     let kept: BTreeMap<String, Keeps> = schema
         .stores
@@ -431,6 +432,7 @@ fn databases(
         .filter(|(_, keeps)| keeps.steps || keeps.batches)
         .collect();
     let stores: Vec<String> = kept.keys().cloned().collect();
+    crate::migrate::url_alone(call)?;
     if let Some(url) = call.value("--url") {
         let chosen = match (call.value("--store"), stores.as_slice()) {
             (Some(store), _) if stores.iter().any(|name| name == store) => store.to_string(),
@@ -456,7 +458,7 @@ fn databases(
         };
         let keeps = kept[&chosen];
         let url = Address::of(call, loaded, &chosen, url.to_string())?;
-        return Ok(vec![(chosen, url, keeps)]);
+        return Ok(vec![(chosen, Where::Postgres(url), keeps)]);
     }
     if let Some(store) = call.value("--store") {
         return Err(Reply::failed(arguments(
@@ -468,7 +470,7 @@ fn databases(
     }
     let mut out = Vec::new();
     for store in stores {
-        match url_of(call, root, loaded, &store)? {
+        match where_of(call, root, loaded, &store)? {
             Some(url) => {
                 let keeps = kept[&store];
                 out.push((store, url, keeps));
@@ -476,7 +478,7 @@ fn databases(
             None => {
                 return Err(Reply::failed(arguments(
                     format!("`jadpo runs unfinished` needs the address of the database `{store}`"),
-                    "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (area 10), and `--url` names a database directly.".to_string(),
+                    "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (Configuration), and `--url` names a database directly.".to_string(),
                     "Run `jadpo config set <the connection's setting>`, or add `--url postgresql://…`".to_string(),
                 )));
             }
@@ -489,7 +491,7 @@ fn databases(
 /// it is `runs.unavailable`.
 fn with_database<T>(
     store: &str,
-    url: &Address,
+    url: &Where,
     work: impl for<'d> FnOnce(
         &'d dyn jadpo_runtime::Database,
     )
@@ -505,6 +507,7 @@ fn with_database<T>(
     };
     let runtime = jadpo_host_native::Runtime::new()
         .map_err(|error| failed(jadpo_runtime::StoreError::Fault(error.to_string())))?;
-    let database = url.open().map_err(failed)?;
-    runtime.block_on(work(&database)).map_err(failed)
+    url.with(store, |database| runtime.block_on(work(database)))
+        .and_then(|done| done)
+        .map_err(failed)
 }

@@ -18,7 +18,8 @@
 //! A ledger is parsed and compared with its own canonical rewrite: sorted,
 //! one line per entry, each key once, so a `union` merge that left lines
 //! out of order is put right by `jadpo records update`, and two lines for
-//! one key are left for a person.
+//! one key are left for a person. Each line added since the base is then
+//! checked to be one its command could write ([`crate::added_lines`]).
 //!
 //! New kinds join here: 6.1c's event records as a view beside the API
 //! record ([`crate::events::record`]), 7.1's package surfaces as views
@@ -162,7 +163,20 @@ pub fn standings(db: &dyn Db, project: Project) -> Vec<Standing> {
         if let Some((kind, from)) = format::kind_of(path)
             && kind.shape == Shape::History
         {
-            out.push(history(path, kind, &from, text));
+            let mut standing = history(path, kind, &from, text);
+            // A ledger as Jadpo writes it, each line its own entry: each
+            // line added since the base must be one its command could
+            // write (chunk T6).
+            if standing.state == State::UpToDate
+                && let Ok(text) = text
+                && let Some(problem) =
+                    crate::added_lines::judge(db, project, path, kind, &format::normalise(text))
+            {
+                standing.state = State::Edited;
+                standing.problem = Some(problem);
+                standing.fixes = Vec::new();
+            }
+            out.push(standing);
         }
     }
     if let Some(text) = written.get(jadpo_db::LEGACY_IDENTITIES) {
@@ -838,7 +852,7 @@ fn file(path: &str) -> Span {
 }
 
 /// The span of line `line` (from 0) of `text`.
-fn line_span(path: &str, text: &str, line: usize) -> Span {
+pub(crate) fn line_span(path: &str, text: &str, line: usize) -> Span {
     let start: usize = text.lines().take(line).map(|l| l.len() + 1).sum();
     let end = start + text.lines().nth(line).map_or(0, str::len);
     Span::new(path, start as u32, end.max(start + 1) as u32)

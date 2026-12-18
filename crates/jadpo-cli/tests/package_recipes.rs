@@ -172,7 +172,7 @@ fn repository(name: &str, action: &str) -> tempdir::Dir {
     write(
         root,
         "types/track_request.jadpo",
-        "/// Which parcel to track.\npublic type TrackRequest = Object {\n    code: ParcelCode\n}\n",
+        "/// Which parcel to track.\npublic type TrackRequest = Object {\n    code: ParcelCode {\n        personal: none\n    }\n}\n",
     );
     write(
         root,

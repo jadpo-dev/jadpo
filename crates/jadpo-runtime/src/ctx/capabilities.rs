@@ -22,6 +22,16 @@ enum Tape {
         random: usize,
         calls: usize,
     },
+    /// A production request's random bytes, for the request a replay's
+    /// test sends (chunk E1b): waiting until its route is found, so what
+    /// the test makes before it draws as a test does.
+    Waiting(Vec<u8>),
+    /// Those bytes, given back in order from `at`; its outside calls are
+    /// the test's fakes', not the tape's.
+    Random {
+        bytes: Vec<u8>,
+        at: usize,
+    },
 }
 
 /// One invocation's capabilities: its host, and the state of what it draws
@@ -55,6 +65,7 @@ impl std::fmt::Debug for Capabilities<'_> {
             Tape::Off => "off",
             Tape::Recording(_) => "recording",
             Tape::Replaying { .. } => "replaying",
+            Tape::Waiting(_) | Tape::Random { .. } => "replaying random bytes",
         };
         f.debug_struct("Capabilities")
             .field("seeded", &self.seed.is_some())
@@ -156,6 +167,17 @@ impl<'p> Capabilities<'p> {
     /// Fills `out` with random bytes, as [`crate::Ctx::random_bytes`]
     /// gives them.
     pub(crate) fn random_bytes(&mut self, out: &mut [u8]) -> bool {
+        if let Tape::Random { bytes, at } = &mut self.tape {
+            let Some(next) = at
+                .checked_add(out.len())
+                .and_then(|end| bytes.get(*at..end))
+            else {
+                return false;
+            };
+            out.copy_from_slice(next);
+            *at += out.len();
+            return true;
+        }
         if let Tape::Replaying {
             recording, random, ..
         } = &mut self.tape
@@ -220,6 +242,22 @@ impl<'p> Capabilities<'p> {
         match &self.tape {
             Tape::Recording(kept) => Some(kept),
             _ => None,
+        }
+    }
+
+    /// Gives `bytes` as the random bytes of the request the context
+    /// answers next, from when its route is found
+    /// ([`Capabilities::request_found`]).
+    pub(crate) fn replay_random_on_request(&mut self, bytes: Vec<u8>) {
+        self.tape = Tape::Waiting(bytes);
+    }
+
+    /// The request being answered has found its route: random bytes waiting
+    /// for it are given from now on.
+    pub(crate) fn request_found(&mut self) {
+        if let Tape::Waiting(bytes) = &mut self.tape {
+            let bytes = std::mem::take(bytes);
+            self.tape = Tape::Random { bytes, at: 0 };
         }
     }
 

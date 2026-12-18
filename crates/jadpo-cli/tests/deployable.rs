@@ -181,6 +181,7 @@ input ShowRequest
         invalid_input: "Les données sont invalides."
         invalid_request: "La requête est invalide."
         method_not_allowed: "Cette méthode n'est pas permise."
+        precondition_failed: "La condition de la requête ne peut pas être remplie."
         rate_limited: "Trop de requêtes."
         request_too_large: "La requête est trop grande."
         route_not_found: "Cette adresse n'existe pas."
@@ -1468,6 +1469,11 @@ fn a_deployable_counts_a_routes_own_limit_as_dev_does() {
         let (status, head, _) = exchanged(&address, method, path, "");
         (status, head)
     });
+    // `rate_limit: none` (chunk B18): a thousand a minute, compiled.
+    super::route_limits::takes_a_thousand_as_every_host_does(|method, path| {
+        let (status, head, _) = exchanged(&address, method, path, "");
+        (status, head)
+    });
     let stopped = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()
@@ -1479,7 +1485,10 @@ fn a_deployable_counts_a_routes_own_limit_as_dev_does() {
 /// The `telemetry:` section on a native deployable (area 16, "Telemetry";
 /// chunk O1): compiled, the greeter of `telemetry.rs` sends the collector
 /// double on this machine what `jadpo dev --export-telemetry` sends it,
-/// interpreted, carrying no value from its requests.
+/// interpreted, carrying no value from its requests. Then the collector
+/// goes down (chunk O6): every request is answered, the payloads are kept
+/// on disk below `JADPO_TELEMETRY_BUFFER`, and they are sent once it is
+/// back.
 #[test]
 fn a_deployable_sends_spans_metrics_and_logs_to_the_collector() {
     let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
@@ -1492,12 +1501,15 @@ fn a_deployable_sends_spans_metrics_and_logs_to_the_collector() {
     jadpo(&root, &["build", "--json"]);
     let binary = root.join("build/target/app/app");
     let collector = super::telemetry::Collector::start();
+    let buffer = target.join(format!("telemetry-unsent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&buffer);
     let (mut child, lines) = start(
         &binary,
         &[
             ("HOST", "127.0.0.1"),
             ("PORT", "0"),
             ("COLLECTOR", collector.address.as_str()),
+            ("JADPO_TELEMETRY_BUFFER", &buffer.to_string_lossy()),
         ],
     );
     let started = next(&lines, 60);
@@ -1516,6 +1528,330 @@ fn a_deployable_sends_spans_metrics_and_logs_to_the_collector() {
         .expect("a trace");
     assert!(traces.body.contains("\"jadpo.target\""), "{}", traces.body);
     assert!(traces.body.contains("\"native\""), "{}", traces.body);
+    super::telemetry::outlasts_an_outage(
+        &collector,
+        Some(&buffer),
+        |method, path, headers, body| exchanged_with(&address, method, path, headers, body).0,
+    );
+    let _ = std::fs::remove_dir_all(&buffer);
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
+/// Background work in telemetry on a native deployable (area 16, "What is
+/// sent"; area 12, "Watching schedules"; chunk O7): compiled, the household
+/// of `background_telemetry.rs`, ticked by its `tick` command as another
+/// scheduler would, sends the collector double on this machine its
+/// schedules' runs, its delivery, the tick's metrics and its alert before
+/// each tick ends, carrying no value from its data.
+#[test]
+fn a_deployable_s_tick_sends_its_background_work_to_the_collector() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/background-telemetry");
+    super::background_telemetry::project_at(&root, super::background_telemetry::NATIVE);
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let binary = root.join("build/target/app/app");
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("background").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let collector = super::telemetry::Collector::start();
+    let buffer = target.join(format!("background-unsent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&buffer);
+    let settings = [
+        ("DATABASE_URL", url.as_str()),
+        ("COLLECTOR", collector.address.as_str()),
+        ("JADPO_TELEMETRY_BUFFER", &buffer.to_string_lossy()),
+    ];
+    super::background_telemetry::reaches_the_collector(&collector, &database, &url, || {
+        let (mut child, lines) = start_with(&binary, &["tick"], &settings);
+        let line = ticked(&lines, 60, |_| true);
+        assert_eq!(line["problems"], serde_json::json!([]), "{line}");
+        assert_eq!(ended(&mut child, 30), Some(0));
+    });
+    let _ = std::fs::remove_dir_all(&buffer);
+}
+
+/// Path IDs on a native deployable (area 16, "Path IDs"; chunk E1):
+/// compiled, the lobby of `path_ids.rs` sends each request's path and
+/// key on its root span, and `jadpo path` draws each against the
+/// deployable's build what it draws against `jadpo dev`'s, the same way
+/// with the same key. Set to record its failing requests (area 17,
+/// "Replaying a production request"; chunk E1b), it logs the refusal of
+/// nobody as `request.recorded`, and not the welcomes, and `jadpo replay`
+/// runs that request on this machine with the same status, code and path.
+#[test]
+fn a_deployable_s_paths_draw_as_jadpo_dev_s_do() {
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/path-ids");
+    // Only this run's domains: a source kept from an earlier run would
+    // add its routes.
+    let _ = fs::remove_dir_all(root.join("domains"));
+    super::path_ids::project_at(&root, super::path_ids::SENDING);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let binary = root.join("build/target/app/app");
+    let collector = super::telemetry::Collector::start();
+    let (mut child, lines) = start(
+        &binary,
+        &[
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+            ("COLLECTOR", collector.address.as_str()),
+            (jadpo_runtime::recording::VARIABLE, "true"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"]
+        .as_str()
+        .expect("its address")
+        .to_string();
+    let mut ids = Vec::new();
+    for (name, status, _) in super::path_ids::REQUESTS {
+        let (answered, head, _) = exchanged_with(
+            &address,
+            "POST",
+            "/lobby",
+            &[],
+            &format!("{{\"name\": \"{name}\"}}"),
+        );
+        assert_eq!(answered, status, "{name}");
+        let id = head
+            .lines()
+            .find_map(|line| {
+                let (header, value) = line.split_once(':')?;
+                header
+                    .eq_ignore_ascii_case("x-request-id")
+                    .then(|| value.trim().to_string())
+            })
+            .expect("a request id");
+        ids.push(id);
+    }
+    let received = collector.wait_for(|received| {
+        let payloads: Vec<Value> = received
+            .iter()
+            .filter(|one| one.path == "/v1/traces")
+            .filter_map(|one| serde_json::from_str(&one.body).ok())
+            .collect();
+        super::path_ids::roots(&payloads).len() >= 3
+    });
+    let payloads: Vec<Value> = received
+        .iter()
+        .filter(|one| one.path == "/v1/traces")
+        .filter_map(|one| serde_json::from_str(&one.body).ok())
+        .collect();
+    let build = payloads[0]["resourceSpans"][0]["resource"]["attributes"]
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|attribute| attribute["key"] == "jadpo.build")
+        })
+        .and_then(|attribute| attribute["value"]["stringValue"].as_str())
+        .expect("the build")
+        .to_string();
+    assert!(build.starts_with("b_"), "{build}");
+    let paths = super::path_ids::paths_of(&super::path_ids::roots(&payloads), &ids);
+    super::path_ids::each_draws_its_way(&root, &build, &paths);
+    // Read against `jadpo dev`'s build, whose route table is the same,
+    // each number is the way the interpreter records, with the same key.
+    for (path, key) in &paths {
+        let (code, out, err) = super::path_ids::jadpo(&root, &["path", "dev", path, "--json"]);
+        assert_eq!(code, 0, "{out}{err}");
+        let document: Value = serde_json::from_str(&out).expect("JSON");
+        assert_eq!(document["data"]["key"], key.as_str(), "{out}");
+    }
+    // The refusal of nobody alone is recorded, and replays as it went.
+    let mut logged = Vec::new();
+    while let Ok(event) = lines.recv_timeout(Duration::from_secs(2)) {
+        logged.push(event);
+    }
+    let recorded: Vec<&Value> = logged
+        .iter()
+        .filter(|event| event["event"] == "request.recorded")
+        .collect();
+    assert_eq!(recorded.len(), 1, "{logged:#?}");
+    assert_eq!(recorded[0]["request_id"], ids[2].as_str(), "{logged:#?}");
+    assert_eq!(recorded[0]["build"], build.as_str(), "{logged:#?}");
+    let log: String = logged.iter().map(|event| format!("{event}\n")).collect();
+    fs::write(root.join("production.log"), log).expect("the log");
+    let (code, out, err) = super::path_ids::jadpo(&root, &["replay", "production.log", "--json"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let document: Value = serde_json::from_str(&out).expect("JSON");
+    assert_eq!(document["data"]["same"], true, "{out}");
+    assert_eq!(
+        document["data"]["replayed"]["key"],
+        paths[2].1.as_str(),
+        "{out}"
+    );
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
+/// A webhook's path on a native deployable (area 16, "Path IDs"; chunk
+/// E1c): compiled, the shop of `webhooks.rs` sends Acme Pay's signed
+/// payment and a forged one each on its payments connection's path, the
+/// runtime's own answer with none of the app's code, which `jadpo path`
+/// draws against the deployable's build as against `jadpo dev`'s, with
+/// the same key the interpreter gives there.
+#[test]
+fn a_deployable_s_webhook_carries_its_connections_path() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/webhook-paths");
+    let _ = fs::remove_dir_all(root.join("domains"));
+    for (path, text) in super::webhooks::files() {
+        let text = match path.as_str() {
+            // Its records' database named, which a deployable reads its
+            // address for, and its telemetry sent to the collector.
+            "app.jadpo" => text
+                .replacen(
+                    "application {\n",
+                    "application {\n    telemetry: {\n        endpoint: config.collector\n    }\n",
+                    1,
+                )
+                .replacen(
+                    "    connections: {\n",
+                    "    connections: {\n        main: {\n            driver: Driver.postgres\n            url: config.database_url\n        }\n",
+                    1,
+                ),
+            "config.jadpo" => text.replacen(
+                "config {\n",
+                "config {\n    collector: Url\n    database_url: PostgresUrl\n",
+                1,
+            ),
+            _ => text,
+        };
+        let at = root.join(&path);
+        fs::create_dir_all(at.parent().expect("a folder")).expect("folders");
+        if fs::read_to_string(&at).ok().as_deref() != Some(text.as_str()) {
+            fs::write(&at, text).expect("written");
+        }
+    }
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let binary = root.join("build/target/app/app");
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let connection = server.create_database("webhook_paths").expect("a database");
+    apply(&connection, &migrations(&root));
+    let url = as_url(&connection);
+    let collector = super::telemetry::Collector::start();
+    let (mut child, lines) = start(
+        &binary,
+        &[
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+            ("DATABASE_URL", url.as_str()),
+            ("COLLECTOR", collector.address.as_str()),
+            ("PAYMENTS_KEY", "key_test"),
+            ("PAYMENTS_ENVIRONMENT", "sandbox"),
+            ("PAYMENTS_WEBHOOK_SECRET", super::webhooks::PAY_SECRET),
+            ("MAIL_KEY", "key_test"),
+            ("MAIL_ADDRESS", "https://mail.example"),
+            ("MAIL_WEBHOOK_SECRET", super::webhooks::MAIL_SECRET),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"]
+        .as_str()
+        .expect("its address")
+        .to_string();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    let body = super::webhooks::payment("evt_native", "pi_native", now as i64);
+    let signed = |secret: &str| {
+        let mac = super::webhooks::hmac(secret.as_bytes(), format!("{now}.{body}").as_bytes());
+        format!("t={now},v1={}", super::webhooks::hex(&mac))
+    };
+    let mut ids = Vec::new();
+    for (secret, status) in [
+        (super::webhooks::PAY_SECRET, 204),
+        ("whsec_someone_else", 401),
+    ] {
+        let signature = signed(secret);
+        let (answered, head, _) = exchanged_with(
+            &address,
+            "POST",
+            "/webhooks/payments",
+            &[("Stripe-Signature", signature.as_str())],
+            &body,
+        );
+        assert_eq!(answered, status, "{head}");
+        let id = head
+            .lines()
+            .find_map(|line| {
+                let (header, value) = line.split_once(':')?;
+                header
+                    .eq_ignore_ascii_case("x-request-id")
+                    .then(|| value.trim().to_string())
+            })
+            .expect("a request id");
+        ids.push(id);
+    }
+    let received = collector.wait_for(|received| {
+        let payloads: Vec<Value> = received
+            .iter()
+            .filter(|one| one.path == "/v1/traces")
+            .filter_map(|one| serde_json::from_str(&one.body).ok())
+            .collect();
+        super::path_ids::roots(&payloads).len() >= 2
+    });
+    let payloads: Vec<Value> = received
+        .iter()
+        .filter(|one| one.path == "/v1/traces")
+        .filter_map(|one| serde_json::from_str(&one.body).ok())
+        .collect();
+    let build = payloads[0]["resourceSpans"][0]["resource"]["attributes"]
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|attribute| attribute["key"] == "jadpo.build")
+        })
+        .and_then(|attribute| attribute["value"]["stringValue"].as_str())
+        .expect("the build")
+        .to_string();
+    let paths = super::path_ids::paths_of(&super::path_ids::roots(&payloads), &ids);
+    // Kept or forged, the same way: the runtime's own answer.
+    assert_eq!(paths[0], paths[1]);
+    for build in [build.as_str(), "dev"] {
+        let (code, out, err) =
+            super::path_ids::jadpo(&root, &["path", build, &paths[0].0, "--json"]);
+        assert_eq!(code, 0, "{out}{err}");
+        let document: Value = serde_json::from_str(&out).expect("JSON");
+        assert_eq!(document["data"]["key"], paths[0].1.as_str(), "{out}");
+        assert_eq!(
+            document["data"]["route"]["id"], "route POST /webhooks/payments",
+            "{out}"
+        );
+    }
     let stopped = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()
@@ -2013,6 +2349,59 @@ fn terminate(child: &Child) {
         .expect("kill runs");
 }
 
+/// Flags decided by tenant in compiled code (area 16, "A flag for each
+/// tenant"; chunk B17): the deployable answers what `jadpo dev` answers
+/// (`tenant_flags.rs`), one company's members all getting the value set
+/// for it, in a route and a subscriber, and anyone else's `GET /flags`
+/// leaving it out.
+#[test]
+fn a_deployable_gives_one_companys_members_its_flag() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/tenant-flags");
+    let _ = fs::remove_dir_all(root.join("database"));
+    for (path, text) in crate::tenant_flags::files() {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+        fs::write(path, text).expect("source");
+    }
+    for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
+        let done = jadpo(&root, args);
+        assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
+    }
+    let built = jadpo(&root, &["build", "--json"]);
+    assert_eq!(built.code, 0, "{}{}", built.stdout, built.stderr);
+    let server = jadpo_test::postgres::Server::start().expect("server");
+    let main = server.create_database("tenant_flags").expect("main");
+    let loaded = jadpo_db::load(&root);
+    let steps = jadpo_check::data::migrations::store_steps(
+        jadpo_check::data::migrations::migrations(&loaded.db, loaded.project),
+    );
+    apply(&main, &steps["main"]);
+    let url = as_url(&main);
+    let binary = root.join("build/target/app/app");
+    let (mut child, lines) = start(&binary, &[("PORT", "0"), ("DATABASE_URL", url.as_str())]);
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("an address").to_string();
+    crate::tenant_flags::one_company_gets_its_flag(&root, &url, &|method, path, token, body| {
+        let bearer = token.map(|token| format!("Bearer {token}"));
+        let headers: Vec<(&str, &str)> = bearer
+            .as_deref()
+            .map(|bearer| vec![("authorization", bearer)])
+            .unwrap_or_default();
+        let (status, _, body) = exchanged_with(&address, method, path, &headers, body);
+        (status, body)
+    });
+    terminate(&child);
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
 /// A compiled deployable takes an erased person out of both flag tables
 /// (area 16, "The log"): with the flags beside the member, by the response.
 #[test]
@@ -2295,6 +2684,146 @@ fn a_deployable_erases_across_stores_and_replays_the_log_as_it_starts() {
     let started = next(&lines, 60);
     assert_eq!(started["event"], "runtime.started", "{started}");
     assert_eq!(count(&main, "jadpo_outbox"), kept);
+    terminate(&child);
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
+/// A native deployable serves the erasure log to the backup service's own
+/// key (area 15, "What a backup service reads"; chunk O5): the key or the one
+/// it replaced, a page at a time in the log's order, each entry its three
+/// fields; no key or another is refused, before anything is read.
+#[test]
+fn a_deployable_serves_the_log_to_the_backup_services_key() {
+    if !jadpo_test::live() {
+        return;
+    }
+    use crate::erasure_stores::{OLD_READER_KEY, READER_KEY, assert_page, bearer};
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/erasure-reader");
+    let _ = fs::remove_dir_all(root.join("database"));
+    let application = "    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        archive: {
+            driver: Driver.postgres
+            url: config.archive_url
+        }
+        erasures: {
+            driver: Driver.postgres
+            url: config.erasures_url
+        }
+    }
+    privacy: {
+        erasure_log: {
+            store: erasures
+            reader: config.erasure_log_reader
+        }
+    }
+";
+    let config = "    archive_url: PostgresUrl\n    erasure_log_reader: SigningKey\n    erasures_url: PostgresUrl\n    main_url: PostgresUrl\n";
+    for (path, text) in crate::erasure_stores::served_files(application, config) {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+        fs::write(path, text).expect("source");
+    }
+    for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
+        let done = jadpo(&root, args);
+        assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
+    }
+    let built = jadpo(&root, &["build", "--json"]);
+    assert_eq!(built.code, 0, "{}{}", built.stdout, built.stderr);
+    let server = jadpo_test::postgres::Server::start().expect("server");
+    let main = server.create_database("reader_main").expect("main");
+    let archive = server.create_database("reader_archive").expect("archive");
+    let erasures = server.create_database("reader_log").expect("the log");
+    let loaded = jadpo_db::load(&root);
+    let steps = jadpo_check::data::migrations::store_steps(
+        jadpo_check::data::migrations::migrations(&loaded.db, loaded.project),
+    );
+    apply(&main, &steps["main"]);
+    apply(&archive, &steps["archive"]);
+    apply(&erasures, &steps["erasures"]);
+    // 150 people erased before, then one through its routes.
+    let earlier: Vec<String> = (0..150)
+        .map(|at| format!("0190f4c2-6a8b-7c3d-9e1f-{at:012x}"))
+        .collect();
+    for id in &earlier {
+        rows(
+            &erasures,
+            &format!(
+                "INSERT INTO jadpo_erasure_log (entity, person_id, erased_at) VALUES ('Member', '{id}', '2026-11-01T09:00:00Z')"
+            ),
+        );
+    }
+    let (main_url, archive_url, erasures_url) =
+        (as_url(&main), as_url(&archive), as_url(&erasures));
+    let settings = [
+        ("PORT", "0"),
+        ("MAIN_URL", main_url.as_str()),
+        ("ARCHIVE_URL", archive_url.as_str()),
+        ("ERASURES_URL", erasures_url.as_str()),
+        ("ERASURE_LOG_READER", READER_KEY),
+        ("ERASURE_LOG_READER_PREVIOUS", OLD_READER_KEY),
+    ];
+    let binary = root.join("build/target/app/app");
+    let (mut child, lines) = start(&binary, &settings);
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("an address").to_string();
+    let (status, body) = exchange(&address, "POST", "/members", r#"{"handle":"ada"}"#);
+    assert_eq!(status, 201, "{body}");
+    let joined: Value = serde_json::from_str(&body).expect("JSON");
+    let id = joined["id"].as_str().expect("an id").to_string();
+    let (status, body) = exchange(&address, "POST", &format!("/members/{id}/close"), "");
+    assert_eq!(status, 200, "{body}");
+    let waited = std::time::Instant::now();
+    while count(&erasures, "jadpo_erasure_log") < 151 {
+        assert!(waited.elapsed() < Duration::from_secs(30), "not logged");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let read = |path: &str, key: Option<&str>| {
+        let headers = bearer(key);
+        let headers: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let (status, head, body) = exchanged_with(&address, "GET", path, &headers, "");
+        (status, head, body)
+    };
+    let log = "/privacy/erasure-log";
+    for key in [None, Some("not-the-backup-services-key-0123456789")] {
+        let (status, _, body) = read(log, key);
+        assert_eq!(status, 401, "{body}");
+        assert!(body.contains("authentication_required"), "{body}");
+    }
+    let mut all: Vec<&str> = earlier.iter().map(String::as_str).collect();
+    all.push(&id);
+    all.sort_unstable();
+    // The key it replaced reads it too, while a deployment rotates it.
+    for key in [READER_KEY, OLD_READER_KEY] {
+        let (status, head, body) = read(log, Some(key));
+        assert_eq!(status, 200, "{body}");
+        assert!(
+            head.to_ascii_lowercase()
+                .contains("cache-control: no-store"),
+            "{head}"
+        );
+        let first: Value = serde_json::from_str(&body).expect("JSON");
+        assert_page(&first, &all[..100], true);
+        let next = first["next"].as_str().expect("next").to_string();
+        let (status, _, body) = read(&format!("{log}?after={next}"), Some(key));
+        assert_eq!(status, 200, "{body}");
+        assert_page(
+            &serde_json::from_str(&body).expect("JSON"),
+            &all[100..],
+            false,
+        );
+    }
     terminate(&child);
     assert_eq!(ended(&mut child, 30), Some(0));
 }
@@ -2675,4 +3204,355 @@ fn a_deployable_keeps_a_sealed_field_sealed() {
     );
     child.kill().expect("stopped");
     let _ = child.wait();
+
+    // A restore given a new key and not the one its values were sealed
+    // with doesn't start, naming the field and the variable to give it in;
+    // given that key as `_PREVIOUS`, it serves (area 15, "What a restore
+    // needs"; chunk O5).
+    let (mut child, lines) = start(
+        &binary,
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("FIELD_ENCRYPTION_KEY", crate::encrypted_fields::SECOND_KEY),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let refused = next(&lines, 60);
+    assert_eq!(refused["event"], "runtime.startup_failed", "{refused}");
+    let problem = &refused["problems"][0];
+    assert_eq!(problem["problem"], "field_key_missing", "{refused}");
+    assert_eq!(problem["field"], "Consultation.notes", "{refused}");
+    let said = refused.to_string();
+    assert!(said.contains("FIELD_ENCRYPTION_KEY_PREVIOUS"), "{said}");
+    assert!(
+        !said.contains(crate::encrypted_fields::FIRST_KEY)
+            && !said.contains(crate::encrypted_fields::SECOND_KEY),
+        "{said}"
+    );
+    assert_eq!(ended(&mut child, 10), Some(1));
+    let (mut child, lines) = start(
+        &binary,
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("FIELD_ENCRYPTION_KEY", crate::encrypted_fields::SECOND_KEY),
+            (
+                "FIELD_ENCRYPTION_KEY_PREVIOUS",
+                crate::encrypted_fields::FIRST_KEY,
+            ),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    child.kill().expect("stopped");
+    let _ = child.wait();
+}
+
+/// Work that only emits, writing no record (area 12, "Events"), run by a
+/// native deployable as the interpreter runs it: the tick runs a schedule
+/// whose action only emits, its event kept in the outbox and its
+/// subscriber's delivery, which only emits too, made; and a route whose
+/// action only emits answers, its event kept.
+#[test]
+fn a_deployable_keeps_what_work_that_writes_nothing_emits() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/emit-only");
+    let _ = fs::remove_dir_all(&root);
+    for (path, text) in crate::compiled::EMIT_ONLY {
+        let text = match *path {
+            "app.jadpo" => {
+                "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n            url: config.database_url\n        }\n    }\n    events: {\n        store: main\n    }\n}\n"
+            }
+            _ => text,
+        };
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+        fs::write(path, text).expect("source");
+    }
+    fs::write(
+        root.join("config.jadpo"),
+        "config {\n    database_url: PostgresUrl\n}\n",
+    )
+    .expect("config");
+    for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
+        jadpo(&root, args);
+    }
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("server");
+    let main = server.create_database("emit_only").expect("main");
+    apply(&main, &migrations(&root));
+    let url = as_url(&main);
+    let binary = root.join("build/target/app/app");
+    let tick = || {
+        let (mut child, lines) = start_with(&binary, &["tick"], &[("DATABASE_URL", url.as_str())]);
+        let line = ticked(&lines, 60, |_| true);
+        assert_eq!(line["problems"], serde_json::json!([]), "{line}");
+        assert_eq!(ended(&mut child, 30), Some(0));
+        line
+    };
+    // The first tick sees the schedule; made due, the next runs it.
+    tick();
+    rows(
+        &main,
+        "UPDATE jadpo_schedules SET next_run_at = now() - interval '3 minutes' RETURNING 1",
+    );
+    let line = tick();
+    assert_eq!(line["ran"][0]["schedule"], "round", "{line}");
+    assert_eq!(line["ran"][0]["outcome"], "succeeded", "{line}");
+    assert_eq!(
+        rows(&main, "SELECT outcome FROM jadpo_schedule_runs"),
+        vec![vec!["succeeded".to_string()]]
+    );
+    let kept = |event: &str| {
+        rows(
+            &main,
+            &format!(
+                "SELECT payload->>'chore' FROM jadpo_outbox WHERE event LIKE '%{event}' ORDER BY emitted_at"
+            ),
+        )
+    };
+    assert_eq!(kept("ChoreDue"), vec![vec!["sweep".to_string()]]);
+    assert_eq!(kept("ReminderSent"), vec![vec!["sweep".to_string()]]);
+    assert_eq!(
+        rows(&main, "SELECT status FROM jadpo_deliveries"),
+        vec![vec!["succeeded".to_string()]],
+        "the reminder, which only emits, was delivered"
+    );
+    // A route whose action only emits answers, its event kept.
+    let (mut child, lines) = start(&binary, &[("PORT", "0"), ("DATABASE_URL", url.as_str())]);
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("an address").to_string();
+    let (status, body) = exchange(&address, "POST", "/rounds", "");
+    assert_eq!(status, 200, "{body}");
+    terminate(&child);
+    assert_eq!(ended(&mut child, 30), Some(0));
+    assert_eq!(
+        kept("ChoreDue"),
+        vec![vec!["sweep".to_string()], vec!["dust".to_string()]]
+    );
+}
+
+/// The first event named `name` that `wanted` holds of, within `seconds`,
+/// passing over any other line.
+fn event_of(
+    lines: &Receiver<Value>,
+    name: &str,
+    seconds: u64,
+    wanted: impl Fn(&Value) -> bool,
+) -> Value {
+    let until = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        let event = lines
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .unwrap_or_else(|_| panic!("`{name}` logged in time"));
+        if event["event"] == name && wanted(&event) {
+            return event;
+        }
+    }
+}
+
+/// A print desk whose own integration, Acme's PDF service, runs as a
+/// container beside it (chunk K11b), kept where its build is.
+fn print_desk() -> PathBuf {
+    let fresh = crate::services::desk(
+        "deployable-desk",
+        &crate::services::runs(crate::services::IMAGE, crate::services::ASKS),
+        crate::services::GRANTS,
+    );
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/print-desk");
+    copy_folder(&fresh, &root);
+    jadpo(&root, &["records", "update"]);
+    root
+}
+
+/// A native deployable supervises its services (area 11, "Services"; area
+/// 14, "A native deployable"; chunk K11b): `jadpo build` writes the
+/// Compose file that runs each one beside it; started, the deployable
+/// starts its service through the engine before it listens, its call
+/// reaches it, what the service writes is in its log under its name, and
+/// one that stops by itself is started again, as `jadpo services
+/// --deployable` restarting it does; stopping removes what it started. A
+/// service `docker compose up` already runs is used as it is and left
+/// running. Granted a host, the service reaches it through the egress
+/// gateway the deployable starts first and is its DNS, which the Compose
+/// file runs too (chunk K11c). The engine is a double, so nothing is
+/// pulled or run.
+#[cfg(unix)]
+#[test]
+fn a_deployable_runs_restarts_and_removes_its_service() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let image = crate::services::IMAGE;
+    let root = print_desk();
+    let built = jadpo(&root, &["build", "--json"]);
+    let document: Value = serde_json::from_str(&built.stdout).expect("JSON");
+    let app = &document["data"]["deployables"][0];
+    assert_eq!(app["compose"], "build/target/app/compose.yaml", "{app}");
+    assert_eq!(
+        app["services"],
+        json!([{"service": "pdfs", "image": image}])
+    );
+    let compose = fs::read_to_string(root.join("build/target/app/compose.yaml")).expect("written");
+    for line in [
+        "name: \"jadpo-print-desk-app\"".to_string(),
+        format!("    image: \"{image}\""),
+        "    container_name: \"jadpo-print-desk-app-pdfs\"".to_string(),
+        "      - \"127.0.0.1::3000\"".to_string(),
+        "    privileged: false".to_string(),
+        "    cap_drop: [\"NET_RAW\"]".to_string(),
+        "      com.docker.network.bridge.enable_ip_masquerade: \"false\"".to_string(),
+        "  \"jadpo-gateway\":".to_string(),
+        "    container_name: \"jadpo-print-desk-app--gateway\"".to_string(),
+        format!(
+            "    image: \"${{JADPO_GATEWAY_IMAGE:-ghcr.io/jadpo-dev/gateway:{}}}\"",
+            env!("CARGO_PKG_VERSION")
+        ),
+        "    command: [\"--through\", \"jadpo-print-desk-app--way-out\", \"jadpo-print-desk-app-pdfs=fonts.example.com\"]".to_string(),
+        "        aliases: [\"fonts.example.com\"]".to_string(),
+        "    command: [\"--from\", \"jadpo-print-desk-app--gateway\", \"jadpo-print-desk-app-pdfs=fonts.example.com\"]".to_string(),
+        "    name: \"jadpo-print-desk-app--egress\"".to_string(),
+    ] {
+        assert!(
+            compose.lines().any(|written| written == line),
+            "{line}: {compose}"
+        );
+    }
+    let binary = root.join("build/target/app/app");
+    let engine = crate::support::fake_engine::FakeEngine::start(
+        "deployable",
+        r#"{"text": "Rendered by the service"}"#,
+    );
+    let sockets = std::env::temp_dir().join(format!("jk11b-{}-deployable", std::process::id()));
+    let _ = fs::remove_dir_all(&sockets);
+    let sockets_text = sockets.display().to_string();
+    let variables = [
+        ("HOST", "127.0.0.1"),
+        ("PORT", "0"),
+        ("DOCKER_HOST", engine.host.as_str()),
+        ("JADPO_SERVICES_SOCKETS", sockets_text.as_str()),
+    ];
+    let (mut child, lines) = start(&binary, &variables);
+    let gateway = event_of(&lines, "gateway.started", 30, |_| true);
+    assert_eq!(gateway["hosts"], json!(["fonts.example.com"]), "{gateway}");
+    assert_eq!(gateway["adopted"], false, "{gateway}");
+    let started = event_of(&lines, "service.started", 30, |_| true);
+    assert_eq!(started["service"], "pdfs", "{started}");
+    assert_eq!(started["adopted"], false, "{started}");
+    let listening = event_of(&lines, "runtime.started", 30, |_| true);
+    assert_eq!(listening["services"][0]["service"], "pdfs", "{listening}");
+    assert_eq!(listening["services"][0]["state"], "running", "{listening}");
+    let address = listening["address"]
+        .as_str()
+        .expect("an address")
+        .to_string();
+    let container = "jadpo-print-desk-app-pdfs";
+    assert_eq!(
+        engine.containers(),
+        [
+            "jadpo-print-desk-app--gateway",
+            "jadpo-print-desk-app--way-out",
+            container
+        ]
+    );
+    let created = engine.created(container);
+    assert_eq!(created["HostConfig"]["Privileged"], false);
+    assert_eq!(created["HostConfig"]["CapDrop"], json!(["NET_RAW"]));
+    assert_eq!(created["HostConfig"]["NetworkMode"], "jadpo-print-desk-app");
+    assert_eq!(
+        created["HostConfig"]["Dns"],
+        json!([gateway["address"].as_str().expect("an address")])
+    );
+    let (status, body) = exchange(&address, "POST", "/pages", r#"{"line": "Hello"}"#);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Rendered by the service"), "{body}");
+
+    // What it writes joins the deployable's log under its name.
+    engine.say(container, "rendered page 1");
+    let output = event_of(&lines, "service.output", 30, |event| {
+        event["line"] == "rendered page 1"
+    });
+    assert_eq!(output["service"], "pdfs", "{output}");
+    assert_eq!(output["stream"], "stdout", "{output}");
+
+    // One that stops by itself is started again.
+    engine.crash(container, 1);
+    let restarted = event_of(&lines, "service.restarted", 30, |_| true);
+    assert_eq!(restarted["restarts"], 1, "{restarted}");
+    assert_eq!(restarted["exit_code"], 1, "{restarted}");
+    assert_eq!(restarted["why"], "exited", "{restarted}");
+    let (status, body) = exchange(&address, "POST", "/pages", r#"{"line": "Again"}"#);
+    assert_eq!(status, 200, "{body}");
+
+    // `jadpo services` asks the deployable, never the engine.
+    let env = at(&root, &shared_cache()).with_var("JADPO_SERVICES_SOCKETS", &sockets_text);
+    let ask = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        run(&args, &env)
+    };
+    let listed = ask(&["services", "--deployable", "app", "--json"]);
+    assert_eq!(listed.code, 0, "{}", listed.stdout);
+    let listed: Value = serde_json::from_str(&listed.stdout).expect("JSON");
+    assert_eq!(
+        listed["data"]["services"][0]["state"], "running",
+        "{listed}"
+    );
+    assert_eq!(listed["data"]["services"][0]["restarts"], 1, "{listed}");
+    let asked = engine.requests().len();
+    let restart = ask(&["services", "restart", "pdfs", "--deployable", "app"]);
+    assert_eq!(restart.code, 0, "{}", restart.stdout);
+    let restarted = event_of(&lines, "service.restarted", 30, |_| true);
+    assert_eq!(restarted["restarts"], 2, "{restarted}");
+    assert_eq!(restarted["why"], "asked", "{restarted}");
+    assert!(engine.requests().len() > asked);
+    let shell = ask(&["services", "logs", "pdfs", "--deployable", "app"]);
+    assert_eq!(shell.code, 0, "{}", shell.stdout);
+    assert!(shell.stdout.contains("listening"), "{}", shell.stdout);
+
+    terminate(&child);
+    event_of(&lines, "runtime.stopped", 30, |_| true);
+    assert_eq!(ended(&mut child, 30), Some(0));
+    assert_eq!(engine.containers(), Vec::<String>::new());
+    assert_eq!(engine.networks(), Vec::<String>::new());
+
+    // Already running under its name, as Compose leaves it, it is used
+    // as it is, and left running.
+    engine.compose_up(container, image, 3000, "jadpo-print-desk-app");
+    let creates = |engine: &crate::support::fake_engine::FakeEngine| {
+        engine
+            .requests()
+            .iter()
+            .filter(|request| request.path.starts_with("/containers/create"))
+            .count()
+    };
+    let before = creates(&engine);
+    let (mut child, lines) = start(&binary, &variables);
+    let started = event_of(&lines, "service.started", 30, |_| true);
+    assert_eq!(started["adopted"], true, "{started}");
+    let listening = event_of(&lines, "runtime.started", 30, |_| true);
+    let address = listening["address"]
+        .as_str()
+        .expect("an address")
+        .to_string();
+    let (status, body) = exchange(&address, "POST", "/pages", r#"{"line": "Hello"}"#);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(creates(&engine), before);
+    terminate(&child);
+    event_of(&lines, "runtime.stopped", 30, |_| true);
+    assert_eq!(ended(&mut child, 30), Some(0));
+    assert_eq!(engine.containers(), [container]);
+    let _ = fs::remove_dir_all(&sockets);
 }

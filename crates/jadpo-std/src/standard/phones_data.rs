@@ -1,7 +1,15 @@
 // @generated once from libphonenumber's resources/PhoneNumberMetadata.xml
 // (release v9.0.41, 2026-10-08), Apache-2.0, in chunk 5.5l2; regenerating is a
-// change of its own.
+// change of its own. Chunk T10 added each region's `kinds:` from the same
+// file, every other line kept: each `types` entry, in order, is the next of
+// the territory's fixedLine, mobile, pager, tollFree, premiumRate,
+// sharedCost, personalNumber, voip, uan and voicemail with the same
+// nationalNumberPattern (whitespace removed) and national possibleLengths;
+// a mobile pattern the same as the fixed line's isn't an entry of its own,
+// and makes that entry `FixedLineOrMobile`, as libphonenumber's
+// sameMobileAndFixedLinePattern does.
 
+use super::phones::NumberKind::*;
 use super::phones::{NumberFormat, Region};
 
 /// Every region libphonenumber holds, by calling code, the main region
@@ -30,6 +38,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLineOrMobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -76,6 +85,15 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"26848[01]\d{4}", &[10]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+        ],
         formats: &[],
     },
     Region {
@@ -102,6 +120,14 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+        ],
         formats: &[],
     },
     Region {
@@ -127,6 +153,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -160,6 +187,15 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+            Uan,
+        ],
         formats: &[],
     },
     Region {
@@ -182,6 +218,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -211,6 +248,14 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"242225\d{4}", &[10]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Uan,
+        ],
         formats: &[],
     },
     Region {
@@ -236,6 +281,14 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"600[2-9]\d{6}", &[10]),
             (r"310\d{4}", &[7]),
+        ],
+        kinds: &[
+            FixedLineOrMobile,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+            Uan,
         ],
         formats: &[],
     },
@@ -265,6 +318,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -293,6 +347,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -321,6 +376,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -345,6 +401,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLineOrMobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -373,6 +430,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -398,6 +456,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -426,6 +485,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -454,6 +514,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -478,6 +539,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLineOrMobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -500,6 +562,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -521,6 +584,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLineOrMobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -543,6 +607,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -565,6 +630,14 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
             (r"649(?:71[01]|966)\d{4}", &[10]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
         ],
         formats: &[],
     },
@@ -595,6 +668,14 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"868619\d{4}", &[10]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voicemail,
+        ],
         formats: &[],
     },
     Region {
@@ -624,6 +705,14 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"78451[0-2]\d{4}", &[10]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+        ],
         formats: &[],
     },
     Region {
@@ -649,6 +738,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -673,6 +763,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLineOrMobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[],
     },
     Region {
@@ -695,6 +786,7 @@ pub const REGIONS: &[Region] = &[
             (r"80[39]\d{7}", &[10]),
             (r"808\d{7}", &[10]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2})(\d{2})",
@@ -755,6 +847,14 @@ pub const REGIONS: &[Region] = &[
             (r"808\d{7}", &[10]),
             (r"751\d{7}", &[10]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+        ],
         formats: &[],
     },
     Region {
@@ -776,6 +876,7 @@ pub const REGIONS: &[Region] = &[
             (r"800\d{7}", &[10]),
             (r"900\d{7}", &[10]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{7,8})",
@@ -830,6 +931,15 @@ pub const REGIONS: &[Region] = &[
                 &[9],
             ),
             (r"861\d{6,7}", &[9, 10]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            Voip,
+            Uan,
         ],
         formats: &[
             NumberFormat {
@@ -886,6 +996,15 @@ pub const REGIONS: &[Region] = &[
             (r"70\d{8}", &[10]),
             (r"5005000\d{3}", &[10]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Uan,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{4})(\d{4})",
@@ -938,6 +1057,7 @@ pub const REGIONS: &[Region] = &[
                 &[5, 6, 9],
             ),
         ],
+        kinds: &[FixedLine, Mobile, Pager, TollFree, PremiumRate, Voip, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})",
@@ -1022,6 +1142,7 @@ pub const REGIONS: &[Region] = &[
                 &[8],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2})(\d{3})",
@@ -1073,6 +1194,15 @@ pub const REGIONS: &[Region] = &[
             (r"8(?:1[01]|2[0156]|4[024]|84)\d{6}", &[9]),
             (r"9\d{8}", &[9]),
             (r"80[6-9]\d{6}", &[9]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            Voip,
+            Uan,
         ],
         formats: &[
             NumberFormat {
@@ -1126,6 +1256,15 @@ pub const REGIONS: &[Region] = &[
             (r"70\d{7}", &[9]),
             (r"51\d{7}", &[9]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Uan,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})",
@@ -1174,6 +1313,7 @@ pub const REGIONS: &[Region] = &[
             (r"21\d{7}", &[9]),
             (r"38\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{4})",
@@ -1220,6 +1360,16 @@ pub const REGIONS: &[Region] = &[
             (r"1(?:78\d|99)\d{6}", &[9, 10]),
             (r"55\d{8}", &[10]),
             (r"3[2-8]\d{9,10}", &[11, 12]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Voip,
+            Voicemail,
         ],
         formats: &[
             NumberFormat {
@@ -1319,6 +1469,16 @@ pub const REGIONS: &[Region] = &[
             (r"55\d{8}", &[10]),
             (r"3[2-8]\d{9,10}", &[11, 12]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Voip,
+            Voicemail,
+        ],
         formats: &[],
     },
     Region {
@@ -1345,6 +1505,7 @@ pub const REGIONS: &[Region] = &[
             (r"801\d{6}", &[9]),
             (r"(?:37\d|80[578])\d{6}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})",
@@ -1392,6 +1553,17 @@ pub const REGIONS: &[Region] = &[
             (r"878\d{6}", &[9]),
             (r"5[18]\d{7}", &[9]),
             (r"860\d{9}", &[12]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Uan,
+            Voicemail,
         ],
         formats: &[
             NumberFormat {
@@ -1444,6 +1616,7 @@ pub const REGIONS: &[Region] = &[
                 &[5, 6, 7, 8, 9, 10, 11, 12, 13],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})",
@@ -1533,6 +1706,16 @@ pub const REGIONS: &[Region] = &[
             (r"56\d{8}", &[10]),
             (r"(?:3[0347]|55)\d{8}", &[10]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+            Uan,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -1610,6 +1793,16 @@ pub const REGIONS: &[Region] = &[
             (r"56\d{8}", &[10]),
             (r"(?:3[0347]|55)\d{8}", &[10]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+            Uan,
+        ],
         formats: &[],
     },
     Region {
@@ -1636,6 +1829,15 @@ pub const REGIONS: &[Region] = &[
                 r"3440[49]06\d{3}|(?:3(?:08162|3\d{4}|45624|7(?:0624|2299))|55\d{4})\d{4}",
                 &[10],
             ),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+            Uan,
         ],
         formats: &[],
     },
@@ -1668,6 +1870,16 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+            Uan,
+        ],
         formats: &[],
     },
     Region {
@@ -1692,6 +1904,7 @@ pub const REGIONS: &[Region] = &[
             (r"80\d{6}", &[8]),
             (r"90\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
             leading: "[2-9]",
@@ -1725,6 +1938,17 @@ pub const REGIONS: &[Region] = &[
             (r"75[1-8]\d{6}", &[9]),
             (r"10[1-8]\d{6}", &[9]),
             (r"(?:25[245]|67[3-68])\d{9}", &[12]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Uan,
+            Voicemail,
         ],
         formats: &[
             NumberFormat {
@@ -1828,6 +2052,17 @@ pub const REGIONS: &[Region] = &[
             (r"(?:0[235-9]|81(?:0(?:0[7-9]|1\d)|5\d\d))\d{3}", &[5, 8]),
             (r"81[23]\d{5}", &[8]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Voip,
+            Uan,
+            Voicemail,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2})(\d{3})",
@@ -1867,6 +2102,17 @@ pub const REGIONS: &[Region] = &[
             (r"(?:0[235-9]|81(?:0(?:0[7-9]|1\d)|5\d\d))\d{3}", &[5, 8]),
             (r"81[23]\d{5}", &[8]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Voip,
+            Uan,
+            Voicemail,
+        ],
         formats: &[],
     },
     Region {
@@ -1894,6 +2140,16 @@ pub const REGIONS: &[Region] = &[
             (r"801\d{6}", &[9]),
             (r"39\d{7}", &[9]),
             (r"804\d{6}", &[9]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            Voip,
+            Uan,
         ],
         formats: &[
             NumberFormat {
@@ -1975,6 +2231,17 @@ pub const REGIONS: &[Region] = &[
                 r"1(?:6(?:013|255|399)|7(?:(?:[015]1|[69]3)3|[2-4]55|[78]99))\d{7,8}|15(?:(?:[03-68]00|113)\d|2\d55|7\d99|9\d33)\d{7}",
                 &[12, 13],
             ),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Uan,
+            Voicemail,
         ],
         formats: &[
             NumberFormat {
@@ -2114,6 +2381,14 @@ pub const REGIONS: &[Region] = &[
             (r"801\d{5}", &[8]),
             (r"80[24]\d{5}", &[8]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{5})",
@@ -2165,6 +2440,14 @@ pub const REGIONS: &[Region] = &[
             (r"300\d{7}", &[10]),
             (r"500\d{7}", &[10]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{5})",
@@ -2205,6 +2488,7 @@ pub const REGIONS: &[Region] = &[
             (r"800\d{7}", &[10]),
             (r"807\d{7}", &[10]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, SharedCost],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{4,6})",
@@ -2255,6 +2539,7 @@ pub const REGIONS: &[Region] = &[
             (r"60[04579]\d{7}", &[10]),
             (r"810\d{7}", &[10]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})",
@@ -2356,6 +2641,7 @@ pub const REGIONS: &[Region] = &[
                 &[8, 10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3,6})",
@@ -2424,6 +2710,7 @@ pub const REGIONS: &[Region] = &[
             (r"600\d{7,8}", &[10, 11]),
             (r"44\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, SharedCost, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})",
@@ -2509,6 +2796,7 @@ pub const REGIONS: &[Region] = &[
             (r"1800\d{7}", &[11]),
             (r"(?:19(?:0[01]|4[78])|901)\d{7}", &[10, 11]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})(\d{4})",
@@ -2556,6 +2844,7 @@ pub const REGIONS: &[Region] = &[
             (r"90[01]\d{7}", &[10]),
             (r"501\d{7}", &[10]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Uan],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{7})",
             leading: "[24-689]",
@@ -2589,6 +2878,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{4})",
@@ -2655,6 +2945,15 @@ pub const REGIONS: &[Region] = &[
                 &[6, 8, 10, 12],
             ),
             (r"14(?:5(?:1[0458]|[23][458])|71\d)\d{4}", &[9]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            Voip,
         ],
         formats: &[
             NumberFormat {
@@ -2746,6 +3045,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"14(?:5(?:1[0458]|[23][458])|71\d)\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Voip],
         formats: &[],
     },
     Region {
@@ -2775,6 +3075,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"14(?:5(?:1[0458]|[23][458])|71\d)\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Voip],
         formats: &[],
     },
     Region {
@@ -2801,6 +3102,7 @@ pub const REGIONS: &[Region] = &[
             (r"804\d{7}", &[10]),
             (r"(?:1500|8071\d{3})\d{3}", &[7, 10]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{3})",
@@ -2891,6 +3193,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"1800\d{7,9}", &[11, 12, 13]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{5})",
@@ -2969,6 +3272,14 @@ pub const REGIONS: &[Region] = &[
                 &[5, 6, 7, 8, 9, 10],
             ),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Uan,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3,8})",
@@ -3029,6 +3340,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:3[12]\d|666)\d{5}", &[8]),
             (r"7000\d{7}", &[11]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4,5})",
@@ -3082,6 +3394,7 @@ pub const REGIONS: &[Region] = &[
             (r"1900\d{6}", &[10]),
             (r"6[08]\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{4})",
@@ -3128,6 +3441,16 @@ pub const REGIONS: &[Region] = &[
             (r"60\d{7}", &[9]),
             (r"50[1-9]\d{7}", &[10]),
             (r"570\d{6}", &[9]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+            Uan,
         ],
         formats: &[
             NumberFormat {
@@ -3260,6 +3583,16 @@ pub const REGIONS: &[Region] = &[
                 &[8],
             ),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+            Uan,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{5})",
@@ -3353,6 +3686,7 @@ pub const REGIONS: &[Region] = &[
             (r"672\d{6}", &[9]),
             (r"[17]99\d{4}|69\d{5,6}", &[7, 8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -3424,6 +3758,7 @@ pub const REGIONS: &[Region] = &[
                 &[7, 8, 9, 10, 11],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{5,6})",
@@ -3555,6 +3890,16 @@ pub const REGIONS: &[Region] = &[
             (r"850\d{7}", &[10]),
             (r"444\d{4}", &[7]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+            Uan,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d)(\d{3})",
@@ -3615,6 +3960,7 @@ pub const REGIONS: &[Region] = &[
             (r"1860\d{7}", &[11]),
             (r"140\d{7}", &[10]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{7})",
@@ -3708,6 +4054,14 @@ pub const REGIONS: &[Region] = &[
                 &[11, 12],
             ),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Uan,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})(\d{2,7})",
@@ -3773,6 +4127,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:[25][0-8]|[34][0-4]|6[0-5])[2-9]\d{6}", &[9]),
             (r"7\d{8}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -3806,6 +4161,7 @@ pub const REGIONS: &[Region] = &[
             (r"7(?:[0-25-8]\d|4[0-4])\d{6}", &[9]),
             (r"1973\d{5}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3})(\d{4})",
@@ -3843,6 +4199,7 @@ pub const REGIONS: &[Region] = &[
             (r"80080(?:0[1-9]|2\d)\d{3}", &[10]),
             (r"1333\d{4}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{2})(\d{3})",
@@ -3924,6 +4281,7 @@ pub const REGIONS: &[Region] = &[
                 &[4, 5],
             ),
         ],
+        kinds: &[FixedLine, Mobile, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4,5})",
@@ -3962,6 +4320,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"[19]\d{8}",
         types: &[(r"1[89]\d{7}", &[9]), (r"(?:12|9[1257-9])\d{7}", &[9])],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{3})(\d{3})",
             leading: "[19]",
@@ -3992,6 +4351,7 @@ pub const REGIONS: &[Region] = &[
             (r"89\d{7}", &[9]),
             (r"(?:592(?:4[0-2]|93)|80[89]\d\d)\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})(\d{5})",
@@ -4033,6 +4393,7 @@ pub const REGIONS: &[Region] = &[
             (r"89\d{7}", &[9]),
             (r"(?:592(?:4[0-2]|93)|80[89]\d\d)\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[],
     },
     Region {
@@ -4053,6 +4414,7 @@ pub const REGIONS: &[Region] = &[
             (r"80[12]1\d{5}", &[9]),
             (r"98[23]\d{6}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
@@ -4094,6 +4456,7 @@ pub const REGIONS: &[Region] = &[
             (r"88\d{6}", &[8]),
             (r"8[12]10\d{4}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{3})(\d{3})",
             leading: "[2-57-9]",
@@ -4118,6 +4481,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"9[1-6]\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{7})",
             leading: "[2-9]",
@@ -4145,6 +4509,7 @@ pub const REGIONS: &[Region] = &[
                 &[7, 9],
             ),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -4178,6 +4543,7 @@ pub const REGIONS: &[Region] = &[
             (r"81[02468]\d{6}", &[9]),
             (r"(?:39|93)\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2})(\d{2})(\d{2})",
@@ -4208,6 +4574,7 @@ pub const REGIONS: &[Region] = &[
             (r"[2-4][0-46-9]\d{6}", &[8]),
             (r"800\d{5}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
             leading: "[2-48]",
@@ -4236,6 +4603,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"80\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})",
@@ -4269,6 +4637,7 @@ pub const REGIONS: &[Region] = &[
             (r"6[0-356]\d{7}", &[9]),
             (r"722\d{6}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
@@ -4301,6 +4670,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"0[157]\d{8}", &[10]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d)(\d{5})",
@@ -4333,6 +4703,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"(?:0[1-7]|4[4-6]|5[0-8]|[67]\d)\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
             leading: "[024-7]",
@@ -4359,6 +4730,7 @@ pub const REGIONS: &[Region] = &[
             (r"08\d{6}", &[8]),
             (r"09\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3})(\d{3})",
@@ -4388,6 +4760,7 @@ pub const REGIONS: &[Region] = &[
             (r"2(?:2[2-7]|3[23]|4[45]|55|6[67]|77)\d{5}", &[8]),
             (r"(?:7[0-389]|9[0-36-9])\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
             leading: "[279]",
@@ -4411,6 +4784,7 @@ pub const REGIONS: &[Region] = &[
             (r"857[58]\d{4}", &[8]),
             (r"81\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, Voip, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
@@ -4450,6 +4824,7 @@ pub const REGIONS: &[Region] = &[
             (r"30\d{5}", &[7]),
             (r"3(?:20|9\d)\d{4}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, Pager, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -4489,6 +4864,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"332(?:02|[34]\d)\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{3})",
@@ -4524,6 +4900,7 @@ pub const REGIONS: &[Region] = &[
             (r"22[2-4][2-9]\d{4}", &[8]),
             (r"(?:25|3[0-5]|66|7\d|8[08]|9[09])\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{6})",
             leading: "[236-9]",
@@ -4549,6 +4926,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:2(?:[0346-9]\d|5[67])|5(?:[03-7]\d|9[1-9]))\d{6}", &[9]),
             (r"800\d{5,6}", &[8, 9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -4592,6 +4970,7 @@ pub const REGIONS: &[Region] = &[
             (r"800\d{7,11}", &[10, 11, 12, 13, 14]),
             (r"700\d{7,11}", &[10, 11, 12, 13, 14]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})(\d{3,4})",
@@ -4639,6 +5018,7 @@ pub const REGIONS: &[Region] = &[
             (r"22(?:[37-9]0|5[0-5]|6[89])\d{4}", &[8]),
             (r"(?:3[01]|[69]\d|77|8[5-7])\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
             leading: "[236-9]",
@@ -4661,6 +5041,7 @@ pub const REGIONS: &[Region] = &[
             (r"7[02-7]\d{6}", &[8]),
             (r"8776\d{4}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, PremiumRate],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
             leading: "[26-8]",
@@ -4683,6 +5064,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:24[23]|6(?:[25-9]\d|4[0-2]))\d{6}", &[9]),
             (r"88\d{6,7}", &[8, 9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
@@ -4717,6 +5099,7 @@ pub const REGIONS: &[Region] = &[
             (r"800\d{4}", &[7]),
             (r"(?:3[3-5]|4[356])\d{5}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{2})(\d{2})",
             leading: "[2-589]",
@@ -4738,6 +5121,7 @@ pub const REGIONS: &[Region] = &[
             (r"22\d{5}", &[7]),
             (r"900[5-9]\d{3}|9(?:0[1-9]|[89]\d)\d{4}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{4})",
             leading: "[29]",
@@ -4761,6 +5145,7 @@ pub const REGIONS: &[Region] = &[
             (r"80\d[1-9]\d{5}", &[9]),
             (r"90\d[1-9]\d{5}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})(\d{3})",
@@ -4793,6 +5178,7 @@ pub const REGIONS: &[Region] = &[
                 &[7, 8],
             ),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{2})(\d{2})(\d{2})",
@@ -4832,6 +5218,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"80[0-2]\d{6}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{4})(\d{4})",
@@ -4861,6 +5248,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:(?:12|573)\d\d|276)\d{5}|[1-6]\d{6}", &[7, 8, 9, 10]),
             (r"88\d{5}|(?:8[0-79]|9[016-9])\d{7}", &[7, 9]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d{3})",
@@ -4914,6 +5302,7 @@ pub const REGIONS: &[Region] = &[
             (r"2\d(?:[0134][25-9]|[25-9]\d)\d{5}", &[9]),
             (r"9[1-79]\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{3})(\d{3})",
             leading: "[29]",
@@ -4936,6 +5325,7 @@ pub const REGIONS: &[Region] = &[
             (r"9(?:5\d|6[569]|77)\d{6}", &[9]),
             (r"40\d{5}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -4962,6 +5352,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"3\d{6}",
         types: &[(r"37\d{5}", &[7]), (r"38\d{5}", &[7])],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{4})",
             leading: "3",
@@ -4984,6 +5375,7 @@ pub const REGIONS: &[Region] = &[
             (r"[2-47]\d{4}", &[5]),
             (r"(?:0[1-9]|[1589]\d)\d{4}", &[6]),
         ],
+        kinds: &[FixedLine, Mobile, Uan],
         formats: &[],
     },
     Region {
@@ -5003,6 +5395,7 @@ pub const REGIONS: &[Region] = &[
             (r"85\d{5}", &[7]),
             (r"971\d{4}|(?:64|95)\d{5}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d)(\d{3})(\d{3})",
             leading: "[246]|9[57]",
@@ -5024,6 +5417,7 @@ pub const REGIONS: &[Region] = &[
             (r"1(?:5\d|8[35-7])\d{6}", &[9]),
             (r"(?:1[0-2]|9[0-3569])\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{3})(\d{4})",
             leading: "[19]",
@@ -5047,6 +5441,7 @@ pub const REGIONS: &[Region] = &[
             (r"800\d{6}", &[9]),
             (r"900\d{6}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
@@ -5088,6 +5483,7 @@ pub const REGIONS: &[Region] = &[
                 &[9],
             ),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{3})(\d{4})",
             leading: "[1-57-9]",
@@ -5115,6 +5511,7 @@ pub const REGIONS: &[Region] = &[
                 &[7, 8, 9],
             ),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{4})",
@@ -5165,6 +5562,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"(?:2\d|77)\d{6}",
         types: &[(r"2(?:1[2-5]|7[45])\d{5}", &[8]), (r"77\d{6}", &[8])],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
             leading: "[27]",
@@ -5191,6 +5589,7 @@ pub const REGIONS: &[Region] = &[
             (r"800[02-8]\d{5,6}", &[9, 10]),
             (r"900[02-9]\d{5}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{5,7})",
@@ -5230,6 +5629,7 @@ pub const REGIONS: &[Region] = &[
             (r"8(?:40|6[01])\d{6}", &[9]),
             (r"41\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2})(\d{4})",
@@ -5279,6 +5679,7 @@ pub const REGIONS: &[Region] = &[
             (r"800[1-3]\d{5}", &[9]),
             (r"90[1-3]\d{6}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})(\d{5})",
@@ -5314,6 +5715,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:22|31)\d{6}", &[8]),
             (r"(?:29|6[1-9]|7[125-9])\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
             leading: "[2367]",
@@ -5336,6 +5738,7 @@ pub const REGIONS: &[Region] = &[
             (r"8[2-9]\d{7}", &[9]),
             (r"800\d{6}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3})(\d{3,4})",
@@ -5367,6 +5770,7 @@ pub const REGIONS: &[Region] = &[
             (r"800\d{6}", &[9]),
             (r"63\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})",
@@ -5406,6 +5810,7 @@ pub const REGIONS: &[Region] = &[
             (r"3[2-9]\d{7}", &[9]),
             (r"22\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{2})(\d{3})(\d{2})",
             leading: "[23]",
@@ -5434,6 +5839,7 @@ pub const REGIONS: &[Region] = &[
             (r"8(?:1[019]|2[0156]|84|90)\d{6}", &[9]),
             (r"9(?:399[0-3]|479[0-6]|76(?:2[278]|3[0-37]))\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{2})(\d{2})(\d{2})",
             leading: "[26-9]",
@@ -5460,6 +5866,7 @@ pub const REGIONS: &[Region] = &[
             (r"80\d{7}", &[9]),
             (r"9(?:(?:39|47)8[01]|769\d)\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[],
     },
     Region {
@@ -5481,6 +5888,7 @@ pub const REGIONS: &[Region] = &[
             (r"80(?:[01]\d|20|8[0-8])\d{3}", &[7]),
             (r"86(?:1[12]|22|30|44|55|77|8[368])\d{6}", &[10]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3,5})",
@@ -5558,6 +5966,7 @@ pub const REGIONS: &[Region] = &[
             (r"8701\d{5}", &[9]),
             (r"8(?:3\d\d|86)\d{5}", &[8, 9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3})(\d{3})",
@@ -5599,6 +6008,7 @@ pub const REGIONS: &[Region] = &[
             (r"1[2-9]\d{5}", &[7]),
             (r"111\d{6}|(?:2[12]|31|77|[89][89])\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{3})",
@@ -5629,6 +6039,7 @@ pub const REGIONS: &[Region] = &[
             (r"[56]\d{7}", &[8]),
             (r"800[1256]\d{4}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[NumberFormat {
             pattern: r"(\d{4})(\d{4})",
             leading: "[2568]",
@@ -5656,6 +6067,7 @@ pub const REGIONS: &[Region] = &[
             (r"90\d{5}", &[7]),
             (r"79(?:1(?:[0-2]\d|3[0-8])|2[0-7]\d)\d{3}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{5})",
@@ -5706,6 +6118,7 @@ pub const REGIONS: &[Region] = &[
             (r"900\d{6}", &[9]),
             (r"70\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})(\d{4})",
@@ -5736,6 +6149,7 @@ pub const REGIONS: &[Region] = &[
             (r"[34]\d{6}", &[7]),
             (r"8\d{6}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, PremiumRate],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{2})(\d{2})",
             leading: "[3478]",
@@ -5758,6 +6172,7 @@ pub const REGIONS: &[Region] = &[
             (r"[56]\d{4}", &[5]),
             (r"262\d\d", &[5]),
         ],
+        kinds: &[FixedLine, Mobile, Voip],
         formats: &[],
     },
     Region {
@@ -5771,6 +6186,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"8\d{3}",
         types: &[(r"8\d{3}", &[4])],
+        kinds: &[FixedLine],
         formats: &[],
     },
     Region {
@@ -5787,6 +6203,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:1(?:1[12568]|[24]0|55|6[146])|8\d\d)\d{4}", &[7]),
             (r"(?:17[1-3]|7\d\d)\d{4}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d)(\d{3})(\d{3})",
             leading: "[178]",
@@ -5814,6 +6231,7 @@ pub const REGIONS: &[Region] = &[
             (r"900\d{4}", &[7]),
             (r"(?:28\d|501)\d{4}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{4})",
             leading: "[25-9]",
@@ -5838,6 +6256,7 @@ pub const REGIONS: &[Region] = &[
             (r"90(?:[13-5][15-7]|2[125-7]|9\d)\d\d", &[6]),
             (r"6[0-36]\d{4}", &[6]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{2})(\d{2})",
             leading: "[2-9]",
@@ -5861,6 +6280,7 @@ pub const REGIONS: &[Region] = &[
             (r"80\d{4}", &[6]),
             (r"3[89]\d{4}", &[6]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{2})(\d{2})",
             leading: "19|[2-9]",
@@ -5888,6 +6308,7 @@ pub const REGIONS: &[Region] = &[
                 &[8],
             ),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{5})",
             leading: "2",
@@ -5926,6 +6347,18 @@ pub const REGIONS: &[Region] = &[
             (r"70(?:38[01]|596|(?:7\d|8[17])\d)\d{4}", &[9]),
             (r"600\d{6}|6[06]92(?:0\d|3[349]|49)\d{3}", &[9]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Voip,
+            Uan,
+            Voicemail,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3})(\d{4})",
@@ -5962,6 +6395,7 @@ pub const REGIONS: &[Region] = &[
             (r"801\d{5}", &[8]),
             (r"20(?:1\d{5}|[2-689]\d{1,7})", &[4, 5, 6, 7, 8, 9, 10]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3})",
@@ -6045,6 +6479,17 @@ pub const REGIONS: &[Region] = &[
                 r"88210[1-9]\d{4}|8(?:[35-79]5\d\d|8(?:[013-9]\d\d|2(?:[01][1-9]|[2-9]\d)))\d{5}",
                 &[10],
             ),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Voip,
+            Uan,
+            Voicemail,
         ],
         formats: &[
             NumberFormat {
@@ -6137,6 +6582,15 @@ pub const REGIONS: &[Region] = &[
             (r"809\d{4}", &[7]),
             (r"(?:689|8(?:7[18]|80)|95[48])\d{4}", &[7]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            Voip,
+            Uan,
+            Voicemail,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -6172,6 +6626,14 @@ pub const REGIONS: &[Region] = &[
             (r"900[1-9]\d\d", &[6]),
             (r"808[1-9]\d\d", &[6]),
             (r"700[2-9]\d{4}", &[8]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
         ],
         formats: &[
             NumberFormat {
@@ -6234,6 +6696,7 @@ pub const REGIONS: &[Region] = &[
             (r"3550\d{4}", &[8]),
             (r"501\d{5}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, Pager, TollFree, PremiumRate, Voip, Uan],
         formats: &[NumberFormat {
             pattern: r"(\d{4})(\d{4})",
             leading: "[2357-9]",
@@ -6259,6 +6722,15 @@ pub const REGIONS: &[Region] = &[
             (r"80[1-9]\d{5}", &[8]),
             (r"700\d{5}", &[8]),
             (r"(?:50|77)\d{6}", &[8]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Uan,
         ],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{6})",
@@ -6290,6 +6762,7 @@ pub const REGIONS: &[Region] = &[
                 &[5, 6, 7, 8, 9, 10, 11, 12],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{5})",
@@ -6355,6 +6828,7 @@ pub const REGIONS: &[Region] = &[
                 &[5, 6, 7, 8, 9, 10, 11, 12],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Uan],
         formats: &[],
     },
     Region {
@@ -6377,6 +6851,7 @@ pub const REGIONS: &[Region] = &[
             (r"90\d{6}", &[8]),
             (r"700\d{5}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{6})",
@@ -6454,6 +6929,16 @@ pub const REGIONS: &[Region] = &[
             (r"[89]01\d{5}", &[8]),
             (r"70[67]\d{5}", &[8]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Voip,
+            Uan,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{4})",
@@ -6501,6 +6986,7 @@ pub const REGIONS: &[Region] = &[
             (r"90\d{6}", &[8]),
             (r"81\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{3})(\d{3})",
             leading: "[2679]|8[01]",
@@ -6528,6 +7014,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:40\d\d|900)\d{4}", &[7, 8]),
             (r"70[0-2]\d{5}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -6574,6 +7061,15 @@ pub const REGIONS: &[Region] = &[
             (r"3[08]\d{6}", &[8]),
             (r"803\d{5}", &[8]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            Voip,
+            Uan,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{5})",
@@ -6619,6 +7115,7 @@ pub const REGIONS: &[Region] = &[
                 &[8],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2})(\d{3})",
@@ -6666,6 +7163,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:810|902)\d{7}", &[10]),
             (r"249\d{6}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})",
@@ -6721,6 +7219,7 @@ pub const REGIONS: &[Region] = &[
             (r"180[02]\d{4}", &[8]),
             (r"[19]\d{5}", &[6]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})",
@@ -6757,6 +7256,7 @@ pub const REGIONS: &[Region] = &[
             (r"4(?:[46]\d|5[1-9])\d{5}|(?:3|[67]\d)\d{7}", &[8, 9]),
             (r"(?:800|90\d)\d{5}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})(\d{2})",
@@ -6800,6 +7300,7 @@ pub const REGIONS: &[Region] = &[
             (r"7[178]\d{6}", &[8]),
             (r"5[158]\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{6})",
@@ -6838,6 +7339,7 @@ pub const REGIONS: &[Region] = &[
             (r"900[239]\d{5,6}", &[9, 10]),
             (r"89[1-579]\d{6}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})(\d{3})",
@@ -6885,6 +7387,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:78\d|90[0169])\d{3,7}", &[6, 7, 8, 9, 10]),
             (r"7[06]\d{4,10}", &[6, 7, 8, 9, 10, 11, 12]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3,9})",
@@ -6921,6 +7424,7 @@ pub const REGIONS: &[Region] = &[
             (r"78[1-49]\d{5}", &[8]),
             (r"77[1-9]\d{5}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip, Uan],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{3})(\d{3,4})",
             leading: "[2-9]",
@@ -6947,6 +7451,7 @@ pub const REGIONS: &[Region] = &[
             (r"800\d{5}", &[8]),
             (r"900\d{5}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{5})",
@@ -6997,6 +7502,14 @@ pub const REGIONS: &[Region] = &[
             (r"6[01459]\d{6}|6[01]\d{5}", &[7, 8]),
             (r"7[45]\d{6}", &[8]),
             (r"62\d{6,7}|72\d{6}", &[8, 9]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Uan,
         ],
         formats: &[
             NumberFormat {
@@ -7066,6 +7579,7 @@ pub const REGIONS: &[Region] = &[
                 &[8],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3,6})",
@@ -7114,6 +7628,7 @@ pub const REGIONS: &[Region] = &[
             (r"8[12]\d{6}", &[8]),
             (r"703[235]0\d{3}|70(?:2[0-5]|3[0146]|[56]0)\d{4}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})",
@@ -7164,6 +7679,7 @@ pub const REGIONS: &[Region] = &[
             (r"5\d{7}", &[8]),
             (r"8(?:0[1-9]|[1-9]\d)\d{5}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{4})",
@@ -7205,6 +7721,17 @@ pub const REGIONS: &[Region] = &[
             (r"9[17]0\d{6}", &[9]),
             (r"9(?:5\d|7[2-4])\d{6}", &[9]),
             (r"9(?:3\d{9}|6\d{7,10})", &[9, 10, 11, 12]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Voip,
+            Uan,
+            Voicemail,
         ],
         formats: &[
             NumberFormat {
@@ -7258,6 +7785,16 @@ pub const REGIONS: &[Region] = &[
             (r"8[5-9]\d{7}", &[9]),
             (r"6(?:02|5[0-4]|9[0-6])\d{6}", &[9]),
             (r"96\d{7}", &[9]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            Voip,
+            Uan,
         ],
         formats: &[
             NumberFormat {
@@ -7322,6 +7859,7 @@ pub const REGIONS: &[Region] = &[
             (r"870(?:28|87)\d\d", &[7]),
             (r"697(?:42|56|[78]\d)\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Uan, Voicemail],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2})(\d{2})",
@@ -7360,6 +7898,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"[2-7]\d{4}",
         types: &[(r"[2-47]\d{4}", &[5]), (r"[56]\d{4}", &[5])],
+        kinds: &[FixedLine, Mobile],
         formats: &[],
     },
     Region {
@@ -7380,6 +7919,7 @@ pub const REGIONS: &[Region] = &[
             (r"6[0-35-7]\d{5}", &[7]),
             (r"0800\d{7}", &[11]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -7411,6 +7951,7 @@ pub const REGIONS: &[Region] = &[
             (r"18[01]\d{8}", &[11]),
             (r"19\d{9}", &[11]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})(\d{4})",
@@ -7445,6 +7986,7 @@ pub const REGIONS: &[Region] = &[
             (r"800\d{8}|80[01]\d{4}", &[7, 11]),
             (r"900\d{4}(?:\d{4})?", &[7, 11]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -7484,6 +8026,7 @@ pub const REGIONS: &[Region] = &[
             (r"[37-9]\d{7}", &[8]),
             (r"8002\d{7}", &[11]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})(\d{4})",
@@ -7517,6 +8060,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"1800\d{4}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[NumberFormat {
             pattern: r"(\d{4})(\d{4})",
             leading: "[125-8]",
@@ -7544,6 +8088,7 @@ pub const REGIONS: &[Region] = &[
             (r"90[059]\d{7}", &[10]),
             (r"(?:210[0-6]|4\d{3}|5100)\d{4}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})(\d{4})",
@@ -7578,6 +8123,7 @@ pub const REGIONS: &[Region] = &[
             (r"800\d{4,5}|(?:00800|800\d)\d{6}", &[7, 8, 10, 11]),
             (r"(?:8(?:22|55|60|7[78]|86)|9(?:00|81))\d{4}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -7621,6 +8167,7 @@ pub const REGIONS: &[Region] = &[
             (r"80[0-5]\d{6}", &[9]),
             (r"8[129]\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d{2})",
@@ -7658,6 +8205,7 @@ pub const REGIONS: &[Region] = &[
             (r"8\d{7}", &[8]),
             (r"9(?:[67][0-4]|8[0-3589]|9\d)\d{5}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{2})(\d{4})",
             leading: "[2-589]",
@@ -7685,6 +8233,7 @@ pub const REGIONS: &[Region] = &[
             (r"8[129]\d{7}", &[9]),
             (r"9(?:(?:39[5-7]|76[018])\d|475[0-6])\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2})(\d{2})(\d{2})",
@@ -7720,6 +8269,7 @@ pub const REGIONS: &[Region] = &[
             (r"8[129]\d{7}", &[9]),
             (r"9(?:(?:39[5-7]|76[018])\d|475[0-6])\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[],
     },
     Region {
@@ -7742,6 +8292,7 @@ pub const REGIONS: &[Region] = &[
             (r"8[129]\d{7}", &[9]),
             (r"9(?:(?:39[5-7]|76[018])\d|475[0-6])\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[],
     },
     Region {
@@ -7763,6 +8314,7 @@ pub const REGIONS: &[Region] = &[
             (r"8001[07]\d{4}", &[9]),
             (r"50\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{7})",
@@ -7807,6 +8359,7 @@ pub const REGIONS: &[Region] = &[
             (r"9008\d{3}", &[7]),
             (r"515\d{4}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{4})",
             leading: "[2-9]",
@@ -7833,6 +8386,7 @@ pub const REGIONS: &[Region] = &[
             (r"1800\d{7}|1[78]00\d{6}", &[10, 11]),
             (r"[2-7]890\d{4}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -7880,6 +8434,7 @@ pub const REGIONS: &[Region] = &[
             (r"8[129]\d{7}", &[9]),
             (r"9(?:(?:396|76\d)\d|476[0-6])\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2})(\d{2})(\d{2})",
@@ -7915,6 +8470,7 @@ pub const REGIONS: &[Region] = &[
             (r"8700[0-4]\d{4}", &[9]),
             (r"[245]0\d{6,7}|[36-9]0\d{4,7}", &[6, 7, 8, 9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{6,7})",
@@ -7992,6 +8548,7 @@ pub const REGIONS: &[Region] = &[
             (r"8[129]\d{7}", &[9]),
             (r"9(?:397[0-3]|477[0-5]|76(?:6\d|7[0-367]))\d{4}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2})(\d{2})(\d{2})",
@@ -8024,6 +8581,7 @@ pub const REGIONS: &[Region] = &[
             (r"90\d{5}", &[7]),
             (r"(?:56|91\d)\d{4}", &[6, 7]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d{2})",
@@ -8065,6 +8623,7 @@ pub const REGIONS: &[Region] = &[
             (r"90[0-8]\d{4}", &[7]),
             (r"21\d{2,3}", &[4, 5]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4,5})",
@@ -8129,6 +8688,7 @@ pub const REGIONS: &[Region] = &[
             (r"955\d{5}", &[8]),
             (r"60[0-2]\d{4}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, Pager, SharedCost],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -8164,6 +8724,7 @@ pub const REGIONS: &[Region] = &[
                 &[7],
             ),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[],
     },
     Region {
@@ -8183,6 +8744,7 @@ pub const REGIONS: &[Region] = &[
             (r"90\d{5}", &[7]),
             (r"70\d{5}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, PersonalNumber],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -8212,6 +8774,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:1(?:06|17|28|39)|3[0-2]\d)\d{3}", &[6]),
             (r"(?:14|3[58])\d{4}", &[6]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{4})",
@@ -8242,6 +8805,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:22[89]|[78]\d\d)\d{4}", &[7]),
             (r"5[34]\d{5}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{4})",
             leading: "[2-578]",
@@ -8263,6 +8827,7 @@ pub const REGIONS: &[Region] = &[
             (r"444\d{4}", &[7]),
             (r"(?:222|55[3-9]|666|777|8\d\d|999)\d{4}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{4})",
             leading: "[24-9]",
@@ -8290,6 +8855,7 @@ pub const REGIONS: &[Region] = &[
             (r"180\d{4}", &[7]),
             (r"2(?:0[0-57]|7[568])\d{4}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, Pager, TollFree, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -8327,6 +8893,7 @@ pub const REGIONS: &[Region] = &[
             (r"0800\d{3}", &[7]),
             (r"55[0-37-9]\d{4}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3})",
@@ -8367,6 +8934,7 @@ pub const REGIONS: &[Region] = &[
             (r"1[38]\d{3}", &[5]),
             (r"5[12]\d{3}", &[5]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{5})",
             leading: "6[89]|7|8[4-9]|9(?:[0-8]|9[0-8])",
@@ -8391,6 +8959,7 @@ pub const REGIONS: &[Region] = &[
             (r"9(?:0[1-9]|1[01])\d{4}", &[7]),
             (r"(?:3[03]|900\d)\d{3}", &[5, 7]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip, Uan],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{4})",
             leading: "[57-9]",
@@ -8413,6 +8982,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:[279]\d|45|5[01568]|8[034679])\d{5}", &[7]),
             (r"0800\d{7}", &[11]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -8448,6 +9018,7 @@ pub const REGIONS: &[Region] = &[
                 &[7],
             ),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{4})",
             leading: "[2-9]",
@@ -8472,6 +9043,7 @@ pub const REGIONS: &[Region] = &[
             (r"9[23]\d{4}", &[6]),
             (r"[48]0\d{4}", &[6]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip, Voicemail],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d{2})",
@@ -8501,6 +9073,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:2\d|3[13-7]|4[1-5])\d{3}", &[5]),
             (r"[578]\d{4}", &[5]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{3})",
             leading: "[2-578]",
@@ -8519,6 +9092,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"(?:[4-7]|888\d)\d{3}",
         types: &[(r"[47]\d{3}", &[4]), (r"(?:[56]|888[1-9])\d{3}", &[4, 7])],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{4})",
             leading: "8",
@@ -8541,6 +9115,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:7[1-35-8]|8(?:[3-7]|9\d{3}))\d{5}", &[7, 10]),
             (r"800\d{3}", &[6]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{5})",
@@ -8583,6 +9158,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"30(?:0[01]\d\d|12(?:11|20))\d\d", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, Voip],
         formats: &[],
     },
     Region {
@@ -8601,6 +9177,7 @@ pub const REGIONS: &[Region] = &[
             (r"050\d{3}", &[6]),
             (r"36\d{4}", &[6]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})",
@@ -8627,6 +9204,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"(?:2|7\d\d|90)\d{4}",
         types: &[(r"2[02-9]\d{3}", &[5]), (r"(?:7[01]\d|90)\d{4}", &[6, 7])],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3})",
@@ -8665,6 +9243,7 @@ pub const REGIONS: &[Region] = &[
             (r"499\d{5}", &[8]),
             (r"44\d{4}", &[6]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d{2})",
@@ -8700,6 +9279,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:2[2-4]|[34]\d)\d{2,5}", &[4, 5, 6, 7]),
             (r"7[2-4]\d{2,5}", &[4, 5, 6, 7]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[],
     },
     Region {
@@ -8722,6 +9302,7 @@ pub const REGIONS: &[Region] = &[
                 &[7],
             ),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{4})",
             leading: "[389]",
@@ -8744,6 +9325,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:(?:23|54)5|329|45[35-8])\d{4}", &[7]),
             (r"635\d{4}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{4})",
             leading: "[2-6]",
@@ -8762,6 +9344,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"(?:00|[1-9]\d)\d{6}",
         types: &[(r"(?:00|[1-9]\d)\d{6}", &[8])],
+        kinds: &[TollFree],
         formats: &[NumberFormat {
             pattern: r"(\d{4})(\d{4})",
             leading: r"\d",
@@ -8780,6 +9363,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"[1-9]\d{7}",
         types: &[(r"[1-9]\d{7}", &[8])],
+        kinds: &[SharedCost],
         formats: &[NumberFormat {
             pattern: r"(\d{4})(\d{4})",
             leading: "[1-9]",
@@ -8804,6 +9388,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"19[1-3]\d{7}", &[10]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3})(\d{3})",
@@ -8856,6 +9441,15 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"30(?:0[1-9]|[15-7]\d|2[047]|89)\d{4}", &[8]),
         ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Uan,
+        ],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2,5})",
@@ -8901,6 +9495,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"0800\d{3}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})(\d{3})",
@@ -8938,6 +9533,7 @@ pub const REGIONS: &[Region] = &[
             (r"1800(?:1\d|2[019])\d{4}", &[10]),
             (r"1900(?:1\d|2[09])\d{4}", &[10]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3})(\d{3,4})",
@@ -8967,6 +9563,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:2[13]|[35-7][14]|41|8[1468])\d{6}", &[8]),
             (r"(?:20(?:[23579]\d|8[78])|30[24]\d)\d{6}|30\d{7}", &[9, 10]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3})(\d{3})",
@@ -9002,6 +9599,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:[356]|774[45])\d{8}|7[6-8]\d{7}", &[9, 12]),
             (r"2\d{8}", &[9]),
         ],
+        kinds: &[Mobile, Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{3})(\d{3})",
             leading: "[235-7]",
@@ -9020,6 +9618,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"10\d{10}",
         types: &[(r"10\d{10}", &[12])],
+        kinds: &[Voip],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{5})(\d{5})",
             leading: "1",
@@ -9049,6 +9648,7 @@ pub const REGIONS: &[Region] = &[
                 &[10],
             ),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{4,6})",
@@ -9087,6 +9687,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"6\d{9}|[0-36-9]\d{8}",
         types: &[(r"6\d{9}|[0-36-9]\d{8}", &[9, 10])],
+        kinds: &[Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{5})",
@@ -9123,6 +9724,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"348[57]\d{7}", &[11]),
         ],
+        kinds: &[Mobile, Voip, Voicemail],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{5})",
@@ -9188,6 +9790,7 @@ pub const REGIONS: &[Region] = &[
             r"(?:2(?:00\d\d|10)|(?:370[1-9]|51\d0)\d)\d{7}|51(?:00\d{5}|[24-9]0\d{4,7})|(?:1[0-79]|2[24-689]|3[02-689]|4[0-4])0\d{5,9}",
             &[8, 9, 10, 11, 12],
         )],
+        kinds: &[Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})(\d{2,8})",
@@ -9242,6 +9845,15 @@ pub const REGIONS: &[Region] = &[
             (r"99\d{7}", &[9]),
             (r"7010(?:[0-2679]\d|3[0-7]|8[0-5])\d{5}|70\d{8}", &[10, 11]),
             (r"50[0-46-9]\d{6}", &[9]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            PersonalNumber,
+            Voip,
+            Uan,
         ],
         formats: &[
             NumberFormat {
@@ -9305,6 +9917,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"\d{11}",
         types: &[(r"\d{11}", &[11])],
+        kinds: &[Uan],
         formats: &[NumberFormat {
             pattern: r"(\d{3})(\d{3})(\d{5})",
             leading: "",
@@ -9332,6 +9945,7 @@ pub const REGIONS: &[Region] = &[
             (r"900\d{7}", &[10]),
             (r"4(?:0[01]|50)\d{4}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -9369,6 +9983,7 @@ pub const REGIONS: &[Region] = &[
             (r"9[01]\d{6}", &[8]),
             (r"80\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, PremiumRate, SharedCost],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{3})",
@@ -9406,6 +10021,16 @@ pub const REGIONS: &[Region] = &[
             (r"85\d{6}", &[8]),
             (r"70\d{7}", &[9]),
             (r"8(?:10|8\d)\d{5}", &[8]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            Pager,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            PersonalNumber,
+            Uan,
         ],
         formats: &[
             NumberFormat {
@@ -9451,6 +10076,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"(?:50|9[03-689])\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{3})(\d{3,4})",
@@ -9483,6 +10109,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"7[3-9]\d{8}", &[10]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{4})",
@@ -9525,6 +10152,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"18\d{5}", &[7]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})(\d{3,4})",
@@ -9560,6 +10188,7 @@ pub const REGIONS: &[Region] = &[
             (r"925\d{6}", &[9]),
             (r"920\d{6}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})(\d{5})",
@@ -9604,6 +10233,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"7[01378]\d{7}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{3,4})",
@@ -9635,6 +10265,7 @@ pub const REGIONS: &[Region] = &[
             (r"8007\d{4,5}|(?:500|800[05])\d{4}", &[7, 8, 9]),
             (r"900\d{5}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4,6})",
@@ -9672,6 +10303,7 @@ pub const REGIONS: &[Region] = &[
             (r"1800\d{6}", &[10]),
             (r"1700\d{6}", &[10]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, SharedCost],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{3})(\d{4})",
@@ -9711,6 +10343,7 @@ pub const REGIONS: &[Region] = &[
             (r"700[05]\d{5}", &[9]),
             (r"600[25]\d{5}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost, Uan],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2,9})",
@@ -9766,6 +10399,16 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"1599\d{6}", &[10]),
             (r"151\d{8,9}", &[11, 12]),
+        ],
+        kinds: &[
+            FixedLine,
+            Mobile,
+            TollFree,
+            PremiumRate,
+            SharedCost,
+            Voip,
+            Uan,
+            Voicemail,
         ],
         formats: &[
             NumberFormat {
@@ -9841,6 +10484,7 @@ pub const REGIONS: &[Region] = &[
             (r"(?:87|9[0-8])\d{6}", &[8]),
             (r"84\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate, SharedCost],
         formats: &[NumberFormat {
             pattern: r"(\d{4})(\d{4})",
             leading: "[13679]|8[02-4679]",
@@ -9864,6 +10508,7 @@ pub const REGIONS: &[Region] = &[
             (r"2[136]\d{5}", &[7]),
             (r"800\d{4}|(?:0080[01]|800)\d{6}", &[7, 9, 11]),
         ],
+        kinds: &[FixedLine, Mobile, Pager, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{4})",
@@ -9896,6 +10541,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"(?:1[67]|[78]7)\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})",
@@ -9938,6 +10584,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"712[0-79]\d{4}|7(?:1[013-9]|[5-79]\d)\d{5}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d{4})",
@@ -9989,6 +10636,7 @@ pub const REGIONS: &[Region] = &[
             (r"9(?:00|6[0-3]|7[0-24-6]|8[0-24-68])\d{7}", &[10]),
             (r"1(?:66001|800\d\d)\d{5}", &[11]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d)(\d{7})",
@@ -10027,6 +10675,7 @@ pub const REGIONS: &[Region] = &[
         transform: "",
         general: r"[1359]\d{8}",
         types: &[(r"[1359]\d{8}", &[9])],
+        kinds: &[PremiumRate],
         formats: &[NumberFormat {
             pattern: r"(\d)(\d{4})(\d{4})",
             leading: "[1359]",
@@ -10054,6 +10703,7 @@ pub const REGIONS: &[Region] = &[
                 &[9],
             ),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{6})(\d)(\d{2})",
@@ -10098,6 +10748,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"(?:6\d|7[12])\d{6}", &[8]),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{2})(\d{2})(\d{2})(\d{2})",
@@ -10138,6 +10789,7 @@ pub const REGIONS: &[Region] = &[
             (r"88\d{7}", &[9]),
             (r"900200\d{3}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, PremiumRate],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{2})(\d{2})",
@@ -10187,6 +10839,7 @@ pub const REGIONS: &[Region] = &[
             (r"800\d{6}", &[9]),
             (r"70[67]\d{6}", &[9]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree, Voip],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{3})(\d{3})(\d{3})",
@@ -10235,6 +10888,7 @@ pub const REGIONS: &[Region] = &[
             ),
             (r"800\d{6,7}", &[9, 10]),
         ],
+        kinds: &[FixedLine, Mobile, TollFree],
         formats: &[
             NumberFormat {
                 pattern: r"(\d{4})(\d{5})",
@@ -10276,6 +10930,7 @@ pub const REGIONS: &[Region] = &[
                 &[9],
             ),
         ],
+        kinds: &[FixedLine, Mobile],
         formats: &[NumberFormat {
             pattern: r"(\d{2})(\d{3})(\d{2})(\d{2})",
             leading: "[235-9]",

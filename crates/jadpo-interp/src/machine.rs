@@ -111,6 +111,9 @@ pub(crate) enum Target {
     Upload,
     /// `sessions.start` or `sessions.end` (area 8).
     Session(jadpo_std::http::SessionOp),
+    /// An operation on the addresses the records of the entity its site
+    /// names register for outgoing webhooks (area 16; chunks C1b and C1c).
+    Webhooks(jadpo_std::http::SessionOp),
     /// `batches.each`, by the number its site decodes, or with `None`
     /// `batches.status` and `batches.cancel` (area 12, chunk 6.4).
     Batch(jadpo_std::batch::BatchOp, Option<u32>),
@@ -120,6 +123,14 @@ pub(crate) enum Target {
     /// `connection.resource.operation(input)` through the connection its
     /// site names (area 11, chunk 7.2c): an outside call.
     Provider,
+    /// `connection.disconnect(on_behalf_of: id)`, or a test's fake grant,
+    /// on the grant connection its site names (area 11, area 13; chunk
+    /// K12b): a store's write.
+    Grant,
+    /// `documents.pdf(document, locale:)` through the connection
+    /// `documents:` names, given the HTML its template gave (area 16,
+    /// chunk C6b): an outside call.
+    Pdf,
     /// `ai.generate(prompt, as: T)` through the connection `ai:` names
     /// (area 21, chunk 5.5v3): an outside call.
     Generate,
@@ -304,6 +315,12 @@ enum Task<'p> {
         op: UnaryOp,
         at: SiteId,
     },
+    /// Reads flag number `flag` for the tenant whose `id` is on top (area
+    /// 16, "A flag for each tenant"; chunk B17).
+    FlagFor {
+        flag: u32,
+        at: SiteId,
+    },
     /// Calls `target` with the `count` values on top.
     Invoke {
         target: Target,
@@ -337,6 +354,11 @@ enum Task<'p> {
         count: usize,
     },
     List {
+        at: SiteId,
+        count: usize,
+    },
+    /// A map literal's `count` entries, each its key and then its value.
+    Map {
         at: SiteId,
         count: usize,
     },
@@ -562,6 +584,34 @@ impl<'p> Machine<'p> {
                 callee: Callee::Files { connection, .. },
                 ..
             }) => Some(connection.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The grant connection the call at `at` acts on, and whether it makes
+    /// a test's fake grant rather than ending one (chunk K12b).
+    pub fn grant_call(&self, at: SiteId) -> Option<(&'p str, bool)> {
+        match &self.site(at)?.node {
+            Node::Expr(Expr::Call {
+                callee: Callee::GrantDisconnect { connection },
+                ..
+            }) => Some((connection.as_str(), false)),
+            Node::Expr(Expr::Call {
+                callee: Callee::FakeGrant { connection },
+                ..
+            }) => Some((connection.as_str(), true)),
+            _ => None,
+        }
+    }
+
+    /// The entity whose records' addresses the operation called at `at`
+    /// reaches (area 16; chunk C1c); `None` for any other call.
+    pub fn webhooks_entity(&self, at: SiteId) -> Option<&'p str> {
+        match &self.site(at)?.node {
+            Node::Expr(Expr::Call {
+                callee: Callee::Webhooks { entity, .. },
+                ..
+            }) => Some(entity.name()),
             _ => None,
         }
     }
@@ -1303,6 +1353,13 @@ impl<'p> Machine<'p> {
                     ));
                 }
             },
+            Task::FlagFor { flag, at } => {
+                let tenant = self.pop();
+                match ctx.flag_for(flag, Some(&tenant)) {
+                    Some(value) => self.values.push(value),
+                    None => return Err(self.defect(ctx, "a flag the plan doesn't hold", at)),
+                }
+            }
             Task::Unary { op, at } => {
                 let value = self.pop();
                 let result = match (op, &value) {
@@ -1349,9 +1406,12 @@ impl<'p> Machine<'p> {
                     | Target::Download
                     | Target::Upload
                     | Target::Session(_)
+                    | Target::Webhooks(_)
                     | Target::Batch(..)
                     | Target::Files(..)
                     | Target::Provider
+                    | Target::Grant
+                    | Target::Pdf
                     | Target::Generate
                     | Target::Stream
                     | Target::Embed
@@ -1534,6 +1594,24 @@ impl<'p> Machine<'p> {
                     return Err(self.proof_broken(ctx, &invalid, at));
                 }
                 self.values.push(list);
+            }
+            Task::Map { at, count } => {
+                let parts = self.take(count * 2);
+                let mut parts = parts.into_iter();
+                let mut entries = Vec::with_capacity(count);
+                while let (Some(key), Some(value)) = (parts.next(), parts.next()) {
+                    entries.push((key, value));
+                }
+                let map = Value::map(entries);
+                // A literal written into a named map's lengths is proved
+                // by the checker.
+                if self.program.proof_checks()
+                    && let Some(Decoded::Map { validator }) = self.decoded(at)
+                    && let Err(invalid) = self.program.validator(*validator).check(&map)
+                {
+                    return Err(self.proof_broken(ctx, &invalid, at));
+                }
+                self.values.push(map);
             }
             Task::MatchValue { at, arms } => {
                 let value = self.pop();
@@ -1742,7 +1820,13 @@ impl<'p> Machine<'p> {
                         );
                     }
                     self.activations.pop();
-                    ctx.leave();
+                    // A `return` leaves its frame as running to its end
+                    // does; anything else stopped it where it is.
+                    if matches!(stop, Stop::Return(_)) {
+                        ctx.leave();
+                    } else {
+                        ctx.leave_stopped();
+                    }
                     let last = self.activations.is_empty();
                     match stop {
                         Stop::Return(value) if last => return Flow::Done(Ok(value)),
@@ -2207,6 +2291,17 @@ impl<'p> Machine<'p> {
                     self.tasks.push(Task::Expr(*item));
                 }
             }
+            // Each key and then its value, in the order written.
+            Expr::Map { entries } => {
+                self.tasks.push(Task::Map {
+                    at: id,
+                    count: entries.len(),
+                });
+                for (key, value) in entries.iter().rev() {
+                    self.tasks.push(Task::Expr(*value));
+                    self.tasks.push(Task::Expr(*key));
+                }
+            }
             Expr::Binary { op, lhs, rhs } => {
                 match op {
                     BinaryOp::And | BinaryOp::Or => self.tasks.push(Task::Logic {
@@ -2314,10 +2409,21 @@ impl<'p> Machine<'p> {
             },
             // A flag's value for the caller, fixed for the operation (area
             // 16).
-            Expr::Flag { .. } => match self.decoded(id) {
-                Some(Decoded::Flag(Some(flag))) => match ctx.flag(*flag) {
-                    Some(value) => self.values.push(value),
-                    None => return Err(self.defect(ctx, "a flag the plan doesn't hold", id)),
+            Expr::Flag { tenant, .. } => match self.decoded(id) {
+                // Read for the tenant it names, once that is worked out
+                // (chunk B17).
+                Some(Decoded::Flag(Some(flag))) => match tenant {
+                    Some(tenant) => {
+                        self.tasks.push(Task::FlagFor {
+                            flag: *flag,
+                            at: id,
+                        });
+                        self.tasks.push(Task::Expr(*tenant));
+                    }
+                    None => match ctx.flag(*flag) {
+                        Some(value) => self.values.push(value),
+                        None => return Err(self.defect(ctx, "a flag the plan doesn't hold", id)),
+                    },
                 },
                 _ => return Err(self.defect(ctx, "a flag the checker would have refused", id)),
             },
@@ -2595,6 +2701,27 @@ impl<'p> Machine<'p> {
                 });
                 self.arguments(args, id);
             }
+            // A grant ended from code, or a test's fake grant (chunk K12b).
+            Callee::GrantDisconnect { .. } | Callee::FakeGrant { .. } => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::Grant,
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
+            }
+            // A PDF made from the HTML its one value is: an outside call,
+            // before the action's first write (area 16, chunk C6b).
+            Callee::Pdf { .. } => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::Pdf,
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
+            }
             // A provider's operation: an outside call, before the action's
             // first write (area 11, chunk 7.2c; area 6, chunk 7.4).
             Callee::Provider { .. } => {
@@ -2610,6 +2737,16 @@ impl<'p> Machine<'p> {
             Callee::Session(op) => {
                 self.tasks.push(Task::Invoke {
                     target: Target::Session(*op),
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
+            }
+            // An entity's webhook addresses, in the action's transaction.
+            Callee::Webhooks { op, .. } => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::Webhooks(*op),
                     count: args.len(),
                     at: id,
                     then: None,

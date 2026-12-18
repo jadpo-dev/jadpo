@@ -10,7 +10,8 @@
 //! otherwise a value of the field's type keeping its rules, made as a
 //! fake's generated default is, different each time for a field a unique
 //! rule holds. A field no value can be made for (a file, a key, text that
-//! must match a pattern) is given. Only tests, fixtures and seeds make
+//! must match a pattern, a field a rule across the entity's fields reads)
+//! is given. Only tests, fixtures and seeds make
 //! records, and a builder has no `fails` list: a failure inside one fails
 //! the test, as a fixture's does.
 //!
@@ -150,6 +151,19 @@ impl Filling<'_> {
             }
             if let Some(why) = self.unmakeable(&field.declared, &ty) {
                 unfillable.push((field.name.clone(), why));
+                continue;
+            }
+            // A value made for it may break a rule across the entity's
+            // fields (area 5, "Rules across an entity's fields"; chunk Q14).
+            if rules
+                .rules
+                .iter()
+                .any(|rule| rule.reads.contains(&field.name))
+            {
+                unfillable.push((
+                    field.name.clone(),
+                    "read by a rule across the entity's fields, which a value made for it may break",
+                ));
                 continue;
             }
             let distinct = rules

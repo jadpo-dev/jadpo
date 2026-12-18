@@ -110,7 +110,7 @@ fn each_route_gets_tests_generated_from_its_api_and_shown_at_it() {
     assert_eq!(
         tested(&root, &[]),
         (
-            "tested: 7 passed, 1 route test, 6 generated tests\n".to_string(),
+            "tested: 7 passed, 1 route test, 6 generated tests, 1 path\n".to_string(),
             0
         )
     );
@@ -213,7 +213,7 @@ fn a_routes_place_a_name_or_its_kind_picks_its_generated_tests() {
     assert_eq!(
         tested(&root, &["--kind", "route"]),
         (
-            "tested: 7 passed, 1 route test, 6 generated tests\n".to_string(),
+            "tested: 7 passed, 1 route test, 6 generated tests, 1 path\n".to_string(),
             0
         )
     );

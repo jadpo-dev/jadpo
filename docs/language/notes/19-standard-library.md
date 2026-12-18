@@ -102,8 +102,10 @@ operations on it live in a package or on another page.
 | `type.standard_exists` | A type whose shape is a standard type's is the declinable error `type.standard_exists`, in packages' public types and app code alike; it stops `check` and the build until the type is swapped (in one step when not stored or on the wire, otherwise with its data migration through `ApiChange` and `DataChange` acceptances) or declined with area 1's `decline type.standard_exists: "<reason>"` line, which an agent or a person may write and `jadpo approval` lists |
 | Distinctive shapes only | The shape check matches only distinctive shapes: at least two fields, at least one domain field name (not `name`, `value`, `id`, `code`, `type`, `text`), field types lining up, no extra fields; single values never match by shape |
 | A release adding a standard type | Never a silent break: `check` reports each clash with the new type and its release (`type.standard_clash`), fixed by swapping or renaming; `jadpo fix` applies the chosen fix through the editor's code; release notes list added names |
-| A swap under stored data (2026-11-14, chunk Q7, the obvious recommendation) | The swap's data migration needs no decision: a field whose old column held an object of the app's as JSON, and whose type is now a standard object every one of whose required parts that object's recorded fields give, by the shape `type.standard_exists` matches (or by the part's own name for a standard type with no shape), is filled in Jadpo from the old column, each part read from the member the swap renamed by the part's own text reader, then kept and checked by the field's rules, as a backfill in Jadpo is. It is read from the snapshots, so a swap made by hand and then `jadpo migrate new` converts the same way. A value that doesn't convert stops the migration at its record, as a faulting backfill does, naming the rule and never the value; a `backfill:` written replaces the conversion. Not converted: a swapped type inside a value kept as JSON (the migration checks those values, as for any structured value), one held in a column of its own (a clash on a `Text`, which asks for its `backfill:`), and a part the standard type requires but the object hadn't (a three-channel colour's alpha). Reversible: a later chunk converts more |
+| A swap under stored data (2026-11-14, chunk Q7, the obvious recommendation) | The swap's data migration needs no decision: a field whose old column held an object of the app's as JSON, and whose type is now a standard object every one of whose required parts that object's recorded fields give, by the shape `type.standard_exists` matches (or by the part's own name for a standard type with no shape), is filled in Jadpo from the old column, each part read from the member the swap renamed by the part's own text reader, then kept and checked by the field's rules, as a backfill in Jadpo is. It is read from the snapshots, so a swap made by hand and then `jadpo migrate new` converts the same way. A value that doesn't convert stops the migration at its record, as a faulting backfill does, naming the rule and never the value; a `backfill:` written replaces the conversion. Not converted until chunk Q19: a swapped type inside a value kept as JSON and one held in a column of its own (a clash on a `Text`). Not converted: a part the standard type requires but the object hadn't (a three-channel colour's alpha). Reversible: a later chunk converts more |
+| The rest of a swap under stored data (decided by Richard, who accepted Claude's recommendation, 2026-12-03; chunk Q19) | **Inside a value kept as JSON.** Where the shape the snapshot before records holds an application's object and the shape now holds, at the same place, a standard object whose parts that object's recorded fields give (as for a swap of the whole value), walked through options, lists, sets, maps' values, objects' members and enums' variants by their stored names, the migration rewrites the field's stored values in place, in batches, with no decision: each such object converted as Q7 converts one and written by the standard type's codec, then the whole value read by the field's type now, as a request's body is, and kept by the field's rules. A value its type already reads is left as it is. A value that doesn't convert stops the run at its record, naming the type, the rule and where, never the value; its batch rolls back, so nothing is half converted, and the run carries on once the record is put right. One swapped type per value: two different swaps inside one value, or a type that holds itself on the way to one, are checked and refused while one doesn't read, as before. **Held as text.** A field moving to new columns whose old column held text, and whose type now is a standard type with a text form, is filled from each stored text read whole by that type's own reader, with no decision; it is read from the snapshots, which record no type's name, so a field changed by hand from text to such a type converts the same way. An old column holding anything else (a number) still asks for its `backfill:`. A `backfill:` written replaces either conversion. Rejected: asking for a `backfill:` for text, which can't be written without a construction that may fail; converting only after recording the old type's name in snapshots, which would change every snapshot. Reversible |
 | What a swap under stored data writes (2026-11-14, chunk Q7, the obvious recommendation) | `jadpo fix <name> swap` also writes the records the swap puts out of date (those up to date before) and, when the swap changes the schema and the project needed no migration before, the migration `jadpo migrate new swap_<name>` would write. `acceptance.missing` is left for a person and doesn't count as an error the fix adds; the fix then names `jadpo acceptance new swap_<name>`. Where a migration was already due the fix writes none, and that `jadpo migrate new` converts the swapped fields too. The editor's quick fix is unavailable for a swap that changes stored data, since only the command writes the migration. Reversible |
+| A new required amount of money, as built (decided by Richard, who accepted Claude's recommendation, 2026-12-02; chunk Q18) | A new required money field takes a computed backfill, worked out in Jadpo, since it is held in two columns, and filling both from arrays of their own before either is made required, as Q3b's conversion to money does; each amount is kept by the field's type as code keeps it, `*` and `/` rounding to a whole minor unit by the type's `rounding:`. A number written alone is refused with the way to write one, and `jadpo migrate new` suggests `CakePrice(money.from_minor(0, Currency.gbp))` where the type fixes its currency: the amount nearest zero its bounds (in minor units) allow, wrapped in the named type. Where the type leaves the currency open nothing is suggested, since only the records' own currency would be right. Rejected: a SQL form filling the two columns by `UPDATE`, which would need the runtime's limit of 2^53 - 1 minor units and its rounding written in SQL for a migration that runs once; a money literal for backfills only, which the language has nowhere else. |
 | Changing a standard type's encoding | A Jadpo release changes how a standard type is sent, stored or written as text only together with a reader for the old form and a release note; a golden file per type, built from its examples, pins every form so a change can't pass unnoticed |
 | Every boundary through the contract | No standard type loses its currency, unit or precision on the way into or out of a program: every boundary encodes a standard type only through its contract's JSON, storage and text shapes, as the table under "Every boundary through the contract" lists; every object and choice is stored in named columns; fault text never carries a value; one reader per text form, and map keys as canonical text; JSON-held values stored as their contract's JSON; one JSON encoder and one OpenAPI schema per type, read from its entry; every SQL literal the value the storage codec binds, a parameter wherever the statement takes one |
 | One namespace per type | `list.`, `set.` and `map.`, with a habit error for `collection.` |
@@ -127,8 +129,9 @@ operations on it live in a package or on another page.
 | A digest is `Bytes` | `hash.sha256` gives `Bytes`, written as text by `encoding` |
 | `crypto` | Ten operations with no algorithm choices: XChaCha20-Poly1305 with a required `context:`, Argon2id with `PasswordCheck.correct_outdated`, HMAC-SHA-256 checked in constant time, Ed25519, JWT and TOTP checks; keys are opaque settings written `key: config.<name>`, a compiler-owned place; `crypto.public_key` gives a `PrivateKey` setting's public half |
 | A `PasswordHash` never leaves the server | It is stored as its PHC string, but refused in an `Output`, a request's `Input`, a failure's fields and `json.write` and `json.read`, as `type.password_hash_exposed` or `type.mismatch` |
-| JWTs | `crypto.verify_jwt` verifies EdDSA, RS256 and ES256, verification only, each key's own algorithm; `as:` decodes the claims into an application's `Object`, a field named for a registered claim filled with the value checked; a `Jwt` is a secret value |
+| JWTs | `crypto.verify_jwt` verifies EdDSA, RS256 and ES256, verification only, each key's own algorithm, and HS256 under a shared secret given as `secret:`; `as:` decodes the claims into an application's `Object`, a field named for a registered claim filled with the value checked; a `Jwt` is a secret value |
 | Encrypted fields | An `encrypted: true` field setting, specified in area 15, with one application key, kept out of indexes, unique rules, filters, ordering, search and logs; per-person keys stay out |
+| Restoring what is sealed (2026-11-29, decided by Richard, who accepted Claude's recommendation; chunk O5) | The keys a restore needs, the field encryption key among them, are held in a different secret store from the backups, so a stolen backup can't be decrypted and a restore can still replay erasures; a restore is given them as `FIELD_ENCRYPTION_KEY` and `_PREVIOUS`, and a start that finds a sealed value under a key it wasn't given doesn't serve. Recorded in full in area 15's notes, "What a backup service reads, and what a restore needs" |
 | Randomness | A generated `random` namespace, actions only, seeded per test, recorded for replay, with `random.token` and `random.code` |
 | No gates or bits | No logic gates beyond `and`, `or`, `not` (`!=` is exclusive or); no bitwise operations |
 | SQL forms | Used by computed backfills and by aggregate queries, each tested against the runtime |
@@ -137,10 +140,26 @@ operations on it live in a package or on another page.
 | `TokenUsage` keeps no total | Its `input`, `output` and optional `cached`; the total is `input + output`, worked out where needed, and a `total` member is refused |
 | Generated scopes narrow `OAuthScope` | Area 9's enum of an application's declared scopes narrows the standard `OAuthScope` to them, a closed subset, rather than reusing the name |
 | A key's `key_ops` | Read and held as `Set<Text>`, not refused: RFC 7517 §4.3 allows it and WebCrypto always writes it. A key whose `key_ops` leaves out `"verify"` checks no signature (Richard, 2026-10-30) |
+| Lists Jadpo doesn't ship | Decided by Richard, who accepted Claude's recommendation, 2026-11-29: Jadpo ships no list its owner licenses. `IataAirport`, `IcaoAirport`, `IataAirline`, `Icd10Code` and `UnLocode` are checked by their published form only, never for membership, and `BankAccount` doesn't run the UK modulus check, which needs Vocalink's tables. Two reasons. Licence cost and terms: IATA and ICAO sell their lists, WHO doesn't allow ICD-10 to be redistributed in software without its permission, Vocalink publishes its tables with all rights reserved, and UNECE's terms don't say whether UN/LOCODE may be redistributed; a licence for an open-source compiler would cost money and bind every app built with it. And keeping the compiler free of third-party data, which each release would otherwise have to track as the lists change. An app that needs membership gets it from a library package that ships the list, whose author holds the licence: the existing package mechanism, a function taking the standard type and failing when the list hasn't the code (area 19, "Checking a code against its list"). Not a capability, since a capability is a job Jadpo does itself (area 11, "Capabilities"), and no hook on the standard type, which would be a second mechanism |
 | A UK postcode's parts | In the standard library, not a package: seven `postal` operations on a `PostalCode`, one per part as `money.minor` and `money.currency` are, each giving `Text` (`sub_district` `Text?`) and failing `not_uk_format` outside Royal Mail's format, since a `PostalCode` holds no country; a postcode written out in the format needs no arm. The format's shape only, not Royal Mail's list of areas, which `text.parse` with `country:` keeps; `GIR 0AA` and `BFPO` numbers have no parts; no `0`/`O` or `1`/`I` correction, which would widen what `text.parse` accepts (Richard, 2026-11-07) |
 | Text operations from the held-out runs | Richard accepted the recommendation, 2026-11-23 (chunk 10.3): `text` gains `normalise(value, form:)` with `NormalForm.nfc` and `NormalForm.nfkc`; `index_of` and `last_index_of`, `Int?` in code points from 0, `none` when absent, `""` at 0 and last at the length, so `slice` cuts from the position; `trim_start`, `trim_end` and `pad_end`, mirroring `trim` and `pad_start`; `truncate(value, length)`, the name agents reach for, which ends a cut text in `…` counted inside `length`, so it is never longer than `length` or than the text, and `""` at 0; and `equals_ignoring_case` and `contains_ignoring_case`. Agents in 10.2 wrote each by hand, or reached for one that wasn't there. An `ellipsis:` option and grapheme-aware cutting were left out, one way each |
 | SQL forms of the new text operations | Richard accepted the recommendation, 2026-11-23: a form where one is exact and an index can hold it: `ltrim` and `rtrim` with the `White_Space` characters, `rpad` as `pad_start`'s `lpad`, `truncate` as a `CASE` with `left`, `index_of` as `strpos` less one, `NULLIF` giving `NULL` for `none`, and `last_index_of` through `reverse`. None for `normalise`, since PostgreSQL's `normalize` follows the Unicode release PostgreSQL was built with, not the runtime's pinned one; and none for the two that ignore case, since PostgreSQL 16's case mapping follows the collation. `index_of` and `last_index_of` may give `none`, so a query's condition doesn't compare them |
 | What ignoring case means | Richard accepted the recommendation, 2026-11-23: Unicode's simple case folding (CaseFolding.txt's `C` and `S` entries), one code point for one, in every locale, through the pinned ICU4X release: `É` matches `é`, the three sigmas match, `ß` doesn't match `ss`. Full folding was weighed and left out: it changes length, so a query's pattern can't stand for it code point by code point, and code and query would part. PostgreSQL's `ILIKE` was weighed and left out: its lowering follows the database's collation, and under `"C"` changes ASCII letters only, so `É` wouldn't match `é` |
+| Which HMAC `verify_totp` uses | Decided by Richard, who accepted Claude's recommendation, 2026-11-27: HMAC-SHA-1 by default, RFC 6238's default and the one authenticator apps make, with SHA-256 and SHA-512 selectable through `algorithm:`. SHA-1 is permitted only inside the TOTP HMAC, which doesn't rest on SHA-1's broken collision resistance, and stays unavailable as a general hash. Tested against RFC 6238 Appendix B's codes for all three |
+| How `verify_totp` is called | Chosen in chunk P10 (2026-11-28), Claude's recommendation, for Richard's review: `crypto.verify_totp(code, secret, algorithm:, digits:)`, `algorithm:` a built-in enum `TotpAlgorithm` (`sha1`, `sha256`, `sha512`) as `NormalForm` is, and `digits:` 6 to 8, proved as `random.code`'s `length` is, 6 when left out. A code of another length never holds, rather than its length choosing the digits, so a code's last six digits can't sign in where codes are eight. 30-second steps from the Unix epoch (RFC 6238's `X` and `T0`), one step either side, all three compared in constant time; it reads the clock, so only actions call it |
+| HS256's shared secret | Chosen in chunk P10 (2026-11-28), Claude's recommendation, for Richard's review: `crypto.verify_jwt(token, secret:)`, a `SecretText` in place of `keys:`, one of the two (`type.argument_count` for both or neither). A shared secret comes from the issuer, so it is a secret value typed once and kept sealed, as a `TotpSecret` is, not a key held as data, which only `crypto.new_key` makes and nothing can share. Its UTF-8 is the HMAC key, as a `SigningKey`'s text is; under 32 bytes it checks no token (RFC 7518 §3.2); it checks HS256 alone, and a `kid` narrows nothing |
+| More age-rating bodies (chunk L2a) | Decided by Richard, who accepted Claude's recommendation, 2026-11-30: `ContentRatingScheme` adds the three bodies the page named, each with its categories as it publishes them: `usk` (`USK`), Germany's for games, 0, 6, 12, 16, 18 (Jugendschutzgesetz §14(2)); `acb` (`ACB`), Australia's Classification Board, G, PG, M, MA 15+, R 18+, X 18+, RC (Classification (Publications, Films and Computer Games) Act 1995; classification.gov.au), written with the space the Act and the Board write, so `ACB MA15+` is refused and the rating's pattern gains an age after a space; and `us_tv` (`US-TV`), the TV Parental Guidelines' six ratings TV-Y to TV-MA. The guidelines' body has no short name, so the code is Apple's iTunes rating code's (`us-tv`), whose variant name it gives; their content descriptors (`FV`, `D`, `L`, `S`, `V`) are left out, as the BBFC's content advice is, so `TV-Y7-FV` is refused. FSK and CERO weren't asked for and wait |
+| More size systems (chunk L2a) | Decided by Richard, who accepted Claude's recommendation, 2026-11-30: `ClothingSizeSystem` adds `fr`, `it`, `jp` (JIS L 4005) and `au`, whose labels fit the existing size pattern, so no rule is added; `EU` stays Germany's numbering, which France and Italy differ from. `ShoeSizeSystem` adds `jp`, JIS S 5037's foot length in centimetres in 5 mm steps, which the whole-or-half pattern already holds. Mondopoint (ISO 9407:2019) is left out: its length in millimetres (`270`, in 5 mm or 7.5 mm steps) would need a rule across the parts to keep `UK 270` out, and that rule's arm would be a new failure every existing `text.parse(raw, as: ShoeSize)` would have to handle; it waits for an application that needs it, with China's sizes (GB/T 1335) |
+| More symbologies (chunk L2a) | Decided by Richard, who accepted Claude's recommendation, 2026-11-30: `Barcode` adds `code39` (ISO/IEC 16388:2007), its 43 characters without the start and stop `*` or Full ASCII's pairs, 1 to 80 as Code 128 is, since the standard sets no length; `data_matrix` (ISO/IEC 16022:2006, ECC 200), ISO 8859-1, its default interpretation, up to 1,556 characters, a 144 × 144 symbol's Base 256 capacity; `pdf417` (ISO/IEC 15438:2015), printable ASCII up to 1,108 characters, its byte compaction capacity at the lowest error correction, ASCII because every 8-bit default agrees on it while the default set its Annex B names for byte compaction couldn't be checked here, and because the cases that carry it, IATA Resolution 792's boarding pass (whose example, `M1DESMARAIS/LUC …`, is the tests'), and AAMVA's driving licence, are ASCII; and `aztec` (ISO/IEC 24778:2008), ISO 8859-1 up to 1,914 characters, a 32-layer symbol's byte capacity. Each is a pattern on its data, no new standard type. EAN-8, UPC-E and ITF-14 are left out: each is a GTIN with a GS1 check digit that only a standard type's validator checks, and adding `Ean8` and `Gtin14` as types is a larger change than the page asked for |
+| Legacy encodings in the file readers (chunk L2b) | Decided by Richard, who accepted Claude's recommendation, 2026-11-30: a CSV file declares nothing of its encoding in its bytes, and a `File` holds no charset, so the reader is told: every reader (`csv.read`, `tsv.read`, `json_lines.read`, `json.read`'s file form) takes an optional `encoding:`, a built-in enum `TextEncoding`, a value saved with the run as a writer's `format:` is, so it may come from a record (a supplier's system) and a run reads its whole file in one encoding. Without it a file is UTF-8. Each variant is the WHATWG Encoding Standard's encoding of that name (encoding.spec.whatwg.org, its index-*.txt tables and decoders), decoded by encoding_rs, Firefox's implementation of it, without replacement: a byte the encoding doesn't map, a lead byte with no trail, or a NUL stops the run named by its line and the standard's name for the encoding ("line 3 of its file isn't windows-1253 text"), never U+FFFD. A byte-order mark, UTF-8's or UTF-16's, wins over `encoding:`, as the standard's decode has a mark win over a label. The seventeen are what spreadsheets and older systems export in: Excel on Windows writes CSV in the system's ANSI code page, so `windows_1252` (the standard's reading of ISO-8859-1, Latin-1 and ASCII too, so no `iso_8859_1` alias), `windows_1250`, `windows_1251`, `windows_1253` to `windows_1258` and `windows_874`, and in East Asia `shift_jis` (code page 932), `gb18030` (936, GBK whole), `big5` (950) and `euc_kr` (949); Excel for Mac before 2016 wrote `macintosh`; Unix systems `iso_8859_15` and `euc_jp`. Left out: the DOS code pages Excel's "CSV (MS-DOS)" writes (437, 850), which the standard doesn't define; UTF-16 without a mark, which the page reads only with one; ISO-2022-JP, a stateful encoding no spreadsheet writes; and the standard's other single-byte encodings (ISO-8859-2 to -16 but 15, KOI8, IBM866, x-mac-cyrillic), each one more variant to add when an application needs it |
+| A calendar file's writer (chunk L2c) | Decided by Richard, who accepted Claude's recommendation, 2026-11-30: a calendar file is written by the standard library, not a package, as `icalendar.write(events, stamp:)`, a pure call giving the file's `Bytes` in UTF-8, since an invite is one event and a feed a few hundred, which a route sends whole. `events` is a map of `CalendarEvent`s keyed by a type built on `Uuid` (`Map<BookingId, CalendarEvent>`), each event under the app's own identity for it, its `UID`: a map keeps each `UID` once, as RFC 5545 needs, and its canonical order makes the same events give the same bytes, with no new standard type to pair an identity, a time and an event. `UID` is the `Uuid` alone, as RFC 7986 5.3 recommends. One `stamp:` for the file, every event's `DTSTAMP`, to the second: without `METHOD` it is when the store last revised the events, which the app's latest `updated_at` or `clock.now` gives, as published calendars write it. No `METHOD`, `ORGANIZER` or `ATTENDEE`: the file is a published calendar that calendars import, not an iTIP scheduling message. `PRODID` is `-//Jadpo//Jadpo//EN` in every release, so a release doesn't change a file's bytes. An empty map is a calendar with no events, which a feed with nothing in it serves and calendars read, though RFC 5545's grammar asks for one component. Lines end with CRLF and are folded at 75 octets, between characters; a continuation line holds 74 after its space. Its tests are RFC 5545's folding and New York observances, and the file read back by ical-rs, a dev-dependency |
+| A calendar file's zones (chunk L2c) | Decided by Richard, who accepted Claude's recommendation, 2026-11-30: each zone a timed event is in gets a `VTIMEZONE`, as RFC 5545 3.2.19 requires of every `TZID`, from the time zone database Jadpo bundles: one observance for the offset in effect when the zone's first event starts and one for each change of its clocks until its last event ends, each a `STANDARD` or `DAYLIGHT` with its own `DTSTART` and no `RDATE` or `RRULE`, which every reader takes. A recurrence runs to its last occurrence's end, and one that never ends through 2037: the common calendars know a zone by its IANA name and use their own rules for it, so the `VTIMEZONE` serves the rest, and rules derived from the database's footer would need every zone's irregular ones (Israel's, Morocco's) written as RFC 5545 rules. A zone whose clocks never change, UTC, has one observance from 1970 |
+| A phone number's country and kind (chunk T10) | Decided by Richard, 2026-12-11: three operations, `phones.calling_code`, `phones.region` and `phones.kind`, not fields on the value, since the standard library groups its operations under a prefix (`money.currency`, `postal.outward_code`) and a `phone` prefix would reserve a name apps give variables and parameters (`semantic.standard_namespace_reserved`), the plural as `names` is. The kind and region come from libphonenumber v9.0.41's metadata, the release the numbers are checked by: chunk T10 added each region's number type names to `phones_data`, which 5.5l2 had dropped, leaving every pattern as it was |
+| A number with no country (chunk T10) | Decided by Richard, 2026-12-11: `phones.region` gives `Country?`, `none` for a non-geographic number (`+800`, libphonenumber's `001`). Ascension's and Tristan da Cunha's numbers, libphonenumber's `AC` and `TA`, are `Country.sh`, the ISO 3166-1 country they belong to; Kosovo's, `XK`, is `none`, since `Country` has no variant for it |
+| `PhoneKind`'s variants (chunk T10) | Decided by Richard, 2026-12-11: libphonenumber's number types in snake case, its UAN spelled out as `universal_access`. `fixed_line_or_mobile` is matched strictly: `kinds: [PhoneKind.mobile]` doesn't take it, so a type for US mobiles lists it, since libphonenumber can't tell a US mobile from a fixed line. |
+| A type added between releases (chunk T10) | A standard type added since the last release names the release that will ship it, the next minor one, since adding a type is a feature: `PhoneKind` is 0.8.0. It is the first type added after the first release, and encoding 2's row names it, as the first encoding to write it |
+| Narrowing a `PhoneNumber` (chunk T10) | Decided by Richard, 2026-12-11: `countries:` and `kinds:` narrow a type as a `Money` type's `currency:` does. A literal is checked while compiling; a value read while the program runs fails the type's `invalid_value` naming the rule and never the number; `UkPhone(number)` from a wider number takes `attempt` with `countries:` and `kinds:` arms, which only the number's own type listing no more proves, not a condition on `phones.region`. No territory is implied, so a Jersey number needs `Country.je`. An empty list, a value twice and a country with no phone data are `type.setting_value`, a value a narrower type adds is `type.constraint_loosened`, and OpenAPI says them in the field's description |
+| Pointing to the right name (chunk F7) | Decided by Richard, 2026-12-12: the library keeps one name for each operation and adds no alias, so `list.length(items)` stays an error; it says which operation does the same, from a short list of names other languages use for `list`, `set`, `map` and `text` operations, kept in `jadpo_std::other_names` beside the library and holding only names real code in those languages uses. A name on it is never callable, and a test holds every entry to the library: the operation exists and the written name doesn't. The rule is `semantic.unknown_callee`, the one a call through a namespace by a name it lacks already had, so the close-spelling hint and this one are one error; its edit writes the operation's name where that makes the call right and is left out where the operation takes more (`list.sort_by` takes the key), and a name that differs only in case or underscores is the operation itself. A bare name several namespaces answer to (`length`: `text.length`, `geo.length`, and `list.count` in other languages) stays `semantic.standard_operation_qualification`, and the type checker, which alone knows the first value's type, points it at the operation that fits (a list, set, map, text or geometry), naming each where the type isn't known; resolution's own report, which reads no types, is replaced there |
 
 ## The opening topics to SQL forms
 
@@ -230,7 +249,7 @@ rules, and how the compiler and runtime build them.
   for the standard ..." quick fix both go through `jadpo_check::fixes`,
   which also brings up to date the records a swap changes; the swap's
   migration is `jadpo-cli`'s, through `migrate new`'s writer, and its
-  conversion `Decide::swapped` and the runner's `swapped`;
+  conversion `Decide::swapped` (with `swapped_inside` for a value kept as JSON) and the runner's `swapped` and `swapped_inside`;
   the rename is `jadpo fix`'s, through the same code. A general `jadpo
   rename` is area 14's, after the first build.
 - **Releases of standard types.** Each data entry carries its `release`.
@@ -351,37 +370,49 @@ to [Calendar events](../19-standard-library.md#calendar-events) work as they do.
 
 A UK account number also has to fit its sort code, by the modulus check
 Vocalink publishes for Pay.UK's schemes ("Validating account numbers: UK
-modulus checking", version 9.10, 5 September 2026). Each range of sort
-codes has one or two checks, a standard modulus 10 or 11 or a double
-alternate, with fourteen exceptions. The check needs Vocalink's weight
-table and sort code substitution table, published with the specification
-under "all rights reserved", so no release ships them. A `BankAccount`
-takes any sort code and account number that are each well formed, since
-the specification (§2.2.1) says to presume valid a sort code its table
-doesn't cover; the check isn't wired into construction or `json.read`.
+modulus checking", version 9.10, 5 September 2026). The check needs
+Vocalink's weight table and sort code substitution table, `valacdos.txt`
+and `scsubtab.txt`, published under "© Vocalink Limited 2026. All rights
+reserved", which says the information may be used only for the purpose it
+was provided for, with no licence to redistribute it. Jadpo ships no list
+its owner licenses (Decisions, "Lists Jadpo doesn't ship"), so a
+`BankAccount` takes any sort code and account number that are each well
+formed, as the specification (§2.2.1) presumes valid a sort code its
+table doesn't cover. No part of the tables is in the repository, and its
+test values are Vocalink's published test cases, cited by number. A
+package that ships the tables under its author's licence does the check
+in Jadpo, as any library package's function does.
 
-`jadpo_std::standard::modulus` holds the check, ready for the tables once
-they may ship: the standard modulus 10 and 11 checks, the double
-alternate check and exceptions 1 to 14, with the order of the checks and
-which exceptions need only one to pass taken from the specification's 34
-test cases where its flow diagram disagrees with them (exception 5 needs
-both, as cases 23 and 24 say). It reads Vocalink's tables in their own
-text format.
+### The published forms the unlisted codes are checked by
 
-The tables, `valacdos.txt` and `scsubtab.txt`, are published under "©
-Vocalink Limited 2026. All rights reserved", which says the information
-may be used only for the purpose it was provided for, with no licence to
-redistribute it. This repository is Apache-2.0, so no release ships them,
-as for UN/LOCODE, pending Vocalink's permission, and no part of them is
-in the repository.
+Each type whose list isn't shipped checks the form its standard
+publishes, cited here rather than the list:
 
-The check's own tests run on a weight and a substitution table made up
-for them, covering every method and exceptions 1 to 14. The 34 cases
-(each only its sort code, account number and expected result, cited by
-number) run against Vocalink's tables only when `JADPO_VOCALINK_TABLES`
-names a folder holding the two files downloaded from Vocalink's site,
-`JADPO_VOCALINK_TABLES=<folder> cargo test -p jadpo-std modulus`, and are
-skipped with a message otherwise; with the tables, it passes all 34.
+- **`IataAirport`**: IATA Resolution 763's location identifiers, three
+  letters.
+- **`IcaoAirport`**: ICAO Doc 7910's location indicators, four letters.
+- **`IataAirline`**: IATA Resolution 762's two-character designators,
+  letters or a letter and a digit either way round, never two digits.
+- **`Icd10Code`**: WHO's ICD-10 Volume 2 writes a category as a letter
+  followed by digits, a subcategory's digit after a dot; ICD-10-CM's
+  Official Guidelines for Coding and Reporting (FY 2027, Section I.A.2,
+  "Format and Structure") make every category three characters, each a
+  letter or a digit, and a code 3 to 7, with the placeholder `X`
+  (Section I.A.4). The pattern is both: a letter and a digit, as every
+  category of both is written, then a digit or a letter (ICD-10-CM's
+  `C4A`, `M1A`, `O9A`, `Z3A`), and after the dot up to four letters or
+  digits. The dot is part of the canonical text, as the classification
+  prints it, so `I219` is refused. A code needing a seventh character is
+  invalid without it in ICD-10-CM, but only the tabular list says which,
+  so that isn't checked.
+- **`UnLocode`**: UNECE Recommendation 16, a country's ISO 3166-1
+  alpha-2 code and three letters or the digits 2 to 9. The country must
+  be current, read from `Country`'s list, which is ISO's and is shipped.
+- **`BankAccount.uk`**: a six-digit sort code and an eight-digit account
+  number, the form Vocalink's specification checks.
+
+An invalid literal of one of these types says that only its form is
+checked (`jadpo_std::standard::UNSHIPPED_LISTS`).
 
 ## Text, text formats, hashing and signed tokens
 
@@ -422,6 +453,12 @@ cryptography" and "Signed tokens" topics.
   on crates pinned exactly: `chacha20poly1305` 0.11.0, `argon2` 0.6.0,
   `hmac` 0.13.0 over `sha2` 0.11.1, and `ed25519-dalek` 3.0.0 with its
   precomputed tables.
+- `verify_totp` is beside them: HOTP's dynamic truncation over `hmac`
+  with `sha1` 0.11.0, already pinned for Twilio's webhook signatures, or
+  `sha2`'s SHA-256 and SHA-512. A key held as data reaches `sign`,
+  `public_key` and `hmac` as a setting's does, through the one entry point
+  both executors run, which RFC 8032's and RFC 4231's answers are checked
+  through.
 
 ### Signed tokens
 
@@ -429,6 +466,8 @@ cryptography" and "Signed tokens" topics.
   `jadpo-value`'s `jwt` module. RS256 and ES256 are on `rsa` 0.9.10 and
   `p256` 0.14.0 with its `ecdsa` feature, pinned exactly, both without
   `std`, so neither reads randomness and both build for wasm32.
+- HS256 under a shared secret is `crypto`'s HMAC-SHA-256, compared in
+  constant time, so it adds no crate.
 - Both only verify: RUSTSEC-2023-0071 (Marvin), open against every `rsa`
   release, leaks a private key through the timing of decryption and
   signing, which nothing here does with RSA.
@@ -479,8 +518,8 @@ Behind the area page's "Secret values", "Security records", "Randomness", "Encod
   table's are.
 - **`random.token` is in `random`, not `crypto`,** because the test
   seed is: `random` is what a test seeds.
-- **No base32 operation.** No scenario needs base32 but TOTP, which is a
-  package.
+- **No base32 operation.** No scenario needs base32 but TOTP, whose
+  `TotpSecret` reads its own Base32, which `crypto.verify_totp` decodes.
 - **No compression operation.** gzip is allowed only inside the file
   readers (the batch helpers), with `max_unpacked_size:`.
 - **No dynamic JSON value.** No scenario needs a JSON value of no type: a
@@ -518,8 +557,7 @@ Nine scenario applications, listed below the matrix, were used to find what
 the standard library needs. The coverage matrix follows; each gap is fixed
 on the area page or left out with a reason.
 
-● covered on this page or by another area; ◐ waits on keys held as data
-("Language gaps"), not built yet; blank: not needed.
+● covered on this page or by another area; blank: not needed.
 
 | Group | Shop | Bookings | Delivery | Property | SaaS | CMS | IoT | Admin | AI |
 |---|---|---|---|---|---|---|---|---|---|
@@ -532,7 +570,7 @@ on the area page or left out with a reason.
 | `Money` | ● | | | ● | ● | | | | |
 | `text` | ● | | | ● | | ● | | ● | ● |
 | `hash`, `encoding` | ● | ● | ● | | ● | | | | |
-| `crypto` | | | | | ● | | ◐ | | |
+| `crypto` | | | | | ● | | ● | | |
 | `random` | ● | ● | ● | | | | | | |
 | `json` in memory | | | | | ● | | | ● | ● |
 | File formats | ● | | ● | ● | | ● | ● | ● | |
@@ -549,9 +587,9 @@ references, `random.code`; money in a currency known only while running,
 the latest per key, `list.group_by` and `list.last`; spread and distance,
 `Decimal` maths; JSON in memory, `json.read` and `json.write`; locale
 order for editors, `locale:` on `sort_by`; cross-field rules, aggregate
-queries and keys held as data, the language changes below; geospatial
-and AI, areas 20 and 21. Left out with a reason: bits (device packages),
-TOTP (a package), calendar files (a package).
+queries and keys held as data, the language changes below; calendar
+invites and feeds, `icalendar.write`; geospatial and AI, areas 20 and
+21. Left out with a reason: bits (device packages).
 
 ### The nine scenario applications
 
@@ -582,7 +620,7 @@ each operation is described in its section of the
 | Cancel link in the confirmation email | `random.token`, `encoding.to_url_component` |
 | Reminder a day before | `temporal.add_days` |
 | A booking ends after it starts | A rule across fields ([Rules across fields](../02-values-and-types.md#rules-across-fields)) |
-| Calendar invite file | `.ics` package |
+| Calendar invite file | `icalendar.write` |
 
 **3. Delivery and logistics**
 
@@ -653,7 +691,7 @@ each operation is described in its section of the
 | A record's raw JSON for support | `json.write` |
 | Counts by status | Aggregate queries ([Counts, sums and groups](../06-reads-and-writes.md#counts-sums-and-groups)) |
 | Roles | `set.contains` |
-| Two-factor codes | TOTP package; passkeys or a provider ([Ways to sign in](../08-identity.md#ways-to-sign-in)) |
+| Two-factor codes | `crypto.verify_totp` against a sealed `TotpSecret`; passkeys or a provider ([Ways to sign in](../08-identity.md#ways-to-sign-in)) |
 
 **9. Support assistant with retrieval (AI)**
 
@@ -678,17 +716,16 @@ below lists each one, the page it lives on and the operations it makes possible.
 Nothing is left out because the language can't do it: each gap is
 either left out by design (with its reason, above and in the next table)
 or closed by a language change, with the operations it unblocks on this
-page. Only `crypto.verify_totp` and HS256 are not built yet
-([the roadmap](../../roadmap.md)).
+page.
 
 | Gap | Fix | Owning area | Unblocks |
 |---|---|---|---|
 | Walking sets and maps | `for` takes a `Set`, in area 2's canonical order; maps through `map.keys` | 2, 3 | Walking sets and maps |
-| A map literal | `[]` where a map is expected; area 2 has no literal with entries | 2 | Building maps |
+| A map literal | `[]` where a map is expected, and its entries written out as `["key": value]` (area 2, decided 2026-11-29 and built in chunk Q13); a key known only while the program runs is added with `map.with` | 2 | Building maps, a lookup table as a constant |
 | Inline functions of two values | Two parameters, `(a, b) -> ...`, for standard operations only (area 3) | 3 | `list.zip_with`, `map.filter`, `map.map_values` |
 | Maths without a `Float` | Maths on `Decimal` with `scale:` and `rounding:`, deterministic everywhere; still no `Float` | 2 | 8 `decimal` operations; geospatial distance |
 | Using a secret without reading it | Opaque key settings, used only as a `crypto` call's `key:` | 10 | `crypto` |
-| Keys held as data (per device, per person) | A key-type field, kept sealed, or a `var` holding `crypto.new_key`, usable only as `key:`; built. "Code never makes a key" narrowed to "code never builds a key from a value it can see" (Richard, 2026-11-01). `crypto.verify_totp` and HS256 are the next chunk | 10, 15 | Per-device signatures, `crypto.verify_totp`, `crypto.verify_jwt` with a shared secret (HS256), storing a `TotpSecret` or a `SecretText` |
+| Keys held as data (per device, per person) | A key-type field, kept sealed, or a `var` holding `crypto.new_key`, usable only as `key:`; built. "Code never makes a key" narrowed to "code never builds a key from a value it can see" (Richard, 2026-11-01). `crypto.verify_totp` and HS256 are built on it (chunk P10) | 10, 15 | Per-device signatures, `crypto.verify_totp`, `crypto.verify_jwt` with a shared secret (HS256), storing a `TotpSecret` or a `SecretText` |
 | Randomness | Generated `random`, actions only, seeded in tests, recorded for replay | 10, 13, 17 | `random.*`, `encrypt`, `hash_password` |
 | Locale order and case | `locale:` on `list.sort_by`, `text.lower` and `text.upper`, through ICU4X's collator and case mapping (two more crates of the pinned ICU4X) | 10 | Locale sorting and case |
 | Values formatted for people in code | The contract's `text.format`, giving `PresentationText`, for every standard type | 10 | Showing numbers, money, quantities and addresses in code |
@@ -713,7 +750,7 @@ page. Only `crypto.verify_totp` and HS256 are not built yet
 | Dynamic keys on records | A field is its own type and carries its own policy and marks | `Map` |
 | A dynamic JSON value | No scenario needs one | `json.read(..., as:)`; `Text` to pass on |
 | CSV in memory | One way to read rows | `csv.read` through a store |
-| MD5, SHA-1 | Broken | A package (area 11) |
+| MD5 and SHA-1 as hashes | Broken | A package (area 11); SHA-1 is used only inside `crypto.verify_totp`'s HMAC |
 | Bitwise operations | Flags read better as a set; device formats belong in their package | `Set<Enum>` |
 | Fetching exchange rates | Outside data with a time and a source | A provider package; `money.convert` applies a rate the app holds |
 | Gender, sex at birth | Contested, and personal data | The app's own type, marked sensitive (area 15) |

@@ -121,7 +121,7 @@ action {name}(export_id: ItemExport.id, page: ItemPage, note: ItemNote?) -> Batc
         ),
         (
             "shared/providers/acme_stock/v1/types/stock_asked.jadpo",
-            "/// Which page of the supplier's stock to list.\npublic type StockAsked = Object {\n    after: PageCursor?\n}\n"
+            "/// Which page of the supplier's stock to list.\npublic type StockAsked = Object {\n    after: PageCursor? {\n        personal: none\n    }\n}\n"
                 .to_string(),
         ),
         (

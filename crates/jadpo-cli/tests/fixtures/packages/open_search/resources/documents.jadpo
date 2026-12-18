@@ -1,0 +1,34 @@
+public resource documents {
+    update: {
+        method: HttpMethod.post
+        path: "/{index}/_update/{id}"
+        input: UpdateDocument
+        output: DocumentResult
+        changes: true
+        idempotent: true
+        failures: []
+        source: PackageSource.written
+        docs: "https://docs.opensearch.org/latest/api-reference/document-apis/update-document/"
+    }
+    delete: {
+        method: HttpMethod.delete
+        path: "/{index}/_doc/{id}"
+        input: DeleteDocument
+        output: DocumentResult
+        changes: true
+        idempotent: true
+        failures: [NotFound]
+        source: PackageSource.written
+        docs: "https://docs.opensearch.org/latest/api-reference/document-apis/delete-document/"
+    }
+    search: {
+        method: HttpMethod.post
+        path: "/{index}/_search"
+        input: SearchRequest
+        output: SearchResponse
+        changes: false
+        failures: []
+        source: PackageSource.written
+        docs: "https://docs.opensearch.org/latest/api-reference/search-apis/search/"
+    }
+}

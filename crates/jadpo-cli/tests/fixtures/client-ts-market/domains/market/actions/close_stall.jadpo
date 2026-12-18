@@ -1,0 +1,7 @@
+use market/entities { Stall }
+
+/// Closes a stall for good.
+action close_stall(stall_id: Stall.id) -> Unit {
+    var id: Uuid = stall_id
+    assert id != "00000000-0000-0000-0000-000000000000"
+}

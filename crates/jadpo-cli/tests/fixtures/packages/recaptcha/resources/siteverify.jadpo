@@ -1,0 +1,11 @@
+public resource siteverify {
+    verify: {
+        method: HttpMethod.post
+        path: "/recaptcha/api/siteverify"
+        input: VerifyRequest
+        output: TokenVerdict
+        changes: false
+        source: PackageSource.written
+        docs: "https://developers.google.com/recaptcha/docs/verify"
+    }
+}

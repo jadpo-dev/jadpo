@@ -53,6 +53,10 @@ pub struct Deployable {
     /// Each database the project keeps migrations in, with its migrations
     /// in the order they apply, as the project held them when it was built.
     pub stores: &'static [Store],
+    /// The app's name and the deployable's, as Cloudflare names a Worker
+    /// (`repair-cafe-kiosk`): what its services' network and containers
+    /// are named from (area 11, "Services"; chunk K11b).
+    pub qualified: &'static str,
 }
 
 /// The build stamp (area 18, "Production builds"; docs/compiler-runtime.md
@@ -121,6 +125,19 @@ impl Log {
         self.stamp
     }
 
+    /// Makes a panic, which is always Jadpo's own mistake, one line of
+    /// this log, `runtime.panicked`, its frame the part of Jadpo it
+    /// happened in (`runtime: http`, [`panicked_component`]) rather than
+    /// the Rust file and line, and never the panic's message, which may
+    /// hold a value (area 17, "Errors point at the `.jadpo` line"). On
+    /// Workers the instance then aborts, as a panic always does there.
+    pub fn on_panic(self) {
+        std::panic::set_hook(Box::new(move |info| {
+            let file = info.location().map(|location| location.file());
+            self.event("runtime.panicked", panicked_fields(file));
+        }));
+    }
+
     /// Logs `event` with `fields`.
     pub fn event<const N: usize>(&self, event: &str, fields: [(&str, Value); N]) {
         (self.sink)(&self.line(event, fields));
@@ -156,6 +173,107 @@ impl Log {
         out.insert("target".into(), self.stamp.target.into());
         out.append(&mut fields);
         Value::Object(out).to_string()
+    }
+}
+
+/// What `runtime.panicked` says of a panic in the Rust file `file`: its
+/// one frame, `runtime: <component>`, and that it is a bug in Jadpo, with
+/// where to report it. Nothing else of the panic.
+pub fn panicked_fields(file: Option<&str>) -> [(&'static str, Value); 3] {
+    [
+        (
+            "stack",
+            Value::Array(vec![Value::from(format!(
+                "{}{}",
+                crate::RUNTIME_FRAME,
+                panicked_component(file)
+            ))]),
+        ),
+        ("bug_in_jadpo", true.into()),
+        ("report", crate::fault::BUG_REPORT_URL.into()),
+    ]
+}
+
+/// The part of Jadpo a Rust file is, as a frame names it, never its path:
+/// a module of the runtime by its own name (`http` for
+/// `jadpo-runtime/src/http/mod.rs`), one of another Jadpo crate after the
+/// crate's (`drivers/postgres`), the program a build generated as
+/// `compiled program`, Rust's own library as `rust std`, and a package
+/// Jadpo depends on by its name (`tokio`).
+pub fn panicked_component(file: Option<&str>) -> String {
+    let Some(file) = file else {
+        return "unknown".to_string();
+    };
+    let segments: Vec<&str> = file
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    let module = |rest: &[&str]| -> String {
+        let mut parts: Vec<String> = rest
+            .iter()
+            .map(|part| part.strip_suffix(".rs").unwrap_or(part).to_string())
+            .collect();
+        if parts
+            .last()
+            .is_some_and(|last| matches!(last.as_str(), "mod" | "lib" | "main"))
+        {
+            parts.pop();
+        }
+        parts.join("/")
+    };
+    // The last `jadpo-<crate>/src/` in the path, and what follows it.
+    let jadpo = segments
+        .windows(2)
+        .enumerate()
+        .rev()
+        .find_map(|(at, pair)| match pair {
+            [krate, "src"] => krate
+                .strip_prefix("jadpo-")
+                .map(|krate| (krate, segments.get(at + 2..).unwrap_or_default())),
+            _ => None,
+        });
+    // A package's folder before its `src/`: its name and version,
+    // `tokio-1.40.0`.
+    let package = segments
+        .windows(2)
+        .rev()
+        .find_map(|pair| match pair {
+            [folder, "src"] => Some(*folder),
+            _ => None,
+        })
+        .map(|folder| match folder.rsplit_once('-') {
+            Some((name, version)) if version.starts_with(|c: char| c.is_ascii_digit()) => {
+                name.to_string()
+            }
+            _ => folder.to_string(),
+        });
+    let named = if let Some((krate, rest)) = jadpo {
+        let module = module(rest);
+        match (krate, module.is_empty()) {
+            ("runtime", true) => "runtime".to_string(),
+            ("runtime", false) => module,
+            (_, true) => krate.to_string(),
+            (_, false) => format!("{krate}/{module}"),
+        }
+    } else if matches!(segments.first(), Some(&"program" | &"deployable")) {
+        "compiled program".to_string()
+    } else if segments.contains(&"rustc") || segments.contains(&"library") {
+        "rust std".to_string()
+    } else if let Some(package) = package {
+        package
+    } else {
+        "unknown".to_string()
+    };
+    // Only a name's own characters: nothing a path could carry.
+    let clean: String = named
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/' | ' '))
+        .take(64)
+        .collect();
+    if clean.is_empty() {
+        "unknown".to_string()
+    } else {
+        clean
     }
 }
 
@@ -223,9 +341,56 @@ impl Logged {
                         .header("x-request-id")
                         .map_or(Value::Null, Value::from),
                 ),
+                ("path", path(answered)),
+                ("path_key", path_key(answered)),
             ],
         );
     }
+}
+
+/// The path the request took (area 16, "Path IDs"; chunk E1), which the
+/// build's manifest decodes.
+fn path(answered: &Answered<'_>) -> Value {
+    answered
+        .response
+        .path()
+        .map_or(Value::Null, |id| Value::from(id.path.as_str()))
+}
+
+/// A request's fault's frames as area 17 logs them, innermost first: the
+/// fault's own ([`crate::Fault::stack`]), then the route's, where every
+/// request starts (`domains/ordering/routes/orders.jadpo:8  route POST
+/// /orders`). A fault the runtime raised with no frame of the app's
+/// happened in its own handling of the request: `runtime: requests`.
+pub fn request_stack(answered: &Answered<'_>, fault: &crate::Fault) -> Vec<String> {
+    let mut stack = fault.frames_logged(answered.program.places());
+    if stack.is_empty() {
+        stack.push(format!("{}requests", crate::RUNTIME_FRAME));
+    }
+    let plan = answered.program.plan();
+    let route = answered.response.route.as_deref().and_then(|label| {
+        plan.routes?
+            .routes
+            .iter()
+            .find(|route| route.label() == label)
+    });
+    if let Some(route) = route {
+        stack.push(format!(
+            "{}:{}  route {}",
+            route.file,
+            route.line,
+            route.label()
+        ));
+    }
+    crate::cut_stack(stack)
+}
+
+/// The path's key, which compares it across builds.
+fn path_key(answered: &Answered<'_>) -> Value {
+    answered
+        .response
+        .path()
+        .map_or(Value::Null, |id| Value::from(id.key.as_str()))
 }
 
 impl Observer for Logged {
@@ -254,6 +419,8 @@ impl Observer for Logged {
                         .header("x-request-id")
                         .map_or(Value::Null, Value::from),
                 ),
+                ("path", path(answered)),
+                ("path_key", path_key(answered)),
                 // A defect is a bug in Jadpo, not in the app: the line says
                 // so and where to report it, with the build stamp's
                 // `compiler` as the version. Never a request value.
@@ -269,8 +436,7 @@ impl Observer for Logged {
                 (
                     "stack",
                     Value::Array(
-                        fault
-                            .stack(answered.program.places())
+                        request_stack(answered, fault)
                             .into_iter()
                             .map(Value::from)
                             .collect(),
@@ -455,17 +621,30 @@ pub fn start(
     Ok((program, values))
 }
 
+/// Where a deployable's telemetry goes, the endpoint and the headers it
+/// sends, read as [`telemetry`] reads them: `None` when it sends none.
+pub fn telemetry_destination(
+    program: &dyn Executor,
+    values: &ConfigValues,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> Option<(String, Vec<(String, String)>)> {
+    let plan = program.plan();
+    crate::telemetry::destination(plan.telemetry?, plan.config, Some(values), variable).ok()
+}
+
 /// The telemetry a deployable stamped `stamp` sends for `program`, its
 /// settings given `values` and the standard variables read through
-/// `variable`, through `transport`: `None` when the program has no
-/// `telemetry:` section, or nowhere to send, which its start has already
-/// reported (chunk O1).
+/// `variable`, through `transport`, keeping what the collector can't be
+/// sent in `unsent`, or in memory when that is `None` (chunk O6): `None`
+/// when the program has no `telemetry:` section, or nowhere to send,
+/// which its start has already reported (chunk O1).
 pub fn telemetry(
     program: &dyn Executor,
     values: &ConfigValues,
     variable: &dyn Fn(&str) -> Option<String>,
     stamp: &Stamp,
     transport: std::rc::Rc<dyn crate::telemetry::Transport>,
+    unsent: Option<std::rc::Rc<dyn crate::telemetry::unsent::Unsent>>,
 ) -> Option<crate::telemetry::Telemetry> {
     let plan = program.plan();
     let section = plan.telemetry?;
@@ -478,14 +657,16 @@ pub fn telemetry(
         target: stamp.target.to_string(),
         instance: crate::instance::named().unwrap_or("jadpo").to_string(),
     };
-    Some(
-        crate::telemetry::Telemetry::new(resource).sending(crate::telemetry::Sending {
-            endpoint,
-            headers,
-            plan: section.clone(),
-            transport,
-        }),
-    )
+    let telemetry = crate::telemetry::Telemetry::new(resource).sending(crate::telemetry::Sending {
+        endpoint,
+        headers,
+        plan: section.clone(),
+        transport,
+    });
+    Some(match unsent {
+        Some(unsent) => telemetry.keeping_unsent(unsent),
+        None => telemetry,
+    })
 }
 
 /// A connection whose driver a host's factory didn't build
@@ -786,6 +967,56 @@ pub async fn replay_erasures(
         );
     }
     Ok(())
+}
+
+/// Whether the field key a deployable was given opens what each sealed
+/// field holds (area 15, "What a restore needs"; chunk O5): the problem
+/// that stops the start when one of the first or last thousand values of a
+/// sealed field by `id` was sealed with a key it wasn't given, as a restored
+/// backup's are when its key wasn't given back, naming the field and the
+/// variable, never a key. Nothing sealed, or no key, has nothing to check.
+pub async fn check_field_keys(
+    host: &dyn crate::Host,
+    plan: crate::Plan<'_>,
+    started: &crate::Started,
+) -> Result<(), Value> {
+    let Some(ring) = started.field_ring() else {
+        return Ok(());
+    };
+    if plan.reseals.is_empty() {
+        return Ok(());
+    }
+    let variable = plan
+        .field_key
+        .zip(plan.config)
+        .and_then(|(at, config)| config.fields.get(at as usize))
+        .map_or_else(
+            || "FIELD_ENCRYPTION_KEY".to_string(),
+            |field| field.variable.clone(),
+        );
+    match crate::sealed::missing_key(host, plan.reseals, ring).await {
+        Ok(None) => Ok(()),
+        Ok(Some(found)) => Err(field_key_missing(&found.field, &variable)),
+        Err((store, error)) => Err(problem(
+            "field_key_unchecked",
+            format!(
+                "The sealed fields in `{store}` couldn't be checked against the field key: {}. The app doesn't serve until they have been.",
+                store_error(&error)
+            ),
+        )),
+    }
+}
+
+/// `field_key_missing`: what a start that wasn't given the key a sealed
+/// value was sealed with says.
+pub fn field_key_missing(field: &str, variable: &str) -> Value {
+    json!({
+        "problem": "field_key_missing",
+        "field": field,
+        "message": format!(
+            "`{field}` holds a value sealed with a key this app wasn't given, as a restored backup's are. Give the key it was sealed with as `{variable}_PREVIOUS` beside `{variable}`, or as `{variable}` if it is still the key; the app doesn't serve until it has it."
+        ),
+    })
 }
 
 /// The problem a replay that can't finish is, once trying again won't help.
@@ -1167,6 +1398,8 @@ mod tests {
             line["cause"], "PostgreSQL refused (26000): prepared statement \"s0\" does not exist",
             "{line}"
         );
+        // The store is the runtime's own code (area 17): its frame says so.
+        assert_eq!(line["stack"], json!(["runtime: store"]), "{line}");
         let body = String::from_utf8(response.body.clone()).unwrap();
         assert!(!body.contains("26000"), "{body}");
     }
@@ -1209,6 +1442,105 @@ mod tests {
         assert_eq!(line["event"], "operation.failed", "{line}");
         assert_eq!(line["classification"], "misconfigured", "{line}");
         assert_eq!(line["request_id"], "req_0b1e", "{line}");
+    }
+
+    /// A panic's frame names the part of Jadpo it happened in, never the
+    /// Rust file, and nothing of its message is logged (area 17).
+    #[test]
+    fn a_panic_names_the_part_of_jadpo_it_happened_in() {
+        let named = |file: &str| panicked_component(Some(file));
+        assert_eq!(
+            named("/jadpo/runtime/jadpo-runtime/src/http/mod.rs"),
+            "http"
+        );
+        assert_eq!(
+            named("/jadpo/runtime/jadpo-runtime/src/outbox.rs"),
+            "outbox"
+        );
+        assert_eq!(named("/jadpo/runtime/jadpo-runtime/src/lib.rs"), "runtime");
+        assert_eq!(
+            named("/jadpo/runtime/jadpo-drivers/src/postgres/wire.rs"),
+            "drivers/postgres/wire"
+        );
+        assert_eq!(
+            named("/jadpo/runtime/jadpo-host-workers/src/fetch.rs"),
+            "host-workers/fetch"
+        );
+        assert_eq!(named("program/src/lib.rs"), "compiled program");
+        assert_eq!(named("deployable/src/main.rs"), "compiled program");
+        assert_eq!(
+            named(
+                "/cargo/registry/src/index.crates.io-6f17d22bba15001f/tokio-1.40.0/src/runtime/task.rs"
+            ),
+            "tokio"
+        );
+        assert_eq!(
+            named("/rustc/90b35a6239c3d8bdabc530a6a0816f7ff89a0aaf/library/core/src/option.rs"),
+            "rust std"
+        );
+        assert_eq!(named("C:\\jadpo\\jadpo-runtime\\src\\read.rs"), "read");
+        assert_eq!(panicked_component(None), "unknown");
+        assert_eq!(named("/home/someone/\u{1b}[31m/x"), "unknown");
+        let line = Log::new(STAMP, kept).line(
+            "runtime.panicked",
+            panicked_fields(Some("/Users/someone/secret/jadpo-runtime/src/read.rs")),
+        );
+        let read: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(read["stack"], json!(["runtime: read"]));
+        assert_eq!(read["bug_in_jadpo"], true);
+        assert!(
+            !line.contains("someone") && !line.contains("secret"),
+            "{line}"
+        );
+    }
+
+    /// A request's fault ends with its route's frame, where every request
+    /// starts, as area 17's event shows it; a fault with no frame of the
+    /// app's is in the runtime's own handling of the request.
+    #[test]
+    fn a_requests_fault_ends_with_its_routes_frame() {
+        let mut places = Places::new();
+        places.push(crate::CallablePlace {
+            label: "action price_line".into(),
+            file: "domains/ordering/actions/price_line.jadpo".into(),
+            line: 3,
+            sites: vec![crate::SitePlace::line(4)],
+        });
+        let program = Sweeping {
+            places,
+            schedules: SchedulesPlan::default(),
+        };
+        let mut response =
+            crate::http::runtime_failure(crate::http::INTERNAL_FAULT, "req_0b1e", None);
+        response.route = Some("POST /orders".into());
+        let request = crate::http::Request::default();
+        let spans = crate::spans::Spans::default();
+        let answered = crate::serve::Answered {
+            request: &request,
+            response: &response,
+            program: &program,
+            ms: 3,
+            spans: &spans,
+        };
+        let overflow = crate::Fault {
+            kind: crate::FaultKind::IntOverflow,
+            frames: vec![crate::Frame {
+                callable: 0,
+                site: 0,
+            }],
+        };
+        // The test's program has no route table, so the route isn't found.
+        assert_eq!(
+            request_stack(&answered, &overflow),
+            ["domains/ordering/actions/price_line.jadpo:4  action price_line"]
+        );
+        let bare = crate::Fault {
+            kind: crate::FaultKind::Defect(
+                "a value of a kind the checker would have refused".into(),
+            ),
+            frames: Vec::new(),
+        };
+        assert_eq!(request_stack(&answered, &bare), ["runtime: requests"]);
     }
 
     /// A fault that is the app's own, an overflow, is not called a bug.
@@ -1368,6 +1700,7 @@ mod tests {
             program: || Err(Unreadable::NotThisFormat),
             stamp: STAMP,
             stores: &[MAIN],
+            qualified: "kiosk",
         };
         fn none(_: &str) -> Option<&'static dyn Database> {
             None
@@ -1444,6 +1777,7 @@ mod tests {
             program: || Err(Unreadable::NotThisFormat),
             stamp: STAMP,
             stores: &[],
+            qualified: "kiosk",
         };
         let variables = std::collections::BTreeMap::new();
         let Err(problems) = start(&deployable, &variables, Target::Workers) else {

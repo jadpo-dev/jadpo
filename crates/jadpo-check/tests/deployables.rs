@@ -353,6 +353,54 @@ fn a_cloudflare_queue_is_refused_in_a_native_deployable_that_receives_it() {
     assert_eq!(problems_with(&application(WASM), &[low]), CLEAN);
 }
 
+/// A Kafka topic is read and published to natively only: a Worker that
+/// receives it is refused, naming the alternative (chunk L2g).
+#[test]
+fn a_kafka_topic_is_refused_in_a_worker_that_receives_it() {
+    let topic = "        warehouse: {\n            driver: Driver.kafka\n            brokers: \"localhost:9092\"\n            topic: \"warehouse-events\"\n            group: \"cafe\"\n        }\n";
+    let receiving = "    receiving: {\n        warehouse: {\n            type_at: \"type\"\n            id_at: \"message_id\"\n            events: [StockLow]\n        }\n    }\n";
+    let low = (
+        "domains/cafe/events/stock_low.jadpo",
+        "/// A product is running out.\ntype StockLow = Event {\n    wire_name: \"stock.low\"\n    sku: Text {\n        max_length: 40\n    }\n}\n",
+    );
+    let application = |kiosk: &str| {
+        app(&format!("{receiving}{}", declared(kiosk, NATIVE)), topic).replace(
+            "application {",
+            "use cafe/events { StockLow }\n\napplication {",
+        )
+    };
+    assert_eq!(
+        problems_with(&application(WASM), &[low]),
+        [
+            "app.jadpo deployable.target_unsupported: `kiosk` can't reach `warehouse` on Workers, which keeps no Kafka connection between invocations"
+        ]
+    );
+    assert_eq!(problems_with(&application(NATIVE), &[low]), CLEAN);
+}
+
+#[test]
+fn a_cloudflare_queue_is_refused_in_a_native_deployable_that_publishes_to_it() {
+    let queue = "        partner_queue: {\n            driver: Driver.cloudflare_queues\n            queue: \"stock-events\"\n        }\n";
+    let publishing = "    publishing: {\n        partner_queue: {\n            events: [StockLow]\n        }\n    }\n";
+    let low = (
+        "domains/cafe/events/stock_low.jadpo",
+        "/// A product is running out.\npublic type StockLow = Event {\n    wire_name: \"stock.low\"\n    sku: Text {\n        max_length: 40\n    }\n}\n",
+    );
+    let application = |kiosk: &str| {
+        app(&format!("{publishing}{}", declared(kiosk, NATIVE)), queue).replace(
+            "application {",
+            "use cafe/events { StockLow }\n\napplication {",
+        )
+    };
+    assert_eq!(
+        problems_with(&application(NATIVE), &[low]),
+        [
+            "app.jadpo deployable.target_unsupported: `kiosk` can't publish to `partner_queue` natively: a queue's producer binding is only a Worker's"
+        ]
+    );
+    assert_eq!(problems_with(&application(WASM), &[low]), CLEAN);
+}
+
 /// A provider package whose API is a service Jadpo runs beside the app
 /// (area 11, "Services").
 const PDF: &[(&str, &str)] = &[
@@ -362,7 +410,7 @@ const PDF: &[(&str, &str)] = &[
     ),
     (
         "shared/providers/acme_pdf/v1/provider.jadpo",
-        "/// Acme's PDF service, run beside the app.\nprovider {\n    protocol: Protocol.json_http\n    runs: {\n        image: \"acme/pdf:1\"\n        port: 3000\n    }\n}\n",
+        "/// Acme's PDF service, run beside the app.\nprovider {\n    protocol: Protocol.json_http\n    runs: {\n        image: \"acme/pdf:1@sha256:4a2b7c1e9d0f3a5b6c8d7e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b\"\n        port: 3000\n    }\n}\n",
     ),
     (
         "shared/providers/acme_pdf/v1/types/page_text.jadpo",
@@ -370,7 +418,7 @@ const PDF: &[(&str, &str)] = &[
     ),
     (
         "shared/providers/acme_pdf/v1/types/render_request.jadpo",
-        "/// What a render takes.\npublic type RenderRequest = Object {\n    text: PageText\n}\n",
+        "/// What a render takes.\npublic type RenderRequest = Object {\n    text: PageText {\n        personal: PersonalData.identifying\n    }\n}\n",
     ),
     (
         "shared/providers/acme_pdf/v1/resources/documents.jadpo",

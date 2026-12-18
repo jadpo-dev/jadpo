@@ -32,7 +32,15 @@
 //! - **`refused_when:`** is a place that holds anything, or `{ holds:
 //!   path: equals: }`, any of them saying so; **`schema: { envelope: }`**
 //!   names the provider's own shape for the structured mode
-//!   (`AiEnvelope.openai`, the default, or `AiEnvelope.anthropic`).
+//!   (`AiEnvelope.openai`, the default, `AiEnvelope.anthropic` or
+//!   `AiEnvelope.gemini`).
+//! - **Nested input** (chunk L2h): a block maps an object of the input
+//!   member by member, or a list of objects as its one item; `{ each:
+//!   request.texts  as: { } }` sends an object for each text an embedding
+//!   is asked for, `item` the text; `{ prefix:  of: }` writes text before
+//!   a value; `item.role` onto an enum sends each variant's spelling on
+//!   the wire. `refused_when:`'s `equals:` may list values, and `usage:
+//!   { output: }` places, added up.
 
 use std::collections::BTreeMap;
 
@@ -91,8 +99,21 @@ pub enum MappedInput {
     Instructions,
     /// One object for each message, each member by its wire spelling.
     Messages(Vec<(String, MappedInput)>),
-    Role,
+    /// `item.role`: onto an enum, each role's spelling on the wire where
+    /// its variant gives one (chunk L2h).
+    Role(Vec<(String, String)>),
     Content,
+    /// An object of the input's, mapped member by member (chunk L2h).
+    Object(Vec<(String, MappedInput)>),
+    /// An object sent as a list's one item (chunk L2h).
+    One(Vec<(String, MappedInput)>),
+    /// `{ each: request.texts  as: { } }`, one object for each text
+    /// (chunk L2h).
+    EachText(Vec<(String, MappedInput)>),
+    /// `item`, the text, inside `{ each: request.texts }` (chunk L2h).
+    Item,
+    /// `{ prefix: "<text>"  of: <value> }` (chunk L2h).
+    Prefixed(String, Box<MappedInput>),
     /// `request.texts`, onto a list of text (`embed:`).
     Texts,
     /// `request.dimensions`, `ai: { embedding_dimensions: }`, onto a whole
@@ -106,12 +127,35 @@ pub enum MappedInput {
     Bool(bool),
 }
 
+impl MappedInput {
+    /// Whether it sends the texts an embedding is asked for, at any depth.
+    fn sends_texts(&self) -> bool {
+        match self {
+            MappedInput::Texts | MappedInput::EachText(_) => true,
+            MappedInput::Object(members) | MappedInput::One(members) => {
+                members.iter().any(|(_, inner)| inner.sends_texts())
+            }
+            _ => false,
+        }
+    }
+}
+
+/// What `item` names inside a mapping: a message of `request.messages`,
+/// or a text of `request.texts`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Item {
+    Message,
+    Text,
+}
+
 /// Where the tokens used are, by field names.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct UsageModel {
     pub input: Option<Vec<String>>,
     pub output: Option<Vec<String>>,
     pub cached: Option<Vec<String>>,
+    /// More places `output:` lists, added to its count (chunk L2h).
+    pub output_also: Vec<Vec<String>>,
 }
 
 /// A package's `provide ai`, read.
@@ -480,14 +524,8 @@ impl Reader<'_> {
         let (input, instructions_apart) =
             self.input(&members["input"], &operation, Asked::Stream, table)?;
         let event = operation.output.clone();
-        let (_, pieces, _) = self.place(
-            &members["pieces"],
-            "event",
-            &event,
-            Ends::Text,
-            false,
-            table,
-        )?;
+        let (_, pieces, _) =
+            self.place(&members["pieces"], "event", &event, Ends::Text, true, table)?;
         let refused_when = match members.get("refused_when") {
             Some(refused) => self.markers(refused, "event", &event, true, table)?,
             None => Vec::new(),
@@ -537,10 +575,7 @@ impl Reader<'_> {
         let operation = self.operation(&members["call"])?;
         let table = type_table(self.db, self.project);
         let (input, _) = self.input(&members["input"], &operation, Asked::Embed, table)?;
-        if !input
-            .iter()
-            .any(|(_, mapped)| *mapped == MappedInput::Texts)
-        {
+        if !input.iter().any(|(_, mapped)| mapped.sends_texts()) {
             self.invalid(
                 self.span(&members["input"]),
                 "`embed:` doesn't send the texts".to_string(),
@@ -677,17 +712,17 @@ impl Reader<'_> {
             return None;
         };
         let mut apart = false;
-        let input = self.object(member, &host, false, &mut apart, asked, table)?;
+        let input = self.object(member, &host, None, &mut apart, asked, table)?;
         Some((input, apart))
     }
 
     /// The members of `member`'s block, each a field of `host`, and every
-    /// field `host` requires among them; `item` inside `as:`.
+    /// field `host` requires among them; `item` what `item` names there.
     fn object(
         &mut self,
         member: &ast::Member,
         host: &str,
-        item: bool,
+        item: Option<Item>,
         apart: &mut bool,
         asked: Asked,
         table: &dyn TypeView,
@@ -739,41 +774,79 @@ impl Reader<'_> {
         Some(out)
     }
 
-    /// One member's value, for a field declared `ty`.
+    /// One member's value, for a field declared `ty`: a value, or a block
+    /// mapping a list (`each:`), a text written before a value
+    /// (`prefix:`), or an object's members (onto an object, or onto a
+    /// list of objects as its one item).
     fn value(
         &mut self,
         member: &ast::Member,
         ty: &Ty,
-        item: bool,
+        item: Option<Item>,
         apart: &mut bool,
         asked: Asked,
         table: &dyn TypeView,
     ) -> Option<MappedInput> {
-        if member.block().is_some() {
-            if asked == Asked::Embed {
+        if let Some(block) = member.block() {
+            let keys: Vec<String> = tree::members(Some(block))
+                .iter()
+                .filter_map(|(key, _)| name_text(key))
+                .collect();
+            if keys.iter().any(|key| key == "each") {
+                return self.each(member, ty, item, apart, asked, table);
+            }
+            if keys.iter().any(|key| key == "prefix") {
+                return self.prefixed(member, ty, item, apart, asked, table);
+            }
+            let (host, one) = match ty.strip_nullable() {
+                Ty::Named(name) if table.fields(name).is_some() => (Some(name.clone()), false),
+                Ty::List(inner) => match inner.strip_nullable() {
+                    Ty::Named(name) if table.fields(name).is_some() => (Some(name.clone()), true),
+                    _ => (None, false),
+                },
+                _ => (None, false),
+            };
+            let Some(host) = host else {
                 self.invalid(
                     self.span(member),
-                    "An embedding's input maps no list of messages".to_string(),
-                    "not an embedding's input",
-                    "Give `request.model`, `request.texts`, `request.dimensions`, `settings.<name>` or a value".to_string(),
+                    "A block maps an object, and the field isn't one".to_string(),
+                    "not an object",
+                    "Give the field a value, or map a field that is an object or a list of objects"
+                        .to_string(),
                 );
                 return None;
-            }
-            return self.each(member, ty, apart, asked, table);
+            };
+            let members = self.object(member, &host, item, apart, asked, table)?;
+            return Some(if one {
+                MappedInput::One(members)
+            } else {
+                MappedInput::Object(members)
+            });
         }
         let value = member.value()?;
         let written = Self::written(&value);
         let span = self.span(&value);
-        let text_like = |ty: &Ty| {
-            table.base_prim(ty) == Some(Prim::Text)
-                || matches!(ty.strip_nullable(), Ty::Named(name) if table.variants(name).is_some())
-        };
+        let bare_item = matches!(dotted(&value), Some((first, rest))
+            if rest.is_empty() && tree::name_ref_text(&first).as_deref() == Some("item"));
+        if bare_item && item == Some(Item::Text) {
+            if table.base_prim(ty) != Some(Prim::Text) {
+                self.invalid(
+                    span,
+                    "`item` is text, and the field isn't".to_string(),
+                    "doesn't fit the field",
+                    "Map `item` to a field of text".to_string(),
+                );
+                return None;
+            }
+            return Some(MappedInput::Item);
+        }
         if let Some((first, rest)) = dotted(&value) {
             let first = tree::name_ref_text(&first).unwrap_or_default();
             let rest: Vec<String> = rest.iter().filter_map(tree::name_ref_text).collect();
             let chat = asked != Asked::Embed;
+            let message = item == Some(Item::Message);
             let (mapped, fits, what) = match (first.as_str(), rest.as_slice()) {
-                ("request", [name]) if name == "texts" && !chat => (
+                ("request", [name]) if name == "texts" && !chat && item.is_none() => (
                     MappedInput::Texts,
                     matches!(ty.strip_nullable(), Ty::List(inner) if table.base_prim(inner) == Some(Prim::Text)),
                     "a list of text",
@@ -783,17 +856,17 @@ impl Reader<'_> {
                     table.base_prim(ty) == Some(Prim::Int),
                     "a whole number",
                 ),
-                ("request", [name]) if name == "model" && !item => (
+                ("request", [name]) if name == "model" && !message => (
                     MappedInput::Model,
                     table.base_prim(ty) == Some(Prim::Text),
                     "text",
                 ),
-                ("request", [name]) if name == "max_output" && !item && chat => (
+                ("request", [name]) if name == "max_output" && !message && chat => (
                     MappedInput::MaxOutput,
                     table.base_prim(ty) == Some(Prim::Int),
                     "a whole number",
                 ),
-                ("request", [name]) if name == "instructions" && !item && chat => {
+                ("request", [name]) if name == "instructions" && !message && chat => {
                     *apart = true;
                     (
                         MappedInput::Instructions,
@@ -801,10 +874,10 @@ impl Reader<'_> {
                         "text",
                     )
                 }
-                ("item", [name]) if name == "role" && item => {
-                    (MappedInput::Role, text_like(ty), "text or an enum")
+                ("item", [name]) if name == "role" && message => {
+                    return self.role(span, &written, ty, table);
                 }
-                ("item", [name]) if name == "content" && item => (
+                ("item", [name]) if name == "content" && message => (
                     MappedInput::Content,
                     table.base_prim(ty) == Some(Prim::Text),
                     "text",
@@ -812,7 +885,7 @@ impl Reader<'_> {
                 ("settings", [name]) if self.settings.contains(name) => {
                     return Some(MappedInput::Setting(name.clone()));
                 }
-                ("request", [name]) if name == "messages" && !item && chat => {
+                ("request", [name]) if name == "messages" && !message && chat => {
                     self.invalid(
                         span,
                         "`request.messages` is mapped one message at a time".to_string(),
@@ -822,12 +895,19 @@ impl Reader<'_> {
                     return None;
                 }
                 _ => {
-                    let next = if item {
-                        "Give `item.role`, `item.content`, `settings.<name>` or a value"
-                    } else if chat {
-                        "Give `request.model`, `request.max_output`, `request.instructions`, `settings.<name>` or a value"
-                    } else {
-                        "Give `request.model`, `request.texts`, `request.dimensions`, `settings.<name>` or a value"
+                    let next = match item {
+                        Some(Item::Message) => {
+                            "Give `item.role`, `item.content`, `settings.<name>` or a value"
+                        }
+                        Some(Item::Text) => {
+                            "Give `item`, `request.model`, `request.dimensions`, `settings.<name>` or a value"
+                        }
+                        None if chat => {
+                            "Give `request.model`, `request.max_output`, `request.instructions`, `settings.<name>` or a value"
+                        }
+                        None => {
+                            "Give `request.model`, `request.texts`, `request.dimensions`, `settings.<name>` or a value"
+                        }
                     };
                     self.invalid(
                         span,
@@ -869,18 +949,157 @@ impl Reader<'_> {
         }
     }
 
-    /// `{ each: request.messages  as: { ... } }`, for a list field of
+    /// `item.role` onto text, sent as Jadpo names the role, or onto an
+    /// enum with a variant for each role a message has (`user` and
+    /// `assistant`, and `system` where the instructions aren't mapped
+    /// apart), sent by each variant's spelling on the wire.
+    fn role(
+        &mut self,
+        span: Span,
+        written: &str,
+        ty: &Ty,
+        table: &dyn TypeView,
+    ) -> Option<MappedInput> {
+        if table.base_prim(ty) == Some(Prim::Text) {
+            return Some(MappedInput::Role(Vec::new()));
+        }
+        let variants = match ty.strip_nullable() {
+            Ty::Named(name) => table.variants(name).map(<[_]>::to_vec),
+            _ => None,
+        };
+        let Some(variants) = variants else {
+            self.invalid(
+                span,
+                format!("`{written}` is text or an enum, and the field isn't"),
+                "doesn't fit the field",
+                format!("Map `{written}` to a field of text or an enum"),
+            );
+            return None;
+        };
+        // `system` reaches the messages only where the instructions aren't
+        // mapped apart, which a later member may still do, so the roles
+        // every conversation has are the ones checked.
+        let mut renamed = Vec::new();
+        for role in ["user", "assistant"] {
+            let Some(variant) = variants.iter().find(|variant| variant.name == role) else {
+                self.invalid(
+                    span,
+                    format!("`{written}` names a role the enum has no variant for, `{role}`"),
+                    "a role with no variant",
+                    format!("Add a variant `{role}`, with `wire_name:` if the provider spells it otherwise"),
+                );
+                return None;
+            };
+            if let Some(wire) = &variant.wire_name {
+                renamed.push((role.to_string(), wire.clone()));
+            }
+        }
+        if let Some(system) = variants.iter().find(|variant| variant.name == "system")
+            && let Some(wire) = &system.wire_name
+        {
+            renamed.push(("system".to_string(), wire.clone()));
+        }
+        Some(MappedInput::Role(renamed))
+    }
+
+    /// `{ prefix: "<text>"  of: <value> }`, onto text: the text written,
+    /// then the value's, as a provider that names a model by its resource
+    /// (`models/<model>`) takes it.
+    fn prefixed(
+        &mut self,
+        member: &ast::Member,
+        ty: &Ty,
+        item: Option<Item>,
+        apart: &mut bool,
+        asked: Asked,
+        table: &dyn TypeView,
+    ) -> Option<MappedInput> {
+        let shape = "Write `{ prefix: \"models/\"  of: request.model }`";
+        let mut prefix = None;
+        let mut of = None;
+        for (key, inner) in tree::members(member.block()) {
+            match name_text(&key).as_deref() {
+                Some("prefix") => {
+                    prefix = match inner.value().as_ref().map(Const::from_expr) {
+                        Some(Const::Str(text)) if !text.is_empty() => Some(text),
+                        _ => {
+                            self.invalid(
+                                self.span(&inner),
+                                "`prefix:` isn't text".to_string(),
+                                "not text",
+                                shape.to_string(),
+                            );
+                            return None;
+                        }
+                    };
+                }
+                Some("of") => of = Some(inner),
+                _ => {
+                    self.invalid(
+                        self.span(&key),
+                        "A prefixed value takes `prefix:` and `of:` alone".to_string(),
+                        "not part of a prefixed value",
+                        shape.to_string(),
+                    );
+                    return None;
+                }
+            }
+        }
+        let (Some(prefix), Some(of)) = (prefix, of) else {
+            self.invalid(
+                self.span(member),
+                "A prefixed value needs its `prefix:` and the value it is `of:`".to_string(),
+                "incomplete",
+                shape.to_string(),
+            );
+            return None;
+        };
+        if table.base_prim(ty) != Some(Prim::Text) {
+            self.invalid(
+                self.span(member),
+                "A prefixed value is text, and the field isn't".to_string(),
+                "doesn't fit the field",
+                "Map the prefixed value to a field of text".to_string(),
+            );
+            return None;
+        }
+        let inner = self.value(&of, ty, item, apart, asked, table)?;
+        if matches!(
+            inner,
+            MappedInput::Object(_)
+                | MappedInput::One(_)
+                | MappedInput::Messages(_)
+                | MappedInput::EachText(_)
+                | MappedInput::Prefixed(..)
+        ) {
+            self.invalid(
+                self.span(&of),
+                "`of:` is a value, not a block".to_string(),
+                "not a value",
+                shape.to_string(),
+            );
+            return None;
+        }
+        Some(MappedInput::Prefixed(prefix, Box::new(inner)))
+    }
+
+    /// `{ each: request.messages  as: { ... } }` or, for an embedding,
+    /// `{ each: request.texts  as: { ... } }`, for a list field of
     /// objects.
     fn each(
         &mut self,
         member: &ast::Member,
         ty: &Ty,
+        item: Option<Item>,
         apart: &mut bool,
         asked: Asked,
         table: &dyn TypeView,
     ) -> Option<MappedInput> {
-        let shape =
-            "Write `{ each: request.messages  as: { role: item.role  content: item.content } }`";
+        let shape = if asked == Asked::Embed {
+            "Write `{ each: request.texts  as: { <field>: item } }`"
+        } else {
+            "Write `{ each: request.messages  as: { role: item.role  content: item.content } }`"
+        };
         let mut each = None;
         let mut shaped = None;
         for (key, inner) in tree::members(member.block()) {
@@ -890,7 +1109,7 @@ impl Reader<'_> {
                 _ => {
                     self.invalid(
                         self.span(&key),
-                        "A list of messages is mapped with `each:` and `as:` alone".to_string(),
+                        "A list is mapped with `each:` and `as:` alone".to_string(),
                         "not part of a list's mapping",
                         shape.to_string(),
                     );
@@ -898,25 +1117,37 @@ impl Reader<'_> {
                 }
             }
         }
-        let item = match ty.strip_nullable() {
-            Ty::List(item) => match item.strip_nullable() {
+        let host = match ty.strip_nullable() {
+            Ty::List(inner) => match inner.strip_nullable() {
                 Ty::Named(name) if table.fields(name).is_some() => Some(name.clone()),
                 _ => None,
             },
             _ => None,
         };
-        let (Some("request.messages"), Some(shaped), Some(item)) = (each.as_deref(), shaped, item)
-        else {
+        let listed = match (each.as_deref(), asked) {
+            (Some("request.messages"), Asked::Generate | Asked::Stream) => Some(Item::Message),
+            (Some("request.texts"), Asked::Embed) => Some(Item::Text),
+            _ => None,
+        };
+        let (Some(listed), Some(shaped), Some(host), None) = (listed, shaped, host, item) else {
+            let what = if asked == Asked::Embed {
+                "Only `request.texts` is mapped as a list, onto a list of objects"
+            } else {
+                "Only `request.messages` is mapped as a list, onto a list of objects"
+            };
             self.invalid(
                 self.span(member),
-                "Only `request.messages` is mapped as a list, onto a list of objects".to_string(),
-                "not a list of messages",
+                what.to_string(),
+                "not a list it maps",
                 shape.to_string(),
             );
             return None;
         };
-        let parts = self.object(&shaped, &item, true, apart, asked, table)?;
-        Some(MappedInput::Messages(parts))
+        let parts = self.object(&shaped, &host, Some(listed), apart, asked, table)?;
+        Some(match listed {
+            Item::Message => MappedInput::Messages(parts),
+            Item::Text => MappedInput::EachText(parts),
+        })
     }
 
     /// `<root>.<field>...` walked through `ty`, `first` stepping into a
@@ -935,6 +1166,21 @@ impl Reader<'_> {
         table: &dyn TypeView,
     ) -> Option<(Vec<String>, Vec<String>, Ty)> {
         let value = member.value()?;
+        self.place_expr(&value, root, ty, ends, join, table)
+    }
+
+    /// [`Self::place`], of an expression.
+    #[allow(clippy::type_complexity)]
+    fn place_expr(
+        &mut self,
+        value: &ast::Expr,
+        root: &str,
+        ty: &Ty,
+        ends: Ends,
+        join: bool,
+        table: &dyn TypeView,
+    ) -> Option<(Vec<String>, Vec<String>, Ty)> {
+        let value = value.clone();
         let written = Self::written(&value);
         let span = self.span(&value);
         let parts = dotted(&value).map(|(first, rest)| {
@@ -1070,8 +1316,31 @@ impl Reader<'_> {
         }
         match (path, equals) {
             (Some(path), Some(equals)) => {
-                let marker = self.path_equals(member, &path, &equals, output, table, &shape)?;
-                out.push(AiMarker::Equals(marker.0, marker.1));
+                // `equals:` may list several values, any of them saying so.
+                let listed: Option<Vec<ast::Expr>> = match equals.value() {
+                    Some(ast::Expr::ListExpr(list)) => Some(list.exprs().collect()),
+                    _ => None,
+                };
+                match listed {
+                    Some(values) if !values.is_empty() => {
+                        for value in values {
+                            let marker = self.path_equals_value(
+                                member,
+                                &path,
+                                Some(value),
+                                output,
+                                table,
+                                &shape,
+                            )?;
+                            out.push(AiMarker::Equals(marker.0, marker.1));
+                        }
+                    }
+                    _ => {
+                        let marker =
+                            self.path_equals(member, &path, &equals, output, table, &shape)?;
+                        out.push(AiMarker::Equals(marker.0, marker.1));
+                    }
+                }
             }
             (None, None) if !out.is_empty() => {}
             _ => {
@@ -1147,6 +1416,19 @@ impl Reader<'_> {
         table: &dyn TypeView,
         shape: &str,
     ) -> Option<(String, String)> {
+        self.path_equals_value(member, path, equals.value(), output, table, shape)
+    }
+
+    /// [`Self::path_equals`], the value it equals given as an expression.
+    fn path_equals_value(
+        &mut self,
+        member: &ast::Member,
+        path: &ast::Member,
+        equals: Option<ast::Expr>,
+        output: &Ty,
+        table: &dyn TypeView,
+        shape: &str,
+    ) -> Option<(String, String)> {
         let span = self.span(path);
         let written = path
             .value()
@@ -1156,21 +1438,15 @@ impl Reader<'_> {
                 Const::Str(text) if !text.is_empty() => Some(text),
                 _ => None,
             });
-        let value = equals
-            .value()
-            .as_ref()
-            .map(Const::from_expr)
-            .and_then(|c| match c {
-                Const::Str(text) => {
-                    Some(jadpo_graph::json::Value::from(text.as_str()).to_document())
-                }
-                Const::Bool(flag) => Some(flag.to_string()),
-                Const::Number {
-                    value: number,
-                    decimal: false,
-                } if number.scale == 0 => Some(number.mantissa.to_string()),
-                _ => None,
-            });
+        let value = equals.as_ref().map(Const::from_expr).and_then(|c| match c {
+            Const::Str(text) => Some(jadpo_graph::json::Value::from(text.as_str()).to_document()),
+            Const::Bool(flag) => Some(flag.to_string()),
+            Const::Number {
+                value: number,
+                decimal: false,
+            } if number.scale == 0 => Some(number.mantissa.to_string()),
+            _ => None,
+        });
         let (Some(path), Some(value)) = (written, value) else {
             self.invalid(
                 self.span(member),
@@ -1236,6 +1512,34 @@ impl Reader<'_> {
                     shape.to_string(),
                 );
                 return None;
+            }
+            // `output:` may list places, added up (chunk L2h): a model's
+            // thinking reported apart from its answer.
+            if word == "output"
+                && let Some(ast::Expr::ListExpr(list)) = inner.value()
+            {
+                let places: Vec<ast::Expr> = list.exprs().collect();
+                if places.is_empty() {
+                    self.invalid(
+                        self.span(&inner),
+                        "`output:` lists no places".to_string(),
+                        "an empty list",
+                        shape.to_string(),
+                    );
+                    return None;
+                }
+                let mut read = Vec::new();
+                for place in &places {
+                    read.push(
+                        self.place_expr(place, root, output, Ends::Count, false, table)?
+                            .0,
+                    );
+                }
+                given.1 = true;
+                let mut read = read.into_iter();
+                out.output = read.next();
+                out.output_also = read.collect();
+                continue;
             }
             // `0` for a count the provider never has.
             let path = match inner.value().as_ref().map(Const::from_expr) {
@@ -1303,12 +1607,13 @@ impl Reader<'_> {
                     let shaped = match written.as_str() {
                         "AiEnvelope.openai" => AiEnvelope::OpenAi,
                         "AiEnvelope.anthropic" => AiEnvelope::Anthropic,
+                        "AiEnvelope.gemini" => AiEnvelope::Gemini,
                         _ => {
                             self.invalid(
                                 self.span(&inner),
                                 format!("`{written}` isn't an envelope"),
                                 "not an `AiEnvelope`",
-                                "Use `AiEnvelope.openai` or `AiEnvelope.anthropic`".to_string(),
+                                "Use `AiEnvelope.openai`, `AiEnvelope.anthropic` or `AiEnvelope.gemini`".to_string(),
                             );
                             return None;
                         }

@@ -74,7 +74,8 @@ fn held(loaded: &Loaded) -> BTreeMap<String, String> {
         let digest = match &line.source {
             Source::Registry { digest, .. }
             | Source::Git { digest, .. }
-            | Source::Path { digest, .. } => digest,
+            | Source::Path { digest, .. }
+            | Source::App { digest, .. } => digest,
             Source::Link { .. } => continue,
         };
         let folder = line.folder();

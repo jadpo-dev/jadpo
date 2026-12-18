@@ -72,7 +72,7 @@ fn integration_at(root: &Path, at: &str, sandbox: &str) {
     );
     file(
         "types/create_booking.jadpo",
-        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode\n}\n",
+        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode {\n        personal: PersonalData.contact\n    }\n}\n",
     );
     file(
         "types/status.jadpo",

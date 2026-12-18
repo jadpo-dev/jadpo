@@ -36,6 +36,7 @@ pub mod policy;
 pub mod search;
 pub mod statement;
 pub mod table;
+pub mod totals;
 
 pub use condition::{
     Bind, Call, CallArg, Column, Columns, Compare, Condition, Fixed, Kept, Lowering, Part, Related,

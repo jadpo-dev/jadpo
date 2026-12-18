@@ -195,6 +195,7 @@ pub enum Op {
     CryptoVerifyJwt,
     CryptoVerifyPassword,
     CryptoVerifySignature,
+    CryptoVerifyTotp,
     DecimalAbs,
     DecimalAtan2,
     DecimalCos,
@@ -232,6 +233,7 @@ pub enum Op {
     GeoToWkt,
     GeoWithin,
     HashSha256,
+    IcalendarWrite,
     IntegerAbs,
     IntegerDivide,
     IntegerFromDecimal,
@@ -292,6 +294,9 @@ pub enum Op {
     MoneyOf,
     MoneySplit,
     MoneySum,
+    PhonesCallingCode,
+    PhonesKind,
+    PhonesRegion,
     PostalArea,
     PostalDistrict,
     PostalInwardCode,
@@ -734,6 +739,13 @@ const PASSWORD_HASH: Kind = Kind::Std(crate::standard::security::PASSWORD_HASH);
 /// A password as a person types it, a secret value (chunk 5.5r2).
 const PASSWORD: Kind = Kind::Std(crate::standard::security::PASSWORD);
 
+/// The digits a one-time code may have, as `verify_totp`'s `digits:`
+/// takes them: a `OneTimeCode`'s six to eight.
+const TOTP_DIGITS: (i64, i64) = (
+    crate::standard::security::ONE_TIME_CODE_DIGITS.0 as i64,
+    crate::standard::security::ONE_TIME_CODE_DIGITS.1 as i64,
+);
+
 /// A sealed value no key opens for its context, or one altered since:
 /// known only when the program runs, so only an `attempt` settles it.
 const ON_UNREADABLE: Condition = Condition {
@@ -977,6 +989,25 @@ const fn postal(op: Op, name: &'static str, rust: &'static str) -> Operation {
         result: TEXT,
         at_least: None,
         conditions: &[ON_NOT_UK_FORMAT],
+        rust,
+    }
+}
+
+/// The one parameter of each `phones` operation.
+const PHONE: &[Param] = &[param("number", Kind::Std("PhoneNumber"))];
+
+/// A `phones` operation (area 19, "Phone numbers"; chunk T10): what a
+/// `PhoneNumber` is by libphonenumber's data, each one function in
+/// `jadpo-value`'s `phones` module over `jadpo_std::standard::phones`.
+const fn phones(op: Op, name: &'static str, result: Kind, rust: &'static str) -> Operation {
+    Operation {
+        op,
+        namespace: "phones",
+        name,
+        params: PHONE,
+        result,
+        at_least: None,
+        conditions: &[],
         rust,
     }
 }
@@ -1325,10 +1356,14 @@ pub const OPERATIONS: &[Operation] = &[
         "verify_jwt",
         &[
             param("token", Kind::Std(crate::standard::security::JWT)),
-            param("keys", Kind::List),
+            // A key set's public keys, or, in its place, a shared secret
+            // the issuer holds too, for HS256 alone (chunk P10): one of the
+            // two, which the checker holds a call to.
+            option("keys", Kind::List),
             option("issuer", TEXT),
             option("audience", TEXT),
             option("as", Kind::Type),
+            option("secret", Kind::Std(crate::standard::security::SECRET_TEXT)),
         ],
         Kind::Std(crate::standard::security::JWT_CLAIMS),
         ON_JWT,
@@ -1353,6 +1388,27 @@ pub const OPERATIONS: &[Operation] = &[
         BOOL,
         &[],
         "crypto::verify_signature",
+    ),
+    // A time-based one-time code (RFC 6238; chunk P10) against the secret
+    // an authenticator app shares, at the clock's step and one either side,
+    // so only actions and tests call it ([`Op::reads_clock`]). HMAC-SHA-1
+    // unless `algorithm:` names SHA-256 or SHA-512, and six digits unless
+    // `digits:` names seven or eight.
+    crypto(
+        Op::CryptoVerifyTotp,
+        "verify_totp",
+        &[
+            param("code", Kind::Std(crate::standard::security::ONE_TIME_CODE)),
+            param("secret", Kind::Std(crate::standard::security::TOTP_SECRET)),
+            option("algorithm", Kind::Enum(crate::TotpAlgorithm::NAME)),
+            Param {
+                within: Some(TOTP_DIGITS),
+                ..option("digits", INT)
+            },
+        ],
+        BOOL,
+        &[],
+        "crypto::verify_totp",
     ),
     // The number operations (area 19, "Numbers"), each one function in
     // `jadpo-value`'s `integer` or `decimal` module. `min` and `max` give
@@ -1726,6 +1782,22 @@ pub const OPERATIONS: &[Operation] = &[
         at_least: None,
         conditions: &[],
         rust: "hash::sha256",
+    },
+    // A calendar file (area 19, "Calendar files"): RFC 5545's
+    // `VCALENDAR` of the events, each under the identity the app keeps it
+    // by, its `UID`, and stamped with `stamp:`, its `DTSTAMP`, with a
+    // `VTIMEZONE` for each zone a timed one is in, its lines ended with
+    // CRLF and folded at 75 octets. The one fault is an event's own, an
+    // all-day event whose last day has no day after it.
+    Operation {
+        op: Op::IcalendarWrite,
+        namespace: "icalendar",
+        name: "write",
+        params: &[param("events", Kind::Map), param("stamp", INSTANT)],
+        result: BYTES_VALUE,
+        at_least: None,
+        conditions: &[],
+        rust: "icalendar::write",
     },
     // Overflow on the smallest `Int` is a defect, as it is for `-`.
     Operation {
@@ -2246,6 +2318,27 @@ pub const OPERATIONS: &[Operation] = &[
         conditions: &[],
         rust: "names::registry_part",
     },
+    // What a phone number is (area 19, "Phone numbers"; chunk T10), by
+    // libphonenumber's data; `region` is `none` for a non-geographic
+    // number. None fails: a `PhoneNumber` is always valid.
+    phones(
+        Op::PhonesCallingCode,
+        "calling_code",
+        Kind::Std("CallingCode"),
+        "phones::calling_code",
+    ),
+    phones(
+        Op::PhonesKind,
+        "kind",
+        Kind::Enum(crate::standard::phones::PHONE_KIND),
+        "phones::kind",
+    ),
+    phones(
+        Op::PhonesRegion,
+        "region",
+        Kind::Enum(crate::standard::places::COUNTRY),
+        "phones::region",
+    ),
     // A UK postcode's parts (area 19, "A UK postcode's parts"), by Royal
     // Mail's format; `sub_district` is `none` where there isn't one.
     postal(Op::PostalArea, "area", "postal::area"),
@@ -3004,9 +3097,10 @@ impl Op {
     /// Whether it reads the clock, as `clock.now` does (area 10): called
     /// only in actions and tests, and given the invocation's time, a
     /// test's fixed clock in a test. `crypto.verify_jwt` checks a token's
-    /// times against it (area 19, chunk 5.5r).
+    /// times against it (area 19, chunk 5.5r), and `crypto.verify_totp`
+    /// takes its step from it (chunk P10).
     pub fn reads_clock(self) -> bool {
-        matches!(self, Op::CryptoVerifyJwt)
+        matches!(self, Op::CryptoVerifyJwt | Op::CryptoVerifyTotp)
     }
 
     /// Whether it reads the generator, the one exception to every

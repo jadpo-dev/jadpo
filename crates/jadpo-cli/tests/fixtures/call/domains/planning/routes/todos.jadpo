@@ -1,0 +1,14 @@
+use planning/entities { Todo }
+use planning/types { CompletedTodo }
+use planning/actions { complete_todo }
+
+/// Todos, each changed only by its owner.
+routes Todos {
+    prefix: /todos
+
+    /// Marks a todo done.
+    POST /{todo_id: Todo.id}/complete {
+        output: CompletedTodo
+        run: complete_todo(todo_id)
+    }
+}

@@ -68,6 +68,9 @@ pub enum Decoded {
         map: bool,
         validator: ValidatorId,
     },
+    /// A map literal written where a map goes (area 2, "A map literal"):
+    /// its type's validator, which a named map's lengths are in.
+    Map { validator: ValidatorId },
     /// `value.field`: the field's own name, as a value holds it.
     Field { name: String },
     /// `reject Failure { ... }`.
@@ -212,6 +215,9 @@ pub(crate) struct BatchSite {
     /// any read, `max_unpacked_size:`'s bytes (chunk 6.4b3).
     pub items_at: Vec<String>,
     pub max_unpacked: Option<u64>,
+    /// For a read, the place in `captured` of `encoding:`'s value (chunk
+    /// L2b).
+    pub encoding: Option<u32>,
     /// For a file helper's write (chunk 6.4b2): what it writes, and where.
     pub write: Option<WriteSite>,
     /// The action or fixture starting it, by name.
@@ -258,6 +264,14 @@ fn provider_site(types: &Types, body: &Body, call: SiteId) -> jadpo_std::provide
         arms.iter()
             .any(|arm| arm.named.as_deref() == Some("timed_out"))
     });
+    let grant = attempt.is_some_and(|(_, arms)| {
+        arms.iter().any(|arm| {
+            matches!(
+                arm.named.as_deref(),
+                Some(jadpo_std::http::GRANT_MISSING | jadpo_std::http::GRANT_REVOKED_CONDITION)
+            )
+        })
+    });
     let held = attempt.map_or(call, |(at, _)| at);
     let local = body.sites.iter().find_map(|site| match &site.node {
         Node::Stmt(jadpo_graph::body::Stmt::Var {
@@ -292,6 +306,7 @@ fn provider_site(types: &Types, body: &Body, call: SiteId) -> jadpo_std::provide
     jadpo_std::provider::CallSite {
         reads,
         timed_out,
+        grant,
         ..Default::default()
     }
 }
@@ -516,10 +531,22 @@ impl Decoder<'_> {
                 }
             }
             shape.push(')');
+            // Its page's item type, `T` of `Page<T>`, which a calling
+            // item's copy is kept in (chunk J6).
+            let item = match &from.ty {
+                TypeRef::Std(name, of) if name == "Page" && of.len() == 1 => {
+                    of.first().and_then(|ty| match self.json_type(ty.clone()) {
+                        Decoded::Json(number) => Some(number),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            };
             listed = Some(jadpo_std::batch::Listed {
                 called: (self.called)(connection, operation),
                 operation: format!("{connection}.{operation}"),
                 cursor,
+                item,
             });
         }
         // A file helper's file, saved with the run first.
@@ -535,6 +562,21 @@ impl Decoder<'_> {
             }
         }
         let from_args = captured.len();
+        // A reader's `encoding:`, saved next, as a writer's `format:` is
+        // (chunk L2b).
+        let mut encoding = None;
+        if read.is_some()
+            && let Some((site, held)) =
+                node(args.get(jadpo_std::batch::ENCODING).copied().flatten())
+        {
+            shape.push_str(&format!(" encoding {}", held.ty.canonical()));
+            if let Decoded::Json(number) = self.json_type(held.ty.clone()) {
+                encoding = Some(captured.len() as u32);
+                captured.push(number);
+                saved_types.push(held.ty.clone());
+                sites.push(site.0);
+            }
+        }
         // A writer's store, and its `name:` and `format:`, saved next.
         let mut written_to: Option<(String, u32, Option<u32>)> = None;
         if let Some(format) = write {
@@ -829,6 +871,7 @@ impl Decoder<'_> {
             listed,
             items_at,
             max_unpacked,
+            encoding,
             write,
             starter: self.starter.name().to_string(),
         });
@@ -1063,6 +1106,14 @@ impl Decoder<'_> {
                         field,
                     )))
                 }
+                // An invitation's redeem runs as a query does (chunk F3).
+                Callee::Entity { entity, operation }
+                    if operation == jadpo_check::policy::invitations::REDEEM =>
+                {
+                    Decoded::Query((self.query)(&crate::queries::redeem_key(
+                        self.types.name(entity),
+                    )))
+                }
                 Callee::Entity { entity, operation } if operation == "get" => {
                     Decoded::Get((self.entity)(entity))
                 }
@@ -1096,9 +1147,13 @@ impl Decoder<'_> {
                 | Callee::Variant(_)
                 | Callee::Caller(_)
                 | Callee::Session(_)
+                | Callee::Webhooks { .. }
                 | Callee::Batch(_)
                 | Callee::Files { .. }
+                | Callee::Pdf { .. }
                 | Callee::Fake { .. }
+                | Callee::GrantDisconnect { .. }
+                | Callee::FakeGrant { .. }
                 | Callee::AiFake { .. }
                 | Callee::AiRequests { .. }
                 | Callee::OperationRequests { .. }
@@ -1169,6 +1224,9 @@ impl Decoder<'_> {
             Node::Expr(Expr::List { .. }) => Decoded::List {
                 set: self.types.is_set(&site.ty),
                 map: self.types.is_map(&site.ty),
+                validator: self.types.validator_id(&site.ty),
+            },
+            Node::Expr(Expr::Map { .. }) => Decoded::Map {
                 validator: self.types.validator_id(&site.ty),
             },
             Node::Expr(Expr::Field { field, .. }) => Decoded::Field {
@@ -1252,7 +1310,7 @@ impl Decoder<'_> {
                     .collect(),
             },
             Node::Expr(Expr::Config { field }) => Decoded::Config((self.setting)(field)),
-            Node::Expr(Expr::Flag { flag }) => Decoded::Flag((self.flag)(flag)),
+            Node::Expr(Expr::Flag { flag, .. }) => Decoded::Flag((self.flag)(flag)),
             // An amount scaled by a number rounds by its type's `rounding:`,
             // `half_even` when it declares none (area 19).
             Node::Expr(Expr::Binary {

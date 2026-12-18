@@ -723,8 +723,8 @@ fn shown(node: &jadpo_syntax::SyntaxNode) -> String {
 }
 
 /// A constant's value as a query holds it: a literal, a plain variant or a
-/// list of those (area 3). An object, or a variant carrying data, isn't
-/// one a condition compares with.
+/// list of those (area 3). An object, a variant carrying data, or a map,
+/// isn't one a condition compares with.
 fn query_value(value: &crate::constants::Value) -> Option<Value> {
     use crate::constants::Value as Fixed;
     Some(match value {
@@ -741,6 +741,6 @@ fn query_value(value: &crate::constants::Value) -> Option<Value> {
             variant: variant.clone(),
         },
         Fixed::List(items) => Value::List(items.iter().map(query_value).collect::<Option<_>>()?),
-        Fixed::Variant(..) | Fixed::Object(..) => return None,
+        Fixed::Variant(..) | Fixed::Object(..) | Fixed::Map(_) => return None,
     })
 }

@@ -1,0 +1,6 @@
+use planning/entities { Todo }
+
+/// Notes a reminder asked for.
+action note_reminder(todo_id: Todo.id) -> Todo.id {
+    return todo_id
+}

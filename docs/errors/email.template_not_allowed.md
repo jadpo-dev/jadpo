@@ -1,6 +1,6 @@
 # `email.template_not_allowed`
 
-An email template calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format.
+An email's or a document's template calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format.
 
 ## Why Jadpo refuses it
 

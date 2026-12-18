@@ -405,8 +405,9 @@ that covers the feature.
 |---|---|---|
 | Containers | `List<T>`, `Set<T>`, `Map<K, V>` | Described below. |
 | Translation | `PluralCount`, `TextDirection`, `TranslationReview` | `PluralCount` is a whole number that picks a message's plural form, used directly as a `Message` field; `TextDirection` is a locale's direction, `.left_to_right` or `.right_to_left`, which `locale.direction(value)` gives; `TranslationReview` is `.none` or `.required`, the `review:` of `translations:` in `application { }` ([What the compiler checks of translations](10-configuration-and-time.md#what-the-compiler-checks-of-translations)). |
+| Data | `RecordVersion` | A record's version, a whole number from 1 that Jadpo keeps on an entity declaring a field of it and moves on with every change; an `Output` sends it as a JSON number and an `Input` field typed `Todo.version` takes it back ([A change made from an old copy](06-reads-and-writes.md#a-change-made-from-an-old-copy)). |
 | Files | `File`, `FileUpload`, `UploadSlot`, `FileContents` | A stored file (its key, name, size and type) as an entity field; the token of a finished upload in an `Input`; the signed address, or addresses for each part, an upload goes to; and what `store.read` returns, a file's bytes for passing on to a provider, which the format helpers do not accept ([Files](16-built-in-services.md#files)). |
-| Batches | `BatchRun`, `BatchProgress`, `RowProblem`, `ImportSummary`, `ExportSummary`, `CsvFormat` | A batch run, as the batch helpers return it and as an entity field can store it; its progress from `batches.status`; one bad row or failed item, without its value; what `finished:` receives after reading (or `batches.each`) and after writing, the latter holding the stored `File`; and who a CSV is written for, `CsvFormat.spreadsheet` or `.standard` ([Batches](12-jobs-and-events.md#batches)). |
+| Batches | `BatchRun`, `BatchProgress`, `RowProblem`, `ImportSummary`, `ExportSummary`, `CsvFormat`, `TextEncoding` | A batch run, as the batch helpers return it and as an entity field can store it; its progress from `batches.status`; one bad row or failed item, without its value; what `finished:` receives after reading (or `batches.each`) and after writing, the latter holding the stored `File`; who a CSV is written for, `CsvFormat.spreadsheet` or `.standard`; and the legacy encoding a file a reader reads is in, such as `TextEncoding.windows_1252` ([Batches](12-jobs-and-events.md#batches), [A file in a legacy encoding](19-standard-library.md#a-file-in-a-legacy-encoding)). |
 | Services | `SearchText`, `OAuthGrant`, `AnyObject` | What people type into a search box, 1 to 200 characters with no line breaks, tabs or other control characters, which a query's `matches` reads as words, quoted phrases and `-word` ([Search](16-built-in-services.md#search)); a connection's credential held for each owner record, `OAuthGrant { owner: ... }`, written only in a connection's `credential:` and never readable by code ([OAuth grants](11-integrations.md#oauth-grants)); and, only as a field of a provider package's object type an operation's `input:` takes, any of the app's own object types, sent in its JSON form (Postmark's template variables, Stripe's metadata; [Types](11-integrations.md#types)), anywhere else being [`type.any_object_outside_input`](../errors/type.any_object_outside_input.md). |
 | Bases | `Object`, `Enum`, `Input`, `Output` | Used only after `=` in a `type` declaration. Other features add bases the same way: `Failure` ([Failures](04-failures.md)), `Event` ([Declaring an event](12-jobs-and-events.md#declaring-an-event)), `EmailMessage` ([Email](16-built-in-services.md#email)), `Document`, a template rendered to HTML or PDF ([Documents](16-built-in-services.md#documents)), and `Message`, a translated message whose fields are its placeholders ([Translations as messages](10-configuration-and-time.md#translations-as-messages)). |
 | Decoding | `DecodeProblem` | `field: Text`, a field's path with list positions as numbers, and `rule: Text`; never the value. It is what a failure mapped from `json.read`'s `mismatch` receives in its `problem` field, and only the runtime builds one. |
@@ -486,6 +487,8 @@ function catalogue_name(name: ShortProductName) -> ProductName {
 | `format` | `Text` | `email` | The text must be an email address |
 | `dimensions` | a type built on `Vector` | whole number, 1 to 16,000 | Exactly that many items ([AI types](19-standard-library.md#ai-types)) |
 | `distance` | a type built on `Vector` | a `VectorDistance`: `cosine` (the default), `euclidean` or `inner_product` | How its vectors are compared: `ai.distance` and its index follow it ([Storing a vector](21-ai.md#storing-a-vector)) |
+| `countries` | a type built on `PhoneNumber` | a list of one or more `Country` values | The regions its numbers may be from, as `phones.region` gives them ([A number's country and kind](19-standard-library.md#a-numbers-country-and-kind)) |
+| `kinds` | a type built on `PhoneNumber` | a list of one or more `PhoneKind` values | The kinds its numbers may be, as `phones.kind` gives them |
 
 Each constraint is written `name: value`, one per line. There are no other
 constraints and no custom validation functions.
@@ -672,7 +675,8 @@ function from_count(n: Count) fails OrderEmpty, OrderTooLarge -> CakeCount {
 - **The keys are rules.** Each key names a rule of the type, or of a type it
   builds on, that neither the declared ranges nor a condition proves holds: `min`, `max`,
   `min_length`, `max_length`, `pattern`, `format`, `version`, a `Money`
-  type's `currency`, or, for an object literal, a rule the object's type
+  type's `currency`, a `PhoneNumber` type's `countries` and `kinds`, or,
+  for an object literal, a rule the object's type
   names ([Rules across fields](#rules-across-fields)). Each such rule needs
   exactly one arm.
 - **`invalid:` is the catch-all.** It covers every rule that can break and
@@ -1465,7 +1469,9 @@ A field's rules say what one value may be. A rule across fields says how
 the values of one object relate: a booking ends after it starts, a
 discount is below the price. An `Object`, `Input` or `Output` names each
 such rule in its block, and the rule is checked whenever a value of the
-type is made.
+type is made. An entity names rules across its stored fields the same
+way, and every write keeps them
+([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
 
 ```jadpo check project=across-fields file=types.jadpo hidden
 type Moment = Instant {}
@@ -1537,7 +1543,8 @@ test "a booking that ends before it starts is refused" {
 - **A query's result type has none** (`query.result_rule`,
   [Reads and writes](06-reads-and-writes.md)). A read has no `attempt` to
   map a broken rule, so the type is refused rather than each row checked as
-  it is read.
+  it is read. An entity's own rules are kept by every write, so a stored
+  record that breaks one is a defect when it is read.
 - **An object literal can break one.** Building a type with rules is a
   construction, mapped as `Type(value)` is
   ([Construction failures by rule](#construction-failures-by-rule)). Each
@@ -1571,8 +1578,9 @@ test "a booking that ends before it starts is refused" {
   fields, never rules: a type built from `Booking` writes the rule again if
   it holds there too. Only an `Object`, `Input` or `Output` has rules
   (`type.rule_outside_object`); events, failures, messages, enums and
-  refinements have none. A rule on an entity, which the database would
-  check and a write would map, is not designed yet.
+  refinements have none. An entity names rules across its stored fields
+  in the same form, which its writes map and the database holds
+  ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
 - **The standard object types have rules too:** an `InstantRange`'s
   `start_not_after_end`, a `PostalAddress`'s `postal_code_of_country`. Each
   is named, proved, attempted and reported as a rule written here is.
@@ -2021,8 +2029,10 @@ How you build and walk them:
   `list.filter` take a list. The `set.` and `map.` operations search and
   rebuild sets and maps ([Sets](19-standard-library.md#sets),
   [Maps](19-standard-library.md#maps)).
-- **An empty map** is `[]` written where a map is expected, and `map.with`
-  adds entries to it.
+- **A map literal** is its entries in square brackets, each `key: value`,
+  written where a map is expected: `["urgent": 3, "home": 1]`. `[]` there
+  is the empty map, and `map.with` adds an entry to a map
+  ([A map literal](#a-map-literal)).
 
 In JSON, a `Set<T>` is an array and a `Map<K, V>` an object:
 
@@ -2212,6 +2222,116 @@ error: `Guests` can't be built from `Set<GuestName>`
 check failed: 1 error, 1 file
 ```
 
+### A map literal
+
+A fixed table, such as the surcharge delivery to each region adds to an
+order, is a map written out in the code. Its entries go in square
+brackets, each a key, a colon and a value, separated by commas as a list's
+items are. Here a constant holds the surcharges, read through a library
+function:
+
+```jadpo check project=map-literal
+type DeliverySurcharge = Percentage {
+    min: 0%
+}
+
+type Region = Enum {
+    mainland
+    islands
+    overseas
+}
+
+type Surcharges = Map<Region, DeliverySurcharge> {
+    min_length: 1
+}
+
+library delivery {
+    constant surcharges: Surcharges = [
+        Region.mainland: 0%,
+        Region.islands: 15%,
+        Region.overseas: 40%
+    ]
+
+    /// What delivery to a region adds to an order.
+    function surcharge(region: Region) -> DeliverySurcharge {
+        var found: DeliverySurcharge = match map.get(surcharges, region) {
+            some(surcharge) -> surcharge
+            none -> 0%
+        }
+        return found
+    }
+}
+```
+
+```jadpo check project=map-literal file=main.test.jadpo
+test "each region's delivery surcharge" {
+    assert delivery.surcharge(Region.mainland) == 0%
+    assert delivery.surcharge(Region.islands) == 15%
+    assert delivery.surcharge(Region.overseas) == 40%
+    assert delivery.surcharges == [Region.overseas: 40%, Region.islands: 15%, Region.mainland: 0%]  // in any order
+}
+```
+
+- **Where a map is expected.** A map literal takes the map type its place
+  expects, as a list literal takes a list's: a `var`'s or constant's
+  declared type, a field, an argument or a `return`. Its keys and values
+  are typed as the map's, so `"rye": 450` where a `Map<Loaf, Stock>` goes
+  checks `"rye"` against `Loaf`'s rules while compiling.
+- **Each key is written out.** A key is a literal of the key type, such as
+  `"rye"`, `12` or a `Uuid`'s text, or an enum variant, `Region.islands`.
+  A variable, a parameter, a constant or a call as a key is refused
+  (`type.map_literal_key`), and its next step writes `map.with` instead:
+  `[loaf: 3]` would read as the text `"loaf"`. So every key is known while
+  compiling.
+- **Each key once.** A key written twice, or two keys that are one value
+  of the key type, such as a `Uuid` written in capitals and in small
+  letters, is `type.invalid_literal`, as a set literal's repeat is. No
+  entry silently replaces another.
+- **A value is any expression** of the value type, worked out in the
+  order written, and broken onto lines of its own as a list's items are.
+- **A named map's rules.** A literal written where a named map type is
+  expected is checked against its `min_length` and `max_length` while
+  compiling, as `[]` is.
+- **Nothing else changes.** A map literal is a `Map` like any other: its
+  order is the canonical order of its keys, whatever order it is written
+  in, and it is sent as a JSON object ([Collections](#collections)).
+
+A key that isn't written out is refused, and its edit starts from the
+entries that are and adds it with `map.with`:
+
+```jadpo check project=e-map-literal-key expect=type.map_literal_key
+type Loaf = Text {
+    min_length: 1
+}
+
+type Stock = Int {
+    min: 0
+}
+
+function first_delivery(loaf: Loaf) -> Map<Loaf, Stock> {
+    return ["rye": 12, loaf: 3]
+}
+```
+
+```text output
+error: `loaf` can't be a map literal's key
+ --> main.jadpo:10:24
+   |
+10 |     return ["rye": 12, loaf: 3]
+   |                        ^^^^ not a literal or a variant
+  reason: A map literal's keys are written out, each a literal of the key type or an enum variant, so every key is known while compiling and none can repeat another. Written as a key, `loaf` could be read as the text `"loaf"`.
+  next: Add this entry with `map.with` instead (agent)
+  fix:
+    10 - return ["rye": 12, loaf: 3]
+    10 + return map.with(["rye": 12], loaf, 3)
+  rule: type.map_literal_key
+  help: https://jadpo.dev/docs/errors/type.map_literal_key
+
+check failed: 1 error, 1 file
+
+next: jadpo fix  fixes this error for you, then checks again
+```
+
 ## When one type can stand in for another
 <!-- topic: when-one-type-can-stand-in-for-another -->
 
@@ -2353,10 +2473,9 @@ hovering over the `_` in the editor shows the same.
 | Feature | Status |
 |---|---|
 | Everything else on this page | Built. |
-| A map literal with entries | Not built yet: it is not designed yet. |
-| `OAuthGrant` and the `Document` base | Not built yet: each comes with the features that use it. |
+| `OAuthGrant` and the `Document` base | Built: `OAuthGrant`, written only in a connection's `credential:` ([OAuth grants](11-integrations.md#oauth-grants)); and the `Document` base, `type X = Document { ... }` in a domain's `documents/`, rendered by `documents.html` ([Documents](16-built-in-services.md#documents)). |
 | `FileUpload` and `UploadSlot` | Built: only the runtime makes an `UploadSlot`, which an action gives a client and a program reads as `token` and `max_size`, and as optional `url` on a plain slot or `part_size` and `parts_url` on one in parts. A `FileUpload` is text on the wire, sent in an `Input` and set on a `File` field by a write ([Uploading](16-built-in-services.md#uploading)). |
-| `BatchRun`, `BatchProgress`, `RowProblem`, `ImportSummary`, `ExportSummary`, `File` and `FileContents` | Partly built: only the runtime builds one. A program reads the batch types' fields, and an entity field keeps a `BatchRun` or a `File` as its JSON; a program reads no part of a `File` or a `FileContents`, which is `type.field_on_non_record`, and a `File` a route sends goes out as a signed link ([Downloading](16-built-in-services.md#downloading)). |
+| `BatchRun`, `BatchProgress`, `RowProblem`, `ImportSummary`, `ExportSummary`, `File` and `FileContents` | Built: only the runtime builds one. A program reads the batch types' fields, and an entity field keeps a `BatchRun` or a `File` as its JSON; a program reads no part of a `File` or a `FileContents`, which is `type.field_on_non_record`, and a `File` a route sends goes out as a signed link ([Downloading](16-built-in-services.md#downloading)). |
 
 ## Errors
 
@@ -2410,6 +2529,7 @@ triggers it and the compiler's actual output.
 - [`type.copy_clash`](../errors/type.copy_clash.md)
 - [`type.copy_cycle`](../errors/type.copy_cycle.md)
 - [`type.map_key_boundary`](../errors/type.map_key_boundary.md)
+- [`type.map_literal_key`](../errors/type.map_literal_key.md)
 - [`syntax.type_parent_required`](../errors/syntax.type_parent_required.md)
 - [`syntax.type_block_required`](../errors/syntax.type_block_required.md)
 - [`syntax.variable_type_required`](../errors/syntax.variable_type_required.md)

@@ -54,7 +54,7 @@ fn distance_and_bearing_are_between_points_only() {
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(
         problems[0].starts_with("type.mismatch: `geo.distance`'s `to` takes a `Point`")
-            && problems[0].contains("area 20, question 10"),
+            && problems[0].contains("(Geospatial)"),
         "{problems:?}"
     );
 }

@@ -744,6 +744,28 @@ fn rotation(name: &str, compiled_too: bool) {
         let sealed = call(&before, host, "seal_for", vec![device.clone(), text("x")]).await;
         let original = bytes_of(host, "consultation", "notes").await[0].clone().unwrap();
 
+        // A restore given only the new key, as a backup taken now would be:
+        // the start finds a value it can't open and names the field and the
+        // variable, never a key; given the old key as `_PREVIOUS`, or still
+        // the key, it serves (area 15, "What a restore needs"; chunk O5).
+        let missing =
+            jadpo_runtime::deployable::check_field_keys(host, ticking.plan(), after.started())
+                .await
+                .expect_err("a key it wasn't given");
+        assert_eq!(missing["problem"], "field_key_missing", "{missing}");
+        assert!(missing["field"].is_string(), "{missing}");
+        let said = missing.to_string();
+        assert!(said.contains("FIELD_ENCRYPTION_KEY_PREVIOUS"), "{said}");
+        assert!(
+            !said.contains(FIRST_KEY) && !said.contains(SECOND_KEY),
+            "{said}"
+        );
+        for given in [&during, &before] {
+            jadpo_runtime::deployable::check_field_keys(host, ticking.plan(), given.started())
+                .await
+                .expect("every value opens");
+        }
+
         // With the new key set and the old one moved to `_PREVIOUS`, what it
         // sealed still reads, and what is written now goes under the new.
         let shown = call(&during, host, "shown", vec![field(&first, "id")]).await;

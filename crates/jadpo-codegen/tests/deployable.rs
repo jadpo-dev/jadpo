@@ -43,6 +43,7 @@ fn plan() -> Plan {
 fn deployable(stores: &BTreeMap<String, Vec<(String, String)>>) -> Deployable<'_> {
     Deployable {
         name: "kiosk",
+        app: "Repair Café",
         host: Host::Native,
         stamp: Stamp {
             build: "b_3c41d07a9e12",
@@ -170,6 +171,9 @@ fn a_build_with_no_commit_says_so() {
     assert!(main.contains("commit: None"), "{main}");
     assert!(main.contains("modified: true"), "{main}");
     assert!(main.contains("stores: &[]"), "{main}");
+    // Its services are named from the app's name and its own (chunk
+    // K11b).
+    assert!(main.contains("qualified: \"repair-caf-kiosk\""), "{main}");
 }
 
 #[test]
@@ -259,6 +263,7 @@ fn a_worker_is_its_program_and_a_cdylib_exporting_fetch() {
         postgres: true,
         smtp: true,
         redis: false,
+        d1: false,
     });
     let both = workspace(&plan, &worker).expect("written");
     assert!(
@@ -311,10 +316,23 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
                 id: None,
             },
         ],
+        d1: &[
+            workers::D1 {
+                binding: "MAIN".to_string(),
+                database_name: "acme-ops-main".to_string(),
+                id: Some("8a2f7c1e-5b0d-4e2a-9f3c-6d1e0b7a4c55".to_string()),
+            },
+            workers::D1 {
+                binding: "AUDIT".to_string(),
+                database_name: "acme-ops-audit".to_string(),
+                id: None,
+            },
+        ],
         ticks: true,
         public_identity: false,
         rate_limits: &[],
         queues: &[],
+        producers: &[],
     };
     let written = workers::wrangler(&file);
     let wrangler: serde_json::Value = serde_json::from_str(&written).expect("JSON");
@@ -345,6 +363,17 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
             "hyperdrive": [
                 { "binding": "DATABASE_URL", "id": "c020574a5623407bbe0ccd192bab9545" },
                 { "binding": "LEDGER_URL" },
+            ],
+            // Each D1 store's binding, named after its connection, and its
+            // database's name (chunk Q20), with the id the build was given;
+            // without one, Wrangler refuses to deploy until it has one.
+            "d1_databases": [
+                {
+                    "binding": "MAIN",
+                    "database_name": "acme-ops-main",
+                    "database_id": "8a2f7c1e-5b0d-4e2a-9f3c-6d1e0b7a4c55",
+                },
+                { "binding": "AUDIT", "database_name": "acme-ops-audit" },
             ],
             "triggers": { "crons": ["* * * * *"] },
             // No binding to itself by name (chunk 8.4b): work is handed on
@@ -377,10 +406,12 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
         deployable: "web",
         required: &[],
         hyperdrive: &[],
+        d1: &[],
         ticks: false,
         public_identity: false,
         rate_limits: &[],
         queues: &[],
+        producers: &[],
     }))
     .expect("JSON");
     assert_eq!(bare["name"], "web-web");
@@ -445,10 +476,12 @@ fn a_worker_is_given_a_rate_limiting_binding_for_each_limit() {
             deployable: "web",
             required: &["DATABASE_URL".to_string()],
             hyperdrive: &[],
+            d1: &[],
             ticks: true,
             public_identity: false,
             rate_limits: &bindings,
             queues: &[],
+            producers: &[],
         }))
         .expect("JSON");
     assert_eq!(
@@ -502,10 +535,12 @@ fn a_worker_consumes_each_cloudflare_queue_it_receives() {
         deployable: "depot",
         required: &[],
         hyperdrive: &[],
+        d1: &[],
         ticks: true,
         public_identity: false,
         rate_limits: &bindings,
         queues: &[queue("warehouse_queue", "warehouse-events")],
+        producers: &[],
     };
     let written = workers::wrangler(&file);
     let wrangler: serde_json::Value = serde_json::from_str(&written).expect("JSON");
@@ -553,6 +588,63 @@ fn a_worker_consumes_each_cloudflare_queue_it_receives() {
     assert_eq!(none["ratelimits"].as_array().map(Vec::len), Some(2));
 }
 
+/// Each queue on Cloudflare Queues the Worker publishes to is a producer
+/// in the Wrangler file, by Wrangler's own setting names (chunk J5),
+/// beside the consumers of the queues it receives.
+#[test]
+fn a_worker_produces_to_each_cloudflare_queue_it_publishes_to() {
+    let producers = [jadpo_std::publishing::QueueProducer {
+        queue: "parcel-events".into(),
+        binding: jadpo_std::publishing::producer_binding("partner_queue"),
+    }];
+    let file = workers::Wrangler {
+        app: "depot",
+        deployable: "depot",
+        required: &[],
+        hyperdrive: &[],
+        d1: &[],
+        ticks: true,
+        public_identity: false,
+        rate_limits: &[],
+        queues: &[],
+        producers: &producers,
+    };
+    let wrangler: serde_json::Value =
+        serde_json::from_str(&workers::wrangler(&file)).expect("JSON");
+    assert_eq!(
+        wrangler["queues"],
+        serde_json::json!({
+            "producers": [{ "queue": "parcel-events", "binding": "PARTNER_QUEUE" }]
+        })
+    );
+    // Beside a consumer, both under `queues`.
+    use jadpo_std::receiving::{CloudflareQueue, QueuePlan, QueueSource};
+    let received = [QueuePlan {
+        connection: "warehouse_queue".into(),
+        type_at: None,
+        id_at: "id".into(),
+        events: Vec::new(),
+        store: "main".into(),
+        source: QueueSource::Cloudflare(CloudflareQueue {
+            queue: "warehouse-events".into(),
+            dead_letter_queue: "warehouse-events-dead".into(),
+        }),
+    }];
+    let both: serde_json::Value = serde_json::from_str(&workers::wrangler(&workers::Wrangler {
+        queues: &received,
+        ..file
+    }))
+    .expect("JSON");
+    assert_eq!(
+        both["queues"]["producers"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(
+        both["queues"]["consumers"].as_array().map(Vec::len),
+        Some(2)
+    );
+}
+
 #[test]
 fn external_identity_fetches_are_strictly_public_on_workers() {
     let written = workers::wrangler(&workers::Wrangler {
@@ -560,10 +652,12 @@ fn external_identity_fetches_are_strictly_public_on_workers() {
         deployable: "web",
         required: &[],
         hyperdrive: &[],
+        d1: &[],
         ticks: false,
         public_identity: true,
         rate_limits: &[],
         queues: &[],
+        producers: &[],
     });
     let config: serde_json::Value = serde_json::from_str(&written).expect("JSON");
     assert_eq!(

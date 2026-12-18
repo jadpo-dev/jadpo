@@ -58,11 +58,11 @@ fn problems_in(app: &str, mapping: Option<&str>, replaced: &[(&str, &str)]) -> V
         ),
         (
             format!("{PACKAGE}/types/chat_turn.jadpo"),
-            "/// One message of a conversation.\npublic type ChatTurn = Object {\n    role: Text {\n        max_length: 20\n    }\n    content: Text {\n        max_length: 100000\n        personal: PersonalData.identifying\n    }\n}\n".into(),
+            "/// One message of a conversation.\npublic type ChatTurn = Object {\n    role: Text {\n        max_length: 20\n        personal: none\n    }\n    content: Text {\n        max_length: 100000\n        personal: PersonalData.identifying\n    }\n}\n".into(),
         ),
         (
             format!("{PACKAGE}/types/chat_request.jadpo"),
-            "/// What asking a model takes.\npublic type ChatRequest = Object {\n    model: Text {\n        max_length: 100\n    }\n    instructions: Text {\n        max_length: 100000\n        wire_name: \"system\"\n        personal: PersonalData.identifying\n    }\n    messages: List<ChatTurn>\n    max_tokens: Int {\n        min: 1\n        max: 1000000\n    }\n}\n".into(),
+            "/// What asking a model takes.\npublic type ChatRequest = Object {\n    model: Text {\n        max_length: 100\n        personal: none\n    }\n    instructions: Text {\n        max_length: 100000\n        wire_name: \"system\"\n        personal: PersonalData.identifying\n    }\n    messages: List<ChatTurn>\n    max_tokens: Int {\n        min: 1\n        max: 1000000\n        personal: none\n    }\n}\n".into(),
         ),
         (
             format!("{PACKAGE}/types/chat_reply.jadpo"),
@@ -187,7 +187,7 @@ const EMBEDDINGS: &[(&str, &str)] = &[
     ),
     (
         "shared/providers/acme_models/v1/types/embed_request.jadpo",
-        "/// What embedding texts takes.\npublic type EmbedRequest = Object {\n    model: Text {\n        max_length: 100\n    }\n    input: List<Text>\n    dimensions: Int? {\n        min: 1\n        max: 16000\n    }\n}\n",
+        "/// What embedding texts takes.\npublic type EmbedRequest = Object {\n    model: Text {\n        max_length: 100\n        personal: none\n    }\n    input: List<Text> {\n        personal: PersonalData.identifying\n    }\n    dimensions: Int? {\n        min: 1\n        max: 16000\n        personal: none\n    }\n}\n",
     ),
     (
         "shared/providers/acme_models/v1/types/embed_item.jadpo",
@@ -303,15 +303,214 @@ fn the_envelope_goes_with_its_mode() {
         )],
         "{found:#?}"
     );
-    let unknown = anthropic.replace("AiEnvelope.anthropic", "AiEnvelope.gemini");
+    let unknown = anthropic.replace("AiEnvelope.anthropic", "AiEnvelope.mistral");
     let found = problems(&provides(&format!("{unknown}{MODELS}")));
     assert_eq!(
         found,
         [format!(
-            "{PROVIDES} package.provider_invalid: `AiEnvelope.gemini` isn't an envelope"
+            "{PROVIDES} package.provider_invalid: `AiEnvelope.mistral` isn't an envelope"
         )],
         "{found:#?}"
     );
+    // Gemini's (chunk L2h) has a mode that promises JSON alone.
+    let gemini = GENERATE.replace(
+        "            at: \"format\"\n",
+        "            at: \"format\"\n            envelope: AiEnvelope.gemini\n",
+    );
+    for mode in ["AiSchema.strict_subset", "AiSchema.json_only"] {
+        let written = gemini.replace("AiSchema.strict_subset", mode);
+        let found = problems(&provides(&format!("{written}{MODELS}")));
+        assert!(found.is_empty(), "{mode}: {found:#?}");
+    }
+}
+
+/// A Gemini-shaped package (chunk L2h): its request's objects nested, a
+/// message's text the one item of its `parts`, the model's turns spelled
+/// `model` by the role enum's variant, a texts' list of requests, a model
+/// named by its resource, a fixed query on its stream's path, several
+/// refusal values and its thinking added to its output.
+const NESTED: &[(&str, &str)] = &[
+    (
+        "shared/providers/acme_models/v1/resources/chat.jadpo",
+        "public resource chat {\n    complete: {\n        method: HttpMethod.post\n        path: \"/v1/models/{model}:answer\"\n        input: ChatRequest\n        output: ChatResponse\n        changes: false\n        source: PackageSource.written\n    }\n    stream: {\n        method: HttpMethod.post\n        path: \"/v1/models/{model}:stream?alt=sse\"\n        input: ChatRequest\n        output: ChatResponse\n        changes: false\n        source: PackageSource.written\n    }\n}\n",
+    ),
+    (
+        "shared/providers/acme_models/v1/resources/embeddings.jadpo",
+        "public resource embeddings {\n    create: {\n        method: HttpMethod.post\n        path: \"/v1/models/{model}:embed\"\n        input: EmbedRequest\n        output: EmbedResponse\n        changes: false\n        source: PackageSource.written\n    }\n}\n",
+    ),
+    (
+        "shared/providers/acme_models/v1/types/turn_role.jadpo",
+        "/// Who wrote a turn.\npublic type TurnRole = Enum {\n    user\n    assistant: {\n        wire_name: \"model\"\n    }\n}\n",
+    ),
+    (
+        "shared/providers/acme_models/v1/types/chat_part.jadpo",
+        "/// A part of a turn.\npublic type ChatPart = Object {\n    text: Text {\n        personal: PersonalData.identifying\n    }\n}\n",
+    ),
+    (
+        "shared/providers/acme_models/v1/types/chat_turn.jadpo",
+        "/// One turn of a conversation.\npublic type ChatTurn = Object {\n    role: TurnRole? {\n        personal: none\n    }\n    parts: List<ChatPart>\n}\n",
+    ),
+    (
+        "shared/providers/acme_models/v1/types/chat_config.jadpo",
+        "/// How the model answers.\npublic type ChatConfig = Object {\n    max_tokens: Int {\n        min: 1\n        max: 1000000\n        wire_name: \"maxTokens\"\n        personal: none\n    }\n}\n",
+    ),
+    (
+        "shared/providers/acme_models/v1/types/chat_request.jadpo",
+        "/// What asking a model takes.\npublic type ChatRequest = Object {\n    model: Text {\n        max_length: 100\n        personal: none\n    }\n    system: ChatTurn?\n    turns: List<ChatTurn>\n    config: ChatConfig\n}\n",
+    ),
+    (
+        "shared/providers/acme_models/v1/types/chat_usage.jadpo",
+        "/// The tokens a call used.\npublic type ChatUsage = Object {\n    prompt_tokens: TokenCount\n    completion_tokens: TokenCount\n    thinking_tokens: TokenCount?\n}\n",
+    ),
+    (
+        "shared/providers/acme_models/v1/types/embed_one.jadpo",
+        "/// One text to embed.\npublic type EmbedOne = Object {\n    model: Text {\n        max_length: 120\n        personal: none\n    }\n    content: ChatTurn\n    dimensions: Int? {\n        min: 1\n        max: 16000\n        personal: none\n    }\n}\n",
+    ),
+    (
+        "shared/providers/acme_models/v1/types/embed_request.jadpo",
+        "/// What embedding texts takes.\npublic type EmbedRequest = Object {\n    model: Text {\n        max_length: 100\n        personal: none\n    }\n    requests: List<EmbedOne>\n}\n",
+    ),
+    (
+        "shared/providers/acme_models/v1/types/embed_item.jadpo",
+        "/// One text's embedding.\npublic type EmbedItem = Object {\n    values: Vector\n}\n",
+    ),
+    (
+        "shared/providers/acme_models/v1/types/embed_response.jadpo",
+        "/// The texts' embeddings.\npublic type EmbedResponse = Object {\n    embeddings: List<EmbedItem>\n    usage: ChatUsage\n}\n",
+    ),
+];
+
+/// The nested input [`NESTED`]'s operations take, for `generate:` and
+/// `stream:`.
+const NESTED_INPUT: &str = "        input: {\n            model: request.model\n            system: {\n                parts: {\n                    text: request.instructions\n                }\n            }\n            turns: {\n                each: request.messages\n                as: {\n                    role: item.role\n                    parts: {\n                        text: item.content\n                    }\n                }\n            }\n            config: {\n                max_tokens: request.max_output\n            }\n        }\n";
+
+fn nested_mapping() -> String {
+    provides(&format!(
+        "    generate: {{\n        call: chat.complete\n{NESTED_INPUT}        answer: response.choices.first.message.content\n        refused_when: {{\n            holds: response.choices.first.message.refusal\n            path: \"choices.0.finish_reason\"\n            equals: [\"SAFETY\", \"BLOCKLIST\"]\n        }}\n        usage: {{\n            input: response.usage.prompt_tokens\n            output: [response.usage.completion_tokens, response.usage.thinking_tokens]\n        }}\n        schema: {{\n            mode: AiSchema.strict_subset\n            at: \"config\"\n            envelope: AiEnvelope.gemini\n        }}\n    }}\n    stream: {{\n        call: chat.stream\n{NESTED_INPUT}        pieces: event.choices.first.message.content\n        done_when: {{\n            path: \"choices.0.finish_reason\"\n            equals: \"STOP\"\n        }}\n    }}\n    embed: {{\n        call: embeddings.create\n        input: {{\n            model: request.model\n            requests: {{\n                each: request.texts\n                as: {{\n                    model: {{\n                        prefix: \"models/\"\n                        of: request.model\n                    }}\n                    content: {{\n                        parts: {{\n                            text: item\n                        }}\n                    }}\n                    dimensions: request.dimensions\n                }}\n            }}\n        }}\n        vectors: response.embeddings\n        vector: item.values\n        batch: 100\n        usage: {{\n            input: response.usage.prompt_tokens\n            output: 0\n        }}\n    }}\n{MODELS}"
+    ))
+}
+
+/// A mapping writes nested objects, a list's one item, a list of objects
+/// for the texts, a prefixed model, an enum's spellings of the roles, a
+/// list of refusal values and a list of output counts (chunk L2h).
+#[test]
+fn a_mapping_writes_nested_objects() {
+    let found = problems_with_extra(APP, Some(&nested_mapping()), NESTED);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// Each mistake in a nested mapping is reported where it is written
+/// (chunk L2h).
+#[test]
+fn each_mistake_in_a_nested_mapping_is_reported() {
+    let cases: [(&str, &str, &str); 8] = [
+        (
+            "            model: request.model\n            system: {",
+            "            model: {\n                text: request.model\n            }\n            system: {",
+            "A block maps an object, and the field isn't one",
+        ),
+        (
+            "                parts: {\n                    text: request.instructions\n                }\n",
+            "                parts: {\n                    text: request.instructions\n                }\n                role: request.model\n",
+            "`request.model` is text, and the field isn't",
+        ),
+        (
+            "                        prefix: \"models/\"\n",
+            "                        prefix: \"models/\"\n                        suffix: \"/\"\n",
+            "A prefixed value takes `prefix:` and `of:` alone",
+        ),
+        (
+            "                    dimensions: request.dimensions\n",
+            "                    dimensions: {\n                        prefix: \"n\"\n                        of: request.dimensions\n                    }\n",
+            "A prefixed value is text, and the field isn't",
+        ),
+        (
+            "                each: request.texts\n",
+            "                each: request.messages\n",
+            "Only `request.texts` is mapped as a list, onto a list of objects",
+        ),
+        (
+            "                            text: item\n",
+            "                            text: item.content\n",
+            "`item.content` isn't a value a mapping can give",
+        ),
+        (
+            "            output: [response.usage.completion_tokens, response.usage.thinking_tokens]\n",
+            "            output: []\n",
+            "`output:` lists no places",
+        ),
+        (
+            "            equals: [\"SAFETY\", \"BLOCKLIST\"]\n",
+            "            equals: [\"SAFETY\", response]\n",
+            "A `path:` is dotted text, and the value it `equals:` text, a whole number or a flag",
+        ),
+    ];
+    let written = nested_mapping();
+    for (from, to, message) in cases {
+        let changed = written.replacen(from, to, 1);
+        assert_ne!(changed, written, "{from}");
+        let found = problems_with_extra(APP, Some(&changed), NESTED);
+        assert_eq!(
+            found,
+            [format!("{PROVIDES} package.provider_invalid: {message}")],
+            "{from} -> {to}"
+        );
+    }
+    // A role enum with no variant for the model's turns.
+    let roles: Vec<(&str, &str)> = NESTED
+        .iter()
+        .map(|(path, text)| {
+            if path.ends_with("turn_role.jadpo") {
+                (
+                    *path,
+                    "/// Who wrote a turn.\npublic type TurnRole = Enum {\n    user\n    model\n}\n",
+                )
+            } else {
+                (*path, *text)
+            }
+        })
+        .collect();
+    let found = problems_with_extra(APP, Some(&written), &roles);
+    assert_eq!(
+        found,
+        [
+            format!(
+                "{PROVIDES} package.provider_invalid: `item.role` names a role the enum has no variant for, `assistant`"
+            ),
+            format!(
+                "{PROVIDES} package.provider_invalid: `item.role` names a role the enum has no variant for, `assistant`"
+            ),
+        ],
+        "{found:#?}"
+    );
+}
+
+/// A path's fixed query is written out, never a placeholder (chunk L2h).
+#[test]
+fn a_paths_fixed_query_is_written_out() {
+    for query in ["?alt={model}", "?alt", "?", "?alt=sse#x"] {
+        let files: Vec<(&str, String)> = NESTED
+            .iter()
+            .map(|(path, text)| {
+                if path.ends_with("resources/chat.jadpo") {
+                    (*path, text.replace("?alt=sse", query))
+                } else {
+                    (*path, (*text).to_string())
+                }
+            })
+            .collect();
+        let borrowed: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, text)| (*path, text.as_str()))
+            .collect();
+        let found = problems_with_extra(APP, Some(&nested_mapping()), &borrowed);
+        assert!(
+            found
+                .iter()
+                .any(|found| found.contains("`chat.stream`'s `path:` isn't a path")),
+            "{query}: {found:#?}"
+        );
+    }
 }
 
 /// `CredentialScheme.header` sends the credential in the header

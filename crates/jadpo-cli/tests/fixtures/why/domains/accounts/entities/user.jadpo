@@ -1,0 +1,12 @@
+/// Someone who signs in.
+public entity User {
+    id: Uuid
+    subject: Text {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [id]
+    }
+}

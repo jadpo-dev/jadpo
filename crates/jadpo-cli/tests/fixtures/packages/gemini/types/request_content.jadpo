@@ -1,0 +1,8 @@
+/// A turn of the conversation as it is sent, or the system instruction,
+/// which has no role: its parts, here its one text.
+public type RequestContent = Object {
+    role: ContentRole? {
+        personal: none
+    }
+    parts: List<RequestPart>
+}

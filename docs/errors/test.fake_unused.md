@@ -89,7 +89,9 @@ public type BookingId = Text {
 ```jadpo check project=e-fake-unused file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -153,6 +155,9 @@ FAIL  a taken slot is the app's own failure
   reason: Each scripted answer is for a call the test expects, so one left over means the code calls the operation less often than the test says.
   next: Remove the answers no call takes, or find why the code doesn't call `couriers.bookings.create` (agent)
 
+  what ran: action book                      failed slot_gone
+              call couriers.bookings.create  failed slot_taken
+  clock: 2000-01-01T00:00:00Z
   rule: test.fake_unused
   rerun: jadpo test domains/shipping/actions/book.test.jadpo:6 --seed 1
 
@@ -259,7 +264,9 @@ public type BookingId = Text {
 ```jadpo check project=e-fake-unused-fix-1 file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -401,7 +408,9 @@ public type BookingId = Text {
 ```jadpo check project=e-fake-unused-fix-2 file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 

@@ -82,14 +82,15 @@ pub fn dev(call: &Call) -> Reply {
     match call.arguments.first().map(String::as_str) {
         None => {}
         Some("token") => return crate::dev_token::token(call),
+        Some("grants") => return crate::dev_grants::grants(call),
         Some(other) => {
             return Reply::failed(
                 Diagnostic::new(
                     &rule::CLI_DEV_ARGUMENTS,
                     format!("`jadpo dev` has no `{other}`"),
                 )
-                .reason("`jadpo dev` serves the app; `jadpo dev token <user-id>` signs a token from its local issuer.")
-                .next("Run `jadpo dev`, or `jadpo dev token <user-id>`"),
+                .reason("`jadpo dev` serves the app; `jadpo dev token <user-id>` signs a token from its local issuer, and `jadpo dev grants add <connection> --owner <id>` gives a record a fake OAuth grant.")
+                .next("Run `jadpo dev`, `jadpo dev token <user-id>` or `jadpo dev grants add <connection> --owner <id>`"),
             );
         }
     }
@@ -228,6 +229,10 @@ impl jadpo_runtime::capability::Capability for PublishLog {
     fn source(&self) -> jadpo_runtime::capability::Source {
         jadpo_runtime::capability::Source::Fake
     }
+
+    fn catches_published(&self) -> bool {
+        true
+    }
 }
 
 /// A delivery's attempt with steps, for its line (chunk 7.5f).
@@ -249,6 +254,23 @@ struct DevCalls {
 impl jadpo_runtime::call_log::CallLog for DevCalls {
     fn seen(&self, seen: &jadpo_runtime::call_log::Seen<'_>) {
         self.log.seen(seen);
+    }
+
+    fn watched(&self, watched: &jadpo_runtime::call_log::Watched<'_>) {
+        let mut document = watched.document.clone();
+        // Each read named as the code calls it, as a request's are.
+        let known = match self.shared.known.lock() {
+            Ok(known) => Arc::clone(&known),
+            Err(poisoned) => Arc::clone(&poisoned.into_inner()),
+        };
+        crate::trace::name_reads(&mut document, &|file| known.texts.get(file).cloned(), None);
+        if let Some(object) = document.as_object_mut() {
+            object.insert(
+                "steps".to_string(),
+                crate::trace::json_of(&steps_json(watched.steps)),
+            );
+        }
+        self.shared.timelines.watched(document);
     }
 
     fn attempt_ended(&self, attempt: &jadpo_runtime::call_log::DeliveryAttempt<'_>) {
@@ -363,10 +385,17 @@ impl Observer for Lines {
             });
         let id = response.header("x-request-id").unwrap_or_default();
         let timeline = self.timelines.borrow_mut().remove(id);
-        let document = timeline.and_then(|timeline| {
+        // What `jadpo test new --from` replays it with (chunk E0c).
+        if let Some(captured) = timeline
+            .as_deref()
+            .and_then(|timeline| crate::capture::document(answered, timeline))
+        {
+            self.shared.timelines.captured(&captured);
+        }
+        let document = timeline.as_deref().and_then(|timeline| {
             crate::trace::request_document(
                 answered,
-                &timeline,
+                timeline,
                 &known,
                 now,
                 steps_json(&response.steps),
@@ -375,6 +404,13 @@ impl Observer for Lines {
         let flags = match document {
             Some((document, flags)) => {
                 self.shared.timelines.request(&document);
+                // The request whole, with its values, for `jadpo watch`
+                // (chunk E6).
+                if let Some(timeline) = timeline.as_deref() {
+                    self.shared
+                        .timelines
+                        .watched(crate::watching::request_run(document, timeline));
+                }
                 flags
             }
             None => crate::trace::Flags::default(),
@@ -395,7 +431,7 @@ impl Observer for Lines {
             fault: response.fault.as_ref().map(|fault| {
                 (
                     fault.kind.classification().to_string(),
-                    fault.stack(answered.program.places()),
+                    jadpo_runtime::deployable::request_stack(answered, fault),
                 )
             }),
             calls: response.calls.clone(),
@@ -848,6 +884,8 @@ fn step_line(shown: &jadpo_runtime::steps::Shown, paint: &dyn Fn(Token, &str) ->
         trace.push_str(&format!(" {} ·", source.word()));
     }
     let word = match &shown.state {
+        StepState::Recorded => paint(Token::Warning, "recorded"),
+        StepState::Sent => paint(Token::Warning, "sent"),
         StepState::Replayed => paint(Token::Muted, "replayed"),
         StepState::Answered => paint(Token::Muted, "answered"),
         StepState::Failed(code) => paint(Token::Failure, code),
@@ -867,6 +905,11 @@ pub(crate) fn steps_json(runs: &[jadpo_runtime::steps::RunSteps]) -> Json {
                 ("step", Json::from(shown.position as usize)),
                 ("operation", Json::from(shown.operation.as_str())),
                 ("state", Json::from(shown.state.word())),
+                // The states it was under way in first (chunk E2).
+                (
+                    "trail",
+                    Json::array(shown.trail.iter().map(|state| Json::from(state.word()))),
+                ),
                 (
                     "code",
                     match &shown.state {
@@ -1012,6 +1055,7 @@ pub fn serve_unwatched_to(
             &first,
             Databases::Disposable,
             None,
+            &[],
             None,
             None,
         );
@@ -1055,6 +1099,9 @@ pub fn serve_unwatched_to(
         }
     };
     let telemetry_lock = Arc::new(Mutex::new(()));
+    // What the collector can't be sent while it is down waits on this
+    // machine, as a native deployable's does (chunk O6).
+    let unsent = exporting.as_ref().map(|_| dev_unsent(&root));
     // The stores, and their migrations applied.
     let mut disposable = None;
     let urls = match stores(&first, args.url.as_deref(), &mut disposable) {
@@ -1071,16 +1118,48 @@ pub fn serve_unwatched_to(
         report_failure(&mut out, problem.clone());
         return 1;
     }
-    let mut applied = match migrate_all(&urls, &secured, &first.steps, &first.prepared) {
+    // Each D1 store's database on this machine, workerd's local D1 kept
+    // under `.jadpo/d1/`, as `jadpo migrate` keeps it (chunk Q20).
+    let local_d1 = if first.d1.is_empty() {
+        None
+    } else {
+        match jadpo_test::local_d1::LocalD1::start(Some(&root.join(".jadpo").join("d1"))) {
+            Ok(local) => Some(local),
+            Err(error) => {
+                report_failure(
+                    &mut out,
+                    Diagnostic::new(&rule::CLI_DEV_START_FAILED, "The local D1 didn't start")
+                        .reason(format!(
+                            "Each D1 store runs on workerd's local D1 on this machine, and starting it failed: {error}"
+                        ))
+                        .next("Run `jadpo dev` again"),
+                );
+                return 1;
+            }
+        }
+    };
+    let d1 = local_d1.as_ref().map(|local| (local, &first.d1));
+    let mut applied = match migrate_all(&urls, &secured, d1, &first.steps, &first.prepared) {
         Ok(applied) => applied,
         Err(problem) => {
             report_failure(&mut out, *problem);
             return 1;
         }
     };
+    let make_d1 = local_d1
+        .as_ref()
+        .map(jadpo_test::local_d1::LocalD1::databases);
     // The erasure log replayed, before anything is served (area 15; chunk
     // P4c).
     if let Err(problem) = replay_erasures(&first.prepared, &urls, &secured, &root.join(DEV_FILES)) {
+        report_failure(&mut out, *problem);
+        return 1;
+    }
+    // And the field key checked against what each sealed field holds, so a
+    // restored database sealed with a key `.env.local` doesn't hold stops
+    // here rather than at each read (area 15, "What a restore needs"; chunk
+    // O5).
+    if let Err(problem) = check_field_keys(&first.prepared, &first.config, &urls, &secured) {
         report_failure(&mut out, *problem);
         return 1;
     }
@@ -1095,6 +1174,12 @@ pub fn serve_unwatched_to(
     let port = listener
         .local_addr()
         .map_or(args.port, |address| address.port());
+    // The services the app's connections run beside it (area 11,
+    // "Services"; chunk K11), started before anything is served and
+    // removed when the session ends.
+    let mut services = crate::dev_services::DevServices::new(&root, env);
+    services.sync(&first.prepared, &args.fake);
+    let make_addresses = services.addresses();
     let (sender, receiver): (Sender<Event>, Receiver<Event>) = channel();
     let shared = Arc::new(Shared {
         current: Mutex::new((Arc::clone(&first.prepared), Arc::clone(&first.config))),
@@ -1144,6 +1229,7 @@ pub fn serve_unwatched_to(
     let make_inbox_lock = Arc::new(Mutex::new(()));
     let make_exporting = exporting.clone();
     let make_telemetry_lock = Arc::clone(&telemetry_lock);
+    let make_unsent = unsent.clone();
     let make: MakeHandler = Arc::new(move |worker: &WorkerThread| {
         let current = Current {
             shared: Arc::clone(&make_shared),
@@ -1154,10 +1240,15 @@ pub fn serve_unwatched_to(
         // names reached on this machine with no key at all (area 21;
         // chunk 5.5v3). The fakes below stand in front of the rest.
         let started = current.program();
+        // Each D1 store on the local D1 (chunk Q20).
+        let supplies = match &make_d1 {
+            Some(databases) => jadpo_host_native::supplies().with_d1(Rc::new(databases.clone())),
+            None => jadpo_host_native::supplies(),
+        };
         let drivers = jadpo_host_native::Drivers::build(
             started.runtime_plan().connections,
             started.started(),
-            &jadpo_host_native::supplies(),
+            &supplies,
         );
         // Every store of files on this machine's disk, under
         // `.jadpo/files/`: only the connections the program running now
@@ -1192,6 +1283,7 @@ pub fn serve_unwatched_to(
             .keeping_timelines(Rc::new(move |id: &str, timeline| {
                 handed.borrow_mut().insert(id.to_string(), timeline);
             }))
+            .with_services(make_addresses.clone())
             .with_call_log(Rc::new(DevCalls {
                 log: crate::dev_calls::DevLog(Arc::clone(&make_log)),
                 shared: Arc::clone(&make_shared),
@@ -1200,6 +1292,7 @@ pub fn serve_unwatched_to(
                 &make_root,
                 &make_telemetry_lock,
                 make_exporting.as_deref(),
+                make_unsent.clone(),
             )));
         if let Some(issuer) = make_seed
             .as_deref()
@@ -1248,24 +1341,79 @@ pub fn serve_unwatched_to(
         // connection is asked for, since saving the project changes them:
         // the inbox first, so a mail package's connection is caught too.
         let chosen = Arc::clone(&make_shared);
+        let served = Arc::clone(&make_setup);
         // Every event published outward, logged in place of being sent.
         let publish: Rc<dyn jadpo_runtime::capability::Capability> =
             Rc::new(PublishLog(Arc::clone(&make_shared)));
+        // A search engine's connection searches on PostgreSQL in the
+        // engine's place, its own operations faked as any provider's
+        // (area 16, "An engine instead of PostgreSQL"; chunk C4).
+        let searching: Rc<dyn jadpo_runtime::capability::Capability> = Rc::new(
+            jadpo_runtime::search::PostgresSearch::new(Rc::clone(&fakes)),
+        );
+        // The connection `documents:` names answers every render with the
+        // placeholder PDF, its own operations faked as any provider's
+        // (area 16, "Documents"; chunk C6b).
+        let rendering: Rc<dyn jadpo_runtime::capability::Capability> = Rc::new(
+            jadpo_runtime::documents::PlaceholderDocuments::new(Rc::clone(&fakes)),
+        );
+        // Every bot check passes through the local driver (area 16, "Bot
+        // protection"; chunk C5); the package's own operations stay faked.
+        let bots: Rc<dyn jadpo_runtime::capability::Capability> = Rc::new(
+            jadpo_runtime::bot_check::LocalBotChecks::new(Some(Rc::clone(&fakes))),
+        );
         let host = jadpo_runtime::capability::Faked::new(native).choosing(
-            vec![catcher, fakes, publish],
+            vec![catcher, fakes, publish, searching, rendering, bots],
             move |connection| {
                 let current = lock_current(&chosen);
                 let plan = current.plan();
-                if plan.events().emails.connection.as_deref() == Some(connection) {
+                if plan
+                    .routes()
+                    .bot_check
+                    .as_ref()
+                    .is_some_and(|checking| checking.connection == connection)
+                {
+                    return Some(5);
+                }
+                // Every kind of mail is caught, bulk mail's with the rest
+                // (chunk L2e).
+                if plan
+                    .events()
+                    .emails
+                    .connections()
+                    .any(|mail| mail == connection)
+                {
                     return Some(0);
                 }
                 // Every event published outward, the addresses customers
                 // register among them, is logged, never sent.
                 if connection == jadpo_std::outgoing::CONNECTION
-                    || jadpo_std::connections::webhooks(plan.connections())
+                    || jadpo_std::connections::publishers(plan.connections())
                         .any(|name| name == connection)
+                    || plan.events().package_publishers().contains(&connection)
                 {
                     return Some(2);
+                }
+                if plan
+                    .events()
+                    .search
+                    .engines
+                    .iter()
+                    .any(|engine| engine.connection == connection)
+                {
+                    return Some(3);
+                }
+                // A documents connection to a service Jadpo runs renders
+                // through the service, as every call to one goes there;
+                // `--fake` keeps the placeholder (chunk C6c).
+                if plan
+                    .runtime()
+                    .documents
+                    .as_ref()
+                    .is_some_and(|documents| documents.connection == connection)
+                    && !lock(&served).services.iter().any(|name| name == connection)
+                {
+                    return Some(4);
                 }
                 plan.package_connection(connection).is_some().then_some(1)
             },
@@ -1336,6 +1484,7 @@ pub fn serve_unwatched_to(
         &first,
         databases,
         Some(&lock(&setup)),
+        &services.shown(),
         inbox_url.as_deref(),
         sign_in.as_ref().and(page_url.as_deref()),
     );
@@ -1365,6 +1514,7 @@ pub fn serve_unwatched_to(
             if let Some(sign_in) = sign_in {
                 sign_in.stop();
             }
+            services.stop_all();
             forget_stores(&root);
             crate::dev_token::forget(&root);
             return 0;
@@ -1413,7 +1563,8 @@ pub fn serve_unwatched_to(
                         ready.prepared.plan().connections(),
                         &ready.config,
                     );
-                    match migrate_all(&urls, &secured, &ready.steps, &ready.prepared) {
+                    let d1 = local_d1.as_ref().map(|local| (local, &ready.d1));
+                    match migrate_all(&urls, &secured, d1, &ready.steps, &ready.prepared) {
                         Ok(ran) => applied += ran,
                         Err(problem) => {
                             rule_line(&mut out, &time, &saved, "not reloaded");
@@ -1433,10 +1584,15 @@ pub fn serve_unwatched_to(
                 }
                 let changed = *lock(&setup) != reset;
                 *lock(&setup) = reset;
+                // The services kept in step with the program (chunk K11).
+                let services_changed = services.sync(&ready.prepared, &args.fake);
                 shared.generation.fetch_add(1, Ordering::SeqCst);
                 rule_line(&mut out, &time, &saved, "reloaded");
                 if changed {
                     report_providers(&mut out, &lock(&setup));
+                }
+                if services_changed {
+                    report_services(&mut out, &services.shown());
                 }
                 if out.json {
                     let data = Json::object([
@@ -1574,12 +1730,26 @@ fn upper_first(text: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Where `jadpo dev --export-telemetry` keeps what its collector can't be
+/// sent (chunk O6): `build/dev/telemetry/unsent/`, on disk as a native
+/// deployable's, or memory when that folder can't be used.
+fn dev_unsent(root: &Path) -> Arc<dyn jadpo_runtime::telemetry::unsent::Unsent + Send + Sync> {
+    match jadpo_host_native::unsent::OnDisk::at(
+        &root.join("build/dev/telemetry/unsent"),
+        jadpo_host_native::unsent::DISK_BOUND,
+    ) {
+        Ok(disk) => Arc::new(disk),
+        Err(_) => Arc::new(jadpo_runtime::telemetry::unsent::InMemory::default()),
+    }
+}
+
 /// One worker's telemetry: kept in `build/dev/telemetry/`, and sent where
-/// `exporting` says.
+/// `exporting` says, keeping what can't be sent in `unsent`.
 fn dev_telemetry(
     root: &Path,
     lock: &Arc<Mutex<()>>,
     exporting: Option<&Exporting>,
+    unsent: Option<Arc<dyn jadpo_runtime::telemetry::unsent::Unsent + Send + Sync>>,
 ) -> jadpo_runtime::telemetry::Telemetry {
     let resource = jadpo_runtime::telemetry::Resource {
         service: root.file_name().map_or_else(
@@ -1596,6 +1766,10 @@ fn dev_telemetry(
     let telemetry = jadpo_runtime::telemetry::Telemetry::new(resource).keeping(Rc::new(
         crate::telemetry::DevTelemetry::new(root, Arc::clone(lock)),
     ));
+    let telemetry = match unsent {
+        Some(unsent) => telemetry.keeping_unsent(Rc::new(unsent)),
+        None => telemetry,
+    };
     match exporting {
         Some((endpoint, headers, plan)) => telemetry.sending(jadpo_runtime::telemetry::Sending {
             endpoint: endpoint.clone(),
@@ -1614,8 +1788,10 @@ pub(crate) struct Ready {
     pub(crate) known: Arc<crate::trace::Known>,
     /// Each store's migrations.
     pub(crate) steps: BTreeMap<String, Vec<jadpo_std::Migration>>,
-    /// The stores its entities live in.
+    /// The stores its entities live in, but D1's.
     pub(crate) stores: Vec<String>,
+    /// Each D1 store, with its tables (chunk Q20): run on the local D1.
+    pub(crate) d1: BTreeMap<String, jadpo_std::sqlite::Tables>,
     routes: usize,
     /// The settings it starts with (area 10).
     pub(crate) config: Arc<ConfigValues>,
@@ -1650,6 +1826,25 @@ pub(crate) fn prepare_allowing(
     env: &Environment,
     run: bool,
     allowed: &dyn Fn(&Diagnostic) -> bool,
+) -> Result<Ready, (Vec<Diagnostic>, BTreeMap<String, String>)> {
+    prepare_built(root, env, run, allowed, false)
+}
+
+/// [`prepare`] for `jadpo call` (area 17; chunk E0d): its plan holds what
+/// each query's and action's values are read and written with.
+pub(crate) fn prepare_for_calls(
+    root: &Path,
+    env: &Environment,
+) -> Result<Ready, (Vec<Diagnostic>, BTreeMap<String, String>)> {
+    prepare_built(root, env, true, &|_| false, true)
+}
+
+fn prepare_built(
+    root: &Path,
+    env: &Environment,
+    run: bool,
+    allowed: &dyn Fn(&Diagnostic) -> bool,
+    calls: bool,
 ) -> Result<Ready, (Vec<Diagnostic>, BTreeMap<String, String>)> {
     let loaded = jadpo_db::load(root);
     let (db, project) = (&loaded.db, loaded.project);
@@ -1708,9 +1903,16 @@ pub(crate) fn prepare_allowing(
     stores.dedup();
     // With the latest migration's backfills worked out in Jadpo, which
     // applying its migrations runs (chunk 5.6b2).
-    let prepared = Prepared::checked_with_backfills(db, project);
+    let prepared = if calls {
+        Prepared::checked_for_calls(db, project)
+    } else {
+        Prepared::checked_with_backfills(db, project)
+    };
     let known = Arc::new(crate::trace::Known::of(db, project));
     let routes = prepared.plan().routes().routes.len();
+    // A D1 store needs no address: it runs on the local D1 (chunk Q20).
+    let d1 = jadpo_test::database::d1_stores(prepared.plan().connections());
+    stores.retain(|store| !d1.contains_key(store));
     let (config, configured, unset) = if run {
         let model = jadpo_check::config::config(db, project);
         let types = |field: &str| {
@@ -1732,6 +1934,7 @@ pub(crate) fn prepare_allowing(
         known,
         steps,
         stores,
+        d1,
         routes,
         config,
         configured,
@@ -1870,17 +2073,23 @@ fn start_config(
             );
         }
     }
-    // A webhook connection's settings that nothing gives: every event it
-    // publishes is logged, so its address is never reached.
+    // A webhook's or a Kafka connection's settings that nothing gives:
+    // every event it publishes is logged, and `jadpo dev` reads no topic,
+    // so its address is never reached.
     for at in prepared
         .plan()
         .connections()
         .iter()
-        .filter_map(|connection| match &connection.driver {
-            jadpo_std::connections::ConnectionDriver::Webhook(target) => Some(target),
-            _ => None,
+        .flat_map(|connection| match &connection.driver {
+            jadpo_std::connections::ConnectionDriver::Webhook(target) => target
+                .url
+                .setting()
+                .into_iter()
+                .chain([target.secret])
+                .collect(),
+            jadpo_std::connections::ConnectionDriver::Kafka(plan) => plan.settings(),
+            _ => Vec::new(),
         })
-        .flat_map(|target| target.url.setting().into_iter().chain([target.secret]))
     {
         let Some(field) = plan.fields.get(at as usize) else {
             continue;
@@ -2061,18 +2270,120 @@ fn replay_erasures(
         .map_err(|stopped| failed(format!("In `{}`: {}.", stopped.store, stopped.why)))
 }
 
+/// Whether the field key this machine gives opens what each sealed field
+/// holds, as a deployable checks as it starts (area 15, "What a restore
+/// needs"; chunk O5).
+fn check_field_keys(
+    prepared: &Arc<Prepared>,
+    config: &ConfigValues,
+    urls: &BTreeMap<String, String>,
+    secured: &BTreeMap<String, jadpo_host_native::Security>,
+) -> Result<(), Box<Diagnostic>> {
+    let program = Program::new(Arc::clone(prepared)).with_config(config);
+    let plan = jadpo_runtime::Executor::plan(&program);
+    if plan.reseals.is_empty() {
+        return Ok(());
+    }
+    let Some(started) = jadpo_runtime::Executor::started(&program) else {
+        return Ok(());
+    };
+    let failed = |title: &str, why: String, next: &str| {
+        Box::new(
+            Diagnostic::new(&rule::CLI_DEV_START_FAILED, title.to_string())
+                .reason(why)
+                .next(next.to_string()),
+        )
+    };
+    let runtime = Runtime::new().map_err(|error| {
+        failed(
+            "The sealed fields couldn't be checked",
+            format!("Starting it failed: {error}."),
+            "Run `jadpo dev` again",
+        )
+    })?;
+    let mut host = jadpo_host_native::NativeHost::new();
+    for (store, url) in urls {
+        let security = secured.get(store).cloned().unwrap_or_default();
+        if let Ok(database) = postgres_secured(url, security) {
+            host = host.with_store(store.clone(), database);
+        }
+    }
+    let checked = runtime.block_on(jadpo_runtime::deployable::check_field_keys(
+        &host, plan, &started,
+    ));
+    let Err(problem) = checked else {
+        return Ok(());
+    };
+    let message = problem["message"].as_str().unwrap_or_default().to_string();
+    Err(if problem["problem"] == "field_key_missing" {
+        failed(
+            "A sealed field holds a value no key this machine has opens",
+            message,
+            "Give the key it was sealed with in `.env.local`, then run `jadpo dev` again",
+        )
+    } else {
+        failed(
+            "The sealed fields couldn't be checked",
+            message,
+            "Check that each store can be reached, then run `jadpo dev` again",
+        )
+    })
+}
+
 /// Applies each store's pending migrations, working out in Jadpo with
 /// `prepared` a backfill that has no SQL form (chunk 5.6b2); how many ran.
 fn migrate_all(
     urls: &BTreeMap<String, String>,
     secured: &BTreeMap<String, jadpo_host_native::Security>,
+    d1: Option<(
+        &jadpo_test::local_d1::LocalD1,
+        &BTreeMap<String, jadpo_std::sqlite::Tables>,
+    )>,
     steps: &BTreeMap<String, Vec<jadpo_std::Migration>>,
     prepared: &Arc<Prepared>,
 ) -> Result<usize, Box<Diagnostic>> {
     let program = Program::new(Arc::clone(prepared));
     crate::migrate::with_backfills(Some(&program), |backfills| {
-        migrate_stores(urls, secured, steps, backfills)
+        let ran = migrate_stores(urls, secured, steps, backfills)?;
+        Ok(ran
+            + d1.map_or(Ok(0), |(local, tables)| {
+                migrate_d1(local, tables, steps, backfills)
+            })?)
     })
+}
+
+/// Applies each D1 store's pending migrations to its database on the
+/// local D1 (chunk Q20).
+fn migrate_d1(
+    local: &jadpo_test::local_d1::LocalD1,
+    tables: &BTreeMap<String, jadpo_std::sqlite::Tables>,
+    steps: &BTreeMap<String, Vec<jadpo_std::Migration>>,
+    backfills: &dyn jadpo_runtime::Backfills,
+) -> Result<usize, Box<Diagnostic>> {
+    let runtime = Runtime::new().map_err(|error| {
+        Box::new(
+            Diagnostic::new(&rule::CLI_DEV_START_FAILED, "The runtime couldn't start")
+                .reason(format!("Starting it failed: {error}."))
+                .next("Run `jadpo dev` again"),
+        )
+    })?;
+    let mut ran = 0;
+    for (store, tables) in tables {
+        let Some(migrations) = steps.get(store) else {
+            continue;
+        };
+        let database = local.store(store, tables.clone());
+        let done = runtime
+            .block_on(jadpo_runtime::migrate_with(
+                &database,
+                migrations,
+                backfills,
+                &mut |_| std::ops::ControlFlow::Continue(()),
+            ))
+            .map_err(|error| Box::new(crate::migrate::migrate_failed(store, error)))?;
+        ran += done.len();
+    }
+    Ok(ran)
 }
 
 /// Applies each store's pending migrations with `backfills`.
@@ -2156,12 +2467,14 @@ impl Databases {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn report_ready(
     out: &mut Out<'_>,
     url: Option<&str>,
     ready: &Ready,
     databases: Databases,
     providers: Option<&crate::dev_calls::Setup>,
+    services: &[crate::dev_services::Shown],
     inbox: Option<&str>,
     sign_in: Option<&str>,
 ) {
@@ -2182,6 +2495,14 @@ fn report_ready(
             ),
             ("settings", Json::from(ready.config.len())),
             ("providers", providers.map_or(Json::Null, providers_json)),
+            (
+                "services",
+                if services.is_empty() {
+                    Json::Null
+                } else {
+                    services_json(services)
+                },
+            ),
             ("inbox", inbox.map_or(Json::Null, Json::from)),
             ("signIn", sign_in.map_or(Json::Null, Json::from)),
             (
@@ -2215,6 +2536,9 @@ fn report_ready(
     if let Some(setup) = providers {
         rows.push(("providers".to_string(), providers_row(setup)));
     }
+    if !services.is_empty() {
+        rows.push(("services".to_string(), services_row(services)));
+    }
     // The inbox, once the app sends mail.
     if let Some(inbox) = inbox
         && ready.prepared.plan().events().emails.connection.is_some()
@@ -2247,10 +2571,9 @@ fn report_ready(
         text,
         rows,
     });
-    if let Some(alerts) = providers
-        .map(providers_alerts)
-        .filter(|alerts| !alerts.is_empty())
-    {
+    let mut alerts = providers.map(providers_alerts).unwrap_or_default();
+    alerts.extend(services.iter().filter_map(|service| service.alert.clone()));
+    if !alerts.is_empty() {
         screen.push(Block::Alerts(alerts));
     }
     out.screen(screen);
@@ -2409,6 +2732,75 @@ fn report_providers(out: &mut Out<'_>, setup: &crate::dev_calls::Setup) {
     out.screen(screen);
 }
 
+/// How the services stand changed on a reload (chunk K11): the
+/// `services` row and what needs doing.
+fn report_services(out: &mut Out<'_>, services: &[crate::dev_services::Shown]) {
+    if out.json {
+        let data = Json::object([
+            ("event", "services".into()),
+            ("services", services_json(services)),
+        ]);
+        out.json(data, &[], &BTreeMap::new());
+        return;
+    }
+    let mut screen = Screen::new().with(Block::Status {
+        outcome: Outcome::Success,
+        text: "Services changed".to_string(),
+        rows: vec![("services".to_string(), services_row(services))],
+    });
+    let alerts: Vec<String> = services
+        .iter()
+        .filter_map(|service| service.alert.clone())
+        .collect();
+    if !alerts.is_empty() {
+        screen.push(Block::Alerts(alerts));
+    }
+    out.screen(screen);
+}
+
+/// Each service: its connection, image, state, address and what needs
+/// doing.
+fn services_json(services: &[crate::dev_services::Shown]) -> Json {
+    Json::array(services.iter().map(|service| {
+        Json::object([
+            ("connection", Json::from(service.connection.as_str())),
+            ("image", Json::from(service.image.as_str())),
+            ("state", Json::from(service.state.word())),
+            (
+                "address",
+                service.address.as_deref().map_or(Json::Null, Json::from),
+            ),
+            (
+                "alert",
+                service.alert.as_deref().map_or(Json::Null, Json::from),
+            ),
+        ])
+    }))
+}
+
+/// Each service as one row says it: `pdfs on 127.0.0.1:55012 · scans
+/// waits for acceptance`.
+fn services_row(services: &[crate::dev_services::Shown]) -> String {
+    use crate::dev_services::State;
+    services
+        .iter()
+        .map(|service| {
+            let name = &service.connection;
+            match (service.state, &service.address) {
+                (State::Running, Some(address)) => {
+                    format!("{name} on {}", address.trim_start_matches("http://"))
+                }
+                (State::Running, None) => format!("{name} running"),
+                (State::Waiting, _) => format!("{name} waits for acceptance"),
+                (State::NoEngine, _) => format!("{name} not running"),
+                (State::Faked, _) => format!("{name} faked"),
+                (State::Failed, _) => format!("{name} didn't start"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 /// Each provider connection, the operations let through to its sandbox
 /// and the variables that keep it faked.
 fn providers_json(setup: &crate::dev_calls::Setup) -> Json {
@@ -2434,7 +2826,9 @@ fn providers_row(setup: &crate::dev_calls::Setup) -> String {
         .connections
         .iter()
         .map(|connection| {
-            if connection.sandbox.is_empty() {
+            if setup.services.contains(&connection.name) {
+                format!("{} to its service", connection.name)
+            } else if connection.sandbox.is_empty() {
                 format!("{} faked", connection.name)
             } else {
                 format!(
@@ -2645,6 +3039,7 @@ mod tests {
             position,
             operation: operation.to_string(),
             state,
+            trail: Vec::new(),
             source,
         }
     }
@@ -2782,8 +3177,8 @@ mod tests {
         assert_eq!(
             document["data"]["steps"],
             serde_json::json!([
-                { "action": "subscribe", "step": 1, "operation": "pay.customers.create", "state": "replayed", "code": null, "source": "replayed" },
-                { "action": "subscribe", "step": 2, "operation": "pay.subscriptions.create", "state": "diverged", "code": null, "source": null },
+                { "action": "subscribe", "step": 1, "operation": "pay.customers.create", "state": "replayed", "trail": [], "code": null, "source": "replayed" },
+                { "action": "subscribe", "step": 2, "operation": "pay.subscriptions.create", "state": "diverged", "trail": [], "code": null, "source": null },
             ])
         );
     }

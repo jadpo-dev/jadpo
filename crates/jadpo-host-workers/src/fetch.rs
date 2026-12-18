@@ -35,7 +35,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use jadpo_drivers::package::{Fetch, FetchError, Opened};
+use jadpo_drivers::package::{Fetch, FetchError, Opened, TOO_LONG};
 use jadpo_runtime::provider::{MOST_ANSWER, Reading, Request, Response};
 use jadpo_runtime::stream::{Chunk, Coming};
 use jadpo_runtime::{LocalFuture, Outbound};
@@ -302,7 +302,7 @@ async fn whole(answer: &web_sys::Response, limit: usize) -> Result<Vec<u8>, Fetc
     while let Some(bytes) = piece(&reader).await? {
         if read.len() + bytes.len() > limit {
             let _ = reader.cancel();
-            return Err(FetchError::NoAnswer("an answer too long".into()));
+            return Err(FetchError::NoAnswer(TOO_LONG.into()));
         }
         read.extend_from_slice(&bytes);
     }
@@ -424,7 +424,7 @@ impl Outbound for WorkersOutbound {
         limit: usize,
         timeout_ms: u64,
     ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
-        self.exchange(url, None, &[], limit, timeout_ms)
+        self.answer(url, None, &[], limit, timeout_ms)
     }
 
     /// A `GET` with the runtime's own headers (chunk N1): GitHub's API,
@@ -436,7 +436,22 @@ impl Outbound for WorkersOutbound {
         limit: usize,
         timeout_ms: u64,
     ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
-        self.exchange(url, None, headers, limit, timeout_ms)
+        self.answer(url, None, headers, limit, timeout_ms)
+    }
+
+    /// A client's metadata document (area 8, "Clients named by a metadata
+    /// document"; chunk V9b): a `GET` under the same guards, asking for
+    /// JSON, with the answer's headers.
+    fn get_document<'a>(
+        &'a self,
+        url: &'a str,
+        limit: usize,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<jadpo_runtime::Document, String>> {
+        Box::pin(async move {
+            let accept = [("accept", "application/json".to_string())];
+            self.exchange(url, None, &accept, limit, timeout_ms).await
+        })
     }
 
     /// A sign-in provider's token endpoint (area 8, "Providers"; chunk
@@ -448,7 +463,21 @@ impl Outbound for WorkersOutbound {
         limit: usize,
         timeout_ms: u64,
     ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
-        self.exchange(url, Some(form), &[], limit, timeout_ms)
+        self.answer(url, Some(form), &[], limit, timeout_ms)
+    }
+
+    /// An OAuth grant's token and revocation endpoints (area 11,
+    /// "Connecting"; chunk K12): the same guards, sent once, with the
+    /// runtime's own headers, the client's HTTP Basic among them.
+    fn post_form_with<'a>(
+        &'a self,
+        url: &'a str,
+        form: &'a str,
+        headers: &'a [(&'a str, String)],
+        limit: usize,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
+        self.answer(url, Some(form), headers, limit, timeout_ms)
     }
 }
 
@@ -493,9 +522,8 @@ impl Fetch for WorkersOutbound {
 }
 
 impl WorkersOutbound {
-    /// A `GET` of `url`, or with `form` a `POST` of it, under the guards,
-    /// with `headers` besides its own.
-    fn exchange<'a>(
+    /// [`WorkersOutbound::exchange`]'s status and body.
+    fn answer<'a>(
         &'a self,
         url: &'a str,
         form: Option<&'a str>,
@@ -503,6 +531,22 @@ impl WorkersOutbound {
         limit: usize,
         timeout_ms: u64,
     ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
+        Box::pin(async move {
+            let (status, _, body) = self.exchange(url, form, headers, limit, timeout_ms).await?;
+            Ok((status, body))
+        })
+    }
+
+    /// A `GET` of `url`, or with `form` a `POST` of it, under the guards,
+    /// with `headers` besides its own; its status, headers and body.
+    fn exchange<'a>(
+        &'a self,
+        url: &'a str,
+        form: Option<&'a str>,
+        headers: &'a [(&'a str, String)],
+        limit: usize,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<jadpo_runtime::Document, String>> {
         Box::pin(async move {
             let parsed =
                 web_sys::Url::new(url).map_err(|_| format!("`{url}` is not an address"))?;
@@ -562,7 +606,7 @@ impl WorkersOutbound {
                 went.set(true);
                 let answer = send(&request, &abort, place).await?;
                 let body = whole(&answer, limit.min(MOST_ANSWER)).await?;
-                Ok::<_, FetchError>((answer.status(), body))
+                Ok::<_, FetchError>((answer.status(), self::headers(&answer), body))
             };
             match within(timeout_ms, exchange).await {
                 Some(Ok(done)) => Ok(done),

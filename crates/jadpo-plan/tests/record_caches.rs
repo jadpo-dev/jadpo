@@ -1,11 +1,12 @@
-//! An entity's record cache in the plan (area 5, "A record cache"; chunk
-//! Q9b): a route's read of one record by `id` keeps it under its entity
-//! alone, every caller's copy, filled by a read of the record by `id`
+//! An entity's record cache in the plan (area 5, "A record cache"; chunks
+//! Q9b and Q15): a route's read of one record by `id` keeps it apart by
+//! its `id`, every caller's copy, filled by a read of the record by `id`
 //! with no policy, which each read applies to the copy by its grants; a
 //! copy holds no sensitive field; and every write of the entity clears
-//! it, whether or not a route reads it.
+//! the copy of the record it wrote, whether or not a route reads it.
 
 use jadpo_db::{Database, File, Layout, Project};
+use jadpo_std::caches::{Apart, By, ClearApart};
 use jadpo_std::policy::{CallerPart, RecordGrant};
 use jadpo_std::read::Cardinality;
 use jadpo_std::redis::{Element, Given};
@@ -180,7 +181,20 @@ fn a_read_of_one_record_by_id_is_kept_whole_but_for_its_sensitive_field() {
     let cache = route.cache.as_ref().expect("a cache");
     assert_eq!(cache.store, "cache");
     assert_eq!(cache.keep_ms, 3_600_000);
-    assert_eq!(cache.tags, ["Note"], "its entity alone");
+    assert!(
+        cache.tags.is_empty(),
+        "nothing read whole: {:?}",
+        cache.tags
+    );
+    assert_eq!(
+        cache.apart.as_deref(),
+        Some(&Apart {
+            entity: "Note".into(),
+            fields: vec!["id".into()],
+            by: By::Record,
+        }),
+        "kept apart by `id`"
+    );
     assert!(cache.key.starts_with("Note records "), "{}", cache.key);
     let records = cache.records.as_ref().expect("read as a record");
     let kept: Vec<&str> = records
@@ -224,7 +238,7 @@ fn a_read_of_one_record_by_id_is_kept_whole_but_for_its_sensitive_field() {
 }
 
 #[test]
-fn every_write_of_the_entity_clears_its_record_cache() {
+fn every_write_of_the_entity_clears_the_copy_of_the_record_it_wrote() {
     let plan = planned();
     let renames: Vec<_> = plan
         .writes()
@@ -236,5 +250,44 @@ fn every_write_of_the_entity_clears_its_record_cache() {
         assert_eq!(write.plan.clears.len(), 1, "{:?}", write.plan.clears);
         assert_eq!(write.plan.clears[0].store, "cache");
         assert_eq!(write.plan.clears[0].tags, ["Note"]);
+        assert_eq!(
+            write.plan.clears[0].apart,
+            [ClearApart {
+                entity: "Note".into(),
+                fields: vec!["id".into()],
+            }]
+        );
+        // Its statement reads the `id` it replaces, locked, and gives it
+        // back after the record.
+        assert!(
+            write.plan.sql.contains(
+                "FROM (SELECT \"id\" AS \"jadpo before id\" FROM \"note\" WHERE \"id\" = $"
+            ) && write
+                .plan
+                .sql
+                .contains("FOR NO KEY UPDATE) AS \"jadpo before\""),
+            "{}",
+            write.plan.sql
+        );
+        assert!(
+            write
+                .plan
+                .sql
+                .ends_with(", \"jadpo before\".\"jadpo before id\""),
+            "{}",
+            write.plan.sql
+        );
+        assert_eq!(write.plan.apart.len(), 1);
+        assert_eq!(write.plan.apart[0].field, "id");
+        assert_eq!(
+            write.plan.apart[0].after,
+            Some(0),
+            "the record's first column"
+        );
+        assert_eq!(
+            write.plan.apart[0].before,
+            Some(4),
+            "after the record's four columns"
+        );
     }
 }

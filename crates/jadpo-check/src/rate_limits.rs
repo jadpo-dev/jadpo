@@ -396,10 +396,12 @@ pub fn store_plan(db: &dyn Db, project: Project) -> Option<RateLimitStore> {
 fn described(kind: ConnectionKind) -> &'static str {
     match kind {
         ConnectionKind::Postgres => "a PostgreSQL database",
+        ConnectionKind::D1 => "a D1 database",
         ConnectionKind::Files => "a store of files",
         ConnectionKind::Smtp => "an SMTP server",
         ConnectionKind::Model => "a model server",
         ConnectionKind::CloudflareQueue => "a Cloudflare queue",
+        ConnectionKind::Kafka => "a Kafka topic",
         ConnectionKind::SignIn => "a sign-in provider",
         ConnectionKind::Webhook => "a webhook's address",
         ConnectionKind::Package => "a package's connection",

@@ -15,7 +15,7 @@ use jadpo_std::Num;
 use jadpo_sql::table;
 
 use crate::schema::{
-    Allows, Bounds, Change, Check, Column, Holds, Schema, Store, Table, Unique, changes,
+    Allows, Bounds, Change, Check, Column, Holds, Schema, Store, Table, TotalHeld, Unique, changes,
 };
 
 /// A decision a change needs before its SQL can be written.
@@ -30,7 +30,8 @@ pub struct Needed {
     pub kind: NeededKind,
     /// A refit only Jadpo can carry out: one for a new `pattern:`, whose
     /// stored values SQL can't find, since PostgreSQL's regular
-    /// expressions aren't Jadpo's (chunk Q3). `jadpo migrate apply` reads
+    /// expressions aren't Jadpo's (chunk Q3), and any on D1 (chunk Q20e).
+    /// `jadpo migrate apply` reads
     /// every stored value in batches, checks it with the field's rules and
     /// replaces those they refuse with the backfill, worked out in Jadpo.
     pub in_jadpo: bool,
@@ -101,10 +102,14 @@ pub enum Decided {
     /// A computed backfill with an operation that has no SQL form (chunk
     /// 5.6b2): `jadpo migrate apply` reads each batch's `reads` columns,
     /// works the values out in Jadpo with the code whose digest is `code`,
-    /// and writes them back.
+    /// and writes them back. `held` names each rule across the entity's
+    /// fields each record it would write is first held to (chunk Q18),
+    /// `Course.enough_seats`, which puts even a backfill with a SQL form
+    /// here, since only Jadpo holds a record to every rule.
     InJadpo {
         reads: Vec<String>,
         code: String,
+        held: Vec<String>,
     },
     Retired,
     /// A retired column or table goes for good, its data with it.
@@ -623,6 +628,14 @@ pub fn decisions_needed(before: &Schema, after: &Schema) -> Vec<Needed> {
         // nothing to decide, and its new ones are filled from them.
         let converts = was.is_none() && !now.retired && retyped(old, new, &field);
         let kind = match was {
+            // A record's version starts at 1, with nothing to decide (area
+            // 6, "A change made from an old copy"; chunk Q16).
+            None if now.version => continue,
+            // A total starts at 0, and is worked out from the records it
+            // counts; so does its currency's column, at its one currency
+            // (area 5, "Totals the runtime keeps"; chunk Q17).
+            None if now.default.is_some() && !now.retired => continue,
+            Some(was) if now.total.is_some() && !now.retired && was.total != now.total => continue,
             None if converts && !now.sealed => NeededKind::Backfill,
             None if !now.nullable && !now.sealed => NeededKind::Backfill,
             Some(was) if !was.retired && now.retired && retyped(old, new, &field) => continue,
@@ -640,7 +653,15 @@ pub fn decisions_needed(before: &Schema, after: &Schema) -> Vec<Needed> {
             entity: entity.clone(),
             field,
             kind,
-            in_jadpo: kind == NeededKind::Refit && was.is_some_and(|was| adds_pattern(was, now)),
+            // On D1 every refit is worked out in Jadpo: SQLite keeps a
+            // decimal as text, which no SQL compares as a number, and a
+            // backfill there is worked out in Jadpo anyway (chunk Q20e).
+            in_jadpo: kind == NeededKind::Refit
+                && (was.is_some_and(|was| adds_pattern(was, now))
+                    || after
+                        .stores
+                        .get(store)
+                        .is_some_and(crate::sqlite::is_sqlite)),
             converts,
         };
         // A field stored in two columns (an amount of money, area 19) is
@@ -785,6 +806,13 @@ pub fn rules_check_name(table: &str, column: &str) -> String {
     crate::schema::object_name(&[table, column], "rules")
 }
 
+/// The name of the check holding the bound of the total the column
+/// `column` of `table` keeps (chunk Q17): `project_todo_count_total`, so a
+/// write it refuses is told from a check Jadpo should have kept to.
+pub fn total_check_name(table: &str, column: &str) -> String {
+    crate::schema::object_name(&[table, column], jadpo_std::write::TOTAL_CHECK_SUFFIX)
+}
+
 /// What SQL can test of what `column` allows, by its type (area 5, "A
 /// field's rules in the database"; chunk Q3c): a text's variants and
 /// lengths, a number's bounds, bytes' lengths. Never a pattern, since
@@ -889,7 +917,13 @@ fn set_rules_checks(latest: &Schema, out: &mut Schema) {
                 if taken.contains(column_name) {
                     continue;
                 }
-                let name = rules_check_name(table_name, column_name);
+                // A total's bound refuses a write to another record, the
+                // one it counts, which maps it (chunk Q17).
+                let name = if column.total.is_some() {
+                    total_check_name(table_name, column_name)
+                } else {
+                    rules_check_name(table_name, column_name)
+                };
                 if column.retired {
                     if let Some(check) = was
                         .and_then(|t| t.checks.get(&name))
@@ -920,10 +954,42 @@ fn set_rules_checks(latest: &Schema, out: &mut Schema) {
                         values,
                         geography: false,
                         rules: Some(bounds),
+                        rule: None,
                     },
                 ));
             }
             table.checks.extend(checks);
+            set_rule_checks(was, table);
+        }
+    }
+}
+
+/// Sets the checks holding an entity's rules across its fields on
+/// `table`, from `was`, its latest snapshot (area 5, "Rules across an
+/// entity's fields"; chunk Q14), as a field's rules are set: a new table's
+/// hold what the source asks; a rule added to a table the build before
+/// wrote waits for the next migration, since a server still on that build
+/// may write a record that breaks it; one that waited is made; and a rule
+/// that changes holds what either build allows, both conditions joined
+/// with `OR`, until the next migration carries the new one alone.
+fn set_rule_checks(was: Option<&Table>, table: &mut Table) {
+    for (name, check) in table.checks.iter_mut() {
+        let Some(rule) = check.rule.as_mut() else {
+            continue;
+        };
+        let Some(was) = was else {
+            continue;
+        };
+        let now = rule.conditions.first().cloned().unwrap_or_default();
+        match was.checks.get(name).and_then(|check| check.rule.as_ref()) {
+            None => rule.waiting = true,
+            Some(old) => {
+                if let Some(before) = old.conditions.first()
+                    && *before != now
+                {
+                    rule.conditions = vec![now, before.clone()];
+                }
+            }
         }
     }
 }
@@ -945,6 +1011,9 @@ fn table_in<'s>(schema: &'s Schema, store: &str, table: &str) -> Option<&'s Tabl
 pub struct Sql {
     /// Each store's statements, in the order they run.
     pub stores: BTreeMap<String, Vec<Statement>>,
+    /// Each D1 store's statements, written for SQLite, its `sqlite.sql`
+    /// (chunk Q20).
+    pub sqlite: BTreeMap<String, Vec<Statement>>,
 }
 
 /// One statement and what it does, in words: `add column`.
@@ -957,33 +1026,48 @@ pub struct Statement {
 impl Sql {
     /// The `postgres.sql` document.
     pub fn to_document(&self, name: &str) -> String {
-        let mut out = format!(
-            "-- {name}: written by `jadpo migrate new` from the snapshots; never edit it by hand.\n"
-        );
-        for (store, statements) in &self.stores {
-            out.push_str(&format!("\n-- store: {store}\n"));
-            for statement in statements {
-                out.push_str(&statement.sql);
-                out.push_str(";\n");
-            }
-        }
-        out
+        document(name, &self.stores)
+    }
+
+    /// The `sqlite.sql` document, for the D1 stores (chunk Q20).
+    pub fn to_sqlite_document(&self, name: &str) -> String {
+        document(name, &self.sqlite)
     }
 
     pub fn count(&self) -> usize {
-        self.stores.values().map(Vec::len).sum()
+        self.stores
+            .values()
+            .chain(self.sqlite.values())
+            .map(Vec::len)
+            .sum()
     }
 
     /// What its statements do, each kind once, in order of first use.
     pub fn summary(&self) -> Vec<&'static str> {
         let mut out: Vec<&'static str> = Vec::new();
-        for statement in self.stores.values().flatten() {
+        for statement in self.stores.values().chain(self.sqlite.values()).flatten() {
             if !out.contains(&statement.does) {
                 out.push(statement.does);
             }
         }
         out
     }
+}
+
+/// A migration's SQL document: each store's section, opened by `-- store:
+/// <name>`.
+fn document(name: &str, stores: &BTreeMap<String, Vec<Statement>>) -> String {
+    let mut out = format!(
+        "-- {name}: written by `jadpo migrate new` from the snapshots; never edit it by hand.\n"
+    );
+    for (store, statements) in stores {
+        out.push_str(&format!("\n-- store: {store}\n"));
+        for statement in statements {
+            out.push_str(&statement.sql);
+            out.push_str(";\n");
+        }
+    }
+    out
 }
 
 /// A store's section of a `postgres.sql`, as `migrate apply` runs it.
@@ -1028,6 +1112,11 @@ pub fn migration_sql(
     after: &Schema,
     decided: &dyn Fn(&Needed) -> Option<Decided>,
 ) -> Result<Sql, Vec<Refusal>> {
+    // A store on D1 takes SQL written for SQLite, its `sqlite.sql`
+    // (chunk Q20).
+    let sqlite = crate::sqlite::migration_sql(before, after, decided);
+    let before = &crate::sqlite::stores_on(before, false);
+    let after = &crate::sqlite::stores_on(after, false);
     let all = changes(before, after);
     let needed = decisions_needed(before, after);
     // Each decision worked out once: a computed backfill's is a body
@@ -1163,6 +1252,38 @@ pub fn migration_sql(
                 let need = needed
                     .iter()
                     .find(|n| &n.table == table && &n.column == column);
+                // A record's version, added to a table that may hold
+                // records: each starts at 1, as a new record does (chunk
+                // Q16), and every write sets it from then on.
+                if col.version {
+                    plan.columns.push(Statement {
+                        sql: table::add_column(
+                            table,
+                            column,
+                            &format!("{} NOT NULL DEFAULT 1", col.sql_type),
+                        ),
+                        does: "add column",
+                    });
+                    plan.columns.push(Statement {
+                        sql: table::drop_default(table, column),
+                        does: "drop default",
+                    });
+                    continue;
+                }
+                // A total, which the rows there hold as 0 until it is
+                // worked out below, and a row a server on the build before
+                // adds holds as 0 too (chunk Q17).
+                if let Some(default) = col.default.as_deref().filter(|_| !col.retired) {
+                    plan.columns.push(Statement {
+                        sql: table::add_column(
+                            table,
+                            column,
+                            &format!("{} NOT NULL DEFAULT {default}", col.sql_type),
+                        ),
+                        does: "add column",
+                    });
+                    continue;
+                }
                 plan.columns.push(Statement {
                     sql: table::add_column(
                         table,
@@ -1213,6 +1334,7 @@ pub fn migration_sql(
                         need,
                         &decided,
                         (batched.contains(store), !need.converts || !col.nullable),
+                        new.and_then(version_column),
                     );
                     plan.fill(table, filled);
                 }
@@ -1255,6 +1377,21 @@ pub fn migration_sql(
                     plan.columns.push(Statement {
                         sql: table::comment_on_column(table, column, now.comment.as_deref()),
                         does: "comment on column",
+                    });
+                }
+                // A field that becomes a total, or stops being one (chunk
+                // Q17): a row added without it starts at 0, or at nothing.
+                if was.default != now.default {
+                    plan.columns.push(Statement {
+                        sql: match &now.default {
+                            Some(default) => table::set_default(table, column, default),
+                            None => table::drop_default(table, column),
+                        },
+                        does: if now.default.is_some() {
+                            "set default"
+                        } else {
+                            "drop default"
+                        },
                     });
                 }
                 // Stored values would have to be sealed or opened one by
@@ -1324,18 +1461,20 @@ pub fn migration_sql(
                     let field =
                         need.map_or_else(|| format!("{}.{column}", entity_of(new)), Needed::key);
                     match need.and_then(decided) {
-                        Some(Decided::InJadpo { reads, code }) => plan.batches.push(Statement {
-                            sql: table::rewrite_in_jadpo(
-                                &field,
-                                table,
-                                key,
-                                column,
-                                &now.sql_type,
-                                &reads,
-                                &code,
-                            ),
-                            does: "rewrite values no longer read in batches in Jadpo",
-                        }),
+                        Some(Decided::InJadpo { reads, code, .. }) => {
+                            plan.batches.push(Statement {
+                                sql: table::rewrite_in_jadpo(
+                                    &field,
+                                    table,
+                                    key,
+                                    column,
+                                    &now.sql_type,
+                                    &reads,
+                                    &code,
+                                ),
+                                does: "rewrite values no longer read in batches in Jadpo",
+                            })
+                        }
                         _ => plan.checks.push(Statement {
                             sql: table::check_in_jadpo(&field, table, key, column),
                             does: "check stored values in batches in Jadpo",
@@ -1356,6 +1495,7 @@ pub fn migration_sql(
                             need,
                             &decided,
                             (batched.contains(store), true),
+                            new.and_then(version_column),
                         );
                         plan.fill(table, filled);
                     }
@@ -1461,6 +1601,31 @@ pub fn migration_sql(
                     // added `NOT VALID`, holding every row written from
                     // then on, and proved in a step of its own.
                     match new.checks.get(name) {
+                        // An entity's rule on a table with rows (chunk
+                        // Q14), added and proved as a field's rules are.
+                        Some(Check {
+                            rule: Some(rule), ..
+                        }) if old.is_some() => {
+                            let condition = rule.condition();
+                            plan.constraints.push(Statement {
+                                sql: table::add_condition_not_valid(table, name, &condition),
+                                does: "add check",
+                            });
+                            plan.proofs.push(Statement {
+                                sql: format!(
+                                    "{}{}: rule `{}`\n{}",
+                                    jadpo_std::migration::BREAKS_MARKER,
+                                    entity_of(Some(new)),
+                                    rule.name,
+                                    table::count_breaking(table, &condition)
+                                ),
+                                does: "count stored records its rule refuses",
+                            });
+                            plan.proofs.push(Statement {
+                                sql: table::validate_constraint(table, name),
+                                does: "check every stored record keeps its rule",
+                            });
+                        }
                         Some(check) if check.rules.is_some() && old.is_some() => {
                             let condition = rules_condition(check, new);
                             plan.constraints.push(Statement {
@@ -1626,6 +1791,136 @@ pub fn migration_sql(
             }
         }
     }
+    // Each table searched in an engine notes the records whose kept
+    // columns change, for the engine (area 16, "An engine instead of
+    // PostgreSQL"; chunk C4): a trigger made again whenever those columns
+    // change, after the function it runs, made once the store keeps the
+    // table it notes them in.
+    let stores: BTreeSet<&String> = before.stores.keys().chain(after.stores.keys()).collect();
+    for store in stores {
+        let had = searched_tables(before, store);
+        let has = searched_tables(after, store);
+        if had == has {
+            continue;
+        }
+        let plan = plans.entry(store.clone()).or_default();
+        if had.is_empty() {
+            plan.files.push(Statement {
+                sql: jadpo_sql::search::create_pending_function(),
+                does: "create the function that notes records an engine keeps",
+            });
+        }
+        for (name, kept) in &has {
+            let was = had.get(name);
+            if was == Some(kept) {
+                continue;
+            }
+            if was.is_some() {
+                plan.files.push(Statement {
+                    sql: jadpo_sql::search::drop_pending_trigger(name),
+                    does: "drop the trigger that notes records an engine keeps",
+                });
+            }
+            plan.files.push(Statement {
+                sql: jadpo_sql::search::create_pending_trigger(name, &kept.2, &kept.0, &kept.1),
+                does: "note the records an engine keeps as they change",
+            });
+        }
+        for name in had.keys() {
+            if !has.contains_key(name) && table_in(after, store, name).is_some() {
+                plan.files.push(Statement {
+                    sql: jadpo_sql::search::drop_pending_trigger(name),
+                    does: "drop the trigger that notes records an engine keeps",
+                });
+            }
+        }
+    }
+    // Each total the database keeps (area 5, "Totals the runtime keeps";
+    // chunk Q17): a function on each counted table, run by its three
+    // triggers after each statement, made again whenever what it keeps
+    // changes, and each total new or changed worked out from the records
+    // there, with the counted table locked against writes, so no record
+    // is written between the count and the trigger that keeps it.
+    let stores: BTreeSet<&String> = before.stores.keys().chain(after.stores.keys()).collect();
+    for store in stores {
+        let had = totals_kept(before, store);
+        let has = totals_kept(after, store);
+        if had == has {
+            continue;
+        }
+        let plan = plans.entry(store.clone()).or_default();
+        for (counted, kept) in &has {
+            let was = had.get(counted);
+            if was == Some(kept) {
+                continue;
+            }
+            let existed = table_in(before, store, counted).is_some();
+            let function = totals_function(counted);
+            let mut statements = Vec::new();
+            if existed {
+                statements.push(Statement {
+                    sql: table::lock_against_writes(counted),
+                    does: "lock against writes",
+                });
+            }
+            let held: Vec<jadpo_sql::totals::Kept<'_>> = kept.iter().map(kept_of).collect();
+            statements.push(Statement {
+                sql: jadpo_sql::totals::create_function(&function, &held),
+                does: "create the function that keeps its totals",
+            });
+            if was.is_none() {
+                for sql in jadpo_sql::totals::create_triggers(counted, &function) {
+                    statements.push(Statement {
+                        sql,
+                        does: "keep its totals after each statement",
+                    });
+                }
+            }
+            // Each total new or changed, worked out from the rows there.
+            for (total, (parent, column, total_held)) in held.iter().zip(kept) {
+                let same = was.is_some_and(|was| {
+                    was.iter()
+                        .any(|(p, c, h)| p == parent && c == column && h == total_held)
+                });
+                if same || !existed {
+                    continue;
+                }
+                if let Some(breaks) = total_breaks(after, store, counted, total, total_held) {
+                    statements.push(breaks);
+                }
+                statements.push(Statement {
+                    sql: jadpo_sql::totals::work_out(counted, total),
+                    does: "work the total out from the records there",
+                });
+                // A field that was optional, now a total: every row holds
+                // one once it is worked out.
+                if table_in(before, store, parent)
+                    .and_then(|t| t.columns.get(column))
+                    .is_some_and(|was| was.nullable)
+                {
+                    statements.push(Statement {
+                        sql: table::set_not_null(parent, column),
+                        does: "require a value",
+                    });
+                }
+            }
+            if existed {
+                plan.totals_locked.extend(statements);
+            } else {
+                plan.totals.extend(statements);
+            }
+        }
+        // A table no total counts any more: its function goes, with the
+        // triggers that run it.
+        for counted in had.keys() {
+            if !has.contains_key(counted) {
+                plan.totals.push(Statement {
+                    sql: jadpo_sql::totals::drop_function(&totals_function(counted)),
+                    does: "drop the function that kept its totals",
+                });
+            }
+        }
+    }
     let mut out = Sql::default();
     for (store, mut plan) in plans {
         // An extension the store's columns need now and didn't before,
@@ -1647,6 +1942,13 @@ pub fn migration_sql(
         // goes in that step too, after the proof, so a migration refused
         // there has lost nothing.
         let mut proofs = std::mem::take(&mut plan.proofs);
+        let mut totals_locked = std::mem::take(&mut plan.totals_locked);
+        if let Some(first) = totals_locked.first_mut() {
+            first.sql = table::in_a_step(
+                "keep each total of a table there before, working it out with the table locked against writes",
+                &first.sql,
+            );
+        }
         if let Some(first) = proofs.first_mut() {
             first.sql = table::in_a_step(
                 "check every stored value keeps its field's rules, locking out neither reads nor writes",
@@ -1670,7 +1972,9 @@ pub fn migration_sql(
             .chain(plan.references)
             .chain(plan.indexes)
             .chain(plan.files)
+            .chain(plan.totals)
             .chain(plan.releases)
+            .chain(totals_locked)
             .chain(proofs)
             .chain(plan.removals)
             .collect();
@@ -1678,7 +1982,107 @@ pub fn migration_sql(
             out.stores.insert(store, statements);
         }
     }
+    out.sqlite = sqlite?.stores;
     Ok(out)
+}
+
+/// Each total `schema` keeps in `store` (chunk Q17), by the table it
+/// counts, each with the table and column it is kept in, in the order of
+/// those tables' names and their columns': a retired column's too, which
+/// a server still on the build before reads, until it is dropped. Only a
+/// total whose table and counted table are both there.
+pub fn totals_kept(
+    schema: &Schema,
+    store: &str,
+) -> BTreeMap<String, Vec<(String, String, TotalHeld)>> {
+    let mut out: BTreeMap<String, Vec<(String, String, TotalHeld)>> = BTreeMap::new();
+    let Some(held) = schema.stores.get(store) else {
+        return out;
+    };
+    for (name, table) in &held.tables {
+        if !matches!(table.holds, Holds::Entity(_)) {
+            continue;
+        }
+        for (column_name, column) in &table.columns {
+            let Some(total) = &column.total else {
+                continue;
+            };
+            if !held.tables.contains_key(&total.counted) {
+                continue;
+            }
+            out.entry(total.counted.clone()).or_default().push((
+                name.clone(),
+                column_name.clone(),
+                total.clone(),
+            ));
+        }
+    }
+    out
+}
+
+/// The function keeping the totals that count `counted`.
+pub fn totals_function(counted: &str) -> String {
+    crate::schema::object_name(&["jadpo", counted], "totals")
+}
+
+fn kept_of((table, column, total): &(String, String, TotalHeld)) -> jadpo_sql::totals::Kept<'_> {
+    jadpo_sql::totals::Kept {
+        table,
+        column,
+        reference: &total.reference,
+        part: total.part.as_deref(),
+        condition: total.condition.as_deref(),
+    }
+}
+
+/// How many rows of a total's table would hold one past its bound once
+/// worked out, before it is (chunk Q17): a migration is refused while any
+/// would, by count, never a value.
+fn total_breaks(
+    schema: &Schema,
+    store: &str,
+    counted: &str,
+    total: &jadpo_sql::totals::Kept<'_>,
+    held: &TotalHeld,
+) -> Option<Statement> {
+    let table = table_in(schema, store, total.table)?;
+    let check = table
+        .checks
+        .values()
+        .find(|check| check.column == total.column && check.rules.is_some())?;
+    let bounds = check.rules.clone().unwrap_or_default();
+    // A count is never below 0, so only its `max:` can be passed; a sum's
+    // `min:` can be too.
+    if bounds.max.is_none() && (bounds.min.is_none() || total.part.is_none()) {
+        return None;
+    }
+    let keeps = table::keeps(
+        "total",
+        &table::Allowed {
+            values: &[],
+            min: bounds.min.as_deref(),
+            max: bounds.max.as_deref(),
+            min_length: None,
+            max_length: None,
+            bytes: false,
+        },
+    );
+    let field = table
+        .columns
+        .get(total.column)
+        .and_then(|c| c.field.as_deref())
+        .unwrap_or(total.column);
+    Some(Statement {
+        sql: format!(
+            "{}{}.{field}: total `{}`, {}\n{}",
+            jadpo_std::migration::BREAKS_MARKER,
+            entity_of(Some(table)),
+            held.written,
+            check.written(),
+            jadpo_sql::totals::count_breaking(counted, total, &keeps)
+        ),
+        does: "count stored records whose total would break its bound",
+    })
 }
 
 /// The columns of each entity table of `store` in `schema` whose rows
@@ -1709,6 +2113,41 @@ pub fn held_files(schema: &Schema, store: &str) -> Option<BTreeMap<String, Vec<t
         }
     }
     Some(out)
+}
+
+/// Each entity table of `store` in `schema` an engine keeps columns of
+/// (area 16, "An engine instead of PostgreSQL"; chunk C4), by table: its
+/// entity's born name, its `id` column and the kept columns, in the order
+/// they stand. Empty for a store that notes none.
+pub fn searched_tables(
+    schema: &Schema,
+    store: &str,
+) -> BTreeMap<String, (String, String, Vec<String>)> {
+    let mut out = BTreeMap::new();
+    let Some(held) = schema.stores.get(store) else {
+        return out;
+    };
+    if !held.tables.contains_key(jadpo_std::search::PENDING) {
+        return out;
+    }
+    for (name, table) in &held.tables {
+        let Holds::Entity(born) = &table.holds else {
+            continue;
+        };
+        let kept: Vec<String> = table
+            .ordered()
+            .into_iter()
+            .filter(|(_, column)| column.searched && !column.retired)
+            .map(|(name, _)| name.clone())
+            .collect();
+        let Some(id) = table.primary_key.columns.first() else {
+            continue;
+        };
+        if !kept.is_empty() {
+            out.insert(name.clone(), (born.clone(), id.clone(), kept));
+        }
+    }
+    out
 }
 
 /// What `column` holds of stored files: a `File` as its JSON, or a
@@ -1787,6 +2226,12 @@ struct Plan {
     indexes: Vec<Statement>,
     /// What counts the holders of each stored file (chunk B3).
     files: Vec<Statement>,
+    /// The function and triggers keeping the totals of a table this
+    /// migration makes, which holds no row yet (chunk Q17).
+    totals: Vec<Statement>,
+    /// Those of a table there before, each made and its totals worked out
+    /// with the table locked against writes, in a step of their own.
+    totals_locked: Vec<Statement>,
     /// What a drop lets go of, once the triggers that would count it again
     /// are made (chunk V3).
     releases: Vec<Statement>,
@@ -1911,6 +2356,16 @@ struct Filled {
     also: Vec<String>,
 }
 
+/// The column of `table` holding its records' `RecordVersion`, when it
+/// has one (chunk Q16).
+fn version_column(table: &Table) -> Option<&str> {
+    table
+        .columns
+        .iter()
+        .find(|(_, column)| column.version && !column.retired)
+        .map(|(name, _)| name.as_str())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn backfill(
     table: &str,
@@ -1920,6 +2375,7 @@ fn backfill(
     need: &Needed,
     decided: &dyn Fn(&Needed) -> Option<Decided>,
     (batched, require): (bool, bool),
+    version: Option<&str>,
 ) -> Filled {
     // A converted field that may be `none`, given `none`: its new column
     // starts empty, with nothing to fill (chunk Q3b).
@@ -1930,6 +2386,19 @@ fn backfill(
         return Filled::default();
     }
     let mut filled = filling(table, key, columns, broken, need, decided, batched);
+    // A backfill or a refit changes each record it fills, so its version
+    // moves on (area 6, "A change made from an old copy"; chunk Q16).
+    if let Some(version) = version {
+        let bump = table::version_bump(table, version);
+        for statement in filled
+            .now
+            .iter_mut()
+            .chain(filled.batches.iter_mut())
+            .chain(filled.required.iter_mut().map(|(_, statement)| statement))
+        {
+            statement.sql = table::with_bump(&statement.sql, &bump);
+        }
+    }
     filled.require = require;
     // The other columns of a value held in several, each required too
     // unless it may be `NULL`, as an object's part that may be `none` is.
@@ -1963,7 +2432,7 @@ fn filling(
         // The same steps, each batch read, worked out in Jadpo and written
         // back by `jadpo migrate apply`, and the rows written meanwhile
         // too (chunk 5.6b2).
-        (NeededKind::Backfill, Some(Decided::InJadpo { reads, code })) if key.len() == 1 => {
+        (NeededKind::Backfill, Some(Decided::InJadpo { reads, code, held })) if key.len() == 1 => {
             Filled {
                 batches: vec![Statement {
                     sql: table::backfill_in_jadpo(
@@ -1973,6 +2442,7 @@ fn filling(
                         &written,
                         &reads,
                         &code,
+                        &held,
                     ),
                     does: "fill existing rows in batches in Jadpo",
                 }],
@@ -2042,21 +2512,23 @@ fn filling(
         // values of (a new `pattern:`): every stored value read in
         // batches, checked with the field's rules now, and those they
         // refuse given the backfill's value (chunk Q3).
-        (NeededKind::Refit, Some(Decided::InJadpo { reads, code })) if key.len() == 1 => Filled {
-            batches: vec![Statement {
-                sql: table::refit_in_jadpo(
-                    &need.key(),
-                    table,
-                    &key[0],
-                    column,
-                    sql_type,
-                    &reads,
-                    &code,
-                ),
-                does: "replace values no longer allowed in batches in Jadpo",
-            }],
-            ..Filled::default()
-        },
+        (NeededKind::Refit, Some(Decided::InJadpo { reads, code, .. })) if key.len() == 1 => {
+            Filled {
+                batches: vec![Statement {
+                    sql: table::refit_in_jadpo(
+                        &need.key(),
+                        table,
+                        &key[0],
+                        column,
+                        sql_type,
+                        &reads,
+                        &code,
+                    ),
+                    does: "replace values no longer allowed in batches in Jadpo",
+                }],
+                ..Filled::default()
+            }
+        }
         // A computed refit with a SQL form, in batches by `UPDATE` of the
         // rows breaking what the field allows now (chunk Q3).
         (NeededKind::Refit, Some(Decided::Computed(value)))
@@ -2251,6 +2723,9 @@ fn rules_condition(check: &Check, def: &Table) -> String {
 
 fn add_check(table: &str, name: &str, def: &Table) -> Statement {
     let sql = match def.checks.get(name) {
+        Some(Check {
+            rule: Some(rule), ..
+        }) => table::add_condition(table, name, &rule.condition()),
         Some(check) if check.rules.is_some() => {
             table::add_condition(table, name, &rules_condition(check, def))
         }
@@ -2334,7 +2809,14 @@ fn create_table(name: &str, def: &Table) -> String {
             (
                 column,
                 def.nullable,
-                table::generated_type(&def.sql_type, def.generated.as_deref()),
+                match &def.default {
+                    // A total starts at 0 (chunk Q17).
+                    Some(default) => format!(
+                        "{} DEFAULT {default}",
+                        table::generated_type(&def.sql_type, def.generated.as_deref())
+                    ),
+                    None => table::generated_type(&def.sql_type, def.generated.as_deref()),
+                },
             )
         })
         .collect();
@@ -2383,9 +2865,13 @@ mod tests {
                     nullable: *nullable,
                     retired: *retired,
                     sealed: false,
+                    version: false,
+                    searched: false,
                     allows: None,
                     comment: None,
                     generated: None,
+                    total: None,
+                    default: None,
                 },
             );
         }
@@ -2626,6 +3112,7 @@ mod tests {
             Some(Decided::InJadpo {
                 reads: vec!["flag".into()],
                 code: "0123456789abcdef".into(),
+                held: Vec::new(),
             })
         })
         .expect("sql");
@@ -2662,6 +3149,7 @@ mod tests {
                 jadpo_std::migration::Part::Sql("LOCK TABLE \"todo\" IN SHARE ROW EXCLUSIVE MODE;".into()),
                 jadpo_std::migration::Part::Fill(jadpo_std::migration::Fill {
                     field: "Todo.rank".into(),
+                    work: jadpo_std::Work::Fill,
                     read: "SELECT \"id\", \"flag\" FROM \"todo\" WHERE \"rank\" IS NULL ORDER BY \"id\"".into(),
                     write: write.into(),
                 }),
@@ -3022,9 +3510,13 @@ mod tests {
                     nullable: true,
                     retired: false,
                     sealed: false,
+                    version: false,
+                    searched: false,
                     allows: None,
                     comment: None,
                     generated: Some(expression.into()),
+                    total: None,
+                    default: None,
                 },
             );
             table.indexes.insert(
@@ -3152,6 +3644,7 @@ mod tests {
             Some(Decided::InJadpo {
                 reads: Vec::new(),
                 code: "abc".into(),
+                held: Vec::new(),
             })
         };
         let sql = migration_sql(&before, &narrower, &decided).expect("sql");

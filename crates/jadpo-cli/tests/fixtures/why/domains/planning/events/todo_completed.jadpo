@@ -1,0 +1,6 @@
+use planning/entities { Todo }
+
+/// A todo was done.
+type TodoCompleted = Event {
+    todo_id: Todo.id
+}

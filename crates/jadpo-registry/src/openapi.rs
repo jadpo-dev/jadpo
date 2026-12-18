@@ -189,7 +189,7 @@ pub fn document() -> Value {
         "info": {
             "title": "Jadpo registry",
             "version": "v1",
-            "description": "The registry protocol (area 11, \"The registry protocol\").",
+            "description": "The registry protocol (External services, \"The registry protocol\").",
         },
         "paths": paths,
         "components": { "schemas": schemas },

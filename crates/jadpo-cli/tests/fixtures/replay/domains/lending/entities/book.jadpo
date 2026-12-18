@@ -1,0 +1,17 @@
+use lending/types { ReaderEmail }
+
+/// A book anyone may borrow.
+entity Book {
+    id: Uuid
+    title: Text {
+        max_length: 200
+    }
+    borrower: ReaderEmail?
+    code: Text?
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}

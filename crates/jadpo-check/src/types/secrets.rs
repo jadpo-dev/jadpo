@@ -180,7 +180,8 @@ pub(crate) fn sign_in_refused(base: FieldsBase, failure: bool, held: jadpo_std::
             FieldsBase::EmailMessage
             | FieldsBase::EmailPartial
             | FieldsBase::Message
-            | FieldsBase::Prompt => held == jadpo_std::Builtin::SignInToken,
+            | FieldsBase::Prompt
+            | FieldsBase::Document => held == jadpo_std::Builtin::SignInToken,
             FieldsBase::Object | FieldsBase::Input | FieldsBase::Entity => false,
         }
 }
@@ -211,10 +212,13 @@ pub(crate) fn sign_in_code_field(
             "in an email",
             "An email is kept in the outbox until it is sent.",
         )
-    } else if matches!(base, FieldsBase::Message | FieldsBase::Prompt) {
+    } else if matches!(
+        base,
+        FieldsBase::Message | FieldsBase::Prompt | FieldsBase::Document
+    ) {
         (
             "written out",
-            "A message or a prompt is text written for someone else to read.",
+            "A message, a prompt or a document is text written for someone else to read.",
         )
     } else {
         (
@@ -376,7 +380,9 @@ fn what(secret: &str) -> &'static str {
             "A key or a token is checked against its hash, `hash.sha256` of it, which is what is kept"
         }
         security::JWT => "A token is checked with `crypto.verify_jwt`",
-        security::TOTP_SECRET => "An authenticator's secret checks the codes it makes",
+        security::TOTP_SECRET => {
+            "An authenticator's secret checks the codes it makes, with `crypto.verify_totp`"
+        }
         security::ONE_TIME_CODE => {
             "A one-time code is checked when it arrives and never kept, so it can't be used again"
         }
@@ -496,6 +502,13 @@ pub(crate) fn taken_by(op: Op, slot: usize, secret: &str) -> bool {
     match (op, slot) {
         (Op::CryptoHashPassword | Op::CryptoVerifyPassword, 0) => secret == security::PASSWORD,
         (Op::CryptoVerifyJwt, 0) => secret == security::JWT,
+        // A shared secret held as data, which checks an HS256 token
+        // (chunk P10).
+        (Op::CryptoVerifyJwt, 5) => secret == security::SECRET_TEXT,
+        // A one-time code against the secret an authenticator app shares
+        // (chunk P10).
+        (Op::CryptoVerifyTotp, 0) => secret == security::ONE_TIME_CODE,
+        (Op::CryptoVerifyTotp, 1) => secret == security::TOTP_SECRET,
         // What is kept of an API key or a bearer token, to look one up by
         // (chosen in chunk 5.5r2); a password's hash is Argon2id's alone.
         (Op::HashSha256, 0) => matches!(secret, security::API_KEY | security::BEARER_TOKEN),
@@ -514,6 +527,12 @@ pub(crate) fn argument(written: &str, secret: &str, span: Span) -> Diagnostic {
         }
         security::JWT => {
             "Pass it only to `crypto.verify_jwt`, and read the claims it gives".to_string()
+        }
+        security::ONE_TIME_CODE | security::TOTP_SECRET => {
+            "Pass it only to `crypto.verify_totp`, and act on whether the code holds".to_string()
+        }
+        security::SECRET_TEXT => {
+            "Pass it only as `crypto.verify_jwt`'s `secret:`, or compare it with `==`".to_string()
         }
         _ => "Compare it with `==` or pass it on as itself, never into another value".to_string(),
     };

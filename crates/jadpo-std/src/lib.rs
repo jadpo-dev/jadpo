@@ -59,6 +59,7 @@ pub mod across;
 pub mod ai;
 pub mod audit;
 pub mod batch;
+pub mod bot_check;
 mod builtin;
 pub mod caches;
 pub mod canonical;
@@ -68,6 +69,7 @@ mod connection_url;
 pub mod connections;
 pub mod constant;
 pub mod database_tls;
+pub mod documents;
 pub mod email;
 pub mod email_health;
 pub mod embed;
@@ -81,14 +83,18 @@ pub mod geography;
 pub mod http;
 mod isolation;
 pub mod jadpo_text;
+pub mod kafka;
 mod literal;
 mod locale;
 pub mod migration;
 pub mod money;
 pub mod names;
 mod num;
+pub mod oauth;
 mod operations;
+pub mod other_names;
 pub mod outgoing;
+pub mod path_ids;
 pub mod percentage;
 pub mod policy;
 pub mod privacy;
@@ -103,7 +109,9 @@ mod rules;
 mod runtime_plan;
 pub mod schedule;
 pub mod search;
+pub mod services;
 pub mod sphere;
+pub mod sqlite;
 pub mod standard;
 pub mod steps;
 pub mod subscriber;
@@ -123,20 +131,21 @@ pub use constant::{Constant, Hidden};
 pub use enums::{
     Access, AuditBy, AuditChange, AuthenticationMethod, AuthenticationStrength, BatchState,
     ClientAddressSource, CodeForm, ComponentStyle, Confirmation, CsvFormat, DeployTarget, Driver,
-    Dst, ERASED_AT, EntityChange, Erasure, FieldAccess, FieldChange, Generated, HttpMethod,
-    Idempotency, IndexKind, InvalidDay, LOCALE, MembershipScope, MoneyDisplay, MoneyPrecision,
-    MoneySign, Month, NormalForm, OnDelete, PrivacyRequestKind, PrivacyRequestSource,
-    ProviderEnvironment, RateLimitKey, Rounding, RouteAuthentication, ScheduleTrigger,
-    SearchLanguage, SignInMethod, SignInRefusal, SuccessStatus, Tenancy, TextDirection, TextFormat,
-    TranslationReview, Trigger, UuidVersion, VectorDistance, Weekday, ZONE, enums, variant_ordinal,
+    Dst, ERASED_AT, EntityChange, Erasure, FieldAccess, FieldChange, FlagKey, Generated,
+    HttpMethod, Idempotency, IndexKind, InvalidDay, LOCALE, MembershipScope, MoneyDisplay,
+    MoneyPrecision, MoneySign, Month, NormalForm, OnDelete, PrivacyRequestKind,
+    PrivacyRequestSource, ProviderEnvironment, RateLimitKey, Rounding, RouteAuthentication,
+    SaslMechanism, ScheduleTrigger, SearchLanguage, SignInMethod, SignInRefusal, SuccessStatus,
+    Tenancy, TextDirection, TextEncoding, TextFormat, TotpAlgorithm, TranslationReview, Trigger,
+    UuidVersion, VectorDistance, Weekday, ZONE, enums, variant_ordinal,
 };
 pub use format::{BuiltinFormat, Component, FormatLength, FormatPart, TimeFormatSpec};
 pub use isolation::Isolation;
 pub use literal::Literal;
 pub use locale::{LocalePlan, locale_ordinal};
 pub use migration::{
-    BACKFILL_MARKER, Batches, CHECK_MARKER, FILL_MARKER, IN_JADPO, Migration, REWRITE_MARKER,
-    STEP_MARKER, Step, Work,
+    BACKFILL_MARKER, Batches, CHECK_MARKER, CHECKED_IN_JADPO, FILL_MARKER, IN_JADPO, Migration,
+    REWRITE_MARKER, REWRITTEN_IN_JADPO, STEP_MARKER, Step, Work,
 };
 pub use money::{CURRENCIES, CURRENCY, MONEY_FIELDS};
 pub use num::{Num, compare_exact};

@@ -181,6 +181,10 @@ pub enum Answer {
     RetryAfter(u64),
     /// The connection's credential or settings were refused.
     Misconfigured,
+    /// An answer read whole that was longer than the most an answer may
+    /// be, [`crate::provider::MOST_ANSWER`] (chunk C6c): reading it again
+    /// gives the same, so the call's site faults, naming its operation.
+    TooLong,
     /// A provider operation's generated default (area 11, "Tests and
     /// fakes"; chunk 7.2d): what a package's fake answers a call nothing
     /// scripted, made by the call's site from the operation's output type,
@@ -209,6 +213,7 @@ impl std::fmt::Debug for Answer {
             Answer::TimedOut => f.write_str("TimedOut"),
             Answer::RetryAfter(millis) => f.debug_tuple("RetryAfter").field(millis).finish(),
             Answer::Misconfigured => f.write_str("Misconfigured"),
+            Answer::TooLong => f.write_str("TooLong"),
             #[cfg(feature = "testing")]
             Answer::Generated => f.write_str("Generated"),
             #[cfg(feature = "testing")]
@@ -240,6 +245,9 @@ pub enum Source {
     /// A package's fake, answering from the operation's recording with its
     /// placeholders filled (chunk 7.2d2).
     Recording,
+    /// A service Jadpo runs beside the app, which `jadpo dev` started
+    /// (area 11, "Services"; chunk K11).
+    Service,
 }
 
 impl Source {
@@ -253,6 +261,7 @@ impl Source {
             Source::Generated => "generated",
             Source::Sandbox => "sandbox",
             Source::Recording => "recording",
+            Source::Service => "service",
         }
     }
 }
@@ -288,6 +297,37 @@ pub trait Capability {
     /// stands in for, a mail package's included (area 13, "One fake per
     /// capability"; chunk 7.3c).
     fn catches_mail(&self) -> bool {
+        false
+    }
+
+    /// Whether it catches each event published through its connection in
+    /// place of sending it, as a test's host and `jadpo dev` do: then an
+    /// event a package would publish is handed to it whole, as a webhook's
+    /// is, rather than sent through the package's mapped operation (area
+    /// 12, "In development and tests nothing leaves"; chunk J5b).
+    fn catches_published(&self) -> bool {
+        false
+    }
+
+    /// Whether it stands for a search engine whose place PostgreSQL's own
+    /// search takes, as in `jadpo dev` and tests (area 16, "An engine
+    /// instead of PostgreSQL"; chunk C4): the engine is asked nothing and
+    /// kept up to date with nothing.
+    fn searches_on_postgres(&self) -> bool {
+        false
+    }
+
+    /// Whether it answers every render of a document with the placeholder
+    /// PDF, as `jadpo dev` and tests do (area 13, "Documents"; chunk C6b):
+    /// the provider is asked nothing.
+    fn renders_placeholder_documents(&self) -> bool {
+        false
+    }
+
+    /// Whether it is the local driver of bot checks, which passes every
+    /// check in development and tests, in place of the package that makes
+    /// them (area 16, "Bot protection"; chunk C5).
+    fn checks_bots(&self) -> bool {
         false
     }
 
@@ -389,6 +429,14 @@ pub trait Capability {
         let _ = (connection, operation);
         Vec::new()
     }
+
+    /// Told that its answer to `call`, `answer` as it was sent, is one the
+    /// call's operation couldn't decode (area 11, "What a release shows";
+    /// chunk R10b): a contract run's sandbox keeps it, for its shape to be
+    /// reported when the app opts in. Every other driver ignores it.
+    fn undecodable(&self, call: &Call, answer: &Rc<str>) {
+        let _ = (call, answer);
+    }
 }
 
 /// What a store gives of its own addresses (area 16, "The S3 driver"): each
@@ -485,7 +533,7 @@ pub enum Ended {
 impl Ended {
     pub(crate) fn of(answer: &Answer) -> Ended {
         match answer {
-            Answer::Value(_) | Answer::Wire(_) => Ended::Answered,
+            Answer::Value(_) | Answer::Wire(_) | Answer::TooLong => Ended::Answered,
             Answer::Failed(code) => Ended::Failed(code.clone()),
             Answer::Unavailable | Answer::RetryAfter(_) => Ended::Unavailable,
             Answer::Unknown | Answer::TimedOut => Ended::Unknown,
@@ -738,6 +786,10 @@ pub struct Faked<H> {
     /// own, and those stores (area 13; chunk Q10).
     stores: Vec<String>,
     records: crate::redis::MemoryStores,
+    /// The topics a test reads, each through the consumer it gives (chunk
+    /// L2g). Never the wrapped host's: `jadpo dev` and a test read no
+    /// topic otherwise.
+    consumers: Vec<(String, Rc<dyn crate::receiving::Consumer>)>,
 }
 
 #[cfg(feature = "testing")]
@@ -764,7 +816,19 @@ impl<H: Host> Faked<H> {
             memory: crate::caches::MemoryCaches::default(),
             stores: Vec::new(),
             records: crate::redis::MemoryStores::default(),
+            consumers: Vec::new(),
         }
+    }
+
+    /// Reads the Kafka connection `connection`'s topic through `consumer`
+    /// (chunk L2g): a test's, over the Kafka double or a real broker.
+    pub fn with_consumer(
+        mut self,
+        connection: &str,
+        consumer: Rc<dyn crate::receiving::Consumer>,
+    ) -> Faked<H> {
+        self.consumers.push((connection.to_string(), consumer));
+        self
     }
 
     /// Keeps the records of each entity in Redis in `connections` in
@@ -853,6 +917,10 @@ impl<H: Host> Host for Faked<H> {
 
     fn call_log(&self) -> Option<&dyn crate::call_log::CallLog> {
         self.host.call_log()
+    }
+
+    fn service_address(&self, connection: &str) -> Option<String> {
+        self.host.service_address(connection)
     }
 
     fn keeps_timelines(&self) -> bool {
@@ -984,6 +1052,13 @@ impl<H: Host> Host for Faked<H> {
             return Some(Rc::new(self.records.of(connection)));
         }
         self.host.records(connection)
+    }
+
+    fn consumer(&self, connection: &str) -> Option<Rc<dyn crate::receiving::Consumer>> {
+        self.consumers
+            .iter()
+            .find(|(name, _)| name == connection)
+            .map(|(_, consumer)| Rc::clone(consumer))
     }
 }
 

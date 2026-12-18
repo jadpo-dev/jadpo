@@ -13,7 +13,8 @@
 //! `"{Text}"`, `"{Instant}"`. What a generated value can't stand in for
 //! is kept as sent: a field the provider sends in an encoding of its own
 //! (`wire:`, or its `decode:` and `encode:`), and the whole answer of an
-//! operation with `wire_output:`, which its decoders read; a value whose
+//! operation with `wire_output:`, which its decoders read, or of one that
+//! reads its whole answer as `Bytes`, its Base64 (chunk C6c); a value whose
 //! type's rules no generated value keeps (a pattern); booleans, `null`,
 //! an enum's spellings and a map's keys. Reading one fills each
 //! placeholder with a generated value of its type ([`filled`]), as the
@@ -106,8 +107,11 @@ pub fn kept(
         .map_or(op.output, |(wire, _)| Some(*wire))
         .and_then(|number| json.codec_of(number));
     let value = match (codec, &op.decode) {
-        // An operation's own decoder reads the whole answer as sent.
+        // An operation's own decoder reads the whole answer as sent; and
+        // an answer read whole is a file's bytes, which no generated
+        // value stands in for (chunk C6c).
         (Some(_), Some(_)) => at.clone(),
+        (Some(_), None) if op.whole => at.clone(),
         (Some(codec), None) => placeholders(&json.codecs, codec, at, making),
         (None, _) => J::Null,
     };

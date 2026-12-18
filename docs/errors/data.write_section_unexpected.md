@@ -265,7 +265,7 @@ error: `Item.archive` takes no `set:`
    |
 18 |         set: {
    |         ^^^ not a section here
-  reason: `Item.archive` is a lifecycle transition: the fields it changes are fixed in the lifecycle's `set:`, so it takes only `conflict:`.
+  reason: `Item.archive` is a lifecycle transition: the fields it changes are fixed in the lifecycle's `set:`, so it takes only `expected_version:` and `conflict:`.
   next: Remove `set: ...` (agent)
   fix:
     18 - set: {

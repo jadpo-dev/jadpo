@@ -41,6 +41,7 @@ pub mod encoding;
 mod event;
 pub mod geo;
 pub mod hash;
+pub mod icalendar;
 pub mod integer;
 pub mod json;
 pub mod jwt;
@@ -55,6 +56,7 @@ pub mod media;
 pub mod money;
 pub mod ops;
 pub mod order;
+pub mod phones;
 pub mod postal;
 pub mod present;
 pub mod prompt;
@@ -304,6 +306,11 @@ pub fn run(
         (Op::WebResolve, [base, relative]) => web::resolve(base, relative),
         (Op::WebWithQuery, [url, entries]) => web::with_query(url, entries),
         (Op::WebCidrContains | Op::WebResolve | Op::WebWithQuery, _) => Err(Fault::Shape),
+        // What a phone number is (area 19, "Phone numbers").
+        (Op::PhonesCallingCode, [number]) => phones::calling_code(number),
+        (Op::PhonesKind, [number]) => phones::kind(number),
+        (Op::PhonesRegion, [number]) => phones::region(number),
+        (Op::PhonesCallingCode | Op::PhonesKind | Op::PhonesRegion, _) => Err(Fault::Shape),
         // A UK postcode's parts (area 19, "A UK postcode's parts").
         (Op::PostalArea, [postcode]) => postal::area(postcode),
         (Op::PostalDistrict, [postcode]) => postal::district(postcode),
@@ -440,6 +447,9 @@ pub fn run(
             Ok(bytes_value(&[&first[..], &second[..]].concat()))
         }
         (Op::BytesConcat, _) => Err(Fault::Shape),
+        // A calendar file (area 19, "Calendar files").
+        (Op::IcalendarWrite, [events, stamp]) => icalendar::write(events, stamp),
+        (Op::IcalendarWrite, _) => Err(Fault::Shape),
         // The encodings (area 19, "Encodings"): decoding fails `malformed`.
         (Op::EncodingToBase64, [Value::Bytes(bytes)]) => {
             Ok(Value::text(&encoding::to_base64(bytes)))
@@ -548,7 +558,8 @@ pub fn run(
             | Op::CryptoVerifyHmac
             | Op::CryptoVerifyJwt
             | Op::CryptoVerifyPassword
-            | Op::CryptoVerifySignature,
+            | Op::CryptoVerifySignature
+            | Op::CryptoVerifyTotp,
             _,
         ) => Err(Fault::Shape),
         (
@@ -962,8 +973,15 @@ mod tests {
                 | Op::CryptoVerifyHmac
                 | Op::CryptoVerifyJwt
                 | Op::CryptoVerifyPassword
-                | Op::CryptoVerifySignature => continue,
+                | Op::CryptoVerifySignature
+                | Op::CryptoVerifyTotp => continue,
                 Op::BytesConcat => vec![bytes.clone(), bytes.clone()],
+                // An empty calendar, the one file the table's sample
+                // values make; `icalendar`'s own tests write events.
+                Op::IcalendarWrite => vec![
+                    Value::Map(std::rc::Rc::new(std::collections::BTreeMap::new())),
+                    Value::Instant(0),
+                ],
                 Op::EncodingToBase64
                 | Op::EncodingToBase64url
                 | Op::EncodingToHex
@@ -1123,6 +1141,9 @@ mod tests {
                 | Op::PostalSector
                 | Op::PostalSubDistrict
                 | Op::PostalUnit => vec![Value::text("SW1A 1AA")],
+                Op::PhonesCallingCode | Op::PhonesKind | Op::PhonesRegion => {
+                    vec![Value::text("+447400123456")]
+                }
                 Op::NamesRegistryPart => vec![Value::text("AcmeCouriers")],
                 Op::SemverSatisfies => vec![
                     semver::read_version("1.2.3").expect("a version"),

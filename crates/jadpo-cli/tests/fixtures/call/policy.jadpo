@@ -1,0 +1,7 @@
+use planning
+
+policy {
+    actions: {
+        planning.check_phrase: [Access.public]
+    }
+}

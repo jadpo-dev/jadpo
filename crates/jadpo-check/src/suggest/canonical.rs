@@ -283,6 +283,15 @@ impl<'a> Canon<'a> {
                 C::Tag("build", parts)
             }
             Expr::List { items } => C::Tag("list", items.iter().map(|id| self.site(*id)).collect()),
+            // A map is in the order of its keys, however it is written.
+            Expr::Map { entries } => {
+                let mut parts: Vec<C> = entries
+                    .iter()
+                    .map(|(key, value)| C::Tag("entry", vec![self.site(*key), self.site(*value)]))
+                    .collect();
+                parts.sort_by_key(C::render);
+                C::Tag("map", parts)
+            }
             Expr::Binary { op, lhs, rhs } => {
                 let (lhs, rhs) = (self.site(*lhs), self.site(*rhs));
                 binary(*op, lhs, rhs)
@@ -312,7 +321,7 @@ impl<'a> Canon<'a> {
                 }
             }
             Expr::Config { field } => C::Name(vec!["config".into(), last(field)]),
-            Expr::Flag { flag } => C::Name(vec!["flags".into(), last(flag)]),
+            Expr::Flag { flag, .. } => C::Name(vec!["flags".into(), last(flag)]),
             Expr::Stored { field } => C::Name(vec![field.written().to_string()]),
             Expr::Inline { params, body } => {
                 let mut parts: Vec<C> = params
@@ -368,6 +377,7 @@ impl<'a> Canon<'a> {
             Callee::Translation(key) => format!("translations.{key}"),
             Callee::Caller(kind) => format!("{kind:?}"),
             Callee::Session(op) => format!("{op:?}"),
+            Callee::Webhooks { entity, op } => format!("{}.{}", entity.written(), op.name()),
             Callee::Batch(
                 op @ (jadpo_std::batch::BatchOp::Read(format)
                 | jadpo_std::batch::BatchOp::Write(format)),
@@ -376,6 +386,7 @@ impl<'a> Canon<'a> {
             }
             Callee::Batch(op) => format!("batches.{}", op.name()),
             Callee::Files { connection, op } => format!("{connection}.{}", op.name()),
+            Callee::Pdf { .. } => "documents.pdf".into(),
             Callee::AdvanceClock => "clock.advance".into(),
             Callee::Telemetry(jadpo_std::telemetry::Recording::Note { .. }) => {
                 "telemetry.note".into()

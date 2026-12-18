@@ -1,0 +1,4 @@
+/// A pass phrase to check.
+type PhraseForm = Input {
+    phrase: Password
+}

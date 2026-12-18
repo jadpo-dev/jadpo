@@ -44,8 +44,10 @@ mod keys;
 
 pub(crate) use batches::batch_fields;
 pub(crate) use identity::sign_in_object_fields;
+mod document;
 mod known;
 mod lower;
+mod map_literals;
 mod matching;
 mod numbers;
 mod ops;
@@ -145,6 +147,11 @@ pub struct Checked {
     pub streams: Vec<String>,
     /// How many `ai.embed` and `ai.embed_all` calls it makes (chunk 5.5v4).
     pub embeds: u32,
+    /// Each `from:` walking a provider's list whose item type has no `id`
+    /// a run could take its items one at a time by (area 12, "Items that
+    /// make outside calls"; chunk J6): refused by `file_run_problems`
+    /// once the project knows `each:`'s action makes outside calls.
+    pub unkeyed_lists: Vec<UnkeyedList>,
     /// For a function, action or library function: its name
     /// (`library.function` for a library's) and the failures that can
     /// leave it.
@@ -157,6 +164,18 @@ pub struct Checked {
     pub body: std::sync::Arc<jadpo_graph::body::Body>,
     /// What the editor's completion reads of it (area 14, "Completion").
     pub(crate) view: std::sync::Arc<BodyView>,
+}
+
+/// A provider's list walked by `from:` whose items have no `id` (chunk
+/// J6): where `from:` is, the operation, the item type and why its `id`
+/// can't be one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnkeyedList {
+    pub start: u32,
+    pub end: u32,
+    pub operation: String,
+    pub item: String,
+    pub why: String,
 }
 
 /// What the editor's completion reads of a checked body (area 14,
@@ -260,15 +279,24 @@ pub fn rule_callables<'db>(db: &'db dyn Db, file: File) -> Vec<Callable<'db>> {
     };
     let mut out = Vec::new();
     for (index, decl) in source.decls().enumerate() {
-        let Decl::TypeDecl(decl) = decl else { continue };
-        let base = decl
-            .base()
-            .map(|base| tree::written(base.syntax()))
-            .unwrap_or_default();
-        if !super::shape::FieldsBase::from_base(&base).is_some_and(super::across::has_rules) {
-            continue;
-        }
-        for rule in 0..super::across::rule_members(decl.member_list()).len() {
+        let members = match decl {
+            Decl::TypeDecl(decl) => {
+                let base = decl
+                    .base()
+                    .map(|base| tree::written(base.syntax()))
+                    .unwrap_or_default();
+                if !super::shape::FieldsBase::from_base(&base).is_some_and(super::across::has_rules)
+                {
+                    continue;
+                }
+                decl.member_list()
+            }
+            // An entity's rules across its stored fields (area 5, "Rules
+            // across an entity's fields"; chunk Q14).
+            Decl::EntityDecl(decl) => decl.member_list(),
+            _ => continue,
+        };
+        for rule in 0..super::across::rule_members(members).len() {
             out.push(Callable::new(db, file, index as u32, Some(rule as u32)));
         }
     }
@@ -350,6 +378,7 @@ pub fn typed_body<'db>(db: &'db dyn Db, project: Project, callable: Callable<'db
         generates: std::mem::take(&mut checker.generates),
         streams: std::mem::take(&mut checker.streams),
         embeds: checker.embeds,
+        unkeyed_lists: std::mem::take(&mut checker.unkeyed_lists),
         set: checker.set,
         key,
         body: std::sync::Arc::new(body),
@@ -618,6 +647,11 @@ struct Body<'a> {
     streams: Vec<String>,
     /// See [`Checked::embeds`].
     embeds: u32,
+    /// See [`Checked::unkeyed_lists`].
+    unkeyed_lists: Vec<UnkeyedList>,
+    /// Whether the `attempt` whose arms are being checked renders a PDF
+    /// (chunk C6b), which words a mapping's kind for a render.
+    rendering: bool,
     /// What resolving the body's names finds (area 1), kept apart from
     /// `out`, whose length tells the checks what is already reported, so
     /// a name error never changes what the type checks decide.
@@ -701,6 +735,8 @@ impl<'a> Body<'a> {
             generates: Vec::new(),
             streams: Vec::new(),
             embeds: 0,
+            unkeyed_lists: Vec::new(),
+            rendering: false,
             resolved: Vec::new(),
             loops: 0,
             pending_block: None,
@@ -944,6 +980,30 @@ impl Body<'_> {
             }
             // A rule across an object type's fields (area 2).
             (Decl::TypeDecl(d), Some(index)) => {
+                let rule = super::across::rule_members(d.member_list())
+                    .into_iter()
+                    .nth(index as usize)?;
+                let host = name.clone()?;
+                let rule_name = rule.name().as_ref().and_then(tree::name_text);
+                Target {
+                    syntax: rule.syntax().clone(),
+                    context: Context::Rule,
+                    word: "rule",
+                    name: rule_name.map(|r| format!("{host}.{r}")),
+                    params: None,
+                    fails: None,
+                    contract: false,
+                    result: None,
+                    body: None,
+                    constant: None,
+                    rule: Some((host, rule.condition(), d.member_list())),
+                    backfill: None,
+                }
+            }
+            // A rule across an entity's stored fields (area 5, "Rules
+            // across an entity's fields"; chunk Q14), checked as an
+            // object's is.
+            (Decl::EntityDecl(d), Some(index)) => {
                 let rule = super::across::rule_members(d.member_list())
                     .into_iter()
                     .nth(index as usize)?;
@@ -1354,9 +1414,16 @@ impl Body<'_> {
                         && member
                             .member_key()
                             .is_some_and(|key| tree::written(key.syntax()) == "fakes");
+                    // Its `grants:` (area 13, "OAuth grants"; chunk K12b).
+                    let grants = self.test
+                        && member
+                            .member_key()
+                            .is_some_and(|key| tree::written(key.syntax()) == "grants");
                     if fakes {
                         self.walk_fakes(&member);
                         self.fakes(&member);
+                    } else if grants {
+                        self.fake_grants(&member);
                     } else {
                         self.walk(|walk| walk.member(&member));
                     }
@@ -1592,6 +1659,7 @@ impl Body<'_> {
                     match name.as_str() {
                         jadpo_std::http::PASSKEY_ADDED => "a person adds a passkey",
                         jadpo_std::http::PASSKEY_REMOVED => "a person removes a passkey",
+                        jadpo_std::http::GRANT_REVOKED => "a grant's provider stops honouring it",
                         _ => "a person signs in",
                     }
                 ))

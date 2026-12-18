@@ -41,6 +41,7 @@ pub(crate) fn table(
     let limits = &jadpo_check::rate_limits::binding_connections(db, project).list;
     let packages = &jadpo_check::connections::package_connections(db, project).connections;
     let hooks = &jadpo_check::published::webhook_connections(db, project).list;
+    let kafka = jadpo_check::kafka::kafka_connections(db, project);
     let mut table: Vec<Connection> = kinds
         .iter()
         .filter(|(name, kind)| keeps(name, kind))
@@ -55,6 +56,14 @@ pub(crate) fn table(
                         }
                         jadpo_check::databases::DatabaseTls::Off => DatabaseTls::Off,
                     },
+                },
+                // Its tables as the D1 driver reads them (chunk Q20).
+                ConnectionKind::D1 => ConnectionDriver::D1 {
+                    tables: jadpo_check::data::schema(db, project)
+                        .stores
+                        .get(name)
+                        .map(jadpo_graph::sqlite::tables)
+                        .unwrap_or_default(),
                 },
                 ConnectionKind::Redis => ConnectionDriver::Redis { url: url(name) },
                 ConnectionKind::Memory => ConnectionDriver::Memory,
@@ -120,10 +129,21 @@ pub(crate) fn table(
                 }
                 ConnectionKind::CloudflareQueue => {
                     let queue = queues.iter().find(|queue| queue.name == *name)?;
-                    ConnectionDriver::CloudflareQueues(CloudflareQueue {
-                        queue: queue.queue.clone(),
-                        dead_letter_queue: queue.dead_letter_queue.clone(),
-                    })
+                    match &queue.dead_letter_queue {
+                        Some(dead_letter_queue) => {
+                            ConnectionDriver::CloudflareQueues(CloudflareQueue {
+                                queue: queue.queue.clone(),
+                                dead_letter_queue: dead_letter_queue.clone(),
+                            })
+                        }
+                        // A queue the app publishes to (chunk J5).
+                        None => ConnectionDriver::CloudflareQueueProducer(
+                            jadpo_std::publishing::QueueProducer {
+                                queue: queue.queue.clone(),
+                                binding: jadpo_std::publishing::producer_binding(name),
+                            },
+                        ),
+                    }
                 }
                 ConnectionKind::CloudflareRateLimits => ConnectionDriver::CloudflareRateLimits {
                     namespace: limits
@@ -150,6 +170,41 @@ pub(crate) fn table(
                         },
                         secret: setting(hook.secret.as_deref()?)?,
                     })
+                }
+                ConnectionKind::Kafka => {
+                    let topic = kafka.named(name).filter(|topic| topic.complete)?;
+                    let said = |written: &jadpo_check::kafka::KafkaText| match written {
+                        jadpo_check::kafka::KafkaText::Setting(field) => {
+                            setting(field).map(jadpo_std::connections::Said::Setting)
+                        }
+                        jadpo_check::kafka::KafkaText::Written(text) => {
+                            Some(jadpo_std::connections::Said::Written(text.clone()))
+                        }
+                    };
+                    let credential = match &topic.credential {
+                        Some(credential) => Some(jadpo_std::kafka::KafkaCredential {
+                            mechanism: credential.mechanism,
+                            username: said(&credential.username)?,
+                            password: setting(&credential.password)?,
+                        }),
+                        None => None,
+                    };
+                    ConnectionDriver::Kafka(Box::new(jadpo_std::kafka::KafkaPlan {
+                        brokers: said(topic.brokers.as_ref()?)?,
+                        topic: said(topic.topic.as_ref()?)?,
+                        group: match &topic.group {
+                            Some(group) => Some(said(group)?),
+                            None => None,
+                        },
+                        credential,
+                        tls: match &topic.tls {
+                            jadpo_check::databases::DatabaseTls::Roots => DatabaseTls::Roots,
+                            jadpo_check::databases::DatabaseTls::Authority(field) => {
+                                DatabaseTls::Authority(setting(field)?)
+                            }
+                            jadpo_check::databases::DatabaseTls::Off => DatabaseTls::Off,
+                        },
+                    }))
                 }
                 // A sign-in provider is identity's, read by its settings'
                 // names (area 8, "Providers"; chunk A7b).

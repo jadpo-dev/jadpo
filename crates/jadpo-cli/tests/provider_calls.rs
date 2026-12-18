@@ -142,9 +142,12 @@ provider {{
             "shared/providers/acme_couriers/v1/types/create_booking.jadpo",
             r#"/// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
     slot_id: SlotId {
         wire_name: "slotId"
+        personal: none
     }
 }
 "#
@@ -181,9 +184,11 @@ public type SlotWindow = Enum {
 public type ParcelLookup = Object {
     parcel_id: ParcelId {
         wire_name: "parcelId"
+        personal: none
     }
     with_history: Bool {
         wire_name: "withHistory"
+        personal: none
     }
 }
 "#
@@ -274,8 +279,12 @@ provider {
             "shared/providers/ledger/v1/types/new_posting.jadpo",
             r#"/// An amount to record.
 public type NewPosting = Object {
-    reference: Reference
-    pence: Coins
+    reference: Reference {
+        personal: none
+    }
+    pence: Coins {
+        personal: none
+    }
 }
 "#
             .to_string(),

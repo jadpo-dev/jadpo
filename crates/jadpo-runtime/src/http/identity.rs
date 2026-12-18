@@ -182,6 +182,14 @@ pub(crate) const TOKENS: &str = "SELECT \"id\", \"started_at\", \"ends_at\", \"s
 pub(crate) const REVOKE_TOKEN: &str =
     "DELETE FROM \"jadpo_sessions\" WHERE \"id\" = $1 AND \"csrf_verifier\" IS NULL";
 
+/// [`TOKENS`] where the app acts as an OAuth provider: never a client's
+/// access token (area 8, "Acting as an OAuth provider").
+pub(crate) const TOKENS_NO_CLIENT: &str = "SELECT \"id\", \"started_at\", \"ends_at\", \"scopes\" FROM \"jadpo_sessions\" WHERE \"principal_id\" = $1 AND \"csrf_verifier\" IS NULL AND \"client_id\" IS NULL AND \"ends_at\" > $2 ORDER BY \"started_at\", \"id\"";
+
+/// [`REVOKE_TOKEN`] where the app acts as an OAuth provider: never a
+/// client's access token.
+pub(crate) const REVOKE_TOKEN_NO_CLIENT: &str = "DELETE FROM \"jadpo_sessions\" WHERE \"id\" = $1 AND \"csrf_verifier\" IS NULL AND \"client_id\" IS NULL";
+
 /// A user's browser sessions that haven't ended, oldest first (chunk
 /// 10.13).
 pub(crate) const BROWSER_SESSIONS: &str = "SELECT \"id\", \"started_at\", \"ends_at\", \"scopes\" FROM \"jadpo_sessions\" WHERE \"principal_id\" = $1 AND \"csrf_verifier\" IS NOT NULL AND \"ends_at\" > $2 ORDER BY \"started_at\", \"id\"";
@@ -394,6 +402,7 @@ pub(crate) async fn authenticate(
         settings: started.auth(),
         route,
         json: app.json,
+        listed: started.origins().of_api(route.api),
     };
     if let Some(token) = found.cookies.first().copied() {
         let invalid = Refused {
@@ -440,6 +449,35 @@ pub(crate) async fn authenticate(
             signed,
         )
         .await;
+    }
+    // An OAuth client's access token, which only an API that takes
+    // `oauth_token` accepts (area 8, "Acting as an OAuth provider").
+    if let Some(rest) = credential.strip_prefix(jadpo_std::oauth::ACCESS_TOKEN_PREFIX)
+        && identity.oauth.is_some()
+        && accepts(AuthenticationMethod::OauthToken)
+        && let Some((secret, signed)) = secret_and_signed(rest)
+    {
+        let person = user_credential(
+            &signing,
+            ctx,
+            request,
+            AuthenticationMethod::OauthToken,
+            secret,
+            signed,
+        )
+        .await;
+        // A token no person's session holds may be one a client tied to a
+        // service got with `client_credentials`, which carries no signed
+        // part (area 8, "Client credentials").
+        return match person {
+            Err(refused) if refused.failure == INVALID_CREDENTIALS && signed.is_none() => {
+                match service_token(&signing, ctx, credential).await? {
+                    Some(admitted) => Ok(admitted),
+                    None => Err(refused),
+                }
+            }
+            answered => answered,
+        };
     }
     if let Some(signed) = credential.strip_prefix(SERVICE_TOKEN_PREFIX)
         && accepts(AuthenticationMethod::ServiceKey)
@@ -641,6 +679,9 @@ struct Signing<'a> {
     route: &'a RoutePlan,
     /// The codecs a subject kept whole as its JSON is read with.
     json: crate::JsonCodecs<'a>,
+    /// The origins the route's API lists (`allowed_origins:`, area 7), a
+    /// cookie write may come from beside the browser session's own.
+    listed: &'a [String],
 }
 
 impl Signing<'_> {
@@ -706,10 +747,11 @@ async fn user_credential(
     let writes = route.method != jadpo_std::HttpMethod::Get;
     // What is kept of the credential as issued: an API token's verifier
     // is of its whole text, prefix and all.
+    let prefix = bearer_prefix(method);
     let kept = if cookie {
         verifier(secret)
     } else {
-        verifier(&format!("{API_TOKEN_PREFIX}{secret}"))
+        verifier(&format!("{prefix}{secret}"))
     };
     let now = ctx.now();
     let claims = signed
@@ -718,7 +760,15 @@ async fn user_credential(
     if let Some(claims) = &claims
         && !signing.fresh()
     {
-        if cookie && writes && !csrf_holds(request, claims.csrf.as_deref(), signing.settings) {
+        if cookie
+            && writes
+            && !csrf_holds(
+                request,
+                claims.csrf.as_deref(),
+                signing.settings,
+                signing.listed,
+            )
+        {
             return Err(Refused::new(CSRF_REJECTED));
         }
         let caller = caller_of(
@@ -763,7 +813,7 @@ async fn user_credential(
     if !*active {
         return Err(Refused::new(USER_DISABLED));
     }
-    if cookie && writes && !csrf_holds(request, csrf.as_deref(), signing.settings) {
+    if cookie && writes && !csrf_holds(request, csrf.as_deref(), signing.settings, signing.listed) {
         return Err(Refused::new(CSRF_REJECTED));
     }
     let caller = caller_of(
@@ -802,7 +852,7 @@ async fn user_credential(
             // subject kept as JSON, isn't given, so each request reads the
             // record instead (chunk N1b).
             admitted.reissued = if !cookie {
-                Some(Reissued::Token(format!("{API_TOKEN_PREFIX}{value}")))
+                Some(Reissued::Token(format!("{prefix}{value}")))
             } else if value.len() <= LONGEST_COOKIE_VALUE {
                 Some(Reissued::Cookie {
                     value,
@@ -814,6 +864,182 @@ async fn user_credential(
         }
     }
     Ok(admitted)
+}
+
+/// The service a `client_credentials` token acts as (area 8, "Client
+/// credentials"), read with its record on every request, since the token
+/// carries no signed part: none when no live token has it, or the app
+/// ties no client to a service.
+async fn service_token(
+    signing: &Signing<'_>,
+    ctx: &mut Ctx<'_>,
+    token: &str,
+) -> Result<Option<Admitted>, Refused> {
+    let identity = signing.identity;
+    let (Some(plan), Some(service)) = (
+        identity
+            .oauth
+            .as_ref()
+            .and_then(|oauth| oauth.service.as_ref()),
+        identity.service.as_ref(),
+    ) else {
+        return Ok(None);
+    };
+    let database = ctx
+        .host()
+        .database(&identity.store)
+        .ok_or_else(|| Refused::new(AUTHENTICATION_UNAVAILABLE))?;
+    let rows = database
+        .query_once(
+            &plan.lookup,
+            &[
+                SqlValue::Text(verifier(token)),
+                SqlValue::Timestamp(ctx.now().saturating_mul(1000)),
+            ],
+        )
+        .await
+        .map_err(|_| Refused::new(AUTHENTICATION_UNAVAILABLE))?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let Some((
+        [
+            SqlValue::Uuid(_),
+            id,
+            SqlValue::Bool(active),
+            SqlValue::Timestamp(_),
+            SqlValue::Text(scopes),
+        ],
+        subject,
+    )) = split_row::<5>(row, service)
+    else {
+        return Err(Refused::new(AUTHENTICATION_UNAVAILABLE));
+    };
+    if !*active {
+        return Err(Refused::new(SERVICE_DISABLED));
+    }
+    // Narrowed to the scopes it asked for, as a person's token is to
+    // those they approved.
+    let by = SignedInBy {
+        scopes: Some(scope_tokens(scopes)),
+        ..SignedInBy::default()
+    };
+    let caller = caller_of(
+        signing,
+        service,
+        PrincipalKind::Service,
+        id,
+        subject,
+        None,
+        by,
+    )?;
+    Ok(Some(Admitted::new(caller)))
+}
+
+/// Which client and endpoint a live MCP access token was issued to (area
+/// 7, "Actions as tools for agents"), by its verifier: none for any other
+/// session or token, which carries no resource.
+pub(crate) const MCP_TOKEN: &str = "SELECT \"client_id\", \"resource\" FROM \"jadpo_sessions\" WHERE \"verifier\" = $1 AND \"resource\" IS NOT NULL AND \"ends_at\" > $2";
+
+/// The person an MCP access token signs in at the endpoint `resource`
+/// names, and the client it was issued to (area 7, "Actions as tools for
+/// agents"), to call `route`, one of the endpoint's tools. The token
+/// carries no signed part, so each call reads its row: a token issued for
+/// another endpoint, or for the app's routes, is refused, as a token for
+/// this one is everywhere else, since what is kept of a token is the
+/// digest of its whole text, prefix and all.
+pub(crate) async fn mcp_caller(
+    app: &super::App<'_>,
+    ctx: &mut Ctx<'_>,
+    route: &RoutePlan,
+    token: &str,
+    resource: &str,
+) -> Result<(Caller, [u8; 16]), Refused> {
+    let invalid = || Refused::new(INVALID_CREDENTIALS);
+    let rest = token
+        .strip_prefix(jadpo_std::oauth::MCP_TOKEN_PREFIX)
+        .ok_or_else(invalid)?;
+    let identity = app.table.identity.as_ref().ok_or_else(invalid)?;
+    let user = identity
+        .user
+        .as_ref()
+        .filter(|user| user.lookup.is_some() && identity.oauth.is_some())
+        .ok_or_else(invalid)?;
+    if !is_token(rest) {
+        return Err(invalid());
+    }
+    let kept = verifier(token);
+    let database = ctx
+        .host()
+        .database(&user.store)
+        .ok_or_else(|| Refused::new(AUTHENTICATION_UNAVAILABLE))?;
+    let rows = database
+        .query_once(
+            MCP_TOKEN,
+            &[
+                SqlValue::Text(kept.clone()),
+                SqlValue::Timestamp(ctx.now().saturating_mul(1000)),
+            ],
+        )
+        .await
+        .map_err(|_| Refused::new(AUTHENTICATION_UNAVAILABLE))?;
+    let Some([SqlValue::Uuid(client), SqlValue::Text(issued_for)]) =
+        rows.first().map(Vec::as_slice)
+    else {
+        return Err(invalid());
+    };
+    let client = *client;
+    if !constant_eq(issued_for.as_bytes(), resource.as_bytes()) {
+        return Err(invalid());
+    }
+    let row = look_up(ctx, user, &kept).await?;
+    let Some((
+        [
+            SqlValue::Uuid(session),
+            SqlValue::Null(_),
+            id,
+            SqlValue::Bool(active),
+            _,
+            way,
+            strength,
+            scopes,
+        ],
+        subject,
+    )) = row.as_deref().and_then(|row| split_row::<8>(row, user))
+    else {
+        return Err(invalid());
+    };
+    if !*active {
+        return Err(Refused::new(USER_DISABLED));
+    }
+    let by = SignedInBy::of_row(Some(way), Some(strength), Some(scopes));
+    let started = ctx.started();
+    let signing = Signing {
+        identity,
+        settings: started.auth(),
+        route,
+        json: app.json,
+        listed: started.origins().of_api(route.api),
+    };
+    let caller = caller_of(
+        &signing,
+        user,
+        PrincipalKind::User,
+        id,
+        subject,
+        Some(*session),
+        by,
+    )?;
+    Ok((caller, client))
+}
+
+/// What a user's bearer credential of `method` starts with: an API
+/// token's `jadpo_token_`, or an OAuth access token's `jadpo_oauth_`.
+fn bearer_prefix(method: AuthenticationMethod) -> &'static str {
+    match method {
+        AuthenticationMethod::OauthToken => jadpo_std::oauth::ACCESS_TOKEN_PREFIX,
+        _ => API_TOKEN_PREFIX,
+    }
 }
 
 /// A service signing in with a token `POST /auth/exchange` gave: by its
@@ -1072,22 +1298,29 @@ pub fn caller_from_record(
 /// token, whose verifier is `csrf`. The application's origin is the one
 /// a browser session's `origin:` configures, exactly (area 8, chosen in
 /// chunk 5.1b); without one, the server's own, the one its `Host` header
-/// names.
-fn csrf_holds(request: &Request, csrf: Option<&str>, settings: &AuthSettings) -> bool {
+/// names; or one the route's API lists, `listed` (area 7, "Calls from
+/// another origin"; chunk F1).
+fn csrf_holds(
+    request: &Request,
+    csrf: Option<&str>,
+    settings: &AuthSettings,
+    listed: &[String],
+) -> bool {
     let Some(origin) = request.header("origin") else {
         return false;
     };
-    let from_here = match settings.origin() {
-        Some(configured) => signed::origin_of(origin).is_some_and(|sent| sent == configured),
-        None => {
-            let Some(host) = request.header("host") else {
-                return false;
-            };
-            origin
-                .split_once("://")
-                .is_some_and(|(_, authority)| authority.eq_ignore_ascii_case(host.trim()))
-        }
-    };
+    let from_here = super::cors::Origins::holds(listed, origin)
+        || match settings.origin() {
+            Some(configured) => signed::origin_of(origin).is_some_and(|sent| sent == configured),
+            None => {
+                let Some(host) = request.header("host") else {
+                    return false;
+                };
+                origin
+                    .split_once("://")
+                    .is_some_and(|(_, authority)| authority.eq_ignore_ascii_case(host.trim()))
+            }
+        };
     if !from_here {
         return false;
     }
@@ -1366,7 +1599,14 @@ pub async fn issued(
     let params = vec![holder, SqlValue::Timestamp(ctx.now().saturating_mul(1000))];
     let (statement, gated) = match held {
         Held::Keys => (KEYS, plan.and_then(|plan| plan.gated.keys.as_ref())),
-        Held::Tokens => (TOKENS, plan.and_then(|plan| plan.gated.tokens.as_ref())),
+        Held::Tokens => (
+            if plan.is_some_and(|plan| plan.oauth.is_some()) {
+                TOKENS_NO_CLIENT
+            } else {
+                TOKENS
+            },
+            plan.and_then(|plan| plan.gated.tokens.as_ref()),
+        ),
         Held::Sessions => (
             BROWSER_SESSIONS,
             plan.and_then(|plan| plan.gated.browser_sessions.as_ref()),
@@ -1500,7 +1740,11 @@ pub async fn revoke(
             plan.and_then(|plan| plan.gated.revoke_key.as_ref()),
         ),
         Held::Tokens => (
-            REVOKE_TOKEN,
+            if plan.is_some_and(|plan| plan.oauth.is_some()) {
+                REVOKE_TOKEN_NO_CLIENT
+            } else {
+                REVOKE_TOKEN
+            },
             plan.and_then(|plan| plan.gated.revoke_token.as_ref()),
         ),
         Held::Sessions => (
@@ -1537,7 +1781,8 @@ pub(crate) fn policed(
             jadpo_std::read::Source::Caller(part) => ctx.caller_param(*part),
             // A literal or a role, as the storage codec bound it (chunk
             // 5.5w3b).
-            jadpo_std::read::Source::Stored(value) => value.clone(),
+            jadpo_std::read::Source::Stored(value)
+            | jadpo_std::read::Source::StoredVariant(value) => value.clone(),
             _ => SqlValue::Timestamp(ctx.now().saturating_mul(1000)),
         });
     }
@@ -2005,21 +2250,21 @@ mod tests {
             ("origin", "https://app.test"),
             ("x-jadpo-csrf", &token),
         ]);
-        assert!(csrf_holds(&good, kept, none));
+        assert!(csrf_holds(&good, kept, none, &[]));
         let elsewhere = request(&[
             ("host", "app.test"),
             ("origin", "https://evil.test"),
             ("x-jadpo-csrf", &token),
         ]);
-        assert!(!csrf_holds(&elsewhere, kept, none));
+        assert!(!csrf_holds(&elsewhere, kept, none, &[]));
         let no_token = request(&[("host", "app.test"), ("origin", "https://app.test")]);
-        assert!(!csrf_holds(&no_token, kept, none));
+        assert!(!csrf_holds(&no_token, kept, none, &[]));
         let wrong = request(&[
             ("host", "app.test"),
             ("origin", "https://app.test"),
             ("x-jadpo-csrf", &"b".repeat(64)),
         ]);
-        assert!(!csrf_holds(&wrong, kept, none));
+        assert!(!csrf_holds(&wrong, kept, none, &[]));
     }
 
     #[test]
@@ -2042,19 +2287,35 @@ mod tests {
             ("origin", "https://app.example"),
             ("x-jadpo-csrf", &token),
         ]);
-        assert!(csrf_holds(&configured, kept, &settings));
+        assert!(csrf_holds(&configured, kept, &settings, &[]));
         let host_only = request(&[
             ("host", "10.0.0.5:8080"),
             ("origin", "http://10.0.0.5:8080"),
             ("x-jadpo-csrf", &token),
         ]);
-        assert!(!csrf_holds(&host_only, kept, &settings));
+        assert!(!csrf_holds(&host_only, kept, &settings, &[]));
         let foreign = request(&[
             ("host", "app.example"),
             ("origin", "https://evil.example"),
             ("x-jadpo-csrf", &token),
         ]);
-        assert!(!csrf_holds(&foreign, kept, &settings));
+        assert!(!csrf_holds(&foreign, kept, &settings, &[]));
+        // An origin the route's API lists may write too (area 7, "Calls
+        // from another origin"), with the session's token as ever.
+        let listed = ["https://admin.app.example".to_string()];
+        let sibling = request(&[
+            ("host", "api.app.example"),
+            ("origin", "https://admin.app.example"),
+            ("x-jadpo-csrf", &token),
+        ]);
+        assert!(csrf_holds(&sibling, kept, &settings, &listed));
+        assert!(!csrf_holds(&sibling, kept, &settings, &[]));
+        assert!(!csrf_holds(&foreign, kept, &settings, &listed));
+        let tokenless = request(&[
+            ("host", "api.app.example"),
+            ("origin", "https://admin.app.example"),
+        ]);
+        assert!(!csrf_holds(&tokenless, kept, &settings, &listed));
     }
 
     fn plan() -> IdentityPlan {
@@ -2074,6 +2335,8 @@ mod tests {
             magic_links: None,
             privacy: None,
             providers: None,
+            grants: None,
+            oauth: None,
         }
     }
 

@@ -132,6 +132,50 @@ pub fn check_manifest(body: &Value, build: &str) -> Result<(), String> {
         }
         last = Some(id);
     }
+    check_roles(body, nodes)
+}
+
+/// Whether `body`'s `roles`, when it has them (chunk O4), are each a role
+/// once, in name order, seeing nodes it holds or routes, each once, in
+/// key order.
+fn check_roles(body: &Value, nodes: &[Value]) -> Result<(), String> {
+    let roles = match body.get("roles") {
+        None | Some(Value::Null) => return Ok(()),
+        Some(Value::Array(roles)) => roles,
+        Some(_) => return Err("Its `roles` isn't a list.".to_string()),
+    };
+    let held: std::collections::BTreeSet<&str> = nodes
+        .iter()
+        .filter_map(|node| node["id"].as_str())
+        .collect();
+    let mut last: Option<&str> = None;
+    for role in roles {
+        let Some(name) = role["role"].as_str().filter(|name| !name.is_empty()) else {
+            return Err("A role has no `role`.".to_string());
+        };
+        if last.is_some_and(|last| last >= name) {
+            return Err(format!("`{name}` is out of name order, or there twice."));
+        }
+        last = Some(name);
+        let Some(sees) = role["sees"].as_array() else {
+            return Err(format!("`{name}`'s `sees` isn't a list."));
+        };
+        let mut seen: Option<&str> = None;
+        for key in sees {
+            let Some(key) = key.as_str() else {
+                return Err(format!("`{name}` sees something that isn't a key."));
+            };
+            if !held.contains(key) && !key.starts_with("route ") {
+                return Err(format!(
+                    "`{name}` sees `{key}`, which is neither a node it holds nor a route."
+                ));
+            }
+            if seen.is_some_and(|seen| seen >= key) {
+                return Err(format!("`{name}` sees `{key}` out of key order, or twice."));
+            }
+            seen = Some(key);
+        }
+    }
     Ok(())
 }
 
@@ -393,5 +437,41 @@ mod tests {
             "an addition keeps the protocol"
         );
         assert!(check_manifest(&json!({ "protocol": 1 }), SAMPLE_BUILD).is_err());
+    }
+
+    /// The roles a manifest carries (chunk O4): each once, in name order,
+    /// seeing nodes it holds and routes, in key order.
+    #[test]
+    fn a_manifests_roles_see_its_own_nodes_and_routes() {
+        let mut with = sample();
+        with["roles"] = json!([
+            { "role": "claims.ClaimRole.reviewer", "sees": ["action approve_claim", "query claims_for_reviewer", "route POST /claims/{claim_id}/approval"] },
+            { "role": "claims.ClaimRole.viewer", "sees": [] },
+        ]);
+        assert_eq!(check_manifest(&with, SAMPLE_BUILD), Ok(()));
+        let mut unknown = with.clone();
+        unknown["roles"][1]["sees"] = json!(["action pay_claim"]);
+        assert!(
+            check_manifest(&unknown, SAMPLE_BUILD)
+                .expect_err("a node it doesn't hold")
+                .contains("neither a node it holds nor a route")
+        );
+        let mut twice = with.clone();
+        twice["roles"][1]["role"] = json!("claims.ClaimRole.reviewer");
+        assert!(
+            check_manifest(&twice, SAMPLE_BUILD)
+                .expect_err("twice")
+                .contains("name order")
+        );
+        let mut unsorted = with;
+        unsorted["roles"][0]["sees"]
+            .as_array_mut()
+            .expect("sees")
+            .reverse();
+        assert!(
+            check_manifest(&unsorted, SAMPLE_BUILD)
+                .expect_err("out of order")
+                .contains("key order")
+        );
     }
 }

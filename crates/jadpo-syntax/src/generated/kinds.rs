@@ -82,6 +82,7 @@ pub enum SyntaxKind {
     RULE_KW,
     SEED_KW,
     TEST_KW,
+    TOOLS_KW,
     USE_KW,
     IDENT,
     INT_NUMBER,
@@ -123,6 +124,7 @@ pub enum SyntaxKind {
     PACKAGE_DECL,
     RESOURCE_DECL,
     PROVIDE_DECL,
+    TOOLS_DECL,
     METRIC_DECL,
     SINGLETON_DECL,
     VISIBILITY,
@@ -159,6 +161,7 @@ pub enum SyntaxKind {
     RECORD_EXPR,
     PAREN_EXPR,
     LIST_EXPR,
+    MAP_EXPR,
     ORDERED_EXPR,
     BIN_EXPR,
     PREFIX_EXPR,
@@ -174,6 +177,7 @@ pub enum SyntaxKind {
     HOLE_EXPR,
     ARG_LIST,
     ARG,
+    MAP_ENTRY,
     MATCH_ARM_LIST,
     MATCH_ARM,
     GENERIC_ARG_LIST,
@@ -197,7 +201,7 @@ pub enum SyntaxKind {
 
 use self::SyntaxKind::*;
 
-const ALL: [SyntaxKind; 187] = [
+const ALL: [SyntaxKind; 191] = [
     EOF,
     L_BRACE,
     R_BRACE,
@@ -274,6 +278,7 @@ const ALL: [SyntaxKind; 187] = [
     RULE_KW,
     SEED_KW,
     TEST_KW,
+    TOOLS_KW,
     USE_KW,
     IDENT,
     INT_NUMBER,
@@ -315,6 +320,7 @@ const ALL: [SyntaxKind; 187] = [
     PACKAGE_DECL,
     RESOURCE_DECL,
     PROVIDE_DECL,
+    TOOLS_DECL,
     METRIC_DECL,
     SINGLETON_DECL,
     VISIBILITY,
@@ -351,6 +357,7 @@ const ALL: [SyntaxKind; 187] = [
     RECORD_EXPR,
     PAREN_EXPR,
     LIST_EXPR,
+    MAP_EXPR,
     ORDERED_EXPR,
     BIN_EXPR,
     PREFIX_EXPR,
@@ -366,6 +373,7 @@ const ALL: [SyntaxKind; 187] = [
     HOLE_EXPR,
     ARG_LIST,
     ARG,
+    MAP_ENTRY,
     MATCH_ARM_LIST,
     MATCH_ARM,
     GENERIC_ARG_LIST,
@@ -529,6 +537,7 @@ impl SyntaxKind {
             "rule" => RULE_KW,
             "seed" => SEED_KW,
             "test" => TEST_KW,
+            "tools" => TOOLS_KW,
             "use" => USE_KW,
             _ => return None,
         };
@@ -613,6 +622,7 @@ impl SyntaxKind {
             RULE_KW => "rule",
             SEED_KW => "seed",
             TEST_KW => "test",
+            TOOLS_KW => "tools",
             USE_KW => "use",
             _ => return None,
         };
@@ -698,6 +708,7 @@ macro_rules! T {
     [rule] => { $crate::SyntaxKind::RULE_KW };
     [seed] => { $crate::SyntaxKind::SEED_KW };
     [test] => { $crate::SyntaxKind::TEST_KW };
+    [tools] => { $crate::SyntaxKind::TOOLS_KW };
     [use] => { $crate::SyntaxKind::USE_KW };
     [ident] => { $crate::SyntaxKind::IDENT };
     [int_number] => { $crate::SyntaxKind::INT_NUMBER };

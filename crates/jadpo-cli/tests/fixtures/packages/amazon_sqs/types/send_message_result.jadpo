@@ -1,0 +1,6 @@
+/// The id SQS gave the message it took.
+public type SendMessageResult = Object {
+    message_id: Text {
+        wire_name: "MessageId"
+    }
+}

@@ -30,6 +30,7 @@ use jadpo_runtime::deliveries::{Done, hex, short};
 use jadpo_term::{Block, Cell, Fact, Json, Outcome, Screen, Symbol, Table};
 
 use crate::database::Address;
+use crate::migrate::Where;
 use crate::run::{Call, Reply, quoted};
 use crate::schedules::{clock, duration, now, plural, unreadable, url_of};
 
@@ -279,7 +280,8 @@ impl Project {
 
     /// Each store keeping batch runs, with its database's address: all of
     /// them, or with `--url`, the one it names.
-    fn databases(&self, call: &Call) -> Result<Vec<(String, Address)>, Reply> {
+    fn databases(&self, call: &Call) -> Result<Vec<(String, Where)>, Reply> {
+        crate::migrate::url_alone(call)?;
         if let Some(url) = call.value("--url") {
             let chosen = match (call.value("--store"), self.stores.as_slice()) {
                 (Some(store), _) if self.stores.iter().any(|name| name == store) => {
@@ -316,7 +318,7 @@ impl Project {
                 }
             };
             let url = Address::of(call, &self.loaded, &chosen, url.to_string())?;
-            return Ok(vec![(chosen, url)]);
+            return Ok(vec![(chosen, Where::Postgres(url))]);
         }
         if let Some(store) = call.value("--store") {
             return Err(Reply::failed(arguments(
@@ -327,12 +329,18 @@ impl Project {
         }
         let mut out = Vec::new();
         for store in &self.stores {
+            // A D1 store's database is its local D1 (chunk Q20d), or with
+            // `--remote` its database on Cloudflare (chunk Q20e).
+            if let Some(local) = crate::migrate::operated_d1(call, &self.loaded, store)? {
+                out.push((store.clone(), local));
+                continue;
+            }
             match url_of(call, &self.root, &self.loaded, store)? {
-                Some(url) => out.push((store.clone(), url)),
+                Some(url) => out.push((store.clone(), Where::Postgres(url))),
                 None => {
                     return Err(Reply::failed(arguments(
                         format!("`jadpo batches` needs the address of the database `{store}`"),
-                        "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (area 10), and `--url` names a database directly.".to_string(),
+                        "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (Configuration), and `--url` names a database directly.".to_string(),
                         "Run `jadpo config set <the connection's setting>`, start `jadpo dev`, or add `--url postgresql://…`".to_string(),
                     )));
                 }
@@ -346,7 +354,7 @@ impl Project {
 /// or write it is `batches.unavailable`.
 fn with_database<T>(
     store: &str,
-    url: &Address,
+    url: &Where,
     work: impl for<'d> FnOnce(
         &'d dyn jadpo_runtime::Database,
     )
@@ -362,19 +370,20 @@ fn with_database<T>(
     };
     let runtime = jadpo_host_native::Runtime::new()
         .map_err(|error| failed(jadpo_runtime::StoreError::Fault(error.to_string())))?;
-    let database = url.open().map_err(failed)?;
-    runtime.block_on(work(&database)).map_err(failed)
+    url.with(store, |database| runtime.block_on(work(database)))
+        .and_then(|done| done)
+        .map_err(failed)
 }
 
 /// The one run whose id ends with `suffix`, with its store and address:
 /// `cli.batches_arguments` when none has it, or several do.
 fn locate(
-    databases: &[(String, Address)],
+    databases: &[(String, Where)],
     written: &str,
     suffix: &str,
     command: &str,
-) -> Result<(String, Address, Kept), Reply> {
-    let mut found: Vec<(String, Address, Kept)> = Vec::new();
+) -> Result<(String, Where, Kept), Reply> {
+    let mut found: Vec<(String, Where, Kept)> = Vec::new();
     for (store, url) in databases {
         let runs = with_database(store, url, |database| {
             let suffix = suffix.to_string();
@@ -730,7 +739,7 @@ fn list(call: &Call, project: &Project, state: Option<&'static str>, page: u64) 
 // --- one run ----------------------------------------------------------------
 
 /// `jadpo batches show <id>`: one run, and a page of its problems.
-fn show(call: &Call, store: &str, url: &Address, run: &Kept, page: u64) -> Reply {
+fn show(call: &Call, store: &str, url: &Where, run: &Kept, page: u64) -> Reply {
     let problems_total = u64::try_from(run.problems).unwrap_or(0);
     let pages = problems_total.div_ceil(PAGE).max(1);
     if page > pages {
@@ -909,11 +918,7 @@ pub(crate) fn show_screen(
 
 /// The problems of run `id` in `store`, a page of them, for `jadpo
 /// deliveries show`.
-pub(crate) fn first_problems(
-    store: &str,
-    url: &Address,
-    run: &Kept,
-) -> Result<Vec<Problem>, Reply> {
+pub(crate) fn first_problems(store: &str, url: &Where, run: &Kept) -> Result<Vec<Problem>, Reply> {
     if run.problems == 0 {
         return Ok(Vec::new());
     }
@@ -924,7 +929,7 @@ pub(crate) fn first_problems(
 }
 
 /// The run `id` names in `store`, for `jadpo deliveries`.
-pub(crate) fn kept(store: &str, url: &Address, id: &[u8; 16]) -> Result<Option<Kept>, Reply> {
+pub(crate) fn kept(store: &str, url: &Where, id: &[u8; 16]) -> Result<Option<Kept>, Reply> {
     let suffix = hex(id);
     let found = with_database(store, url, |database| {
         Box::pin(async move { runtime::find(database, &suffix).await })
@@ -945,7 +950,7 @@ pub(crate) fn problem_pages(run: &Kept) -> u64 {
 /// `jadpo batches cancel <id>`: asks a running run to stop after the
 /// batch in hand, logged with who asked. A run that has ended, or was
 /// already asked to stop, is left as it is, and says so.
-fn cancel(call: &Call, store: &str, url: &Address, run: &Kept) -> Reply {
+fn cancel(call: &Call, store: &str, url: &Where, run: &Kept) -> Reply {
     let now = now(call);
     let id = short(&run.id);
     let operator = operator(call);

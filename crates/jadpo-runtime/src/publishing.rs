@@ -118,6 +118,136 @@ pub fn published(
     })
 }
 
+/// Publishes `published` through the package connection `connection`
+/// names (chunk J5b): its mapping builds the input of the package's
+/// operation from the event as data, and the call goes as any provider call
+/// does, safe to send again whatever the operation says, since the message
+/// carries the event's id. An answer ends the delivery; the provider's
+/// failures are the delivery's, its kind deciding whether it is tried
+/// again, as a subscriber's call's are.
+pub async fn send_package(
+    executor: &dyn crate::Executor,
+    ctx: &mut crate::Ctx<'_>,
+    connection: &str,
+    plan: &jadpo_std::publishing::PackagePublish,
+    published: &Published,
+) -> crate::Outcome {
+    use crate::{FaultKind, Frame, Outcome};
+    let program = executor.plan();
+    let defect = |ctx: &mut crate::Ctx<'_>, what: String| {
+        Outcome::Fault(ctx.fault(FaultKind::Defect(what), Frame::ENTRY))
+    };
+    let Some(providers) = program.providers else {
+        return defect(
+            ctx,
+            "an event published through a package this build doesn't have".into(),
+        );
+    };
+    let Some((_, op)) = providers.numbered(program.connections, plan.called) else {
+        return defect(
+            ctx,
+            "a publishing package's operation this build doesn't have".into(),
+        );
+    };
+    let input = match op.input {
+        None => None,
+        Some(number) => {
+            let message = jadpo_std::publishing::queue_message(
+                &published.body,
+                published.traceparent.as_deref(),
+            );
+            let Some(built) = input_json(ctx, &plan.input, published, &message) else {
+                // A setting nothing gives: the connection is misconfigured.
+                return Outcome::Failed(Box::new(crate::misconfigured()));
+            };
+            let text = built.to_string();
+            let Some((json, numbers)) = jadpo_value::json::parse(text.as_bytes()) else {
+                return defect(ctx, "a publishing package's input that isn't JSON".into());
+            };
+            match crate::webhooks::read(program.json, number, &json, &numbers) {
+                Ok(input) => Some(crate::email::left_out_when_none(input)),
+                Err(problems) => {
+                    // By field and rule, never a value.
+                    let described: Vec<String> = problems
+                        .iter()
+                        .map(|problem| format!("{} {}", problem.field, problem.rule))
+                        .collect();
+                    return defect(
+                        ctx,
+                        format!(
+                            "`{connection}.{}`'s mapped input doesn't read: {}",
+                            plan.operation,
+                            described.join(", ")
+                        ),
+                    );
+                }
+            }
+        }
+    };
+    let mut site = crate::provider::whole_site(plan.called);
+    site.again = true;
+    let calling = crate::provider::Calling {
+        plan: program,
+        site: crate::provider::Site {
+            call: &site,
+            functions: &crate::receiving::NoFunctions,
+            at: 0,
+        },
+    };
+    match crate::provider::call(ctx, calling, input).await {
+        crate::provider::Done::Value(_) => Outcome::Value(Value::Unit),
+        crate::provider::Done::Failed(failure) => Outcome::Failed(failure),
+        crate::provider::Done::Fault(kind) => Outcome::Fault(ctx.fault(kind, Frame::ENTRY)),
+    }
+}
+
+/// The JSON a publishing mapping's input gives for `published`, whose
+/// message is `message`, each setting it reads as `ctx` reads it: `None`
+/// when one has no value.
+fn input_json(
+    ctx: &crate::Ctx<'_>,
+    input: &[(String, jadpo_std::publishing::PublishInput)],
+    published: &Published,
+    message: &str,
+) -> Option<serde_json::Value> {
+    use jadpo_std::publishing::{EventPart, PartForm, PublishInput};
+    let mut members = serde_json::Map::new();
+    for (name, mapped) in input {
+        let json = match mapped {
+            PublishInput::Event(part, form) => {
+                let text = match part {
+                    EventPart::Id => published.id.as_str(),
+                    EventPart::Type => published.type_name.as_str(),
+                    EventPart::Message => message,
+                };
+                match form {
+                    PartForm::Text => serde_json::Value::from(text),
+                    // Its UTF-8 bytes, which a `Bytes` field reads in
+                    // Base64.
+                    PartForm::Bytes => {
+                        serde_json::Value::from(jadpo_value::encoding::to_base64(text.as_bytes()))
+                    }
+                }
+            }
+            PublishInput::Text(text) => serde_json::Value::from(text.as_str()),
+            PublishInput::Int(n) => serde_json::Value::from(*n),
+            PublishInput::Bool(flag) => serde_json::Value::from(*flag),
+            PublishInput::Setting(at) => match ctx.setting(*at)? {
+                Value::Text(text) => serde_json::Value::from(&**text),
+                Value::Int(n) => serde_json::Value::from(*n),
+                Value::Bool(flag) => serde_json::Value::from(*flag),
+                _ => return None,
+            },
+            PublishInput::Object(fields) => input_json(ctx, fields, published, message)?,
+            PublishInput::One(fields) => {
+                serde_json::Value::Array(vec![input_json(ctx, fields, published, message)?])
+            }
+        };
+        members.insert(name.clone(), json);
+    }
+    Some(serde_json::Value::Object(members))
+}
+
 /// The key a connection's `secret:` signs with: the Base64 after
 /// Standard Webhooks' `whsec_`, or the secret's own bytes, as the webhooks
 /// a Jadpo app receives are checked (area 11, "Receiving from outside").

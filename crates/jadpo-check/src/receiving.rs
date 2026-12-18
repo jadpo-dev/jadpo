@@ -23,7 +23,9 @@
 //! Driver.cloudflare_queues` instead (chunk 7.7c2), naming the queue and
 //! its dead-letter queue as Cloudflare knows them ([`cloudflare_queues`]):
 //! Cloudflare pushes its messages to the Workers host's consumer in
-//! batches, so no package fetches it.
+//! batches, so no package fetches it. A Kafka topic is a connection with
+//! `driver: Driver.kafka` (chunk L2g, [`crate::kafka`]), read on the tick
+//! through the consumer group its `group:` names.
 
 use std::collections::BTreeMap;
 
@@ -133,6 +135,8 @@ pub enum SourceModel {
     },
     /// Pushed by Cloudflare Queues to the consumer on Workers.
     Cloudflare(CloudflareQueueModel),
+    /// Read from a Kafka topic through the connection's consumer group.
+    Kafka,
 }
 
 /// A connection with `driver: Driver.cloudflare_queues` (chunk 7.7c2).
@@ -142,8 +146,10 @@ pub struct CloudflareQueueModel {
     /// `queue:`, the queue's name in Cloudflare.
     pub queue: String,
     /// `dead_letter_queue:`, where Cloudflare moves a message once its
-    /// retries are spent.
-    pub dead_letter_queue: String,
+    /// retries are spent: a queue the app receives names one; `None` for
+    /// a queue the app publishes to (chunk J5), whose consumer, elsewhere,
+    /// owns its dead-letter queue.
+    pub dead_letter_queue: Option<String>,
 }
 
 /// Each connection to Cloudflare Queues, and the problems with them.
@@ -176,15 +182,16 @@ pub fn queue_name_ok(name: &str) -> bool {
 }
 
 /// Why no two connections name one queue, a dead-letter queue among them.
-const ONE_CONSUMER: &str = "Each queue on Cloudflare Queues has one consumer, and a batch Cloudflare hands it names its queue, so one connection names each queue; a dead-letter queue has a consumer too, which parks each message it hands back for its connection's operator.";
+const ONE_CONSUMER: &str = "Each queue on Cloudflare Queues has one consumer, and a batch Cloudflare hands it names its queue, so one connection names each queue, whether the app receives it or publishes to it; a dead-letter queue has a consumer too, which parks each message it hands back for its connection's operator.";
 
-const CLOUDFLARE_REASON: &str = "A connection with `driver: Driver.cloudflare_queues` names a queue on Cloudflare Queues, which pushes its messages to the app's consumer on Workers: `queue:`, the queue's name as Cloudflare knows it, and `dead_letter_queue:`, another queue Cloudflare moves a message to once its retries are spent, so none is dropped. Each is written out, lowercase letters, digits and dashes, starting and ending with a letter or digit, at most 63 characters, since the consumer is written into the Wrangler file when the app is built.";
+const CLOUDFLARE_REASON: &str = "A connection with `driver: Driver.cloudflare_queues` names a queue on Cloudflare Queues, on Workers: `queue:`, the queue's name as Cloudflare knows it, and, for a queue the app receives, `dead_letter_queue:`, another queue Cloudflare moves a message to once its retries are spent, so none is dropped. A queue the app publishes to names no dead-letter queue: whatever consumes it owns that. Each is written out, lowercase letters, digits and dashes, starting and ending with a letter or digit, at most 63 characters, since the consumer or producer is written into the Wrangler file when the app is built.";
 
 /// Each connection with `driver: Driver.cloudflare_queues`, read.
 #[salsa::tracked(returns(ref))]
 pub fn cloudflare_queues(db: &dyn Db, project: Project) -> CloudflareQueues {
     let mut out = CloudflareQueues::default();
     let mut named: BTreeMap<String, String> = BTreeMap::new();
+    let published = crate::published::named_in(db, project, "publishing");
     for found in crate::config::singletons(db, project, "application") {
         let path = found.path.clone();
         for (key, member) in tree::members(found.list.clone()) {
@@ -202,6 +209,8 @@ pub fn cloudflare_queues(db: &dyn Db, project: Project) -> CloudflareQueues {
                 }
                 let before = out.problems.len();
                 let head = node_span(&path, name.syntax());
+                // A queue the app publishes to (chunk J5).
+                let producer = published.contains(&connection);
                 let mut queue = None;
                 let mut dead_letter_queue = None;
                 for (setting, option) in tree::members(entry.block()) {
@@ -258,11 +267,29 @@ pub fn cloudflare_queues(db: &dyn Db, project: Project) -> CloudflareQueues {
                         }
                     }
                 }
+                if producer
+                    && let Some((setting, _)) =
+                        tree::members(entry.block())
+                            .into_iter()
+                            .find(|(setting, _)| {
+                                name_text(setting).as_deref() == Some("dead_letter_queue")
+                            })
+                {
+                    out.problems.push(
+                        Diagnostic::new(
+                            &rule::CONNECTION_KEY_INVALID,
+                            format!("`{connection}` publishes to its queue, so it takes no `dead_letter_queue:`"),
+                        )
+                        .at(node_span(&path, setting.syntax()), "a queue it publishes to")
+                        .reason(CLOUDFLARE_REASON)
+                        .next("Remove `dead_letter_queue:`, and set the dead-letter queue on whatever consumes the queue"),
+                    );
+                }
                 for (needed, given, example) in [
                     ("queue", queue.is_some(), "warehouse-events"),
                     (
                         "dead_letter_queue",
-                        dead_letter_queue.is_some(),
+                        dead_letter_queue.is_some() || producer,
                         "warehouse-events-dead",
                     ),
                 ] {
@@ -308,9 +335,11 @@ pub fn cloudflare_queues(db: &dyn Db, project: Project) -> CloudflareQueues {
                         )
                         .at(span.clone(), "named already")
                         .reason(ONE_CONSUMER)
-                        .next(format!(
-                            "Name `{first}` in `receiving:` and remove `{connection}`"
-                        )),
+                        .next(if producer {
+                            format!("Publish through `{first}` and remove `{connection}`")
+                        } else {
+                            format!("Name `{first}` in `receiving:` and remove `{connection}`")
+                        }),
                     );
                 }
                 // The dead-letter queue has a consumer too, which parks each
@@ -334,11 +363,15 @@ pub fn cloudflare_queues(db: &dyn Db, project: Project) -> CloudflareQueues {
                     );
                 }
                 match (queue, dead_letter_queue) {
-                    (Some((queue, _)), Some((dead_letter_queue, _)))
-                        if out.problems.len() == before =>
+                    (Some((queue, _)), dead_letter_queue)
+                        if out.problems.len() == before
+                            && (producer || dead_letter_queue.is_some()) =>
                     {
                         named.insert(queue.clone(), connection.clone());
-                        named.insert(dead_letter_queue.clone(), connection.clone());
+                        let dead_letter_queue = dead_letter_queue.map(|(dead, _)| dead);
+                        if let Some(dead) = &dead_letter_queue {
+                            named.insert(dead.clone(), connection.clone());
+                        }
                         out.list.push(CloudflareQueueModel {
                             name: connection,
                             queue,
@@ -418,6 +451,7 @@ pub fn store(db: &dyn Db, project: Project) -> Option<String> {
 enum Via<'c> {
     Package(&'c PackageConnection, &'c Mapping),
     Cloudflare(&'c CloudflareQueueModel),
+    Kafka,
 }
 
 struct Reader<'r, 'db> {
@@ -428,7 +462,7 @@ struct Reader<'r, 'db> {
     out: &'r mut Vec<Diagnostic>,
 }
 
-const REASON: &str = "A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.";
+const REASON: &str = "A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues` or `driver: Driver.kafka`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.";
 
 impl Reader<'_, '_> {
     fn invalid(&mut self, span: Span, message: String, label: &str, next: &str) {
@@ -453,8 +487,30 @@ impl Reader<'_, '_> {
         mappings: &Mappings,
         cloudflare: &CloudflareQueues,
     ) -> Option<QueueModel> {
+        let kafka = crate::kafka::kafka_connections(self.db, self.project);
         let via = if let Some(queue) = cloudflare.list.iter().find(|known| known.name == name) {
+            // A queue the app publishes to isn't received: `publishing:`
+            // says so (chunk J5).
+            queue.dead_letter_queue.as_ref()?;
             Via::Cloudflare(queue)
+        } else if let Some(topic) = kafka.named(name) {
+            if !topic.complete {
+                // A connection that doesn't read is reported where it is.
+                return None;
+            }
+            if topic.group.is_none() {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::CONNECTION_KEY_MISSING,
+                        format!("`{name}` doesn't say which consumer group reads its topic"),
+                    )
+                    .at(span, "no `group:`")
+                    .reason("Kafka hands each of a topic's partitions to one member of a consumer group and keeps the group's offsets, so the app's servers share the topic's messages and pick up where they left off: a connection `receiving:` reads gives `group:`, the group's name.")
+                    .next(format!("Add `group:` to `{name}` in `connections:`, such as `group: \"shop\"`")),
+                );
+                return None;
+            }
+            Via::Kafka
         } else if cloudflare.broken.iter().any(|broken| broken == name) {
             // A connection that doesn't read is reported where it is.
             return None;
@@ -473,7 +529,7 @@ impl Reader<'_, '_> {
                     span,
                     format!("`{name}` isn't a connection a queue is read through"),
                     "not a queue's connection",
-                    &format!("Add `{name}` to `connections:` with the `package:` its queue is read through, or `driver: Driver.cloudflare_queues`, or name one that is"),
+                    &format!("Add `{name}` to `connections:` with the `package:` its queue is read through, `driver: Driver.cloudflare_queues` or `driver: Driver.kafka`, or name one that is"),
                 );
                 return None;
             };
@@ -624,6 +680,7 @@ impl Reader<'_, '_> {
         };
         let source = match via {
             Via::Cloudflare(queue) => SourceModel::Cloudflare(queue.clone()),
+            Via::Kafka => SourceModel::Kafka,
             Via::Package(connection, mapping) => {
                 let inputs = |call: &MappedCall| -> Option<(String, Vec<(String, Input)>)> {
                     let mut out = Vec::new();
@@ -640,7 +697,7 @@ impl Reader<'_, '_> {
                                     Given::Text(text) => Input::Text(text.clone()),
                                     Given::Int(n) => Input::Int(*n),
                                     Given::Bool(flag) => Input::Bool(*flag),
-                                    Given::Other => return None,
+                                    Given::Decimal(_) | Given::Other => return None,
                                 }
                             }
                             Mapped::Text(text) => Input::Text(text.clone()),

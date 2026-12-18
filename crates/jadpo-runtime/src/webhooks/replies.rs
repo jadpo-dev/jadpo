@@ -55,6 +55,40 @@ pub const RELEASE: &str = "DELETE FROM \"jadpo_received_events\" WHERE \"source\
 const STILL_ANSWERING: (u16, &str, &str) =
     (409, "conflict", "The webhook is still being answered.");
 
+/// From here on the request's path is the place of the action
+/// answering its event, which it records as its root (area 16, "Path
+/// IDs"; chunk E1c): out of line, so the request's own futures hold
+/// nothing for it.
+#[inline(never)]
+fn record_reply_path(
+    app: &App<'_>,
+    webhooks: &Webhooks<'_>,
+    plan: &WebhookPlan,
+    reply: &WebhookReply,
+    ctx: &mut Ctx<'_>,
+    callable: u32,
+) {
+    let Some(at) = webhooks
+        .plan
+        .iter()
+        .position(|planned| std::ptr::eq(planned, plan))
+    else {
+        return;
+    };
+    let Some(place) =
+        jadpo_std::path_ids::webhook_place(webhooks.plan, at, Some(reply.action.as_str()))
+    else {
+        return;
+    };
+    let routes = u32::try_from(app.table.routes.len()).unwrap_or(u32::MAX);
+    ctx.record_path(
+        routes.saturating_add(place),
+        app.routes.path_places(),
+        &jadpo_std::path_ids::webhook_key(&plan.segments),
+        Some(callable),
+    );
+}
+
 /// How a claim on an event's id went.
 enum Claimed {
     /// This request holds it, made at the time given.
@@ -94,11 +128,15 @@ pub(crate) async fn answer(
     };
     match claimed {
         Claimed::Held => {}
-        Claimed::Kept(reply) => return with_reply(reply),
+        Claimed::Kept(kept) => return with_reply(reply, kept),
         Claimed::Busy => return failure(STILL_ANSWERING, request_id, None),
     }
     ctx.become_system(System::NO_TENANT);
+    record_reply_path(app, webhooks, plan, reply, ctx, callable);
     let outcome = executor.run(ctx, callable, vec![value]).await;
+    // Its action has ended, so its path is written, for its failure's
+    // event among the rest (area 16, "Path IDs"; chunk E1c).
+    ctx.finish_path(executor.path_shapes());
     ctx.set_caller(None);
     let answered = match outcome {
         Outcome::Value(answered) => answered,
@@ -162,7 +200,26 @@ pub(crate) async fn answer(
             coder: Some(&running),
             ..webhooks.json.codecs
         };
-        codecs.write_value(codec, &answered)
+        // A reply its provider takes as XML is written as XML by the same
+        // codecs (area 11, "Replies in XML"; chunk L2d); one that can't
+        // be, holding a character XML can't carry, is a fault, never
+        // altered.
+        match &reply.xml {
+            None => Ok(codecs.write_value(codec, &answered)),
+            Some(root) => codecs.write_xml(codec, root, &answered),
+        }
+    };
+    let written = match written {
+        Ok(written) => written,
+        Err(rule) => {
+            release(database, &key, &at).await;
+            let mut response = failure(INTERNAL_FAULT, request_id, None);
+            response.fault = Some(ctx.fault(
+                crate::FaultKind::Provider(format!("the reply can't be written as XML: `{rule}`")),
+                crate::Frame::ENTRY,
+            ));
+            return response;
+        }
     };
     let params = [
         key[0].clone(),
@@ -173,7 +230,7 @@ pub(crate) async fn answer(
     // Kept for a repeat; if it can't be, the claim lapses and a retry
     // after that runs the action again, as the module says.
     let _ = database.query_once(KEEP, &params).await;
-    with_reply(written)
+    with_reply(reply, written)
 }
 
 /// Claims `key` at `at` (milliseconds `now`), or finds what holds it.
@@ -211,12 +268,19 @@ async fn release(database: &dyn crate::Database, key: &[SqlValue; 2], at: &SqlVa
     let _ = database.query_once(RELEASE, &params).await;
 }
 
-/// `200` with the reply, its package's JSON.
-fn with_reply(reply: String) -> Response {
+/// `200` with the reply `written`: its package's JSON, or the XML its
+/// provider takes, as `text/xml`, the type Twilio's documentation names
+/// (chunk L2d).
+fn with_reply(reply: &WebhookReply, written: String) -> Response {
+    let content_type = if reply.xml.is_some() {
+        "text/xml"
+    } else {
+        "application/json"
+    };
     Response {
         status: 200,
-        headers: vec![("content-type".to_string(), "application/json".to_string())],
-        body: reply.into_bytes(),
+        headers: vec![("content-type".to_string(), content_type.to_string())],
+        body: written.into_bytes(),
         ..Response::default()
     }
 }

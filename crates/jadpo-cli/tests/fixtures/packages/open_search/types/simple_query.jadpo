@@ -1,0 +1,4 @@
+/// Words, quoted phrases and `-word`, as `simple_query_string` reads them.
+public type SimpleQuery = Object {
+    simple_query_string: SimpleQueryString
+}

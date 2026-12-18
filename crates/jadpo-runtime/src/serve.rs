@@ -198,6 +198,7 @@ impl Serving {
                     None
                 },
                 fault,
+                path: response.path(),
                 program: program.as_ref(),
             };
             telemetry.answered(self.host.as_ref(), &invocation);
@@ -216,14 +217,22 @@ impl Serving {
             let began = host.monotonic_ms();
             crate::flags::refresh(program.as_ref(), host.as_ref(), now).await;
             let ticked = schedules::tick(program.as_ref(), host.as_ref(), now).await;
+            let ms = since(host.as_ref(), began);
             if let Some(observer) = observer {
-                let ms = since(host.as_ref(), began);
                 observer.ticked(program.as_ref(), &ticked, now, ms);
             }
-            // What was logged since the last request goes with the tick,
-            // so a quiet server's logs still reach the collector.
+            // The tick's metrics, its alerts, its runs' and deliveries'
+            // spans, and what was logged since the last request go once it
+            // has ended, so a quiet server's still reach the collector; the
+            // tick waits for them, so a tick run as a command of its own
+            // sends before it ends (chunk O7).
             if let Some(telemetry) = host.telemetry() {
-                telemetry.flush(host.as_ref());
+                let end = now.saturating_add(i64::try_from(ms).unwrap_or(i64::MAX));
+                if let Some(sending) =
+                    telemetry.ticked(host.as_ref(), program.as_ref(), &ticked, now, end)
+                {
+                    sending.await;
+                }
             }
             Some(ticked)
         })
@@ -275,6 +284,7 @@ mod tests {
                 prefix: Vec::new(),
                 idempotency: Idempotency::Optional,
                 methods: Vec::new(),
+                origins: Vec::new(),
             }],
             routes: vec![RoutePlan {
                 cache: None,
@@ -297,6 +307,7 @@ mod tests {
                 authentication: Authentication::Public,
                 caller: None,
                 confirm: false,
+                bot_check: false,
                 rate_limit: None,
                 file: "domains/widgets/routes/widgets.jadpo".into(),
                 line: 1,

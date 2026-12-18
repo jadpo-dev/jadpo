@@ -36,8 +36,8 @@ jadpo dev serve
 
 ```text output
 error: `jadpo dev` has no `serve`
-  reason: `jadpo dev` serves the app; `jadpo dev token <user-id>` signs a token from its local issuer.
-  next: Run `jadpo dev`, or `jadpo dev token <user-id>` (agent)
+  reason: `jadpo dev` serves the app; `jadpo dev token <user-id>` signs a token from its local issuer, and `jadpo dev grants add <connection> --owner <id>` gives a record a fake OAuth grant.
+  next: Run `jadpo dev`, `jadpo dev token <user-id>` or `jadpo dev grants add <connection> --owner <id>` (agent)
   rule: cli.dev_arguments
   help: https://jadpo.dev/docs/errors/cli.dev_arguments
 ```
@@ -53,6 +53,15 @@ jadpo dev token user_1
 ```
 
 It prints a token for that user's subject, which `jadpo dev` accepts.
+
+**If you want a fake OAuth grant**, name the connection and the record:
+
+```sh
+jadpo dev grants add calendar --owner <id>
+```
+
+It gives that record a fake grant on the connection, in the database
+`jadpo dev` serves.
 
 **If you want to serve the app**, run it with nothing after it:
 

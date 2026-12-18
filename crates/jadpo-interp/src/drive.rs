@@ -23,8 +23,23 @@ use crate::machine::{Machine, Step, Stop, Target};
 use crate::program::Program;
 
 /// Runs callable `callee`'s body with `args`, called from site `at` of the
-/// frame on top of `ctx`, waiting wherever it pauses.
-async fn body(
+/// frame on top of `ctx`, waiting wherever it pauses. Its future, the
+/// machine's, is boxed as it is made ([`jadpo_runtime::boxed`]), so its
+/// caller's frame keeps none of it.
+fn body<'a, 'p: 'a>(
+    program: &'a Program,
+    ctx: &'a mut Ctx<'p>,
+    callee: u32,
+    args: Vec<Value>,
+    at: u32,
+) -> LocalFuture<'a, Result<Value, Stop>> {
+    Box::pin(walked(program, ctx, callee, args, at))
+}
+
+/// [`body`]'s walk. Each future it awaits is boxed as it is made, so a
+/// body paused at a site keeps none of what any other site would run in
+/// its frame, which stays on the stack under all the body's site runs.
+async fn walked(
     program: &Program,
     ctx: &mut Ctx<'_>,
     callee: u32,
@@ -83,8 +98,9 @@ async fn body(
                         // A package's action goes through the connection
                         // it was called through (chunk 7.6).
                         let through = machine.package_connection(at);
+                        let mut args = args;
                         if let Some(connection) = through {
-                            ctx.enter_package(connection);
+                            enter_package(program, ctx, connection, &mut args);
                         }
                         let result = invoke(program, ctx, callee, args, at.0, caught).await;
                         if through.is_some() {
@@ -100,60 +116,87 @@ async fn body(
                         strong,
                         scoped,
                     } => {
-                        request(
-                            program,
-                            ctx,
-                            route,
-                            &args,
-                            [keyed, signed, way, strong, scoped],
-                        )
-                        .await
+                        let given = [keyed, signed, way, strong, scoped];
+                        jadpo_runtime::boxed(|| request(program, ctx, route, &args, given)).await
                     }
-                    Target::Download => jadpo_runtime::http::downloads::link_test(
-                        &program.app(),
-                        program,
-                        ctx,
-                        args.first().unwrap_or(&Value::None),
-                        args.get(1),
-                    )
-                    .await
-                    .map_err(Stop::Fault),
+                    Target::Download => {
+                        let app = program.app();
+                        let linked = jadpo_runtime::boxed(|| {
+                            jadpo_runtime::http::downloads::link_test(
+                                &app,
+                                program,
+                                ctx,
+                                args.first().unwrap_or(&Value::None),
+                                args.get(1),
+                            )
+                        });
+                        linked.await.map_err(Stop::Fault)
+                    }
                     Target::Upload | Target::Slot(_) => {
                         uploading(program, ctx, target, &args, at.0).await
                     }
-                    Target::Session(op) => session(program, ctx, op, &args, at.0).await,
-                    Target::Batch(op, number) => batch(program, ctx, op, number, &args, at.0).await,
+                    Target::Session(op) => {
+                        jadpo_runtime::boxed(|| session(program, ctx, op, &args, at.0)).await
+                    }
+                    Target::Webhooks(op) => {
+                        let entity = machine.webhooks_entity(at).unwrap_or_default();
+                        stopped(
+                            jadpo_runtime::boxed(|| {
+                                jadpo_runtime::http::webhooks(program, ctx, entity, op, &args, at.0)
+                            })
+                            .await,
+                        )
+                    }
+                    Target::Batch(op, number) => {
+                        jadpo_runtime::boxed(|| batch(program, ctx, op, number, &args, at.0)).await
+                    }
                     // A store's put or read, a provider's operation and a
                     // model's call, through the runtime's entry points,
                     // which compiled code calls too (chunk 8.1i).
                     Target::Files(op) => {
                         let connection = machine.files_connection(at).unwrap_or_default();
-                        called(calls::files(ctx, connection, op, &args, at.0).await)
+                        called(
+                            jadpo_runtime::boxed(|| calls::files(ctx, connection, op, &args, at.0))
+                                .await,
+                        )
                     }
                     Target::Provider => {
                         // The operation by its number; a package action's
                         // own through the connection its action was called
                         // through (chunk 8.1d2).
                         let site = machine.provider_site(at).cloned().unwrap_or_default();
-                        let input = args.into_iter().next();
                         let plan = program.runtime_plan();
-                        called(calls::provider(ctx, plan, program, &site, input, at.0).await)
+                        called(
+                            jadpo_runtime::boxed(|| {
+                                calls::provider(ctx, plan, program, &site, args, at.0)
+                            })
+                            .await,
+                        )
+                    }
+                    Target::Grant => grant(program, ctx, machine.grant_call(at), args, at.0).await,
+                    Target::Pdf => {
+                        let html = args.first().cloned().unwrap_or(Value::None);
+                        let plan = program.runtime_plan();
+                        called(calls::documents_pdf(ctx, plan, program, &html, at.0).await)
                     }
                     Target::Generate => {
                         let site = machine.generate_site(at).cloned();
-                        ai(program, ctx, Asked::Generate(site.as_ref()), args, at.0).await
+                        let asked = Asked::Generate(site.as_ref());
+                        jadpo_runtime::boxed(|| ai(program, ctx, asked, args, at.0)).await
                     }
                     Target::Stream => {
                         let site = machine.stream_site(at).cloned();
-                        ai(program, ctx, Asked::Stream(site.as_ref()), args, at.0).await
+                        let asked = Asked::Stream(site.as_ref());
+                        jadpo_runtime::boxed(|| ai(program, ctx, asked, args, at.0)).await
                     }
                     Target::Embed => {
                         let site = machine.embed_site(at).cloned();
-                        ai(program, ctx, Asked::Embed(site.as_ref()), args, at.0).await
+                        let asked = Asked::Embed(site.as_ref());
+                        jadpo_runtime::boxed(|| ai(program, ctx, asked, args, at.0)).await
                     }
                     Target::Schedule(action) => {
                         let caught = machine.catching();
-                        schedule(program, ctx, action, at.0, caught).await
+                        jadpo_runtime::boxed(|| schedule(program, ctx, action, at.0, caught)).await
                     }
                     Target::AdvanceClock => advance(ctx, &args, at.0),
                     effect => store(program, ctx, effect, args, at.0).await,
@@ -164,9 +207,10 @@ async fn body(
                 // that failed for good ends the test there.
                 if kind == Some(Kind::Test) && !matches!(result, Err(Stop::Fault(_))) {
                     let advanced = target == Target::AdvanceClock;
-                    if let Err(ended) =
-                        jadpo_runtime::test_steps::after_step(program, ctx, advanced, at.0).await
-                    {
+                    let after = jadpo_runtime::boxed(|| {
+                        jadpo_runtime::test_steps::after_step(program, ctx, advanced, at.0)
+                    });
+                    if let Err(ended) = after.await {
                         return self::result(ended);
                     }
                 }
@@ -174,6 +218,43 @@ async fn body(
             }
         }
     }
+}
+
+/// A package action called through `connection` starts: through a grant,
+/// with the owner given last, taken off `args` (chunk K12b).
+fn enter_package(program: &Program, ctx: &mut Ctx<'_>, connection: &str, args: &mut Vec<Value>) {
+    let owner = if calls::granted(program.runtime_plan(), connection) {
+        calls::owner_taken(args)
+    } else {
+        None
+    };
+    ctx.enter_package_for(connection, owner);
+}
+
+/// A grant ended from code, or a test's fake grant, on the connection
+/// `call` names (area 11, area 13; chunk K12b).
+fn grant<'a, 'p: 'a>(
+    program: &'a Program,
+    ctx: &'a mut Ctx<'p>,
+    call: Option<(&'a str, bool)>,
+    args: Vec<Value>,
+    at: u32,
+) -> LocalFuture<'a, Result<Value, Stop>> {
+    jadpo_runtime::boxed(move || async move {
+        let plan = program.runtime_plan();
+        match call {
+            Some((connection, true)) => {
+                called(calls::fake_grant(ctx, plan, connection, &args, at).await)
+            }
+            Some((connection, false)) => {
+                called(calls::disconnect(ctx, plan, connection, &args, at).await)
+            }
+            None => Err(Stop::Fault(ctx.fault(
+                FaultKind::Defect("a grant's call the plan doesn't have".into()),
+                at,
+            ))),
+        }
+    })
 }
 
 /// Calls callable `callee` with `args` from site `at`: an action or a
@@ -287,9 +368,12 @@ fn store<'a, 'p: 'a>(
             | Target::Upload
             | Target::Slot(_)
             | Target::Session(_)
+            | Target::Webhooks(_)
             | Target::Batch(..)
             | Target::Files(..)
             | Target::Provider
+            | Target::Grant
+            | Target::Pdf
             | Target::Generate
             | Target::Stream
             | Target::Embed
@@ -309,9 +393,12 @@ fn store<'a, 'p: 'a>(
                 | Target::Upload
                 | Target::Slot(_)
                 | Target::Session(_)
+                | Target::Webhooks(_)
                 | Target::Batch(..)
                 | Target::Files(..)
                 | Target::Provider
+                | Target::Grant
+                | Target::Pdf
                 | Target::Generate
                 | Target::Stream
                 | Target::Embed

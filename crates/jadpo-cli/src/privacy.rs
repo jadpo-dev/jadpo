@@ -23,9 +23,9 @@ use jadpo_std::privacy::{
 };
 use jadpo_term::{Block, Cell, Fact, Json, Outcome, Screen, Symbol, Table, Token};
 
-use crate::database::Address;
+use crate::migrate::Where;
 use crate::run::{Call, Reply, quoted};
-use crate::schedules::{now, plural, unreadable, url_of};
+use crate::schedules::{now, plural, unreadable, where_of};
 
 /// What `jadpo privacy` does.
 pub const ACTIONS: &[crate::table::Value] = &[crate::table::Value {
@@ -205,7 +205,7 @@ fn requests(call: &Call) -> Reply {
         Ok(found) => found,
         Err(reply) => return reply,
     };
-    let url = match url_of(call, &root, &loaded, &store) {
+    let url = match where_of(call, &root, &loaded, &store) {
         Ok(Some(url)) => url,
         Ok(None) => {
             return Reply::failed(
@@ -259,7 +259,7 @@ fn requests(call: &Call) -> Reply {
 
 fn read_requests(
     store: &str,
-    url: &Address,
+    url: &Where,
     states: Vec<String>,
     latest_first: bool,
     limit: i64,
@@ -276,14 +276,15 @@ fn read_requests(
     };
     let runtime_host = jadpo_host_native::Runtime::new()
         .map_err(|error| failed(jadpo_runtime::StoreError::Fault(error.to_string())))?;
-    let database = url.open().map_err(failed)?;
-    runtime_host
-        .block_on(async {
-            let listed = runtime::list(&database, &states, latest_first, limit, offset).await?;
-            let counts = runtime::counts(&database, now).await?;
+    url.with(store, |database| {
+        runtime_host.block_on(async {
+            let listed = runtime::list(database, &states, latest_first, limit, offset).await?;
+            let counts = runtime::counts(database, now).await?;
             Ok::<_, jadpo_runtime::StoreError>((listed, counts))
         })
-        .map_err(failed)
+    })
+    .and_then(|read| read)
+    .map_err(failed)
 }
 
 fn instant(at: Option<i64>) -> Json {

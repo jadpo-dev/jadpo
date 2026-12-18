@@ -8,7 +8,7 @@
 //! types' text, JSON and columns are the one harness's (`jadpo-interp`'s `standard_types`).
 
 use jadpo_std::{Op, QuantityKind};
-use jadpo_value::{Decimal, Fault, Quantity, Value, run};
+use jadpo_value::{Decimal, Fault, Quantity, Value, run, standard};
 
 fn call(op: Op, args: &[Value]) -> Result<Value, Fault> {
     run(op, args, None, &mut |_| None)
@@ -185,4 +185,36 @@ fn rules_across_parts_hold_where_json_is_read() {
         broken(&pressure(12_000_000, 12_000_000)),
         Some("diastolic_below_systolic")
     );
+}
+
+#[test]
+fn sizes_are_read_in_the_systems_a_label_writes() {
+    // The systems chunk L2a adds: France's, Italy's, Japan's and
+    // Australia's clothing sizes, and Japan's shoe sizes (JIS S 5037).
+    for (ty, raw) in [
+        ("ClothingSize", "FR 38"),
+        ("ClothingSize", "IT 44"),
+        ("ClothingSize", "JP 11"),
+        ("ClothingSize", "AU 14"),
+        ("ClothingSize", "fr 38"),
+        ("ShoeSize", "JP 26.5"),
+        ("ShoeSize", "JP 23"),
+    ] {
+        let read = standard::parse(raw, ty);
+        assert!(read.is_ok(), "{ty}: {raw}");
+        assert_eq!(
+            read.and_then(|size| standard::from(&size)),
+            Ok(Value::text(&raw.to_uppercase())),
+            "{ty}: {raw}"
+        );
+    }
+    for (ty, raw) in [
+        ("ClothingSize", "CN 170"),
+        ("ClothingSize", "DE 38"),
+        ("ShoeSize", "JP 26.25"),
+        ("ShoeSize", "MP 270"),
+        ("ShoeSize", "AU 7"),
+    ] {
+        assert!(standard::parse(raw, ty).is_err(), "{ty}: {raw}");
+    }
 }

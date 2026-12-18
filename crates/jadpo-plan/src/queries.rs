@@ -115,6 +115,57 @@ impl Reach {
     }
 }
 
+/// `filter` without its `matches`, which an engine answers.
+fn without_matches(filter: &[Condition]) -> Vec<Condition> {
+    filter
+        .iter()
+        .filter_map(|line| match line {
+            Condition::Matches(_) => None,
+            Condition::And(parts) => {
+                let kept = without_matches(parts);
+                (!kept.is_empty()).then_some(Condition::And(kept))
+            }
+            other => Some(other.clone()),
+        })
+        .collect()
+}
+
+/// The equality filters `line` asks an engine for, each a field's name and
+/// where its text comes from, and its column, in turn.
+fn engine_filters(
+    line: &Condition,
+    entity: &EntityModel,
+    filters: &mut Vec<(String, jadpo_std::search::FilterValue)>,
+    columns: &mut Vec<String>,
+) {
+    use jadpo_std::search::FilterValue;
+    match line {
+        Condition::And(parts) => {
+            for part in parts {
+                engine_filters(part, entity, filters, columns);
+            }
+        }
+        Condition::Present { condition, .. } => engine_filters(condition, entity, filters, columns),
+        Condition::Compare {
+            field: name,
+            op: jadpo_sql::Compare::Equal,
+            value,
+        } => {
+            let given = match value {
+                Value::Param { index, path } => FilterValue::Param(*index, path.clone()),
+                Value::Literal(jadpo_std::Literal::Text(text)) => FilterValue::Text(text.clone()),
+                _ => return,
+            };
+            let Some(found) = entity.fields.iter().find(|f| &f.name == name) else {
+                return;
+            };
+            filters.push((name.clone(), given));
+            columns.push(found.column.clone());
+        }
+        _ => {}
+    }
+}
+
 /// Builds the plans of a project's queries and entities.
 pub(crate) struct Planner<'a> {
     pub model: &'a DataModel,
@@ -143,6 +194,15 @@ pub(crate) struct Planner<'a> {
     /// The stores holding the feature flags' two tables, by the latest
     /// migration, which a person's erasure takes them out of.
     pub flag_stores: Vec<String>,
+    /// The entities owning OAuth grants and the stores they are kept in,
+    /// which a person's erasure deletes and revokes with their records
+    /// (chunk K12).
+    pub granting_entities: Vec<crate::writes::GrantOwner>,
+    /// Each entity's fields a cache keeps its entries apart by, by the
+    /// names their columns were born with, in name order: what each write
+    /// of the entity gives back the values of, before it and after (area
+    /// 5, "What a change clears"; chunk Q15).
+    pub apart: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// One statement being written: its parameters, deduplicated, so a value
@@ -190,6 +250,10 @@ impl Bind for Laying<'_, '_, '_> {
 
     fn stored(&mut self, value: jadpo_std::SqlValue) -> Option<String> {
         self.statement.stored(value)
+    }
+
+    fn variant(&mut self, value: jadpo_std::SqlValue) -> Option<String> {
+        self.statement.variant(value)
     }
 
     fn envelope(&mut self, bounds: &Value, part: EnvelopePart) -> Option<String> {
@@ -263,6 +327,13 @@ impl Bind for Statement {
     fn stored(&mut self, value: jadpo_std::SqlValue) -> Option<String> {
         let ty = value.ty();
         Some(self.param(Source::Stored(value), ty))
+    }
+
+    /// An enum's variant, bound as a literal is, marked so a development
+    /// timeline shows it (chunk E2).
+    fn variant(&mut self, value: jadpo_std::SqlValue) -> Option<String> {
+        let ty = value.ty();
+        Some(self.param(Source::StoredVariant(value), ty))
     }
 
     /// A side of a `BoundingBox` filter's envelopes, worked out from the
@@ -418,15 +489,35 @@ impl Planner<'_> {
     // --- queries -----------------------------------------------------------------
 
     pub fn query(&mut self, query: &QueryModel) -> Option<QueryPlan> {
+        self.query_with(query, false)
+    }
+
+    /// A query's plan; with `by_ids`, its statement reads only the records
+    /// an engine found, by [`Source::SearchIds`], selecting each one's `id`
+    /// (area 16, "An engine instead of PostgreSQL"; chunk C4).
+    fn query_with(&mut self, query: &QueryModel, by_ids: bool) -> Option<QueryPlan> {
         // `limit: every` (area 6, "Every record that matches") reads one
         // more than the most it gives, so the runtime knows when more
         // match, on PostgreSQL and in Redis alike.
         if query.limit == Some(Bound::Every) {
             let mut asked = query.clone();
             asked.limit = Some(Bound::Literal(EVERY_MOST + 1));
-            let mut plan = self.query(&asked)?;
+            let mut plan = self.query_with(&asked, by_ids)?;
             plan.read.every = Some(EVERY_MOST);
             return Some(plan);
+        }
+        // A search of an entity whose words an engine keeps asks the
+        // engine, then reads the records it found through the query.
+        if !by_ids
+            && let Some(entity) = self.model.entity(&query.entity)
+            && entity
+                .search
+                .as_ref()
+                .is_some_and(|search| search.store.is_some())
+            && !model::searches(&query.filter).is_empty()
+        {
+            let entity = entity.clone();
+            return self.engine_query(query, &entity);
         }
         // A query of an entity kept in Redis runs no statement (chunk Q10).
         if let Some(entity) = self.model.entity(&query.entity)
@@ -447,6 +538,16 @@ impl Planner<'_> {
         let mut columns = Columns::default();
         // The record's own columns first, in its type's order.
         let mut record = self.record(entity, &query.element, &query.includes, &mut columns)?;
+        // Each record an engine found, by its `id`, which orders them.
+        let by_ids = if by_ids {
+            let id = field(entity, "id")?;
+            Some((
+                columns.add(&id.name, self.column(entity, id)?),
+                id.column.clone(),
+            ))
+        } else {
+            None
+        };
         // An access record for each record a read of a sensitive field
         // reads (area 15, "Access records"), a search's words among them.
         let sensitive = self.sensitive_read(
@@ -590,6 +691,10 @@ impl Planner<'_> {
         // A record whose vector is `none` is never near anything.
         if let Some((_, _, column, _)) = &nearest {
             conditions.push(jadpo_sql::condition::present(column));
+        }
+        if let Some((_, id)) = &by_ids {
+            let ids = statement.param(Source::SearchIds, SqlType::Uuid.array());
+            conditions.push(text::any(id, &ids));
         }
         let reach = Reach::of_query(query.include_erased, query.include_hidden);
         conditions.extend(self.access(&mut statement, entity, reach)?);
@@ -762,6 +867,7 @@ impl Planner<'_> {
             permitted,
             params: statement.params,
             columns: kinds,
+            rules: self.read_checks(&held),
             held,
             record,
             includes,
@@ -812,8 +918,71 @@ impl Planner<'_> {
                 gate,
                 redis: None,
                 every: None,
+                engine: by_ids.map(|(id_column, _)| {
+                    Box::new(jadpo_std::search::EngineRead {
+                        entity: entity.name.clone(),
+                        phrase: (0, Vec::new()),
+                        filters: Vec::new(),
+                        id_column,
+                        limit: None,
+                        on_postgres: String::new(),
+                    })
+                }),
+                writes: false,
             },
         })
+    }
+
+    /// A search of `entity`, whose words an engine keeps (area 16, "An
+    /// engine instead of PostgreSQL"; chunk C4): the engine is asked for
+    /// the records' ids, best first, with the query's equality filters,
+    /// and the query's statement reads those records by `id`, its policy,
+    /// lifecycle and every line applied again, a page or list made of them
+    /// in the engine's order by the runtime.
+    fn engine_query(&mut self, query: &QueryModel, entity: &EntityModel) -> Option<QueryPlan> {
+        let search = entity.search.as_ref()?;
+        let phrase = model::searches(&query.filter)
+            .first()
+            .map(|found| found.value.clone())?;
+        let Value::Param { index, path } = phrase else {
+            return None;
+        };
+        let mut filters = Vec::new();
+        let mut columns = Vec::new();
+        for line in &query.filter {
+            engine_filters(line, entity, &mut filters, &mut columns);
+        }
+        let mut asked = query.clone();
+        asked.filter = without_matches(&query.filter);
+        asked.cardinality = Cardinality::List;
+        asked.limit = None;
+        asked.after = None;
+        asked.order = Vec::new();
+        let mut plan = self.query_with(&asked, true)?;
+        let limit = match &query.limit {
+            Some(Bound::Literal(n)) => Some(Size::Fixed(*n)),
+            Some(Bound::Value(value)) => Some(Size::From(self.source(value)?)),
+            _ => None,
+        };
+        plan.read.cardinality = query.cardinality;
+        plan.read.page = if query.cardinality == Cardinality::Page {
+            Some(PageRead {
+                size: limit.clone()?,
+                after: self.source(query.after.as_ref()?)?,
+                cursor: Vec::new(),
+                tag: tag(&query.key),
+            })
+        } else {
+            None
+        };
+        let id = field(entity, "id")?;
+        let read = plan.read.engine.as_mut()?;
+        read.phrase = (index, path);
+        read.filters = filters;
+        read.limit = limit;
+        read.on_postgres =
+            jadpo_sql::search::on_postgres(&entity.table, &id.column, search.language, &columns);
+        Some(plan)
     }
 
     /// The record a row becomes: each field from its column, or from an
@@ -993,6 +1162,7 @@ impl Planner<'_> {
                     permitted: None,
                     params: statement.params,
                     columns: columns.kinds,
+                    rules: self.read_checks(&held),
                     held,
                     record,
                     includes,
@@ -1100,6 +1270,63 @@ impl Planner<'_> {
                 Some(self.held_field(entity, field))
             })
             .collect()
+    }
+
+    /// The rules across an entity's fields a read whose columns are held
+    /// to `held` checks of each row (area 5, "Rules across an entity's
+    /// fields"; chunk Q14): each rule of an entity every field of which a
+    /// column holds.
+    pub(crate) fn read_checks(
+        &self,
+        held: &[Option<FieldRules>],
+    ) -> Vec<jadpo_std::read::ReadCheck> {
+        let mut by_entity: Vec<(&str, Vec<(&str, u32)>)> = Vec::new();
+        for (at, rules) in held.iter().enumerate() {
+            let Some((entity, field)) = rules.as_ref().and_then(|r| r.field.split_once('.')) else {
+                continue;
+            };
+            match by_entity.iter_mut().find(|(name, _)| *name == entity) {
+                Some((_, fields)) => fields.push((field, at as u32)),
+                None => by_entity.push((entity, vec![(field, at as u32)])),
+            }
+        }
+        let mut out = Vec::new();
+        for (name, columns) in by_entity {
+            let Some(entity) = self.model.entity(name) else {
+                continue;
+            };
+            if entity.rules.is_empty() {
+                continue;
+            }
+            let Some(key) = self.types.named(name) else {
+                continue;
+            };
+            let across = self.types.across(&TypeRef::Node(key));
+            let column = |field: &str| columns.iter().find(|(f, _)| *f == field).map(|(_, at)| *at);
+            for rule in &entity.rules {
+                if !rule.reads.iter().all(|field| column(field).is_some()) {
+                    continue;
+                }
+                let Some(cross) = across.iter().find(|r| r.name == rule.name) else {
+                    continue;
+                };
+                out.push(jadpo_std::read::ReadCheck {
+                    entity: name.to_string(),
+                    rule: cross.clone(),
+                    columns: entity
+                        .fields
+                        .iter()
+                        .map(|field| {
+                            rule.reads
+                                .contains(&field.name)
+                                .then(|| column(&field.name))
+                                .flatten()
+                        })
+                        .collect(),
+                });
+            }
+        }
+        out
     }
 
     /// The rules `entity`'s `field` is held to when read: its validator.
@@ -1533,6 +1760,7 @@ impl Planner<'_> {
                 permitted,
                 params: statement.params,
                 columns: kinds,
+                rules: self.read_checks(&held),
                 held,
                 record: Record {
                     ty: entity.name.clone(),
@@ -1550,6 +1778,8 @@ impl Planner<'_> {
             gate: None,
             redis: None,
             every: None,
+            engine: None,
+            writes: false,
         };
         Some(EntityPlan {
             key,
@@ -1613,6 +1843,7 @@ impl Planner<'_> {
                 permitted,
                 params: statement.params,
                 columns: columns.kinds,
+                rules: self.read_checks(&held),
                 held,
                 record: Record {
                     ty: entity.name.clone(),
@@ -1630,8 +1861,112 @@ impl Planner<'_> {
             gate,
             redis: None,
             every: None,
+            engine: None,
+            writes: false,
         };
         let key = lookup_key(&entity.name, by);
+        Some(QueryPlan {
+            name: key.name().to_string(),
+            key,
+            read,
+            caller: None,
+            records: None,
+        })
+    }
+
+    /// `<Entity>.redeem(token)` of an invitation entity (area 9, "Joining
+    /// by an invitation"; chunk F3), run as a query is, numbered by
+    /// [`redeem_key`]: one `DELETE` of the record whose token's digest is
+    /// `sha256` of the token given and whose `expires:` is after the
+    /// operation's clock, giving every field of it back, so a token is used
+    /// once however many requests race. It passes no grant, since holding
+    /// the token is what lets someone in, but only someone signed in: for
+    /// anyone else it finds nothing. A wrong, used or expired token is the
+    /// entity's not-found failure. It runs in the action's transaction, as
+    /// a write.
+    pub fn redeem(
+        &mut self,
+        entity: &EntityModel,
+        invitation: &jadpo_check::policy::invitations::Invitation,
+    ) -> Option<QueryPlan> {
+        if entity.redis {
+            return None;
+        }
+        let store = entity.store.clone()?;
+        let token = field(entity, &invitation.token)?;
+        let expires = field(entity, &invitation.expires)?;
+        let mut columns = Columns::default();
+        let mut fields = Vec::new();
+        for field in &entity.fields {
+            let kind = self.column(entity, field)?;
+            let at = columns.add(&field.name, kind);
+            fields.push((field.name.clone(), Field::Column(at)));
+        }
+        let mut statement = Statement::default();
+        let given = statement.param(
+            Source::Arg {
+                index: 0,
+                path: Vec::new(),
+            },
+            SqlType::Text,
+        );
+        let now = statement.param(Source::Now, SqlType::Timestamp);
+        let digest = format!("sha256(convert_to({given}, 'UTF8'))");
+        let conditions = vec![
+            text::equal(&token.column, &digest),
+            format!("{} > {now}", text::column(&expires.column)),
+        ];
+        let signed = crate::policy::CallerBind::caller(
+            &mut statement,
+            jadpo_std::policy::CallerPart::Signed,
+        );
+        let write = |conditions: &[String]| {
+            let mut sql = text::delete(&entity.table);
+            text::where_clause(&mut sql, conditions, "");
+            text::returning(&mut sql, &borns(entity, &columns.names));
+            sql
+        };
+        let (sql, unpoliced) = both(&write, conditions, signed);
+        let held = self.rules_held(entity, &columns.names, &columns.kinds);
+        let missing = self.not_found(
+            entity,
+            MissingValue::Arg {
+                index: 0,
+                path: Vec::new(),
+            },
+        )?;
+        let read = ReadPlan {
+            store,
+            settings: Vec::new(),
+            cardinality: Cardinality::One,
+            select: Select {
+                sql,
+                unpoliced,
+                permitted: None,
+                params: statement.params,
+                columns: columns.kinds,
+                rules: self.read_checks(&held),
+                held,
+                record: Record {
+                    ty: entity.name.clone(),
+                    fields,
+                },
+                includes: Vec::new(),
+                versions: None,
+                sensitive: None,
+            },
+            page: None,
+            missing: Some(missing),
+            recheck: None,
+            layer: false,
+            decided: None,
+            gate: None,
+            redis: None,
+            every: None,
+            engine: None,
+            writes: true,
+        };
+        let key = redeem_key(&entity.name);
         Some(QueryPlan {
             name: key.name().to_string(),
             key,
@@ -1765,7 +2100,7 @@ pub(crate) fn plans(
     Vec<QueryPlan>,
     Vec<EntityPlan>,
     Option<jadpo_std::http::IdentityPlan>,
-    Option<jadpo_std::outgoing::WebhooksPlan>,
+    Vec<jadpo_std::outgoing::WebhooksPlan>,
 ) {
     let model = jadpo_check::data::data_model(db, project);
     let queries = jadpo_check::data::queries::query_models(db, project);
@@ -1782,6 +2117,8 @@ pub(crate) fn plans(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        granting_entities: Default::default(),
+        apart: Default::default(),
     };
     let mut query_plans: Vec<QueryPlan> = queries
         .queries
@@ -1820,6 +2157,52 @@ pub fn lookup_key(entity: &str, field: &str) -> Key {
     )
 }
 
+/// The key a redeem's plan is numbered by among the queries (area 9,
+/// "Joining by an invitation"; chunk F3): `CompanyInvitation.redeem`,
+/// which no declared query can have.
+pub fn redeem_key(entity: &str) -> Key {
+    Key::new(
+        Kind::Query,
+        &format!("{entity}.{}", jadpo_check::policy::invitations::REDEEM),
+    )
+}
+
+/// The plan of each invitation entity's `redeem` in `wanted`, by entity,
+/// as a query numbered by [`redeem_key`], so both executors run it as
+/// they run a query.
+pub(crate) fn redeem_plans(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    types: &mut Types,
+    json: &RefCell<Vec<TypeRef>>,
+    wanted: &std::collections::BTreeSet<String>,
+) -> Vec<QueryPlan> {
+    let model = jadpo_check::data::data_model(db, project);
+    let lookup = Lookup::new(db, project);
+    let access = jadpo_check::policy::access(db, project);
+    let mut planner = Planner {
+        model,
+        lookup: &lookup,
+        types,
+        access,
+        action: None,
+        json,
+        sign_in: Default::default(),
+        provider_keys: Default::default(),
+        retired: Default::default(),
+        flag_stores: Default::default(),
+        granting_entities: Default::default(),
+        apart: Default::default(),
+    };
+    wanted
+        .iter()
+        .filter_map(|entity| {
+            let invitation = planner.access.invitation(entity)?.clone();
+            planner.redeem(model.entity(entity)?, &invitation)
+        })
+        .collect()
+}
+
 /// The plan of each lookup in `wanted`, by entity and field, as a query
 /// numbered by [`lookup_key`], so both executors run it as they run a
 /// query.
@@ -1844,6 +2227,8 @@ pub(crate) fn lookup_plans(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        granting_entities: Default::default(),
+        apart: Default::default(),
     };
     wanted
         .iter()

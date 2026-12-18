@@ -55,7 +55,9 @@ public resource bookings {
 ```jadpo check project=e72d2-undecodable file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -173,7 +175,9 @@ public resource bookings {
 ```jadpo check project=e72d2-undecodable-value file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -256,7 +260,9 @@ public resource bookings {
 ```jadpo check project=e72d2-undecodable-recording file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
 }
 ```
 

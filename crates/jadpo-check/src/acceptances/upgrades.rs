@@ -274,6 +274,130 @@ impl Side {
     }
 }
 
+/// One place the app's code writes an operation or action of a package
+/// through a connection to it: `depot.parcels.create` (area 11, "When
+/// the other app changes"; chunk K10).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Written {
+    /// The file, from the project's root.
+    pub path: String,
+    /// Where the name starts and ends in the file, in bytes.
+    pub start: usize,
+    pub end: usize,
+    /// The connection it is written through: `depot`.
+    pub connection: String,
+    /// What it names of the package: `parcels.create`.
+    pub name: String,
+}
+
+/// Each place `files`, an app's own by project-relative path, write one of
+/// `names` of `package` (`Depot.v1`) through a connection to it, in path
+/// order. Tests, acceptances and installed packages aren't the app's
+/// calls, and a name in a string calls nothing.
+pub fn written_through<'a>(
+    files: impl IntoIterator<Item = (&'a str, &'a str)>,
+    package: &str,
+    names: &BTreeSet<String>,
+) -> Vec<Written> {
+    let files: Vec<(&str, &str)> = files
+        .into_iter()
+        .filter(|(path, _)| {
+            read_for_a_review(path) && !path.starts_with(&format!("{}/", jadpo_db::PACKAGES))
+        })
+        .collect();
+    let mut side = Side::default();
+    if let Some((_, text)) = files
+        .iter()
+        .find(|(path, _)| *path == jadpo_db::PROJECT_FILE)
+    {
+        side.read_application(text);
+    }
+    let connections: BTreeSet<&str> = side
+        .connections
+        .iter()
+        .filter(|(_, held)| held.as_str() == package)
+        .map(|(connection, _)| connection.as_str())
+        .collect();
+    let mut out = Vec::new();
+    if connections.is_empty() {
+        return out;
+    }
+    for (path, text) in files {
+        for (chain, start, end) in spans_in(text) {
+            let Some((first, rest)) = chain.split_first() else {
+                continue;
+            };
+            if !connections.contains(first.as_str()) {
+                continue;
+            }
+            let found = (1..=rest.len()).rev().find_map(|count| {
+                let name = rest[..count].join(".");
+                names.contains(&name).then_some((name, count))
+            });
+            if let Some((name, count)) = found {
+                out.push(Written {
+                    path: path.to_string(),
+                    start,
+                    end: end[count],
+                    connection: first.clone(),
+                    name,
+                });
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Every dotted name in `text` outside comments and strings, with where it
+/// starts and, for each of its names, where the chain up to that name
+/// ends: `end[n]` for its first `n + 1` names.
+fn spans_in(text: &str) -> Vec<(Vec<String>, usize, Vec<usize>)> {
+    let word =
+        |text: &str| !text.is_empty() && text.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let mut out = Vec::new();
+    let mut chain: Vec<String> = Vec::new();
+    let mut ends: Vec<usize> = Vec::new();
+    let mut start = 0;
+    let mut after_dot = false;
+    let parse = jadpo_syntax::parse_file(text);
+    for token in parse
+        .syntax()
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+    {
+        if token.kind().is_trivia() {
+            continue;
+        }
+        let written = token.text();
+        let range = token.text_range();
+        if written == "." && !chain.is_empty() {
+            after_dot = true;
+            continue;
+        }
+        if word(written) {
+            if !after_dot && !chain.is_empty() {
+                out.push((std::mem::take(&mut chain), start, std::mem::take(&mut ends)));
+            }
+            if chain.is_empty() {
+                start = usize::from(range.start());
+            }
+            chain.push(written.to_string());
+            ends.push(usize::from(range.end()));
+            after_dot = false;
+            continue;
+        }
+        if !chain.is_empty() {
+            out.push((std::mem::take(&mut chain), start, std::mem::take(&mut ends)));
+        }
+        after_dot = false;
+    }
+    if !chain.is_empty() {
+        out.push((chain, start, ends));
+    }
+    out
+}
+
 /// Every dotted name in `text`, its comments left out. A string is read
 /// as well, for what it interpolates.
 fn chains_in(text: &str, out: &mut BTreeSet<Vec<String>>) {

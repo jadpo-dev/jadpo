@@ -13,7 +13,8 @@
 //! `connect()`, a crash to make and whether to keep a record, and for a
 //! test the compiler generated, what it runs in place of a body: a route
 //! test's requests, or the person entity whose erasure it runs (area 13,
-//! "Tests generated for each route"; chunk W2b). The Worker runs it as `jadpo test` runs one
+//! "Tests generated for each route"; chunk W2b), and whether to keep its
+//! timeline for a failed test's trace (chunk E5). The Worker runs it as `jadpo test` runs one
 //! ([`jadpo_runtime::test_run::once`]): on a host of its own holding those
 //! stores, their statements kept in the record, with every file kept in
 //! memory and every email caught, as a test's host has them, no randomness
@@ -21,7 +22,8 @@
 //! used. It answers what the run did ([`Answered`]): the record's lines,
 //! the rows, how it ended, the fakes' use, the steps it reached and what
 //! its keyed calls did, so the runner judges it and crashes it again as it
-//! judges and crashes a run of its own.
+//! judges and crashes a run of its own; and its timeline when asked, which
+//! the runner keeps as the trace of a test that fails (chunk E5).
 //!
 //! The program is made once per isolate, with the settings a test run
 //! reads (`test:` values, defaults, and throwaway secrets from Web Crypto),
@@ -77,6 +79,9 @@ pub struct Asked {
     pub requests: Vec<Requested>,
     /// For the test generated for a person entity, its name.
     pub erasing: Option<String>,
+    /// Whether to keep the run's timeline, for a failed test's trace
+    /// (chunk E5).
+    pub timeline: bool,
 }
 
 impl Asked {
@@ -94,6 +99,7 @@ impl Asked {
             "record": self.record.map(|key| key.iter().map(|byte| format!("{byte:02x}")).collect::<String>()),
             "requests": self.requests.iter().map(requested_json).collect::<Vec<_>>(),
             "erasing": self.erasing,
+            "timeline": self.timeline,
         })
         .to_string()
     }
@@ -141,6 +147,7 @@ impl Asked {
                     .collect::<Result<_, _>>()?,
             },
             erasing: at(&value, "erasing").as_str().map(str::to_string),
+            timeline: at(&value, "timeline").as_bool().unwrap_or(false),
         })
     }
 }
@@ -243,6 +250,12 @@ pub struct Answered {
     /// What each of a generated route test's requests was answered with,
     /// in order; empty for any other test.
     pub answers: Vec<Answer>,
+    /// The most of the module's own stack, in bytes, in use as a callable
+    /// was entered during the run ([`jadpo_runtime::deepest_stack`]).
+    pub stack: usize,
+    /// Its timeline as a document, when [`Asked::timeline`] asked for one
+    /// ([`jadpo_runtime::timeline::document`]; chunk E5).
+    pub timeline: Option<Value>,
 }
 
 impl Answered {
@@ -269,6 +282,8 @@ impl Answered {
                 "headers": answer.headers.iter().map(|(name, value)| json!([name, value])).collect::<Vec<_>>(),
                 "body": answer.body,
             })).collect::<Vec<_>>(),
+            "stack": self.stack,
+            "timeline": self.timeline,
         })
         .to_string()
     }
@@ -338,6 +353,14 @@ impl Answered {
                         })
                     })
                     .collect::<Result<_, String>>()?,
+            },
+            stack: match at(&value, "stack") {
+                Value::Null => 0,
+                stack => number(stack, "stack")?,
+            },
+            timeline: match at(&value, "timeline") {
+                Value::Null => None,
+                timeline => Some(timeline.clone()),
             },
         })
     }
@@ -458,7 +481,7 @@ async fn ran(programs: &[MakeProgram], asked: &Asked) -> Result<Answered, String
     let exchanges = test_run::exchanges(executor, &asked.key, &asked.requests)?;
     let record = asked.record.map(|key| Rc::new(Record::new(key)));
     let once = Once {
-        timeline: false,
+        timeline: asked.timeline,
         key: &asked.key,
         callable,
         order: asked.order,
@@ -467,10 +490,18 @@ async fn ran(programs: &[MakeProgram], asked: &Asked) -> Result<Answered, String
         exchanges: &exchanges,
         erasing: asked.erasing.as_deref(),
         sandbox: None,
+        random: None,
     };
+    // The stack the run itself takes, measured from here.
+    jadpo_runtime::reset_deepest_stack();
     // A test without a database runs on a host with no store, as natively.
     let (ran, rows) = if asked.order.is_some() {
-        let host = TestHost::new(&asked.stores, record.as_ref(), executor);
+        let host = TestHost::new(
+            &asked.stores,
+            record.as_ref(),
+            executor,
+            &program.runtime().connections,
+        );
         let ran = test_run::once(executor, &host, once).await;
         let rows = host.rows().await;
         (ran, rows)
@@ -502,6 +533,8 @@ async fn ran(programs: &[MakeProgram], asked: &Asked) -> Result<Answered, String
         crashed: ran.crashed,
         effects: ran.effects,
         answers: ran.answers,
+        stack: jadpo_runtime::deepest_stack(),
+        timeline: ran.timeline.map(|timeline| *timeline),
     })
 }
 
@@ -512,12 +545,42 @@ enum Store {
     Plain(jadpo_drivers::postgres::Postgres),
     #[cfg(feature = "postgres")]
     Recorded(Recorded<jadpo_drivers::postgres::Postgres>),
+    /// A store on D1: the test's database on the local D1, over HTTP
+    /// (chunk Q20).
+    #[cfg(feature = "d1")]
+    D1(jadpo_drivers::d1::D1),
+    #[cfg(feature = "d1")]
+    RecordedD1(Recorded<jadpo_drivers::d1::D1>),
     Unready(Unready),
 }
 
 impl Store {
-    /// The copy at `url` over `connect()`, kept in `record` when given.
-    fn at(store: &str, url: &str, record: Option<&Rc<Record>>) -> Store {
+    /// The copy at `url` over `connect()`, kept in `record` when given; a
+    /// store on D1's at `url` over `fetch()`, its tables `d1`'s.
+    fn at(
+        store: &str,
+        url: &str,
+        record: Option<&Rc<Record>>,
+        d1: Option<&jadpo_std::sqlite::Tables>,
+    ) -> Store {
+        #[cfg(feature = "d1")]
+        if let Some(tables) = d1 {
+            let client = Rc::new(jadpo_drivers::d1::Http::new(
+                Rc::new(crate::fetch::WorkersFetch::default()),
+                url,
+            ));
+            let database = jadpo_drivers::d1::D1::new(client, tables.clone());
+            return match record {
+                Some(record) => Store::RecordedD1(Recorded::new(database, Rc::clone(record))),
+                None => Store::D1(database),
+            };
+        }
+        #[cfg(not(feature = "d1"))]
+        if d1.is_some() {
+            return Store::Unready(Unready(format!(
+                "the test database for `{store}` needs the `d1` feature"
+            )));
+        }
         #[cfg(feature = "postgres")]
         {
             match jadpo_drivers::postgres::Postgres::new(url, Rc::new(WorkersTransport::default()))
@@ -547,6 +610,10 @@ impl Store {
             Store::Plain(database) => database,
             #[cfg(feature = "postgres")]
             Store::Recorded(recorded) => recorded,
+            #[cfg(feature = "d1")]
+            Store::D1(database) => database,
+            #[cfg(feature = "d1")]
+            Store::RecordedD1(recorded) => recorded,
             Store::Unready(why) => why,
         }
     }
@@ -558,6 +625,10 @@ impl Store {
             Store::Plain(database) => database,
             #[cfg(feature = "postgres")]
             Store::Recorded(recorded) => recorded.inner(),
+            #[cfg(feature = "d1")]
+            Store::D1(database) => database,
+            #[cfg(feature = "d1")]
+            Store::RecordedD1(recorded) => recorded.inner(),
             Store::Unready(why) => why,
         }
     }
@@ -601,11 +672,22 @@ impl TestHost {
         stores: &BTreeMap<String, String>,
         record: Option<&Rc<Record>>,
         executor: &dyn Executor,
+        connections: &[jadpo_std::connections::Connection],
     ) -> TestHost {
+        // The tables of each store on D1 (chunk Q20).
+        let d1 = |store: &str| {
+            connections
+                .iter()
+                .find(|connection| connection.name == store)
+                .and_then(|connection| match &connection.driver {
+                    jadpo_std::connections::ConnectionDriver::D1 { tables } => Some(tables),
+                    _ => None,
+                })
+        };
         TestHost {
             stores: stores
                 .iter()
-                .map(|(store, url)| (store.clone(), Store::at(store, url, record)))
+                .map(|(store, url)| (store.clone(), Store::at(store, url, record, d1(store))))
                 .collect(),
             used: Cell::new(false),
             caught: Caught::of(executor.plan()),
@@ -719,6 +801,7 @@ mod tests {
                 },
             ],
             erasing: None,
+            timeline: false,
         };
         assert_eq!(Asked::read(&asked.to_json()), Ok(asked));
         let without = Asked {
@@ -730,6 +813,7 @@ mod tests {
             record: None,
             requests: Vec::new(),
             erasing: Some("User".into()),
+            timeline: true,
         };
         assert_eq!(Asked::read(&without.to_json()), Ok(without));
         let answered = Answered {
@@ -753,6 +837,8 @@ mod tests {
                 headers: vec![("x-request-id".into(), "req_1".into())],
                 body: "{\"error\":{}}".into(),
             }],
+            stack: 1_310_720,
+            timeline: Some(json!({ "schemaVersion": 1, "spans": [] })),
         };
         assert_eq!(Answered::read(&answered.to_json()), Ok(answered));
         assert!(Asked::read("{\"program\": \"one\"}").is_err());

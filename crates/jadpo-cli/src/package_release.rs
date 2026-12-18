@@ -735,9 +735,10 @@ pub(crate) fn changes_block(since: &str, record: &[ChangeEntry]) -> Block {
             let mark = match entry.change {
                 Change::Added | Change::NewHost | Change::PersonalDataSent => ChangeMark::Added,
                 Change::Removed => ChangeMark::Removed,
-                Change::Retyped | Change::NewFailure | Change::BehaviourChanged => {
-                    ChangeMark::Changed
-                }
+                Change::Retyped
+                | Change::NewFailure
+                | Change::MarkedNotPersonal
+                | Change::BehaviourChanged => ChangeMark::Changed,
             };
             let what = match entry.change {
                 Change::Added | Change::Removed | Change::Retyped if entry.kind != "provider" => {
@@ -790,6 +791,16 @@ pub(crate) fn facts_json(facts: &Facts) -> Json {
                     ("operation", Json::from(sent.operation.as_str())),
                     ("categories", strings(&sent.categories)),
                     ("decided_only", sent.decided_only.into()),
+                ])
+            })),
+        ),
+        (
+            "not_personal",
+            Json::array(facts.not_personal.iter().map(|sent| {
+                Json::object([
+                    ("field", Json::from(sent.field.as_str())),
+                    ("host", Json::from(sent.host.as_str())),
+                    ("operation", Json::from(sent.operation.as_str())),
                 ])
             })),
         ),

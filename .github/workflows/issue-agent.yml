@@ -1,0 +1,144 @@
+name: Issue agent
+
+# Reads each new issue or feature request, answers it on the issue and,
+# when a change settles it, opens a draft pull request (docs/security.md,
+# "The issue agent"). It is off until the repository variable ISSUE_AGENT
+# is `on` and the ANTHROPIC_API_KEY secret is set: without the variable
+# every job is skipped, and without the key `read` ends at its first step
+# and the others are skipped.
+#
+# Issue text is anyone's, so it never reaches an expression or a shell
+# command: `read` fetches the issue with `gh` into a file the agent reads as
+# data. The job that holds the model's key has a read-only token, which
+# the agent's own step never holds; the jobs that write hold no secret and
+# run no model. tools/checks/issue_agent_workflow.py holds this file to
+# that.
+
+on:
+  issues:
+    types: [opened]
+  # A maintainer runs it again for one issue.
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: The number of the issue to answer
+        required: true
+        type: number
+
+permissions: {}
+
+concurrency:
+  group: issue-agent-${{ github.event.issue.number || inputs.issue }}
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: vars.ISSUE_AGENT == 'on'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      ran: ${{ steps.key.outputs.present }}
+    steps:
+      - name: Whether the model's key is set
+        id: key
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -n "$ANTHROPIC_API_KEY" ]; then
+            echo present=true >> "$GITHUB_OUTPUT"
+          else
+            echo "The ANTHROPIC_API_KEY secret isn't set, so the issue agent is off."
+            echo present=false >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key.outputs.present == 'true'
+        with:
+          persist-credentials: false
+      - name: Fetch the issue as data
+        if: steps.key.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" \
+            --json number,title,body,author,labels,state,comments > "$RUNNER_TEMP/issue.json"
+      # The SDK and what it needs, each pinned by its hash, from wheels only.
+      - name: Install the agent's SDK
+        if: steps.key.outputs.present == 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/agent-sdk"
+          "$RUNNER_TEMP/agent-sdk/bin/pip" install --quiet --require-hashes --no-deps --only-binary=:all: \
+            -r tools/issue_agent/requirements.txt
+      - name: Answer the issue
+        if: steps.key.outputs.present == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          "$RUNNER_TEMP/agent-sdk/bin/python" -I tools/issue_agent/agent.py \
+            --issue "$RUNNER_TEMP/issue.json" --out "$RUNNER_TEMP/answer"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.key.outputs.present == 'true'
+        with:
+          name: answer
+          path: ${{ runner.temp }}/answer
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Turns the agent's change into a draft pull request from its own
+  # branch. It holds no secret and runs only the repository's code.
+  propose:
+    needs: read
+    if: vars.ISSUE_AGENT == 'on' && needs.read.outputs.ran == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      link: ${{ steps.propose.outputs.link }}
+      kind: ${{ steps.propose.outputs.kind }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: answer
+          path: ${{ runner.temp }}/answer
+        continue-on-error: true
+      - name: Open the draft pull request
+        id: propose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+        run: python3 -I tools/issue_agent/publish.py propose --issue "$ISSUE" --answer "$RUNNER_TEMP/answer"
+
+  # Posts the reply on the issue, with a link to the change if there is one.
+  answer:
+    needs: [read, propose]
+    if: ${{ !cancelled() && vars.ISSUE_AGENT == 'on' && needs.read.result == 'success' && needs.read.outputs.ran == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: answer
+          path: ${{ runner.temp }}/answer
+        continue-on-error: true
+      - name: Post the reply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          LINK: ${{ needs.propose.outputs.link }}
+          KIND: ${{ needs.propose.outputs.kind }}
+        run: |
+          python3 -I tools/issue_agent/publish.py answer --issue "$ISSUE" --answer "$RUNNER_TEMP/answer" \
+            --link "$LINK" --kind "$KIND"

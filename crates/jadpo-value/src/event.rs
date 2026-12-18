@@ -58,7 +58,7 @@ fn text_of(value: Option<&Value>) -> Option<String> {
 }
 
 /// The event a record holds, by its parts.
-fn event(record: &Record) -> Result<Event, Fault> {
+pub(crate) fn event(record: &Record) -> Result<Event, Fault> {
     let part = |name: &str| record.get(name).unwrap_or(&Value::None);
     let when = match (
         part("first_day"),

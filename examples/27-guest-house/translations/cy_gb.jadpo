@@ -25,6 +25,7 @@ translations {
         magic_link_ignore_line: "Os na wnaethoch chi ofyn am gael mewngofnodi, gallwch anwybyddu'r e-bost hwn."
         magic_link_intro: "Gofynnodd rhywun am gael mewngofnodi fel {address}."
         method_not_allowed: "Dydy'r cyfeiriad hwn ddim yn gallu gwneud hynny."
+        precondition_failed: "Doedd dim modd cadw hynny'n ddiogel. Ail-lwythwch a rhowch gynnig arall arni."
         not_permitted: "Allwch chi ddim gwneud hynny."
         passkey_already_registered: "Mae'r allwedd mynediad hon wedi'i gosod yn barod."
         passkey_challenge_expired: "Cymerodd hynny ormod o amser. Rhowch gynnig arall ar eich allwedd mynediad."

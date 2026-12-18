@@ -9,7 +9,8 @@ name: Commit type
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened]
+    # `ready_for_review` for the issue agent's drafts, as in validation.yml.
+    types: [opened, edited, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read

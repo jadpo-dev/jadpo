@@ -123,7 +123,11 @@ fn a_hand_written_mail_request_is_typed_marked_and_reviewed() {
         "error: `SendEmailRequest.to` may be an `Email`\n",
         "error: `SendEmailRequest.subject` may hold personal data with no `personal:`\n",
         "error: `SendEmailRequest.html` may hold personal data with no `personal:`\n",
-        "check failed: 4 errors, 8 files\n",
+        // And none says whether it can hold personal data (area 15, "What
+        // a package sends").
+        "error: `SendEmailRequest.from` has no personal-data label\n",
+        "error: `SendEmailRequest.html` has no personal-data label\n",
+        "check failed: 8 errors, 8 files\n",
     ] {
         assert!(first.contains(expected), "{expected}{first}");
     }

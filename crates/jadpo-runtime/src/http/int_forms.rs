@@ -121,6 +121,7 @@ fn table() -> RouteTable {
         authentication: jadpo_std::http::Authentication::Public,
         caller: None,
         confirm: false,
+        bot_check: false,
         rate_limit: None,
         file: format!("domains/forms/routes/{name}.jadpo"),
         line: 1,
@@ -131,6 +132,7 @@ fn table() -> RouteTable {
             prefix: Vec::new(),
             idempotency: Idempotency::Optional,
             methods: Vec::new(),
+            origins: Vec::new(),
         }],
         routes: ROUTES.into_iter().map(route).collect(),
         ..RouteTable::default()

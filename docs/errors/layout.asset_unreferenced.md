@@ -33,7 +33,7 @@ Completing a todo should also clear its reminder.
 ```text output
 error: `notes.md` isn't used by any declaration
  --> domains/planning/actions/notes.md
-  reason: A code folder holds Jadpo and the files its declarations use: an email's templates beside it in `emails/`, and a prompt's text and recordings beside it in `prompts/`. Nothing uses `notes.md`.
+  reason: A code folder holds Jadpo and the files its declarations use: an email's templates beside it in `emails/`, a document's template beside it in `documents/`, and a prompt's text and recordings beside it in `prompts/`. Nothing uses `notes.md`.
   next: Move it out of `domains/`, or delete it if nothing needs it (agent)
   rule: layout.asset_unreferenced
   help: https://jadpo.dev/docs/errors/layout.asset_unreferenced

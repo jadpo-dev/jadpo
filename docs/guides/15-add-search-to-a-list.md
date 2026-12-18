@@ -309,10 +309,5 @@ searched.
 
 ## Not built yet
 
-- Searching through an outside engine, such as Meilisearch or Algolia, isn't
-  built yet: `store:` in `search:` is `toolchain.not_built_yet`. Use PostgreSQL's
-  search, which needs no `store:`.
-- `jadpo search reindex` comes with those engines, so it isn't built yet either.
-  PostgreSQL's search has nothing to rebuild.
 - Searching a field of a sensitive category, such as `PersonalData.health`, isn't
   built yet: it is `toolchain.not_built_yet` in `fields:`.

@@ -260,7 +260,9 @@ fn help_topic_prints_a_topic_of_the_area_pages_offline() {
     let output = jadpo(cwd, &["help", "topic", "lifecycle"]);
     assert_eq!(output.code, 0, "{}", output.stdout);
     assert!(
-        output.stdout.starts_with("Lifecycle, area 5, lifecycle\n"),
+        output
+            .stdout
+            .starts_with("Lifecycle, Entities, stores and migrations, lifecycle\n"),
         "{}",
         output.stdout
     );
@@ -271,7 +273,7 @@ fn help_topic_prints_a_topic_of_the_area_pages_offline() {
     assert!(
         schedules
             .stdout
-            .starts_with("Schedules, area 12, schedules\n"),
+            .starts_with("Schedules, Background work, schedules\n"),
         "{}",
         schedules.stdout
     );
@@ -284,7 +286,7 @@ fn help_topic_prints_a_topic_of_the_area_pages_offline() {
     // A topic no command shares its name with is read without it too.
     let tenancy = jadpo(cwd, &["help", "tenancy"]);
     assert!(
-        tenancy.stdout.starts_with("Tenancy, area 9, tenancy\n"),
+        tenancy.stdout.starts_with("Tenancy, Policy, tenancy\n"),
         "{}",
         tenancy.stdout
     );

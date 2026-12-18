@@ -299,10 +299,11 @@ entity OldNote {
     );
 }
 
-/// A record erasure keeps in another store, audited, would keep the person
-/// in its history: refused where it is erased, as in one store.
+/// A record erasure keeps in another store, audited, keeps its history with
+/// the person's values erased, as in one store (area 16, "Erasure and the
+/// records it keeps"; chunk B16).
 #[test]
-fn keeping_an_audited_record_in_another_store_is_not_built_yet() {
+fn keeping_an_audited_record_in_another_store_checks() {
     let audited = "use accounts/entities { User }
 
 /// A note.
@@ -313,16 +314,14 @@ entity OldNote {
     }
     written_at: Instant
 
-    audit: {
-        retention: config.kept_for
-    }
+    audit: {}
 
     store: archive
 }
 ";
     let found = rules(&[(NOTE_PATH, audited)]);
     assert!(
-        found.contains(&"toolchain.not_built_yet".to_string()),
+        !found.contains(&"toolchain.not_built_yet".to_string()),
         "{found:?}"
     );
 }

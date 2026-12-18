@@ -35,6 +35,9 @@ pub enum Const {
     /// A name or a dotted name: `email`, `TextFormat.email`.
     Path(Vec<String>),
     List(Vec<Const>),
+    /// A map literal's entries, each its key and value, in the order
+    /// written (area 2, "A map literal").
+    Map(Vec<(Const, Const)>),
     /// A setting's block of settings, each its name and value: a provider
     /// package's field's `wire_parts: { amount: "amount" }` (chunk 7.2e).
     Block(Vec<(String, Const)>),
@@ -60,7 +63,12 @@ impl Const {
             Const::Str(text) => Literal::Text(text.clone()),
             Const::Bool(value) => Literal::Bool(*value),
             Const::None => Literal::None,
-            Const::Path(_) | Const::List(_) | Const::Block(_) | Const::TooLong | Const::Other => {
+            Const::Path(_)
+            | Const::List(_)
+            | Const::Map(_)
+            | Const::Block(_)
+            | Const::TooLong
+            | Const::Other => {
                 return None;
             }
         })
@@ -90,6 +98,15 @@ impl Const {
             Expr::ListExpr(list) => {
                 Const::List(list.exprs().map(|e| Const::from_expr(&e)).collect())
             }
+            Expr::MapExpr(map) => Const::Map(
+                map.entries()
+                    .map(|entry| {
+                        let part =
+                            |e: Option<Expr>| e.map_or(Const::Other, |e| Const::from_expr(&e));
+                        (part(entry.key()), part(entry.value()))
+                    })
+                    .collect(),
+            ),
             Expr::ParenExpr(paren) => paren.expr().map_or(Const::Other, |e| Const::from_expr(&e)),
             _ => Const::Other,
         }
@@ -152,6 +169,7 @@ impl Const {
             Const::None => "`none`",
             Const::Path(_) => "a name",
             Const::List(_) => "a list",
+            Const::Map(_) => "a map",
             Const::Block(_) => "a block",
             Const::TooLong => "a number",
             Const::Other => "a computed value",
@@ -219,12 +237,16 @@ pub enum Subject {
     /// The standard `Vector`, whose length `dimensions:` fixes (area 19,
     /// chunk 5.5s2), a list as its lengths go.
     Vector,
+    /// The standard `PhoneNumber`, text as its other constraints go, whose
+    /// regions and kinds `countries:` and `kinds:` narrow (area 19,
+    /// "Phone numbers"; chunk T10).
+    PhoneNumber,
     /// An object, enum or a type a later area defines: no constraints.
     Other,
 }
 
 /// The constraints area 2 defines, in the order the reader learns them.
-pub const CONSTRAINTS: [&str; 14] = [
+pub const CONSTRAINTS: [&str; 16] = [
     "min",
     "max",
     "min_length",
@@ -239,6 +261,8 @@ pub const CONSTRAINTS: [&str; 14] = [
     "to",
     "dimensions",
     "distance",
+    "countries",
+    "kinds",
 ];
 
 /// The settings a field of an `Input` may have beside its constraints.
@@ -268,7 +292,8 @@ pub fn constraint(
     value: &Const,
     rules: &mut Rules,
 ) -> Result<(), Problem> {
-    let text_like = matches!(subject, Subject::Prim(p) if p.representation() == Prim::Text);
+    let text_like = subject == Subject::PhoneNumber
+        || matches!(subject, Subject::Prim(p) if p.representation() == Prim::Text);
     match name {
         "min" | "max" => {
             let parsed = match (subject, value) {
@@ -626,9 +651,96 @@ pub fn constraint(
                 }
             }
         }
+        // The regions and kinds a `PhoneNumber` type's numbers may be
+        // (area 19, "Phone numbers"; chunk T10).
+        "countries" | "kinds" => {
+            if subject != Subject::PhoneNumber {
+                return Err(Problem::Base("`PhoneNumber` types"));
+            }
+            let listed = phone_list(name, value)?;
+            if name == "countries" {
+                rules.countries = Some(listed);
+            } else {
+                rules.kinds = Some(listed);
+            }
+        }
         _ => return Err(Problem::Unknown),
     }
     Ok(())
+}
+
+/// A `PhoneNumber` type's `countries:` or `kinds:` (chunk T10): a list of
+/// one or more `Country` or `PhoneKind` values, each once, a country only
+/// where libphonenumber's data has numbers for it; the variants as
+/// written.
+fn phone_list(name: &str, value: &Const) -> Result<Vec<String>, Problem> {
+    use jadpo_std::standard::phones;
+    let host = if name == "countries" {
+        jadpo_std::standard::places::COUNTRY
+    } else {
+        phones::PHONE_KIND
+    };
+    let example = if name == "countries" {
+        format!("`[{host}.gb]`")
+    } else {
+        format!("`[{host}.mobile]`")
+    };
+    let wanted = format!("a list of one or more `{host}` values, such as {example}");
+    let Const::List(items) = value else {
+        return Err(match value {
+            Const::Path(path) if path.len() == 2 && path[0] == host => {
+                Problem::Value(wanted, Some(format!("[{}]", path.join("."))))
+            }
+            _ => Problem::Value(wanted, None),
+        });
+    };
+    if items.is_empty() {
+        return Err(Problem::Value(wanted, None));
+    }
+    let mut written: Vec<String> = Vec::new();
+    for item in items {
+        match item {
+            Const::Path(path)
+                if path.len() == 2
+                    && path[0] == host
+                    && jadpo_std::variant_ordinal(host, &path[1]).is_some() =>
+            {
+                written.push(path[1].clone());
+            }
+            _ => return Err(Problem::Value(wanted, None)),
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for variant in &written {
+        if !out.contains(variant) {
+            out.push(variant.clone());
+        }
+    }
+    if let Some(twice) = written
+        .iter()
+        .enumerate()
+        .find(|(at, variant)| written[..*at].contains(variant))
+        .map(|(_, variant)| variant)
+    {
+        let kept: Vec<String> = out.iter().map(|v| format!("{host}.{v}")).collect();
+        return Err(Problem::Value(
+            format!("each `{host}` once; `{host}.{twice}` is listed twice"),
+            Some(format!("[{}]", kept.join(", "))),
+        ));
+    }
+    if name == "countries"
+        && let Some(none) = out
+            .iter()
+            .find(|variant| !phones::has_numbers(&variant.to_ascii_uppercase()))
+    {
+        return Err(Problem::Value(
+            format!(
+                "countries that have phone numbers; libphonenumber's data has none for `{host}.{none}`"
+            ),
+            None,
+        ));
+    }
+    Ok(out)
 }
 
 /// A `Currency` variant written out, `Currency.gbp`, by its place among
@@ -680,6 +792,7 @@ pub fn check_rules(rules: &Rules, value: &Const) -> Result<(), Broken> {
             None => Ok(()),
         },
         Const::List(items) => rules.check_length(items.len() as u64, "items"),
+        Const::Map(entries) => rules.check_length(entries.len() as u64, "entries"),
         _ => Ok(()),
     }
 }

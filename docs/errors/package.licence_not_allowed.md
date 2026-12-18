@@ -1,13 +1,14 @@
 # `package.licence_not_allowed`
 
-An installed package says its licence is proprietary, but it wasn't installed from a git repository.
+An installed package says its licence is proprietary, but it wasn't installed from a git repository or made from another Jadpo app's API.
 
 ## Why Jadpo refuses it
 
 A proprietary package is private code that only its owner may use, such
 as your company's own package. Private packages come from git, with your
-own access to the repository. A package from anywhere else, such as a
-folder, is one others may use, so it carries an open licence.
+own access to the repository, or are made from another Jadpo app's API
+with `jadpo package add`. A package from anywhere else, such as a folder,
+is one others may use, so it carries an open licence.
 
 Jadpo won't choose for you whether the package is private or open, or
 where it should come from. That decides who may use the code, and only
@@ -47,7 +48,7 @@ error: Package `Postcodes.v2` is proprietary but wasn't installed from git
   |
 3 |     licence: Licence.proprietary
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ proprietary
-  reason: Only a package installed from git, a company's private package, may be `Licence.proprietary`; the registry and other sources carry packages others may use.
+  reason: Only a company's private package may be `Licence.proprietary`: one installed from git, or made from another Jadpo app's API; the registry and other sources carry packages others may use.
   next: Install the package from its git repository, or publish it under one of the open licences (human)
   rule: package.licence_not_allowed
   help: https://jadpo.dev/docs/errors/package.licence_not_allowed

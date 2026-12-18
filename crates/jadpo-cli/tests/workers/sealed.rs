@@ -100,6 +100,29 @@ fn a_sealed_field_round_trips_on_workers_and_its_key_rotates() {
     );
     drop(worker);
 
+    // A restore given the new key and not the one its values were sealed
+    // with: the isolate serves nothing, naming the field and the variable to
+    // give it in (area 15, "What a restore needs"; chunk O5).
+    let lacking = Workerd::start(
+        &out,
+        &wrangler,
+        &[
+            ("DATABASE_URL", database.worker.as_str()),
+            ("FIELD_ENCRYPTION_KEY", SECOND_KEY),
+        ],
+    );
+    let (status, body) = lacking.send("GET", &format!("/consultations/{id}"), &[], "");
+    assert_eq!(status, 503, "{body}\n{}", lacking.log());
+    let log = lacking.log();
+    assert!(log.contains("runtime.startup_failed"), "{log}");
+    assert!(log.contains("field_key_missing"), "{log}");
+    assert!(log.contains("Consultation.notes"), "{log}");
+    assert!(
+        !log.contains(FIRST_KEY) && !log.contains(SECOND_KEY),
+        "{log}"
+    );
+    drop(lacking);
+
     // Rotated: what the old key sealed still reads, and the cron moves it.
     let rotated = Workerd::start(
         &out,

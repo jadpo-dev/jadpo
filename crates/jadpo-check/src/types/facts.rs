@@ -41,6 +41,10 @@ pub enum Fact {
     Writes(Write),
     /// A session or key operation (area 8).
     Session(SessionOp),
+    /// An operation on the addresses an entity's records register for
+    /// outgoing webhooks (area 16; chunks C1b and C1c): the entity's name
+    /// and the operation.
+    Webhooks(String, SessionOp),
     /// `emit`: the event type's key (area 12).
     Emits(Key),
     /// `batches.each` (area 12): a run, started once the action commits,
@@ -58,6 +62,10 @@ pub enum Fact {
     /// email"; chunk 10.13b): the entity's name. It reads one record
     /// behind the action's own line, never the entity's `read:`.
     LooksUp(String),
+    /// `Entity.redeem(token)` (area 9, "Joining by an invitation"; chunk
+    /// F3): the invitation entity's name. It deletes one record behind its
+    /// token, never the entity's `delete:`.
+    Redeems(String),
 }
 
 /// A batch an action starts, without positions.
@@ -152,11 +160,17 @@ pub fn fact_of(node: &Node) -> Option<Fact> {
             {
                 Fact::LooksUp(entity.name().to_string())
             }
+            Callee::Entity { entity, operation }
+                if operation == crate::policy::invitations::REDEEM =>
+            {
+                Fact::Redeems(entity.name().to_string())
+            }
             Callee::Query(query) => Fact::Queries(query.name().to_string()),
             Callee::Action(key) => Fact::Action(key.clone()),
             Callee::Fixture(key) => Fact::Fixture(key.clone()),
             Callee::Function(key) | Callee::LibraryFunction(key) => Fact::Function(key.clone()),
             Callee::Session(op) => Fact::Session(*op),
+            Callee::Webhooks { entity, op } => Fact::Webhooks(entity.name().to_string(), *op),
             Callee::Batch(op @ (BatchOp::Status | BatchOp::Cancel)) => Fact::Runs(*op),
             _ => return None,
         },
@@ -268,6 +282,24 @@ fn batch_of(body: &Body, args: &[Option<SiteId>], op: BatchOp) -> (BatchFact, Ve
     (fact, skip)
 }
 
+/// The sites inside `body`'s calls starting a run that are the run's,
+/// not the action's: `from:`'s query or list call, and the actions `each:`
+/// and `finished:` call, each made after the action commits.
+pub(super) fn runs_own(body: &Body) -> BTreeSet<SiteId> {
+    body.sites
+        .iter()
+        .filter_map(|site| match &site.node {
+            Node::Expr(Expr::Call {
+                callee: Callee::Batch(op),
+                args,
+                ..
+            }) if op.starts() => Some(batch_of(body, args, *op).1),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 /// Each of `body`'s facts with the site it is at, in source order: a
 /// `batches.each` call's own fact in place of the run's calls inside it.
 pub(super) fn facts_of(body: &Body) -> Vec<(Fact, SiteId)> {
@@ -318,12 +350,38 @@ pub fn facts_at(body: &Body) -> Vec<(Fact, (u32, u32))> {
 #[salsa::tracked(returns(ref))]
 pub fn body_facts<'db>(db: &'db dyn Db, project: Project, callable: Callable<'db>) -> BodyFacts {
     let checked = typed_body(db, project, callable);
+    let registry = crate::graph::registry(db, project);
     BodyFacts {
         key: checked.key.clone(),
         facts: facts_of(&checked.body)
             .into_iter()
-            .map(|(fact, _)| fact)
+            .map(|(fact, _)| named_now(registry, fact))
             .collect(),
+    }
+}
+
+/// `fact` with each entity and field it names by the name it has now,
+/// which the checks that read it look policies and models up by: a typed
+/// body's keys hold born names (area 18, "Stable identity").
+fn named_now(registry: &jadpo_graph::Registry, fact: Fact) -> Fact {
+    let entity = |born: &str| registry.now_name(&Key::new(jadpo_graph::Kind::Entity, born));
+    match fact {
+        Fact::Gets(born) => Fact::Gets(entity(&born)),
+        Fact::Uploads(born) => Fact::Uploads(entity(&born)),
+        Fact::LooksUp(born) => Fact::LooksUp(entity(&born)),
+        Fact::Writes(mut write) => {
+            let born = std::mem::take(&mut write.entity);
+            for field in &mut write.set {
+                let now = registry.now_name(&Key::new(
+                    jadpo_graph::Kind::Field,
+                    &format!("{born}.{field}"),
+                ));
+                *field = now.rsplit('.').next().unwrap_or(&now).to_string();
+            }
+            write.entity = entity(&born);
+            Fact::Writes(write)
+        }
+        other => other,
     }
 }
 

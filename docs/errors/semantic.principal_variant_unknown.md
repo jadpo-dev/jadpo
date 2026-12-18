@@ -40,7 +40,7 @@ error: `admin` isn't a kind of caller
   |
 5 |     admin: {
   |     ^^^^^ not `user` or `service`
-  reason: A principal declares `user:`, a person, and `service:`, another system; a role or a tenant is a field of the user's entity, which policy reads (area 9).
+  reason: A principal declares `user:`, a person, and `service:`, another system; a role or a tenant is a field of the user's entity, which policy reads.
   next: Remove `admin` (agent)
   rule: semantic.principal_variant_unknown
   help: https://jadpo.dev/docs/errors/semantic.principal_variant_unknown

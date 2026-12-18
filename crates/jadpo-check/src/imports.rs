@@ -236,6 +236,9 @@ fn name_ref_use(node: &SyntaxNode) -> Option<(String, Role, u32, u32)> {
             if upper { Role::Type } else { Role::Qualifier }
         }
         CALL_EXPR if !upper => Role::Call,
+        // An action a `tools` declaration lists is named as a call names
+        // it (area 7, "Actions as tools for agents").
+        LIST_EXPR if !upper && tools_listed(&parent) => Role::Call,
         MEMBER if !upper && threshold_subject(&parent) => Role::Subject,
         // A file helper's write names the store of files it writes to,
         // a connection, as its first argument (chunk 6.4b2).
@@ -366,6 +369,22 @@ fn threshold_subject(member: &SyntaxNode) -> bool {
                         .find(|token| !token.kind().is_trivia())
                         .is_some_and(|token| token.text() == crate::thresholds::THRESHOLDS)
             })
+}
+
+/// Whether `list` is a `tools` declaration's `actions:`.
+fn tools_listed(list: &SyntaxNode) -> bool {
+    list.parent()
+        .filter(|member| {
+            member.kind() == MEMBER
+                && member
+                    .children()
+                    .find(|child| child.kind() == MEMBER_KEY)
+                    .is_some_and(|key| key.text() == "actions")
+        })
+        .and_then(|member| member.parent())
+        .filter(|members| members.kind() == MEMBER_LIST)
+        .and_then(|members| members.parent())
+        .is_some_and(|decl| decl.kind() == TOOLS_DECL)
 }
 
 /// Whether `key` is a line's key under `policy { actions: { } }`.
@@ -917,6 +936,17 @@ impl Here<'_> {
         let mut packages: BTreeMap<String, usize> = BTreeMap::new();
         let mut folders: BTreeMap<String, usize> = BTreeMap::new();
         for (index, line) in self.lines.iter().enumerate() {
+            // A package reads only its own code (area 11, "What package
+            // code may do"): a line naming anything else reaches the app.
+            if let Some(home) = self.location.ownership.package()
+                && !matches!(self.target(line), Ok(Target::Package(ref code)) if *code == home.code)
+            {
+                for (name, start, end) in line.names.iter().flat_map(|n| &n.entries) {
+                    imported.entry(name.clone()).or_insert((*start, *end));
+                }
+                out.push(self.reads_app_line(index, home));
+                continue;
+            }
             let target = match self.target(line) {
                 Ok(target) => target,
                 Err(problem) => {
@@ -1407,6 +1437,26 @@ impl Here<'_> {
                 .reason(reason)
                 .next("Name a package the project holds, or install it with `jadpo package add`"),
         )))
+    }
+
+    /// `package.reads_app` for a `use` line in a package's code that names
+    /// anything but the package itself.
+    fn reads_app_line(&self, index: usize, home: &jadpo_db::PackageHome) -> Diagnostic {
+        let line = &self.lines[index];
+        let (start, end) = line.path_span();
+        let folder = line.folder();
+        Diagnostic::new(
+            &rule::PACKAGE_READS_APP,
+            format!("`use {folder}` reads the app, outside package `{}`", home.code),
+        )
+        .at(self.span(start, end), "outside the package")
+        .reason(format!(
+            "A package reads only its own code, which it writes bare with no `use` line, so it means the same in every app that installs it, and the verifier, which checks it with no app, checks what each app runs. `{folder}` belongs to the app, not to `{}`.",
+            home.folder
+        ))
+        .next(
+            "Remove the line, and declare what the package needs in its own folders; a value of the app's comes in as an argument of one of the package's types",
+        )
     }
 
     fn missing_package(&self, written: &Written, package: &str) -> Diagnostic {

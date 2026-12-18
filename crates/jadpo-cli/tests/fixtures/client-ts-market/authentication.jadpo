@@ -1,0 +1,13 @@
+authentication {
+    browser_session: {
+        cookie: "market_session"
+        origin: config.browser_origin
+    }
+    api_token: {}
+    sign_in: {
+        magic_link: {
+            link: "/sign-in/confirm"
+        }
+        passkey: {}
+    }
+}

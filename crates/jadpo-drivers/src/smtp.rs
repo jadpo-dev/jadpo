@@ -561,6 +561,22 @@ pub fn compose(message: &Value, now_ms: Option<i64>) -> Result<Envelope, Unsenda
     out.push_str(&format!("From: {from}\r\n"));
     out.push_str(&format!("To: {to}\r\n"));
     out.push_str(&format!("Subject: {}\r\n", encoded_words(&subject)));
+    // A bulk email's one-click unsubscribe (RFC 8058; chunk L2e): plain
+    // ASCII on one line, or the message isn't sent.
+    for (name, header) in [
+        (jadpo_std::email::LIST_UNSUBSCRIBE, "List-Unsubscribe"),
+        (
+            jadpo_std::email::LIST_UNSUBSCRIBE_POST,
+            "List-Unsubscribe-Post",
+        ),
+    ] {
+        if let Some(value) = text(name) {
+            if !value.is_ascii() || value.chars().any(|c| c.is_control()) {
+                return Err(Unsendable::Shape);
+            }
+            out.push_str(&format!("{header}: {value}\r\n"));
+        }
+    }
     out.push_str("MIME-Version: 1.0\r\n");
     let seed = &[
         subject.as_str(),
@@ -838,6 +854,34 @@ mod tests {
                     .split('\n')
                     .all(|line| line.is_empty() || line.ends_with('\r'))
         );
+    }
+
+    #[test]
+    fn a_bulk_email_carries_its_one_click_unsubscribe() {
+        let Value::Record(record) = message(None, Some("Hi"), Vec::new()) else {
+            panic!("a record");
+        };
+        let mut record = (*record).clone();
+        record.fields.push((
+            Rc::from("list_unsubscribe"),
+            Value::text("<https://notes.example/email/unsubscribe?token=abc>"),
+        ));
+        record.fields.push((
+            Rc::from("list_unsubscribe_post"),
+            Value::text("List-Unsubscribe=One-Click"),
+        ));
+        let bulk = Value::Record(Rc::new(record.clone()));
+        let text = written(&compose(&bulk, None).expect("composed"));
+        assert!(text.contains(
+            "Subject: Welcome, Ana\r\nList-Unsubscribe: <https://notes.example/email/unsubscribe?token=abc>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nMIME-Version: 1.0\r\n"
+        ), "{text}");
+        // A transactional email has neither.
+        let plain =
+            written(&compose(&message(None, Some("Hi"), Vec::new()), None).expect("composed"));
+        assert!(!plain.contains("List-Unsubscribe"), "{plain}");
+        // A header that would break a line is never written.
+        record.fields[6].1 = Value::text("<https://notes.example/x>\r\nBcc: eve@example.test");
+        assert!(compose(&Value::Record(Rc::new(record)), None).is_err());
     }
 
     #[test]

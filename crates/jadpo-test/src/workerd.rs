@@ -9,12 +9,12 @@
 //! with the `testing` feature, as the native harness does, beside a test
 //! Worker's crate whose `fetch` is `jadpo_host_workers::testing::fetch`
 //! over those programs; builds it for `wasm32-unknown-unknown` in the dev
-//! profile, offline, in a workspace it keeps, so a run with nothing
+//! profile, linked with a deployable's stack, offline, in a workspace it keeps, so a run with nothing
 //! changed compiles nothing; binds the module with wasm-bindgen's library
 //! (`jadpo_codegen::workers::bind`); and serves it under the workerd
 //! pinned in `tools/fixtures/workers/`, its network the machine's own and nothing
-//! past it. Then, for each project, it runs the route tests and the tests
-//! the compiler generates (area 13, "Tests generated for each route";
+//! past it. Then, for each project, it runs the route and schedule tests
+//! and the tests the compiler generates (area 13, "Tests generated for each route";
 //! chunk W2b) on the interpreter with records, seed 1, and asks the Worker
 //! to run each one by its key, a generated test with what it runs in
 //! place of a body: on a copy of each store's database made on a server the
@@ -24,7 +24,12 @@
 //! run of its own, and judged as one here is. Each test's record, the
 //! Worker's lines with how it ended and the rows its stores held, is
 //! compared with the interpreter's ([`crate::differential::compare`]).
+//! A test that fails inside the Worker keeps its trace in the project's
+//! `build/test/traces/`, saying it ran inside workerd, the run with a
+//! crash that failed it with its crash, as `--keep-failed` keeps one
+//! (chunk E5).
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -153,6 +158,12 @@ fn worker(work: &Path, sources: &Path) -> Result<PathBuf, Problem> {
         )
         .as_bytes(),
     )?;
+    // The stack a Workers deployable is linked with, so what runs here is
+    // what production runs (docs/compiler-runtime.md §2.6).
+    write(
+        &work.join("worker/build.rs"),
+        jadpo_codegen::deployable::stack_script().as_bytes(),
+    )?;
     write(
         &work.join("worker/src/lib.rs"),
         "//! A test Worker: each request runs one test of the programs it holds\n\
@@ -239,40 +250,59 @@ fn compare(
                 tests: 0,
                 passed: 0,
                 requests: 0,
+                stack: 0,
             });
         }
         ran => done(ran)?,
     };
-    // Its route tests and the tests generated for it, its routes' and its
-    // person entities' (area 13, "Tests generated for each route").
-    interpreted
-        .results
-        .retain(|result| result.test.kind == TestKind::Route || result.test.generated());
+    // Its route and schedule tests, and the tests generated for it, its
+    // routes' and its person entities' (area 13, "Tests generated for each
+    // route"): what a Worker serves and what its tick runs.
+    interpreted.results.retain(|result| {
+        matches!(result.test.kind, TestKind::Route | TestKind::Schedule) || result.test.generated()
+    });
     if interpreted.results.is_empty() {
         return Ok(Compared {
             tests: 0,
             passed: 0,
             requests: 0,
+            stack: 0,
         });
     }
     let generated = Arc::clone(&interpreted.generated);
     let loaded = jadpo_db::load(folder);
     let checked =
         crate::prepare(&loaded, folder).map_err(|ran| Problem::NotRun(format!("{ran:?}")))?;
-    let databases = (!checked.steps.is_empty())
-        .then(|| TestDatabases::on(checked.steps.clone(), Arc::clone(server)));
+    // Each store on D1 a database of the test's own on the local D1, which
+    // the test Worker reaches over HTTP (chunk Q20).
+    let databases = (!checked.steps.is_empty()).then(|| {
+        TestDatabases::on(checked.steps.clone(), Arc::clone(server)).with_d1(
+            crate::database::d1_stores(checked.prepared.plan().connections()),
+        )
+    });
     let remote = Remote {
         workerd,
+        folder,
         program,
         server,
         databases: databases.as_ref(),
+        stack: Cell::new(0),
     };
     let mut ran: Vec<(Test, TestRecord, bool)> = Vec::new();
     for result in &interpreted.results {
         let made = generated.get(&result.test.key);
-        let (record, passed) = remote.test(&result.test, made).map_err(Problem::Harness)?;
+        // Where it failed interpreted, which a run with the same record
+        // fails at too; else where it starts.
+        let location = match &result.failure {
+            Some(failure) => format!("{}:{}", failure.location.path, failure.location.line),
+            None => format!("{}:{}", result.test.file, result.test.line),
+        };
+        let (record, passed) = remote
+            .test(&result.test, made, &location)
+            .map_err(Problem::Harness)?;
         ran.push((result.test.clone(), record, passed));
     }
+    let stack = remote.stack.get();
     drop(databases);
     let recorded: Vec<(&Test, Option<&TestRecord>)> = ran
         .iter()
@@ -285,46 +315,61 @@ fn compare(
         tests,
         passed: ran.iter().filter(|(_, _, passed)| *passed).count(),
         requests: 0,
+        stack,
     })
 }
 
 /// What runs a project's tests inside the Worker.
 struct Remote<'r> {
     workerd: &'r Workerd,
+    /// The project's folder, where a failed test's trace is kept.
+    folder: &'r Path,
     program: usize,
     server: &'r Server,
     databases: Option<&'r TestDatabases>,
+    /// The most stack any run so far had in use ([`Answered::stack`]).
+    stack: Cell<usize>,
 }
 
 impl Remote<'_> {
     /// Runs `test` inside the Worker as `jadpo test` runs one: its record,
     /// and whether it passed. A generated test, `made`, runs what it says
     /// once, a route test's answers held to its API's document, as
-    /// natively.
+    /// natively. One that fails keeps its trace, at `location` (chunk E5).
     fn test(
         &self,
         test: &Test,
         made: Option<&crate::generated::Made>,
+        location: &str,
     ) -> Result<(TestRecord, bool), String> {
-        let first = self.once(test, None, true, made)?;
+        let mut first = self.once(test, None, true, made)?;
         let mut failed = judged(&first, true).map(|rule| rule.id.to_string());
         if let (None, Some(crate::generated::Made::Route(route))) = (&failed, made)
             && crate::generated::judge(route, &first.answers).is_some()
         {
             failed = Some(rule::TEST_ASSERTION_FAILED.id.to_string());
         }
+        if failed.is_some() {
+            self.keep(test, location, None, first.timeline.take());
+        }
         // A test that reaches an action with several changing calls runs
         // again with a crash at each boundary of each step it reached
         // (chunk 7.5d), as natively.
         if failed.is_none() && made.is_none() {
             let mut trouble = None;
+            // The last run with a crash's timeline: the one that failed
+            // the test, when one did (chunk E5).
+            let mut last = None;
             let crashed = crash_runs(&first.reached, &first.effects, |at, boundary| {
                 match self.once(test, Some((at, boundary)), false, None) {
-                    Ok(ran) => CrashRun {
-                        failure: judged(&ran, false),
-                        effects: ran.effects,
-                        crashed: ran.crashed,
-                    },
+                    Ok(mut ran) => {
+                        last = ran.timeline.take();
+                        CrashRun {
+                            failure: judged(&ran, false),
+                            effects: ran.effects,
+                            crashed: ran.crashed,
+                        }
+                    }
                     Err(why) => {
                         trouble.get_or_insert(why);
                         CrashRun {
@@ -340,8 +385,12 @@ impl Remote<'_> {
             }
             failed = match crashed {
                 None => None,
-                Some(Crashed::Failed(point, rule)) => Some(format!("{} {}", rule.id, point.text())),
+                Some(Crashed::Failed(point, rule)) => {
+                    self.keep(test, location, Some(&point), last);
+                    Some(format!("{} {}", rule.id, point.text()))
+                }
                 Some(Crashed::Acted(point, _)) => {
+                    self.keep(test, location, Some(&point), last);
                     Some(format!("{} {}", rule::TEST_FAULT.id, point.text()))
                 }
             };
@@ -351,6 +400,29 @@ impl Remote<'_> {
             TestRecord::of_lines(first.entries, &verdict, &first.rows),
             failed.is_none(),
         ))
+    }
+
+    /// Keeps `timeline`, the run of `test` that failed at `location`,
+    /// crashed at `crash` when it was, as the test's trace (chunk E5).
+    fn keep(
+        &self,
+        test: &Test,
+        location: &str,
+        crash: Option<&crate::outcome::CrashPoint>,
+        timeline: Option<serde_json::Value>,
+    ) {
+        if let Some(document) = timeline {
+            crate::kept_trace::kept(
+                self.folder,
+                &crate::kept_trace::Kept {
+                    name: &test.name,
+                    location,
+                    ran: crate::kept_trace::Executed::Workerd,
+                    crash,
+                },
+                document,
+            );
+        }
     }
 
     /// One run of `test` inside the Worker, on a fresh copy of each store's
@@ -372,7 +444,14 @@ impl Remote<'_> {
             _ => None,
         };
         let mut stores = BTreeMap::new();
-        for (store, (name, _)) in copy.iter().flat_map(|copy| &copy.stores) {
+        for (store, (name, url)) in copy.iter().flat_map(|copy| &copy.stores) {
+            if self
+                .databases
+                .is_some_and(|databases| databases.is_d1(store))
+            {
+                stores.insert(store.clone(), url.clone());
+                continue;
+            }
             let url = self
                 .server
                 .tcp_url(name)
@@ -392,6 +471,7 @@ impl Remote<'_> {
             record: record.then(crate::differential::digest_key),
             requests,
             erasing,
+            timeline: true,
         };
         let answered = self.workerd.post("/run", &asked.to_json());
         if let (Some(databases), Some(copy)) = (self.databases, copy) {
@@ -405,7 +485,10 @@ impl Remote<'_> {
                 self.workerd.log()
             ));
         }
-        Answered::read(&body).map_err(|why| format!("the test Worker's answer: {why}: {body}"))
+        let answered = Answered::read(&body)
+            .map_err(|why| format!("the test Worker's answer: {why}: {body}"))?;
+        self.stack.set(self.stack.get().max(answered.stack));
+        Ok(answered)
     }
 }
 
@@ -584,6 +667,8 @@ mod tests {
             crashed: false,
             effects: Vec::new(),
             answers: Vec::new(),
+            stack: 0,
+            timeline: None,
         }
     }
 

@@ -1,9 +1,9 @@
 //! `BankAccount` (area 19, "Money and payments", chunk 5.5i4): a choice
 //! ([`Holds::Choice`]) of a UK sort code and account number, an IBAN, or
 //! another country's account, each part checked by its own type's rules.
-//! A UK account's number is checked against its sort code by Vocalink's
-//! modulus check ([`super::modulus`]) only once its tables can ship, which
-//! they can't yet (area 19, "Bank accounts"). It is financial personal data
+//! A UK account's number isn't checked against its sort code: Vocalink's
+//! modulus check needs its licensed tables, which Jadpo doesn't ship (area
+//! 19, "Bank accounts"; a package that ships them can). It is financial personal data
 //! (area 15), as an IBAN and a UK account number are, and is shown masked
 //! to its number's last four, as a card number is (chunk 5.5i).
 

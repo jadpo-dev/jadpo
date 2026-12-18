@@ -69,6 +69,13 @@ impl Prepared {
         Prepared::from_plan(Plan::with_backfills(db, project))
     }
 
+    /// [`Prepared::checked_with_backfills`], with what `jadpo call` reads
+    /// and writes each query's and action's values with
+    /// ([`Plan::for_calls`]; chunk E0d).
+    pub fn checked_for_calls(db: &dyn Db, project: Project) -> Arc<Prepared> {
+        Prepared::from_plan(Plan::for_calls(db, project))
+    }
+
     /// Reads `project`, which the caller has checked has no errors.
     pub fn checked(db: &dyn Db, project: Project) -> Arc<Prepared> {
         Prepared::from_plan(Plan::build(db, project))
@@ -598,6 +605,8 @@ impl Program {
                 refits: plan.refits.clone(),
                 stored: plan.stored.clone(),
                 swap: plan.swap.clone(),
+                params: plan.params as usize,
+                rules: plan.rules.clone(),
             })
             .collect()
     }
@@ -668,6 +677,10 @@ impl Executor for Program {
 
     fn plan(&self) -> jadpo_runtime::Plan<'_> {
         self.runtime_plan()
+    }
+
+    fn path_shapes(&self) -> &[jadpo_std::path_ids::Shape] {
+        self.loaded.path_shapes()
     }
 
     fn started(&self) -> Option<Rc<Started>> {

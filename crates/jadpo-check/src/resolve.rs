@@ -298,7 +298,25 @@ impl Names<'_> {
                     let field = tree::name_text(&name).unwrap_or_default();
                     self.field_type(("field", &field), &value, &mut walk.out);
                     if let Expr::RecordExpr(record) = &value {
-                        walk.member_values(record.member_list());
+                        for (key, setting) in tree::members(record.member_list()) {
+                            // `count(...)` and `sum(...)` say what a total
+                            // keeps (area 5, "Totals the runtime keeps";
+                            // chunk Q17): only what they are given names
+                            // anything, and any other word there is the
+                            // total's own problem.
+                            if tree::name_text(&key).as_deref() == Some("total")
+                                && let Some(Expr::CallExpr(call)) = setting.value()
+                                && let Some(Expr::NameRef(_)) = call.expr()
+                            {
+                                for arg in call.arg_list().iter().flat_map(|list| list.args()) {
+                                    if let Some(value) = arg.expr() {
+                                        walk.expr(&value);
+                                    }
+                                }
+                                continue;
+                            }
+                            walk.member(&setting);
+                        }
                     }
                 }
             }
@@ -602,9 +620,63 @@ impl Names<'_> {
             out.push(problem);
             return;
         }
-        let candidates = self.type_names(want);
-        let near = nearest(&text, candidates.iter().map(String::as_str)).map(str::to_string);
-        out.push(unknown_name(&text, near.as_deref(), span));
+        out.push(self.unknown(&text, self.type_names(want), span));
+    }
+
+    /// `semantic.unknown_name` for `text`, suggesting the nearest of
+    /// `candidates`; in a package's code, `package.reads_app` when the name
+    /// is the app's, and only the package's own names suggested, since its
+    /// code reads nothing else (area 11, "What package code may do").
+    fn unknown(&self, text: &str, candidates: Vec<String>, span: Span) -> Diagnostic {
+        let Some(home) = self.ownership.package() else {
+            let near = nearest(text, candidates.iter().map(String::as_str)).map(str::to_string);
+            return unknown_name(text, near.as_deref(), span);
+        };
+        if text != home.code && self.table.all().homes.contains_key(text) {
+            return Diagnostic::new(
+                &rule::PACKAGE_READS_APP,
+                format!(
+                    "`{text}` is another package the app installs, not package `{}`'s",
+                    home.code
+                ),
+            )
+            .at(span, "another package")
+            .reason(format!(
+                "A package reads only its own code: packages have no dependencies, so `{}` can't count on `{text}` being installed beside it, or at the version it was written against.",
+                home.code
+            ))
+            .next(format!(
+                "Declare what `{}` needs in its own folders, or let the app pass `{text}`'s value in through one of `{}`'s types",
+                home.code, home.code
+            ));
+        }
+        let outside = self.table.all().declarations.get(text).and_then(|found| {
+            found
+                .iter()
+                .find(|symbol| symbol.ownership.package() != Some(home))
+        });
+        if let Some(symbol) = outside {
+            return Diagnostic::new(
+                &rule::PACKAGE_READS_APP,
+                format!("`{text}` is the app's, not the package's"),
+            )
+            .at(span, "the app's")
+            .reason(format!(
+                "`{text}` is declared in `{}`, outside `{}`. A package reads only its own code, so it means the same in every app that installs it, and the verifier, which checks it with no app, checks what each app runs.",
+                symbol.path, home.folder
+            ))
+            .next(format!(
+                "Declare what the package needs in its own folders; a value of the app's comes in as an argument of one of `{}`'s types",
+                home.code
+            ));
+        }
+        let own: Vec<&str> = candidates
+            .iter()
+            .map(String::as_str)
+            .filter(|name| self.std.is_type(name) || self.table.get(name).is_some())
+            .collect();
+        let near = nearest(text, own).map(str::to_string);
+        unknown_name(text, near.as_deref(), span)
     }
 
     /// `Option<Tag>` written for `Tag?`: reported, with the edit that
@@ -1060,7 +1132,7 @@ impl Names<'_> {
         let start = self.span(first).start;
         let end = rest.last().map_or(start, |last| self.span(last).end);
         let span = Span::new(self.path, start, end);
-        let reason = "A call names who it belongs to, then what it calls: `domain.action(...)`, `library.function(...)` or `namespace.operation(...)`. Only a connection's operations take three names, `connection.resource.operation(...)` (area 11).";
+        let reason = "A call names who it belongs to, then what it calls: `domain.action(...)`, `library.function(...)` or `namespace.operation(...)`. Only a connection's operations take three names, `connection.resource.operation(...)` (External services).";
         let problem = Diagnostic::new(
             &rule::SEMANTIC_UNKNOWN_CALLEE,
             format!("`{written}` has more dots than a call takes"),
@@ -1102,10 +1174,7 @@ impl Names<'_> {
         }
         let Some(symbol) = self.table.get(&text).cloned() else {
             if !self.table.is_package(&text) {
-                let candidates = self.type_names(Want::Type);
-                let near =
-                    nearest(&text, candidates.iter().map(String::as_str)).map(str::to_string);
-                out.push(unknown_name(&text, near.as_deref(), span));
+                out.push(self.unknown(&text, self.type_names(Want::Type), span));
             }
             return;
         };
@@ -1194,6 +1263,7 @@ impl Names<'_> {
             || name == ERASE
             || name == EXPORT
             || name == jadpo_std::read::LOOKUP
+            || name == crate::policy::invitations::REDEEM
             || name == jadpo_std::audit::HISTORY
             || jadpo_std::files::upload_field(&name).is_some()
         {
@@ -1229,9 +1299,7 @@ impl Names<'_> {
             return;
         }
         let Some(symbol) = self.table.get(&text).cloned() else {
-            let candidates = self.type_names(Want::Type);
-            let near = nearest(&text, candidates.iter().map(String::as_str)).map(str::to_string);
-            out.push(unknown_name(&text, near.as_deref(), span));
+            out.push(self.unknown(&text, self.type_names(Want::Type), span));
             return;
         };
         if calls
@@ -1509,13 +1577,30 @@ impl Names<'_> {
                     && !self.std.has_operation(&qualifier, &member)
                 {
                     let operations = self.std.operations(&qualifier);
+                    let message = format!("`{qualifier}` has no operation `{member}`");
+                    // The same name in another case (`groupBy`), then a name
+                    // another language gives an operation the library has.
+                    let plain = jadpo_std::other_names::plain(&member);
+                    if let Some(same) = operations
+                        .iter()
+                        .find(|operation| jadpo_std::other_names::plain(operation) == plain)
+                    {
+                        out.push(no_member(&message, &member, Some(same), span));
+                        return;
+                    }
+                    if let Some(other) = jadpo_std::other_names::other_name(&qualifier, &member) {
+                        out.push(other_language(
+                            &message,
+                            &qualifier,
+                            &member,
+                            other,
+                            qualifier_span.start,
+                            span,
+                        ));
+                        return;
+                    }
                     let near = nearest(&member, operations.iter().copied());
-                    out.push(no_member(
-                        &format!("`{qualifier}` has no operation `{member}`"),
-                        &member,
-                        near,
-                        span,
-                    ));
+                    out.push(no_member(&message, &member, near, span));
                 }
                 return;
             }
@@ -2023,6 +2108,40 @@ fn unknown_name(name: &str, near: Option<&str>, span: Span) -> Diagnostic {
             .next(format!("Use `{near}` instead of `{name}`"))
             .edit(span, near),
         None => problem.next(format!("Declare `{name}`, or use an existing name")),
+    }
+}
+
+/// A standard namespace's member that another language names for an
+/// operation the library has under one name (area 19, "Names from other
+/// languages"): the error says which. The edit writes the operation's name
+/// only where that makes the call right.
+fn other_language(
+    message: &str,
+    qualifier: &str,
+    member: &str,
+    other: &jadpo_std::other_names::OtherName,
+    qualifier_start: u32,
+    span: Span,
+) -> Diagnostic {
+    let means = other.means;
+    let problem = Diagnostic::new(&rule::SEMANTIC_UNKNOWN_CALLEE, message)
+        .at(span.clone(), "not declared")
+        .reason(format!(
+            "Nothing called `{member}` can be called through `{qualifier}`. The standard library keeps one name for each operation, and `{means}` does what other languages call `{member}`."
+        ));
+    let problem = problem.next(format!("Use `{means}` instead of `{qualifier}.{member}`"));
+    if !other.same_call {
+        return problem;
+    }
+    match means.split_once('.') {
+        Some((namespace, name)) if namespace == qualifier => problem.edit(span, name),
+        _ => {
+            // Another namespace: the edit covers the qualifier too.
+            problem.edit(
+                Span::new(span.path.clone(), qualifier_start, span.end),
+                means,
+            )
+        }
     }
 }
 

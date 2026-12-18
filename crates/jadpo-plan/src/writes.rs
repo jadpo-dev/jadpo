@@ -33,8 +33,8 @@ use jadpo_graph::{Key, Kind, TypeRef};
 use jadpo_std::read::MissingValue;
 use jadpo_std::read::{Field, Record, SqlType};
 use jadpo_std::write::{
-    FileCheck, Guard, Raises, Refusal, Returned, RowCheck, WriteOp, WriteParam, WritePlan,
-    WriteSource,
+    FileCheck, Guard, HeldApart, Raises, Refusal, Returned, RowCheck, RuleValue, VersionCheck,
+    WriteOp, WriteParam, WritePlan, WriteSource,
 };
 
 use jadpo_sql::Bind;
@@ -77,11 +77,25 @@ struct EraseParts<'m> {
     /// The parameter holding the operation's time, when the feature flags'
     /// two tables are in this store.
     flags: Option<String>,
+    /// Each record it deletes that owns OAuth grants here (chunk K12): its
+    /// entity's number, the connections, those whose provider revokes, and
+    /// the parameter holding the operation's time.
+    grants: Vec<(usize, &'m [String], &'m [String], String)>,
 }
 
 impl EraseParts<'_> {
     fn statement(&self, root: text::EraseRoot<'_>) -> String {
         let people: Vec<usize> = self.people.iter().map(|(at, _)| *at).collect();
+        let grants: Vec<text::Granted<'_>> = self
+            .grants
+            .iter()
+            .map(|(entity, connections, revocable, now)| text::Granted {
+                entity: *entity,
+                connections,
+                revocable,
+                now,
+            })
+            .collect();
         text::erase(text::Erase {
             root,
             tables: &self.tables,
@@ -93,6 +107,7 @@ impl EraseParts<'_> {
             people: &people,
             keys: &self.keys,
             flags: self.flags.as_deref(),
+            grants: &grants,
         })
     }
 
@@ -115,7 +130,11 @@ fn erase_parts<'m>(
     (store, part): (&str, &jadpo_check::erasure::Erasure),
     writing: &mut Writing,
     own: bool,
-    (provider_keys, flags): (&'m [jadpo_check::provider_erasure::ProviderKey], &[String]),
+    (provider_keys, flags, granting_entities): (
+        &'m [jadpo_check::provider_erasure::ProviderKey],
+        &[String],
+        &'m [GrantOwner],
+    ),
 ) -> Option<EraseParts<'m>> {
     let retired_in = |table: &str| {
         retired
@@ -174,6 +193,10 @@ fn erase_parts<'m>(
                 let now = writing.param(WriteSource::Now, column_type(changed)?.param());
                 set.push((changed.column.clone(), now));
             }
+            // And its version moves on (chunk Q16).
+            if changed.version() {
+                set.push((changed.column.clone(), version_bumped(changed)));
+            }
         }
         // Where the record may belong to another person too, its own
         // references to one, each asked whether it holds one the erasure
@@ -188,6 +211,21 @@ fn erase_parts<'m>(
                 });
             }
         }
+        // The history of each record it keeps loses what was the
+        // person's (area 16, "Erasure and the records it keeps"; chunk
+        // B16).
+        let history = holder.audit.is_some().then(|| text::KeptHistory {
+            born: writing.param(
+                WriteSource::Stored(jadpo_std::SqlValue::Text(holder.born.clone())),
+                SqlType::Text,
+            ),
+            references: kept
+                .references
+                .iter()
+                .map(|reference| (reference.field.clone(), reference.target))
+                .collect(),
+            clears: kept.clears.clone(),
+        });
         keeps.push(text::Keeps {
             table: holder.table.as_str(),
             deleted: erased(&kept.entity),
@@ -195,6 +233,7 @@ fn erase_parts<'m>(
             clears,
             set,
             others,
+            history,
         });
     }
     // Elsewhere the person's table isn't there, nor what goes with it.
@@ -206,10 +245,11 @@ fn erase_parts<'m>(
         }
     }
     // Each audited record it deletes takes its history with it (area 16,
-    // "Audit trail"; chunk B11).
+    // "Audit trail"; chunk B11); a person's own record it keeps field by
+    // field keeps its history.
     let mut audited = Vec::new();
     for (at, entity) in deleted.iter().enumerate().skip(here) {
-        if entity.audit.is_some() {
+        if entity.audit.is_some() && !part.own.iter().any(|own| own.entity == at) {
             let born = writing.param(
                 WriteSource::Stored(jadpo_std::SqlValue::Text(entity.born.clone())),
                 SqlType::Text,
@@ -240,6 +280,9 @@ fn erase_parts<'m>(
             if changed.generated == Some(jadpo_std::Generated::OnChange) {
                 set.push((changed.column.clone(), now.clone()));
             }
+            if changed.version() {
+                set.push((changed.column.clone(), version_bumped(changed)));
+            }
         }
         // What it refers to may go, and it stays.
         let mut references = Vec::new();
@@ -250,12 +293,25 @@ fn erase_parts<'m>(
                 references.push((column, reference.target));
             }
         }
+        let history = entity.audit.is_some().then(|| text::KeptHistory {
+            born: writing.param(
+                WriteSource::Stored(jadpo_std::SqlValue::Text(entity.born.clone())),
+                SqlType::Text,
+            ),
+            references: referring
+                .iter()
+                .flat_map(|held| &held.references)
+                .map(|reference| (reference.field.clone(), reference.target))
+                .collect(),
+            clears: kept.clears.clone(),
+        });
         kept_people.push(text::Own {
             entity: kept.entity,
             clears,
             references,
             now,
             set,
+            history,
         });
     }
     let people: Vec<(usize, &str)> = deleted
@@ -282,6 +338,23 @@ fn erase_parts<'m>(
         .iter()
         .any(|held| held == store)
         .then(|| writing.param(WriteSource::Now, SqlType::Timestamp));
+    // Each record it deletes that owns OAuth grants here takes them with it
+    // (area 11, "Disconnecting"; chunk K12).
+    let mut grants = Vec::new();
+    for (at, entity) in deleted.iter().enumerate().skip(here) {
+        for owner in granting_entities
+            .iter()
+            .filter(|owner| owner.entity == entity.name && owner.store == store)
+        {
+            let now = writing.param(WriteSource::Now, SqlType::Timestamp);
+            grants.push((
+                at,
+                owner.connections.as_slice(),
+                owner.revocable.as_slice(),
+                now,
+            ));
+        }
+    }
     Some(EraseParts {
         tables: deleted.iter().map(|entity| entity.table.as_str()).collect(),
         follows,
@@ -292,6 +365,7 @@ fn erase_parts<'m>(
         flags,
         people,
         keys,
+        grants,
     })
 }
 
@@ -314,6 +388,7 @@ pub(crate) fn erasure_plan(
     let sign_in = crate::purge::sign_in_state(db, project);
     let retired = retired_columns(db, project);
     let flags_held = stores_holding_flags(db, project);
+    let granting_held = granting_entities(db, project);
     let log =
         jadpo_check::privacy::privacy(db, project)
             .log
@@ -343,7 +418,7 @@ pub(crate) fn erasure_plan(
             (store, part),
             &mut writing,
             own,
-            (&provider_keys, &flags_held),
+            (&provider_keys, &flags_held, &granting_held),
         )?;
         let sql = if own {
             let by_id = text::equal("id", &id);
@@ -449,6 +524,8 @@ pub(crate) fn erasure_plan(
         people,
         log,
         providers,
+        // Its setting's number is the plan's to give (chunk O5).
+        reader: None,
     }
 }
 
@@ -476,8 +553,27 @@ struct RedisSite<'b> {
     set: &'b [(Key, SiteId)],
     patch: Option<SiteId>,
     when_supplied: &'b [(Key, Vec<(Key, SiteId)>)],
+    expected_version: Option<SiteId>,
     conflicts: &'b [ConflictArm],
     not_found: bool,
+}
+
+/// How an update gives a field its value, for the rules across the
+/// entity's fields (chunk Q14): what a probe asks again in its own
+/// numbering.
+#[derive(Clone, Debug)]
+enum How {
+    /// A transition's fixed value.
+    Fixed(jadpo_sql::Value),
+    /// A value worked out from stored fields, at this site.
+    Stored(SiteId),
+    /// The input at this position.
+    Input(u32),
+    /// `value` when the patch supplied it, the stored value otherwise.
+    Patched {
+        supplied: WriteSource,
+        value: WriteSource,
+    },
 }
 
 /// One write's statement as it is built.
@@ -540,6 +636,13 @@ impl Bind for Writing {
         let ty = value.ty();
         Some(self.param(WriteSource::Stored(value), ty))
     }
+
+    /// An enum's variant, bound as a literal is, marked so a development
+    /// timeline shows it (chunk E2).
+    fn variant(&mut self, value: jadpo_std::SqlValue) -> Option<String> {
+        let ty = value.ty();
+        Some(self.param(WriteSource::StoredVariant(value), ty))
+    }
 }
 
 impl CallerBind for Writing {
@@ -561,6 +664,7 @@ impl Planner<'_> {
             set,
             patch,
             when_supplied,
+            expected_version,
             conflicts,
             missing,
             not_found,
@@ -587,6 +691,7 @@ impl Planner<'_> {
                     set,
                     patch: *patch,
                     when_supplied,
+                    expected_version: *expected_version,
                     conflicts,
                     not_found: not_found.is_some(),
                 },
@@ -595,6 +700,15 @@ impl Planner<'_> {
         let store = entity_model.store.clone()?;
         let table = entity_model.table.as_str();
         let lifecycle = entity_model.lifecycle.as_ref();
+        // The fields a cache keeps this entity's entries apart by, whose
+        // values the statement gives back, before and after (area 5, "What
+        // a change clears"; chunk Q15).
+        let apart: Vec<String> = self
+            .apart
+            .get(&entity_model.name)
+            .cloned()
+            .unwrap_or_default();
+        let record_columns = returning(entity_model);
         // The lifecycle transition it runs, as the lifecycle declares it.
         let transition = match transition {
             Some(key) => {
@@ -617,6 +731,10 @@ impl Planner<'_> {
         // stored fields, and what it asks when it writes no row (chunk Q2b).
         let mut checked: Vec<RuleCheck> = Vec::new();
         let mut stored_guard: Option<(String, Option<String>, Vec<WriteParam>)> = None;
+        // What a change from an old copy asks when it writes no row (chunk
+        // Q16).
+        let mut version_probe: Option<(String, Option<String>, Vec<WriteParam>)> = None;
+        let mut version_expected: Option<u32> = None;
         let unpoliced: Option<String>;
         let policy: Option<PolicyRefusal>;
         // What keeps the references it sets inside the tenant (area 9).
@@ -625,6 +743,17 @@ impl Planner<'_> {
         let mut written_refs: Vec<(String, MissingValue)> = Vec::new();
         // An update's or a delete's row, by where its `id` comes from.
         let mut row: Option<RowCheck> = None;
+        // The rules across its fields it checks before its statement, each
+        // field's value as the record will be written (chunk Q14).
+        let mut record_checks: Vec<(String, Vec<RuleValue>)> = Vec::new();
+        // Those it checks in its statement instead, each with its SQL in the
+        // probe's numbering, asked when the write changes no row.
+        let mut statement_rules: Vec<(String, String)> = Vec::new();
+        // Whether a transition's `when:` is asked among those rules.
+        let mut probe_when = false;
+        // The `id` a create gives, when its entity takes one (area 5, "Ids
+        // the client makes"; chunk F2).
+        let mut supplied_id: Option<WriteSource> = None;
         let sql = match op {
             WriteOp::Create => {
                 let given: Vec<(String, u32)> = set
@@ -635,6 +764,12 @@ impl Planner<'_> {
                         (self.types.field_name(key).to_string(), input)
                     })
                     .collect();
+                supplied_id = given
+                    .iter()
+                    .find(|(name, _)| name == "id")
+                    .filter(|_| entity_model.supplied())
+                    .map(|(_, input)| WriteSource::Input(*input));
+                let identity = supplied_id.clone().unwrap_or(WriteSource::NewId);
                 let mut names: Vec<String> = Vec::new();
                 let mut values = Vec::new();
                 // Each field's value, as the new record's grants read it.
@@ -663,8 +798,24 @@ impl Planner<'_> {
                         values.push(value);
                         continue;
                     }
+                    // A total starts at 0, its column's default, and only
+                    // the database moves it, as the records it counts are
+                    // written (area 5, "Totals the runtime keeps"; chunk
+                    // Q17).
+                    if field.total.is_some() {
+                        new.push((field.name.clone(), "0".to_string()));
+                        continue;
+                    }
+                    // A record's version starts at 1 (area 6, "A change
+                    // made from an old copy"; chunk Q16).
+                    if field.version() {
+                        names.push(field.column.clone());
+                        new.push((field.name.clone(), "1".to_string()));
+                        values.push("1".to_string());
+                        continue;
+                    }
                     let source = if field.name == "id" {
-                        WriteSource::NewId
+                        identity.clone()
                     } else if field.generated.is_some() {
                         WriteSource::Now
                     } else {
@@ -686,7 +837,7 @@ impl Planner<'_> {
                     // A sealed value is bound to the new record's `id`.
                     let sealed = self
                         .sealed_form(entity_model, field)
-                        .map(|form| (form, WriteSource::NewId));
+                        .map(|form| (form, identity.clone()));
                     let parts =
                         field_columns(&mut writing, entity_model, field, &source, json, sealed)?;
                     let first = parts.first().map(|(_, value)| value.clone())?;
@@ -696,14 +847,48 @@ impl Planner<'_> {
                     }
                     new.push((field.name.clone(), first));
                 }
+                // Every rule across its fields, held to the values it
+                // writes before anything is sent (chunk Q14).
+                if !entity_model.rules.is_empty() {
+                    let mut values = Vec::new();
+                    for field in &entity_model.fields {
+                        let given = given.iter().find(|(name, _)| *name == field.name);
+                        values.push(match given {
+                            Some((_, input)) => RuleValue::Source(WriteSource::Input(*input)),
+                            // No rule reads the `id` a create makes.
+                            None if field.name == "id" => RuleValue::None,
+                            None if field.generated.is_some() => {
+                                RuleValue::Source(WriteSource::Now)
+                            }
+                            None => match lifecycle.and_then(|l| {
+                                l.initial.iter().find(|(name, _)| *name == field.name)
+                            }) {
+                                Some((_, value)) => self.fixed_value(entity_model, field, value)?,
+                                None => RuleValue::None,
+                            },
+                        });
+                    }
+                    for rule in &entity_model.rules {
+                        record_checks.push((rule.name.clone(), values.clone()));
+                    }
+                }
                 // The new record's grants hold of its values, in the
                 // same statement (area 9).
                 let founds = self.founds(body, entity_model, set);
+                let joins = self.joins(body, entity_model, set);
+                let columns: Vec<(String, String)> =
+                    names.iter().cloned().zip(values.iter().cloned()).collect();
                 let row = Row::New {
                     values: &new,
                     founds,
+                    joins,
+                    columns: &columns,
                 };
                 let condition = self.policy(&mut writing, entity_model, Effect::Create, &row)?;
+                // A link record needs `update` on the record it links,
+                // whoever's grants decide its own create (chunk F6).
+                let linked = self.links_updated(&mut writing, entity_model, &new)?;
+                let condition = all_of(condition, linked);
                 // A field whose own `policy:` narrows who may set it, set
                 // by the request: setting nothing is never refused.
                 let mut narrowed = Vec::new();
@@ -774,11 +959,15 @@ impl Planner<'_> {
                 // What each field's own `policy:` adds for the fields the
                 // write changes (area 9, "Field restrictions").
                 let mut narrowed: Vec<String> = Vec::new();
+                // How each field it changes gets its value, for the rules
+                // across its fields (chunk Q14).
+                let mut hows: Vec<(String, How)> = Vec::new();
                 if let Some(transition) = transition {
                     // A transition sets its fields to their fixed values,
                     // and every field generated on change to the clock.
                     for (name, value) in &transition.set {
                         let field = field(entity_model, name)?;
+                        hows.push((name.clone(), How::Fixed(value.clone())));
                         let value = jadpo_sql::value(&mut writing, value, &field.column())?;
                         assignments.push(text::equal(&field.column, &value));
                         changed.push((name.clone(), value.clone()));
@@ -801,6 +990,11 @@ impl Planner<'_> {
                             assignments.push(text::equal(&field.column, &now));
                         }
                     }
+                    // A record's version moves on with every change (chunk
+                    // Q16).
+                    if let Some(version) = entity_model.version() {
+                        assignments.push(text::equal(&version.column, &version_bumped(version)));
+                    }
                 } else if *op == WriteOp::Update {
                     // `set:`, in the order written.
                     for (key, value) in set {
@@ -818,6 +1012,7 @@ impl Planner<'_> {
                         let ty = column_type(field)?.param();
                         let validator = self.types.validator_id(&TypeRef::Field(key.clone()));
                         let parts = if *by_id && stored_in(body, *value) {
+                            hows.push((field_name.clone(), How::Stored(*value)));
                             // A value kept in several columns is worked
                             // out column by column, and one kept whole as
                             // its JSON copied (chunk Q2).
@@ -842,6 +1037,7 @@ impl Planner<'_> {
                             }
                         } else {
                             let input = writing.input(*value, Some(validator));
+                            hows.push((field_name.clone(), How::Input(input)));
                             if field.reference.is_some() {
                                 written_refs.push((
                                     field_name.clone(),
@@ -919,6 +1115,19 @@ impl Planner<'_> {
                             for (column, value) in &parts {
                                 assignments.push(text::set_when(column, &supplied, value));
                             }
+                            hows.push((
+                                name.clone(),
+                                How::Patched {
+                                    supplied: WriteSource::Supplied {
+                                        input,
+                                        field: name.clone(),
+                                    },
+                                    value: WriteSource::Field {
+                                        input,
+                                        field: name.clone(),
+                                    },
+                                },
+                            ));
                             changed.push((
                                 name.clone(),
                                 supplied_value(table, &first_column, &supplied, &first),
@@ -946,6 +1155,10 @@ impl Planner<'_> {
                         }
                         for (supplied_key, fields) in when_supplied {
                             let supplied_name = self.types.field_name(supplied_key).to_string();
+                            let supplied_source = WriteSource::Supplied {
+                                input,
+                                field: supplied_name.clone(),
+                            };
                             let supplied = writing.param(
                                 WriteSource::Supplied {
                                     input,
@@ -986,6 +1199,13 @@ impl Planner<'_> {
                                 for (column, value) in &parts {
                                     assignments.push(text::set_when(column, &supplied, value));
                                 }
+                                hows.push((
+                                    field_name.clone(),
+                                    How::Patched {
+                                        supplied: supplied_source.clone(),
+                                        value: WriteSource::Input(at),
+                                    },
+                                ));
                                 changed.push((
                                     field_name.clone(),
                                     supplied_value(table, &first_column, &supplied, &first),
@@ -1022,6 +1242,23 @@ impl Planner<'_> {
                             assignments.push(text::set_when(&field.column, &any, &now));
                         } else {
                             assignments.push(text::equal(&field.column, &now));
+                        }
+                    }
+                    // And the record's version, when the update changes
+                    // anything (chunk Q16).
+                    if let Some(version) = entity_model.version() {
+                        let bumped = version_bumped(version);
+                        if let Some(input) = patch_input {
+                            let any = writing.param(
+                                WriteSource::AnySupplied {
+                                    input,
+                                    fields: supplied_fields.clone(),
+                                },
+                                SqlType::Bool,
+                            );
+                            assignments.push(text::set_when(&version.column, &any, &bumped));
+                        } else {
+                            assignments.push(text::equal(&version.column, &bumped));
                         }
                     }
                     if assignments.is_empty() {
@@ -1175,7 +1412,89 @@ impl Planner<'_> {
                 if *by_id && *op == WriteOp::Update {
                     checked = self.rule_checks(body, conflicts, entity_model)?;
                 }
-                if !checked.is_empty() {
+                // Each rule across the entity's fields over a field it
+                // changes (area 5, "Rules across an entity's fields"; chunk
+                // Q14): checked before the statement when every field the
+                // rule reads is known, the loaded record's or the values
+                // given; otherwise, by `id` leaving a field as stored or
+                // working one out, or in a transition, in the statement's
+                // `WHERE`, each rule an arm maps.
+                let mapped: Vec<String> = conflicts
+                    .iter()
+                    .filter(|arm| arm.rule.kind() == Some(Kind::Rule))
+                    .map(|arm| {
+                        let name = self.types.name(&arm.rule);
+                        name.rsplit('.').next().unwrap_or_default().to_string()
+                    })
+                    .collect();
+                let mut in_statement: Vec<&jadpo_check::data::entity_rules::RuleModel> = Vec::new();
+                if *op == WriteOp::Update || transition.is_some() {
+                    let how_of = |name: &str| {
+                        hows.iter()
+                            .rev()
+                            .find(|(n, _)| n == name)
+                            .map(|(_, how)| how)
+                    };
+                    for rule in &entity_model.rules {
+                        if !rule.reads.iter().any(|f| how_of(f).is_some()) {
+                            continue;
+                        }
+                        let left = rule.reads.iter().any(|f| match how_of(f) {
+                            Some(How::Input(_)) => false,
+                            Some(How::Patched { .. }) | None => *by_id,
+                            Some(How::Fixed(_) | How::Stored(_)) => true,
+                        });
+                        if transition.is_some() || left {
+                            if mapped.contains(&rule.name) {
+                                in_statement.push(rule);
+                            }
+                            continue;
+                        }
+                        let kept = |name: &str| {
+                            if *by_id {
+                                RuleValue::None
+                            } else {
+                                RuleValue::Source(WriteSource::Field {
+                                    input: record,
+                                    field: name.to_string(),
+                                })
+                            }
+                        };
+                        let values = entity_model
+                            .fields
+                            .iter()
+                            .map(|field| match how_of(&field.name) {
+                                Some(How::Input(input)) => {
+                                    RuleValue::Source(WriteSource::Input(*input))
+                                }
+                                Some(How::Patched { supplied, value }) => RuleValue::Patched {
+                                    supplied: supplied.clone(),
+                                    value: value.clone(),
+                                    otherwise: Box::new(kept(&field.name)),
+                                },
+                                _ => kept(&field.name),
+                            })
+                            .collect();
+                        record_checks.push((rule.name.clone(), values));
+                    }
+                }
+                for rule in &in_statement {
+                    let changed_value = |field: &jadpo_check::data::FieldModel| {
+                        Some(match changed.iter().rev().find(|(n, _)| *n == field.name) {
+                            Some((_, value)) => value.clone(),
+                            None => text::column(&field.column),
+                        })
+                    };
+                    let mut changed_value = changed_value;
+                    if let Some(holds) = jadpo_check::data::entity_rules::rule_sql(
+                        entity_model,
+                        &rule.condition,
+                        &mut changed_value,
+                    ) {
+                        conditions.push(holds);
+                    }
+                }
+                if !checked.is_empty() || !in_statement.is_empty() {
                     for check in &checked {
                         let holds = self.rule_holds(body, check, entity_model, &mut writing)?;
                         conditions.push(holds);
@@ -1188,6 +1507,40 @@ impl Planner<'_> {
                     for check in &checked {
                         holds.push(self.rule_holds(body, check, entity_model, &mut asking)?);
                     }
+                    // A guarded transition's `when:` is asked first among
+                    // them, as its own guard asks it.
+                    if !in_statement.is_empty()
+                        && let Some(transition) = transition
+                        && transition.guarded
+                        && let Some(when) = &transition.when
+                    {
+                        holds.push(jadpo_sql::condition(
+                            &mut asking,
+                            entity_model,
+                            when,
+                            false,
+                        )?);
+                        guard = None;
+                        probe_when = true;
+                    }
+                    for rule in &in_statement {
+                        let mut value = |field: &jadpo_check::data::FieldModel| match hows
+                            .iter()
+                            .rev()
+                            .find(|(n, _)| *n == field.name)
+                        {
+                            Some((_, how)) => {
+                                self.new_value(body, entity_model, field, how, &mut asking)
+                            }
+                            None => Some(text::column(&field.column)),
+                        };
+                        holds.push(jadpo_check::data::entity_rules::rule_sql(
+                            entity_model,
+                            &rule.condition,
+                            &mut value,
+                        )?);
+                        statement_rules.push((rule.name.clone(), String::new()));
+                    }
                     let mut bare = text::select_values(table, &holds);
                     text::where_clause(&mut bare, &asked, "");
                     let asked_policy =
@@ -1195,12 +1548,17 @@ impl Planner<'_> {
                     // A field the caller may not change refuses the write
                     // before a rule can, as a transition's guard asks.
                     let mut fields = Vec::new();
-                    for (key, _) in set {
-                        let name = self.types.field_name(key).to_string();
+                    let mut names: Vec<String> = Vec::new();
+                    for (name, _) in &hows {
+                        if !names.contains(name) {
+                            names.push(name.clone());
+                        }
+                    }
+                    for name in &names {
                         if let Some(who) = self.field_policy(
                             &mut asking,
                             entity_model,
-                            &name,
+                            name,
                             Effect::Update,
                             &Row::Table,
                         )? {
@@ -1219,6 +1577,74 @@ impl Planner<'_> {
                         stored_guard = Some((probe, Some(bare), asking.params));
                     }
                 }
+                // `expected_version:` joins the `WHERE`, so two changes made
+                // from one copy can't both win; writing no row then asks
+                // whether the record is there with another version (area 6,
+                // "A change made from an old copy"; chunk Q16).
+                if let (Some(expected), Some(version)) = (expected_version, entity_model.version())
+                {
+                    let input = writing.input(*expected, None);
+                    let given = writing.param(WriteSource::Input(input), SqlType::Int8);
+                    conditions.push(text::equal(&version.column, &given));
+                    let mut asking = writing.probing();
+                    let id = asking.param(id_source.clone(), SqlType::Uuid);
+                    let given = asking.param(WriteSource::Input(input), SqlType::Int8);
+                    let mut asked = vec![text::equal("id", &id)];
+                    asked.extend(self.access(&mut asking, entity_model, reach)?);
+                    asked.push(text::not_equal(&version.column, &given));
+                    // The version the record holds, which a development
+                    // timeline shows beside the one expected (chunk E2).
+                    let holds = [text::column(&version.column)];
+                    version_expected = asking
+                        .params
+                        .iter()
+                        .position(|param| param.source == WriteSource::Input(input))
+                        .map(|at| at as u32);
+                    let mut bare = text::select_values(table, &holds);
+                    text::where_clause(&mut bare, &asked, "");
+                    let asked_policy =
+                        self.policy_all(&mut asking, entity_model, effects, &Row::Table)?;
+                    // A field the caller may not change refuses the write
+                    // before a stale version can, as a transition's guard
+                    // asks.
+                    let mut fields = Vec::new();
+                    let changed_fields: Vec<String> = match transition {
+                        Some(transition) => transition
+                            .set
+                            .iter()
+                            .map(|(name, _)| name.clone())
+                            .collect(),
+                        None => set
+                            .iter()
+                            .map(|(key, _)| self.types.field_name(key).to_string())
+                            .collect(),
+                    };
+                    if *op == WriteOp::Update {
+                        for name in &changed_fields {
+                            if let Some(who) = self.field_policy(
+                                &mut asking,
+                                entity_model,
+                                name,
+                                Effect::Update,
+                                &Row::Table,
+                            )? {
+                                fields.push(who);
+                            }
+                        }
+                    }
+                    version_probe =
+                        if asked_policy == jadpo_sql::policy::ANYONE && fields.is_empty() {
+                            Some((bare, None, asking.params))
+                        } else {
+                            if asked_policy != jadpo_sql::policy::ANYONE {
+                                asked.push(asked_policy);
+                            }
+                            asked.extend(fields);
+                            let mut probe = text::select_values(table, &holds);
+                            text::where_clause(&mut probe, &asked, "");
+                            Some((probe, Some(bare), asking.params))
+                        };
+                }
                 // A version is runtime state, not an application input. Reserve
                 // its own slot (never deduplicate it with a literal NULL).
                 let version = writing.params.len() as u32;
@@ -1234,15 +1660,30 @@ impl Planner<'_> {
                     version,
                     sql: text::row_version(table),
                 });
+                // An update reads the values it replaces in its own
+                // statement, locking the row as it reads it, and gives them
+                // back after the record (chunk Q15); a delete gives back
+                // what it removed below.
+                let updates = transition.is_some() || *op == WriteOp::Update;
+                let befores: Vec<String> = if updates {
+                    apart.iter().map(|column| text::before(column)).collect()
+                } else {
+                    Vec::new()
+                };
                 let write = |conditions: &[String]| {
-                    let mut sql = match op {
-                        _ if transition.is_some() => text::update(table, &assignments),
-                        WriteOp::Update => text::update(table, &assignments),
-                        _ => text::delete(table),
+                    let mut sql = if updates {
+                        text::update(table, &assignments)
+                    } else {
+                        text::delete(table)
                     };
+                    if !befores.is_empty() {
+                        text::from_before(&mut sql, table, &apart, &id);
+                    }
                     text::where_clause(&mut sql, conditions, "");
                     if *op == WriteOp::Update {
-                        text::returning(&mut sql, &returning(entity_model));
+                        text::returning_also(&mut sql, &record_columns, &befores);
+                    } else if !befores.is_empty() {
+                        text::returning_also(&mut sql, &apart, &befores);
                     }
                     sql
                 };
@@ -1265,14 +1706,30 @@ impl Planner<'_> {
         // A delete that removes a record for good takes the sign-in state
         // of everyone it deletes who signs in, in the same statement, as
         // retention and erasure do (area 8, "Deleting someone who signs
-        // in"; chunk 10.13b). A lifecycle's `delete` transition keeps the
-        // record, and with it whatever its `active:` still decides.
+        // in"; chunk 10.13b), and the OAuth grants of every record it
+        // deletes or a cascade reaches, moving them to be revoked from the
+        // time it runs (area 11, "A grant follows its owner's record";
+        // chunk K12c). A lifecycle's `delete` transition keeps the record,
+        // and with it whatever its `active:` still decides.
         let mut signs_out = false;
         let (sql, unpoliced) = if *op == WriteOp::Delete && transition.is_none() {
+            let now = crate::purge::grants_reached(model, entity_model, &self.granting_entities)
+                .then(|| writing.param(WriteSource::Now, SqlType::Timestamp));
+            // What it removed of the fields a cache keeps entries apart by,
+            // after each `id` it gives back (chunk Q15).
             let wrap = |sql: &str| {
                 let mut returning_ids = sql.to_string();
-                text::returning(&mut returning_ids, &["id"]);
-                crate::purge::signing_out(model, entity_model, &returning_ids, &self.sign_in)
+                let mut given = vec!["id".to_string()];
+                given.extend(apart.iter().cloned());
+                text::returning(&mut returning_ids, &given);
+                crate::purge::signing_out(
+                    model,
+                    entity_model,
+                    &returning_ids,
+                    &self.sign_in,
+                    &apart,
+                    (&self.granting_entities, now.as_deref()),
+                )
             };
             match wrap(&sql) {
                 Some(wrapped) => {
@@ -1283,18 +1740,62 @@ impl Planner<'_> {
                     };
                     (wrapped, plain)
                 }
-                None => (sql, unpoliced),
+                None if apart.is_empty() => (sql, unpoliced),
+                None => {
+                    let gave = |mut sql: String| {
+                        text::returning(&mut sql, &apart);
+                        sql
+                    };
+                    (gave(sql), unpoliced.map(gave))
+                }
             }
         } else {
             (sql, unpoliced)
         };
+        // Where its row holds each value a cache keeps entries apart by.
+        let held_apart: Vec<HeldApart> = apart
+            .iter()
+            .enumerate()
+            .map(|(i, column)| {
+                let (i, k) = (i as u32, apart.len() as u32);
+                let after = record_columns
+                    .iter()
+                    .position(|held| held == column)
+                    .map(|at| at as u32);
+                let (before, after) = match op {
+                    WriteOp::Create => (None, after),
+                    WriteOp::Update => (Some(record_columns.len() as u32 + i), after),
+                    WriteOp::Delete if transition.is_some() => (Some(k + i), Some(i)),
+                    WriteOp::Delete if signs_out => (Some(1 + i), None),
+                    WriteOp::Delete => (Some(i), None),
+                };
+                HeldApart {
+                    field: column.clone(),
+                    before,
+                    after,
+                }
+            })
+            .collect();
         // What each refusal raises: an arm's failure, a missing record's
         // not-found failure, or a record deleted since it was loaded.
         let mut refusals: Vec<Refusal> = Vec::new();
         let mut guarded_at = None;
+        let mut version_at = None;
         for (at, arm) in conflicts.iter().enumerate() {
             // A rule of a value worked out from stored fields: below.
             if arm.stored.is_some() {
+                continue;
+            }
+            // A stale version (chunk Q16).
+            if let Some(version) = entity_model.version()
+                && arm.rule.kind() == Some(Kind::Field)
+                && self.types.name(&arm.rule) == format!("{}.{}", entity_model.name, version.name)
+            {
+                version_at = Some(refusals.len() as u32);
+                refusals.push(Refusal {
+                    constraint: format!("version: {}.{}", entity_model.name, version.name),
+                    raises: Raises::Arm(at as u32),
+                });
                 continue;
             }
             if arm.rule.kind() == Some(Kind::Transition) {
@@ -1329,6 +1830,38 @@ impl Planner<'_> {
                 raises: Raises::Arm(check.arm),
             });
         }
+        // Then a transition's `when:` and the rules across the entity's
+        // fields its statement checks, in the probe's order (chunk Q14).
+        let rule_refusal = |name: &str| {
+            let constraint =
+                jadpo_check::data::entity_rules::rule_check_name(&entity_model.table, name);
+            refusals
+                .iter()
+                .position(|refusal| refusal.constraint == constraint)
+                .map(|at| at as u32)
+        };
+        if probe_when {
+            rules_at.push(guarded_at?);
+        }
+        for (name, _) in &statement_rules {
+            rules_at.push(rule_refusal(name)?);
+        }
+        let record_rules = if record_checks.is_empty() {
+            Vec::new()
+        } else {
+            let across = self.types.across(&TypeRef::Node(entity.clone()));
+            let mut out = Vec::new();
+            for (name, fields) in record_checks {
+                let rule = across.iter().find(|rule| rule.name == name)?.clone();
+                out.push(jadpo_std::write::KeptRule {
+                    name: format!("{}.{name}", entity_model.name),
+                    rule,
+                    fields,
+                    refusal: rule_refusal(&name),
+                });
+            }
+            out
+        };
         for (field_name, value) in written_refs {
             let Some(field) = field(entity_model, &field_name) else {
                 continue;
@@ -1368,6 +1901,21 @@ impl Planner<'_> {
             )?),
             None => None,
         };
+        // A supplied id refused before anything is sent raises the arm a
+        // taken one does (chunk F2), which the checker requires.
+        let supplied = match supplied_id {
+            Some(source) => {
+                let pkey = object_name(&[&entity_model.table], "pkey");
+                let refusal = refusals
+                    .iter()
+                    .position(|refusal| refusal.constraint == pkey)?;
+                Some(jadpo_std::write::SuppliedId {
+                    source,
+                    refusal: refusal as u32,
+                })
+            }
+            None => None,
+        };
         let returns = (*op != WriteOp::Delete).then(|| self.returned(entity_model));
         let returns = match returns {
             Some(returned) => Some(returned?),
@@ -1381,9 +1929,18 @@ impl Planner<'_> {
             transition.is_some(),
             row.as_ref().map(|row| row.id.clone()),
         )?;
+        // And what its cascade changes of audited records (chunk B16).
+        let cascades = self.cascades(
+            entity_model,
+            *op,
+            transition.is_some(),
+            row.as_ref().map(|row| row.id.clone()),
+        )?;
         Some(WriteSitePlan {
             plan: WritePlan {
                 clears: Vec::new(),
+                entity: entity_model.name.clone(),
+                apart: held_apart,
                 store,
                 op: *op,
                 sql,
@@ -1415,9 +1972,22 @@ impl Planner<'_> {
                 row,
                 files: writing.files,
                 audit,
+                cascades,
                 erased: Vec::new(),
                 signs_out,
                 redis: None,
+                version: match (version_probe, version_at) {
+                    (Some((sql, unpoliced, params)), Some(refusal)) => Some(VersionCheck {
+                        sql,
+                        unpoliced,
+                        params,
+                        refusal,
+                        expected: version_expected,
+                    }),
+                    _ => None,
+                },
+                rules: record_rules,
+                supplied,
             },
             inputs: writing.inputs,
         })
@@ -1457,6 +2027,10 @@ impl Planner<'_> {
                         Kept::NewId
                     } else if field.generated.is_some() {
                         Kept::Now
+                    } else if field.version() {
+                        // The record's revision, which the runtime sets
+                        // (chunk Q16).
+                        Kept::Version
                     } else {
                         let (_, input) = given.iter().find(|(name, _)| *name == field.name)?;
                         Kept::Input(*input)
@@ -1521,8 +2095,20 @@ impl Planner<'_> {
         // What each `conflict:` arm's unique field raises.
         let mut refusals: Vec<Refusal> = Vec::new();
         let mut conflicts: Vec<(u32, u32)> = Vec::new();
+        let mut expected = None;
         for (at, arm) in site.conflicts.iter().enumerate() {
             if arm.stored.is_some() || arm.rule.kind() != Some(Kind::Field) {
+                continue;
+            }
+            // A stale version (chunk Q16).
+            if let (Some(version), Some(given)) = (entity.version(), site.expected_version)
+                && self.types.name(&arm.rule) == format!("{}.{}", entity.name, version.name)
+            {
+                expected = Some((writing.input(given, None), refusals.len() as u32));
+                refusals.push(Refusal {
+                    constraint: format!("version: {}.{}", entity.name, version.name),
+                    raises: Raises::Arm(at as u32),
+                });
                 continue;
             }
             let Some(constraint) = self.constraint(&arm.rule) else {
@@ -1543,6 +2129,101 @@ impl Planner<'_> {
                 raises: Raises::Arm(at as u32),
             });
         }
+        // Each rule across its fields, checked before anything is kept,
+        // from the values the write gives (chunk Q14); an update by `id`
+        // that leaves a field a rule reads as stored is refused while
+        // compiling, since Redis runs no statement that could check it.
+        let mut rules = Vec::new();
+        if site.op != WriteOp::Delete && !entity.rules.is_empty() {
+            for (at, arm) in site.conflicts.iter().enumerate() {
+                if arm.rule.kind() == Some(Kind::Rule)
+                    && let Some(constraint) = self.constraint(&arm.rule)
+                {
+                    refusals.push(Refusal {
+                        constraint,
+                        raises: Raises::Arm(at as u32),
+                    });
+                }
+            }
+            let across = self
+                .types
+                .across(&TypeRef::Node(self.types.named(&entity.name)?));
+            let kept = |name: &str| match (site.op, target) {
+                (WriteOp::Update, Some(input)) if !site.by_id => {
+                    RuleValue::Source(WriteSource::Field {
+                        input,
+                        field: name.to_string(),
+                    })
+                }
+                _ => RuleValue::None,
+            };
+            let value = |name: &str| -> Option<RuleValue> {
+                Some(match set.iter().rev().find(|(n, _)| n == name) {
+                    None => kept(name),
+                    Some((_, Kept::Input(input))) => RuleValue::Source(WriteSource::Input(*input)),
+                    // A new record's `id` and version, which no rule reads
+                    // (chunk Q16).
+                    Some((_, Kept::NewId | Kept::Version)) => RuleValue::None,
+                    Some((_, Kept::Now)) => RuleValue::Source(WriteSource::Now),
+                    Some((_, Kept::Patched { input, field })) => RuleValue::Patched {
+                        supplied: WriteSource::Supplied {
+                            input: *input,
+                            field: field.clone(),
+                        },
+                        value: WriteSource::Field {
+                            input: *input,
+                            field: field.clone(),
+                        },
+                        otherwise: Box::new(kept(name)),
+                    },
+                    Some((
+                        _,
+                        Kept::WhenSupplied {
+                            input,
+                            fields,
+                            value,
+                        },
+                    )) => match (fields.as_slice(), value.as_ref()) {
+                        ([supplied], Kept::Input(at)) => RuleValue::Patched {
+                            supplied: WriteSource::Supplied {
+                                input: *input,
+                                field: supplied.clone(),
+                            },
+                            value: WriteSource::Input(*at),
+                            otherwise: Box::new(kept(name)),
+                        },
+                        _ => return None,
+                    },
+                    Some(_) => return None,
+                })
+            };
+            for rule in &entity.rules {
+                let writes = site.op == WriteOp::Create
+                    || rule.reads.iter().any(|f| set.iter().any(|(n, _)| n == f));
+                if !writes {
+                    continue;
+                }
+                let Some(fields) = entity
+                    .fields
+                    .iter()
+                    .map(|field| value(&field.name))
+                    .collect::<Option<Vec<RuleValue>>>()
+                else {
+                    continue;
+                };
+                let constraint =
+                    jadpo_check::data::entity_rules::rule_check_name(&entity.table, &rule.name);
+                rules.push(jadpo_std::write::KeptRule {
+                    name: format!("{}.{}", entity.name, rule.name),
+                    rule: across.iter().find(|r| r.name == rule.name)?.clone(),
+                    fields,
+                    refusal: refusals
+                        .iter()
+                        .position(|refusal| refusal.constraint == constraint)
+                        .map(|at| at as u32),
+                });
+            }
+        }
         let missing = if site.not_found {
             Some(self.not_found(
                 entity,
@@ -1556,6 +2237,9 @@ impl Planner<'_> {
         };
         Some(WriteSitePlan {
             plan: WritePlan {
+                rules,
+                entity: entity.name.clone(),
+                apart: Vec::new(),
                 store: redis_entity.store.clone(),
                 op: site.op,
                 sql: String::new(),
@@ -1571,6 +2255,7 @@ impl Planner<'_> {
                 row: None,
                 files: Vec::new(),
                 audit: None,
+                cascades: None,
                 erased: Vec::new(),
                 signs_out: false,
                 clears: Vec::new(),
@@ -1579,7 +2264,10 @@ impl Planner<'_> {
                     target,
                     set,
                     conflicts,
+                    expected,
                 })),
+                version: None,
+                supplied: None,
             },
             inputs: writing.inputs,
         })
@@ -1646,14 +2334,10 @@ impl Planner<'_> {
     /// worse than none. A record that belongs to several people loses its
     /// marked fields only once none of its other references leads to a
     /// person the erasure keeps (chunk P4). Only what is in their store:
-    /// [`erasure_plan`] gives what the commit sets off in each other. An
-    /// erasure the check refuses as not built yet has no plan.
+    /// [`erasure_plan`] gives what the commit sets off in each other.
     fn erase(&mut self, person: &EntityModel, target: SiteId) -> Option<WriteSitePlan> {
         let model: &DataModel = self.model;
         let erasure = self.lookup.erasure(&person.name)?.clone();
-        if !erasure.unbuilt.is_empty() {
-            return None;
-        }
         let store = person.store.clone()?;
         let here = erasure.stores.get(&store)?;
         let mut writing = Writing::default();
@@ -1666,7 +2350,11 @@ impl Planner<'_> {
             (&store, here),
             &mut writing,
             true,
-            (&self.provider_keys, &self.flag_stores),
+            (
+                &self.provider_keys,
+                &self.flag_stores,
+                &self.granting_entities,
+            ),
         )?;
         let by_id = text::equal("id", &id);
         let granted = self.policy(&mut writing, person, Effect::Delete, &Row::Table)?;
@@ -1701,6 +2389,8 @@ impl Planner<'_> {
         Some(WriteSitePlan {
             plan: WritePlan {
                 clears: Vec::new(),
+                entity: person.name.clone(),
+                apart: Vec::new(),
                 store,
                 op: WriteOp::Delete,
                 sql,
@@ -1716,9 +2406,13 @@ impl Planner<'_> {
                 row: None,
                 files: Vec::new(),
                 audit: None,
+                cascades: None,
                 erased,
                 signs_out: false,
                 redis: None,
+                version: None,
+                rules: Vec::new(),
+                supplied: None,
             },
             inputs: writing.inputs,
         })
@@ -1772,6 +2466,79 @@ impl Planner<'_> {
                     return None;
                 };
                 self.stored_sql(body, *inner, entity, ty, writing)?
+            }
+            _ => return None,
+        })
+    }
+
+    /// The SQL of the value `how` gives `field`, bound in `writing`: what a
+    /// probe works out again of a write's new record (chunk Q14).
+    fn new_value(
+        &mut self,
+        body: &Body,
+        entity: &EntityModel,
+        field: &jadpo_check::data::FieldModel,
+        how: &How,
+        writing: &mut Writing,
+    ) -> Option<String> {
+        let first = |parts: Vec<(String, String)>| parts.first().map(|(_, sql)| sql.clone());
+        match how {
+            How::Fixed(value) => jadpo_sql::value(writing, value, &field.column()),
+            How::Stored(site) => {
+                let ty = column_type(field)?.param();
+                self.stored_sql(body, *site, entity, ty, writing)
+            }
+            How::Input(input) => first(field_columns(
+                writing,
+                entity,
+                field,
+                &WriteSource::Input(*input),
+                None,
+                None,
+            )?),
+            How::Patched { supplied, value } => {
+                let supplied = writing.param(supplied.clone(), SqlType::Bool);
+                let value = first(field_columns(writing, entity, field, value, None, None)?)?;
+                Some(supplied_value(
+                    &entity.table,
+                    &field.column,
+                    &supplied,
+                    &value,
+                ))
+            }
+        }
+    }
+
+    /// A lifecycle's `initial:` value for `field`, as a rule across the
+    /// entity's fields reads it before a create (chunk Q14).
+    fn fixed_value(
+        &self,
+        entity: &EntityModel,
+        field: &jadpo_check::data::FieldModel,
+        value: &jadpo_sql::Value,
+    ) -> Option<RuleValue> {
+        use jadpo_std::Constant;
+        Some(match value {
+            jadpo_sql::Value::Now => RuleValue::Source(WriteSource::Now),
+            jadpo_sql::Value::Literal(literal) => {
+                let key = self
+                    .types
+                    .graph()
+                    .named(Kind::Field, &format!("{}.{}", entity.name, field.name))
+                    .map(|id| self.types.graph().node(id).key.clone())?;
+                RuleValue::Constant(self.types.literal(literal, &TypeRef::Field(key))?)
+            }
+            jadpo_sql::Value::Variant { ty, variant } => {
+                let shape = self
+                    .types
+                    .shape_plan(&self.types.variant_named(ty, variant))?;
+                let plan = shape.variant?;
+                RuleValue::Constant(Constant::Variant {
+                    ty: ty.clone(),
+                    ordinal: plan.ordinal,
+                    name: plan.name,
+                    fields: Vec::new(),
+                })
             }
             _ => return None,
         })
@@ -2068,17 +2835,128 @@ impl Planner<'_> {
         )
     }
 
+    /// Whether a create of `entity` setting `set` joins its tenant by an
+    /// invitation (area 9, "Joining by an invitation"; chunk F3): it is a
+    /// membership scoped to the tenant whose scope and role it sets from
+    /// the scope and role of one record an invitation entity's `redeem`
+    /// in the same action's body gave back, through a `var`, so the
+    /// invitee neither picks the tenant nor the role. The redeem runs
+    /// before the create whenever that does, since the variable is in
+    /// scope there; who the member is, the caller, its statement checks.
+    fn joins(&self, body: &Body, entity: &EntityModel, set: &[(Key, SiteId)]) -> bool {
+        let Some(held) = self.access.membership(&entity.name) else {
+            return false;
+        };
+        let Some(scope) = held.scope.as_deref() else {
+            return false;
+        };
+        if !self
+            .access
+            .entity(&entity.name)
+            .and_then(|policy| policy.tenancy.as_ref())
+            .is_some_and(|tenancy| tenancy.via == scope)
+        {
+            return false;
+        }
+        // The `var` and the invitation field a value of `set` is read from.
+        let read_from = |name: &str| -> Option<(jadpo_graph::body::LocalId, String)> {
+            let (_, value) = set
+                .iter()
+                .find(|(key, _)| self.types.field_name(key) == name)?;
+            let Node::Expr(Expr::Field { receiver, field }) = &body.site(*value).node else {
+                return None;
+            };
+            let Node::Expr(Expr::Local(local)) = &body.site(*receiver).node else {
+                return None;
+            };
+            if body.local(*local).kind != LocalKind::Var {
+                return None;
+            }
+            Some((*local, self.types.field_name(field).to_string()))
+        };
+        let (Some((from, scope_field)), Some((also, role_field))) =
+            (read_from(scope), read_from(&held.role))
+        else {
+            return false;
+        };
+        if from != also {
+            return false;
+        }
+        let declared = body.sites.iter().find_map(|site| match &site.node {
+            Node::Stmt(Stmt::Var {
+                local: Some(at),
+                value: Some(value),
+            }) if *at == from => Some(*value),
+            _ => None,
+        });
+        let Some(mut record) = declared else {
+            return false;
+        };
+        // A `var mut` given another record later holds what that gave.
+        if body.sites.iter().any(|site| {
+            matches!(&site.node, Node::Stmt(Stmt::Assign { local: Some(at), .. }) if *at == from)
+        }) {
+            return false;
+        }
+        if let Node::Expr(Expr::Attempt {
+            inner: Some(inner), ..
+        }) = &body.site(record).node
+        {
+            record = *inner;
+        }
+        let Node::Expr(Expr::Call {
+            callee:
+                jadpo_graph::body::Callee::Entity {
+                    entity: invited,
+                    operation,
+                },
+            ..
+        }) = &body.site(record).node
+        else {
+            return false;
+        };
+        if operation != jadpo_check::policy::invitations::REDEEM {
+            return false;
+        }
+        self.access
+            .invitation(self.types.name(invited))
+            .is_some_and(|invitation| {
+                invitation.scope == scope_field
+                    && invitation.role == role_field
+                    && held.scope_entity.as_deref() == Some(invitation.scope_entity.as_str())
+                    && held.roles == invitation.roles
+            })
+    }
+
     fn constraint(&self, rule: &Key) -> Option<String> {
         let name = self.types.name(rule).to_string();
         let (holder, part) = name.split_once('.')?;
         let entity = self.model.entity(holder)?;
         match rule.kind()? {
+            // A total's bound, which the database refuses a write to a
+            // record it counts by (chunk Q17); any other field's is its
+            // unique rule.
+            Kind::Field if field(entity, part)?.total.is_some() => {
+                let column = field(entity, part)?.columns().first()?.0.clone();
+                Some(jadpo_graph::migration::total_check_name(
+                    &entity.table,
+                    &column,
+                ))
+            }
+            // The identity a create gives (chunk F2): the primary key.
+            Kind::Field if part == "id" => Some(object_name(&[&entity.table], "pkey")),
             Kind::Field => {
                 let field = field(entity, part)?;
                 Some(object_name(&[&entity.table, &field.column], "key"))
             }
             Kind::UniqueRule => Some(unique_constraint(entity, part)),
             Kind::Reference => Some(foreign_key(entity, field(entity, part)?)),
+            // A rule across the entity's fields (chunk Q14): its check's
+            // name, which also maps the database's own refusal.
+            Kind::Rule => Some(jadpo_check::data::entity_rules::rule_check_name(
+                &entity.table,
+                part,
+            )),
             _ => None,
         }
     }
@@ -2123,6 +3001,7 @@ impl Planner<'_> {
         }
         Some(Returned {
             columns,
+            rules: self.read_checks(&held),
             held,
             record: Record {
                 ty: entity.name.clone(),
@@ -2134,6 +3013,12 @@ impl Planner<'_> {
 
 /// A patched field's value once written, as the `WHERE` of its update
 /// reads it: the value when the request supplies it, the column otherwise.
+/// A record's version one more than it was, as a change's statement sets
+/// it (area 6, "A change made from an old copy"; chunk Q16).
+pub(crate) fn version_bumped(version: &jadpo_check::data::FieldModel) -> String {
+    format!("{} + 1", text::column(&version.column))
+}
+
 fn supplied_value(table: &str, column: &str, supplied: &str, value: &str) -> String {
     jadpo_sql::policy::supplied_value(table, column, supplied, value)
 }
@@ -2206,6 +3091,57 @@ pub(crate) fn stores_holding_flags(
         .collect()
 }
 
+/// The records of one entity that own OAuth grants in one store (area 11,
+/// "OAuth grants"; chunk K12): the connections whose grants they own, and
+/// those whose provider takes a revocation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GrantOwner {
+    pub entity: String,
+    pub store: String,
+    pub connections: Vec<String>,
+    pub revocable: Vec<String>,
+}
+
+/// Each entity that owns OAuth grants, in a store whose latest migration
+/// holds `jadpo_grants`, so an erasure's statement runs against the tables
+/// it names (chunk K12).
+pub(crate) fn granting_entities(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+) -> Vec<GrantOwner> {
+    let migrated = jadpo_check::data::migrations::migrations(db, project).latest_schema();
+    let mut found: Vec<GrantOwner> = Vec::new();
+    for connection in &jadpo_check::grants::grants(db, project).connections {
+        let held = migrated.stores.get(&connection.store).is_some_and(|store| {
+            store
+                .tables
+                .contains_key(jadpo_std::system::GRANT_REVOCATIONS.table)
+        });
+        if !held {
+            continue;
+        }
+        let at = match found
+            .iter()
+            .position(|owner| owner.entity == connection.owner && owner.store == connection.store)
+        {
+            Some(at) => at,
+            None => {
+                found.push(GrantOwner {
+                    entity: connection.owner.clone(),
+                    store: connection.store.clone(),
+                    ..GrantOwner::default()
+                });
+                found.len() - 1
+            }
+        };
+        found[at].connections.push(connection.name.clone());
+        if connection.revoke.is_some() {
+            found[at].revocable.push(connection.name.clone());
+        }
+    }
+    found
+}
+
 /// A person's erasure from the feature flags in each of `stores`, on its
 /// own: `table`, the person's, names nothing here (area 16, "The log").
 fn flags_erasures(stores: &[String], table: &str) -> Vec<jadpo_std::erasure::StoreErasure> {
@@ -2226,6 +3162,7 @@ fn flags_erasures(stores: &[String], table: &str) -> Vec<jadpo_std::erasure::Sto
                 people: &[],
                 keys: &[],
                 flags: Some(&now),
+                grants: &[],
             });
             jadpo_std::erasure::StoreErasure {
                 store: store.clone(),
@@ -2344,6 +3281,8 @@ pub(crate) fn plans(
         sign_in: crate::purge::sign_in_state(db, project),
         retired: retired_columns(db, project),
         flag_stores: stores_holding_flags(db, project),
+        granting_entities: granting_entities(db, project),
+        apart: crate::caches::apart_columns(db, project),
         provider_keys: jadpo_check::provider_erasure::provider_keys(db, project),
     };
     let mut out = Vec::new();
@@ -2393,6 +3332,8 @@ pub(crate) fn erasure_tests(
         sign_in: crate::purge::sign_in_state(db, project),
         retired: retired_columns(db, project),
         flag_stores: stores_holding_flags(db, project),
+        granting_entities: granting_entities(db, project),
+        apart: crate::caches::apart_columns(db, project),
         provider_keys: jadpo_check::provider_erasure::provider_keys(db, project),
     };
     persons
@@ -2529,6 +3470,7 @@ impl Planner<'_> {
             set,
             patch: None,
             when_supplied: Vec::new(),
+            expected_version: None,
             conflicts: Vec::new(),
             missing: Vec::new(),
             not_found: None,

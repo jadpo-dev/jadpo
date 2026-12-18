@@ -40,6 +40,9 @@ pub struct Migration {
     pub snapshot: Option<Result<Schema, String>>,
     /// Its `postgres.sql`, or why it can't be read.
     pub sql: Option<Result<String, String>>,
+    /// Its `sqlite.sql`, for its stores on D1 (chunk Q20), or why it
+    /// can't be read.
+    pub sqlite: Option<Result<String, String>>,
     /// Whether it has a `changes.jadpo`.
     pub changes: bool,
 }
@@ -55,6 +58,10 @@ impl Migration {
 
     pub fn sql_path(&self) -> String {
         format!("{FOLDER}/{}/postgres.sql", self.name)
+    }
+
+    pub fn sqlite_path(&self) -> String {
+        format!("{FOLDER}/{}/sqlite.sql", self.name)
     }
 
     pub fn changes_path(&self) -> String {
@@ -118,6 +125,7 @@ pub fn migrations(db: &dyn Db, project: Project) -> Arc<Migrations> {
                 name: name.to_string(),
                 snapshot: None,
                 sql: None,
+                sqlite: None,
                 changes: false,
             })
     }
@@ -128,6 +136,8 @@ pub fn migrations(db: &dyn Db, project: Project) -> Arc<Migrations> {
             let migration = folder(&mut folders, name);
             if *file == "snapshot.json" {
                 migration.snapshot = Some(record.text.clone().and_then(|text| Schema::read(&text)));
+            } else if *file == "sqlite.sql" {
+                migration.sqlite = Some(record.text.clone());
             } else {
                 migration.sql = Some(record.text.clone());
             }
@@ -554,11 +564,14 @@ pub fn backfill_problem(lookup: &dyn TypeView, ty: &Ty, value: &Const) -> Option
             Some(Def::Enum { .. }) => Some(format!("it isn't a plain variant of `{name}`")),
             _ => Some(format!("a `{name}` can't be written as a literal here")),
         },
-        // An amount of money has no literal, and is stored in two columns
-        // a backfill would have to fill (area 19).
-        (Ty::Prim(Builtin::Money), _) => Some(
-            "an amount of money has no literal, so a required one can't be backfilled yet: add it optional and set it in an action".into(),
-        ),
+        // An amount of money has no literal: one is worked out, and fills
+        // both its columns in Jadpo (area 19, "Storing money"; chunk Q18).
+        (Ty::Prim(Builtin::Money), _) => Some(match money_example(lookup, ty) {
+            Some(example) => {
+                format!("an amount of money has no literal, so work one out, such as `{example}`")
+            }
+            None => "an amount of money has no literal, so work one out with `money.from_minor`, in the currency the records are in".into(),
+        }),
         // Every other built-in type's literal (an instant or a date from
         // its text, a duration, a quantity, a percentage), checked as any
         // literal of it is (chunk 5.5w3b).
@@ -637,6 +650,7 @@ pub fn example_backfill(lookup: &dyn TypeView, ty: &Ty) -> Option<String> {
             _ => return None,
         },
         Ty::Prim(Builtin::Bool) => "false".into(),
+        Ty::Prim(Builtin::Money) => return money_example(lookup, ty),
         Ty::Prim(Builtin::Int | Builtin::Decimal) => rules
             .iter()
             .find_map(|r| r.min)
@@ -652,6 +666,44 @@ pub fn example_backfill(lookup: &dyn TypeView, ty: &Ty) -> Option<String> {
             format!("\"{}\"", "x".repeat(usize::try_from(min).unwrap_or(0)))
         }
         _ => return None,
+    })
+}
+
+/// A computed backfill for an amount of money of type `ty`, for a type
+/// that fixes its currency (area 19, "Storing money"; chunk Q18): the
+/// amount nearest zero its bounds allow, in minor units, made a value of
+/// the named type, `CakePrice(money.from_minor(0, Currency.gbp))`. `None`
+/// where the type leaves the currency open, since only the records' own
+/// currency would be right.
+fn money_example(lookup: &dyn TypeView, ty: &Ty) -> Option<String> {
+    let rules: Vec<_> = lookup
+        .rule_chain(ty)
+        .into_iter()
+        .map(|(_, r)| r.clone())
+        .collect();
+    let currency = rules.iter().find_map(|r| r.currency)?;
+    let variant = jadpo_std::money::variant(currency)?;
+    let whole = |value: Num| (value.scale == 0).then_some(value.mantissa);
+    let mut amount: i128 = 0;
+    for rules in &rules {
+        if let Some(min) = rules.min {
+            amount = amount.max(whole(min)?);
+        }
+        if let Some(max) = rules.max {
+            amount = amount.min(whole(max)?);
+        }
+    }
+    let fits = rules.iter().all(|rules| {
+        rules.min.and_then(whole).is_none_or(|min| amount >= min)
+            && rules.max.and_then(whole).is_none_or(|max| amount <= max)
+    });
+    if !fits {
+        return None;
+    }
+    let made = format!("money.from_minor({amount}, Currency.{variant})");
+    Some(match ty.strip_nullable() {
+        Ty::Named(name) => format!("{name}({made})"),
+        _ => made,
     })
 }
 
@@ -714,11 +766,8 @@ impl Decide<'_> {
             .iter()
             .find(|d| d.key == need.key() && !matches!(d.value, DecisionValue::Pending))
         else {
-            let (column, swap) = self.swapped(need)?;
-            return Some(Decided::InJadpo {
-                reads: vec![column],
-                code: swap_digest(&swap),
-            });
+            let plan = self.swap_plan(need)?;
+            return Some(in_jadpo_decided(plan));
         };
         match (&decision.value, need.kind) {
             (
@@ -731,14 +780,7 @@ impl Decide<'_> {
                 }
                 match (computed.sql, computed.jadpo) {
                     (Some(sql), _) => Some(Decided::Computed(sql)),
-                    (None, Some(jadpo)) => Some(Decided::InJadpo {
-                        reads: jadpo
-                            .reads
-                            .iter()
-                            .flat_map(|read| read.columns.iter().cloned())
-                            .collect(),
-                        code: jadpo.code,
-                    }),
+                    (None, Some(jadpo)) => Some(in_jadpo_decided(jadpo)),
                     (None, None) => None,
                 }
             }
@@ -768,10 +810,16 @@ impl Decide<'_> {
     /// now is a standard type held by its parts, every one of which the
     /// object's recorded fields give by the shape `type.standard_exists`
     /// matches (or by the part's own name, for a standard type with no
-    /// shape, as a clash's own name gives). `None` for any other change,
-    /// which needs its decision written.
+    /// shape, as a clash's own name gives). Since chunk Q19 also a field
+    /// moving to new columns whose old one held text, and whose type now
+    /// is a standard type with a text form, each value read whole by that
+    /// type's own reader; and a structured field kept as JSON whose old
+    /// shape holds such an object where its shape now holds the standard
+    /// type, each converted in place. `None` for any other change, which
+    /// needs its decision written.
     pub fn swapped(&self, need: &Needed) -> Option<(String, jadpo_std::migration::Swap)> {
-        if need.kind != NeededKind::Backfill || !need.converts {
+        let inside = need.kind == NeededKind::Unreadable;
+        if !inside && (need.kind != NeededKind::Backfill || !need.converts) {
             return None;
         }
         let table = self
@@ -783,6 +831,26 @@ impl Decide<'_> {
         let (column, held) = table.columns.iter().find(|(_, column)| {
             !column.retired && column.field.as_deref() == Some(need.field.as_str())
         })?;
+        if inside {
+            let was = held.allows.as_ref()?.json.as_ref()?;
+            let field = field_model(self.model, &need.entity, &need.field)?;
+            let now = field.allows.json.as_ref()?;
+            return Some((column.clone(), swapped_inside(was, now)?));
+        }
+        if held.sql_type == "text" && held.allows.as_ref().is_none_or(|a| a.json.is_none()) {
+            let field = field_model(self.model, &need.entity, &need.field)?;
+            let entry = self.standard_of(&field.ty)?;
+            entry.text?;
+            return Some((
+                column.clone(),
+                jadpo_std::migration::Swap {
+                    from: "Text".to_string(),
+                    standard: entry.name.to_string(),
+                    parts: Vec::new(),
+                    held: jadpo_std::migration::Held::Text,
+                },
+            ));
+        }
         if held.sql_type != "jsonb" {
             return None;
         }
@@ -799,15 +867,7 @@ impl Decide<'_> {
             return None;
         };
         let field = field_model(self.model, &need.entity, &need.field)?;
-        let standard = match self.lookup.structure(&field.ty) {
-            Ty::Nullable(inner) => match self.lookup.structure(&inner) {
-                Ty::Named(name) | Ty::Opaque(name, _) => name,
-                _ => return None,
-            },
-            Ty::Named(name) | Ty::Opaque(name, _) => name,
-            _ => return None,
-        };
-        let entry = jadpo_std::standard_type(&standard)?;
+        let entry = self.standard_of(&field.ty)?;
         let parts = recorded_parts(entry, fields, &reads.types)?;
         Some((
             column.clone(),
@@ -815,8 +875,24 @@ impl Decide<'_> {
                 from: from.clone(),
                 standard: entry.name.to_string(),
                 parts,
+                held: jadpo_std::migration::Held::Object,
             },
         ))
+    }
+
+    /// The standard type a field's type is, `?` aside.
+    fn standard_of(&self, ty: &Ty) -> Option<&'static jadpo_std::StandardType> {
+        let name = match self.lookup.structure(ty) {
+            Ty::Nullable(inner) => match self.lookup.structure(&inner) {
+                Ty::Named(name) | Ty::Opaque(name, _) => name,
+                Ty::Prim(builtin) => builtin.name().to_string(),
+                _ => return None,
+            },
+            Ty::Named(name) | Ty::Opaque(name, _) => name,
+            Ty::Prim(builtin) => builtin.name().to_string(),
+            _ => return None,
+        };
+        jadpo_std::standard_type(&name)
     }
 
     /// How `jadpo migrate apply` converts a swapped field (chunk Q7), as a
@@ -834,18 +910,22 @@ impl Decide<'_> {
         if write.is_empty() {
             return None;
         }
+        let mut reads = vec![super::backfill::Read {
+            field: need.field.clone(),
+            columns: vec![column],
+            decode: vec![jadpo_std::read::Column::Text],
+            name: None,
+        }];
+        let rules = self.held_rules(need, &mut reads)?;
         Some(super::backfill::InJadpo {
             body: Arc::new(jadpo_graph::body::Body::default()),
-            reads: vec![super::backfill::Read {
-                field: need.field.clone(),
-                columns: vec![column],
-                decode: vec![jadpo_std::read::Column::Text],
-                name: None,
-            }],
+            reads,
+            params: 1,
+            rules,
             write,
             scale: field.scale,
             fills: (entity.name.clone(), field.name.clone()),
-            code: swap_digest(&swap),
+            code: held_code(swap_digest(&swap), &self.rules_reading(need)),
             refits: None,
             stored: Vec::new(),
             swap: Some(swap),
@@ -880,7 +960,10 @@ impl Decide<'_> {
         }
         // Only Jadpo finds the stored values a new pattern refuses, so even
         // a literal replacing them is written back from Jadpo (chunk Q3).
-        if need.in_jadpo {
+        // And only Jadpo holds a record to every rule across its entity's
+        // fields, so a value written out for a field one reads is too
+        // (chunk Q18).
+        if need.in_jadpo || !self.rules_reading(need).is_empty() {
             return true;
         }
         match value {
@@ -963,7 +1046,17 @@ impl Decide<'_> {
         // codec's, written in Jadpo (chunk 5.9c).
         let json =
             field_model(self.model, &need.entity, &need.field).is_some_and(|f| f.json.is_some());
-        let sql = (!json && !need.in_jadpo)
+        // A field a rule across the entity's fields reads is filled in
+        // Jadpo, which holds each record to the rule first (chunk Q18).
+        let held = !self.rules_reading(need).is_empty();
+        // A store on D1 runs no SQL form, which is PostgreSQL's (area 19):
+        // its backfills are worked out in Jadpo (chunk Q20d).
+        let d1 = self
+            .before
+            .stores
+            .get(&need.store)
+            .is_some_and(jadpo_graph::sqlite::is_sqlite);
+        let sql = (!json && !need.in_jadpo && !held && !d1)
             .then(|| super::backfill::sql(self.db, self.project, &checked.body, &row, scale))
             .flatten();
         let jadpo = match sql {
@@ -975,6 +1068,115 @@ impl Decide<'_> {
             sql,
             jadpo,
         })
+    }
+
+    /// The rules across the entity's fields that read the field `need`
+    /// fills (area 5, "Rules across an entity's fields"; chunk Q18): every
+    /// write keeps each rule over the fields it writes, a backfill's
+    /// included.
+    pub fn rules_reading(&self, need: &Needed) -> Vec<&super::entity_rules::RuleModel> {
+        let Some(entity) = self.model.entities.iter().find(|e| e.born == need.entity) else {
+            return Vec::new();
+        };
+        let Some(field) = entity.fields.iter().find(|f| f.born == need.field) else {
+            return Vec::new();
+        };
+        entity
+            .rules
+            .iter()
+            .filter(|rule| rule.reads.contains(&field.name))
+            .collect()
+    }
+
+    /// Each rule that reads the field `need` fills, with where each of the
+    /// entity's fields comes from for it (chunk Q18): the value worked out,
+    /// or a stored field the batch reads, added to `reads` after what the
+    /// backfill itself reads unless it reads that field already, by the
+    /// columns that hold it now. `None` when one can't be read, a sealed
+    /// value or a vector, as a backfill can't read one.
+    fn held_rules(
+        &self,
+        need: &Needed,
+        reads: &mut Vec<super::backfill::Read>,
+    ) -> Option<Vec<super::backfill::HeldTo>> {
+        use jadpo_std::migration::RuleField;
+        let rules = self.rules_reading(need);
+        if rules.is_empty() {
+            return Some(Vec::new());
+        }
+        let entity = self.model.entities.iter().find(|e| e.born == need.entity)?;
+        // Each field's columns before the migration, by born name.
+        let before: BTreeMap<String, Vec<String>> = self
+            .before
+            .stores
+            .get(&need.store)
+            .and_then(|store| store.tables.get(&need.table))
+            .map(|table| {
+                let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                for (column, def) in table.ordered() {
+                    if let Some(field) = &def.field
+                        && !def.retired
+                    {
+                        out.entry(field.clone()).or_default().push(column.clone());
+                    }
+                }
+                out
+            })
+            .unwrap_or_default();
+        let refitted: Vec<String> = refitted_fields(self.db, self.project, &need.entity)
+            .into_iter()
+            .filter(|(_, _, converted)| !converted)
+            .map(|(field, ..)| field)
+            .collect();
+        let mut out = Vec::new();
+        for rule in rules {
+            let mut fields = Vec::with_capacity(entity.fields.len());
+            for field in &entity.fields {
+                if field.born == need.field {
+                    fields.push(RuleField::Written);
+                    continue;
+                }
+                if !rule.reads.contains(&field.name) {
+                    fields.push(RuleField::Unread);
+                    continue;
+                }
+                let columns: Vec<String> = field.columns().into_iter().map(|(c, _)| c).collect();
+                let refit = refitted.contains(&field.born);
+                // A field this migration fills too: one added as required,
+                // or moved to new columns.
+                let was = before.get(&field.born);
+                let filled = was != Some(&columns) && (!field.nullable || was.is_some());
+                let known = reads.iter().position(|read| {
+                    read.name.as_deref() == Some(field.name.as_str()) && read.columns == columns
+                });
+                let at = match known {
+                    Some(at) if !refit => at,
+                    _ => {
+                        let decode = decode_columns(self.lookup, &entity.name, field)?;
+                        if decode.len() != columns.len() {
+                            return None;
+                        }
+                        reads.push(super::backfill::Read {
+                            field: field.born.clone(),
+                            columns,
+                            decode,
+                            name: Some(field.name.clone()),
+                        });
+                        reads.len() - 1
+                    }
+                };
+                fields.push(RuleField::Read {
+                    at: u32::try_from(at).ok()?,
+                    filled,
+                    refit,
+                });
+            }
+            out.push(super::backfill::HeldTo {
+                name: rule.name.clone(),
+                fields,
+            });
+        }
+        Some(out)
     }
 
     /// How `jadpo migrate apply` works out in Jadpo a computed backfill
@@ -1073,13 +1275,21 @@ impl Decide<'_> {
                 name: now,
             });
         }
+        let params = reads.len();
+        let rules = self.held_rules(need, &mut reads)?;
+        let code = held_code(
+            super::backfill::fingerprint(self.db, self.project, body),
+            &self.rules_reading(need),
+        );
         Some(super::backfill::InJadpo {
             body: Arc::new(function),
             reads,
+            params,
+            rules,
             write,
             scale,
             fills: (entity.name.clone(), field.name.clone()),
-            code: super::backfill::fingerprint(self.db, self.project, body),
+            code,
             refits,
             stored: field
                 .born_variants
@@ -1089,6 +1299,41 @@ impl Decide<'_> {
                 .collect(),
             swap: None,
         })
+    }
+}
+
+/// The digest `code` of what a backfill worked out in Jadpo runs, with
+/// each rule it holds records to (chunk Q18): a rule changed since the
+/// migration was written changes its SQL, as a change to the code does,
+/// so a resumed backfill never holds some records to one condition and
+/// the rest to another.
+fn held_code(code: String, rules: &[&super::entity_rules::RuleModel]) -> String {
+    if rules.is_empty() {
+        return code;
+    }
+    let mut text = code;
+    for rule in rules {
+        text.push_str(&format!("\nrule {}: {}", rule.name, rule.written));
+    }
+    jadpo_graph::migration::section_digest(&text)
+}
+
+/// How the migration's SQL runs a backfill worked out in Jadpo: the
+/// columns each batch reads, the digest of what it runs, and the rules
+/// each record it would write is held to (chunk Q18).
+fn in_jadpo_decided(plan: super::backfill::InJadpo) -> Decided {
+    Decided::InJadpo {
+        reads: plan
+            .reads
+            .iter()
+            .flat_map(|read| read.columns.iter().cloned())
+            .collect(),
+        held: plan
+            .rules
+            .iter()
+            .map(|rule| format!("{}.{}", plan.fills.0, rule.name))
+            .collect(),
+        code: plan.code,
     }
 }
 
@@ -1108,7 +1353,144 @@ pub fn swap_digest(swap: &jadpo_std::migration::Swap) -> String {
             member.as_deref().unwrap_or("none")
         ));
     }
+    // Where the old column holds it (chunk Q19); a swap held as the object
+    // itself keeps the digest chunk Q7 gave it.
+    match &swap.held {
+        jadpo_std::migration::Held::Object => {}
+        jadpo_std::migration::Held::Text => text.push_str("\nheld as text"),
+        jadpo_std::migration::Held::Inside { within, .. } => {
+            text.push_str(&format!("\nheld inside {within:?}"));
+        }
+    }
     jadpo_graph::migration::section_digest(&text)
+}
+
+/// The swap inside a structured value kept as JSON (chunk Q19): where the
+/// shape the snapshot before records (`was`) holds an application's object
+/// and the shape now (`now`) holds, at the same place, a standard object
+/// whose parts its recorded fields give (as [`recorded_parts`] matches
+/// them). Walked through options, lists, sets, maps' values, objects'
+/// members and enums' variants by the names they are stored under. `None`
+/// when there is no such place, when two places hold different swaps, or
+/// when the walk meets a type that holds itself, whose depth no walk of
+/// the shapes can follow: such a value is checked and refused while one
+/// doesn't read, as before.
+fn swapped_inside(
+    was: &jadpo_graph::stored_json::Reads,
+    now: &jadpo_graph::stored_json::Reads,
+) -> Option<jadpo_std::migration::Swap> {
+    use jadpo_graph::stored_json::{Named, Shape};
+    use jadpo_std::migration::{Held, Within};
+
+    type Found = Option<(String, &'static str, Vec<(String, Option<String>)>)>;
+    struct Walk<'r> {
+        was: &'r jadpo_graph::stored_json::Reads,
+        now: &'r jadpo_graph::stored_json::Reads,
+        found: Found,
+        mixed: bool,
+        seen: Vec<(String, String)>,
+        recursive: bool,
+    }
+    impl Walk<'_> {
+        fn members(
+            &mut self,
+            was: &BTreeMap<String, Shape>,
+            now: &BTreeMap<String, Shape>,
+        ) -> Vec<(String, Within)> {
+            let mut out = Vec::new();
+            for (member, shape) in was {
+                if let Some(then) = now.get(member)
+                    && let Some(within) = self.shape(shape, then)
+                {
+                    out.push((member.clone(), within));
+                }
+            }
+            out
+        }
+
+        fn shape(&mut self, was: &Shape, now: &Shape) -> Option<Within> {
+            match (was, now) {
+                (Shape::Optional(was), Shape::Optional(now)) => {
+                    self.shape(was, now).map(|w| Within::Optional(Box::new(w)))
+                }
+                (Shape::List { item: was, .. }, Shape::List { item: now, .. }) => {
+                    self.shape(was, now).map(|w| Within::Items(Box::new(w)))
+                }
+                (Shape::Map { value: was, .. }, Shape::Map { value: now, .. }) => {
+                    self.shape(was, now).map(|w| Within::Values(Box::new(w)))
+                }
+                (Shape::Named(from), Shape::Value(scalar)) => {
+                    let Some(Named::Object { fields, .. }) = self.was.types.get(from) else {
+                        return None;
+                    };
+                    let entry = jadpo_std::standard_type(&scalar.ty)?;
+                    let parts = recorded_parts(entry, fields, &self.was.types)?;
+                    let swap = (from.clone(), entry.name, parts);
+                    match &self.found {
+                        Some(found) if *found != swap => self.mixed = true,
+                        _ => self.found = Some(swap),
+                    }
+                    Some(Within::Here)
+                }
+                (Shape::Named(was), Shape::Named(now)) => {
+                    let pair = (was.clone(), now.clone());
+                    if self.seen.contains(&pair) {
+                        self.recursive = true;
+                        return None;
+                    }
+                    self.seen.push(pair);
+                    let within = match (self.was.types.get(was), self.now.types.get(now)) {
+                        (
+                            Some(Named::Object { fields: was, .. }),
+                            Some(Named::Object { fields: now, .. }),
+                        ) => {
+                            let members = self.members(was, now);
+                            (!members.is_empty()).then_some(Within::Members(members))
+                        }
+                        (
+                            Some(Named::Enum { variants: was }),
+                            Some(Named::Enum { variants: now }),
+                        ) => {
+                            let mut out = Vec::new();
+                            for (variant, fields) in was {
+                                if let (Some(was), Some(Some(now))) = (fields, now.get(variant)) {
+                                    let members = self.members(was, now);
+                                    if !members.is_empty() {
+                                        out.push((variant.clone(), members));
+                                    }
+                                }
+                            }
+                            (!out.is_empty()).then_some(Within::Variants(out))
+                        }
+                        _ => None,
+                    };
+                    self.seen.pop();
+                    within
+                }
+                _ => None,
+            }
+        }
+    }
+
+    let mut walk = Walk {
+        was,
+        now,
+        found: None,
+        mixed: false,
+        seen: Vec::new(),
+        recursive: false,
+    };
+    let within = walk.shape(&was.shape, &now.shape)?;
+    let (from, standard, parts) = walk.found.take()?;
+    if walk.mixed || walk.recursive {
+        return None;
+    }
+    Some(jadpo_std::migration::Swap {
+        from,
+        standard: standard.to_string(),
+        parts,
+        held: Held::Inside { within, number: 0 },
+    })
 }
 
 /// Each part of the standard type `entry` with the member of a recorded
@@ -1487,13 +1869,26 @@ pub fn migration_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             Some(Err(why)) => out.push(record_invalid(&migration.snapshot_path(), why)),
             Some(Ok(_)) => {}
         }
+        // `postgres.sql` unless every store is on D1, and `sqlite.sql`
+        // when any is (chunk Q20).
+        let (postgres, sqlite) = migration
+            .schema()
+            .map_or((true, false), jadpo_graph::sqlite::files);
         match &migration.sql {
-            None => out.push(record_invalid(
+            None if postgres => out.push(record_invalid(
                 &migration.sql_path(),
                 "it is missing, and every migration has one",
             )),
             Some(Err(why)) => out.push(record_invalid(&migration.sql_path(), why)),
-            Some(Ok(_)) => {}
+            _ => {}
+        }
+        match &migration.sqlite {
+            None if sqlite => out.push(record_invalid(
+                &migration.sqlite_path(),
+                "it is missing, and every migration of a store on D1 has one",
+            )),
+            Some(Err(why)) => out.push(record_invalid(&migration.sqlite_path(), why)),
+            _ => {}
         }
     }
     if !out.is_empty() {
@@ -1538,10 +1933,16 @@ pub fn migration_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         || crate::schedules::schedules_settings(db, project)
             .store
             .is_some();
-    if unknown_type || !super::data_clean(db, project) || !schedules_placed {
+    if unknown_type
+        || !super::data_clean(db, project)
+        || !schedules_placed
+        || !crate::policy::invitations::clean(db, project)
+    {
         // The schema is partial until the entities and the queries, which
-        // ask for indexes, check, while a field's type names nothing, and
-        // while the schedules have no store: their own errors come first.
+        // ask for indexes, check, while a field's type names nothing,
+        // while the schedules have no store, and while an invitation
+        // doesn't read (its token's key is the schema's): their own errors
+        // come first.
         return out;
     }
     let source = super::schema(db, project);
@@ -1919,8 +2320,31 @@ fn decision_problems(
             return out;
         }
     };
-    let written = migration.sql.as_ref().and_then(|s| s.as_ref().ok());
-    if written.map(String::as_str) != Some(sql.to_document(&migration.name).as_str()) {
+    // Each document the migration has: `postgres.sql` unless every store
+    // is on D1, `sqlite.sql` when any is (chunk Q20d).
+    let (postgres, sqlite) = jadpo_graph::sqlite::files(after);
+    fn text(file: &Option<Result<String, String>>) -> Option<&str> {
+        file.as_ref()
+            .and_then(|s| s.as_ref().ok())
+            .map(String::as_str)
+    }
+    let stale = [
+        (
+            postgres,
+            text(&migration.sql),
+            sql.to_document(&migration.name),
+            migration.sql_path(),
+        ),
+        (
+            sqlite,
+            text(&migration.sqlite),
+            sql.to_sqlite_document(&migration.name),
+            migration.sqlite_path(),
+        ),
+    ]
+    .into_iter()
+    .find(|(has, written, wanted, _)| *has && *written != Some(wanted.as_str()));
+    if let Some((_, _, _, path)) = stale {
         out.push(
             Diagnostic::new(
                 &rule::MIGRATION_UNFINISHED,
@@ -1928,8 +2352,7 @@ fn decision_problems(
             )
             .at(at, "decided")
             .reason(format!(
-                "Its decisions are all written in `changes.jadpo`, but `{}` was written before them, so it doesn't carry them out.",
-                migration.sql_path()
+                "Its decisions are all written in `changes.jadpo`, but `{path}` was written before them, so it doesn't carry them out."
             ))
             .next("Run `jadpo migrate new` to finish it"),
         );
@@ -2208,10 +2631,17 @@ fn required(
 pub fn store_steps(set: &Migrations) -> BTreeMap<String, Vec<jadpo_std::Migration>> {
     let mut out: BTreeMap<String, Vec<jadpo_std::Migration>> = BTreeMap::new();
     for migration in &set.list {
-        let Some(Ok(sql)) = &migration.sql else {
-            continue;
-        };
-        for section in jadpo_graph::migration::sections(sql) {
+        // Its SQL for PostgreSQL and for SQLite, each store's section in
+        // one of them (chunk Q20).
+        let documents = [&migration.sql, &migration.sqlite];
+        for section in documents
+            .into_iter()
+            .filter_map(|document| match document {
+                Some(Ok(sql)) => Some(sql),
+                _ => None,
+            })
+            .flat_map(|sql| jadpo_graph::migration::sections(sql))
+        {
             out.entry(section.store)
                 .or_default()
                 .push(jadpo_std::Migration {

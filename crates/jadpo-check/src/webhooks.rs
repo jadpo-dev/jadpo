@@ -59,6 +59,9 @@ pub struct WebhookEventModel {
     /// names a `reply:` (chunk 7.7b): its key, its name in the package and
     /// its name as the checker's tables know it.
     pub reply: Option<(Key, String, String)>,
+    /// The reply's root element when its provider takes replies as XML
+    /// (area 11, "Replies in XML"; chunk L2d).
+    pub reply_xml: Option<String>,
 }
 
 /// One connection's webhooks, read and checked.
@@ -90,6 +93,9 @@ pub struct WebhookModel {
     /// The app's action that answers each event needing a reply, by the
     /// event's key (chunk 7.7b).
     pub replies: Vec<(Key, Key)>,
+    /// Where its `secret:` is written, the file and its line: what a
+    /// request's path names as its route's place (chunk E1c).
+    pub place: (String, u32),
 }
 
 impl WebhookModel {
@@ -229,6 +235,10 @@ pub fn webhooks(db: &dyn Db, project: Project) -> Webhooks {
             store,
             events,
             replies,
+            place: (
+                path.clone(),
+                crate::events::location_line(db, project, path, *start),
+            ),
         });
     }
     out
@@ -273,6 +283,8 @@ pub fn package_events(db: &dyn Db, project: Project) -> PackageEvents {
     let table = type_table(db, project);
     let contested = jadpo_db::contested(db, project);
     let mut seen: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut xml_roots = std::collections::BTreeSet::new();
+    let mut xml_reached = std::collections::BTreeSet::new();
     for &file in project.files(db) {
         let location = jadpo_db::location(db, project, file);
         let (Ownership::Package(home), Place::Folder(Folder::Events)) =
@@ -280,12 +292,11 @@ pub fn package_events(db: &dyn Db, project: Project) -> PackageEvents {
         else {
             continue;
         };
-        let webhooks = crate::connections::reach(db, project, home)
-            .and_then(|reach| reach.webhooks)
-            .is_some();
-        if !webhooks {
+        let Some(webhooks) =
+            crate::connections::reach(db, project, home).and_then(|reach| reach.webhooks)
+        else {
             continue;
-        }
+        };
         let Some(source) = tree::source(db, file) else {
             continue;
         };
@@ -503,6 +514,29 @@ pub fn package_events(db: &dyn Db, project: Project) -> PackageEvents {
                     at,
                 ));
             }
+            // A reply its provider takes as XML, held to what XML can say
+            // (chunk L2d).
+            let mut reply_xml = None;
+            if webhooks.replies_in_xml()
+                && let Some((_, _, canonical)) = &reply
+            {
+                let at = tree::members(decl.member_list())
+                    .into_iter()
+                    .find(|(key, _)| name_text(key).as_deref() == Some(crate::types::REPLY))
+                    .and_then(|(_, member)| member.value())
+                    .map_or_else(
+                        || name_span.clone(),
+                        |value| node_span(&path, value.syntax()),
+                    );
+                // Its problems are the reply type's, so the event is still
+                // the connection's to answer: `replies:` naming it says
+                // nothing more.
+                let checked = crate::xml_replies::check(db, project, home, canonical, at);
+                out.problems.extend(checked.problems);
+                xml_roots.insert(canonical.clone());
+                xml_reached.extend(checked.reached);
+                reply_xml = Some(checked.root);
+            }
             let (Some(wire_name), true) = (wire_name, clean) else {
                 continue;
             };
@@ -519,9 +553,16 @@ pub fn package_events(db: &dyn Db, project: Project) -> PackageEvents {
                     public: decl.visibility().is_some(),
                     canonical: host.clone(),
                     reply,
+                    reply_xml,
                 });
         }
     }
+    out.problems.extend(crate::xml_replies::stray(
+        db,
+        project,
+        &xml_roots,
+        &xml_reached,
+    ));
     out
 }
 

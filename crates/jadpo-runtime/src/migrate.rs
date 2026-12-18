@@ -289,6 +289,9 @@ pub async fn standing(
     database: &dyn Database,
     migrations: &[Migration],
 ) -> Result<Standing, MigrateError> {
+    if database.speaks_sqlite() {
+        return compare(&sqlite_recorded(database).await?, migrations);
+    }
     let mut transaction = database.begin().await?;
     let found = recorded(transaction.as_mut(), false).await;
     let _ = transaction.rollback().await;
@@ -325,6 +328,9 @@ pub async fn migrate_with(
     backfills: &dyn Backfills,
     report: &mut dyn FnMut(&Progress<'_>) -> ControlFlow<()>,
 ) -> Result<Vec<String>, MigrateError> {
+    if database.speaks_sqlite() {
+        return migrate_sqlite(database, migrations, backfills, report).await;
+    }
     // Every extension a pending migration creates is one the database
     // offers, checked before anything runs (area 21, "Without pgvector").
     let mut transaction = database.begin().await?;
@@ -413,6 +419,306 @@ pub async fn migrate_with(
             });
         }
     }
+}
+
+/// The bookkeeping table on SQLite, a D1 store (chunk Q20).
+const CREATE_SQLITE: &str = "CREATE TABLE IF NOT EXISTS \"jadpo_migrations\" (\"name\" TEXT PRIMARY KEY, \"digest\" TEXT NOT NULL, \"applied_at\" TEXT NOT NULL)";
+
+/// The migrations a SQLite store records, in order.
+async fn sqlite_recorded(database: &dyn Database) -> Result<Vec<(String, String)>, MigrateError> {
+    let mut transaction = database.begin().await?;
+    let found = recorded(transaction.as_mut(), false).await;
+    let _ = transaction.rollback().await;
+    found
+}
+
+/// [`migrate_with`] on a D1 store (area 5, "Actions on D1"; chunk Q20):
+/// each pending migration's SQL, written for SQLite, and its record go to
+/// D1 as one batch, which commits whole or not at all, so nothing needs a
+/// lock. A backfill worked out in Jadpo reads its rows first, and the
+/// batch writes their values, after guards that fail it unless every row
+/// read is still as it was read and no other has come (chunk Q20d); a
+/// batch a guard failed is sent again from its reads, a few times. A
+/// migration that fills a backfill in steps is PostgreSQL's alone.
+async fn migrate_sqlite(
+    database: &dyn Database,
+    migrations: &[Migration],
+    backfills: &dyn Backfills,
+    report: &mut dyn FnMut(&Progress<'_>) -> ControlFlow<()>,
+) -> Result<Vec<String>, MigrateError> {
+    let mut ran = Vec::new();
+    loop {
+        let standing = compare(&sqlite_recorded(database).await?, migrations)?;
+        let Some(migration) = standing
+            .pending
+            .first()
+            .and_then(|name| migrations.iter().find(|m| &m.name == name))
+        else {
+            return Ok(ran);
+        };
+        if migration.has_steps() {
+            return Err(MigrateError::Store(StoreError::Fault(format!(
+                "`{}` fills a backfill in steps, which a D1 store doesn't",
+                migration.name
+            ))));
+        }
+        let mut tries = 0;
+        loop {
+            match apply_sqlite(database, migration, backfills).await {
+                Err(MigrateError::Store(StoreError::ConcurrentChange)) if tries < SQLITE_TRIES => {
+                    tries += 1;
+                }
+                applied => break applied?,
+            }
+        }
+        ran.push(migration.name.clone());
+        if report(&Progress::Applied {
+            migration: &migration.name,
+        })
+        .is_break()
+        {
+            return Err(MigrateError::Stopped {
+                name: migration.name.clone(),
+            });
+        }
+    }
+}
+
+/// How many times a D1 migration's batch is sent again after a guard
+/// failed it, since another request changed rows its backfill read.
+const SQLITE_TRIES: usize = 3;
+
+/// How many rows one guard of a D1 backfill holds to their versions.
+const GUARDED_ROWS: usize = 200;
+
+/// Sends `migration` to a D1 store as one batch, with its record, each
+/// backfill worked out in Jadpo read and worked out first.
+async fn apply_sqlite(
+    database: &dyn Database,
+    migration: &Migration,
+    backfills: &dyn Backfills,
+) -> Result<(), MigrateError> {
+    let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
+    let mut guards: Vec<String> = Vec::new();
+    let mut body: Vec<String> = Vec::new();
+    for step in migration.steps() {
+        let parts = match step {
+            Step::Once(sql) => vec![Part::Sql(sql)],
+            Step::Mixed(parts) => parts,
+            Step::Batches(_) => Vec::new(),
+        };
+        for part in parts {
+            match part {
+                Part::Sql(sql) => body.push(sql),
+                Part::Fill(fill) => {
+                    let (held, writes) =
+                        fill_sqlite(database, backfills, &migration.name, &fill).await?;
+                    guards.extend(held);
+                    body.extend(writes);
+                }
+            }
+        }
+    }
+    let mut sql = vec![CREATE_SQLITE.to_string()];
+    sql.extend(guards);
+    sql.extend(body);
+    sql.push(format!(
+        "INSERT INTO \"jadpo_migrations\" (\"name\", \"digest\", \"applied_at\") VALUES ({}, {}, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        quote(&migration.name),
+        quote(&migration.digest)
+    ));
+    let mut transaction = database.begin().await?;
+    match transaction.batch(&sql.join(";\n")).await {
+        Err(StoreError::Statement(message))
+            if jadpo_std::sqlite::preview::guard_failed(&message).is_some() =>
+        {
+            return Err(MigrateError::Store(StoreError::ConcurrentChange));
+        }
+        sent => sent?,
+    }
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// A D1 backfill worked out in Jadpo: its rows read now, each its key,
+/// its version and the columns the backfill reads; the guards that fail
+/// the batch unless the same rows, at the same versions, are there when
+/// it runs; and the write of each row's values, `fill.write` taking the
+/// key as `?1` and the values from `?2`. A row whose values are all
+/// `none` is left as it is (chunk Q3b).
+///
+/// A field's stored values checked or rewritten (chunk Q20e) are read
+/// with the value after the version: a check refuses the migration while
+/// one doesn't read with the field's type now, writing nothing, and a
+/// rewrite, a refit's among them, works out and writes only the rows whose
+/// value the field's type or rules now refuse.
+async fn fill_sqlite(
+    database: &dyn Database,
+    backfills: &dyn Backfills,
+    migration: &str,
+    fill: &jadpo_std::migration::Fill,
+) -> Result<(Vec<String>, Vec<String>), MigrateError> {
+    let fault = |what: String| MigrateError::Store(StoreError::Fault(what));
+    let field = fill.field.as_str();
+    let mut transaction = database.begin_read_only(Isolation::ReadCommitted).await?;
+    let rows = transaction.query(&fill.read, &[]).await;
+    let _ = transaction.rollback().await;
+    let rows = rows?;
+    let mut held: Vec<(String, i64)> = Vec::with_capacity(rows.len());
+    let mut reads: Vec<&[SqlValue]> = Vec::with_capacity(rows.len());
+    let mut values: Vec<&SqlValue> = Vec::new();
+    for row in &rows {
+        let [SqlValue::Uuid(key), SqlValue::Int8(version), rest @ ..] = row.as_slice() else {
+            return Err(fault(format!(
+                "`{field}`'s backfill read a row that doesn't start with its key and version"
+            )));
+        };
+        held.push((jadpo_std::sqlite::value::uuid_text(key), *version));
+        match fill.work {
+            Work::Fill => reads.push(rest),
+            Work::Check | Work::Rewrite => {
+                let [value, rest @ ..] = rest else {
+                    return Err(fault(format!(
+                        "a check of `{field}` gave a row without its value"
+                    )));
+                };
+                values.push(value);
+                reads.push(rest);
+            }
+        }
+    }
+    let read = fill.read.trim();
+    let guard = |condition: String| {
+        format!(
+            "SELECT json_extract('{{}}', CASE WHEN {condition} THEN '$' ELSE '{}0' END)",
+            jadpo_std::sqlite::preview::GUARD
+        )
+    };
+    let mut guards = vec![guard(format!(
+        "(SELECT count(*) FROM ({read})) = {}",
+        rows.len()
+    ))];
+    for chunk in held.chunks(GUARDED_ROWS) {
+        let pairs: Vec<String> = chunk
+            .iter()
+            .map(|(key, version)| format!("('{key}', {version})"))
+            .collect();
+        guards.push(guard(format!(
+            "(SELECT count(*) FROM ({read}) WHERE (\"id\", \"{}\") IN (VALUES {})) = {}",
+            jadpo_std::sqlite::VERSION,
+            pairs.join(", "),
+            chunk.len()
+        )));
+    }
+    if rows.is_empty() {
+        return Ok((guards, Vec::new()));
+    }
+    // The rows to work out: every one a fill reads, and those whose value
+    // the field's type or rules now refuse for a rewrite.
+    let chosen: Vec<usize> = match fill.work {
+        Work::Fill => (0..rows.len()).collect(),
+        Work::Check | Work::Rewrite => {
+            let refused = unread(backfills, migration, field, &values)?;
+            if fill.work == Work::Check {
+                let mut problems = refused.into_iter().flatten();
+                if let Some(first) = problems.next() {
+                    return Err(MigrateError::Unreadable {
+                        name: migration.to_string(),
+                        field: field.to_string(),
+                        rows: 1 + problems.count() as u64,
+                        first,
+                    });
+                }
+                return Ok((guards, Vec::new()));
+            }
+            refused
+                .iter()
+                .enumerate()
+                .filter(|(_, problem)| problem.is_some())
+                .map(|(at, _)| at)
+                .collect()
+        }
+    };
+    if chosen.is_empty() {
+        return Ok((guards, Vec::new()));
+    }
+    let worked: Vec<&[SqlValue]> = chosen
+        .iter()
+        .filter_map(|at| reads.get(*at).copied())
+        .collect();
+    let keys: Vec<&String> = chosen
+        .iter()
+        .filter_map(|at| held.get(*at).map(|(key, ..)| key))
+        .collect();
+    let values =
+        backfills
+            .work_out(migration, field, &worked)
+            .map_err(|unworked| match unworked {
+                Unworked::Unavailable => MigrateError::Unworked {
+                    name: migration.to_string(),
+                    field: field.to_string(),
+                },
+                Unworked::Stopped { at, reason } => MigrateError::BackfillStopped {
+                    name: migration.to_string(),
+                    field: field.to_string(),
+                    record: keys.get(at).map(|key| (*key).clone()).unwrap_or_default(),
+                    reason,
+                },
+            })?;
+    if values.len() != keys.len() {
+        return Err(fault(format!(
+            "`{field}`'s backfill gave {} values for {} rows",
+            values.len(),
+            keys.len()
+        )));
+    }
+    let mut writes = Vec::with_capacity(values.len());
+    for (key, row) in keys.iter().zip(&values) {
+        if row.iter().all(|value| matches!(value, SqlValue::Null(_))) {
+            continue;
+        }
+        let mut literals = vec![jadpo_std::sqlite::value::literal(
+            &jadpo_std::sqlite::value::Stored::Text((*key).clone()),
+        )];
+        for value in row {
+            let stored = jadpo_std::sqlite::value::bind(value)
+                .map_err(|what| fault(format!("D1 holds no form of {what} yet")))?;
+            literals.push(jadpo_std::sqlite::value::literal(&stored));
+        }
+        writes.push(with_literals(&fill.write, &literals));
+    }
+    Ok((guards, writes))
+}
+
+/// `sql`, a statement of a migration's own with no text in quotes, with
+/// each parameter `?n` replaced by `literals[n - 1]`.
+fn with_literals(sql: &str, literals: &[String]) -> String {
+    let mut out = String::with_capacity(sql.len());
+    let mut chars = sql.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '?' {
+            out.push(c);
+            continue;
+        }
+        let mut digits = String::new();
+        while let Some(d) = chars.peek().filter(|d| d.is_ascii_digit()) {
+            digits.push(*d);
+            chars.next();
+        }
+        match digits
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|at| literals.get(at))
+        {
+            Some(literal) => out.push_str(literal),
+            None => {
+                out.push('?');
+                out.push_str(&digits);
+            }
+        }
+    }
+    out
 }
 
 /// Runs `sql`, statements of migration `name`, as one batch, but for

@@ -1,0 +1,25 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "{Text}"
+          }
+        ],
+        "role": "{Text}"
+      },
+      "finishReason": "{Text}",
+      "index": "{Int}"
+    }
+  ],
+  "modelVersion": "{Text}",
+  "responseId": "{Text}",
+  "usageMetadata": {
+    "cachedContentTokenCount": "{Int}",
+    "candidatesTokenCount": "{Int}",
+    "promptTokenCount": "{Int}",
+    "thoughtsTokenCount": "{Int}",
+    "totalTokenCount": "{Int}"
+  }
+}

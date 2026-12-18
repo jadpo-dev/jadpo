@@ -78,6 +78,20 @@ pub const FILE_LINK_FIELDS: [(&str, Part); 4] = [
     ("type", Part::Enum(crate::standard::FILE_TYPE)),
 ];
 
+/// What a `File` becomes in an audited entity's history (area 16, "Files
+/// in a history"; chunk B16): its id, the UUID its key is made from, its
+/// name, its size in bytes and the BLAKE3 hex of its bytes, never the
+/// store or the key they are kept under.
+pub const AUDITED_FILE: &str = "AuditedFile";
+
+/// An [`AUDITED_FILE`]'s parts, in the order its JSON writes them.
+pub const AUDITED_FILE_FIELDS: [(&str, Part); 4] = [
+    ("id", Part::Of(Builtin::Text)),
+    ("name", Part::Optional(Builtin::Text)),
+    ("size", Part::Of(Builtin::Int)),
+    ("digest", Part::Optional(Builtin::Text)),
+];
+
 /// How the plan's JSON table writes each `File` a type holds, however
 /// deep, named as a wrapper around that type which no source can write
 /// (chunk B14): as its signed link, what a person's export holds
@@ -89,12 +103,17 @@ pub const FILES_AS_LINKS: &str = "files as links";
 /// See [`FILES_AS_LINKS`].
 pub const FILES_AS_BYTES: &str = "files as bytes";
 
+/// See [`FILES_AS_LINKS`]: each `File` as an [`AUDITED_FILE`], what an
+/// audited entity's history keeps.
+pub const FILES_AS_AUDITED: &str = "files as audited";
+
 /// The fields of the file type called `name`, when it is `File` or
 /// [`FILE_LINK`].
 pub fn object_fields(name: &str) -> Option<&'static [(&'static str, Part)]> {
     match name {
         FILE => Some(&FILE_FIELDS[..]),
         FILE_LINK => Some(&FILE_LINK_FIELDS[..]),
+        AUDITED_FILE => Some(&AUDITED_FILE_FIELDS[..]),
         UPLOAD_SLOT => Some(&UPLOAD_SLOT_FIELDS[..]),
         _ => None,
     }

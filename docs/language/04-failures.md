@@ -736,12 +736,19 @@ its internal fields. No stack is captured for a domain failure.
   "site": "domains/inventory/actions/reserve.jadpo:6",
   "trace": ["action reserve", "action place_order", "route POST /orders"],
   "request_id": "req_0b1e…",
+  "path": "4177",
+  "path_key": "pk_6a0e1c2b9d3f4a51",
   "internal": {
     "product_id": "0192f3a4-…",
     "requested": 12
   }
 }
 ```
+
+A failure that ends a request a route answers carries the request's
+`path` and `path_key`, the way it went, which `jadpo path` draws
+([Path IDs](16-built-in-services.md#path-ids)); a fault's
+`operation.failed` carries them too.
 
 Internal values made of text, which can hold names or email addresses,
 are logged as a keyed hash, so equal values still match up across events.

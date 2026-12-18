@@ -46,12 +46,12 @@ is the one fact Jadpo asks you to write down.
 
 | Capability | What you write | What the compiler does | Built yet |
 |---|---|---|---|
-| Marking | `personal:` on a field; nothing on an `Email`, a `PhoneNumber`, a name or a `PostalAddress`, which are personal data already | Hashes it in logs, lists it in the report | Partly: read for the AI check and the report's connections, checked that erasure can find it, and hashed in logs and histories ([Marked fields in logs](#marked-fields-in-logs)) |
+| Marking | `personal:` on a field; nothing on an `Email`, a `PhoneNumber`, a name or a `PostalAddress`, which are personal data already | Hashes it in logs, lists it in the report | Yes: read for the AI check and the report's connections, checked that erasure can find it, and hashed in logs and histories ([Marked fields in logs](#marked-fields-in-logs)) |
 | The person | `person: true` on an entity | Finds every record that belongs to them | Yes |
 | Erasure | `erase:` on references it can't work out, and where its log is kept | Generates `User.erase(id)` across every store and cache | Partly: in every store and cache and at each provider, with `PersonErased` and the erasure log |
 | Export | nothing | Generates `User.export(id)` | Yes, with the routes under [Data requests](#data-requests) that send one |
-| Retention | `retention:` on a field or entity | Clears or deletes it when the time is up | Partly: not yet on an event |
-| Report | nothing | Writes `build/report/personal-data.md` | Partly: OAuth grants, which don't exist yet, are listed as none |
+| Retention | `retention:` on a field or entity | Clears or deletes it when the time is up | Yes, on an entity, its fields and an event's or an email's fields |
+| Report | nothing | Writes `build/report/personal-data.md` | Yes |
 
 ## Marking personal fields
 <!-- topic: marking-personal-fields -->
@@ -267,6 +267,15 @@ event gives a field of no single text form from its plain JSON, field by
 field. A `Password`, a key or a secret goes in no log, hashed or not, even
 if a failure's field holds one.
 
+A recording of a failing request, which a deployment can log for `jadpo
+replay`, keeps personal data the same way: each marked field, each field
+of a standard type that is personal data and each placeholder of such a
+type, wherever the request's input, records and provider answers hold it,
+as its keyed hash, and a secret as its type alone. The replay gives each
+hash a generated value of its type, the same one wherever the hash
+recurs
+([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request)).
+
 ### Sensitive fields
 
 A sensitive field is never put in a cache, and every read of one is
@@ -281,6 +290,69 @@ You don't mark every field of a record a person owns. A todo's title is
 the user's data because the todo belongs to them (see
 [The person](#the-person)), so it is exported and erased with them. Mark
 only the fields whose value points at, or describes, a person.
+
+### What a package sends
+
+A provider package says, for every field it sends to its provider, whether
+the field can hold personal data, so an app sees where its people's data
+goes before it calls the package. Each field of a type an operation sends,
+however deep, carries one of three labels:
+
+- **A category**, `personal: PersonalData.contact`: the field holds
+  personal data, or may, as free text such as a message's body holds
+  whatever the app puts in it.
+- **A standard type that is personal data** whatever holds it, such as
+  `Email` or `PersonName` ([Contact details and names need no
+  mark](#contact-details-and-names-need-no-mark)), which needs no mark.
+- **`personal: none`**: the field never holds personal data, such as a
+  currency, an amount or the provider's own `id` for a product.
+
+```jadpo fragment
+// packages/tidepay/v1/types/charge_request.jadpo
+/// A charge to make.
+public type ChargeRequest = Input {
+    amount: Money {
+        personal: none
+    }
+    memo: Text {
+        personal: PersonalData.financial
+    }
+    receipt_email: Email
+}
+```
+
+- **A field holding an object needs no label of its own**: the object's
+  fields carry theirs, however deep, through a list, an option or a map's
+  values. A field holding anything else carries one, an enumeration or an
+  `AnyObject` among them. What a package receives needs none.
+- **The publishing bar refuses a field with no label**
+  ([`package.personal_unlabelled`](../errors/package.personal_unlabelled.md)),
+  and so does `jadpo check` in the app's own integration, so it can be
+  published unchanged. The importer adds no label it would have to guess,
+  beyond the standard types it maps by name, and lists each field it
+  leaves under "To check".
+- **`none` is only for what a package sends, and only where it can be
+  true.** On an entity's, an event's or an email's field, or on a field
+  of a standard type that is personal data, such as `receipt_email:
+  Email`, it is `type.setting_value`.
+- **An app can't send personal data into `none`.** A value that is
+  personal data, from a marked field or of a standard type that is, given
+  to a field labelled `personal: none` is
+  [`data.personal_into_unmarked`](../errors/data.personal_into_unmarked.md),
+  naming the field, the operation and its host, however it got there: built
+  into text, passed through a function, or given to a package's action
+  that puts it there. What only decided the value isn't sent in it. You
+  can decline it with a reason, above the action or function, which
+  [the personal-data report](#where-personal-data-goes) lists.
+- **A label counts in the app.** A value the package labels personal is
+  personal data in the app whether or not the app marked it.
+- **The registry shows every label** on the package's page, and the
+  release's facts list every field labelled `none` beside the marked
+  ones, for each host it reaches (`not_personal`), as `jadpo package
+  check` does. A label moved from a category to `none` is a change in the
+  release's change record (`marked_not_personal`).
+- **An installed package published before labels** keeps working: a
+  field it left unlabelled counts as one that may hold personal data.
 
 ## The person
 <!-- topic: person-entities (was the-person) -->
@@ -1411,6 +1483,10 @@ A subscriber to it in an app with no person is
   in another store follow straight after
   ([Records in another store](#records-in-another-store)), each store's
   share clearing the caches again as it commits.
+- **No rule stands in its way.** A rule across an entity's fields may
+  not read a field erasure or retention clears
+  (`data.rule_erased_field`), so the records erasure keeps never break
+  one ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
 - **Records with a lifecycle** are removed outright, not soft-deleted.
   Your own code can't do that, but erasure, like purge, is an operation
   the compiler generates, so it can
@@ -1418,14 +1494,20 @@ A subscriber to it in an app with no person is
 - **Files** attached to erased records are deleted with them
   ([Files](16-built-in-services.md#files)).
 - **History.** An audited record erasure deletes takes its history with
-  it, in the same statement
-  ([Audit trail](16-built-in-services.md#audit-trail)).
+  it, in the same statement, and one it keeps keeps its history with
+  `<erased>` in place of each value that was the person's
+  ([Erasure and the records it keeps](16-built-in-services.md#erasure-and-the-records-it-keeps)).
 - **Feature flags.** Their `id` leaves `jadpo_flags` and
   `jadpo_flag_changes`, where a flag named them, with the erasure or
   straight after it when the flags are in another store
   ([The log](16-built-in-services.md#the-log)).
+- **Unsubscribes from bulk mail** stay. `jadpo_unsubscribes` holds only a
+  digest of each address that unsubscribed, never the address, and keeping
+  it is what stops an erased person who said no from being mailed again
+  ([Bulk mail and personal data](16-built-in-services.md#bulk-mail-and-personal-data)).
 - **OAuth grants**, the permissions a person gave your app to act for them
-  at a provider, are deleted with the person or record that owns them
+  at a provider, are deleted with the person or record that owns them, by
+  an erasure as by any other deletion
   ([OAuth grants](11-integrations.md#oauth-grants)).
   They are revoked at the provider where its package declares how.
 - **Other companies.** Data already sent to a provider, such as an email
@@ -1462,6 +1544,137 @@ A subscriber to it in an app with no person is
   deleting a person's key ("crypto-shredding").
 - **Logs** aren't rewritten either. They hold identifiers and hashes,
   never marked values, and expire on their own retention.
+
+### What a backup service reads
+
+A backup service outside your app, one that keeps copies of your
+databases, needs the erasure log too: it says who the service's older
+copies still hold, and the service's own copy of it outlasts losing the
+store the log is kept in. The service reads the log with a credential of
+its own, which reads that log and nothing else: no record, no other
+setting and no other route. Name it in `erasure_log: { reader: }`:
+
+```jadpo check project=backup-reader file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        erasures: {
+            driver: Driver.postgres
+            url: config.erasures_url
+        }
+    }
+    privacy: {
+        erasure_log: {
+            store: erasures
+            reader: config.erasure_log_reader
+        }
+    }
+}
+```
+
+```jadpo check project=backup-reader file=config.jadpo
+config {
+    erasure_log_reader: SigningKey
+    erasures_url: PostgresUrl
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=backup-reader file=domains/club/entities/member.jadpo hidden migrate=initial
+/// Someone in the club.
+entity Member {
+    id: Uuid
+    decline data.personal_unread: "Read by code this example leaves out"
+    email: Email {
+        personal: PersonalData.contact
+    }
+
+    person: true
+}
+```
+
+`reader:` reads a `SigningKey` setting: secret, at least 32 characters,
+and rotated as any signing key is, through `ERASURE_LOG_READER_PREVIOUS`
+([Signing keys](10-configuration-and-time.md#signing-keys)). Give it to
+the backup service and nothing else. It signs no one in and is no
+principal, so policy can't grant it anything, and nothing else in your app
+may read the same setting, since a key that also signed sessions would let
+the service sign in as anyone
+([`data.erasure_log_reader_invalid`](../errors/data.erasure_log_reader_invalid.md)).
+
+The service asks for the log a page at a time, sending the key as
+`Authorization: Bearer <key>`:
+
+| Request | Answers |
+|---|---|
+| `GET /privacy/erasure-log` | `200` with the log's first page |
+| `GET /privacy/erasure-log?after=<next>` | `200` with the page after the one whose `next` it was |
+
+```json
+{
+  "entries": [
+    {
+      "entity": "Member",
+      "erased_at": "2026-11-29T10:15:00Z",
+      "id": "0190f4c2-6a8b-7c3d-9e1f-2a4b6c8d0e1f"
+    }
+  ],
+  "next": "Member/0190f4c2-6a8b-7c3d-9e1f-2a4b6c8d0e1f"
+}
+```
+
+Each entry holds what the replay reads and nothing more: the person
+entity's name as it was born, so a rename keeps its entries, the person's
+`id` and when they were erased. A page holds at most 100 entries, in the
+log's own order, by entity and then `id`, and the last page's `next` is
+`null`. Entries are only ever added, so reading the log from its start
+again finds every entry it held before, and any new one. The path is
+`/privacy/erasure-log` unless `privacy: { path: }` moves the privacy
+routes, and with no `reader:` it isn't served at all. Like the health
+checks, it is outside every API, its OpenAPI document and its record, and
+a route of your own at that path is
+[`route.path_overlap`](../errors/route.path_overlap.md). It answers `GET`,
+and `HEAD` and `OPTIONS` as every path does; a failure is in the usual
+envelope:
+
+- `401 authentication_required`: no key, or one that isn't the reader's;
+- `422 invalid_input`: an `after` that is no page's `next`;
+- `429 rate_limited`: the address has used its allowance, counted before
+  the key is checked, as a webhook's is;
+- `503 unavailable`: the log can't be read just now.
+
+### What a restore needs
+
+A restore needs keys a backup must never hold: the field encryption key,
+which opens what the backup holds sealed
+([Encrypted fields](#encrypted-fields)), and the settings of the store the
+log is kept in, so the replay can read it. Keep them in your secret store,
+such as the platform's secret manager or Wrangler's secrets, never beside
+the backups, and give the backup service only its reader's key. A stolen
+backup then holds sealed bytes that nothing it came with opens, and the app
+a restore starts reads the log from its own store and erases everyone in
+it again.
+
+A restore is given its keys as any start is. A backup's sealed values were
+sealed with the key that was current when it was taken: give that key as
+`FIELD_ENCRYPTION_KEY` if it still is, and otherwise as
+`FIELD_ENCRYPTION_KEY_PREVIOUS` beside the current one, so the re-seal
+moves its rows on ([Rotating the key](#rotating-the-key)). A restore that
+lacks a key doesn't serve:
+
+- **A sealed value no key it was given opens.** Before it serves, the app
+  looks at the first and last thousand values of each sealed field by
+  `id`, among which are a restored backup's own, and if one was sealed with
+  a key it wasn't given it stops, naming the field and
+  `FIELD_ENCRYPTION_KEY_PREVIOUS`, never a key: `runtime.startup_failed`
+  with the problem `field_key_missing` natively and on a Worker, at each
+  isolate's first request, and an error on `jadpo dev`. `jadpo config
+  rotation` counts every row.
+- **A log it can't read.** The replay can't finish, so the app doesn't
+  serve until it can (see above).
 
 ## Erasure at providers
 <!-- topic: erasure-at-providers -->
@@ -1551,6 +1764,15 @@ are erased the same way.
   acceptance, and shows in the approval review's difference of the report.
   A store of files on the server's own disk is no other company, so it
   needs none: a file goes with the records that hold it.
+
+  Until a commit holds the project, `jadpo check` says it as a notice
+  that names the acceptance, so whoever reads it knows what to ask for:
+
+  ```text
+  1 decision about the app as it stands
+    connection `accounting` keeps `Invoice.customer_email` after a person is erased: it is reached with a driver, so it has no package to declare `erasure:`. An acceptance listing `accounting: ErasureNotPossible.data_stays` allows it (refused from the next change)
+      app.jadpo:4
+  ```
 - **The declarations are checked**, since each lets a connection off that
   acceptance. `call:` is an operation of the package that changes something
   and takes only the key: one field of its input of the type `by:` names,
@@ -1694,7 +1916,9 @@ entity Visitor {
 Once a visitor signed up more than 30 days ago, `signup_ip` becomes
 `none`, whether a lifecycle hides the visitor or not. Clearing it is a
 change to the record, so its `Generated.on_change` fields take the time
-of the run that cleared it.
+of the run that cleared it. An audited entity's history loses its copies
+of the value on the same schedule
+([A field with its own retention](16-built-in-services.md#a-field-with-its-own-retention)).
 
 The field must be one that can be `none`: its type ends in `?`
 ([Values that may be missing](02-values-and-types.md#values-that-may-be-missing)),
@@ -1704,6 +1928,60 @@ It can't be a field the entity's [lifecycle](05-data.md#lifecycle) owns
 or reads, such as the `deleted_at` its `visible:` tests, because clearing
 it would show a deleted record again or undo what a transition set
 ([`data.retention_lifecycle_field`](../errors/data.retention_lifecycle_field.md)).
+
+### On an event's or an email's field
+
+An event or an email Jadpo keeps holds its fields until every delivery of
+it is done, and longer while one waits for an operator. A `retention:` on
+one of its fields says how long the value may stay there, in the same
+shape, `since:` naming one of the event's or email's own `Instant` fields.
+Here the address a visitor arrived from is kept for 30 days:
+
+```jadpo check project=retention-event-field
+config {
+    arrival_retention: Duration {
+        default: 30d
+    }
+}
+
+/// A visitor arrived, from an address kept for 30 days.
+type VisitorArrived = Event {
+    ip: IpAddress? {
+        retention: {
+            after: config.arrival_retention
+            since: arrived_at
+        }
+    }
+    arrived_at: Instant
+}
+```
+
+Once a visitor arrived more than 30 days ago, `ip` is replaced with
+`none` in every copy Jadpo keeps of the event: its row in the outbox,
+which its deliveries read, and a queue message parked as it
+([Queues, through `receiving`](12-jobs-and-events.md#queues-through-receiving)).
+The event itself stays, with its other fields and its deliveries, so a
+delivery still waiting, or one an operator retries, reads `none`. An
+email's field is the same: its outbox row holds the fields its templates
+are rendered from, so a send after that time renders `none`
+([Email](16-built-in-services.md#email)). As on an entity, the field must
+be one that can be `none`
+([`data.retention_field_required`](../errors/data.retention_field_required.md)).
+
+`none` is how retention marks a cleared value everywhere: on a record, in
+its history ([A field with its own retention](16-built-in-services.md#a-field-with-its-own-retention))
+and in an event. `<erased>` is erasure's, in a history's text; an event
+is read back with its type, where only `none` fits.
+
+Only Jadpo's own rows hold the event. A delivery's record keeps its state
+and its last failure's code and kind, and a step's record keeps keyed
+fingerprints of what it sent, never the value. What already left, a mail
+sent or an event published outward, is the receiver's copy
+([What erasure reaches](#what-erasure-reaches)), and what a subscriber
+stored from the event is its own record, with its own retention. The dev
+inbox and the timelines `jadpo dev` keeps are the developer's copies, on
+their machine. A package's event takes no `retention:`: how long an app
+keeps what it received is the app's to say.
 
 ### On an entity
 
@@ -1787,18 +2065,22 @@ until the field has a value and that time is past.
 The compiler's built-in [purge schedule](12-jobs-and-events.md#the-purge-schedule)
 applies retention, every hour, so an entity with a `retention:`, its own
 or a field's, has a schedule such as `Invoice.purge` even without a
-lifecycle. A value or record goes at the first run once its `since:` is
+lifecycle, and an event or an email with a field's `retention:` has one
+named after it, such as `VisitorArrived.purge`. A value or record goes at the first run once its `since:` is
 longer ago than `after:`. Each run applies the entity's retention first,
 then its lifecycle's `purge:`, then each field's retention, in small
 batches, each logged, oldest first; the next hour's run carries on with
 what one leaves. Its run record counts the records it deleted and the
 values it cleared, and it emits no events.
 
-Retention changes the database only. An event that was emitted holding a
-value keeps its copy until the runtime removes the event, once every
-subscriber has had it and a day has passed since it was emitted
-([Events](12-jobs-and-events.md#declaring-an-event)), and a backup keeps
-what it held until it expires on the hosting platform's schedule.
+Retention changes the database only. An event's field is the event's
+own, so an event emitted holding a value copied from a record keeps it
+when the record's retention ends: give the event's field a `retention:`
+of its own ([On an event's or an email's field](#on-an-events-or-an-emails-field)),
+or it is kept until the runtime removes the event, once every subscriber
+has had it and a day has passed since it was emitted
+([Events](12-jobs-and-events.md#declaring-an-event)). A backup keeps what
+it held until it expires on the hosting platform's schedule.
 
 No test runs retention, as none runs purge: the purge schedule has no
 name a test can write, and moving a test's clock on runs no schedule
@@ -1870,6 +2152,13 @@ and no purge is listed in the report as "kept until erased".
   commit has nothing to compare with, so there it is a notice for a person,
   and the next change is refused until one accepts it
   ([What a first record holds](18-records-and-manifest.md#what-a-first-record-holds)).
+- **What a package sends is labelled.** Every field an operation of a
+  package the app can change sends carries a category, a standard type
+  that is personal data or `personal: none`
+  ([`package.personal_unlabelled`](../errors/package.personal_unlabelled.md)),
+  and no personal data is given to a `none` field
+  ([`data.personal_into_unmarked`](../errors/data.personal_into_unmarked.md))
+  ([What a package sends](#what-a-package-sends)).
 - **Sensitive fields stay out of caches.** A cache on an entity that holds
   one leaves those fields out.
 - **A public cache keeps no personal data.** A route saying `cache: immutable`
@@ -2335,7 +2624,7 @@ same setting never meets them.
 |---|---|
 | Your machine | `jadpo config set field_encryption_key --generate` writes 32 random bytes into `.env.local` and prints nothing. `jadpo config check` then says `set`, and `jadpo dev` refuses to start until it is |
 | A native server | `FIELD_ENCRYPTION_KEY` in the environment or from a secret manager. `jadpo config generate field_encryption_key` makes one, only into a pipe; at a terminal it refuses |
-| Workers | A Wrangler secret, which `jadpo build` lists in `secrets.required`: `jadpo config generate field_encryption_key \| wrangler secret put FIELD_ENCRYPTION_KEY` |
+| Workers | A Wrangler secret, which `jadpo build` lists in `secrets.required`. `jadpo config push --workers <program>` makes one and stores it, shown to no one ([Values on Workers](10-configuration-and-time.md#values-on-workers-jadpo-config-push)) |
 | Tests | `jadpo test` makes a throwaway key for each run, as it does every secret |
 
 ### Rotating the key
@@ -2368,7 +2657,9 @@ Sealing trades one risk for another, and some of what follows has no fix:
   once `jadpo config rotation` says so. Each rotation starts with a run of
   it.
 - **A restored backup needs the key it was written with.** Keep each old key
-  for as long as you keep a backup written under it.
+  for as long as you keep a backup written under it, in your secret store
+  rather than beside the backups
+  ([What a restore needs](#what-a-restore-needs)).
 - **A key leaked together with a copy of the database can't be fixed by
   rotating.** Rotating protects what is written from then on, and the copy
   still opens with the old key. Treat that as a breach of everything sealed.
@@ -2406,21 +2697,21 @@ This is not legal advice. A privacy professional reviews the report.
 
 | Feature | Status |
 |---|---|
-| `personal: PersonalData.<category>` on an entity's, an event's or an email's field, or an object's, input's or output's a package declares | Partly built: it is read and checked against the fourteen categories for the [AI](21-ai.md) page's check of what reaches a model and for [where personal data goes](#where-personal-data-goes), and a marked field on an entity erasure never reaches is `data.personal_unreachable`. On an app's own object, input or output it is `type.unknown_setting`. A marked field no query, output or action reads is `data.personal_unread`. Not built yet: `retention:` on an event's or an email's field. |
+| `personal: PersonalData.<category>` on an entity's, an event's or an email's field, or an object's, input's or output's a package declares | Built: it is read and checked against the fourteen categories for the [AI](21-ai.md) page's check of what reaches a model and for [where personal data goes](#where-personal-data-goes), and a marked field on an entity erasure never reaches is `data.personal_unreachable`. On an app's own object, input or output it is `type.unknown_setting`. A marked field no query, output or action reads is `data.personal_unread`. |
 | `person: true` | Built: an entity marked `person: true` is a person, and every record that refers to one directly belongs to them. The build's manifest shows each person under its entity as a `person` node, listing the references its records belong through (`through`) and the fields erasure keeps of their record (`retained`). |
-| `retention:` on a field or an entity | Partly built. Built: the entity's hourly purge schedule clears a nullable field's value, or deletes the record with what cascades from it and the sign-in state of everyone it deletes who signs in, cascades included, at the first run once `since:` is longer ago than `after:`, a `Duration` setting; a `File`'s bytes go once no record holds it ([Files](16-built-in-services.md#deleting-and-erasing)); each problem under [Retention](#retention) is an error where it is written. The graph holds a `retention` node for each, under its field or entity, with its period and `since:`. Not built yet: `retention:` on an event's or an email's field, `toolchain.not_built_yet` where it is written. |
+| `retention:` on a field or an entity | Built: the entity's hourly purge schedule clears a nullable field's value, or deletes the record with what cascades from it and the sign-in state of everyone it deletes who signs in, cascades included, at the first run once `since:` is longer ago than `after:`, a `Duration` setting; a `File`'s bytes go once no record holds it ([Files](16-built-in-services.md#deleting-and-erasing)); each problem under [Retention](#retention) is an error where it is written. On an event's or an email's field, its own hourly purge schedule replaces the value with `none` in the outbox of every store and in the queue messages parked as the event, the rows staying, interpreted and compiled ([On an event's or an email's field](#on-an-events-or-an-emails-field)). The graph holds a `retention` node for each, under its field or entity, with its period and `since:`. |
 | `erase:` on a reference or the person's own field | Built: each problem under [Erasure](#erasure) and "Erasure is complete" is an error where it is written, and a reference to a person from another store, which says `erase:` and no `on_delete:` ([Records in another store](#records-in-another-store)). |
 | `include_erased:` on a query | Built: it finds the people erasure keeps a record of too, and is held to what they keep. |
-| `User.erase(id)` | Partly built. Built: for a caller with `delete` on the person's record, one statement deletes the record, hidden or not, with the sign-in state of anyone it deletes who signs in, and deletes, anonymises or keeps each record of theirs as its reference says, however deep, records with a lifecycle removed outright. A record that belongs to several people keeps its marked fields until the last of them is erased, and another person's own record loses only the reference ([Records that belong to several people](#records-that-belong-to-several-people)). The person's own record stays field by field, hidden, where one of their fields says so ([The person's own record](#the-persons-own-record)). The bytes of each `File` it deletes or clears go once it commits ([Files](16-built-in-services.md#deleting-and-erasing)), and an audited record it deletes takes its history with it. Records in another store go by a generated subscriber once it commits, retried and shown ([Records in another store](#records-in-another-store)); it emits [`PersonErased`](#who-was-erased-personerased) in its transaction; and each person erased has an entry in the log, replayed at every start, on `jadpo dev`, a native deployable and a Worker ([What erasure doesn't rewrite](#what-erasure-doesnt-rewrite)). Every entry every cache holds is deleted once it commits, and again as each other store's share does. Not built yet: one that would keep an audited record, whose history still refers to the person ([Audit trail](16-built-in-services.md#audit-trail)), `toolchain.not_built_yet` where `erase` is called, so no erasure is ever partial. Each provider a connection's `erasure:` names is asked to erase the person after the commit, by a generated subscriber ([Erasure at providers](#erasure-at-providers)). |
+| `User.erase(id)` | Built: for a caller with `delete` on the person's record, one statement deletes the record, hidden or not, with the sign-in state of anyone it deletes who signs in, and deletes, anonymises or keeps each record of theirs as its reference says, however deep, records with a lifecycle removed outright. A record that belongs to several people keeps its marked fields until the last of them is erased, and another person's own record loses only the reference ([Records that belong to several people](#records-that-belong-to-several-people)). The person's own record stays field by field, hidden, where one of their fields says so ([The person's own record](#the-persons-own-record)). The bytes of each `File` it deletes or clears go once it commits ([Files](16-built-in-services.md#deleting-and-erasing)), and an audited record it deletes takes its history with it. Records in another store go by a generated subscriber once it commits, retried and shown ([Records in another store](#records-in-another-store)); it emits [`PersonErased`](#who-was-erased-personerased) in its transaction; and each person erased has an entry in the log, replayed at every start, on `jadpo dev`, a native deployable and a Worker ([What erasure doesn't rewrite](#what-erasure-doesnt-rewrite)). Every entry every cache holds is deleted once it commits, and again as each other store's share does. An audited record it keeps keeps its history, with `<erased>` in place of the person's values ([Erasure and the records it keeps](16-built-in-services.md#erasure-and-the-records-it-keeps)). Each provider a connection's `erasure:` names is asked to erase the person after the commit, by a generated subscriber ([Erasure at providers](#erasure-at-providers)). |
 | `User.export(id)` | Built: `PersonalDataExport`, its JSON document and its count of records, for a caller with read on the person's record: the person, every record erasure deletes with them and every record kept that refers to one, hidden or not, in every store, each with the API's field names and no credential, with each entity's retention and the connections it leaves through, interpreted and compiled. After a test's erasure commits and delivers, the runtime checks the person's export holds nothing, a fault if it doesn't, and `jadpo test` writes such a test for each person entity no test erases ([Tests generated for each route](13-testing.md#tests-generated-for-each-route)). A `File` is exported as its signed link, however deep a structured value holds it ([Downloading](16-built-in-services.md#downloading)). |
-| `privacy:` in `application { }` and its routes | Built, interpreted and compiled: `erasure_log: { store: }`; `self_service:`, `path:` and `generate_routes:`; `exports:`, `erasures:` and `emails:`; `POST /privacy/requests`, `/requests/confirm`, `/requests/cancel` and `/exports/download`; signed-in `POST /privacy/export` and `/privacy/erasure`; `privacy.create_request`, `.request`, `.confirm`, `.cancel` and `.download`; each request a record with its deadline and its events; an export kept encrypted and given once; an erasure after its cooling-off, its cancel link and a completion email saying what was kept once every provider has confirmed; the alert and `PrivacyRequestOverdue` at the deadline; every email at its five levels; and `jadpo privacy requests`. A `File` a person's records hold is exported as a link that lasts as long as the export's. Exports and the erasure log may be kept in a store of files on either driver: the disk driver, native only, or the S3 driver, natively and on Workers. |
-| Encrypted fields | Built: `encrypted: true`, key-type, `TotpSecret` and `SecretText` fields, sealed on write and opened on read, interpreted, compiled and on Workers; each refusal above; rotation through `_PREVIOUS`, with `field_encryption.reseal` and `jadpo config rotation`. |
-| The personal-data report | Partly built: `jadpo check` writes `build/report/personal-data.md` and `.json`, for a project with no errors: for each person entity, every marked field with its category, store, who may read it and its retention or "kept until erased", what erasure does to each record, and the queries that say `include_erased: true`; each store with the setting that says where it is; [where personal data goes](#where-personal-data-goes), with whether each connection's copy is erased or kept for an accepted reason; keys waiting in the outbox; step records; and what the language covers. `jadpo package check` shows what a package sends, and the approval review shows the report's difference from the before side's, a person, a store and a connection at a time. Each marked field's caches, beside its store. Not built yet: OAuth grants, which it lists as none, since none exists. |
+| `privacy:` in `application { }` and its routes | Built, interpreted and compiled: `erasure_log: { store: }`; `self_service:`, `path:` and `generate_routes:`; `exports:`, `erasures:` and `emails:`; `POST /privacy/requests`, `/requests/confirm`, `/requests/cancel` and `/exports/download`; signed-in `POST /privacy/export` and `/privacy/erasure`; `privacy.create_request`, `.request`, `.confirm`, `.cancel` and `.download`; each request a record with its deadline and its events; an export kept encrypted and given once; an erasure after its cooling-off, its cancel link and a completion email saying what was kept once every provider has confirmed; the alert and `PrivacyRequestOverdue` at the deadline; every email at its five levels; and `jadpo privacy requests`. A `File` a person's records hold is exported as a link that lasts as long as the export's. Exports and the erasure log may be kept in a store of files on either driver: the disk driver, native only, or the S3 driver, natively and on Workers. `erasure_log: { reader: }` and `GET /privacy/erasure-log`, the log a page at a time for a backup service's own key, interpreted, compiled and on Workers ([What a backup service reads](#what-a-backup-service-reads)). |
+| Encrypted fields | Built: `encrypted: true`, key-type, `TotpSecret` and `SecretText` fields, sealed on write and opened on read, interpreted, compiled and on Workers; each refusal above; rotation through `_PREVIOUS`, with `field_encryption.reseal` and `jadpo config rotation`; a start that wasn't given the key a sealed value was sealed with doesn't serve, on `jadpo dev`, a native deployable and a Worker ([What a restore needs](#what-a-restore-needs)). |
+| The personal-data report | Built: `jadpo check` writes `build/report/personal-data.md` and `.json`, for a project with no errors: for each person entity, every marked field with its category, store, who may read it and its retention or "kept until erased", what erasure does to each record, and the queries that say `include_erased: true`; each store with the setting that says where it is; [where personal data goes](#where-personal-data-goes), with whether each connection's copy is erased or kept for an accepted reason; keys waiting in the outbox; step records; and what the language covers. `jadpo package check` shows what a package sends, and the approval review shows the report's difference from the before side's, a person, a store and a connection at a time. Each marked field's caches, beside its store. The connections holding OAuth grants, whose grants they are, their scopes and what erasing the owner does to them, and their difference in review a connection at a time. |
 | `erasure:` on a package and on a connection | Built: each is read and checked, a connection that receives personal data and can't erase it needs an `ErasureNotPossible` acceptance, and after an erasure commits a generated subscriber calls each connection's erasure operation, retried until its provider confirms ([Erasure at providers](#erasure-at-providers)). |
 | Marked fields in logs | Built: a marked field and a standard type that is personal data, written as a keyed hash in a failure's log event and an audited entity's history, interpreted and compiled. |
 | Sensitive fields and access records | Built: `privacy.exported`, `privacy.erased` once it commits, and a `privacy.read` event for each record a read of a sensitive field reads, a search among them, interpreted and compiled. A `create` or `update` that returns the record makes none, since the code wrote what it holds; an aggregate reads no one record, so it makes none. |
 | `<Entity>.lookup(email: address)` | Built, interpreted and compiled: one record by an exact match on a unique `Email` field of an entity every tenant shares, behind the calling action's line, checked as it starts, with its `id` always given and its other fields proved against the entity's `read:`. |
-| Everything else on this page | Not built yet. |
+| A label on every field a package sends (`personal: none`) | Built: a category, a standard personal type or `personal: none` on each field an operation sends, however deep, an unlabelled one `package.personal_unlabelled` at the publishing bar and in an app's own integration; personal data given to a `none` field `data.personal_into_unmarked`, declinable, its declines listed in the report; and each `none` field in a release's facts, with a label moved to `none` in its change record ([What a package sends](#what-a-package-sends)). |
 
 ## Errors
 
@@ -2436,6 +2727,7 @@ it and the compiler's real output from `jadpo check`.
 - [`data.erase_required`](../errors/data.erase_required.md)
 - [`data.erase_retention_required`](../errors/data.erase_retention_required.md)
 - [`data.erase_unreached`](../errors/data.erase_unreached.md)
+- [`data.erasure_log_reader_invalid`](../errors/data.erasure_log_reader_invalid.md)
 - [`data.erasure_log_required`](../errors/data.erasure_log_required.md)
 - [`data.erasure_log_store`](../errors/data.erasure_log_store.md)
 - [`data.lookup_not_email`](../errors/data.lookup_not_email.md)
@@ -2443,6 +2735,7 @@ it and the compiler's real output from `jadpo check`.
 - [`data.field_encryption_key_invalid`](../errors/data.field_encryption_key_invalid.md)
 - [`data.field_encryption_key_required`](../errors/data.field_encryption_key_required.md)
 - [`data.person_removal_across_stores`](../errors/data.person_removal_across_stores.md)
+- [`data.personal_into_unmarked`](../errors/data.personal_into_unmarked.md)
 - [`data.personal_unread`](../errors/data.personal_unread.md)
 - [`data.personal_unreachable`](../errors/data.personal_unreachable.md)
 - [`data.privacy_person_required`](../errors/data.privacy_person_required.md)
@@ -2453,6 +2746,7 @@ it and the compiler's real output from `jadpo check`.
 - [`data.retention_lifecycle_field`](../errors/data.retention_lifecycle_field.md)
 - [`data.retention_period`](../errors/data.retention_period.md)
 - [`data.retention_since`](../errors/data.retention_since.md)
+- [`package.personal_unlabelled`](../errors/package.personal_unlabelled.md)
 - [`package.provider_invalid`](../errors/package.provider_invalid.md)
 - [`policy.lookup_unchecked`](../errors/policy.lookup_unchecked.md)
 - [`query.include_erased_reads`](../errors/query.include_erased_reads.md)

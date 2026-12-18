@@ -78,8 +78,21 @@ pub async fn store(
     let begun = ctx.span_begin(kind, frame);
     if ctx.watching() {
         ctx.name_span(begun, op);
+        ctx.timeline_input(begun, args);
     }
-    let stored = stored(ctx, op, failures, json, args, site).await;
+    // Boxed as each step down is ([`crate::boxed`]): every read and write
+    // runs under these frames.
+    let stored = crate::boxed(|| stored(ctx, op, failures, json, args, site)).await;
+    if let (StoreOp::Read(plan), Stored::Value(value)) = (op, &stored)
+        && ctx.watching()
+    {
+        ctx.timeline_records(plan, value);
+    }
+    if let Stored::Value(value) = &stored
+        && ctx.watching()
+    {
+        ctx.timeline_output(begun, value);
+    }
     let (rows, ended) = match &stored {
         Stored::Value(value) => (Some(rows(op, value)), crate::spans::Ended::Value),
         Stored::Failed(failure) => (None, crate::spans::Ended::failed(failure)),
@@ -137,7 +150,7 @@ async fn stored(
     site: u32,
 ) -> Stored {
     if ctx.in_action() {
-        return run(ctx, op, failures, json, args, site).await;
+        return crate::boxed(|| run(ctx, op, failures, json, args, site)).await;
     }
     let mut alone = Alone {
         op,
@@ -186,7 +199,9 @@ impl<'p> ActionBody<'p> for Alone<'_> {
     fn run<'c>(&'c mut self, ctx: &'c mut Ctx<'p>) -> LocalFuture<'c, Outcome> {
         Box::pin(async move {
             self.conflict = None;
-            match run(ctx, self.op, self.failures, self.json, self.args, self.site).await {
+            let (op, failures, json, args, site) =
+                (self.op, self.failures, self.json, self.args, self.site);
+            match crate::boxed(|| run(ctx, op, failures, json, args, site)).await {
                 Stored::Value(value) => Outcome::Value(value),
                 Stored::Failed(failure) => Outcome::Failed(failure),
                 // Failed, so the boundary rolls the refused statement back.
@@ -225,19 +240,25 @@ async fn run(
         }
     }
     match op {
-        StoreOp::History(plan) => match crate::audit::history(ctx, plan, args, site).await {
-            Ok(value) => Stored::Value(value),
-            Err(stop) => interrupted(stop),
-        },
-        StoreOp::Export(plan) => match crate::export::export(ctx, plan, json, args, site).await {
-            Ok(value) => Stored::Value(value),
-            Err(stop) => interrupted(stop),
-        },
+        StoreOp::History(plan) => {
+            match crate::boxed(|| crate::audit::history(ctx, plan, args, site)).await {
+                Ok(value) => Stored::Value(value),
+                Err(stop) => interrupted(stop),
+            }
+        }
+        StoreOp::Export(plan) => {
+            match crate::boxed(|| crate::export::export(ctx, plan, json, args, site)).await {
+                Ok(value) => Stored::Value(value),
+                Err(stop) => interrupted(stop),
+            }
+        }
         StoreOp::Read(plan) => match match &plan.redis {
             // An entity in Redis (area 6, "Reading and writing entities in
             // Redis"; chunk Q10).
-            Some(redis) => crate::redis::read(ctx, plan, redis, json, args, site).await,
-            None => read(ctx, plan, json, args, site).await,
+            Some(redis) => {
+                crate::boxed(|| crate::redis::read(ctx, plan, redis, json, args, site)).await
+            }
+            None => crate::boxed(|| read(ctx, plan, json, args, site)).await,
         } {
             Ok(Found::Value(value)) => Stored::Value(value),
             // A read for exactly one record found none: the failure its
@@ -245,14 +266,25 @@ async fn run(
             Ok(Found::Missing(concealed)) => not_found(ctx, plan, failures, args, concealed, site),
             Err(stop) => interrupted(stop),
         },
-        StoreOp::Write(plan) => match match &plan.redis {
-            Some(redis) => crate::redis::write(ctx, plan, redis, json, args, site).await,
-            None => write(ctx, plan, json, args, site).await,
+        StoreOp::Write(plan) => match match crate::write::rules_kept(ctx, plan, args, site) {
+            // A rule across the entity's fields refuses it before anything
+            // is sent (chunk Q14).
+            Ok(Some(refused)) => Ok(refused),
+            Err(stop) => Err(stop),
+            Ok(None) => match &plan.redis {
+                Some(redis) => {
+                    crate::boxed(|| crate::redis::write(ctx, plan, redis, json, args, site)).await
+                }
+                None => crate::boxed(|| write(ctx, plan, json, args, site)).await,
+            },
         } {
             Ok(Written::Value(value)) => {
-                // What it may have changed in a cache, cleared once the
-                // action commits (area 5, "Caches"; chunk Q9).
-                if !plan.clears.is_empty()
+                // What a write to Redis may have changed in a cache, cleared
+                // once the action commits (area 5, "Caches"; chunk Q9); a
+                // statement's write works its clears out from its row
+                // (`crate::write`).
+                if plan.redis.is_some()
+                    && !plan.clears.is_empty()
                     && let Some(boundary) = ctx.boundary_mut()
                 {
                     boundary.clearing(&plan.clears);

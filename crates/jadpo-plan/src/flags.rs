@@ -40,6 +40,7 @@ pub(crate) fn plan(db: &dyn Db, project: Project, types: &mut Types) -> FlagsPla
             values: flag.values.clone(),
             default: flag.default,
             client: flag.client,
+            by_tenant: flag.by_tenant,
         })
         .collect();
     FlagsPlan {

@@ -446,7 +446,12 @@ impl Transaction for Watched {
 }
 
 /// Runs `action` with `args` on `host`, as one invocation.
-async fn call(program: &Program, host: &dyn Host, action: &str, args: Vec<Value>) -> Outcome {
+pub(crate) async fn call(
+    program: &Program,
+    host: &dyn Host,
+    action: &str,
+    args: Vec<Value>,
+) -> Outcome {
     let id = program.plan().find(action).expect("the action");
     let env = Env {
         seed: Some(7),
@@ -456,21 +461,21 @@ async fn call(program: &Program, host: &dyn Host, action: &str, args: Vec<Value>
     program.run(&mut ctx, id, args).await
 }
 
-fn value(outcome: Outcome) -> Value {
+pub(crate) fn value(outcome: Outcome) -> Value {
     match outcome {
         Outcome::Value(value) => value,
         other => panic!("expected a value, got {other:?}"),
     }
 }
 
-fn field(value: &Value, name: &str) -> Value {
+pub(crate) fn field(value: &Value, name: &str) -> Value {
     match value {
         Value::Record(record) => record.get(name).cloned().expect("the field"),
         other => panic!("not a record: {other:?}"),
     }
 }
 
-async fn rows(store: &Postgres, sql: &str) -> Vec<Row> {
+pub(crate) async fn rows(store: &Postgres, sql: &str) -> Vec<Row> {
     let mut transaction = store.begin().await.expect("begin");
     let rows = transaction.query(sql, &[]).await.expect("query");
     transaction.commit().await.expect("commit");
@@ -628,6 +633,8 @@ struct Racer {
     /// How many transactions it began: its attempts.
     begun: Cell<u32>,
     levels: RefCell<Vec<Isolation>>,
+    /// The rows each of its updates gave back, in order.
+    updated: Rc<RefCell<Vec<Vec<Row>>>>,
 }
 
 impl Database for Racer {
@@ -643,6 +650,7 @@ impl Database for Racer {
                 inner,
                 race: Rc::clone(&self.race),
                 first: self.first,
+                updated: Rc::clone(&self.updated),
             }) as Box<dyn Transaction>)
         })
     }
@@ -652,6 +660,7 @@ struct Raced {
     inner: Box<dyn Transaction>,
     race: Rc<Race>,
     first: bool,
+    updated: Rc<RefCell<Vec<Vec<Row>>>>,
 }
 
 impl Raced {
@@ -672,6 +681,11 @@ impl Transaction for Raced {
         Box::pin(async move {
             self.turn().await;
             let rows = self.inner.query(sql, params).await;
+            if sql.starts_with("UPDATE")
+                && let Ok(rows) = &rows
+            {
+                self.updated.borrow_mut().push(rows.clone());
+            }
             if self.first && sql.starts_with("UPDATE") {
                 self.race.updated.set(true);
             }
@@ -707,7 +721,9 @@ impl Transaction for Raced {
     }
 
     fn commit(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>> {
-        let Raced { inner, race, first } = *self;
+        let Raced {
+            inner, race, first, ..
+        } = *self;
         Box::pin(async move {
             if first && !race.released.get() {
                 race.released.set(true);
@@ -749,6 +765,30 @@ async fn race(
     action: &str,
     args: Vec<Value>,
 ) -> ((Outcome, Outcome), Vec<(u32, Vec<Isolation>)>, bool) {
+    let (outcomes, attempts, waited, _) =
+        race_between(program, url, action, (args.clone(), args)).await;
+    (outcomes, attempts, waited)
+}
+
+/// What [`race_between`] found: both outcomes, each request's attempts
+/// and levels, whether the second was seen waiting for the first's lock,
+/// and the rows each one's updates gave back.
+pub(crate) type Raced2 = (
+    (Outcome, Outcome),
+    Vec<(u32, Vec<Isolation>)>,
+    bool,
+    (Vec<Vec<Row>>, Vec<Vec<Row>>),
+);
+
+/// Runs `action` as two requests at once, the first with `first`'s
+/// arguments and the second with `second`'s, the second's update finding
+/// the row locked by the first, which then commits.
+pub(crate) async fn race_between(
+    program: &Program,
+    url: &str,
+    action: &str,
+    (first_args, second_args): (Vec<Value>, Vec<Value>),
+) -> Raced2 {
     let shared = Rc::new(Race {
         watcher: postgres(url).expect("store"),
         updated: Cell::new(false),
@@ -763,16 +803,17 @@ async fn race(
             first,
             begun: Cell::new(0),
             levels: RefCell::new(Vec::new()),
+            updated: Rc::new(RefCell::new(Vec::new())),
         })
     };
     let (first, second) = (racer(true), racer(false));
     let outcomes = both(
         async {
-            let outcome = call(program, &first, action, args.clone()).await;
+            let outcome = call(program, &first, action, first_args).await;
             shared.ended.set(true);
             outcome
         },
-        call(program, &second, action, args.clone()),
+        call(program, &second, action, second_args),
     )
     .await;
     let attempts = [&first, &second]
@@ -782,7 +823,11 @@ async fn race(
             (racer.begun.get(), racer.levels.borrow().clone())
         })
         .collect();
-    (outcomes, attempts, shared.saw_waiting.get())
+    let updated = (
+        first.store().updated.borrow().clone(),
+        second.store().updated.borrow().clone(),
+    );
+    (outcomes, attempts, shared.saw_waiting.get(), updated)
 }
 
 #[test]

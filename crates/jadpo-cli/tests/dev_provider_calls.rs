@@ -39,7 +39,7 @@ fn jadpo(cwd: &Path, args: &[&str]) -> Output {
 /// A courier desk with a route that books a collection through its own
 /// integration, whose sandbox is `sandbox`; `development` is the
 /// connection's `development:` block, if any.
-fn desk(name: &str, sandbox: &str, development: &str) -> PathBuf {
+pub(crate) fn desk(name: &str, sandbox: &str, development: &str) -> PathBuf {
     let root = folder(name);
     write(
         &root,
@@ -88,7 +88,7 @@ fn desk(name: &str, sandbox: &str, development: &str) -> PathBuf {
     write(
         &root,
         "shared/providers/acme_couriers/v1/types/create_booking.jadpo",
-        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode\n}\n",
+        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode {\n        personal: PersonalData.contact\n    }\n}\n",
     );
     write(
         &root,

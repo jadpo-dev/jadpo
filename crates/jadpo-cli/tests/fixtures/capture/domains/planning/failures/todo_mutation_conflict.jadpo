@@ -1,0 +1,5 @@
+/// The todo is done already, so it can't be completed again.
+type TodoMutationConflict = Failure {
+    kind: FailureKind.conflict
+    message: "That todo is done already."
+}

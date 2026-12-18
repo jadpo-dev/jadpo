@@ -1,0 +1,4 @@
+/// The documents a search found, best first.
+public type SearchHits = Object {
+    hits: List<SearchHit>
+}

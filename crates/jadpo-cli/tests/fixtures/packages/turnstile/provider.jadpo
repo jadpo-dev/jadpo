@@ -1,0 +1,9 @@
+/// Cloudflare Turnstile's server-side validation, each request carrying
+/// the widget's secret key as the form field `secret`. The connection
+/// gives its address, `https://challenges.cloudflare.com`, in `host:`.
+provider {
+    protocol: Protocol.form_http
+    credential: CredentialScheme.form_field
+    credential_field: "secret"
+    reviewed: [TokenVerdict, VerifyRequest]
+}

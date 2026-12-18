@@ -679,3 +679,28 @@ fn with_no_commit_the_report_is_what_nothing_compared() {
     assert_eq!(json["notice_list"][0]["subject"], "lending.Book");
     assert_eq!(json["before"]["not_judged_because"], "no commit yet");
 }
+
+/// A route whose rate limits are off (area 16, "Turning a limit off"; chunk
+/// B18) is a decision even in a first commit, said as how the app stands,
+/// at its line in the API record.
+#[test]
+fn a_new_projects_route_without_a_rate_limit_is_a_notice_for_a_person() {
+    let root = fresh("rate-limit-off");
+    edit(
+        &root,
+        "domains/lending/routes/books.jadpo",
+        "    POST /{book_id: Book.id}/borrow {\n",
+        "    POST /{book_id: Book.id}/borrow {\n        rate_limit: none\n",
+    );
+    update(&root);
+    assert_eq!(
+        notices(&root),
+        [
+            "\"main POST /books/{book_id: Uuid}/borrow\": `POST /books/{book_id: Uuid}/borrow` can be called as often as anyone likes"
+        ]
+    );
+    let found = data(&root);
+    let notice = &found["notice_list"][0];
+    assert_eq!(notice["kind"], "PolicyChange.rate_limit_removed");
+    assert_eq!(notice["file"], "api/main.jadpo_record");
+}

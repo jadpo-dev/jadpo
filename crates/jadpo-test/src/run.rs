@@ -7,6 +7,7 @@
 //! whichever thread finished first, so a run reads the same however its
 //! tests were spread.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -31,6 +32,9 @@ const NO_VARIABLES: fn(&str) -> Option<String> = |_| None;
 /// record when the run keeps them (chunk 8.1c).
 pub(crate) type Done = (Option<Box<TestFailure>>, Option<TestRecord>);
 
+/// Each request a test's route answered, with its path (chunk E1b).
+pub(crate) type Requests = Vec<jadpo_runtime::path_ids::RequestRun>;
+
 /// What a test's run kept of what it did, for its record: the runtime's
 /// entries and its database's rows when it ended.
 #[derive(Default)]
@@ -53,6 +57,19 @@ pub(crate) struct Keep {
 pub(crate) struct Contracted {
     pub values: jadpo_runtime::config::ConfigValues,
     pub settings: Vec<u32>,
+    /// Whether the app reports an answer from the sandbox its call
+    /// couldn't decode (chunk R10b): only then is one kept, and only for
+    /// its shape.
+    pub reports: bool,
+}
+
+/// What a contract run's case did at the sandbox (chunks K4c and R10b):
+/// the name of each call it sent there, and the shape of each answer from
+/// it that its call couldn't decode, kept only when the app reports them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Sandboxed {
+    pub sent: BTreeSet<String>,
+    pub undecodable: Vec<crate::contract::Shaped>,
 }
 
 /// The settings a test run reads: each field's `test:` value, its
@@ -61,6 +78,28 @@ pub(crate) fn test_values(prepared: &Prepared) -> Option<jadpo_runtime::config::
     prepared
         .config(&NO_VARIABLES, Mode::Test, &|bytes: &mut [u8]| {
             jadpo_host_native::NativeHost::new().random(bytes)
+        })
+        .ok()
+}
+
+/// The settings a run with `seed` reads: as [`test_values`], its
+/// throwaway secrets drawn from the seed rather than at random, so a run
+/// repeated with its seed, or on another executor, signs with the same keys
+/// (a bulk email's unsubscribe link among what they sign; chunk L2e). They
+/// are still worth nothing outside a test run.
+pub(crate) fn seeded_values(
+    prepared: &Prepared,
+    seed: u64,
+) -> Option<jadpo_runtime::config::ConfigValues> {
+    let drawn = std::cell::Cell::new(0u64);
+    prepared
+        .config(&NO_VARIABLES, Mode::Test, &|bytes: &mut [u8]| {
+            let mut hasher = blake3::Hasher::new_derive_key("jadpo 2026-12-01 test run secrets");
+            hasher.update(&seed.to_le_bytes());
+            hasher.update(&drawn.get().to_le_bytes());
+            drawn.set(drawn.get() + 1);
+            hasher.finalize_xof().fill(bytes);
+            true
         })
         .ok()
 }
@@ -82,16 +121,16 @@ pub(crate) fn run_all(
     databases: Option<&TestDatabases>,
     keep: Keep,
     (maker, contract): (Option<Maker<'_>>, Option<&Contracted>),
-) -> Vec<(Done, BTreeSet<String>)> {
+) -> Vec<(Done, Sandboxed, Requests)> {
     let sources = prepared.plan().files();
     // Every test reads the same settings: each field's `test:` value, its
     // default, and throwaway secrets made for this run (area 10); a
     // contract run's connections, theirs from the environment.
     let settings = match contract {
         Some(contract) => Some(contract.values.clone()),
-        None => test_values(prepared),
+        None => seeded_values(prepared, rerun.seed),
     };
-    let sandbox = contract.map(|contract| contract.settings.as_slice());
+    let sandbox = contract.map(|contract| (contract.settings.as_slice(), contract.reports));
     if let Some(make) = maker {
         return spread(
             || Boxed(make(settings.as_ref())),
@@ -183,9 +222,9 @@ fn spread<E: Executor>(
     tests: &[Test],
     (rerun, generated): (&Rerun, &generated::Table),
     sources: &(dyn Sources + Sync),
-    (databases, contract): (Option<&TestDatabases>, Option<&[u32]>),
+    (databases, contract): (Option<&TestDatabases>, Option<(&[u32], bool)>),
     keep: Keep,
-) -> Vec<(Done, BTreeSet<String>)> {
+) -> Vec<(Done, Sandboxed, Requests)> {
     let next = AtomicUsize::new(0);
     let work = || {
         let executor = make();
@@ -197,17 +236,21 @@ fn spread<E: Executor>(
             .flatten();
         // A contract run's calls go out through the package driver, as
         // `jadpo dev` sends them to a sandbox (chunk K4c).
-        let sandbox = contract.map(|settings| test_run::Sandbox {
+        let sandbox = contract.map(|(settings, reports)| test_run::Sandbox {
             driver: Rc::new(jadpo_host_native::JsonHttp::new(
                 jadpo_host_native::fetch::NativeFetch::new(),
             )),
             settings: settings.to_vec(),
             sent: Rc::default(),
+            // Nothing is kept unless the app reports it (chunk R10b).
+            undecodable: reports.then(Rc::default),
         });
+        let requests = RefCell::new(Vec::new());
         let stores = Stores {
             databases,
             runtime: runtime.as_ref(),
             sandbox: sandbox.as_ref(),
+            requests: &requests,
         };
         let mut done = Vec::new();
         loop {
@@ -216,15 +259,30 @@ fn spread<E: Executor>(
                 break;
             };
             let ran = one(&executor, test, (rerun, generated), sources, &stores, keep);
-            let sent = sandbox
+            let answered = std::mem::take(&mut *requests.borrow_mut());
+            // Each undecodable answer is cut to its shape here, before it
+            // leaves the thread, so no value outlives its case.
+            let sandboxed = sandbox
                 .as_ref()
-                .map(|sandbox| std::mem::take(&mut *sandbox.sent.borrow_mut()))
+                .map(|sandbox| Sandboxed {
+                    sent: std::mem::take(&mut *sandbox.sent.borrow_mut()),
+                    undecodable: sandbox
+                        .undecodable
+                        .as_ref()
+                        .map(|kept| {
+                            std::mem::take(&mut *kept.borrow_mut())
+                                .iter()
+                                .filter_map(crate::contract::Shaped::of)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
                 .unwrap_or_default();
-            done.push((index, (ran, sent)));
+            done.push((index, (ran, sandboxed, answered)));
         }
         done
     };
-    let mut results: Vec<(usize, (Done, BTreeSet<String>))> = if workers(tests.len()) <= 1 {
+    let mut results: Vec<(usize, (Done, Sandboxed, Requests))> = if workers(tests.len()) <= 1 {
         work()
     } else {
         std::thread::scope(|scope| {
@@ -264,6 +322,8 @@ struct Stores<'a> {
     /// Where a contract run's case sends its unscripted provider calls
     /// (chunk K4c); `None` in every other run.
     sandbox: Option<&'a test_run::Sandbox>,
+    /// Each request the running test's route answered (chunk E1b).
+    requests: &'a RefCell<Requests>,
 }
 
 /// Runs one test, keeping its record when `keep` asks for one.
@@ -398,6 +458,7 @@ fn tested<E: Executor>(
             exchanges: &[],
             erasing: None,
             sandbox: stores.sandbox,
+            requests: stores.requests,
         };
         let first = stored.run(None, kept);
         // A contract run's case runs once: its crashes are `jadpo test`'s
@@ -409,28 +470,34 @@ fn tested<E: Executor>(
         // again with a crash at each boundary of each step it reached, and
         // must pass every time, its fake's effects those of the run
         // without one (area 13; chunk 7.5d).
-        return match crash_runs(&first.reached, &first.effects, |at, boundary| {
+        // The timeline of the last run with a crash, the one that failed
+        // the test when one did, kept as its trace (chunk E5).
+        let mut last = None;
+        let crashed = crash_runs(&first.reached, &first.effects, |at, boundary| {
             let ran = stored.run(Some((at, boundary)), None);
+            last = ran.timeline;
             CrashRun {
                 failure: ran.failure,
                 effects: ran.effects,
                 crashed: ran.crashed,
             }
-        }) {
-            None => None,
+        });
+        let failure = match crashed {
+            None => return None,
             Some(Crashed::Failed(point, mut failure)) => {
                 failure.crash = Some(point);
-                Some(failure)
+                failure
             }
-            Some(Crashed::Acted(point, effects)) => Some(Box::new(outcome::effects_differ(
+            Some(Crashed::Acted(point, effects)) => Box::new(outcome::effects_differ(
                 sources,
                 test,
                 point,
                 &first.effects,
                 &effects,
                 rerun,
-            ))),
+            )),
         };
+        return crate::kept_trace::keep(rerun, test, Some(failure), last);
     }
     let places = executor.places();
     let record = recording(kept.as_deref());
@@ -445,6 +512,7 @@ fn tested<E: Executor>(
         erasing: None,
         timeline: rerun.keep_trace,
         sandbox: stores.sandbox,
+        random: rerun.random.as_deref(),
     };
     // A contract run's calls to the sandbox go out on the native host's
     // runtime.
@@ -453,6 +521,10 @@ fn tested<E: Executor>(
         _ => block_on(test_run::once(executor, &host, once))
             .unwrap_or_else(|_| test_run::stalled(places, record.as_deref())),
     };
+    stores
+        .requests
+        .borrow_mut()
+        .extend(ran.requests.iter().cloned());
     if let (Some(record), Some(kept)) = (&record, kept) {
         kept.entries = record.entries();
     }
@@ -463,6 +535,7 @@ fn tested<E: Executor>(
         ))),
     };
     let failure = outcome::fakes_used(places, sources, test, &ran.usage, failure, rerun);
+    let failure = crate::what_ran::tell(failure, test, &ran, places, sources);
     crate::kept_trace::keep(rerun, test, failure, ran.timeline)
 }
 
@@ -530,6 +603,9 @@ struct Stored<'s, E> {
     erasing: Option<&'s str>,
     /// Where a contract run's case sends its unscripted provider calls.
     sandbox: Option<&'s test_run::Sandbox>,
+    /// Each request the test's route answered, kept from its run without
+    /// a crash (chunk E1b).
+    requests: &'s RefCell<Requests>,
 }
 
 /// How one run of a test with a database went.
@@ -543,6 +619,10 @@ struct Ran {
     crashed: bool,
     /// What a generated test's requests were answered with.
     answers: Vec<test_run::Answer>,
+    /// A run with a crash's timeline, when the run keeps failed tests'
+    /// traces: kept as the test's trace once its crash is known to fail
+    /// it (chunk E5).
+    timeline: Option<Box<serde_json::Value>>,
 }
 
 impl<E: Executor> Stored<'_, E> {
@@ -568,10 +648,16 @@ impl<E: Executor> Stored<'_, E> {
                 record: record.clone(),
                 exchanges: self.exchanges,
                 erasing: self.erasing,
-                timeline: self.rerun.keep_trace && crash.is_none(),
+                timeline: self.rerun.keep_trace,
                 sandbox: self.sandbox,
+                random: self.rerun.random.as_deref(),
             },
         ));
+        if crash.is_none() {
+            self.requests
+                .borrow_mut()
+                .extend(ran.requests.iter().cloned());
+        }
         let failure = match &ran.outcome {
             Outcome::Value(_) => None,
             other => Some(Box::new(outcome::failure(
@@ -602,13 +688,23 @@ impl<E: Executor> Stored<'_, E> {
             failure.kept = databases;
             failure
         });
-        let failure = crate::kept_trace::keep(self.rerun, test, failure, ran.timeline);
+        let failure = crate::what_ran::tell(failure, test, &ran, places, self.sources);
+        // A run with a crash keeps its trace once its crash is known to
+        // fail the test, with the crash (chunk E5).
+        let (failure, timeline) = match crash {
+            None => (
+                crate::kept_trace::keep(self.rerun, test, failure, ran.timeline),
+                None,
+            ),
+            Some(_) => (failure, ran.timeline),
+        };
         Ran {
             failure,
             reached: ran.reached,
             effects: ran.effects,
             crashed: ran.crashed,
             answers: ran.answers,
+            timeline,
         }
     }
 }
@@ -657,6 +753,7 @@ fn generated_test<E: Executor>(
                 exchanges: &exchanges,
                 erasing: None,
                 sandbox: None,
+                requests: stores.requests,
             };
             let ran = stored.run(None, kept);
             if ran.failure.is_some() {
@@ -676,9 +773,14 @@ fn generated_test<E: Executor>(
                 erasing: None,
                 timeline: rerun.keep_trace,
                 sandbox: None,
+                random: None,
             };
             let ran = block_on(test_run::once(executor, &host, once))
                 .unwrap_or_else(|_| test_run::stalled(places, record.as_deref()));
+            stores
+                .requests
+                .borrow_mut()
+                .extend(ran.requests.iter().cloned());
             if let (Some(record), Some(kept)) = (&record, kept) {
                 kept.entries = record.entries();
             }
@@ -688,6 +790,7 @@ fn generated_test<E: Executor>(
                     places, sources, test, other, rerun, None,
                 ))),
             };
+            let failure = crate::what_ran::tell(failure, test, &ran, places, sources);
             let failure = crate::kept_trace::keep(rerun, test, failure, ran.timeline);
             (failure, ran.answers)
         };
@@ -732,6 +835,7 @@ fn erasure_test<E: Executor>(
         exchanges: &[],
         erasing: Some(&erasure.person),
         sandbox: None,
+        requests: stores.requests,
     };
     stored.run(None, kept).failure
 }
@@ -812,6 +916,8 @@ mod tests {
             seed: 1,
             project: std::path::PathBuf::new(),
             keep_trace: false,
+            ran: crate::kept_trace::Executed::Interpreted,
+            random: None,
         };
         let sources: BTreeMap<String, String> = BTreeMap::new();
         let generated = crate::generated::Table::new();
@@ -825,7 +931,7 @@ mod tests {
         )
         .iter()
         .enumerate()
-        .filter(|(_, ((failure, _), _))| failure.is_some())
+        .filter(|(_, ((failure, _), _, _))| failure.is_some())
         .map(|(n, _)| n)
         .collect();
         let expected: Vec<usize> = (0..40).filter(|n: &usize| n.is_multiple_of(3)).collect();

@@ -98,6 +98,80 @@ pub fn drop_not_null(table: &str, column: &str) -> String {
     )
 }
 
+/// Gives `column` the default `default` (SQL), which a row added without
+/// it holds: a total's 0 (area 5, "Totals the runtime keeps"; chunk Q17).
+pub fn set_default(table: &str, column: &str, default: &str) -> String {
+    format!(
+        "ALTER TABLE {} ALTER COLUMN {} SET DEFAULT {default}",
+        ident(table),
+        ident(column)
+    )
+}
+
+/// Drops `column`'s default: a record's version, added with `DEFAULT 1`
+/// so each record already there starts at 1, is set by every write from
+/// then on (area 6, "A change made from an old copy"; chunk Q16).
+pub fn drop_default(table: &str, column: &str) -> String {
+    format!(
+        "ALTER TABLE {} ALTER COLUMN {} DROP DEFAULT",
+        ident(table),
+        ident(column)
+    )
+}
+
+/// The assignment moving `table`'s record version in `column` on by one,
+/// as a backfill's or a refit's `UPDATE` sets it beside the values it
+/// fills (chunk Q16).
+pub fn version_bump(table: &str, column: &str) -> String {
+    format!("{} = {}.{} + 1", ident(column), ident(table), ident(column))
+}
+
+/// `sql`, a backfill's or a refit's statements, with `bump` added to the
+/// `SET` of each `UPDATE` in it, after the values it fills: before the
+/// `FROM` of one that fills from a batch or from arrays, or the `WHERE` of
+/// one that fills every row it finds (chunk Q16). Every `UPDATE` this
+/// module writes for a backfill has one or the other after its `SET`.
+pub fn with_bump(sql: &str, bump: &str) -> String {
+    let mut out = String::with_capacity(sql.len() + bump.len() * 2);
+    let mut rest = sql;
+    while let Some(at) = statement_start(rest, "UPDATE ") {
+        let (before, from_update) = rest.split_at(at);
+        out.push_str(before);
+        let Some(set) = from_update.find(" SET ") else {
+            out.push_str(from_update);
+            return out;
+        };
+        let after_set = &from_update[set..];
+        let end = [" FROM \"batch\"", " FROM unnest(", " WHERE "]
+            .iter()
+            .filter_map(|marker| after_set.find(marker))
+            .min();
+        match end {
+            Some(end) => {
+                out.push_str(&from_update[..set + end]);
+                out.push_str(", ");
+                out.push_str(bump);
+                rest = &from_update[set + end..];
+            }
+            None => {
+                out.push_str(from_update);
+                return out;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where in `sql` the first statement or `WITH` part starting with `word`
+/// begins: at the start, a line's start or after `(`, never inside a
+/// comment's words.
+fn statement_start(sql: &str, word: &str) -> Option<usize> {
+    sql.match_indices(word)
+        .map(|(at, _)| at)
+        .find(|&at| at == 0 || matches!(sql.as_bytes().get(at - 1), Some(b'\n' | b'(')))
+}
+
 /// Requires a value in `column`.
 pub fn set_not_null(table: &str, column: &str) -> String {
     format!(
@@ -170,11 +244,26 @@ pub fn backfill_in_jadpo(
     columns: &[(&str, &str)],
     reads: &[String],
     code: &str,
+    held: &[String],
 ) -> String {
     let column = columns.first().map_or("", |(column, _)| *column);
     let (t, c) = (ident(table), ident(column));
+    // Why it isn't by `UPDATE`: each record is held to a rule across its
+    // entity's fields first (chunk Q18), or something in it has no SQL
+    // form.
+    let why = match held {
+        [] => "something in it has no SQL form".to_string(),
+        [rule] => format!("each record is first held to the rule `{rule}`"),
+        [rest @ .., last] => format!(
+            "each record is first held to the rules {} and `{last}`",
+            rest.iter()
+                .map(|rule| format!("`{rule}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
     format!(
-        "{marker}{field}: {how}, {BATCH_ROWS} rows a batch, each batch its own transaction, slower than by UPDATE since something in it has no SQL form; its code's digest {code}\n\
+        "{marker}{field}: {how}, {BATCH_ROWS} rows a batch, each batch its own transaction, slower than by UPDATE since {why}; its code's digest {code}\n\
          SELECT count(*) FROM {t} WHERE {c} IS NULL;\n\
          {read} WHERE {k} > $1 AND {c} IS NULL ORDER BY {k} LIMIT {BATCH_ROWS} FOR NO KEY UPDATE;\n\
          {write}",
@@ -1067,4 +1156,43 @@ pub fn release_held_files(table: &str, columns: &[Held]) -> String {
 /// A line for a person, not the database: `-- text`.
 pub fn comment(text: &str) -> String {
     format!("-- {text}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_backfill_moves_a_record_version_on_in_every_update_it_runs() {
+        let bump = version_bump("todo", "version");
+        assert_eq!(bump, "\"version\" = \"todo\".\"version\" + 1");
+        assert_eq!(
+            with_bump(&fill("todo", "rank", "3", &[is_null("rank")]), &bump),
+            "UPDATE \"todo\" SET \"rank\" = 3, \"version\" = \"todo\".\"version\" + 1 WHERE \"rank\" IS NULL"
+        );
+        let batches = with_bump(
+            &backfill_in_batches("Todo.rank", "todo", "id", "rank", "3"),
+            &bump,
+        );
+        assert!(batches.contains(
+            "UPDATE \"todo\" SET \"rank\" = 3, \"version\" = \"todo\".\"version\" + 1 FROM \"batch\""
+        ));
+        let in_jadpo = with_bump(
+            &backfill_in_jadpo(
+                "Todo.rank",
+                "todo",
+                "id",
+                &[("rank", "bigint")],
+                &[],
+                "d",
+                &[],
+            ),
+            &bump,
+        );
+        // The marker line's words are left alone; only the write changes.
+        assert_eq!(in_jadpo.matches("+ 1").count(), 1, "{in_jadpo}");
+        assert!(in_jadpo.contains(
+            "SET \"rank\" = \"jadpo_value\".\"value\", \"version\" = \"todo\".\"version\" + 1 FROM unnest("
+        ));
+    }
 }

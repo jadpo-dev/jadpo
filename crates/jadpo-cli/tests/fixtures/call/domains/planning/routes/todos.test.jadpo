@@ -1,0 +1,47 @@
+use accounts/entities { User }
+use planning/entities { Todo }
+
+test "another user's todo answers not found through the route" {
+    var ann: User = make.User {
+        subject: "ann"
+        active: true
+    }
+    var bob: User = make.User {
+        subject: "bob"
+        active: true
+    }
+    var todo: Todo = make.Todo {
+        owner_id: ann.id
+        title: "Buy milk"
+    }
+    var response: Response = request {
+        method: HttpMethod.post
+        path: "/todos/{todo_id}/complete"
+        params: {
+            todo_id: todo.id
+        }
+        as: Principal.user(bob)
+    }
+    assert response.status == 404
+    assert response.code == "todo_not_found"
+}
+
+test "the owner's todo is completed through the route" {
+    var ann: User = make.User {
+        subject: "ann"
+        active: true
+    }
+    var todo: Todo = make.Todo {
+        owner_id: ann.id
+        title: "Buy milk"
+    }
+    var response: Response = request {
+        method: HttpMethod.post
+        path: "/todos/{todo_id}/complete"
+        params: {
+            todo_id: todo.id
+        }
+        as: Principal.user(ann)
+    }
+    assert response.status == 200
+}
