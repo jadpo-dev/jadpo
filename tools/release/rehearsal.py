@@ -44,6 +44,7 @@ EXTRA_FILES = [
     {'type': 'toml', 'path': 'Cargo.toml', 'jsonpath': '$.workspace.package.version'},
     {'type': 'json', 'path': 'editors/vscode/package.json', 'jsonpath': '$.version'},
     {'type': 'json', 'path': 'docs/agent-skill/.claude-plugin/plugin.json', 'jsonpath': '$.version'},
+    {'type': 'json', 'path': 'docs/agent-skill/plugin.json', 'jsonpath': '$.version'},
 ]
 
 
@@ -110,7 +111,7 @@ def bump(scratch: Path) -> tuple[str, list[str]]:
     with open(cargo, 'rb') as manifest_file:
         if count != 1 or tomllib.load(manifest_file)['workspace']['package']['version'] != version:
             problems.append('Cargo.toml: no `version` in [workspace.package] to write')
-    for name in ('editors/vscode/package.json', 'docs/agent-skill/.claude-plugin/plugin.json'):
+    for name in ('editors/vscode/package.json', *map(str, versions.PLUGINS)):
         path = scratch / name
         text = path.read_text()
         written, count = re.subn(r'^  "version": "[^"]*",$', f'  "version": "{version}",', text, count=1,

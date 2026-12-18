@@ -1741,9 +1741,11 @@ def summary_of(markdown, fallback):
 
 
 # The agent skill (docs/documentation.md, "The agent skill"): where it is
-# written, and where the bundle holds it.
-SKILL = Path('docs/agent-skill/SKILL.md')
+# written, in the folder of the plugin that holds it, and where the bundle
+# holds it. Both lay it out as `skills/<name>/SKILL.md`.
 SKILL_IN_BUNDLE = Path('skills/jadpo/SKILL.md')
+PLUGIN = Path('docs/agent-skill')
+SKILL = PLUGIN / SKILL_IN_BUNDLE
 SITE = 'https://jadpo.dev/'
 
 
@@ -2451,7 +2453,7 @@ def site_path_problems(kinds=None, documented=None):
 
 
 # What tells an agent where to read, before it has read anything else.
-AGENT_READS = ('llms.txt', 'crates/jadpo-cli/scaffold/AGENTS.md.tmpl', 'docs/agent-skill/SKILL.md')
+AGENT_READS = ('llms.txt', 'crates/jadpo-cli/scaffold/AGENTS.md.tmpl', 'docs/agent-skill/skills/jadpo/SKILL.md')
 AREA_PAGE = re.compile(r'docs/language/[0-9][0-9]-[^\s)#`]*\.md')
 SITE_URL = re.compile(r'https://jadpo\.dev(/[^\s)\]`\'",]*)')
 # Pages the site writes itself, under the folders the bundle's pages are in.
@@ -2508,28 +2510,49 @@ def check_skill(root=ROOT):
     return problems
 
 
-# The Claude Code plugin that holds the skill as written, and the marketplace
-# that lists it (docs/documentation.md, "The Claude Code plugin").
-PLUGIN_MANIFEST = SKILL.parent / '.claude-plugin/plugin.json'
+# The Claude Code and Codex plugin that holds the skill as written, and the
+# marketplaces that list it (docs/documentation.md, "The plugin").
+PLUGIN_MANIFEST = PLUGIN / '.claude-plugin/plugin.json'
 MARKETPLACE = Path('.claude-plugin/marketplace.json')
+CODEX_MANIFEST = PLUGIN / 'plugin.json'
+CODEX_MARKETPLACE = Path('.agents/plugins/marketplace.json')
+# The Agent Plugins schema, which makes Codex read a root `plugin.json`.
+AGENT_PLUGIN_SCHEMA = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
 
 
 def plugin_problems(root=ROOT):
-    """Problems with the Claude Code plugin: the skill's folder holds its
-    manifest, named as the skill is, and the repository's marketplace lists
-    a plugin of that name at the skill's folder."""
+    """Problems with the plugin: the plugin's folder holds a Claude Code
+    manifest and a Codex manifest, each naming the plugin as the skill is,
+    and each tool's marketplace in the repository lists a plugin of that
+    name at the plugin's folder."""
     problems = []
     name = SKILL_IN_BUNDLE.parent.name
-    manifest = root / PLUGIN_MANIFEST
-    if not manifest.exists():
-        problems.append(f'{PLUGIN_MANIFEST} is missing: it makes the skill\'s folder a Claude Code plugin')
-    elif json.loads(manifest.read_text()).get('name') != name:
-        problems.append(f'{PLUGIN_MANIFEST} names the plugin "{json.loads(manifest.read_text()).get("name")}", '
-                        f'not "{name}", the skill\'s name')
-    marketplace = root / MARKETPLACE
-    if not marketplace.exists():
-        problems.append(f'{MARKETPLACE} is missing: it lets `claude plugin marketplace add` add the repository')
-        return problems
+    for manifest_path, tool in ((PLUGIN_MANIFEST, 'Claude Code'), (CODEX_MANIFEST, 'Codex')):
+        manifest = root / manifest_path
+        if not manifest.exists():
+            problems.append(f'{manifest_path} is missing: it makes {PLUGIN} a {tool} plugin')
+            continue
+        fields = json.loads(manifest.read_text())
+        if fields.get('name') != name:
+            problems.append(f'{manifest_path} names the plugin "{fields.get("name")}", not "{name}", the skill\'s name')
+        if tool == 'Codex' and fields.get('$schema') != AGENT_PLUGIN_SCHEMA:
+            problems.append(f'{manifest_path} needs "$schema": "{AGENT_PLUGIN_SCHEMA}", or Codex doesn\'t read it')
+    source = f'./{PLUGIN}'
+    for marketplace_path, command in ((MARKETPLACE, 'claude'), (CODEX_MARKETPLACE, 'codex')):
+        marketplace = root / marketplace_path
+        if not marketplace.exists():
+            problems.append(f'{marketplace_path} is missing: it lets `{command} plugin marketplace add` add the '
+                            f'repository')
+            continue
+        entries = [entry for entry in json.loads(marketplace.read_text()).get('plugins', [])
+                   if entry.get('name') == name]
+        sources = [entry.get('source') for entry in entries]
+        sources = [found.get('path') if isinstance(found, dict) and found.get('source') == 'local' else found
+                   for found in sources]
+        if sources != [source]:
+            problems.append(f'{marketplace_path} lists no plugin "{name}" with the source "{source}", the plugin\'s '
+                            f'folder')
+    return problems
     entries = [entry for entry in json.loads(marketplace.read_text()).get('plugins', []) if entry.get('name') == name]
     if [entry.get('source') for entry in entries] != [f'./{SKILL.parent}']:
         problems.append(f'{MARKETPLACE} lists no plugin "{name}" with the source "./{SKILL.parent}", the skill\'s folder')

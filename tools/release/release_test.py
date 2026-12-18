@@ -53,16 +53,20 @@ class Extension(unittest.TestCase):
 
 
 class Plugin(unittest.TestCase):
-    def test_the_claude_code_plugin_is_at_the_workspace_s_version(self):
+    def test_the_plugins_manifests_are_at_the_workspace_s_version(self):
+        self.assertEqual(versions.PLUGINS, (Path('docs/agent-skill/.claude-plugin/plugin.json'),
+                                            Path('docs/agent-skill/plugin.json')))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'Cargo.toml').write_text('[workspace.package]\nversion = "0.3.0"\n')
-            (root / versions.PLUGIN).parent.mkdir(parents=True)
-            (root / versions.PLUGIN).write_text('{\n  "name": "jadpo",\n  "version": "0.2.0"\n}\n')
+            for manifest in versions.PLUGINS:
+                (root / manifest).parent.mkdir(parents=True, exist_ok=True)
+                (root / manifest).write_text('{\n  "name": "jadpo",\n  "version": "0.2.0"\n}\n')
             problems = versions.plugin_problems(root)
-            self.assertEqual(len(problems), 1, problems)
+            self.assertEqual(len(problems), 2, problems)
             self.assertIn('0.2.0', problems[0])
-            (root / versions.PLUGIN).write_text('{\n  "name": "jadpo",\n  "version": "0.3.0"\n}\n')
+            for manifest in versions.PLUGINS:
+                (root / manifest).write_text('{\n  "name": "jadpo",\n  "version": "0.3.0"\n}\n')
             self.assertEqual(versions.plugin_problems(root), [])
 
 

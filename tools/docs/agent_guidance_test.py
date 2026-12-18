@@ -275,7 +275,7 @@ class TheWholeIndex(unittest.TestCase):
         self.assertEqual(len(self.found('Read index.json first. Never read the primer whole.\n')), 1)
 
     def test_every_place_that_guides_an_agent_is_read(self):
-        for name in ('crates/jadpo-cli/scaffold/AGENTS.md.tmpl', 'docs/agent-skill/SKILL.md', 'docs/primer.md',
+        for name in ('crates/jadpo-cli/scaffold/AGENTS.md.tmpl', 'docs/agent-skill/skills/jadpo/SKILL.md', 'docs/primer.md',
                      'docs/learn/01-setting-up.md', 'docs/guides/README.md', 'docs/language/14-tooling.md',
                      'README.md', 'AGENTS.md'):
             self.assertEqual(len(self.found('Read index.json.\n', name)), 1, name)

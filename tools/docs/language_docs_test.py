@@ -837,10 +837,10 @@ class WhatAnAgentIsToldToRead(unittest.TestCase):
 
     def write(self, root, llms='', agents='', skill=''):
         (root / 'crates/jadpo-cli/scaffold').mkdir(parents=True)
-        (root / 'docs/agent-skill').mkdir(parents=True)
+        (root / 'docs/agent-skill/skills/jadpo').mkdir(parents=True)
         (root / 'llms.txt').write_text(llms)
         (root / 'crates/jadpo-cli/scaffold/AGENTS.md.tmpl').write_text(agents)
-        (root / 'docs/agent-skill/SKILL.md').write_text(skill)
+        (root / 'docs/agent-skill/skills/jadpo/SKILL.md').write_text(skill)
 
     def problems(self, **files):
         built = [('topic', 'one', 'topics/one.md', 'One', 1, '# One\n', set()),
@@ -1027,38 +1027,62 @@ class WhatTheSkillLinksInARelease(unittest.TestCase):
             self.assertIsNone(docs.released_pages('v9.9.9', root))
 
 
-class TheClaudeCodePlugin(unittest.TestCase):
-    """The skill's folder is a Claude Code plugin of the skill's name, and the
-    repository's marketplace lists it there (docs/documentation.md, "The
-    Claude Code plugin")."""
+class ThePlugin(unittest.TestCase):
+    """The skill's plugin folder is a Claude Code and a Codex plugin of the
+    skill's name, and each tool's marketplace in the repository lists it
+    there (docs/documentation.md, "The plugin")."""
 
-    def problems(self, plugin, marketplace):
+    CLAUDE = {'name': 'jadpo'}
+    CODEX = {'$schema': docs.AGENT_PLUGIN_SCHEMA, 'name': 'jadpo'}
+    ENTRY = {'name': 'jadpo', 'source': './docs/agent-skill'}
+    CODEX_ENTRY = {'name': 'jadpo', 'source': {'source': 'local', 'path': './docs/agent-skill'},
+                   'policy': {'installation': 'AVAILABLE', 'authentication': 'ON_INSTALL'}, 'category': 'Developer Tools'}
+
+    def problems(self, claude=CLAUDE, marketplace=None, codex=CODEX, codex_marketplace=None):
+        marketplace = {'name': 'jadpo', 'plugins': [self.ENTRY]} if marketplace is None else marketplace
+        codex_marketplace = ({'name': 'jadpo', 'plugins': [self.CODEX_ENTRY]} if codex_marketplace is None
+                             else codex_marketplace)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / docs.SKILL).parent.mkdir(parents=True)
             (root / docs.SKILL).write_text('---\nname: jadpo\ndescription: x\n---\n')
-            for path, value in ((docs.PLUGIN_MANIFEST, plugin), (docs.MARKETPLACE, marketplace)):
-                if value is not None:
+            for path, value in ((docs.PLUGIN_MANIFEST, claude), (docs.MARKETPLACE, marketplace),
+                                (docs.CODEX_MANIFEST, codex), (docs.CODEX_MARKETPLACE, codex_marketplace)):
+                if value != 'missing':
                     (root / path).parent.mkdir(parents=True, exist_ok=True)
                     (root / path).write_text(json.dumps(value))
             return docs.plugin_problems(root)
 
-    ENTRY = {'name': 'jadpo', 'source': './docs/agent-skill'}
-
     def test_the_repositorys_own_plugin_passes(self):
         self.assertEqual(docs.plugin_problems(), [])
 
+    def test_the_skill_is_in_the_plugins_skills_folder(self):
+        # Codex loads a plugin's skills only from `skills/<name>/SKILL.md`.
+        self.assertEqual(docs.SKILL, docs.PLUGIN / 'skills/jadpo/SKILL.md')
+
     def test_a_plugin_listed_where_the_skill_is_passes(self):
-        self.assertEqual(self.problems({'name': 'jadpo'}, {'name': 'jadpo', 'plugins': [self.ENTRY]}), [])
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(self.problems(codex_marketplace={'name': 'jadpo', 'plugins': [
+            dict(self.CODEX_ENTRY, source='./docs/agent-skill')]}), [])
 
     def test_a_missing_manifest_or_marketplace_is_a_problem(self):
-        self.assertEqual(len(self.problems(None, {'name': 'jadpo', 'plugins': [self.ENTRY]})), 1)
-        self.assertEqual(len(self.problems({'name': 'jadpo'}, None)), 1)
+        for missing in ('claude', 'marketplace', 'codex', 'codex_marketplace'):
+            with self.subTest(missing):
+                self.assertEqual(len(self.problems(**{missing: 'missing'})), 1)
 
     def test_a_plugin_of_another_name_or_place_is_a_problem(self):
         problems = self.problems({'name': 'other'}, {'name': 'jadpo', 'plugins': [
             {'name': 'jadpo', 'source': './plugins/jadpo'}]})
         self.assertEqual(len(problems), 2, problems)
+        problems = self.problems(codex={'$schema': docs.AGENT_PLUGIN_SCHEMA, 'name': 'other'},
+                                 codex_marketplace={'name': 'jadpo', 'plugins': [
+                                     dict(self.CODEX_ENTRY, source={'source': 'local', 'path': './plugins/jadpo'})]})
+        self.assertEqual(len(problems), 2, problems)
+
+    def test_a_codex_manifest_without_the_agent_plugins_schema_is_a_problem(self):
+        problems = self.problems(codex={'name': 'jadpo'})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn('$schema', problems[0])
 
 
 class TheSkillsParts(unittest.TestCase):
