@@ -591,6 +591,8 @@ rules! {
         "A stored field, written `Entity.field`, is read anywhere but an update by `id` of that record";
     DATA_STORED_VALUE_UNPROVEN: "data.stored_value_unproven", area 6, Error, Human,
         "An update by `id` works out a new value from a stored field, and the value could break its type's rules, or it leaves a field an entity's rule reads as stored, and the database can't check the rule";
+    DATA_TIME_SERIES_INVALID: "data.time_series_invalid", area 5, Error, Agent,
+        "A time-series entity's `time_series:` is wrong, or the entity uses what a TimescaleDB hypertable can't keep, such as a reference to it, a unique rule without its time field or a store that isn't PostgreSQL";
     DATA_TOTAL_INVALID: "data.total_invalid", area 5, Error, Agent,
         "A field's `total:` isn't a count or a sum of another entity's records that refer to its own, kept in the same domain and database";
     DATA_TOTAL_TYPE: "data.total_type", area 5, Error, Agent,
@@ -844,7 +846,7 @@ rules! {
     MIGRATION_DROP_NOT_ACCEPTED: "migration.drop_not_accepted", area 14, Error, Human,
         "A migration removes data, and no acceptance in the project says a person agreed to it";
     MIGRATION_EXTENSION_MISSING: "migration.extension_missing", area 14, Error, Human,
-        "The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or that the role applying them can't create";
+        "The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or preload, or that the role applying them can't create";
     MIGRATION_EXTENSION_OUTDATED: "migration.extension_outdated", area 14, Error, Human,
         "The database server's PostgreSQL extension, such as pgvector, is older than the project's migrations and queries need";
     MIGRATION_OUT_OF_DATE: "migration.out_of_date", area 5, Error, Agent,

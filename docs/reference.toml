@@ -822,6 +822,19 @@ details = [
 ]
 
 [[group.page]]
+title = "Matter devices and Thread"
+topics = [
+  "matter-devices",
+  "pairing-matter-devices",
+  "controlling-matter-devices",
+  "thread-networks",
+  "matter-types",
+]
+details = [
+  "how-the-matter-controller-works",
+]
+
+[[group.page]]
 title = "Email, files and other jobs a provider does for Jadpo"
 topics = [
   "capabilities",
@@ -1027,6 +1040,10 @@ title = "Commands for services run beside the app"
 commands = ["services"]
 
 [[group.page.section]]
+id = "commands-for-matter-devices-and-thread"
+title = "Commands for Matter devices and Thread"
+
+[[group.page.section]]
 id = "commands-for-debugging-editors-and-help"
 title = "Commands for debugging, editors and help"
 commands = ["why", "watch", "lsp", "help", "completions", "version", "toolchain"]
@@ -1151,10 +1168,32 @@ channels = ["12-jobs-and-events: Channels"]
 the-websocket-driver = ["11-integrations: The WebSocket driver"]
 the-mqtt-driver = ["11-integrations: The MQTT driver"]
 how-the-mqtt-driver-holds-its-session = ["11-integrations: The MQTT driver"]
-time-series-entities = ["05-data: Time-series entities on TimescaleDB"]
 counts-sums-and-groups = ["06-reads-and-writes: Everything else on this page", "06-reads-and-writes: Time buckets of an instant"]
 retention = ["15-personal-data: `retention:` on a field or an entity", "15-personal-data: Retention on a time-series entity"]
-action-permissions = ["09-policy: Grants, user fields", "09-policy: Who may subscribe to a channel"]
+action-permissions = ["09-policy: Grants, user fields", "09-policy: Who may subscribe to a channel", "09-policy: Commands to a Matter device"]
+events-from-outside = ["12-jobs-and-events: Everything else on this page", "12-jobs-and-events: Events from Matter devices"]
+matter-devices = ["11-integrations: The Matter connection and its fabric", "11-integrations: Matter commands, reads and writes"]
+pairing-matter-devices = [
+  "11-integrations: Pairing and removing a Matter device on the network",
+  "11-integrations: Matter device attestation",
+  "11-integrations: Pairing a new Matter device over Bluetooth",
+  "11-integrations: Sharing a Matter device",
+]
+controlling-matter-devices = ["11-integrations: Matter commands, reads and writes", "11-integrations: Matter device reports"]
+thread-networks = [
+  "11-integrations: Thread through a border router on the network",
+  "11-integrations: A Thread radio of Jadpo's own",
+  "11-integrations: Jadpo as a Thread border router",
+]
+how-the-matter-controller-works = [
+  "11-integrations: The Matter connection and its fabric",
+  "11-integrations: Pairing and removing a Matter device on the network",
+  "11-integrations: Matter device attestation",
+  "11-integrations: Matter commands, reads and writes",
+  "11-integrations: Matter device reports",
+]
+matter-types = ["19-standard-library: Matter types"]
+commands-for-matter-devices-and-thread = ["14-tooling: `jadpo matter` and `jadpo thread`"]
 routes-signed-in-by-default = ["08-identity: Everything else on this page", "08-identity: A WebSocket stays signed in"]
 logging = ["04-failures: Logging"]
 entities-in-redis = ["05-data: Entities in Redis"]

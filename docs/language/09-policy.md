@@ -4173,6 +4173,66 @@ channel within a minute ([Staying signed in](07-http.md#staying-signed-in)).
 [The permissions report](#the-permissions-report) lists each channel with
 who may subscribe.
 
+### Commands to a Matter device
+
+A command or write to a [Matter device](11-integrations.md#controlling-matter-devices)
+changes something in the world, so policy treats it as a write, though
+no table changes. A command to an endpoint the action read from one of
+its records counts as an update of that record: switching a lamp updates
+the `Lamp` whose `endpoint` it was sent to, and needs that record's
+`update:` grant, or the action's line under `actions:`, which replaces
+the grant as it does for the action's own writes. You write nothing more
+for a device your records name:
+
+```jadpo fragment
+// domains/lighting/entities/lamp.jadpo
+entity Lamp {
+    id: Uuid
+    household_id: Household.id
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+    on: Bool
+
+    policy: {
+        read: [HouseholdRole.member]
+        update: [HouseholdRole.member]
+    }
+}
+```
+
+A member of the household may switch its lamps, and nobody else may, in
+the same check that lets them rename one. A command to an endpoint that
+came from `home.devices`, or from a `Matter.Device` in an event, touches
+none of your records, so its action needs a line, as any action that
+touches no entity does. Reading the fabric's devices, `home.devices.list`
+and `get`, needs a line too, and in an app with a `tenant:` that line may
+only hold entries that depend on no record, as for a listed query, since
+the fabric's devices belong to no tenant (`policy.matter_devices_tenant`).
+Pairing and removing a device take a line the same way:
+
+```jadpo fragment
+// policy.jadpo
+policy {
+    tenant: Household
+    actions: {
+        lighting.add_device: [StaffRole.installer]
+        lighting.remove_device: [StaffRole.installer]
+    }
+}
+```
+
+A subscriber's action runs as the system, as every subscriber's does, so
+one that answers a sensor by switching a heater needs no grant. The check
+is made before the command is sent, so a refused caller's command never
+reaches the device. [The permissions report](#the-permissions-report)
+lists, for each entity with a `Matter.Endpoint` field, the commands sent
+to its endpoints and who may send them, and every command, whoever sent
+it, is in the connection's command log
+([Every command is kept](11-integrations.md#every-command-is-kept)).
+
+Commands to a Matter device aren't built yet, with the Matter controller.
+
 ## Field restrictions
 <!-- topic: field-restrictions -->
 
@@ -6043,6 +6103,7 @@ Everything on this page is built except the features below. Each is
 | [Scopes](#scopes): `scopes:`, with the tokens `external_token` narrows | Built. |
 | Scopes on `oauth_token` tokens | Built: an OAuth access token is narrowed to the scopes its person approved, or a client credentials token to those its client asked for ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)). |
 | [Who may subscribe to a channel](#who-may-subscribe-to-a-channel) | Built: a key's record's `read:` grants and tenant, `channels:` lines in place of them, and `policy.channel_ungranted`, asked as a socket opens, at each message and once a minute, and the permissions report's channels. A channel without a key in an app with a `tenant:` is a row of [Channels](12-jobs-and-events.md#channels)' own. |
+| [Commands to a Matter device](#commands-to-a-matter-device) | Not built yet: a command or write to an endpoint read from a record checked as an update of that record, or by the action's line; lines for actions that reach `home.devices`, and `policy.matter_devices_tenant`; the permissions report's commands for each entity with an endpoint. |
 | An acceptance for a change that widens access, with `access.jadpo_record` ([Acceptances](18-records-and-manifest.md#acceptances)) | Built. |
 | A field copy a person approves, `PolicyChange.field_copied` ([What else shows a field](#what-else-shows-a-field)) | Built. |
 | The approval report that shows the report's changes in plain terms ([Reviewing a change](17-debugging-and-review.md#reviewing-a-change)) | Built. |

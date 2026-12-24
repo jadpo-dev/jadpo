@@ -392,6 +392,11 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .iter()
                     .cloned(),
             );
+            out.extend(
+                data::time_series::time_series_problems(db, project, file)
+                    .iter()
+                    .cloned(),
+            );
             out.extend(routes::route_problems(db, project, file).iter().cloned());
             out.extend(tools::tools_problems(db, project, file).iter().cloned());
             out.extend(

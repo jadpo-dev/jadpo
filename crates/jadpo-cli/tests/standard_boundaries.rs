@@ -760,6 +760,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "reads that a retention's period is a `Duration` setting",
     ),
     (
+        "crates/jadpo-check/src/data/time_series.rs",
+        "reads a time series' `partition:` duration and that its time field is an `Instant` or a `CalendarDate`",
+    ),
+    (
         "crates/jadpo-check/src/data/queries.rs",
         "reads a constant into the literal a query condition compares",
     ),

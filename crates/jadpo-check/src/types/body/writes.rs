@@ -1560,6 +1560,22 @@ impl Body<'_> {
         written: &str,
         rules: &WriteRules,
     ) -> bool {
+        // A time-series entity's time field (area 5, "Time-series
+        // entities on TimescaleDB"; chunk TS1).
+        if rules.time.as_deref() == Some(field) {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::DATA_TIME_SERIES_INVALID,
+                    format!("`{written}` changes `{entity}.{field}`, the time its records are kept by"),
+                )
+                .at(span, "the time field")
+                .reason(format!(
+                    "`{entity}` is a time-series entity kept by `{field}`: a record's time decides which partition holds it, so no update sets it once the record is created."
+                ))
+                .next(format!("Remove `{field}` from the update, or create a new record with the time it should have")),
+            );
+            return true;
+        }
         let immutable = rules.immutable.iter().any(|f| f == field);
         let fixed = rules.fixed.iter().any(|f| f == field)
             && !self
