@@ -819,6 +819,38 @@ impl Database for Postgres {
             }
         })
     }
+
+    /// An advisory lock on a connection of its own, outside the pool's,
+    /// which ends with that connection (chunk WS4): a server that is lost
+    /// lets go of it when PostgreSQL sees its session close.
+    fn hold(
+        &self,
+        key: i64,
+    ) -> LocalFuture<'_, Result<Option<Box<dyn jadpo_runtime::HeldLock>>, StoreError>> {
+        Box::pin(async move {
+            let (client, _) = self.pool.connect().await?;
+            let row = client
+                .query_one("SELECT pg_try_advisory_lock($1)", &[&key])
+                .await
+                .map_err(|error| store_error(&error))?;
+            let held: bool = row.try_get(0).map_err(|error| store_error(&error))?;
+            Ok(held.then(|| Box::new(PgLock { client }) as Box<dyn jadpo_runtime::HeldLock>))
+        })
+    }
+}
+
+/// An advisory lock's session: dropped, its connection closes and the
+/// lock ends.
+struct PgLock {
+    client: Client,
+}
+
+impl jadpo_runtime::HeldLock for PgLock {
+    fn still_held(&self) -> LocalFuture<'_, bool> {
+        Box::pin(async move {
+            !self.client.is_closed() && self.client.simple_query("SELECT 1").await.is_ok()
+        })
+    }
 }
 
 /// An open transaction on one connection. Dropped without a commit or a

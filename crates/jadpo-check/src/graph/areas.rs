@@ -144,7 +144,9 @@ fn capability(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Files => "files",
         ConnectionKind::Smtp => "email",
         ConnectionKind::Model => "ai",
-        ConnectionKind::CloudflareQueue | ConnectionKind::Kafka => "receiving",
+        ConnectionKind::CloudflareQueue | ConnectionKind::Kafka | ConnectionKind::WebSocket => {
+            "receiving"
+        }
         ConnectionKind::CloudflareRateLimits => "rate_limits",
         ConnectionKind::SignIn => "sign_in",
         ConnectionKind::Webhook => "publishing",

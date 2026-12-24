@@ -728,7 +728,18 @@ pub async fn take(
     let Some((parsed, numbers)) = jadpo_value::json::parse(body.as_bytes()) else {
         return parked.park(ctx, UNREADABLE).await;
     };
+    // A device's socket may say no id (`id_at:` left out; chunk WS4): each
+    // message then takes a new one.
+    let fresh = if queue.id_at.is_empty() {
+        match ctx.new_id() {
+            Some(id) => Some(crate::uuid_text(&id)),
+            None => return Taken::Left(StoreError::Fault("no randomness for a new id".into())),
+        }
+    } else {
+        None
+    };
     let id = match crate::provider::at_path(&parsed, &queue.id_at) {
+        _ if fresh.is_some() => fresh.unwrap_or_default(),
         Some(serde_json::Value::String(text)) if !text.is_empty() => text.clone(),
         Some(serde_json::Value::Number(number)) if number.is_u64() || number.is_i64() => {
             number.to_string()
@@ -799,6 +810,22 @@ pub async fn take(
         Err(StoreError::Statement(_)) => parked.park(ctx, UNREADABLE).await,
         Err(error) => Taken::Left(error),
     }
+}
+
+/// Parks a binary frame a device's socket sent `queue` (chunk WS4): no
+/// event is one, so it is kept for an operator as `unreadable`, as text
+/// shows it.
+pub async fn park_binary(queue: &QueuePlan, ctx: &mut Ctx<'_>, bytes: &[u8]) -> Taken {
+    let body = String::from_utf8_lossy(bytes);
+    Parked {
+        queue,
+        body: &body,
+        event: None,
+        message_id: None,
+        problems: Vec::new(),
+    }
+    .park(ctx, UNREADABLE)
+    .await
 }
 
 /// Parks a message of `queue` with `body` that Cloudflare handed back

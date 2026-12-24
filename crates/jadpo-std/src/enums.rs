@@ -455,6 +455,11 @@ std_enum! {
         /// group and the `publishing` capability, natively (area 11, "The
         /// Kafka driver"; chunk L2g).
         Kafka: "kafka",
+        /// A WebSocket the app holds open to a device or another server,
+        /// the `receiving` capability for the frames it sends and the
+        /// `publishing` capability for the events it is sent, natively
+        /// (area 11, "The WebSocket driver"; chunk WS4).
+        Websocket: "websocket",
     }
 }
 

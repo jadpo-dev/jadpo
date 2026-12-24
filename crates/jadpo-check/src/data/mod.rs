@@ -108,6 +108,10 @@ pub enum ConnectionKind {
     /// consumer group and `publishing:` publishes to, natively (area 11,
     /// "The Kafka driver"; chunk L2g).
     Kafka,
+    /// A socket the app holds open to a device or another server,
+    /// `Driver.websocket`, which `receiving:` reads and `publishing:`
+    /// sends to, natively (area 11, "The WebSocket driver"; chunk WS4).
+    WebSocket,
     /// A provider package (area 11).
     Package,
     /// Neither a built-in driver nor a package: area 11 reports it.
@@ -307,6 +311,7 @@ pub(crate) fn connection_kind(list: Option<ast::MemberList>) -> ConnectionKind {
                         }
                         Some(Driver::Webhook) => ConnectionKind::Webhook,
                         Some(Driver::Kafka) => ConnectionKind::Kafka,
+                        Some(Driver::Websocket) => ConnectionKind::WebSocket,
                         None => ConnectionKind::Other,
                     },
                     _ => ConnectionKind::Other,

@@ -7071,6 +7071,35 @@ its own (`hook_route`). A route test's `socket { }` runs `opened:` as it
 opens, and `.close()` (`Callee::SocketClose`, `http::socket_close`) runs
 `closed:` with 1000.
 
+**The WebSocket driver** (area 11, "The WebSocket driver"). The checker
+reads each `driver: Driver.websocket` connection in
+`websocket::socket_connections` (its address, `private_network:`, TLS,
+credential and `protocol:`), which `receiving` reads as a queue whose
+`id_at:` may be left out (an empty `QueuePlan::id_at`, each message then
+taking a new id in `receiving::take`) and `published` as a device's
+connection (`Reader::device`): `expires_after:` required, at most 24
+hours, into `Target::Publish::expires_ms`, and a package's public event
+taken, named by its text `wire_name:`. The plan carries it as
+`ConnectionDriver::WebSocket` (`jadpo_std::websocket::WebSocketPlan`),
+native only, and lists it among the readiness check's integrations. The
+driver is `jadpo_drivers::websocket` (feature `websocket`): `Settings`,
+the guard (`reachable`: this machine, then private or public addresses
+only, never link-local, the host looked up through `Transport::resolve`
+and connected to by address), the upgrade, `wire`'s frames and the
+reconnecting, pinging and silence in `WebSocket::next`; it is the
+`publishing` capability, which writes a delivery's body as one frame,
+and the runtime's `sockets::Socket`. `jadpo_runtime::sockets::hold`, which
+`Serving::hold_sockets` starts on a native server's first worker
+(`Handler::hold`), takes `Database::hold`'s lock for each connection (on
+PostgreSQL `pg_try_advisory_lock` on a connection of its own, checked
+every five seconds), keeps each frame through `receiving::take` or
+`park_binary`, logs `websocket.connected` and `websocket.closed`, and
+every second while open runs the deliveries due through the connection
+(`runner::sweep_through`, `outbox::DUE_THROUGH`). The runner fails a
+delivery past `expires_ms` as `expired` and gives back, uncounted, one
+whose capability is `elsewhere`, held by another worker or server.
+`SocketStates`, shared by a server's workers, answers `/health/ready`.
+
 **Embeddings and recordings** (area 21). The checker reads `embedding_dimensions:` into
 `ai::AiSettings` and checks `ai.embed` and `ai.embed_all`
 (`types::body::embed`) as outside calls with three construction-style

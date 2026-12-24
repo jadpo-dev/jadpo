@@ -123,6 +123,7 @@ pub mod thresholds;
 mod time;
 pub mod translation;
 pub mod types;
+pub mod websocket;
 pub mod write;
 use jadpo_std_data::zones;
 

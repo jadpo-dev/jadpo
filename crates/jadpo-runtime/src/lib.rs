@@ -130,6 +130,7 @@ pub use background::polls;
 pub use background::publishing;
 pub use background::receiving;
 pub use background::schedules;
+pub use background::sockets;
 pub use background::steps;
 pub use background::unfinished;
 use data::apart;
@@ -215,9 +216,10 @@ pub use executor::{Executor, Stalled, YieldNow, block_on, yield_now};
 pub use failure::Failure;
 pub use fault::{BUG_REPORT_URL, Fault, FaultKind, LOGGED_FRAMES, RUNTIME_FRAME, cut_stack};
 pub use host::{
-    Database, Document, Event, Host, LocalFuture, MemoryHost, NoStore, Outbound, PasskeyAnswer,
-    PasskeyError, PasskeyParts, Passkeys, RELEASE_SAVEPOINT, ROLLBACK_TO_SAVEPOINT, Row, SAVEPOINT,
-    SqlType, SqlValue, StoreError, TestAuthenticators, Transaction, boxed, public_address,
+    Database, Document, Event, HeldLock, Host, LocalFuture, MemoryHost, NoStore, Outbound,
+    PasskeyAnswer, PasskeyError, PasskeyParts, Passkeys, RELEASE_SAVEPOINT, ROLLBACK_TO_SAVEPOINT,
+    Row, SAVEPOINT, SqlType, SqlValue, StoreError, TestAuthenticators, Transaction, boxed,
+    public_address,
 };
 pub use jadpo_std::Isolation;
 pub use jadpo_std::geography;

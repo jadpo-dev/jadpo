@@ -815,6 +815,34 @@ async fn attempt(
             FAILED,
         ));
     }
+    // An event published to a device's socket fails once it is no longer
+    // worth sending (area 11, "The WebSocket driver"; chunk WS4), and one
+    // whose socket another server or worker holds is given back, its
+    // attempt not counted, for the holder to send.
+    if let Target::Publish {
+        connection,
+        expires_ms,
+        ..
+    } = &subscriber.target
+    {
+        if let Some(expires_ms) = expires_ms
+            && now
+                > delivery
+                    .emitted_at
+                    .saturating_add(i64::try_from(*expires_ms).unwrap_or(i64::MAX))
+        {
+            settle(FAILED, None, Some(failure_json("expired", None))).await;
+            let failure = crate::Failure::new("runtime expired", "Expired", "expired");
+            return Some((Outcome::Failed(Box::new(failure)), FAILED));
+        }
+        if host
+            .capability(connection)
+            .is_some_and(|driver| driver.elsewhere())
+        {
+            crate::lease::release(database, &lease, now).await;
+            return None;
+        }
+    }
     // Given back to run later, its attempt not counted, while a connection
     // it calls out through has every slot out (area 11, `max_concurrent:`;
     // chunk 7.6c): it waits in the outbox rather than in the worker.
@@ -907,6 +935,7 @@ async fn attempt(
             type_name,
             package,
             trace_context,
+            ..
         } => {
             // The work posting it is a span of the event's trace, which
             // its own trace is sent as (chunk O7); only an app of the
@@ -1627,6 +1656,72 @@ pub(crate) async fn sweep_within(
         .into_iter()
         .flat_map(|worked| worked.outcomes)
         .collect())
+}
+
+/// Runs the deliveries due at `now` in each store's outbox whose
+/// subscribers publish through `connection`: what the holder of a
+/// device's socket sends every second while it is open (area 11, "The
+/// WebSocket driver"; chunk WS4).
+pub(crate) async fn sweep_through(
+    executor: &dyn Executor,
+    host: &dyn Host,
+    connection: &str,
+    now: i64,
+) -> Vec<Outcome> {
+    use crate::outbox::{DUE_THROUGH, SWEEP_BATCH, micros};
+    let Some(events) = executor.plan().events() else {
+        return Vec::new();
+    };
+    let subscribers: Vec<SqlValue> = events
+        .plan
+        .subscribers
+        .iter()
+        .filter(|subscriber| {
+            matches!(&subscriber.target, Target::Publish { connection: through, .. } if through == connection)
+        })
+        .map(|subscriber| SqlValue::Text(subscriber.key.clone()))
+        .collect();
+    let stores = executor
+        .plan()
+        .schedules()
+        .map(|plan| plan.stores.clone())
+        .unwrap_or_default();
+    if subscribers.is_empty() {
+        return Vec::new();
+    }
+    let mut work = Vec::new();
+    for store in &stores {
+        let Some(database) = host.database(store) else {
+            continue;
+        };
+        let Ok(rows) = database
+            .query_once(
+                DUE_THROUGH,
+                &[
+                    micros(now),
+                    SqlValue::Int8(i64::from(SWEEP_BATCH)),
+                    SqlValue::Array(crate::SqlType::Text, subscribers.clone()),
+                ],
+            )
+            .await
+        else {
+            continue;
+        };
+        work.extend(deliveries(&events, database, store, rows).await);
+    }
+    if work.is_empty() {
+        return Vec::new();
+    }
+    let budget = Budget::start(host, Invocation::Tick);
+    drive(
+        executor,
+        host,
+        &budget,
+        vec![Deferred::Deliveries(work)],
+        Some(now),
+    )
+    .await
+    .outcomes
 }
 
 /// The deliveries due in `store`'s outbox at `now`, at most
