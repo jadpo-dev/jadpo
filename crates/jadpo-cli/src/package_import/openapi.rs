@@ -261,11 +261,12 @@ fn found(paths: &serde_json::Map<String, Value>) -> Vec<(String, Read)> {
 }
 
 /// Whether a package calls the operation: a Jadpo application's generated
-/// routes are its runtime's, and a route a person confirms with a passkey
-/// no package can call.
+/// routes are its runtime's, a route a person confirms with a passkey no
+/// package can call, and a socket is held open rather than called.
 fn imported(read: &Read) -> bool {
     read.operation.get("x-jadpo-generated") != Some(&Value::Bool(true))
         && !read.operation.contains_key("x-jadpo-confirm")
+        && !read.operation.contains_key("x-jadpo-websocket")
 }
 
 /// An operation of a Jadpo application's document as a client calls it

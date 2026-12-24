@@ -1875,16 +1875,194 @@ reconnects, from a query, so keep them as records.
 ### Sockets in a route test
 
 `socket { path: }` in a route test opens the route as the test's caller,
-and gives a `TestSocket`. `.send(message)` sends one message and gives
-what came back for it, its reply or its failure, as a `Response`. After
+and gives a `TestSocket`. It takes `path:`, `params:`, `as:`, `sign_in:`,
+`strength:` and `scopes:` as `request { }` does
+([Route tests](13-testing.md#route-tests)), and nothing a socket has no
+use for, such as `method:` or `input:` (`semantic.request_invalid`).
+`.send(message)` sends one message, of the route's `receives:` type, and
+gives what came back for it, its reply or its failure, as a `Response`:
+`status` 200 and the reply as `output`, or the failure's status and
+`code`. Each message gets an `id` of its own from the test's seed. An
+upgrade that was refused, or a message refused at sign-in, which closes
+the socket, gives that refusal for every message sent after it. After
 each action the test runs commits, `.received` lists every channel message
 the socket got, in order. A test that opens no socket can still assert
 what an action sent with `assert sent LampCommands(lamp.id)`, as `assert
 emitted` asserts an event.
 
-Not built yet: WebSocket routes, channels and the typed sockets of `jadpo
-client ts`, which are `toolchain.not_built_yet` where they are written.
-Until then a device polls a `GET` route for its commands.
+Here a lamp only reports, so its route subscribes to nothing; one test
+sends a report as the lamp's hub, and one opens the socket with no one
+signed in:
+
+```jadpo check project=websocket-lamps file=app.jadpo hidden
+use devices/entities { Hub }
+
+application {}
+
+principal {
+    service: {
+        subject: Hub.name
+    }
+}
+```
+
+```jadpo check project=websocket-lamps file=authentication.jadpo hidden
+authentication {
+    service_key: {}
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/types/hub_name.jadpo hidden
+/// What a hub is called.
+type HubName = Text {
+    min_length: 1
+    max_length: 60
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/entities/hub.jadpo hidden
+use devices/types { HubName }
+
+/// A home's hub, which signs in with its key.
+entity Hub {
+    id: Uuid
+    name: HubName {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+    }
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/entities/lamp.jadpo hidden
+use devices/entities { Hub }
+
+/// A lamp, and the state it last reported.
+entity Lamp {
+    id: Uuid
+    hub_id: Hub.id {
+        on_delete: OnDelete.cascade
+    }
+    on: Bool
+
+    policy: {
+        create: [hub_id]
+        read: [hub_id]
+        update: [hub_id]
+    }
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/types/lamp_report.jadpo hidden
+/// What a lamp reports.
+type LampReport = Input {
+    on: Bool
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/types/lamp_state.jadpo hidden
+/// A lamp's state, as kept.
+type LampState = Output {
+    on: Bool
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/actions/record_report.jadpo hidden migrate=initial
+use devices/entities { Lamp, LampNotFound }
+use devices/types { LampReport, LampState }
+
+/// Keeps what a lamp reports.
+action record_report(lamp_id: Lamp.id, input: LampReport) fails LampNotFound -> LampState {
+    var lamp: Lamp = attempt Lamp.update(lamp_id) {
+        set: {
+            on: input.on
+        }
+    }
+    return LampState {
+        on: lamp.on
+    }
+}
+```
+
+`domains/devices/routes/lamps.jadpo`:
+
+```jadpo check project=websocket-lamps file=domains/devices/routes/lamps.jadpo
+use devices/entities { Lamp }
+use devices/types { LampReport }
+use devices/actions { record_report }
+
+/// Each lamp's live connection.
+routes Lamps {
+    prefix: /lamps
+
+    /// A lamp reports its state as it changes.
+    WEBSOCKET /{lamp: Lamp.id}/live {
+        receives: LampReport
+        run: record_report(lamp, input)
+    }
+}
+```
+
+`domains/devices/routes/lamps.test.jadpo`:
+
+```jadpo check project=websocket-lamps file=domains/devices/routes/lamps.test.jadpo
+use devices/entities { Hub, Lamp }
+use devices/types { LampReport, LampState }
+
+test "a lamp's report is kept and answered" {
+    var hub: Hub = make.Hub {
+        name: "Hallway"
+    }
+    var lamp: Lamp = make.Lamp {
+        hub_id: hub.id
+        on: false
+    }
+    var live: TestSocket = socket {
+        path: "/lamps/{lamp}/live"
+        params: {
+            lamp: lamp.id
+        }
+        as: Principal.service(hub)
+    }
+    var replied: Response = live.send(LampReport {
+        on: true
+    })
+    assert replied.status == 200
+    assert replied.output == LampState {
+        on: true
+    }
+}
+
+test "a socket nobody signed in to is refused" {
+    var hub: Hub = make.Hub {
+        name: "Hallway"
+    }
+    var lamp: Lamp = make.Lamp {
+        hub_id: hub.id
+        on: false
+    }
+    var live: TestSocket = socket {
+        path: "/lamps/{lamp}/live"
+        params: {
+            lamp: lamp.id
+        }
+    }
+    var refused: Response = live.send(LampReport {
+        on: true
+    })
+    assert refused.status == 401
+    assert refused.code == "authentication_required"
+}
+```
+
+Not built yet: channels, so `subscribe:`, `.received` and `assert sent`,
+and sockets on Workers, which are `toolchain.not_built_yet` where they are
+written, and the typed sockets of `jadpo client ts`, which leaves a
+`WEBSOCKET` route out of the client it writes. Until then a device polls a
+`GET` route for its commands.
 
 ## Health
 <!-- topic: health -->
@@ -3256,7 +3434,7 @@ where an app uses it.
 | The `Jadpo-Revision` header | Built: each successful write of an app with a cache answers with its revision as a header and a cookie, which a later read sends back to skip what a cache kept before it ([Write revisions](#write-revisions)). |
 | Calls from another origin | Built: an API's `allowed_origins:` lists `Url` settings and fixed origins of other schemes; the runtime answers a listed origin's requests and preflights with CORS headers, never `*`, sends `Vary: Origin` on every response of such an API, accepts a listed origin's cookie writes and sends it the session's CSRF token, natively and on Workers ([Calls from another origin](#calls-from-another-origin)). |
 | A TypeScript client | Built: `jadpo client ts` writes a client from an API's document, and `jadpo check` finds one in the same repository out of date or edited ([A TypeScript client](#a-typescript-client)). Ids aren't typed per entity: every id is a `string`. |
-| WebSocket routes | Not built yet: `WEBSOCKET` entries, their checks (`route.websocket_invalid`), the upgrade signed in and held to policy, each message's action and its reply or failure, repeats by `id`, the checks each minute, the limits and close codes, the drain, OpenAPI's `x-jadpo-websocket`, the record and `socket { }` in tests, natively ([WebSockets](#websockets)). |
+| WebSocket routes | Built: `WEBSOCKET` entries, their checks (`route.websocket_invalid`), the upgrade signed in and held to policy, each message's action and its reply or failure, repeats by `id`, the checks each minute, the limits and close codes, the drain, OpenAPI's `x-jadpo-websocket`, the record and `socket { }` in tests, natively, interpreted and compiled, and in `jadpo dev` ([WebSockets](#websockets)). Channels, `subscribe:`, are not built yet. |
 | WebSockets on Workers | Not built yet: a Durable Object for each channel's key, holding its sockets with hibernation, its alarm and the Wrangler file's binding ([Where it runs](#where-it-runs)). |
 | Typed sockets in the TypeScript client | Not built yet: `jadpo client ts` writing a socket for each `WEBSOCKET` route ([OpenAPI, the record and the client](#openapi-the-record-and-the-client)). |
 | Actions as tools for agents | Built: a `tools` declaration serves actions and queries as MCP tools at `<prefix>/mcp`, signed in by OAuth tokens issued for the endpoint, with protected-resource metadata, self-registering clients and clients named by a metadata document, per-client limits and the `mcp.tool_called` log, interpreted and compiled ([Actions as tools for agents](#actions-as-tools-for-agents)). |
@@ -3288,6 +3466,7 @@ what it runs; in a project each lives in its own folder.
 - [`route.cache_invalid`](../errors/route.cache_invalid.md)
 - [`route.settle_invalid`](../errors/route.settle_invalid.md)
 - [`route.stream_invalid`](../errors/route.stream_invalid.md)
+- [`route.websocket_invalid`](../errors/route.websocket_invalid.md)
 - [`route.authentication_invalid`](../errors/route.authentication_invalid.md)
 - [`route.placeholder_type`](../errors/route.placeholder_type.md)
 - [`route.placeholder_duplicate`](../errors/route.placeholder_duplicate.md)

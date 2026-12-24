@@ -98,6 +98,7 @@ use jadpo_value::json::{Codecs, Doc, Members, Path, Problem, write_string};
 
 use crate::race::{First, race};
 use crate::ratelimit::Allowed;
+use crate::socket::{Socket, Socketed};
 use crate::{Clock, Ctx, Env, Executor, Failure, Fault, Frame, Host, Outcome, StoreOp, Stored};
 use idempotency::{Claim, Guard};
 pub use trie::{Found, Methods, Routes};
@@ -122,6 +123,10 @@ pub struct Request {
     /// The body, unread, handed over a piece at a time, for an upload
     /// (area 16, "Uploading"), which `body` never holds.
     pub stream: Option<BodyStream>,
+    /// Whether the host can hold a socket this request opens, or that it
+    /// is a socket's message (area 7, "WebSockets"; chunk WS1): a host's
+    /// or the runtime's to say, never the wire's.
+    pub socket: crate::socket::Socket,
 }
 
 /// What a host streams an upload's body from.
@@ -223,6 +228,9 @@ pub struct Response {
     pub outside: Option<Box<crate::telemetry::incoming::Outward>>,
     /// What its code recorded through `telemetry.` (chunk O1); never sent.
     pub recorded: crate::telemetry::Recorded,
+    /// A socket it opened, or closes (area 7, "WebSockets"; chunk WS1),
+    /// for its host; never sent.
+    pub socket: Option<Box<crate::socket::Socketed>>,
 }
 
 impl Response {
@@ -330,6 +338,13 @@ const KEY_REQUIRED: (u16, &str, &str) = (
     400,
     "invalid_request",
     "This request needs an Idempotency-Key header.",
+);
+/// A socket's message with no `id` where its API requires idempotency
+/// (area 7, "The messages").
+const ID_REQUIRED: (u16, &str, &str) = (
+    400,
+    "invalid_request",
+    "This message needs an `id`, since its API requires idempotency.",
 );
 const KEY_INVALID: (u16, &str, &str) = (
     400,
@@ -520,6 +535,61 @@ async fn served(
         hand_on_timeline(&ctx, host, &id, response.path());
     }
     response
+}
+
+/// Whether the caller of a socket opened with `request`, its messages'
+/// request, is still signed in (area 7, "Staying signed in"): its
+/// credential looked up as a request's is, once a minute for a socket
+/// that sends nothing. `None` while it is, and when it can't be told, a
+/// store that can't be reached or a deadline passed, which the next check
+/// tries again; the close otherwise. Its route is found by the socket's
+/// path, so a version of the program `jadpo dev` loaded since checks it
+/// as its messages are answered.
+pub fn socket_check<'a>(
+    app: &'a App<'_>,
+    executor: &'a dyn Executor,
+    host: &'a dyn Host,
+    request: &'a Request,
+) -> crate::LocalFuture<'a, Option<crate::socket::Close>> {
+    Box::pin(socket_checked(app, executor, host, request))
+}
+
+async fn socket_checked(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    host: &dyn Host,
+    request: &Request,
+) -> Option<crate::socket::Close> {
+    let Found::Route {
+        route: Some(number),
+        ..
+    } = app.routes.find("GET", &request.path)
+    else {
+        return Some(crate::socket::Close::GOING_AWAY);
+    };
+    let route = app.table.routes.get(number as usize)?;
+    if !route.socket {
+        return Some(crate::socket::Close::GOING_AWAY);
+    }
+    if !route.authentication.needs_caller() {
+        return None;
+    }
+    let now = host.now_ms()?;
+    let env = Env {
+        seed: None,
+        clock: Clock::fixed(now),
+    };
+    let mut ctx = Ctx::of(executor, host, env);
+    let client = ctx.started().client().of(request);
+    ctx.set_client(client);
+    let mut deadline = host.sleep(u64::from(route.deadline_ms));
+    let checked = crate::boxed(|| identity::authenticate(app, executor, &mut ctx, request, route));
+    match race(checked, &mut deadline).await {
+        First::Left(Ok(_)) | First::Right(()) => None,
+        First::Left(Err(refused)) => {
+            crate::socket::Close::for_refusal(refused.failure.0, refused.failure.1)
+        }
+    }
 }
 
 /// Hands what answering request `id` did in full to `host`, which keeps
@@ -969,6 +1039,16 @@ async fn route_request(
         }
         _ => {}
     }
+    // A socket's `GET` that doesn't ask to upgrade rightly, or that the
+    // host can't hold, is answered before anyone signs in (area 7,
+    // "Opening the socket").
+    if route.socket
+        && request.socket != Socket::Message
+        && let Some(mut refused) = socket_refused(request, request_id)
+    {
+        refused.route = app.routes.label(number);
+        return refused;
+    }
     // Work that never waits checks the deadline as it runs.
     ctx.set_deadline(Some(u64::from(route.deadline_ms)));
     // A `HEAD` serves nothing, so it keeps none of the events what it runs
@@ -1100,23 +1180,7 @@ pub fn read_request(app: &App<'_>, number: u32, request: &Request) -> Read {
     };
     let entry = app.entry(number);
     let mut reading = Reading::new(app.codecs, Vec::new());
-    // Placeholders, each decoded once and checked.
-    let mut params = Vec::new();
-    for (segment, written) in route.segments.iter().zip(trie::segments(&request.path)) {
-        if let Segment::Param { name, codec } = segment {
-            let written = decoded(written);
-            let value = match entry.and_then(|entry| entry.params.get(params.len())) {
-                Some(read) => read(&mut reading, &written, &At::Member(&At::Top, name)),
-                None => app.codecs.read_text(
-                    *codec,
-                    &written,
-                    &Path::field(name),
-                    reading.problems_mut(),
-                ),
-            };
-            params.push(value);
-        }
-    }
+    let params = placeholders(app, number, request, &mut reading);
     // A query string or a body the route doesn't read is refused, as an
     // unknown field is: the query's keys each, the body as a whole.
     let reads_query = route.input.as_ref().is_some_and(|plan| plan.query);
@@ -1375,6 +1439,17 @@ async fn run_route(
                 Some(admitted.caller)
             }
             First::Left(Err(refused)) => {
+                // A socket's message whose caller is no longer signed in
+                // closes it with 1008 (area 8, "A WebSocket stays signed
+                // in").
+                if request.socket == Socket::Message {
+                    let mut response = identity::refusal(app.table, &refused, request_id);
+                    response.socket =
+                        crate::socket::Close::for_refusal(response.status, refused.failure.1)
+                            .map(|close| Box::new(Socketed::Closes(close)));
+                    response.fault = refused.fault;
+                    return response;
+                }
                 if refused.credential
                     && let Some(limited) = by_address(ctx, request_id).await
                 {
@@ -1575,6 +1650,11 @@ async fn run_route(
             ctx.set_caller(caller.clone());
             crate::boxed(|| client_flags(ctx, request, request_id, numbers, member.as_ref())).await
         }
+        // A socket's upgrade, signed in and counted, opens it (area 7,
+        // "Opening the socket"): its messages run the action.
+        (None, _) if route.socket && request.socket != Socket::Message => {
+            upgraded(app, request, request_id, number)
+        }
         (None, _) => {
             crate::boxed(|| {
                 run_with_caller(
@@ -1597,6 +1677,141 @@ async fn run_route(
     response.counted = response.counted || was_counted || ctx.caller().is_some();
     ctx.set_caller(None);
     response
+}
+
+/// What a host can't hold, or a `GET` to a socket's path that doesn't ask
+/// to upgrade rightly, is answered with (area 7, "Opening the socket"):
+/// 426 `upgrade_required` for a plain `GET`, with what it would ask for;
+/// 400 for a handshake RFC 6455 can't read; 503 `unavailable` when the
+/// host holds no more sockets. `None` once it may be signed in.
+fn socket_refused(request: &Request, request_id: &str) -> Option<Response> {
+    use crate::socket::Handshake;
+    let mut refused = match crate::socket::handshake(request) {
+        Handshake::Plain => runtime_failure(UPGRADE_REQUIRED, request_id, None),
+        Handshake::Version => {
+            let mut response = runtime_failure(UPGRADE_REQUIRED, request_id, None);
+            response
+                .headers
+                .push(("sec-websocket-version".to_string(), "13".to_string()));
+            response
+        }
+        Handshake::Unreadable => runtime_failure(HANDSHAKE_UNREADABLE, request_id, None),
+        Handshake::Accept(_) => {
+            return match request.socket {
+                Socket::Room | Socket::Message => None,
+                Socket::Full | Socket::Unheld => {
+                    let mut response = runtime_failure(SOCKETS_FULL, request_id, None);
+                    response
+                        .headers
+                        .push(("retry-after".to_string(), SOCKETS_RETRY_S.to_string()));
+                    Some(response)
+                }
+            };
+        }
+    };
+    if refused.status == 426 {
+        refused
+            .headers
+            .push(("upgrade".to_string(), "websocket".to_string()));
+        refused
+            .headers
+            .push(("connection".to_string(), "Upgrade".to_string()));
+    }
+    Some(refused)
+}
+
+/// A `GET` to a socket's path that doesn't ask to upgrade.
+const UPGRADE_REQUIRED: (u16, &str, &str) = (
+    426,
+    jadpo_std::http::UPGRADE_REQUIRED,
+    "This path opens a WebSocket: ask to upgrade, as RFC 6455 says.",
+);
+
+/// An upgrade RFC 6455 can't read.
+const HANDSHAKE_UNREADABLE: (u16, &str, &str) = (
+    400,
+    "invalid_request",
+    "A WebSocket upgrade sends `Connection: Upgrade` and a `Sec-WebSocket-Key` of 16 bytes in base64.",
+);
+
+/// An upgrade the host holds no room for.
+const SOCKETS_FULL: (u16, &str, &str) = (
+    503,
+    "unavailable",
+    "This server holds as many sockets as it can.",
+);
+
+/// How long a client waits before asking a full server again, in seconds.
+const SOCKETS_RETRY_S: u32 = 5;
+
+/// A socket's upgrade, signed in and counted (area 7, "Opening the
+/// socket"): its placeholders read, a query string or a body refused as
+/// any route that reads neither refuses them, so a credential put in the
+/// URL is never read; then 101, the socket for the host to hold.
+fn upgraded(app: &App<'_>, request: &Request, request_id: &str, number: u32) -> Response {
+    let crate::socket::Handshake::Accept(accept) = crate::socket::handshake(request) else {
+        return runtime_failure(HANDSHAKE_UNREADABLE, request_id, None);
+    };
+    let mut reading = Reading::new(app.codecs, Vec::new());
+    placeholders(app, number, request, &mut reading);
+    let mut problems = reading.into_problems();
+    if let Some(query) = request.query.as_deref() {
+        let Some(values) = query_values(query) else {
+            return runtime_failure(INVALID_REQUEST, request_id, None);
+        };
+        problems.extend(values.into_keys().map(|key| Problem {
+            field: key,
+            rule: "unknown_field".to_string(),
+        }));
+    }
+    if !request.body.iter().all(u8::is_ascii_whitespace) {
+        problems.push(Problem {
+            field: String::new(),
+            rule: "unknown_field".to_string(),
+        });
+    }
+    if !problems.is_empty() {
+        return invalid_input(request_id, &problems);
+    }
+    Response {
+        status: 101,
+        headers: crate::socket::switching(accept),
+        socket: Some(Box::new(Socketed::Opened(crate::socket::opened(
+            number, request,
+        )))),
+        ..Response::default()
+    }
+}
+
+/// Route `number`'s placeholders, read from `request`'s path, each
+/// decoded once and checked, what is wrong with them put in `reading`.
+fn placeholders(
+    app: &App<'_>,
+    number: u32,
+    request: &Request,
+    reading: &mut Reading<'_>,
+) -> Vec<Option<Value>> {
+    let Some(route) = app.table.routes.get(number as usize) else {
+        return Vec::new();
+    };
+    let entry = app.entry(number);
+    let mut params = Vec::new();
+    for (segment, written) in route.segments.iter().zip(trie::segments(&request.path)) {
+        if let Segment::Param { name, codec } = segment {
+            let written = decoded(written);
+            let value = match entry.and_then(|entry| entry.params.get(params.len())) {
+                Some(read) => read(reading, &written, &At::Member(&At::Top, name)),
+                None => app.codecs.read_text(
+                    *codec,
+                    &written,
+                    &Path::field(name),
+                    reading.problems_mut(),
+                ),
+            };
+            params.push(value);
+        }
+    }
+    params
 }
 
 /// `POST /auth/exchange`'s answer (area 8, "Ways to sign in"): the token
@@ -1934,10 +2149,12 @@ async fn run_with_caller(
         }
         args.push(value);
     }
-    // The key, on every route but a `GET`.
+    // The key, on every route but a `GET`, and a socket's message's
+    // `id` (area 7, "Repeats").
     let mut guard = None;
     let mut client_key = None;
-    if route.method != HttpMethod::Get {
+    let message = request.socket == Socket::Message;
+    if route.method != HttpMethod::Get || message {
         let key = match idempotency::key(request) {
             Ok(key) => key,
             Err(()) => return runtime_failure(KEY_INVALID, request_id, None),
@@ -1950,7 +2167,8 @@ async fn run_with_caller(
         // A tool's call has no key to send: MCP gives it none (area 7,
         // "Actions as tools for agents").
         if key.is_none() && required && !app.table.is_tool(number) {
-            return runtime_failure(KEY_REQUIRED, request_id, None);
+            let needed = if message { ID_REQUIRED } else { KEY_REQUIRED };
+            return runtime_failure(needed, request_id, None);
         }
         match (key, &route.keys) {
             (Some(key), Some(store)) => {
@@ -2055,8 +2273,9 @@ async fn run_with_caller(
                     }
                 }
                 // What a `GET` runs can't write, whichever kind of thing it is
-                // (area 7, "What a route runs"; chunk G2).
-                if route.method == HttpMethod::Get {
+                // (area 7, "What a route runs"; chunk G2); a socket's
+                // message writes, as a `POST` does.
+                if route.method == HttpMethod::Get && !message {
                     ctx.read_only();
                 }
                 // A generated test's request answered with a declared failure
@@ -2773,6 +2992,7 @@ fn json_response(status: u16, code: &str, body: Vec<u8>) -> Response {
         trace: None,
         outside: None,
         recorded: crate::telemetry::Recorded::default(),
+        socket: None,
     }
 }
 
@@ -3121,6 +3341,15 @@ pub async fn route_test(
     route: u32,
     sent: RequestValues<'_>,
 ) -> Result<Value, Box<Fault>> {
+    // A `socket { }` (area 7, "Sockets in a route test").
+    if app
+        .table
+        .routes
+        .get(route as usize)
+        .is_some_and(|plan| plan.socket)
+    {
+        return socket_test(app, executor, ctx, route, sent).await;
+    }
     let RequestValues {
         args,
         key,
@@ -3161,6 +3390,163 @@ pub async fn route_test(
     // The body as sent, not only the typed value read back from it: a
     // member sent in another form than its type writes ends the test
     // (area 13, "Route tests").
+    if let Some(problem) = unwritten_body(app, route, &response, &value) {
+        return Err(Box::new(Fault {
+            kind: crate::FaultKind::Defect(problem),
+            frames: ctx.frames(),
+        }));
+    }
+    Ok(value)
+}
+
+/// The type a route test's `socket { }` gives (area 7, "Sockets in a
+/// route test").
+pub const TEST_SOCKET: &str = "TestSocket";
+
+/// `socket { path: }` in a route test (area 7, "Sockets in a route test";
+/// chunk WS1): route `route`'s upgrade, sent as the test's caller as a
+/// client sends it, answered as any request is. It gives a `TestSocket`:
+/// the request each message is sent as once it opened, or, refused, the
+/// `Response` it was refused with, which each of its messages gets.
+pub async fn socket_test(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    route: u32,
+    sent: RequestValues<'_>,
+) -> Result<Value, Box<Fault>> {
+    let RequestValues {
+        args,
+        caller,
+        by,
+        scopes,
+        ..
+    } = sent;
+    let Some(mut request) =
+        test_request(ctx, app, route, args, None, caller, &by, scopes.as_deref()).await?
+    else {
+        return Ok(Value::None);
+    };
+    let key = ctx
+        .new_id()
+        .map(|id| jadpo_value::encoding::to_base64(&id))
+        .unwrap_or_else(|| "dGhlIHNhbXBsZSBub25jZQ==".to_string());
+    request.headers.extend([
+        ("upgrade".to_string(), "websocket".to_string()),
+        ("connection".to_string(), "Upgrade".to_string()),
+        ("sec-websocket-version".to_string(), "13".to_string()),
+        ("sec-websocket-key".to_string(), key),
+    ]);
+    request.socket = Socket::Room;
+    let id = request_id(ctx, u64::from(ctx.actions()));
+    let mut response = handle(app, executor, ctx, &request, &id).await;
+    if let Some(fault) = response.fault.take() {
+        return Err(fault);
+    }
+    let fields = match response.socket.as_deref() {
+        Some(Socketed::Opened(opened)) => vec![
+            ("route".into(), Value::Int(i64::from(opened.route))),
+            ("path".into(), Value::text(&opened.request.path)),
+            (
+                "headers".into(),
+                Value::list(
+                    opened
+                        .request
+                        .headers
+                        .iter()
+                        .map(|(name, value)| {
+                            Value::list(vec![Value::text(name), Value::text(value)])
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "address".into(),
+                Value::text(opened.request.address.as_deref().unwrap_or("")),
+            ),
+            ("refused".into(), Value::None),
+        ],
+        _ => vec![
+            ("route".into(), Value::Int(i64::from(route))),
+            ("refused".into(), response_value(app, route, &response, &[])),
+        ],
+    };
+    Ok(Value::record(TEST_SOCKET, fields))
+}
+
+/// `.send(message)` on a route test's `socket`: one message, with a fresh
+/// `id` from the test's seed, answered as a socket's message is, its
+/// credential looked up again. It gives what came back as a `Response`:
+/// a reply's status, 200 or for `Unit` 204, and its output; a failure's
+/// status and code; and, for a caller no longer signed in or let in,
+/// whom the socket closes on, the refusal a request gets. A socket the
+/// upgrade refused gives that refusal.
+pub async fn socket_send(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    socket: &Value,
+    message: &Value,
+) -> Result<Value, Box<Fault>> {
+    let Value::Record(record) = socket else {
+        return Ok(Value::None);
+    };
+    if let Some(refused) = record
+        .get("refused")
+        .filter(|value| !matches!(value, Value::None))
+    {
+        return Ok(refused.clone());
+    }
+    let route = match record.get("route") {
+        Some(Value::Int(route)) => u32::try_from(*route).unwrap_or(u32::MAX),
+        _ => return Ok(Value::None),
+    };
+    let Some(plan) = app.table.routes.get(route as usize) else {
+        return Ok(Value::None);
+    };
+    let text = |name: &str| match record.get(name) {
+        Some(Value::Text(text)) => text.to_string(),
+        _ => String::new(),
+    };
+    let headers = match record.get("headers") {
+        Some(Value::List(pairs)) => pairs
+            .iter()
+            .filter_map(|pair| match pair {
+                Value::List(both) => match &both[..] {
+                    [Value::Text(name), Value::Text(value)] => {
+                        Some((name.to_string(), value.to_string()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let address = text("address");
+    let opened = crate::socket::Opened {
+        route,
+        request: Request {
+            method: "GET".to_string(),
+            path: text("path"),
+            headers,
+            address: (!address.is_empty()).then_some(address),
+            socket: Socket::Message,
+            ..Request::default()
+        },
+    };
+    let mut data = String::new();
+    if let Some(input) = &plan.input {
+        app.codecs.write(input.codec, message, &mut data);
+    }
+    let key = ctx.new_id().map(|id| crate::uuid_text(&id));
+    let request = crate::socket::request(&opened, key.as_deref(), &data);
+    let id = request_id(ctx, u64::from(ctx.actions()));
+    let mut response = handle(app, executor, ctx, &request, &id).await;
+    if let Some(fault) = response.fault.take() {
+        return Err(fault);
+    }
+    let value = response_value(app, route, &response, &[]);
     if let Some(problem) = unwritten_body(app, route, &response, &value) {
         return Err(Box::new(Fault {
             kind: crate::FaultKind::Defect(problem),
@@ -3332,7 +3718,8 @@ fn written_request(app: &App<'_>, route: u32, args: &[Value]) -> Option<Request>
         address: Some("route test".to_string()),
         ..Request::default()
     };
-    if let Some(input) = &plan.input {
+    // A socket's upgrade sends none of its input: each message does.
+    if let Some(input) = plan.input.as_ref().filter(|_| !plan.socket) {
         let value = values.next().cloned().unwrap_or(Value::None);
         let mut json = String::new();
         app.codecs.write(input.codec, &value, &mut json);

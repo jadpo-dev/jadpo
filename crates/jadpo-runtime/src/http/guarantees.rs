@@ -530,6 +530,7 @@ fn table(keys: Option<&str>, required: bool) -> RouteTable {
             stream: false,
             sends: None,
             immutable: false,
+            socket: false,
             links: false,
             keys: keys.map(str::to_string),
             args: Vec::new(),

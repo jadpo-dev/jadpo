@@ -24,6 +24,7 @@ pub mod limit;
 pub mod openapi;
 pub mod record;
 pub mod served;
+pub mod socket;
 pub mod wire;
 
 use std::collections::BTreeSet;
@@ -209,6 +210,10 @@ pub struct Settle {
 pub struct RouteModel {
     pub key: Key,
     pub method: HttpMethod,
+    /// A `WEBSOCKET` route (area 7, "WebSockets"): its upgrade is a `GET`,
+    /// its `method`; `input` is what it receives, and `output` each
+    /// message's reply.
+    pub socket: bool,
     /// Its full path, its group's prefix first.
     pub segments: Vec<Segment>,
     /// Its `Input` type.
@@ -266,9 +271,18 @@ impl RouteModel {
         })
     }
 
-    /// `GET /todos/{todo_id}`.
+    /// `GET /todos/{todo_id}`, or `WEBSOCKET /lamps/{lamp}/live`.
     pub fn label(&self) -> String {
-        format!("{} {}", self.method.word(), self.path())
+        format!("{} {}", self.word(), self.path())
+    }
+
+    /// The word it is written with: its method, or `WEBSOCKET`.
+    pub fn word(&self) -> &'static str {
+        if self.socket {
+            jadpo_std::http::WEBSOCKET
+        } else {
+            self.method.word()
+        }
     }
 
     /// Its placeholders, in path order.
@@ -486,12 +500,19 @@ pub struct RouteShape {
     pub input: Option<String>,
     pub output: Option<Ty>,
     pub needs_caller: bool,
+    /// A `WEBSOCKET` route (area 7, "WebSockets").
+    pub socket: bool,
 }
 
 impl RouteShape {
-    /// `POST /todos`.
+    /// `POST /todos`, or `WEBSOCKET /lamps/{lamp}/live`.
     pub fn label(&self) -> String {
-        format!("{} {}", self.method.word(), path_text(&self.segments))
+        let word = if self.socket {
+            jadpo_std::http::WEBSOCKET
+        } else {
+            self.method.word()
+        };
+        format!("{word} {}", path_text(&self.segments))
     }
 }
 
@@ -512,6 +533,7 @@ pub fn route_at<'db>(db: &'db dyn Db, project: Project, label: Name<'db>) -> Opt
             input: route.input.clone(),
             output: route.output.clone(),
             needs_caller: route.authentication.needs_caller(),
+            socket: route.socket,
         })
 }
 
@@ -1123,7 +1145,19 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         });
         if let Some((other_group, other, other_span)) = earlier {
             let same = other.path() == route.path();
-            let reason = if same {
+            let reason = if same && other.socket != route.socket {
+                let (socket, get) = if route.socket {
+                    (route, other)
+                } else {
+                    (other, route)
+                };
+                format!(
+                    "`{}` opens with a `GET` asking to upgrade, so it and `{}` would both answer a `GET` to `{}`.",
+                    socket.label(),
+                    get.label(),
+                    socket.path()
+                )
+            } else if same {
                 format!(
                     "`{}` is already a route{}; a request can only be answered once.",
                     other.label(),
@@ -1799,8 +1833,12 @@ impl Reader<'_> {
     ) -> Option<RouteModel> {
         let before = self.out.len();
         let method_token = entry.method()?;
+        let socket = method_token.text() == jadpo_std::http::WEBSOCKET;
         // A method no route is written with is a syntax error already.
-        let method = HttpMethod::from_word(method_token.text())?;
+        let method = match socket {
+            true => HttpMethod::Get,
+            false => HttpMethod::from_word(method_token.text())?,
+        };
         let own = self.segments(entry.route_path(), params_seen);
         let head_span = {
             let start = u32::from(method_token.text_range().start());
@@ -1811,6 +1849,10 @@ impl Reader<'_> {
                 });
             Span::new(self.path, start, end)
         };
+        if socket {
+            let _ = group;
+            return self.socket_route(prefix, entry, head_span, own);
+        }
 
         // Its items.
         let mut items = Items::default();
@@ -2138,6 +2180,7 @@ impl Reader<'_> {
         Some(RouteModel {
             key,
             method,
+            socket: false,
             segments,
             input,
             output,

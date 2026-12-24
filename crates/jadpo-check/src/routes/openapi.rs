@@ -273,16 +273,27 @@ pub fn document(
     let mut tags: BTreeMap<String, Option<String>> = BTreeMap::new();
     for (group, route) in &routes {
         let facts = facts(db, project, &lookup, route);
-        let mut operation = operation(
-            &wire,
-            &lookup,
-            route,
-            required,
-            &facts,
-            &methods,
-            &mut refs,
-            &mut failure_schemas,
-        );
+        let mut operation = if route.socket {
+            socket_operation(
+                &wire,
+                &lookup,
+                route,
+                &methods,
+                &mut refs,
+                &mut failure_schemas,
+            )
+        } else {
+            operation(
+                &wire,
+                &lookup,
+                route,
+                required,
+                &facts,
+                &methods,
+                &mut refs,
+                &mut failure_schemas,
+            )
+        };
         if !route.authentication.needs_caller() {
             operation.set("security", Vec::<Value>::new());
         }
@@ -3191,6 +3202,151 @@ fn operation(
     out.set("responses", responses);
     out
 }
+
+/// A `WEBSOCKET` route's operation (area 7, "OpenAPI, the record and the
+/// client"): a `GET` answering 101, with what each message is and its
+/// reply in `x-jadpo-websocket`, since OpenAPI 3.1 has no field for a
+/// socket's messages. Its responses are the upgrade's: a message's own
+/// failures come back as frames on the open socket.
+fn socket_operation(
+    wire: &Wire<'_>,
+    lookup: &Lookup<'_>,
+    route: &RouteModel,
+    methods: &[jadpo_std::AuthenticationMethod],
+    refs: &mut BTreeSet<Key>,
+    failure_schemas: &mut BTreeMap<String, Value>,
+) -> Value {
+    let mut out = Value::object();
+    let id: Vec<String> = std::iter::once(route.word().to_ascii_lowercase())
+        .chain(route.segments.iter().map(|segment| match segment {
+            Segment::Fixed(text) => text.replace('-', "_"),
+            Segment::Param { name, .. } => format!("by_{name}"),
+        }))
+        .collect();
+    out.set("operationId", id.join("_"));
+    out.set_some("description", route.doc.as_deref());
+    let mut parameters = Vec::new();
+    for (name, ty) in route.params() {
+        let mut parameter = Value::object();
+        parameter.set("name", name);
+        parameter.set("in", "path");
+        parameter.set("required", true);
+        parameter.set("schema", constrained(wire, &type_ref(lookup, ty), refs));
+        parameters.push(parameter);
+    }
+    out.set_some("parameters", parameters);
+    out.set("x-jadpo-changes", true);
+    let mut socket = Value::object();
+    if let Some(key) = route
+        .input
+        .as_ref()
+        .and_then(|input| declaration_key(lookup, input))
+    {
+        socket.set("receives", reference(&wire.name(&key)));
+        refs.insert(key);
+    }
+    if let Some(output) = &route.output {
+        socket.set("reply", constrained(wire, &type_ref(lookup, output), refs));
+    }
+    out.set("x-jadpo-websocket", socket);
+
+    let mut responses = Value::object();
+    responses.set(
+        "101",
+        response(
+            "Switching Protocols: the socket is open. Each message from the client is one JSON text frame `{\"id\", \"data\"}`, `data` what `x-jadpo-websocket` says it receives; each is answered with `{\"type\": \"reply\", \"id\", \"data\"}`, `data` its reply, or `{\"type\": \"failure\", \"id\", \"error\"}`.",
+            None,
+        ),
+    );
+    let mut by_status: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    if route.authentication.needs_caller() {
+        use jadpo_std::AuthenticationMethod as M;
+        let users = methods.iter().any(|method| {
+            matches!(
+                method,
+                M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+            )
+        });
+        let services = methods.contains(&M::ServiceKey) || methods.contains(&M::OauthToken);
+        for (status, name, code, description, when) in SIGN_IN {
+            let answers = match when {
+                When::Always => true,
+                // A browser opens a socket with its session's cookie, and
+                // its `Origin` is checked as a write's is.
+                When::CookieWrite => methods.contains(&M::BrowserSession),
+                When::External => methods.contains(&M::ExternalToken),
+                When::Users => users,
+                When::Services => services,
+                When::OtherKind => match route.caller {
+                    Some(PrincipalKind::User) => services,
+                    Some(PrincipalKind::Service) => users,
+                    None => false,
+                },
+            };
+            if !answers {
+                continue;
+            }
+            failure_schemas.insert(name.to_string(), envelope(code, description, None));
+            by_status
+                .entry(status.to_string())
+                .or_default()
+                .push((code.to_string(), name.to_string()));
+        }
+    }
+    for (status, mut failures) in by_status {
+        failures.sort();
+        let mut schemas: Vec<Value> = failures.iter().map(|(_, name)| reference(name)).collect();
+        let codes: Vec<String> = failures
+            .iter()
+            .map(|(code, _)| format!("`{code}`"))
+            .collect();
+        let schema = if schemas.len() == 1 {
+            schemas.remove(0)
+        } else {
+            let mut any = Value::object();
+            any.set("oneOf", schemas);
+            any
+        };
+        responses.set(
+            &status,
+            response(
+                &format!("Fails with {}.", crate::and_list(&codes)),
+                Some(schema),
+            ),
+        );
+    }
+    failure_schemas.insert(
+        UPGRADE_REQUIRED.to_string(),
+        envelope(
+            jadpo_std::http::UPGRADE_REQUIRED,
+            UPGRADE_REQUIRED_WHEN,
+            None,
+        ),
+    );
+    responses.set("400", shared_response("InvalidRequest"));
+    responses.set(
+        "426",
+        response(UPGRADE_REQUIRED_WHEN, Some(reference(UPGRADE_REQUIRED))),
+    );
+    responses.set("429", shared_response("RateLimited"));
+    responses.set("500", shared_response("InternalFault"));
+    responses.set(
+        "503",
+        response(
+            "The server holds as many sockets as it can, or a store signing in needs can't be reached; try again after `Retry-After`.",
+            Some(reference("Unavailable")),
+        ),
+    );
+    out.set("responses", responses);
+    out
+}
+
+/// The schema name of a socket's refusal of a plain `GET` (area 7,
+/// "Opening the socket").
+const UPGRADE_REQUIRED: &str = "UpgradeRequired";
+
+/// When a `WEBSOCKET` route answers `upgrade_required`.
+const UPGRADE_REQUIRED_WHEN: &str = "A `GET` that doesn't ask to upgrade to a WebSocket, as RFC 6455 says: this path opens a socket.";
 
 /// A field's or placeholder's schema with `x-jadpo-constraints`: its type
 /// and rules as the API record writes them (`Text { min_length: 1,

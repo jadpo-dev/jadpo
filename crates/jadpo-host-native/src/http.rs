@@ -48,6 +48,7 @@ use jadpo_runtime::serve::{Observer, Serving};
 use jadpo_runtime::{Executor, LocalFuture, RateLimits};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
+use crate::socket::Sockets;
 use crate::tracked::{Tracked, unless};
 use crate::{DRAIN_GRACE, NativeHost, Runtime};
 
@@ -92,6 +93,15 @@ pub trait Handler {
     /// does as the server stops (chunk 6.7; [`crate::NativeHost::drain`]).
     fn drain(&self) -> LocalFuture<'static, ()> {
         Box::pin(async {})
+    }
+
+    /// Whether the caller of a socket whose messages are sent as `request`
+    /// is still signed in (area 7, "Staying signed in"; chunk WS1): the
+    /// close to end it with when it isn't. Asked once a minute of a
+    /// socket that sends nothing.
+    fn check(&self, request: &Request) -> LocalFuture<'_, Option<jadpo_runtime::socket::Close>> {
+        let _ = request;
+        Box::pin(async { None })
     }
 }
 
@@ -200,6 +210,11 @@ impl Handler for AppHandler {
     fn drain(&self) -> LocalFuture<'static, ()> {
         self.host.native().drain()
     }
+
+    fn check(&self, request: &Request) -> LocalFuture<'_, Option<jadpo_runtime::socket::Close>> {
+        let request = request.clone();
+        Box::pin(async move { self.serving.check(&request).await })
+    }
 }
 
 /// One of a server's worker threads, as its handler is made on it: which
@@ -282,6 +297,7 @@ pub fn serve(listener: TcpListener, workers: usize, make: MakeHandler) -> io::Re
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let limits = Arc::new(RateLimits::default());
     let health = Arc::new(StoreHealth::default());
+    let sockets = Sockets::default();
     let workers = workers.max(1);
     let mut senders = Vec::with_capacity(workers);
     let mut threads = Vec::with_capacity(workers + 1);
@@ -294,12 +310,13 @@ pub fn serve(listener: TcpListener, workers: usize, make: MakeHandler) -> io::Re
             health: Arc::clone(&health),
         };
         let make = Arc::clone(&make);
+        let sockets = sockets.clone();
         // Jadpo code runs here, so a recursion to the runtime's limit ends
         // in its fault rather than past the stack's end (chunk 8.4a).
         let thread = std::thread::Builder::new()
             .name(format!("jadpo-http-{index}"))
             .stack_size(jadpo_runtime::STACK_BYTES)
-            .spawn(move || worker(&thread, receiver, &make))?;
+            .spawn(move || worker(&thread, receiver, &make, sockets))?;
         threads.push(thread);
     }
     let handing = Handing {
@@ -453,7 +470,12 @@ impl Drop for Open {
     }
 }
 
-fn worker(thread: &WorkerThread, mut receiver: UnboundedReceiver<Accepted>, make: &MakeHandler) {
+fn worker(
+    thread: &WorkerThread,
+    mut receiver: UnboundedReceiver<Accepted>,
+    make: &MakeHandler,
+    sockets: Sockets,
+) {
     let Ok(runtime) = Runtime::new() else {
         return;
     };
@@ -466,11 +488,17 @@ fn worker(thread: &WorkerThread, mut receiver: UnboundedReceiver<Accepted>, make
             tokio::task::spawn_local(ticker(Rc::clone(&handler), Rc::clone(&draining)));
         }
         while let Some(accepted) = receiver.recv().await {
-            let serving = connection(accepted, Rc::clone(&handler), connections.stopping());
+            let serving = connection(
+                accepted,
+                Rc::clone(&handler),
+                Rc::clone(&connections),
+                sockets.clone(),
+            );
             tokio::task::spawn_local(connections.track(serving));
         }
         // The server is stopping: no more ticks, each connection closes
-        // once it has given the answer it owes, and then the background
+        // once it has given the answer it owes, each socket once its
+        // running message has finished, with 1001, and then the background
         // work gives back what it holds, before the worker ends.
         draining.set(true);
         connections.stop(DRAIN_GRACE).await;
@@ -487,8 +515,10 @@ fn worker(thread: &WorkerThread, mut receiver: UnboundedReceiver<Accepted>, make
 async fn connection(
     accepted: Accepted,
     handler: Rc<dyn Handler>,
-    stopping: LocalFuture<'static, ()>,
+    connections: Rc<Tracked>,
+    sockets: Sockets,
 ) {
+    let stopping = connections.stopping();
     let Accepted {
         stream,
         peer,
@@ -504,14 +534,31 @@ async fn connection(
     // Told of each request as hyper has read its head.
     let begun = Rc::new(tokio::sync::Notify::new());
     let begins = Rc::clone(&begun);
-    let service = service_fn(move |request: hyper::Request<Incoming>| {
+    let service = service_fn(move |mut request: hyper::Request<Incoming>| {
         begins.notify_one();
         let handler = Rc::clone(&handler);
+        let connections = Rc::clone(&connections);
+        let sockets = sockets.clone();
         async move {
+            // A `GET` asking to upgrade to a WebSocket (area 7, "Opening
+            // the socket"): the connection, once the runtime lets it
+            // through, and a place for it under the server's limit, taken
+            // now and given back unless it opens. A server stopping
+            // opens no more.
+            let asks = request.method() == hyper::Method::GET
+                && request
+                    .headers()
+                    .get_all(hyper::header::UPGRADE)
+                    .iter()
+                    .any(|value| value.as_bytes().eq_ignore_ascii_case(b"websocket"));
+            let upgrade = asks.then(|| hyper::upgrade::on(&mut request));
+            let held = (asks && !connections.stopped())
+                .then(|| sockets.reserve())
+                .flatten();
             // A body that can't be read in time, or at all, ends the
             // connection without an answer.
             let takes_stream = handler.streams(request.uri().path());
-            let request = if takes_stream {
+            let mut request = if takes_stream {
                 streamed(request, Some(peer))
             } else {
                 let Some(request) = read(request, Some(peer)).await else {
@@ -519,8 +566,29 @@ async fn connection(
                 };
                 request
             };
+            if asks {
+                request.socket = match held {
+                    Some(_) => jadpo_runtime::socket::Socket::Room,
+                    None => jadpo_runtime::socket::Socket::Full,
+                };
+            }
             let body = request.stream.clone();
-            let response = handler.handle(request).await;
+            let mut response = handler.handle(request).await;
+            if let (Some(upgrade), Some(held)) = (upgrade, held)
+                && response.status == 101
+                && let Some(socketed) = response.socket.take()
+                && let jadpo_runtime::socket::Socketed::Opened(opened) = *socketed
+            {
+                let handler = Rc::clone(&handler);
+                let holding = Rc::clone(&connections);
+                tokio::task::spawn_local(connections.track(async move {
+                    if let Ok(upgraded) = upgrade.await {
+                        let io = TokioIo::new(upgraded);
+                        let timers = crate::socket::Timers::default();
+                        crate::socket::hold(io, handler, opened, holding, (timers, held)).await;
+                    }
+                }));
+            }
             // What an upload's client is still sending is read and thrown
             // away, up to a bound, so it reads the answer rather than a
             // broken connection.
@@ -540,7 +608,8 @@ async fn connection(
         .keep_alive(true)
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_TIMEOUT)
-        .serve_connection(TokioIo::new(Stalled::new(stream)), service);
+        .serve_connection(TokioIo::new(Stalled::new(stream)), service)
+        .with_upgrades();
     let mut serving = std::pin::pin!(serving);
     if unless(serving.as_mut(), stopping).await.is_some() {
         return;
@@ -781,6 +850,7 @@ async fn read(request: hyper::Request<Incoming>, peer: Option<SocketAddr>) -> Op
         address: peer.map(|peer| peer.ip().to_string()),
         too_large,
         stream: None,
+        socket: jadpo_runtime::socket::Socket::Unheld,
     })
 }
 
@@ -859,6 +929,7 @@ fn streamed(request: hyper::Request<Incoming>, peer: Option<SocketAddr>) -> Requ
             body: tokio::sync::Mutex::new(body),
             started: tokio::time::Instant::now(),
         }))),
+        socket: jadpo_runtime::socket::Socket::Unheld,
     }
 }
 

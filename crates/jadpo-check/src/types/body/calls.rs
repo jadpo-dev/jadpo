@@ -496,6 +496,17 @@ impl Body<'_> {
         {
             return self.schedule_run(&head, call, callee, &written);
         }
+        // A route test's socket sends a message (area 7, "Sockets in a
+        // route test"; chunk WS1).
+        if let [member] = rest.as_slice()
+            && member == "send"
+            && let Some(Ty::Opaque(name, args)) = self
+                .find(&head)
+                .map(|local| local.ty.strip_nullable().clone())
+            && name == super::request::TEST_SOCKET
+        {
+            return self.socket_send(&first, &args, call, &written);
+        }
         if self.is_local(&head) {
             // Values have no methods.
             self.read(&first);
@@ -1113,6 +1124,55 @@ impl Body<'_> {
                 action,
                 fails,
             },
+        )
+    }
+
+    /// `socket.send(message)` on a route test's socket (area 7, "Sockets
+    /// in a route test"): one message, of the route's `receives:` type, the
+    /// first of `args`; it gives a `Response` carrying the reply's type,
+    /// the second.
+    fn socket_send(
+        &mut self,
+        socket: &ast::NameRef,
+        args: &[Ty],
+        call: &ast::CallExpr,
+        written: &str,
+    ) -> (Ty, CallKind, Reach) {
+        self.read(socket);
+        let given = Self::arguments(call);
+        let (receives, reply) = match args {
+            [receives, reply] => (receives.clone(), reply.clone()),
+            _ => (Ty::Error, Ty::Error),
+        };
+        let message = match given.as_slice() {
+            [only] if only.name().is_none() => only.expr(),
+            _ => None,
+        };
+        let Some(message) = message else {
+            self.args_only(call);
+            let at = self.arg_list_span(call);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TYPE_ARGUMENT_COUNT,
+                    format!("`{written}` takes one message"),
+                )
+                .at(at, format!("{} given", given.len()))
+                .reason(format!(
+                    "`.send(message)` sends one message on the socket, a `{receives}`, and gives what came back for it."
+                ))
+                .next(format!("Write `{written}(message)`")),
+            );
+            return (
+                Ty::Error,
+                CallKind::Effect(written.to_string()),
+                Reach::Unknown,
+            );
+        };
+        self.check(&message, &receives);
+        (
+            Ty::Opaque(super::request::RESPONSE.to_string(), vec![reply]),
+            CallKind::Effect(written.to_string()),
+            Reach::SocketSend,
         )
     }
 

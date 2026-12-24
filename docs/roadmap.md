@@ -196,24 +196,7 @@ touch other crates and pages and may run beside them, and TS2 follows
 TS1. Each chunk turns the fragments of the topics it builds into checked
 examples.
 
-- [ ] **WS1 WebSocket routes, natively** `opus · xhigh`: area 7,
-  "WebSockets" but for channels and Workers; area 8, "A WebSocket stays
-  signed in"; area 13, a route test's `socket { }`. `WEBSOCKET` entries and
-  `route.websocket_invalid`; the upgrade signed in, its `Origin` checked
-  for a cookie and counted as a request, 426 for a plain `GET`; each
-  message's action run in order, its reply or failure frame; repeats by
-  `id`, kept as idempotency keys are; the credential checked again at each
-  message and once a minute; 64 KiB frames, the 90-second silence,
-  `{"type": "ping"}`, the close codes and the 1 MiB queue; the drain on
-  SIGTERM and 10,000 sockets a server; OpenAPI's `x-jadpo-websocket`, the
-  record and its breaking changes; `socket { path: }` and `.send`; the
-  request timeline in `jadpo dev`; interpreted and compiled natively. A
-  route with `subscribe:` stays `toolchain.not_built_yet`. Done when a
-  test's device signs in with a service key, sends a report that runs its
-  action and gets its reply, gets the same reply for a repeated `id`, and
-  is closed with 1008 within a minute of its key being revoked, interpreted
-  and compiled.
-  Rows: area 7, "WebSocket routes"; area 8, "A WebSocket stays signed in".
+- [x] **WS1 WebSocket routes, natively**: [WebSockets](language/07-http.md#websockets), [A WebSocket stays signed in](language/08-identity.md#a-websocket-stays-signed-in), and "WebSocket routes" in [compiler-runtime](compiler-runtime.md).
 - [ ] **WS2 Channels** `opus · xhigh` after WS1: area 12, "Channels";
   area 9, "Who may subscribe to a channel"; area 7, "WebSockets"
   (`subscribe:`, a channel's messages, "When the client reads slowly",

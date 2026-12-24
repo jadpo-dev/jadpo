@@ -1,0 +1,303 @@
+//! Area 7's WebSocket routes (chunk WS1), in the checker: `WEBSOCKET
+//! /path { }` takes `receives:`, an `Input`, and runs an action on each
+//! message, signed in and limited as any route; anything else a route
+//! holds is `route.websocket_invalid`, as is a socket that takes nothing,
+//! receives something other than an `Input` or runs something other than
+//! an action; `subscribe:` is WS2's, and a Workers deployable's sockets
+//! WS3's. A route test opens one with `socket { path: }` and sends it a
+//! message with `.send`, which gives the reply as a `Response`.
+
+use jadpo_db::{Database, Layout};
+
+use crate::support;
+
+const APP: (&str, &str) = (
+    "app.jadpo",
+    "use devices/entities { Hub }\n\napplication {}\n\nprincipal {\n    service: {\n        subject: Hub.name\n    }\n}\n",
+);
+
+const AUTHENTICATION: (&str, &str) = (
+    "authentication.jadpo",
+    "authentication {\n    service_key: {}\n}\n",
+);
+
+const FILES: [(&str, &str); 7] = [
+    (
+        "domains/devices/types/hub_name.jadpo",
+        "type HubName = Text {\n    min_length: 1\n    max_length: 60\n}\n",
+    ),
+    (
+        "domains/devices/entities/hub.jadpo",
+        "use devices/types { HubName }\n\n/// A home's hub.\nentity Hub {\n    id: Uuid\n    name: HubName {\n        unique: true\n    }\n\n    policy: {\n        create: [Access.public]\n        read: [id]\n    }\n}\n",
+    ),
+    (
+        "domains/devices/entities/lamp.jadpo",
+        "use devices/entities { Hub }\n\n/// A lamp.\nentity Lamp {\n    id: Uuid\n    hub_id: Hub.id {\n        on_delete: OnDelete.cascade\n    }\n    on: Bool\n\n    policy: {\n        create: [hub_id]\n        read: [hub_id]\n        update: [hub_id]\n    }\n}\n",
+    ),
+    (
+        "domains/devices/types/lamp_report.jadpo",
+        "/// What a lamp reports.\ntype LampReport = Input {\n    on: Bool\n}\n",
+    ),
+    (
+        "domains/devices/types/lamp_state.jadpo",
+        "/// A lamp's state.\ntype LampState = Output {\n    on: Bool\n}\n",
+    ),
+    (
+        "domains/devices/actions/record_report.jadpo",
+        "use devices/entities { Lamp, LampNotFound }\nuse devices/types { LampReport, LampState }\n\n/// Keeps what a lamp reports.\naction record_report(lamp_id: Lamp.id, input: LampReport) fails LampNotFound -> LampState {\n    var lamp: Lamp = attempt Lamp.update(lamp_id) {\n        set: {\n            on: input.on\n        }\n    }\n    return LampState {\n        on: lamp.on\n    }\n}\n",
+    ),
+    (
+        "domains/devices/queries/lamp_view.jadpo",
+        "use devices/entities { Lamp, LampNotFound }\nuse devices/types { LampState }\n\n/// A lamp's state.\nquery lamp_view(lamp_id: Lamp.id) fails LampNotFound -> LampState {\n    var lamp: Lamp = attempt Lamp.get(lamp_id)\n    return LampState {\n        on: lamp.on\n    }\n}\n",
+    ),
+];
+
+const ROUTE_PATH: &str = "domains/devices/routes/lamps.jadpo";
+const TEST_PATH: &str = "domains/devices/routes/lamps.test.jadpo";
+
+/// The lamps' routes, the socket holding `items`.
+fn route(items: &str) -> String {
+    format!(
+        "use devices/entities {{ Lamp }}\nuse devices/types {{ LampReport, LampState }}\nuse devices/actions {{ record_report }}\nuse devices/queries {{ lamp_view }}\n\n/// Lamps.\nroutes Lamps {{\n    prefix: /lamps\n\n    /// A lamp's live connection.\n    WEBSOCKET /{{lamp: Lamp.id}}/live {{\n{items}    }}\n}}\n"
+    )
+}
+
+const SOCKET: &str = "        receives: LampReport\n        run: record_report(lamp, input)\n";
+
+fn problems(files: &[(&str, &str)]) -> Vec<String> {
+    problems_in(APP, files)
+}
+
+fn problems_in(app: (&str, &str), files: &[(&str, &str)]) -> Vec<String> {
+    let db = Database::default();
+    let mut all: Vec<(&str, &str)> = vec![app, AUTHENTICATION];
+    all.extend_from_slice(&FILES);
+    all.extend_from_slice(files);
+    let project = support::project_with_migrated_records(&db, Layout::Project, &all, &[]);
+    jadpo_check::check(&db, project)
+        .iter()
+        .filter(|d| d.rule.id != "record.out_of_date")
+        .map(|d| {
+            let path = d
+                .primary
+                .as_ref()
+                .map_or("", |label| label.span.path.as_str());
+            format!("{path} {}: {}", d.rule.id, d.message)
+        })
+        .collect()
+}
+
+const NONE: &[&str] = &[];
+
+const TEST: &str = "use devices/entities { Hub, Lamp }\nuse devices/types { LampReport, LampState }\n\ntest \"a lamp's report is kept and answered\" {\n    var hub: Hub = make.Hub {\n        name: \"Hallway\"\n    }\n    var lamp: Lamp = make.Lamp {\n        hub_id: hub.id\n        on: false\n    }\n    var live: TestSocket = socket {\n        path: \"/lamps/{lamp}/live\"\n        params: {\n            lamp: lamp.id\n        }\n        as: Principal.service(hub)\n    }\n    var response: Response = live.send(LampReport {\n        on: true\n    })\n    assert response.status == 200\n    assert response.output == LampState {\n        on: true\n    }\n}\n";
+
+/// A socket route and a route test that opens it and sends it a message
+/// check clean.
+#[test]
+fn a_socket_route_and_its_test_check_clean() {
+    assert_eq!(
+        problems(&[(ROUTE_PATH, &route(SOCKET)), (TEST_PATH, TEST)]),
+        NONE
+    );
+    // Signed in and limited as any route.
+    assert_eq!(
+        problems(&[(
+            ROUTE_PATH,
+            &route(&format!(
+                "        authentication: RouteAuthentication.none\n        rate_limit: {{\n            requests: 600\n            within: 1m\n        }}\n{SOCKET}"
+            ))
+        )]),
+        NONE
+    );
+}
+
+/// What only a request holds is `route.websocket_invalid`, `input:` with
+/// the `receives:` it means suggested.
+#[test]
+fn a_socket_holds_only_what_a_socket_takes() {
+    let found = problems(&[(
+        ROUTE_PATH,
+        &route("        input: LampReport\n        run: record_report(lamp, input)\n"),
+    )]);
+    assert_eq!(
+        found,
+        [format!(
+            "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` can't hold `input:`"
+        )]
+    );
+    for item in [
+        "output: LampState",
+        "status: SuccessStatus.created",
+        "settle: none",
+        "confirm: Confirmation.passkey",
+        "cache: immutable",
+    ] {
+        let found = problems(&[(ROUTE_PATH, &route(&format!("        {item}\n{SOCKET}")))]);
+        let written = item.split(':').next().expect("an item");
+        assert_eq!(
+            found,
+            [format!(
+                "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` can't hold `{written}:`"
+            )],
+            "{item}"
+        );
+    }
+}
+
+/// A socket that takes nothing, receives what isn't an `Input`, runs a
+/// query, or runs nothing at all.
+#[test]
+fn a_socket_takes_an_input_and_runs_an_action() {
+    assert_eq!(
+        problems(&[(ROUTE_PATH, &route(""))]),
+        [format!(
+            "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` takes no message and hears no channel"
+        )]
+    );
+    assert_eq!(
+        problems(&[(
+            ROUTE_PATH,
+            &route("        receives: LampState\n        run: record_report(lamp, input)\n")
+        )]),
+        [format!(
+            "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` receives `LampState`, which isn't an `Input`"
+        )]
+    );
+    assert_eq!(
+        problems(&[(
+            ROUTE_PATH,
+            &route("        receives: LampReport\n        run: lamp_view(lamp)\n")
+        )]),
+        [format!(
+            "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` runs `lamp_view`, which is a query"
+        )]
+    );
+    assert_eq!(
+        problems(&[(ROUTE_PATH, &route("        receives: LampReport\n"))]),
+        [format!(
+            "{ROUTE_PATH} route.run_required: `WEBSOCKET /lamps/{{lamp}}/live` doesn't say what it runs"
+        )]
+    );
+}
+
+/// `subscribe:` is WS2's.
+#[test]
+fn a_channel_isnt_built_yet() {
+    let found = problems(&[(
+        ROUTE_PATH,
+        &route(&format!("        subscribe: lamp_changes\n{SOCKET}")),
+    )]);
+    assert_eq!(
+        found,
+        [format!(
+            "{ROUTE_PATH} toolchain.not_built_yet: `WEBSOCKET /lamps/{{lamp}}/live`'s `subscribe:` isn't built yet"
+        )]
+    );
+}
+
+/// A socket's upgrade is a `GET`, so a `GET` of the same path overlaps it.
+#[test]
+fn a_get_of_a_sockets_path_overlaps_it() {
+    let routes = route(&format!(
+        "{SOCKET}    }}\n\n    /// The lamp's state.\n    GET /{{lamp: Lamp.id}}/live {{\n        output: LampState\n        run: lamp_view(lamp)\n"
+    ));
+    let found = problems(&[(ROUTE_PATH, &routes)]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("route.path_overlap"), "{found:?}");
+}
+
+/// A route test's socket holds a path and who it is signed in as, and is
+/// sent one message, of the type the route receives.
+#[test]
+fn a_test_socket_is_opened_on_a_socket_and_sent_what_it_receives() {
+    let socket_test = |opened: &str, sent: &str| {
+        format!(
+            "use devices/entities {{ Hub, Lamp }}\nuse devices/types {{ LampReport, LampState }}\n\ntest \"a socket\" {{\n    var hub: Hub = make.Hub {{\n        name: \"Hallway\"\n    }}\n    var lamp: Lamp = make.Lamp {{\n        hub_id: hub.id\n        on: false\n    }}\n    var live: TestSocket = socket {{\n{opened}    }}\n    var response: Response = live.send({sent})\n    assert response.status == 200\n}}\n"
+        )
+    };
+    let report = "LampReport {\n        on: true\n    }";
+    let path = "        path: \"/lamps/{lamp}/live\"\n        params: {\n            lamp: lamp.id\n        }\n";
+    let only = |found: Vec<String>, rule: &str| -> Vec<String> {
+        found
+            .into_iter()
+            .filter(|problem| problem.contains(&format!(" {rule}: ")))
+            .collect()
+    };
+    assert_eq!(
+        only(
+            problems(&[
+                (ROUTE_PATH, &route(SOCKET)),
+                (
+                    TEST_PATH,
+                    &socket_test(&format!("{path}        method: HttpMethod.get\n"), report)
+                ),
+            ]),
+            "semantic.request_invalid"
+        ),
+        [format!(
+            "{TEST_PATH} semantic.request_invalid: `method` isn't something a socket holds"
+        )]
+    );
+    assert_eq!(
+        only(
+            problems(&[
+                (ROUTE_PATH, &route(SOCKET)),
+                (
+                    TEST_PATH,
+                    &socket_test("        path: \"/lamps\"\n", report)
+                ),
+            ]),
+            "semantic.request_route_unknown"
+        ),
+        [format!(
+            "{TEST_PATH} semantic.request_route_unknown: No route answers `WEBSOCKET /lamps`"
+        )]
+    );
+    assert_eq!(
+        only(
+            problems(&[
+                (ROUTE_PATH, &route(SOCKET)),
+                (
+                    TEST_PATH,
+                    &socket_test(path, &format!("{report}, {report}"))
+                ),
+            ]),
+            "type.argument_count"
+        ),
+        [format!(
+            "{TEST_PATH} type.argument_count: `live.send` takes one message"
+        )]
+    );
+    let mistyped = problems(&[
+        (ROUTE_PATH, &route(SOCKET)),
+        (
+            TEST_PATH,
+            &socket_test(path, "LampState {\n        on: true\n    }"),
+        ),
+    ]);
+    assert!(
+        mistyped
+            .iter()
+            .any(|problem| problem.contains("LampState") && problem.contains("LampReport")),
+        "{mistyped:?}"
+    );
+}
+
+/// A Worker holds a socket in a Durable Object, which is WS3's.
+#[test]
+fn a_socket_on_workers_isnt_built_yet() {
+    let app = APP.1.replace(
+        "application {}",
+        "application {\n    deployables: {\n        edge: {\n            serves: [main]\n            target: Target.wasm\n        }\n    }\n}",
+    );
+    let found: Vec<String> = problems_in((APP.0, &app), &[(ROUTE_PATH, &route(SOCKET))])
+        .into_iter()
+        .filter(|problem| problem.contains("toolchain.not_built_yet"))
+        .collect();
+    assert_eq!(
+        found,
+        [format!(
+            "{ROUTE_PATH} toolchain.not_built_yet: `WEBSOCKET /lamps/{{lamp}}/live` isn't built yet on Workers"
+        )]
+    );
+}

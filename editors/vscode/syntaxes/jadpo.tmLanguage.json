@@ -211,7 +211,7 @@
     },
     "route-entry": {
       "comment": "`GET /items/{item_id: Item.id}/complete { ... }`: after an HTTP method a `/` starts a path.",
-      "begin": "\\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\\b\\s*(?=/(?!/))",
+      "begin": "\\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|WEBSOCKET)\\b\\s*(?=/(?!/))",
       "end": "(?![/\\w\\-.~{])",
       "beginCaptures": {
         "1": {

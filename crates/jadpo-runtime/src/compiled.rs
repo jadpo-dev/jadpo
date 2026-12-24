@@ -1295,6 +1295,14 @@ pub async fn request(
         .map_err(Stop::Fault)
 }
 
+/// `socket.send(message)` on a route test's socket (area 7, "Sockets in a
+/// route test"; chunk WS1): the message answered as its route answers one.
+pub async fn socket_send(cx: &mut Ctx<'_>, p: &Program, socket: Value, message: Value) -> Ran {
+    crate::http::socket_send(&p.app(), p, cx, &socket, &message)
+        .await
+        .map_err(Stop::Fault)
+}
+
 /// A route test's `request { link: }`, `args` the link and the `Range` it
 /// sends, if it sends one (area 13).
 pub async fn download(cx: &mut Ctx<'_>, p: &Program, args: Vec<Value>) -> Ran {

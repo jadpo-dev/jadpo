@@ -2300,6 +2300,12 @@ pub struct RoutePlan {
     /// good ([`CACHE_IMMUTABLE`]; chunk G3).
     #[serde(default)]
     pub immutable: bool,
+    /// A `WEBSOCKET` route (area 7, "WebSockets"): its `GET` asks to
+    /// become a socket, and each message the client sends on it runs
+    /// its action as a write's request does, `input` its `data`. Its
+    /// `method` is `GET`, which its upgrade is.
+    #[serde(default)]
+    pub socket: bool,
     /// For a `GET` that runs a query with `cache:` (area 5, "Caches"):
     /// where its answers are kept, unless a request carries a newer
     /// revision (area 6, "Where a read comes from"; chunk Q9).
@@ -2343,11 +2349,45 @@ impl RoutePlan {
         path_text(&self.segments)
     }
 
-    /// `POST /todos`.
+    /// `POST /todos`, or `WEBSOCKET /lamps/{lamp}/live`.
     pub fn label(&self) -> String {
-        format!("{} {}", self.method.word(), self.path())
+        let word = if self.socket {
+            WEBSOCKET
+        } else {
+            self.method.word()
+        };
+        format!("{word} {}", self.path())
     }
 }
+
+/// What a WebSocket route is written with in place of a method (area 7,
+/// "WebSockets"), and what its label and its record say.
+pub const WEBSOCKET: &str = "WEBSOCKET";
+
+/// The code a `WEBSOCKET` route answers a plain `GET` with, 426 (area 7,
+/// "Opening the socket").
+pub const UPGRADE_REQUIRED: &str = "upgrade_required";
+
+/// The most a socket's message may hold, either way (area 7, "The
+/// messages"): one text frame of 64 KiB, refused before it is read.
+pub const SOCKET_FRAME_LIMIT: usize = 64 * 1024;
+
+/// How much a socket's outgoing messages may queue before the client is
+/// closed for reading too slowly (area 7, "When the client reads slowly").
+pub const SOCKET_QUEUE_LIMIT: usize = 1024 * 1024;
+
+/// How long a socket may stay silent before it is closed (area 7,
+/// "Keeping it open"): the client sends something at least every 60
+/// seconds.
+pub const SOCKET_SILENCE_MS: u64 = 90_000;
+
+/// How often an open socket's caller is checked again when it sends
+/// nothing (area 7, "Staying signed in").
+pub const SOCKET_CHECK_MS: u64 = 60_000;
+
+/// The most sockets one native server holds, apart from its HTTP
+/// connections (area 7, "Where it runs"); an upgrade past it answers 503.
+pub const SOCKET_SERVER_LIMIT: usize = 10_000;
 
 /// A path as written in a route, its placeholders by name: `/todos/{todo_id}`.
 pub fn path_text(segments: &[Segment]) -> String {

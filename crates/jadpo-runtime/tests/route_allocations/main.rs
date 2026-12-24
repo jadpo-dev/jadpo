@@ -44,6 +44,7 @@ fn route(method: HttpMethod, path: &str, run: Run) -> RoutePlan {
         stream: false,
         sends: None,
         immutable: false,
+        socket: false,
         links: false,
         keys: None,
         args: Vec::new(),

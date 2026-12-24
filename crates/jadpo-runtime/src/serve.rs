@@ -206,6 +206,17 @@ impl Serving {
         response
     }
 
+    /// Whether the caller of a socket whose messages are sent as `request`
+    /// is still signed in, on the version being served now (area 7,
+    /// "Staying signed in"): the close to end it with when it isn't. A
+    /// host asks once a minute of a socket that sends nothing; each
+    /// message is looked up as it is answered.
+    pub async fn check(&self, request: &Request) -> Option<crate::socket::Close> {
+        let program = self.program();
+        let app = program.app();
+        crate::http::socket_check(&app, program.as_ref(), self.host.as_ref(), request).await
+    }
+
     /// The runtime's tick on the version being served now, at the host's
     /// time: what it did, or `None` on a host without a clock.
     pub fn tick(&self) -> LocalFuture<'static, Option<Ticked>> {
@@ -301,6 +312,7 @@ mod tests {
                 stream: false,
                 sends: None,
                 immutable: false,
+                socket: false,
                 links: false,
                 keys: None,
                 args: Vec::new(),

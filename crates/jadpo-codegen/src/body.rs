@@ -1178,6 +1178,25 @@ impl Emitter<'_> {
                 )
             }
             Callee::Batch(op) => self.batch(id, *op, args),
+            // A message on a route test's socket (area 7, "Sockets in a
+            // route test"; chunk WS1).
+            Callee::SocketSend => {
+                let [Some(socket), Some(message)] = args else {
+                    let defect = self.defect("a socket's message with no socket", id);
+                    return quote!({ #defect });
+                };
+                let socket = self.expr(*socket);
+                let message = self.expr(*message);
+                self.waited(
+                    id,
+                    vec![
+                        quote!(let socket = #socket;),
+                        quote!(let message = #message;),
+                    ],
+                    quote!(rt::socket_send(cx, p, socket, message).await),
+                    false,
+                )
+            }
             Callee::AdvanceClock => {
                 let [Some(arg)] = args else {
                     let defect = self.defect("a clock moved by nothing", id);

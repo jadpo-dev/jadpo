@@ -645,6 +645,10 @@ pub enum Callee {
     /// `clock.advance(duration)` in a test (area 13, "Controlling time"):
     /// the test's clock moved on.
     AdvanceClock,
+    /// `socket.send(message)` on a route test's socket (area 7, "Sockets
+    /// in a route test"; chunk WS1): its two values the `TestSocket` and
+    /// the message, answered as the socket's route answers a message.
+    SocketSend,
     /// `schedule.run()` in a test (area 13, "Kinds of test"; chunk 6.2c):
     /// the schedule run once at the test's clock, its action called with
     /// nothing as the system with no tenant.
@@ -774,6 +778,7 @@ impl Callee {
             | Callee::GrantDisconnect { .. }
             | Callee::FakeGrant { .. }
             | Callee::AdvanceClock
+            | Callee::SocketSend
             | Callee::Translation(_)
             | Callee::Prompt(_)
             | Callee::Generate { .. }

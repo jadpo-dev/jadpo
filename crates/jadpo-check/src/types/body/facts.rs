@@ -100,6 +100,9 @@ pub(crate) enum Reach {
     GrantDisconnect(String),
     /// `clock.advance(duration)` in a test (area 13).
     AdvanceClock,
+    /// `socket.send(message)` on a route test's socket (area 7, "Sockets
+    /// in a route test"; chunk WS1).
+    SocketSend,
     /// `telemetry.<metric>.add(...)` and its kin, or `telemetry.note(...)`
     /// (area 16; chunk O1): what it records, its labels or attributes in
     /// the order their arguments are written.

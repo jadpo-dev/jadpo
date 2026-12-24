@@ -199,6 +199,17 @@ async fn walked(
                         jadpo_runtime::boxed(|| schedule(program, ctx, action, at.0, caught)).await
                     }
                     Target::AdvanceClock => advance(ctx, &args, at.0),
+                    Target::SocketSend => {
+                        let app = program.app();
+                        let (socket, message) = match args.as_slice() {
+                            [socket, message] => (socket, message),
+                            _ => (&Value::None, &Value::None),
+                        };
+                        let sent = jadpo_runtime::boxed(|| {
+                            jadpo_runtime::http::socket_send(&app, program, ctx, socket, message)
+                        });
+                        sent.await.map_err(Stop::Fault)
+                    }
                     effect => store(program, ctx, effect, args, at.0).await,
                 };
                 // What a test's step emitted is delivered before its next
@@ -378,7 +389,8 @@ fn store<'a, 'p: 'a>(
             | Target::Stream
             | Target::Embed
             | Target::Schedule(_)
-            | Target::AdvanceClock => None,
+            | Target::AdvanceClock
+            | Target::SocketSend => None,
         };
         let Some(op) = op else {
             let what = match target {
@@ -403,7 +415,8 @@ fn store<'a, 'p: 'a>(
                 | Target::Stream
                 | Target::Embed
                 | Target::Schedule(_)
-                | Target::AdvanceClock => "a call run as a read",
+                | Target::AdvanceClock
+                | Target::SocketSend => "a call run as a read",
             };
             return Err(Stop::Fault(
                 ctx.fault(FaultKind::Defect(what.to_string()), at),

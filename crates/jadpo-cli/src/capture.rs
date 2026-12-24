@@ -710,9 +710,11 @@ impl<'a> Known<'a> {
         jadpo_check::routes::GroupModel,
         jadpo_check::routes::RouteModel,
     )> {
+        // A socket's message isn't written as a `request { }` (area 7,
+        // "Sockets in a route test").
         self.groups
             .routes()
-            .find(|(_, route)| route.label() == label)
+            .find(|(_, route)| !route.socket && route.label() == label)
             .map(|(group, route)| (group.clone(), route.clone()))
     }
 

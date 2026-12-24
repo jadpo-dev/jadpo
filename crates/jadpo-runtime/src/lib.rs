@@ -171,6 +171,7 @@ pub mod search;
 pub mod serve;
 pub mod sigv4;
 pub mod slots;
+pub mod socket;
 pub mod spans;
 mod started;
 pub mod statements;

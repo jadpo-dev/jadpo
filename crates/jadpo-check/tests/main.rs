@@ -153,6 +153,7 @@ mod served_openapi;
 mod sets_maps;
 mod setting_move;
 mod signed;
+mod sockets;
 mod software;
 mod soundness;
 mod standard_literals;

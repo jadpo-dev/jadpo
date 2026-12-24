@@ -100,6 +100,7 @@ fn table() -> RouteTable {
         stream: false,
         sends: None,
         immutable: false,
+        socket: false,
         links: false,
         keys: None,
         args: Vec::new(),

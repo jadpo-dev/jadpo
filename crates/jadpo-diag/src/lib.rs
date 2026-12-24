@@ -1183,6 +1183,8 @@ rules! {
         "A route's `status:` isn't a `SuccessStatus`";
     ROUTE_STREAM_INVALID: "route.stream_invalid", area 7, Error, Agent,
         "A route that streams a model's answer says another `status:` or waits with `settle:`";
+    ROUTE_WEBSOCKET_INVALID: "route.websocket_invalid", area 7, Error, Agent,
+        "A `WEBSOCKET` route takes no message and hears no channel, takes something other than an `Input`, runs something other than an action, or holds an item a socket doesn't take";
     RUNS_UNAVAILABLE: "runs.unavailable", area 14, Error, Human,
         "The app's unfinished runs couldn't be read from their database, because it can't be reached or has no table for them yet";
     SCHEDULE_EVERY_INVALID: "schedule.every_invalid", area 12, Error, Agent,
@@ -1362,7 +1364,7 @@ rules! {
     SYNTAX_EXPECTED_EXPRESSION: "syntax.expected_expression", area 3, Error, Agent,
         "A value is missing where one is needed";
     SYNTAX_EXPECTED_HTTP_METHOD: "syntax.expected_http_method", area 7, Error, Agent,
-        "A route is written with a word other than `GET`, `POST`, `PUT`, `PATCH` or `DELETE`";
+        "A route is written with a word other than `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `WEBSOCKET`";
     SYNTAX_EXPECTED_NAME: "syntax.expected_name", area 1, Error, Agent,
         "A name is missing, or a reserved word stands where a name is needed";
     SYNTAX_EXPECTED_STATEMENT: "syntax.expected_statement", area 3, Error, Agent,

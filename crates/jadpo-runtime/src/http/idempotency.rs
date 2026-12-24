@@ -567,6 +567,7 @@ mod tests {
             stream: false,
             sends: None,
             immutable: false,
+            socket: false,
             links: false,
             keys: Some("main".into()),
             args: Vec::new(),

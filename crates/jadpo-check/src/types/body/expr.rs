@@ -1701,6 +1701,14 @@ impl Body<'_> {
         {
             return self.request(record);
         }
+        // `socket { ... }` in a route test (area 7, "Sockets in a route
+        // test").
+        if let Some(Expr::NameRef(head)) = record.expr()
+            && text(&head) == "socket"
+            && self.find("socket").is_none()
+        {
+            return self.socket(record);
+        }
         // `make.Todo { ... }`, a data builder (area 13).
         if let Some(head) = record.expr()
             && let Some((first, rest)) = dotted(&head)

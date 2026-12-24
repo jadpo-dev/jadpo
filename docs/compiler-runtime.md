@@ -6990,6 +6990,46 @@ the body is dropped. `JsonHttp::stream` hands over a success's body as it comes;
 (`http::route_test`), giving `pieces` and `code`. The `ai` fake answers a
 stream from its script in the driver's own form (`stream::faked`).
 
+**WebSocket routes** (area 7, "WebSockets"; area 8, "A WebSocket stays
+signed in"). The checker reads a `WEBSOCKET` entry in `routes::socket` into
+a `RouteModel` with `method: Get` and `socket: true`, `input` its
+`receives:` and `output` each message's reply, so the trie, the overlap
+check, the record (`WEBSOCKET /path`, `receives`, `reply`), the
+acceptances and OpenAPI (`x-jadpo-websocket`, a `GET` answering 101) read
+it as a route; `RoutePlan::socket` carries it to the runtime, and a
+`Target.wasm` deployable serving one is `toolchain.not_built_yet`
+(`deployables::sockets_on_workers`). The protocol is
+`jadpo_runtime::socket`, free of any host: the handshake
+(`handshake`, `accept`, SHA-1 from `jadpo_value::hash`), what a message
+reads as (`read`: `{"id", "data"}` or `{"type": "ping"}`), the request a
+message becomes (`request`: the upgrade's headers less the handshake's,
+`Idempotency-Key` its `id`, its `data` the body, `Request::socket` set to
+`Socket::Message`), the frame a response becomes (`reply`) and the close
+codes (`Close`). The HTTP component answers an upgrade in `route_request`
+before anything else (426, 400, or 503 when the host found no place,
+`Socket::Full`), then signs it in, limits it and reads its placeholders
+as a `GET`'s, and answers 101 with `Response::socket` holding
+`Socketed::Opened`, the route and the request each message is made from.
+Each message then goes through `route_request` again: a write's
+idempotency, its own sign-in (a cookie's `Origin` checked by
+`identity::origin_holds` at the upgrade and each message), its rate limit
+and its action; a refusal at sign-in carries the close it gives
+(`Close::for_refusal`). `http::socket_check` is the minute's lookup, the
+credential alone, under the route's deadline. The native host holds the
+socket (`jadpo_host_native::socket`): hyper's upgrade hands the
+connection to `hold`, a task on the worker's thread tracked with the
+connection, which reads frames (`Reader`: the 64 KiB limit read from each
+frame's head before its payload, masks, fragments and control frames),
+runs one message at a time through the handler while it writes, queues
+what it sends (`Outgoing`, past 1 MiB a 1013), runs `Handler::check` a
+minute after the last lookup, closes after 90 seconds of silence, and on
+the server's stop lets the running message finish and closes with 1001
+within the drain. `Sockets` counts them across the workers, 10,000 at
+most. A route test's `socket { }` is checked in `types::body::request`
+and gives an opaque `TestSocket`; `.send` is `Callee::SocketSend`,
+`http::socket_test` and `http::socket_send` in both executors, the second
+making a message's request from the socket's record.
+
 **Embeddings and recordings** (area 21). The checker reads `embedding_dimensions:` into
 `ai::AiSettings` and checks `ai.embed` and `ai.embed_all`
 (`types::body::embed`) as outside calls with three construction-style
