@@ -55,7 +55,8 @@ it in `app.jadpo`.
 | The surface | `surface.jadpo_record`, generated and readable, pointing at each file; `jadpo package show` |
 | Connecting | `connections:` in `app.jadpo`; built-in drivers are configured there, never packaged |
 | Calling | `couriers.bookings.create(request)` and package actions such as `stripe.start_subscription(...)`, from actions only, failures mapped at the call |
-| Decoding | The package declares how values are written on the wire; the runtime decodes; the app translates |
+| [Decoding](#decoding) ▲ partly | The package declares how values are written on the wire; the runtime decodes; the app translates |
+| [Quantities and money sent as bare numbers](#quantities-and-money-sent-as-bare-numbers) ○ not built | A quantity as a number in the unit `unit:` names; money as a decimal number of major units, never rounded |
 | Package code | No state; package actions call only their own API; events only about the outside world; polls |
 | Several calls in order | Each step recorded before it is sent, replayed on a rerun, stopped as `diverged` on any difference |
 | Receiving | Webhooks, replies, handshakes and queues, each arriving as an event |
@@ -3857,9 +3858,10 @@ public type Parcel = Object {
 <!-- topic: decoding -->
 
 Providers often send values in odd forms: a date as Unix seconds, a
-number as text, money as a whole number of pence. Decoding turns these
-into proper typed values, so your code only ever sees an `Instant`, a
-`Decimal` or `Money`. The package declares how each value is written on
+number as text, money as a whole number of pence, a temperature as a bare
+number of degrees. Decoding turns these into proper typed values, so your
+code only ever sees an `Instant`, a `Decimal`, `Money` or a
+`Temperature`. The package declares how each value is written on
 the wire, and the runtime decodes it.
 
 Decoding is one of two kinds of conversion. To tell which one you need,
@@ -3919,7 +3921,7 @@ public resource tracking {
 
 | Written | On | Means |
 |---|---|---|
-| `wire: Wire.x` | A field | One of the built-in encodings: Unix seconds and milliseconds, ISO dates, numbers as text, joined lists, base64, JSON inside a string, money in minor units. A fixed list extended by Jadpo releases |
+| `wire: Wire.x` | A field | One of the built-in encodings: Unix seconds and milliseconds, ISO dates, numbers as text, a quantity as a number in a named unit, money in minor or major units, durations as seconds, percentages as numbers, joined lists, base64, JSON inside a string. A fixed list extended by Jadpo releases |
 | `decode:` and `encode:` | A field | A pure function pair from the package's own `libraries/`, for anything else; checked to round-trip at publish |
 | `wire_output:` and `decode:` | An operation | The response as sent, and a pure function turning it into `output:`; run over every recorded response at publish |
 | `output: Bytes` | An operation | The answer's whole body is the value, whatever it holds, as a provider that answers with a file sends it: a PDF, an image ([An answer read whole](#an-answer-read-whole)) |
@@ -4050,21 +4052,80 @@ and `part_of_day: SlotWindow.after_noon`, and `{"ok": false, "error": {"code":
 
 ### The built-in encodings: `wire:`
 
-A field names one of these eleven built-in encodings with `wire:`:
+A field names one of these sixteen built-in encodings with `wire:`:
 
 | `wire:` | On a field of | The provider sends |
 |---|---|---|
-| `Wire.unix_seconds` | `Instant` | A whole number of seconds since 1970: `1792400400` |
+| `Wire.unix_seconds` | `Instant` | A number of seconds since 1970: `1792400400`, or `1792400400.25` with a fraction; written whole |
 | `Wire.unix_milliseconds` | `Instant` | A whole number of milliseconds since 1970 |
 | `Wire.iso_8601` | `Instant` | ISO 8601 text with any offset from UTC, `"2026-10-19T10:00:00+01:00"`; written in UTC |
 | `Wire.day_month_year` | `CalendarDate` | `"19/10/2026"` |
+| `Wire.hours_minutes` | `LocalTime` | `"07:30"`, a time to the minute |
+| `Wire.seconds` | `Duration` | A number of seconds: `3600`, `1.5` |
+| `Wire.milliseconds` | `Duration` | A whole number of milliseconds: `250` |
 | `Wire.text` | `Int`, `Decimal` | The number as text: `"3"`, `"2.50"` |
 | `Wire.number` | `Int`, `Decimal` | A JSON number, every place written kept: `2.50` |
+| `Wire.number` or `Wire.text`, with `unit:` | A quantity | The number in the unit `unit:` names, as a JSON number or as text: `21.5` for `unit: TemperatureUnit.celsius` ([A quantity in a named unit](#a-quantity-in-a-named-unit-unit)) |
+| `Wire.number` or `Wire.text` | `Money` whose type fixes its `currency:` | The amount in major units, as a JSON number or as text: `12.50`, `"12.50"` ([Money in major units](#money-in-major-units)) |
+| `Wire.number` or `Wire.text` | `Bool` | `1` or `0`; `"true"` or `"false"` in any case, written in lower case |
+| `Wire.percent` | `Percentage` | A JSON number of percent: `85` is 85% |
+| `Wire.decimal_fraction` | `Percentage` | A JSON number of the fraction: `0.85` is 85% |
 | `Wire.comma_separated` | A list of text, numbers or an enum's plain variants | One text, joined by commas: `"fragile,heavy"` |
 | `Wire.base64` | `Text` | The Base64 of its UTF-8 |
 | `Wire.json_text` | Anything | Its JSON, inside a string |
 | `Wire.minor_units` | `Money` whose type fixes its `currency:` | A whole number of the currency's minor units: `1250` |
 | `Wire.xml_text` | One value, in a reply its provider takes as XML | The value as its element's text rather than an attribute ([Replies in XML](#replies-in-xml)) |
+
+> The encodings for a quantity, money in major units, a `Bool`, a
+> `Duration`, a `Percentage` and a `LocalTime`, and a fraction in
+> `Wire.unix_seconds`, aren't built yet
+> ([What is built](#what-is-built)).
+
+Devices and many services send readings as bare numbers. A thermostat
+that reports `{"ts": 1792400400, "temp_c": 21.5, "heating": 1,
+"battery": 85}` is read with no code of the package's own:
+
+```jadpo fragment
+// shared/providers/acme_heating/v1/types/room_reading.jadpo
+/// What a thermostat reports about its room.
+public type RoomReading = Object {
+    taken_at: Instant {
+        wire: Wire.unix_seconds
+        wire_name: "ts"
+    }
+    temperature: RoomTemperature {
+        wire: Wire.number
+        unit: TemperatureUnit.celsius
+        wire_name: "temp_c"
+    }
+    heating: Bool {
+        wire: Wire.number
+    }
+    battery: BatteryLevel {
+        wire: Wire.percent
+    }
+}
+
+// shared/providers/acme_heating/v1/types/room_temperature.jadpo
+/// A room's temperature, as far as a thermostat can read it.
+public type RoomTemperature = Temperature {
+    min: -20degC
+    max: 50degC
+}
+
+// shared/providers/acme_heating/v1/types/battery_level.jadpo
+/// How much charge a thermostat's battery has left.
+public type BatteryLevel = Percentage {
+    min: 0%
+    max: 100%
+}
+```
+
+The app's code sees a `RoomTemperature` of 21.5 °C, `heating` as `true`
+and a battery at 85%. It never sees the provider's numbers, and an app's
+own clients get each value as the contract sends it. How a quantity's
+unit and money's places are read is under
+[Quantities and money sent as bare numbers](#quantities-and-money-sent-as-bare-numbers).
 
 ### A field's own functions: `decode:` and `encode:`
 
@@ -4491,6 +4552,82 @@ writes its type.
   alone; returning it, passing it on, or anything else uses it whole.
   Fields further in are decoded with the field that holds them. An
   answer decoded whole by an operation's `decode:` is read whole.
+
+## Quantities and money sent as bare numbers
+<!-- topic: quantities-and-money-sent-as-bare-numbers -->
+
+This is the detail behind two of [the built-in encodings](#the-built-in-encodings-wire):
+a quantity a provider sends as a number in some unit, and money it sends
+as a decimal number of pounds, euros or dollars.
+
+> Neither is built yet ([What is built](#what-is-built)).
+
+### A quantity in a named unit: `unit:`
+
+A provider that sends a quantity as a bare number always means some unit:
+degrees Celsius, kilowatt-hours, grams. The field names that unit with
+`unit:`, a unit of the quantity's kind, beside `wire: Wire.number` or
+`wire: Wire.text`. The number has no unit of its own, so Jadpo can't
+guess one, and the field must say it.
+
+- **Reading** converts the number to the kind's base unit exactly, and
+  rounds half to even to the kind's scale, as `units.of` does
+  ([Physical quantities](19-standard-library.md#physical-quantities)):
+  `21.5` degrees Celsius is 294.65 K, and `70.1` degrees Fahrenheit is
+  held as 294.317 K. A measurement finer than the kind keeps is rounded,
+  never refused.
+- **The type's rules apply to the result.** A reading outside its type's
+  `min:` and `max:` is a fault naming the rule, `min` or `max`. A number
+  past what the kind can hold is the fault `max`, never a defect as an
+  overflow in code is, since it came from outside.
+- **Writing** sends the value in that unit, the number worked out as
+  `text.format` works it out for that unit: exact where the conversion
+  ends within the places the kind's scale gives, and otherwise rounded
+  half to even to one place fewer. So a reading taken in an inexact unit
+  goes back as it came: 294.317 K is written as `70.1` degrees
+  Fahrenheit. `Wire.number` writes the JSON number with no trailing
+  zeros, and `Wire.text` the same digits as text.
+- **A difference is its own kind.** A field holding how far a
+  temperature moved is a `TemperatureDifference`, with a unit from
+  `TemperatureDifferenceUnit`, so `2` degrees Celsius of difference is 2
+  K, never 275.15 K.
+
+A quantity field with `Wire.number` or `Wire.text` and no `unit:`, a
+`unit:` of another kind, and a `unit:` beside any other encoding or on a
+field that isn't a quantity, are each `package.wire_invalid`. A quantity
+field with no `wire:` is sent as the contract sends every quantity, with
+its unit named, so `unit:` is needed only where the provider leaves the
+unit out.
+
+### Money in major units
+
+Many services send an amount as a decimal number of pounds, euros or
+dollars, `12.50`, rather than in pence or cents. A `Money` field whose
+type fixes its `currency:` reads that with `wire: Wire.number`, or with
+`wire: Wire.text` for `"12.50"`. The currency's number of decimal places,
+its minor unit, comes from the currency itself: two for `Currency.gbp`,
+none for `Currency.jpy`, three for `Currency.bhd`.
+
+- **Fewer places are exact:** `12.5` and `12` are £12.50 and £12.00,
+  since a JSON writer drops trailing zeros.
+- **More places are refused, never rounded.** `12.505` for pounds is the
+  fault `too_many_places`, the failure `money.of` gives for the same
+  amount ([Money operations](19-standard-library.md#money-operations)).
+  So is `12.500`, which writes more places than the currency has, as
+  money's text refuses it. Rounding money a provider sent would change
+  what was charged.
+- **The type's rules apply,** as for any field: an amount outside its
+  `min:` and `max:` is the fault `min` or `max`, and one past `Money`'s
+  limit the fault `max`.
+- **Writing** sends exactly the currency's places: `12.50`, `500` for
+  yen, as a JSON number or as text.
+
+`Wire.number` or `Wire.text` on money whose type doesn't fix its
+currency is `package.wire_invalid`, since the places it may have depend
+on the currency. An amount in major units beside a member naming its
+currency, `"total": 12.50, "currency": "gbp"`, is read by the operation's
+own decoder ([A whole answer](#a-whole-answer-wire_output)); `wire_parts:`
+reads the amount in minor units, as the contract sends it.
 
 ## A provider's failures
 <!-- topic: a-providers-failures -->
@@ -6283,6 +6420,15 @@ a platform binding is a built-in driver. So:
   connection with `driver: Driver.kafka`, `brokers:`, `topic:` and
   `group:`, read through a consumer group on a native server and
   published to as well ([The Kafka driver](#the-kafka-driver)).
+- A WebSocket a device or another server holds open is a built-in driver,
+  a connection with `driver: Driver.websocket` and `address:`, received
+  and published to from a native server
+  ([The WebSocket driver](#the-websocket-driver)).
+- An MQTT broker, which most devices in houses and buildings and their
+  bridges publish to, is a built-in driver: a connection with `driver:
+  Driver.mqtt`, `address:` and `client_id:`, whose `receiving:` and
+  `publishing:` entries map MQTT topics to events under `topics:`, from a
+  native server ([The MQTT driver](#the-mqtt-driver)).
 
 ### Senders with no package
 
@@ -7644,8 +7790,8 @@ support can't arise.
 | `cache` | `caches:` ([Caches](05-data.md#caches)) | Redis (Upstash, Valkey and ElastiCache through it, on Workers too); in memory, a warning in production and an error on Workers | No |
 | `files` | `File` fields, `store.read` and `store.put` ([Files](16-built-in-services.md#files)) | Disk, native only, one server; S3 (R2, B2, MinIO and the rest through its settings) | Only one that does the whole job |
 | `email` | `type X = EmailMessage`, emitted, and Jadpo's own emails ([Email](16-built-in-services.md#email)) | SMTP; the local inbox | Yes |
-| `publishing` | Chosen public events sent outward after commit; outgoing webhooks | `Driver.webhook`, one address; Kafka, natively; Cloudflare Queues on Workers; the local log in development and tests | Yes (SQS, Pub/Sub, Cloudflare Queues' HTTP API) |
-| `receiving` | Queue messages arriving as events | Cloudflare Queues on Workers; Kafka, natively | Yes (SQS, Pub/Sub pull) |
+| `publishing` | Chosen public events sent outward after commit; outgoing webhooks | `Driver.webhook`, one address; Kafka and WebSockets, natively; Cloudflare Queues on Workers; the local log in development and tests | Yes (SQS, Pub/Sub, Cloudflare Queues' HTTP API) |
+| `receiving` | Queue messages arriving as events | Cloudflare Queues on Workers; Kafka and WebSockets, natively | Yes (SQS, Pub/Sub pull) |
 | `schedules` | `schedule` ([Schedules](12-jobs-and-events.md#schedules)) | Timer; Cloudflare cron; external tick | No |
 | `search` | `search:` on an entity ([Search](16-built-in-services.md#search)) | PostgreSQL full-text search, the default | Yes (hosted engines) |
 | `bot_check` | `bot_check: true` on a route or generated feature ([Bot protection](16-built-in-services.md#bot-protection)) | A local driver passing every check in development and tests | Yes (Turnstile, hCaptcha, reCAPTCHA) |
@@ -9587,21 +9733,44 @@ This is the detail behind [Decoding](#decoding) and
 package's own decoders, which fields are decoded, and how `retry:` and
 `timed_out:` work.
 
-- **The built-in encodings** are ten, by these names: `unix_seconds` and
-  `unix_milliseconds` (an `Instant` as a whole number), `iso_8601` (an
+- **The built-in encodings** are sixteen, by these names: `unix_seconds`
+  and `unix_milliseconds` (an `Instant` as a number), `iso_8601` (an
   `Instant` with any offset from UTC, which the contract refuses, since it
   writes only `Z`), `day_month_year` (a `CalendarDate`, the encoding
   [Background work](12-jobs-and-events.md) and the
   [Standard library](19-standard-library.md) name for file rows, here
-  built for providers), `text` (an `Int` or a `Decimal` as text),
-  `comma_separated` (a list of single values), `base64` (`Text` as the
-  Base64 of its UTF-8), `json_text` (any value's JSON in a string),
-  `minor_units` (`Money` in the one currency its type's `currency:`
-  fixes, which `Wire.minor_units` needs) and `number` (an `Int` or a
-  `Decimal` as a JSON number, its digits kept as written both ways). The
+  built for providers), `hours_minutes` (a `LocalTime` to the minute,
+  which the contract refuses, since it writes the seconds), `seconds` and
+  `milliseconds` (a `Duration` as a number), `text` and `number` (a value
+  as text or as a JSON number: an `Int` or a `Decimal`, a quantity in the
+  unit `unit:` names, `Money` in major units in the one currency its type
+  fixes, or a `Bool`), `percent` and `decimal_fraction` (a `Percentage` as
+  a number of percent or as its fraction), `comma_separated` (a list of
+  single values), `base64` (`Text` as the Base64 of its UTF-8),
+  `json_text` (any value's JSON in a string), `minor_units` (`Money` in
+  the one currency its type's `currency:` fixes, which `Wire.minor_units`
+  needs) and `xml_text` (a value as its XML element's text). `number`
+  keeps an `Int`'s or a `Decimal`'s digits as written both ways. The
   contract writes a `Decimal` as text and reads no number for one, so
   without `number` a provider sending `2.50` could not be read at all,
   not even by a package's own decoder.
+- **How the newer encodings read and write** (not built yet).
+  `unix_seconds` reads a fraction of a second, kept to the millisecond an
+  `Instant` holds, any finer places dropped toward the earlier time, and
+  writes whole seconds as it always has. `seconds` reads up to three
+  places, any more the fault `format`, and writes only the places a value
+  needs; `milliseconds` reads and writes a whole number. `hours_minutes`
+  reads two digits, `:` and two digits, `00:00` to `23:59`; writing a time
+  whose seconds aren't zero is the fault `hours_minutes` when the call is
+  sent, since the minute would lose them. `number` on a `Bool` reads only
+  `0` and `1`, and `text` only `true` and `false`, in any case; anything
+  else is the fault `format`. `percent` and `decimal_fraction` read every
+  place exactly and write no trailing zeros. A quantity and money in
+  major units read and write as
+  [A quantity in a named unit](#a-quantity-in-a-named-unit-unit) and
+  [Money in major units](#money-in-major-units) say. Each checks the
+  field's type's rules on the value it reads, a value outside them a
+  fault naming the rule.
 - **Where they apply.** On the provider's wire only: a call's input, its
   answer and a webhook's event. `json.write`, a route's answer
   and an event's payload write the field as the contract writes its
@@ -9610,12 +9779,16 @@ package's own decoders, which fields are decoded, and how `retry:` and
   plan a field that says how it is sent has a codec of its own, holding
   its type's contract codec and how the provider sends it.
 - **What each refuses.** `wire:` holds `Wire.<name>` naming one of the
-  ten, on a field of a type that encoding holds; outside a provider
+  sixteen, on a field of a type that encoding holds; outside a provider
   package, beside `decode:` or `encode:`, or naming anything else, it is
-  `package.wire_invalid`. A value the provider sends that its encoding
+  `package.wire_invalid`. So is `number` or `text` on a quantity without
+  `unit:`, or on money whose type doesn't fix its currency, and a `unit:`
+  naming another kind's unit, beside any other encoding, or on a field
+  that isn't a quantity. A value the provider sends that its encoding
   can't read is a fault naming the operation, the field and the rule
   (`type`, `format`, `max` for an instant past the years an `Instant`
-  holds), and a list item holding a comma, which `comma_separated` would
+  holds, `too_many_places` for money with more places than its currency
+  has), and a list item holding a comma, which `comma_separated` would
   split, is the fault `comma_separated` when the call is sent.
 - **A field's own functions.** `decode:` and `encode:` come together,
   each `library.function` in the package's own `libraries/`, internal or
@@ -10510,6 +10683,700 @@ error: `warehouse_events` doesn't say which consumer group reads its topic
 check failed: 1 error, 3 files
 ```
 
+## The WebSocket driver
+<!-- topic: the-websocket-driver -->
+
+Use the WebSocket driver when your app holds a socket open to a device or
+another server: to receive the events it sends as your own events, and to
+send your app's events to it as they happen. A hub that reports each
+button pressed, and takes commands to switch a light, is one connection.
+It is a built-in driver, since a socket stays open between calls, and it
+runs on a native server. Here the app reads a hub on the local network
+and sends it commands:
+
+`app.jadpo`:
+
+```jadpo fragment
+use devices/events { ButtonPressed, LightCommanded }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        hall_hub: {
+            driver: Driver.websocket
+            address: config.hall_hub_address
+            private_network: true
+            authority: config.hall_hub_certificate
+            credential: {
+                bearer: config.hall_hub_token
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        hall_hub: {
+            type_at: "type"
+            id_at: "id"
+            events: [ButtonPressed]
+        }
+    }
+    publishing: {
+        hall_hub: {
+            events: [LightCommanded]
+            expires_after: 30s
+        }
+    }
+}
+```
+
+`config.jadpo`:
+
+```jadpo fragment
+config {
+    /// The hub's socket, such as `wss://hall-hub.lan:8443/events`.
+    hall_hub_address: Url
+    /// The certificate the hub signs its own with.
+    hall_hub_certificate: Certificate
+    hall_hub_token: Text {
+        secret: true
+    }
+    main_url: PostgresUrl
+}
+```
+
+`ButtonPressed` and `LightCommanded` are events of your app's, each with
+its `wire_name:`, as for any queue ([Queues, through
+`receiving`](12-jobs-and-events.md#queues-through-receiving)).
+
+### The connection
+
+- **`address:`** is the socket's `wss://` address, a `Url` setting or
+  written out. `ws://`, with no TLS, is only for this machine, or for a
+  private network with `tls: false` (below). It is listed in [the network
+  report](#the-network-report) like any connection's host.
+- **`private_network: true`** says the address is on a private network,
+  such as a house's or an office's. Without it, Jadpo connects only to
+  public addresses, as it does for a provider. With it, Jadpo connects
+  only to private ones: IPv4's private ranges, its shared range (which
+  Tailscale's addresses are in) and IPv6's unique local addresses. It
+  never connects to a link-local address, where a cloud's metadata service
+  answers, nor to a public one, so a name that changes can't send the
+  socket elsewhere. This machine is reached either way. The network
+  report says `private network` beside the host.
+- **TLS** is checked as a database's is ([PostgreSQL over
+  TLS](05-data.md#postgresql-over-tls)): against Mozilla's roots for the
+  address's host, or against `authority:`, a `Certificate` setting, for a
+  device that signs its own, such as a hub with a certificate of its own
+  making. `tls: false` is for a device on a private network that offers
+  none, and needs `private_network: true`. The report then says `without
+  TLS`, so a reviewer sees that anything the socket carries, its
+  credential included, crosses the network as it is.
+- **`credential:`** is sent once, with the upgrade: `bearer:`, a `secret:
+  true` setting sent as `Authorization: Bearer`, or `username:` and
+  `password:`, sent as HTTP Basic. Neither is ever logged or written into
+  an error. A device that wants its credential in a first message, or in
+  its address, needs a package of its own.
+- **`protocol:`** names the subprotocol to ask for, in
+  `Sec-WebSocket-Protocol`, for a device that needs one. A device that
+  doesn't agree to it fails the connection as `misconfigured`.
+
+The driver's settings are checked as other connections' are
+(`connection.key_missing`, `connection.key_invalid` and
+`connection.value_invalid`).
+
+### Receiving
+
+Each text frame the device sends is one message, read as a queue's
+message is ([How queues are received](#how-queues-are-received)): its
+`type_at:` field says which event it is, and its `id_at:` field is its id,
+by which a repeat is dropped. `id_at:` may be left out for a device whose
+messages carry no id; each message then takes a new id, and a repeat
+can't be told apart.
+
+- **In the order sent.** Messages are kept one at a time, in the order
+  they came, each in a transaction with its id, and then delivered to
+  your subscribers from the outbox.
+- **What can't be read is parked.** A frame that isn't JSON, a type that
+  isn't listed and a message that doesn't decode as its event are parked
+  whole in `jadpo_parked_messages`, which `jadpo deliveries` lists,
+  retries and dismisses, as for every queue. So is a binary frame.
+- **When the store can't take it.** Jadpo stops reading the socket and
+  tries again, so the device waits. A socket gives no receipt, so the
+  device can't send again what Jadpo hadn't kept: messages are received
+  at most once if the server stops before keeping them.
+- **A frame over 64 KiB** closes the socket with 1009, and Jadpo
+  reconnects.
+
+### Publishing
+
+Each event a delivery hands the connection is one text frame, the body a
+webhook posts: `{"id": "…", "type": "light.commanded", "data": {…}}`
+([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)),
+`traceparent` after `data` for an app you trust.
+
+- **Written is sent.** The delivery ends once the frame is written to the
+  socket. A socket gives no receipt, so a frame the connection lost after
+  it was written isn't sent again.
+- **While the socket is down,** each delivery waits, tried again as a
+  webhook's is, under the same id.
+- **`expires_after:`** says how long an event stays worth sending, from
+  when it was emitted: a duration written out, at most 24 hours. A
+  delivery not sent by then fails as `expired`, which `jadpo deliveries`
+  shows. Every WebSocket publishing entry gives one, since a command a
+  device gets an hour late, to open a door or start a heater, can do harm
+  ([`publishing.invalid`](../errors/publishing.invalid.md)).
+- **No order** is promised between events, as for every delivery, so an
+  event carries what a device needs to tell old from new.
+- **In a device's own spelling.** `events:` lists your app's own public
+  events, written in Jadpo's spelling, and may also list a package's
+  public event as `Package.Event`, as `receiving:` may, for a device whose
+  names and values differ. Such an event names its `type` with a text
+  `wire_name:` (`publishing.invalid` without one), and its `data` is
+  written with the package's `wire_name:` and `wire:` spellings, as [the
+  MQTT driver](#the-mqtt-driver)'s commands are.
+
+### Staying connected
+
+- **One server holds it.** Of a deployable's servers, exactly one holds
+  each connection's socket at a time, chosen by a lock in the events
+  store, so a device's messages aren't kept twice. When that server
+  stops, another takes the socket within ten seconds.
+- **Reconnecting.** A socket that closes, or can't be opened, is opened
+  again after a wait that starts at one second and doubles to a minute,
+  at a random point within each wait, so a hub that restarts isn't met by
+  every app at once. Each closing and failed try is logged with the
+  connection's name. `/health/ready` lists the connection under
+  `integrations` as `connected` or `reconnecting`, and never fails for
+  it, since a device that is off isn't the server's fault.
+- **Keeping it alive.** Jadpo sends a WebSocket ping every 30 seconds, and
+  reconnects when 90 seconds pass with nothing from the device, not even
+  a pong.
+- **A credential or certificate refused,** a 401, a 403 or a refused
+  subprotocol, keeps reconnecting at the longest wait, since a device may
+  be reset by hand, and logs each refusal as `misconfigured`.
+
+### Where it runs
+
+- **Natively only.** A Worker's isolate lives for one invocation and
+  can't reach a private network, so a deployable built for Workers that
+  reaches a WebSocket connection is refused
+  (`deployable.target_unsupported`; [Targets](#targets)): hold the socket
+  in a native deployable.
+- **In development and tests.** `jadpo dev` opens no socket and logs each
+  event it would publish, and a test's host catches each one, as for any
+  publishing connection. A test of what a device sends emits the event,
+  with its fixture's `wire_name:`, as a received message is kept. The
+  driver's own tests run against an in-process WebSocket server.
+
+The WebSocket driver isn't built yet, and `Driver.websocket` is
+`toolchain.not_built_yet`. Until then a device that can call out posts to
+a webhook route, and one that can be called is a package's API.
+
+## The MQTT driver
+<!-- topic: the-mqtt-driver -->
+
+Use the MQTT driver to receive what devices publish to an MQTT broker as
+your app's events, and to publish your app's events to the topics they
+read. Most devices in houses and buildings talk to a broker on the local
+network, either themselves, as Tasmota's, ESPHome's and Shelly's firmware
+do, or through a bridge such as Zigbee2MQTT. MQTT is a protocol of its own
+that holds a session open, so this is a built-in driver, and it runs on a
+native server. Here the app reads whether each plug is on, as Shelly's
+plugs report it, and switches plugs:
+
+`app.jadpo`:
+
+```jadpo fragment
+use devices/events { PlugCommanded, PlugSwitched }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        broker: {
+            driver: Driver.mqtt
+            address: config.broker_address
+            private_network: true
+            authority: config.broker_certificate
+            client_id: config.broker_client_id
+            credential: {
+                username: config.broker_username
+                password: config.broker_password
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        broker: {
+            topics: {
+                "shellies/{device}/relay/0": {
+                    events: [PlugSwitched]
+                    payload_field: "state"
+                }
+            }
+        }
+    }
+    publishing: {
+        broker: {
+            topics: {
+                "shellies/{device}/relay/0/command": {
+                    events: [PlugCommanded]
+                    payload_field: "state"
+                }
+            }
+            expires_after: 30s
+        }
+    }
+}
+```
+
+`config.jadpo`:
+
+```jadpo fragment
+config {
+    /// The broker, such as `mqtts://broker.lan:8883`.
+    broker_address: Url
+    /// The certificate the broker's own is signed with.
+    broker_certificate: Certificate
+    /// The name the broker knows this deployment by.
+    broker_client_id: Text
+    broker_password: Text {
+        secret: true
+    }
+    broker_username: Text
+    main_url: PostgresUrl
+}
+```
+
+`domains/devices/events/plug_switched.jadpo`:
+
+```jadpo fragment
+use devices/types { PlugState }
+
+/// A plug reported whether it is on.
+type PlugSwitched = Event {
+    wire_name: "plug.switched"
+    device: Text {
+        max_length: 64
+    }
+    state: PlugState
+}
+```
+
+`domains/devices/events/plug_commanded.jadpo`:
+
+```jadpo fragment
+use devices/types { PlugState }
+
+/// The app asked a plug to switch.
+public type PlugCommanded = Event {
+    wire_name: "plug.commanded"
+    device: Text {
+        max_length: 64
+    }
+    state: PlugState
+}
+```
+
+`domains/devices/types/plug_state.jadpo`:
+
+```jadpo fragment
+/// Whether a plug's relay is closed.
+public type PlugState = Enum {
+    on
+    off
+}
+```
+
+A plug called `hall-lamp` publishes `on` to `shellies/hall-lamp/relay/0`,
+which the app keeps as `PlugSwitched` with `device` set to `hall-lamp` and
+`state` to `PlugState.on`. When an action emits `PlugCommanded` for
+`hall-lamp` with `PlugState.off`, Jadpo publishes `off` to
+`shellies/hall-lamp/relay/0/command`.
+
+### The connection
+
+- **`address:`** is the broker's `mqtts://` address, a `Url` setting or
+  written out, port 8883 when it gives none. `mqtt://`, with no TLS and
+  port 1883 by default, is only for this machine, or for a private network
+  with `tls: false`. It is listed in [the network
+  report](#the-network-report) like any connection's host.
+- **`private_network: true`** says the broker is on a private network,
+  such as a house's or an office's, as it does for [the WebSocket
+  driver](#the-websocket-driver): Jadpo then connects only to private
+  addresses, never to a link-local or a public one, and without it only to
+  public ones. This machine is reached either way, and the network report
+  says `private network` beside the host.
+- **TLS** is checked as a database's is ([PostgreSQL over
+  TLS](05-data.md#postgresql-over-tls)): against Mozilla's roots for the
+  address's host, or against `authority:`, a `Certificate` setting, for a
+  broker whose certificate you signed yourself. `tls: false` is for a
+  broker on a private network that offers none, and needs
+  `private_network: true`. The report then says `without TLS`, so a
+  reviewer sees that the password and every message cross the network as
+  they are. A client certificate isn't taken: sign in with a username and
+  password.
+- **`client_id:`** is the name the broker knows this deployment by, text
+  or a `Text` setting: 1 to 64 letters, digits, `-` and `_`. A broker
+  holds one session for each name and closes the older connection when a
+  second one uses it, so give each deployment its own, such as one setting
+  for staging and another for production. It is required, since a name
+  Jadpo made up could be another client's.
+- **`credential:`** gives `username:`, text or a setting, and `password:`,
+  a `secret: true` setting, sent once as the connection opens. Neither is
+  ever logged or written into an error. A broker that takes anyone leaves
+  `credential:` out.
+- **`version:`** pins the protocol, `MqttVersion.v5` or
+  `MqttVersion.v3_1_1`. Without it, Jadpo speaks MQTT 5 and falls back to
+  3.1.1 for a broker that answers it doesn't speak 5
+  ([MQTT 5 and 3.1.1](#mqtt-5-and-311)).
+
+The driver's settings are checked as other connections' are
+(`connection.key_missing`, `connection.key_invalid` and
+`connection.value_invalid`).
+
+### Receiving
+
+`topics:` maps each topic filter Jadpo subscribes to onto the events its
+messages are. A filter is written as MQTT writes it: `/` between levels,
+`+` for any one level, and `#`, as the last level, for any number of
+levels, none included. A filter that starts with a wildcard never matches
+a topic that starts with `$`, as MQTT says, so `$SYS/#` is written out to
+read a broker's own reports.
+
+- **A level as a field.** `{device}` matches one level, as `+` does, and
+  puts that level in the event's `device` field. Every event the filter
+  lists has the field, and none is named twice. Where the payload has a
+  member of the same name, the topic's value is the one kept, since a
+  broker's access rules are written for topics.
+- **One event for each filter.** `events:` lists one event, and every
+  message on the filter is that event, so most topics need nothing else.
+  A filter whose messages are several kinds gives `type_at:`, the member
+  holding the type, matched against each event's `wire_name:`, as for a
+  queue ([Queues](#queues)). `id_at:` names the member holding a message's
+  id, for a device that sends one; MQTT gives a message no id of its own,
+  so Jadpo otherwise tells a repeat by how the broker sends it again
+  ([Repeats](#repeats)).
+- **A JSON object** is read as a queue's message is: the event from its
+  root, every member the event doesn't declare left out.
+- **One value: `payload_field:`.** Many devices publish a bare value, such
+  as Tasmota's `ON`, Shelly's `on` or ESPHome's `21.5`. `payload_field:`
+  names the event's field that the whole payload is. Every other field the
+  event requires comes from the topic, and a filter with `payload_field:`
+  gives no `type_at:` or `id_at:`.
+- **How a bare value is read.** A payload read whole, and a level of the
+  topic, is text. It is given as it is to a field the contract sends as
+  text, such as a `Text`, an enum or a field with `wire: Wire.text`, and
+  is read as JSON by any other: `21.5` as a number, `true` as a `Bool`.
+  So `on` reads as `PlugState.on`, and `ON` needs an enum whose variant
+  has `wire_name: "ON"`, in a device's package.
+- **An empty payload** is MQTT's way of deleting a retained message
+  ([Retained messages](#retained-messages)). It is no event: Jadpo
+  acknowledges it and keeps nothing.
+- **`qos:`**, 0, 1 or 2, is the most the broker is asked for, and 1 when
+  left out: each message is received at least once while the session
+  lasts ([Quality of service](#quality-of-service)). **`retained:
+  false`** skips the message a broker keeps on a topic, which a new
+  subscription is otherwise sent first, as each device's last state.
+
+A device's package reads the device's numbers into the standard types with
+[the built-in encodings](#the-built-in-encodings-wire), so neither the
+package nor the app needs code of its own. Zigbee2MQTT publishes each
+sensor's state to `zigbee2mqtt/<name>` as `{"temperature": 21.5,
+"humidity": 48, "battery": 85, "linkquality": 120}`:
+
+```jadpo fragment
+// shared/providers/acme_sensors/v1/events/climate_reported.jadpo
+/// What a room sensor reports through its bridge.
+public type ClimateReported = Event {
+    device: Text
+    temperature: Temperature {
+        wire: Wire.number
+        unit: TemperatureUnit.celsius
+    }
+    humidity: Percentage {
+        wire: Wire.percent
+    }
+    battery: Percentage {
+        wire: Wire.percent
+    }
+}
+
+// app.jadpo, in receiving: { broker: { topics: { … } } }
+"zigbee2mqtt/{device}": {
+    events: [AcmeSensors.ClimateReported]
+}
+```
+
+What can't be read is parked whole in `jadpo_parked_messages`, as for
+every queue ([How queues are received](#how-queues-are-received)), and
+acknowledged: a payload that isn't JSON where an object is expected, a type
+that isn't listed, a value its event refuses, and a payload over 64 KiB.
+`jadpo deliveries` lists, retries and dismisses each, by its connection and
+topic.
+
+These are each `receiving.invalid`, in `app.jadpo`: a filter with `#`
+anywhere but alone in its last level, or with a wildcard or `{name}`
+sharing a level with other characters; a `{name}` or `payload_field:` that
+isn't a field of every event the filter lists; a filter with
+`payload_field:` whose events require a field neither it nor the topic
+gives; and two filters one topic could match, such as `tele/{device}/STATE`
+and `tele/#`, so each message belongs to exactly one filter and a broker
+never sends it twice. `$share/` isn't taken, since one server holds the
+connection ([One server holds it](#one-server-holds-it)).
+
+### Publishing
+
+`topics:` maps each topic Jadpo publishes to onto the events sent there,
+each event under one topic. A `{name}` level is filled from the event's
+field of that name: its text, as the contract writes it, or its JSON for a
+field the contract doesn't send as text. A topic has no wildcards, and a
+value that is empty or holds `/`, `+` or `#` fails its delivery as
+`refused`, since it would publish to another topic.
+
+- **The payload** is the event's data as the contract writes it, a JSON
+  object, the fields the topic gives left out. With `payload_field:` it is
+  that one field alone, written as a bare value is read: its text, or its
+  JSON. Every field of the event is then in the topic or the payload, so
+  nothing an action set is quietly left out. On MQTT 5 the message also
+  carries the event's id and type as the user properties `id` and `type`.
+- **`qos:`**, 1 when left out, is how sure the broker's receipt is. At 1
+  or 2 a delivery ends once the broker acknowledges the message; at 0 it
+  ends once the message is written, and a message the connection lost then
+  isn't sent again.
+- **`retain: true`** has the broker keep the message as the topic's last,
+  for clients that subscribe later. Use it for a topic that holds state,
+  never for a command, which a device would carry out again each time it
+  reconnects. It is `false` when left out.
+- **`expires_after:`** says how long an event stays worth sending, from
+  when it was emitted, at most 24 hours, as for [the WebSocket
+  driver](#the-websocket-driver). A delivery not sent by then fails as
+  `expired`. On MQTT 5 a message that isn't retained carries what is left
+  of that time as its expiry, so a broker holding it for a device that is
+  away drops it then. Every MQTT publishing entry gives one
+  ([`publishing.invalid`](../errors/publishing.invalid.md)).
+- **While the broker is away,** each delivery waits, tried again as a
+  webhook's is, under the same id. A broker that refuses the message for
+  this client, on MQTT 5, fails it as `misconfigured`, and one too large
+  for the broker as `refused`.
+- **No order** is promised between events, as for every delivery, so an
+  event carries what a device needs to tell old from new.
+
+These are each `publishing.invalid`: a topic with `+` or `#`, an event
+under two topics, a `{name}` or `payload_field:` that isn't a field of
+every event the topic lists, a field neither gives beside `payload_field:`,
+and a topic that a receiving filter of the same connection matches, since
+the app would receive its own events back.
+
+### Publishing in a device's own spelling
+
+Your app's own events are written in Jadpo's spelling: `PlugState.off`
+is published as `off`, which Shelly's plugs read. A device that reads
+another spelling, such as Tasmota's `ON` and `OFF`, takes commands
+declared in a device's package, a public event whose enums and fields
+carry `wire_name:` and `wire:` as a provider's do ([Spellings:
+`wire_name:`](#spellings-wire_name)). `publishing:` lists it as
+`Package.Event`, as `receiving:` does, and your action emits it:
+
+```jadpo fragment
+// shared/providers/acme_plugs/v1/types/plug_switch.jadpo
+/// Whether a plug is to be on.
+public type PlugSwitch = Enum {
+    on: {
+        wire_name: "ON"
+    }
+    off: {
+        wire_name: "OFF"
+    }
+}
+
+// shared/providers/acme_plugs/v1/events/plug_switched.jadpo
+/// A plug told to switch.
+public type PlugSwitched = Event {
+    wire_name: "plug.switched"
+    device: Text {
+        max_length: 64
+    }
+    switch_to: PlugSwitch
+}
+
+// app.jadpo, in publishing: { broker: { topics: { … } } }
+"cmnd/{device}/POWER": {
+    events: [AcmePlugs.PlugSwitched]
+    payload_field: "switch_to"
+}
+
+// an action of the app's, with use shared/providers/acme_plugs
+emit AcmePlugs.PlugSwitched {
+    device: "hall-lamp"
+    switch_to: AcmePlugs.PlugSwitch.off
+}
+```
+
+Jadpo publishes `OFF` to `cmnd/hall-lamp/POWER`. A topic's levels and the
+payload are written with the package's spellings, and the MQTT 5 `type`
+property is the event's `wire_name:`, which such an event gives
+(`publishing.invalid` without one). Only a device connection publishes a
+package's event: everywhere else, what leaves is your app's own contract
+([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)).
+
+### Where it runs
+
+- **Natively only.** A Worker's isolate lives for one invocation, and a
+  session stays open between messages, so a deployable built for Workers
+  that reaches an MQTT connection is refused
+  (`deployable.target_unsupported`; [Targets](#targets)): hold the
+  connection in a native deployable.
+- **In development and tests.** `jadpo dev` connects to no broker and logs
+  each event it would publish, and a test's host catches each one, as for
+  any publishing connection. A test of what a device sends emits the
+  event, as a received message is kept. The driver's own tests run against
+  an in-process broker that speaks both versions, and against a real one
+  when `JADPO_TEST_MQTT_URL` names it.
+
+How the session is kept, repeats told apart and a lost connection made
+good is under [How the MQTT driver holds its
+session](#how-the-mqtt-driver-holds-its-session).
+
+The MQTT driver isn't built yet, and `Driver.mqtt` is
+`toolchain.not_built_yet`. Until then a device or bridge that can call out
+posts to a webhook route.
+
+## How the MQTT driver holds its session
+<!-- topic: how-the-mqtt-driver-holds-its-session -->
+
+This is the detail behind [The MQTT driver](#the-mqtt-driver): what each
+quality of service promises, how a repeat is told apart, how long the
+broker keeps the session, what retained messages do at startup, what
+changes on MQTT 3.1.1, and how Jadpo stays connected.
+
+### Quality of service
+
+MQTT names three levels, and a message arrives at the lower of the level
+its sender published at and the level the subscription asked for.
+
+- **0, at most once.** The broker sends the message once and never again.
+  Use it for readings sent every few seconds, where the next one makes up
+  for a lost one.
+- **1, at least once,** the default. Jadpo acknowledges a message only once
+  the transaction keeping its event commits, so a message the server hadn't
+  kept is sent again. Repeats are dropped, so each event is kept once.
+- **2, exactly once at the broker.** It takes two more packets for each
+  message, and Jadpo keeps each event once at level 1 already, so it is
+  only worth asking for where a broker's rules need it.
+
+### Repeats
+
+A message at 1 or 2 that Jadpo kept, but stopped before acknowledging, is
+sent again when it reconnects, with MQTT's mark for a repeat and the same
+packet identifier, the number the broker gave it on this session.
+
+- **With `id_at:`** the device's own id decides, kept under the
+  connection's name in `jadpo_received_events` for 30 days, as for any
+  queue.
+- **Without it,** Jadpo records each message it keeps by its packet
+  identifier and a digest of its topic and payload, in the same
+  transaction as its event, until a message without the mark takes that
+  identifier again. A marked message matching one recorded is acknowledged
+  and dropped. A device that publishes the same reading twice sends two
+  messages, and both are kept.
+- **Lost with the session.** A broker forgets what it hadn't delivered
+  when the session ends, so messages are received at least once while it
+  lasts, an hour after the connection drops.
+
+### The session
+
+Jadpo connects with a session the broker keeps, so subscriptions and
+messages sent at 1 or 2 wait for it while it is away.
+
+- **For an hour.** On MQTT 5 Jadpo asks the broker to keep the session for
+  an hour after the connection drops, long enough for a deploy or a
+  restart. A broker that keeps it for less says so, and Jadpo logs it.
+- **Subscribing.** When the broker has no session for it, Jadpo subscribes
+  to every filter. When it has one, Jadpo subscribes only to filters a new
+  build added, and unsubscribes from those it removed, so the session's
+  subscriptions always match the build. The filters last subscribed are
+  kept in the events store.
+- **At most ten at a time.** Jadpo keeps one message at a time, and on
+  MQTT 5 asks the broker to send at most ten it hasn't acknowledged, so a
+  device that publishes in a burst waits at the broker.
+- **In order.** Messages are kept in the order they came, each in its own
+  transaction, and acknowledged in that order, as MQTT requires. They are
+  then delivered to subscribers from the outbox, as any event is.
+- **When the store can't take a message,** Jadpo closes the connection
+  without acknowledging it, and reconnects after the wait below. The
+  broker sends it again, with every message after it; one at 0 is lost,
+  and the log counts it.
+- **Size.** On MQTT 5 Jadpo tells the broker it takes packets up to 1 MiB,
+  so a larger one isn't sent; on 3.1.1 it reads past one. Either is logged
+  with its topic and size, and never kept.
+
+### Retained messages
+
+A broker keeps the last message published to a topic with the retain flag,
+and sends it to each new subscription first. Devices and bridges retain
+their state, so an app subscribing for the first time gets each device's
+last state at once.
+
+- **Once for each subscription.** A message is sent as retained only when
+  the subscription is new, so a reconnect that finds its session doesn't
+  bring them again. A session the broker forgot brings each again as the
+  current state, kept as a new event, since what changed while Jadpo was
+  away is lost with the session.
+- **`retained: false`** asks the broker to send none for that filter.
+
+### MQTT 5 and 3.1.1
+
+Mosquitto, EMQX, HiveMQ and most other brokers speak both versions. Jadpo
+speaks 5, and falls back to 3.1.1 for a broker that answers that it
+doesn't speak 5, which it remembers for as long as the server runs, and
+logs which version each connection speaks. On 3.1.1:
+
+- **The session lasts** as long as the broker's own setting says.
+- **Retained messages** are told by their flag, which a broker sets only
+  on one it sends to a new subscription, so `retained: false` drops each as
+  it comes.
+- **Nothing expires at the broker.** `expires_after:` bounds when Jadpo
+  sends, but a broker holding a message for a device that is away can
+  hand it over later.
+- **A refused message isn't reported.** A broker's acknowledgement carries
+  no reason, so one its rules refuse is acknowledged and dropped, and no
+  user properties go with a message.
+
+### One server holds it
+
+Of a deployable's servers, exactly one holds each connection's session at
+a time, chosen by a lock in the events store, as for the WebSocket driver,
+since a broker holds one session for each `client_id:`. That server
+receives and publishes. When it stops, another takes the session within
+ten seconds.
+
+- **Reconnecting.** A connection that closes, or can't be opened, is opened
+  again after a wait that starts at one second and doubles to a minute, at
+  a random point within each wait, so a broker that restarts isn't met by
+  every client at once. Each closing and failed try is logged with the
+  connection's name. `/health/ready` lists the connection under
+  `integrations` as `connected` or `reconnecting`, and never fails for it.
+- **Keeping it alive.** Jadpo asks for a keep-alive of 30 seconds, or uses
+  the one an MQTT 5 broker gives, pings when it has sent nothing for that
+  long, and reconnects when 90 seconds pass with nothing from the broker.
+- **Refused.** A username, password or `client_id:` the broker refuses
+  keeps reconnecting at the longest wait, since a broker may be fixed by
+  hand, and logs each refusal as `misconfigured`. So does a session taken
+  over by another client using the same `client_id:`, so that two clients
+  with one name don't keep closing each other's connections.
+
+The MQTT driver isn't built yet ([What is built](#what-is-built)).
+
 ## How queues are received
 <!-- topic: how-queues-are-received -->
 
@@ -11055,6 +11922,7 @@ package's name, as its types are.
 | [Packages from other Jadpo apps](#packages-from-other-jadpo-apps): `add` in one step, `update` making one again, `jadpo check`'s alert when one is out of date and the called app's report of the calls a change breaks | Built. |
 | Provider calls, decoding, `wire_parts:` and retries | Built, with the provider's request ID from `request_id_header:` on each call's span ([How provider calls are made](#how-provider-calls-are-made)). |
 | A provider's failures read by `wire_status:` and `wire_name:` ([A provider's failures](#a-providers-failures)) | Built. |
+| Encodings for quantities, money in major units, `Bool`, durations, percentages and `LocalTime` ([The built-in encodings](#the-built-in-encodings-wire)) | Not built yet: `Wire.number` and `Wire.text` with `unit:` on a quantity, on `Money` whose type fixes its currency and on a `Bool`; `Wire.seconds`, `Wire.milliseconds`, `Wire.percent`, `Wire.decimal_fraction` and `Wire.hours_minutes`; and a fraction of a second read by `Wire.unix_seconds`. |
 | Walking a list operation's pages with `batches.each` or a file helper's write ([Pages of results](#pages-of-results)) | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Jobs and events](12-jobs-and-events.md#items-that-make-outside-calls)). |
 | No transaction open during a call, and several changing calls in one action | Built. |
 | Fakes, recordings and provider calls faked in development | Built. |
@@ -11074,6 +11942,8 @@ package's name, as its types are.
 | A package's publisher ([Names and publishers](#names-and-publishers)): `publisher:` in the index, on its surface and in its facts, the bar's `publisher` row, `jadpo package publish` and `verify --publisher`, the verifier's request and the registry's check of a release | Built. |
 | [Starting a package](#developing-and-publishing-a-package): `jadpo package new`, and the bar's `licence` row refusing `Licence.proprietary` for `verify` and `publish` | Built. |
 | The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs | Partly built: publishing from a tag, confirming a release with a passkey, automatic release, installing and updating by name with the log's proofs, search by words and by meaning, the written account and the review of each release's diff, yanks and takedowns, urgent releases and advisories, compatibility runs against each Jadpo release, reporting a tag that moves, organisations with several members, successors and reports. Built in `jadpo`, for the registry to use: a verifier image for each pre-release, what `jadpo fix` would change in the verifier's answer, `GET log/signed-head` checked against the keys it holds, and an app's contract run sending `POST decode-failures` the shape of an answer a package can't decode, when the app opts in with `report_decode_failures: true`. Not built yet: compatibility runs against Jadpo's pre-releases, telling a publisher what `jadpo fix` would change, signed heads from jadpo.dev and the key it signs with held in `jadpo`, and keeping and showing an app's reports from its contract runs. Accounts are open to a short list of people for now; anyone can search and install. |
+| The WebSocket driver | Not built yet: `Driver.websocket` connections, natively, receiving each message as an event and publishing events as messages, a package's events among them in the device's spelling, with `private_network:`, `expires_after:`, one server holding each socket, and reconnecting ([The WebSocket driver](#the-websocket-driver)). |
+| The MQTT driver | Not built yet: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, a package's events among them in the device's spelling, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
 | Importers other than OpenAPI | Not built yet. |
 | Choosing a provider when deploying | Not built yet. |
 | Erasure at providers | Built: the package's and the connection's `erasure:` are read and checked, a connection that can't erase what it receives needs an `ErasureNotPossible` acceptance, and a generated subscriber calls each provider after the commit ([Erasure at providers](15-personal-data.md#erasure-at-providers)). |

@@ -156,6 +156,10 @@ pub fn record_texts(db: &dyn Db, project: Project) -> BTreeMap<String, String> {
 }
 
 fn method_order(route: &RouteModel) -> usize {
+    // A socket's after the methods at its path, which no `GET` shares.
+    if route.socket {
+        return jadpo_std::HttpMethod::ALL.len();
+    }
     jadpo_std::HttpMethod::ALL
         .iter()
         .position(|m| *m == route.method)
@@ -244,6 +248,10 @@ fn typed_path(
 
 /// Where a route's input comes from, as its record says it.
 fn input_line(route: &RouteModel, input: &str) -> String {
+    // A socket's messages, each its `data` (area 7, "WebSockets").
+    if route.socket {
+        return format!("input {input}");
+    }
     let source = if route.method.reads_query() {
         "query"
     } else {
@@ -764,7 +772,7 @@ fn write(
             out.push(next.entry);
         }
         let path = typed_path(wire, lookup, &route.segments, &mut refs);
-        let mut entry = Entry::new(format!("{} {path}", route.method.word()));
+        let mut entry = Entry::new(format!("{} {path}", route.word()));
         // A route anyone may call says so: opening one is a change a
         // reviewer must see (area 8).
         if !route.authentication.needs_caller() {
@@ -793,7 +801,17 @@ fn write(
             }
             entry.push(input_line(route, input));
         }
-        if let Some(output) = &route.output {
+        // A socket's messages each way (area 7, "OpenAPI, the record and
+        // the client"): what each message is, and its reply, `Unit` for
+        // one with no `data`; a socket answers its upgrade with 101, never
+        // a status of its own.
+        if route.socket {
+            let output = route.output.as_ref().map_or_else(
+                || "Unit".to_string(),
+                |output| wire.render(&type_ref(lookup, output), &mut refs),
+            );
+            entry.push(format!("output {output}"));
+        } else if let Some(output) = &route.output {
             // A model's answer, streamed (area 7; chunk 5.5v6).
             if super::streams(output) {
                 entry.push(format!(
@@ -812,7 +830,9 @@ fn write(
         if let Some(sends) = &route.sends {
             entry.push(format!("sends {}", sends.media_type));
         }
-        entry.push(format!("status {}", route.status.code()));
+        if !route.socket {
+            entry.push(format!("status {}", route.status.code()));
+        }
         // An answer any cache may keep (area 7, "Answers that never change").
         if route.immutable {
             entry.push("cache immutable");

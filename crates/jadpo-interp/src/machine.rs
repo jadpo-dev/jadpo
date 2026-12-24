@@ -147,6 +147,12 @@ pub(crate) enum Target {
     /// step after which what has come due is delivered (area 13; chunk
     /// 6.11).
     AdvanceClock,
+    /// `socket.send(message)` on a route test's socket (area 7, "Sockets
+    /// in a route test"; chunk WS1).
+    SocketSend,
+    /// `socket.close()` on a route test's socket, which runs its route's
+    /// `closed:`.
+    SocketClose,
 }
 
 /// Where a run of the machine stopped.
@@ -1416,7 +1422,9 @@ impl<'p> Machine<'p> {
                     | Target::Stream
                     | Target::Embed
                     | Target::Schedule(_)
-                    | Target::AdvanceClock => {
+                    | Target::AdvanceClock
+                    | Target::SocketSend
+                    | Target::SocketClose => {
                         return Ok(Flow::Pause { target, args, at });
                     }
                 }
@@ -2809,6 +2817,26 @@ impl<'p> Machine<'p> {
                     at: id,
                     then: None,
                 });
+            }
+            // A message on a route test's socket, answered by its route.
+            Callee::SocketSend => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::SocketSend,
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
+            }
+            // A route test's socket closed, its route's `closed:` run.
+            Callee::SocketClose => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::SocketClose,
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
             }
             // A test's clock moved on (area 13).
             Callee::AdvanceClock => {

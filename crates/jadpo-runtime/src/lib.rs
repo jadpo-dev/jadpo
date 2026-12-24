@@ -111,6 +111,7 @@ mod llm;
 mod observability;
 mod program;
 pub mod runner;
+pub mod socket;
 mod testing;
 
 pub use access::bot_check;

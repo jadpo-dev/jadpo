@@ -321,8 +321,8 @@ impl Logged {
             }
             _ => None,
         });
-        self.log.event(
-            "operation.failed",
+        self.failed(
+            answered,
             [
                 ("classification", code.as_str().into()),
                 ("connection", connection.map_or(Value::Null, Value::from)),
@@ -393,14 +393,30 @@ fn path_key(answered: &Answered<'_>) -> Value {
         .map_or(Value::Null, |id| Value::from(id.key.as_str()))
 }
 
+impl Logged {
+    /// Logs `operation.failed` for `answered` with `fields`, and for a
+    /// socket's `opened:` or `closed:` the socket's id (area 7, "When a
+    /// socket opens and closes").
+    fn failed<const N: usize>(&self, answered: &Answered<'_>, fields: [(&str, Value); N]) {
+        let mut map = Map::new();
+        for (key, value) in fields {
+            map.insert(key.into(), value);
+        }
+        if let Some(id) = crate::socket::hook_id(answered.request) {
+            map.insert("socket_id".into(), id.into());
+        }
+        self.log.event_of("operation.failed", map);
+    }
+}
+
 impl Observer for Logged {
     fn answered(&self, answered: &Answered<'_>) {
         let Some(fault) = &answered.response.fault else {
             self.refused(answered);
             return;
         };
-        self.log.event(
-            "operation.failed",
+        self.failed(
+            answered,
             [
                 ("classification", fault.kind.classification().into()),
                 ("cause", fault.kind.cause().map_or(Value::Null, Value::from)),

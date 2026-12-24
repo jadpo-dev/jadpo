@@ -421,7 +421,14 @@ impl Observer for Lines {
                 .header("x-request-id")
                 .unwrap_or_default()
                 .to_string(),
-            method: request.method.clone(),
+            // A socket's message, and its `opened:` and `closed:`, are
+            // each a request of its own (area 7, "WebSockets"), shown with
+            // the route's own word.
+            method: if request.socket.on_socket() {
+                jadpo_std::http::WEBSOCKET.to_string()
+            } else {
+                request.method.clone()
+            },
             path: request.path.clone(),
             status: response.status,
             code: response.code.clone(),

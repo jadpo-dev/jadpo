@@ -3314,6 +3314,138 @@ test "each code tried is counted, until the sign-up expires" {
 }
 ```
 
+## Time-series entities on TimescaleDB
+<!-- topic: time-series-entities -->
+
+Some records arrive by the thousand and are read by time: a sensor's
+readings, a meter's counts, each device's reports. They are added and
+rarely changed, read a span of time at a time, and dropped once they are
+old. A `time_series:` section keeps such an entity in a TimescaleDB
+hypertable: one table to your code, kept by the database as a partition
+for each stretch of time. A read of the last day reads the newest
+partitions only, and old readings go a partition at a time rather than
+row by row.
+
+TimescaleDB is an extension of PostgreSQL. Here each sensor's readings
+are kept in partitions of a day:
+
+`domains/sensing/entities/reading.jadpo`:
+
+```jadpo fragment
+use sensing/entities { Sensor }
+use sensing/types { Celsius }
+
+/// One temperature a sensor reported.
+entity Reading {
+    id: Uuid
+    sensor_id: Sensor.id {
+        on_delete: OnDelete.cascade
+    }
+    taken_at: Instant
+    temperature: Celsius
+
+    time_series: {
+        time: taken_at
+        partition: 1d
+    }
+}
+```
+
+`Sensor` and `Celsius` are your app's own. Everything else your code does
+with `Reading` is what it does with any entity: create, read, query,
+update and delete.
+
+### The settings
+
+- **`time:`** names the field the records are kept by: a required
+  `Instant`, or a `CalendarDate` for records kept by day. No update sets
+  it, since a record's time decides its partition, so a write that would
+  is refused where it is written. A `generated: Generated.on_create` field
+  is the usual choice when the time is when the record arrived.
+- **`partition:`** is how much time one partition holds, a duration
+  written out, from `1h` to `365d`, 7 days when you leave it out. Pick one
+  that keeps a partition's rows for its busiest span well within your
+  database server's memory. A change to it applies to the partitions made
+  after the migration that changes it, as TimescaleDB applies it.
+
+### What the database holds
+
+The entity's table is a hypertable, made by the migration that adds
+`time_series:`. TimescaleDB needs every unique index of a hypertable to
+hold its time column, so the table's primary key is `id` and the time
+field together, and every unique rule on the entity names the time field
+too. Its `id` is still the record's identity to your code, a version 7
+UUID Jadpo makes, so it is unique all the same.
+
+A time-series entity is refused where it can't be kept this way, each as
+`data.time_series_invalid`, naming what to change:
+
+- a store that isn't PostgreSQL, such as D1 or Redis;
+- an `id` that callers supply ([Ids the client makes](#ids-the-client-makes)),
+  since only the pair is unique in the database;
+- a reference to it from another entity, since TimescaleDB drops whole
+  partitions and a reference couldn't follow;
+- a unique rule without the time field;
+- a `File` field, an `audit:` section or a `total:` counting its records,
+  since dropping a partition removes rows without the writes that keep
+  those;
+- the entity the principal's `user:` or `service:` names.
+
+### The extension
+
+The first migration that adds a time-series entity starts with `CREATE
+EXTENSION IF NOT EXISTS timescaledb;`, as the first geometry starts with
+PostGIS's ([PostGIS, only when something needs
+it](20-geospatial.md#postgis-only-when-something-needs-it)). TimescaleDB
+must also be in the server's `shared_preload_libraries`, which only
+whoever runs the server can set. A server without it, or a role that
+can't create it, stops `jadpo migrate apply` before anything changes,
+with `migration.extension_missing`, which says which of the two it is.
+The compiler can't see a server, so `jadpo check` never refuses a
+time-series entity for its server.
+
+Jadpo uses only TimescaleDB's Apache-licensed part: hypertables,
+`time_bucket` and dropping partitions with `drop_chunks`. So a server
+with either of TimescaleDB's editions serves it. Which hosted PostgreSQL
+services offer TimescaleDB, and which edition, differs from one to the
+next and changes; check your provider's list of extensions.
+
+`jadpo dev` and `jadpo test` start their disposable PostgreSQL with
+TimescaleDB preloaded when the project has a time-series entity, which
+needs TimescaleDB installed beside PostgreSQL on your machine. A server
+you name in `JADPO_TEST_DATABASE_URL` needs it preloaded too.
+
+### Changing a time-series entity
+
+- **Adding `time_series:`** to an entity with records moves its rows into
+  the hypertable in the migration, which holds the table locked while it
+  copies them, so `jadpo migrate new` writes a comment saying so above
+  the statement, and the migration is best applied when the table is
+  quiet.
+- **Removing it** is refused by `jadpo migrate new`, since TimescaleDB
+  can't turn a hypertable back into a table: declare a new entity and copy
+  the records across.
+- **Changing `time:`** is refused the same way.
+
+### Reading and dropping by time
+
+A query on a time-series entity is written as any query is. One whose
+condition bounds the time field, such as `Reading.taken_at >= since`,
+lets PostgreSQL skip every partition outside it. Readings are counted by
+the hour or by the minute with a [time bucket of an
+instant](06-reads-and-writes.md#a-time-bucket-of-an-instant), and old ones
+go a partition at a time through the entity's `retention:`
+([On a time-series entity](15-personal-data.md#on-a-time-series-entity)).
+
+Jadpo doesn't compress partitions, and keeps no continuous aggregates, the
+totals TimescaleDB can keep up to date as rows arrive. A report over many
+readings is an aggregate query, and a query's `cache:` keeps one that is
+read often ([Caches](#caches)).
+
+Time-series entities aren't built yet, and `time_series:` is
+`toolchain.not_built_yet`. Until then readings are an ordinary entity,
+deleted by its `retention:` a batch of rows at a time.
+
 ## Storage types
 <!-- topic: storage-types -->
 
@@ -4787,6 +4919,7 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Record caches (`caches:`) | Built: each record kept whole by `id` but for a sensitive, encrypted or `File` field, a route's read of one by `id` served from it and held to the entity's `read:` grants as it is read, and the copy of each record a change wrote cleared ([A record cache](#a-record-cache)). |
 | Clearing only the cache entries a change affects | Built: entries kept apart by the fields a query compares with `==` to an argument and by tenant, the values a write held read in its own statement, and a record cache's copy by record, natively and on Workers, everything else cleared by entity ([What a change clears](#what-a-change-clears)). |
 | Index kinds: geographic, HNSW and JSON | Built. |
+| Time-series entities on TimescaleDB | Not built yet: `time_series:` with `time:` and `partition:`, the hypertable and its primary key made by the migration, the extension created as PostGIS is, `data.time_series_invalid`, the migrations that add, change and refuse it, and `jadpo dev`'s and `jadpo test`'s databases with TimescaleDB preloaded ([Time-series entities on TimescaleDB](#time-series-entities-on-timescaledb)). |
 | A database implied only when something needs one | Not built yet: it comes with the first feature that can run without one. |
 | Seeds and `jadpo seed` | Built. |
 | `jadpo rename` | Built: it writes the identity registry, so a renamed field keeps its column, a renamed entity its table, and a renamed variant or field of an object stored as JSON the name its stored values hold ([Tools](14-tooling.md#jadpo-rename)). |

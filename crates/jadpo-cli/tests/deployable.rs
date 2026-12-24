@@ -1482,6 +1482,82 @@ fn a_deployable_counts_a_routes_own_limit_as_dev_does() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// WebSocket routes on a native deployable (area 7, "WebSockets"; chunk
+/// WS1): compiled, the hubs of `sockets.rs` do what they do on `jadpo
+/// dev`, a device signing in with its key, its report answered, its
+/// repeat answered the same and its socket closed with 1008 within a
+/// minute of the key's revocation, its `opened:` and `closed:` marking the
+/// lamp online and offline. Told to stop, the server closes an open socket
+/// with 1001, runs its `closed:` within the drain, and exits.
+#[test]
+fn a_deployable_holds_websockets_and_closes_them_when_it_stops() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/sockets");
+    let mut files = super::sockets::files(super::sockets::NATIVE_APPLICATION);
+    files.push(("config.jadpo", super::sockets::NATIVE_CONFIG.to_string()));
+    super::sockets::write_at(&root, &files);
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let binary = root.join("build/target/app/app");
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("sockets").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &binary,
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"]
+        .as_str()
+        .expect("its address")
+        .to_string();
+    super::sockets::a_device_reports_repeats_and_is_closed_once_revoked(&address);
+
+    // The drain: an open socket is closed with 1001, and the server exits.
+    let (bearer, lamp) = super::sockets::hub_and_lamp(&address, "Kitchen");
+    let mut live = crate::support::socket::open(
+        &address,
+        &format!("/lamps/{lamp}/live"),
+        &[("authorization", &bearer)],
+    )
+    .unwrap_or_else(|answer| panic!("{answer:?}"));
+    assert_eq!(
+        live.ask(r#"{"id": "k-1", "data": {"on": true}}"#)["type"],
+        "reply"
+    );
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(
+        live.next(),
+        crate::support::socket::Frame::Close(1001, "going_away".to_string())
+    );
+    assert_eq!(ended(&mut child, 30), Some(0));
+    // Its `closed:` ran before the server exited.
+    assert_eq!(
+        rows(
+            &url,
+            &format!("SELECT online::text, closes, last_close FROM lamp WHERE id = '{lamp}'")
+        ),
+        [["false", "1", "1001"]]
+    );
+}
+
 /// The `telemetry:` section on a native deployable (area 16, "Telemetry";
 /// chunk O1): compiled, the greeter of `telemetry.rs` sends the collector
 /// double on this machine what `jadpo dev --export-telemetry` sends it,

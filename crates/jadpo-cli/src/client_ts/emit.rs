@@ -288,6 +288,11 @@ impl<'d> Writer<'d> {
     /// addresses, which `uploadFile` and a file's signed link reach.
     fn route(&mut self, named: &Named) -> Option<Route> {
         let operation = &named.operation;
+        // A socket is a typed socket of its own, not a call (area 7,
+        // "OpenAPI, the record and the client").
+        if operation.get("x-jadpo-websocket").is_some() {
+            return None;
+        }
         let generated = operation.get("x-jadpo-generated") == Some(&Value::Bool(true));
         let body = operation
             .get("requestBody")

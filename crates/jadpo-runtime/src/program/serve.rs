@@ -3,7 +3,7 @@
 //! reads and writes its platform's bytes and keeps its own background
 //! work.
 //!
-//! [`Serving`] answers a request with [`serve_request`] and hands the work
+//! [`Serving`] answers a request with [`crate::http::serve_request`] and hands the work
 //! it left to [`runner::after_response`], which the host runs once the
 //! response is sent; it runs the tick ([`schedules::tick`]), which raises
 //! the alerts that have just started. An [`Observer`] hears each request
@@ -24,7 +24,7 @@
 
 use std::rc::Rc;
 
-use crate::http::{Request, Response, Worker, serve_request};
+use crate::http::{Request, Response, Worker};
 use crate::schedules::{self, Ticked};
 use crate::{Executor, Host, LocalFuture, runner};
 
@@ -125,6 +125,18 @@ impl Serving {
     /// response left runs after it is sent, through the host's
     /// [`Host::defer`] (chunk 6.1a).
     pub async fn handle(&self, request: &Request) -> Response {
+        self.answer(request, None).await
+    }
+
+    /// Runs an open socket's `opened:` or `closed:`, `request`, as
+    /// `caller`, whom its upgrade signed in (area 7, "When a socket opens
+    /// and closes"), on the version being served now, as a request is
+    /// answered.
+    pub async fn hook(&self, request: &Request, caller: Option<crate::Caller>) -> Response {
+        self.answer(request, caller).await
+    }
+
+    async fn answer(&self, request: &Request, caller: Option<crate::Caller>) -> Response {
         let began = self.host.monotonic_ms();
         let start_ms = self.host.now_ms();
         let program = self.program();
@@ -134,12 +146,13 @@ impl Serving {
         }
         let mut response = {
             let app = program.app();
-            serve_request(
+            crate::http::serve_hook(
                 &app,
                 program.as_ref(),
                 self.host.as_ref(),
                 &self.worker,
                 request,
+                caller,
             )
             .await
         };
@@ -204,6 +217,17 @@ impl Serving {
             telemetry.answered(self.host.as_ref(), &invocation);
         }
         response
+    }
+
+    /// Whether the caller of a socket whose messages are sent as `request`
+    /// is still signed in, on the version being served now (area 7,
+    /// "Staying signed in"): the close to end it with when it isn't. A
+    /// host asks once a minute of a socket that sends nothing; each
+    /// message is looked up as it is answered.
+    pub async fn check(&self, request: &Request) -> Option<crate::socket::Close> {
+        let program = self.program();
+        let app = program.app();
+        crate::http::socket_check(&app, program.as_ref(), self.host.as_ref(), request).await
     }
 
     /// The runtime's tick on the version being served now, at the host's
@@ -301,6 +325,9 @@ mod tests {
                 stream: false,
                 sends: None,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 links: false,
                 keys: None,
                 args: Vec::new(),

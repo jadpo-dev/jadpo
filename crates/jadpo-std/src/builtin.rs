@@ -109,6 +109,11 @@ pub enum Builtin {
     /// Jadpo makes to it. Code never sets it; an `Output` sends it and an
     /// `Input` field typed `Todo.version` takes it back.
     RecordVersion,
+    /// A socket's own id (area 7, "When a socket opens and closes"): a
+    /// version 7 UUID no other socket has, which a `WEBSOCKET` route's
+    /// `opened:` and `closed:` pass as `socket_id`, and an entity keeps in
+    /// a `uuid` column.
+    SocketId,
 }
 
 /// `RecordVersion`'s own rules: from 1 to 2^53 - 1, so it is a JSON
@@ -181,7 +186,7 @@ static PAGE_SIZE_RULES: crate::Rules = crate::Rules {
 };
 
 impl Builtin {
-    pub const ALL: [Builtin; 52] = [
+    pub const ALL: [Builtin; 53] = [
         Builtin::Bool,
         Builtin::Int,
         Builtin::Decimal,
@@ -234,6 +239,7 @@ impl Builtin {
         Builtin::PresentationText,
         Builtin::PluralCount,
         Builtin::RecordVersion,
+        Builtin::SocketId,
     ];
 
     pub fn name(self) -> &'static str {
@@ -272,6 +278,7 @@ impl Builtin {
             Builtin::PresentationText => "PresentationText",
             Builtin::PluralCount => "PluralCount",
             Builtin::RecordVersion => "RecordVersion",
+            Builtin::SocketId => "SocketId",
         }
     }
 
@@ -301,6 +308,7 @@ impl Builtin {
             | Builtin::EncryptionKey
             | Builtin::PrivateKey => Builtin::Text,
             Builtin::PageSize | Builtin::PluralCount | Builtin::RecordVersion => Builtin::Int,
+            Builtin::SocketId => Builtin::Uuid,
             other => other,
         }
     }
@@ -332,6 +340,7 @@ impl Builtin {
                 | Builtin::PresentationText
                 | Builtin::PluralCount
                 | Builtin::RecordVersion
+                | Builtin::SocketId
         )
     }
 
@@ -393,6 +402,8 @@ mod tests {
         assert_eq!(Builtin::Email.representation(), Builtin::Text);
         assert!(!Builtin::Url.is_representation());
         assert_eq!(Builtin::PageSize.representation(), Builtin::Int);
+        assert_eq!(Builtin::SocketId.representation(), Builtin::Uuid);
+        assert!(!Builtin::SocketId.is_representation());
         assert_eq!(
             Builtin::PageSize.rules().and_then(|rules| rules.max),
             Some(crate::Num::whole(100))

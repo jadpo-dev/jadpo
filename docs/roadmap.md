@@ -217,6 +217,158 @@ D1 first: the site starts once D1 has merged.
   that answers it. Codex usage isn't capped for this round. The report says
   the language was tuned on this product's gaps.
 
+## WebSockets, TimescaleDB and MQTT
+
+Richard, 2026-12-24: apps that control devices need to send events to the
+hardware that subscribes and receive the events it sends, and to keep
+its readings on TimescaleDB. WS1 to WS3 are taken in order; WR1, WS4
+and TS1 touch other crates and pages and may run beside them, and TS2
+follows TS1. Richard, 2026-12-24: devices and integrations send bare
+numbers, so WR1 lets a package read them into quantities, money and the
+other standard types with no code of its own. Richard, 2026-12-24: most
+off-the-shelf home automation devices and bridges publish to an MQTT
+broker on the local network, so WS5 adds an MQTT driver; it follows WS4,
+whose lock, reconnecting and private-network guard it reuses, and WR1,
+whose encodings read the devices' bare numbers. Each chunk turns the fragments of the topics it builds into checked
+examples.
+
+- [x] **WS1 WebSocket routes, natively**: [WebSockets](language/07-http.md#websockets), [Sockets in a route test](language/07-http.md#sockets-in-a-route-test), [A WebSocket stays signed in](language/08-identity.md#a-websocket-stays-signed-in), and "WebSocket routes" in [compiler-runtime](compiler-runtime.md).
+- [ ] **WS2 Channels** `opus · xhigh` after WS1: area 12, "Channels";
+  area 9, "Who may subscribe to a channel"; area 7, "WebSockets"
+  (`subscribe:`, a channel's messages, "When the client reads slowly",
+  "OpenAPI, the record and the client"). `type X = Channel { }` in
+  `channels/`, `<Channel>.send` sent once the action commits, across a
+  deployable's servers by `NOTIFY` in the action's transaction, a payload
+  past 8,000 bytes as a row the tick deletes; `subscribe:`; who may
+  subscribe, `channels:` and `policy.channel_ungranted`, asked again each
+  minute; the permissions report's channels and the manifest's channel
+  nodes; `.received` and `assert sent`; `route.run_kind` for a `GET` that
+  sends; `jadpo client ts`'s typed sockets. Done when switching a lamp in a
+  test sends the command to that lamp's socket only, an action that rolls
+  back sends nothing, and a caller who can no longer read the lamp is
+  closed within a minute, interpreted and compiled, natively with two
+  servers on one database.
+  Rows: area 12, "Channels"; area 9, "Who may subscribe to a channel";
+  area 7, "Typed sockets in the TypeScript client".
+- [ ] **WS3 WebSockets on Workers** `opus · xhigh` after WS2: area 7,
+  "Where it runs"; area 14, "The Wrangler file". A SQLite-backed Durable
+  Object class exported from `worker.mjs` for a deployable serving a
+  `WEBSOCKET` route, one object for each channel's key, by name; the
+  upgrade handed to it and its sockets accepted with hibernation;
+  `{"type": "ping"}` answered by its auto-response; the minute's checks
+  and the silence closing from its alarm; `opened:` and `closed:` run in
+  the object; a send handed to the key's
+  object in `waitUntil` once the action commits; the `durable_objects`
+  binding and `migrations` entry, accepted by `wrangler deploy --dry-run`;
+  route tests under workerd. Check Cloudflare's documentation for how many
+  sockets one object holds and what a deploy does to them, and write both
+  on area 7's page. Done when WS1's and WS2's socket tests pass under
+  workerd.
+  Rows: area 7, "WebSockets on Workers".
+- [ ] **WR1 Wire encodings for quantities and decimal money** `opus ·
+  high`: area 11, "The built-in encodings: `wire:`", "A quantity in a
+  named unit: `unit:`", "Money in major units" and "Wire encodings,
+  decoders and retries". `Wire.number` and `Wire.text` with `unit:` on a
+  quantity, read as `units.of` converts and written as `text.format`
+  works out the number; on `Money` whose type fixes its currency, in
+  major units, more places than the currency has the fault
+  `too_many_places`; and on a `Bool`. `Wire.seconds`, `Wire.milliseconds`,
+  `Wire.percent`, `Wire.decimal_fraction` and `Wire.hours_minutes`; a
+  fraction read by `Wire.unix_seconds`. The type's `min:` and `max:`
+  checked on each value read; each new refusal `package.wire_invalid`,
+  with its page's list. The area's fragments become checked examples. Done when a provider's webhook event
+  `{"ts": 1792400400.25, "temp_c": 21.5, "heating": 1, "battery": 85}`
+  decodes into an `Instant`, a `Temperature`, a `Bool` and a
+  `Percentage`, a price of `12.50` into £12.50 while `12.505` fails
+  `too_many_places`, a `Temperature` read as `70.1` degrees Fahrenheit is
+  written back as `70.1`, and a quantity without `unit:` is
+  `package.wire_invalid`, interpreted and compiled.
+  Rows: area 11, "Encodings for quantities".
+- [ ] **WS4 The WebSocket driver** `opus · high`: area 11, "The WebSocket
+  driver", "Queues" and "Capabilities"; area 12, "Publishing events
+  outward" and "Queues, through `receiving`". `Driver.websocket` and its
+  settings' checks; the outbound guard's private-only mode for
+  `private_network: true`, never link-local; TLS with `authority:` and
+  `tls: false`; `bearer:` and Basic credentials and `protocol:`; receiving
+  frames as a queue's messages, parking what can't be read; publishing
+  each delivery as a frame, `expires_after:` required and `expired`, a
+  package's public event written with its spellings; one
+  server holding each socket by an advisory lock; reconnecting with
+  jittered backoff, Jadpo's pings and the 90-second silence;
+  `/health/ready`'s `connected` and `reconnecting`; the network report;
+  `deployable.target_unsupported` on Workers. Done when a test against an
+  in-process WebSocket server receives a message as its event, drops a
+  repeat by its id, parks a frame it can't read, publishes an event as a
+  frame and fails one past `expires_after:`, reconnects after the server
+  closes, and refuses a public address with `private_network: true` and a
+  private one without it, natively.
+  Rows: area 11, "The WebSocket driver".
+- [ ] **WS5 The MQTT driver** `opus · high` after WS4 and WR1: area 11,
+  "The MQTT driver", "How the MQTT driver holds its session" and
+  "Queues"; area 12, "Publishing events outward" and "Queues, through
+  `receiving`". `Driver.mqtt` and its settings' checks, `client_id:`
+  required; `mqtts://` and `mqtt://` with `private_network:`,
+  `authority:` and `tls: false` as WS4 has them; username and password;
+  MQTT 5, falling back to 3.1.1, and `version:`; `receiving:`'s
+  `topics:` with `+`, `#` and `{name}` levels, `events:`, `type_at:`,
+  `id_at:`, `payload_field:`, `qos:` and `retained:`, a bare value read
+  as text or JSON by its field, an empty payload skipped, and
+  `receiving.invalid` for each refusal, overlapping filters among them;
+  acknowledging after the commit, repeats told by packet identifier and
+  digest, parking what can't be read; the session kept an hour,
+  subscribing only when it is new or the filters changed, retained
+  messages once for each subscription, Receive Maximum and Maximum Packet
+  Size; publishing to topics built from fields, the payload or
+  `payload_field:`, `qos:`, `retain:`, `expires_after:` required and sent
+  as MQTT 5's expiry, a package's public event written with its
+  `wire_name:` and `wire:` spellings, `publishing.invalid` for each
+  refusal; one server
+  holding each session by the advisory lock, keep-alive, jittered
+  reconnecting, a session taken over logged `misconfigured`;
+  `/health/ready`, the network report and `deployable.target_unsupported`
+  on Workers. Done when a test against an in-process broker, on MQTT 5
+  and on 3.1.1, receives `{"temperature": 21.5, "battery": 85}` on
+  `zigbee2mqtt/{device}` as a package's event with the device's name, a
+  `Temperature` and a `Percentage`, reads a bare `ON` into an enum through
+  `payload_field:`, gets a retained message on its first subscription and
+  not after a reconnect that finds its session, drops a QoS 1 message the
+  broker sends again after the server stopped between commit and
+  acknowledgement, parks a payload it can't read, publishes a command to
+  a topic built from the event's fields and fails one past
+  `expires_after:`, falls back to 3.1.1, reconnects after the broker
+  closes, and refuses two overlapping filters as `receiving.invalid`,
+  natively.
+  Rows: area 11, "The MQTT driver".
+- [ ] **TS1 Time-series entities on TimescaleDB** `opus · high`: area 5,
+  "Time-series entities on TimescaleDB"; area 20, "A store with no
+  PostGIS", whose extension check it shares. `time_series:` with `time:`
+  and `partition:`; the migration making the hypertable, its primary key
+  of `id` and the time field, `migrate_data` for a table with rows, a new
+  `partition:` applied to later partitions, removal and a changed `time:`
+  refused; `CREATE EXTENSION timescaledb` and `migration.extension_missing`
+  for a server without it preloaded; `data.time_series_invalid`; `jadpo
+  dev`'s and `jadpo test`'s disposable PostgreSQL started with TimescaleDB
+  preloaded, and CI's database with TimescaleDB. Done when a migration on
+  a TimescaleDB server makes the hypertable, each refusal is
+  `data.time_series_invalid` where it is written, a server without the
+  extension stops `jadpo migrate apply` with `migration.extension_missing`,
+  and a time-series entity's tests pass on both executors.
+  Rows: area 5, "Time-series entities on TimescaleDB".
+- [ ] **TS2 Retention by partition, and buckets of an instant** `opus ·
+  high` after TS1: area 15, "On a time-series entity"; area 6, "A time
+  bucket of an instant"; area 19, the `temporal` operations' table, which
+  gains `temporal.bucket` with its SQL form. The purge schedule dropping
+  partitions with `drop_chunks`, `since:` held to the `time:` field, the
+  caches cleared and the run's counts; `temporal.bucket(F, every:)` as a
+  group and an operation, `query.bucket_invalid`, `date_bin` on any
+  PostgreSQL store and `time_bucket` on a hypertable, each giving the
+  runtime's starts. Done when a retention run on TimescaleDB drops exactly
+  the partitions wholly past its period and nothing else, and an hourly
+  report over readings gives the same rows as the runtime's
+  `temporal.bucket`, on both executors.
+  Rows: area 15, "Retention on a time-series entity"; area 6, "Time
+  buckets of an instant".
+
 ## What the 0.2.0 run found
 
 - [ ] **A16 Run the sign-in half again** **needs a maintainer** after 0.3.0: the

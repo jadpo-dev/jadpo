@@ -448,6 +448,7 @@ async fn read(request: JsValue, host: &WorkersHost) -> Option<Request> {
             address: None,
             too_large: false,
             stream: None,
+            socket: jadpo_runtime::socket::Socket::Unheld,
         });
     }
     let declared = headers
@@ -479,6 +480,7 @@ async fn read(request: JsValue, host: &WorkersHost) -> Option<Request> {
         address: None,
         too_large,
         stream: None,
+        socket: jadpo_runtime::socket::Socket::Unheld,
     })
 }
 

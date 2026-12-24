@@ -445,10 +445,22 @@ fn type_name(heading: &str) -> Option<&str> {
 }
 
 fn is_route(heading: &str) -> bool {
-    heading
-        .split(' ')
-        .next()
-        .is_some_and(|word| jadpo_std::HttpMethod::ALL.iter().any(|m| m.word() == word))
+    heading.split(' ').next().is_some_and(|word| {
+        word == jadpo_std::http::WEBSOCKET
+            || jadpo_std::HttpMethod::ALL.iter().any(|m| m.word() == word)
+    })
+}
+
+/// What a route takes: its `input`, a socket's each message (area 7,
+/// "OpenAPI, the record and the client").
+fn input_fact(entry: &Entry) -> Option<&str> {
+    fact(entry, "input")
+}
+
+/// What a route answers with: its `output`, a socket's reply to each
+/// message.
+fn output_fact(entry: &Entry) -> Option<&str> {
+    fact(entry, "output")
 }
 
 /// The names in `text` that are entries of `types`.
@@ -479,9 +491,10 @@ fn directions(entries: &[Entry]) -> Directions<'_> {
         if is_route(&entry.heading) {
             sent.extend(names_in(&entry.heading, &types));
             for member in &entry.members {
-                if let Some(input) = member.line.strip_prefix("input ") {
+                let line = member.line.as_str();
+                if let Some(input) = line.strip_prefix("input ") {
                     sent.extend(names_in(input, &types));
-                } else if let Some(output) = member.line.strip_prefix("output ") {
+                } else if let Some(output) = line.strip_prefix("output ") {
                     read.extend(names_in(output, &types));
                 }
             }
@@ -650,7 +663,7 @@ pub fn api_entries(api: &str, path: &str, before: &[Entry], after: &[Entry], out
             // A route that now takes or answers with another type: compare
             // what its clients sent and read with what it takes and answers.
             let input = |entry: &Entry| {
-                fact(entry, "input")
+                input_fact(entry)
                     .and_then(|i| i.split(' ').next())
                     .map(str::to_string)
             };
@@ -672,7 +685,7 @@ pub fn api_entries(api: &str, path: &str, before: &[Entry], after: &[Entry], out
                     .and_then(|name| old_types.get(name).copied());
                 compare_fields(&pair, before_type, new_types.get(now_in).copied(), out);
             }
-            let output = |entry: &Entry| fact(entry, "output").map(str::to_string);
+            let output = |entry: &Entry| output_fact(entry).map(str::to_string);
             let (was_out, now_out) = (output(entry), output(now));
             if was_out != now_out
                 && let Some(was_out) = was_out.as_deref().and_then(simple_type)
@@ -1774,6 +1787,58 @@ failure todo_locked
         assert_eq!(
             api_needs(&raw("application/x-tar"), &raw("application/x-tar")),
             pairs(&[])
+        );
+    }
+
+    const SOCKETS: &str = "
+WEBSOCKET /lamps/{lamp: Uuid}/live
+    input LampReport
+    output LampState
+
+input LampReport
+    on: Bool
+
+output LampState
+    on: Bool
+    reports: Int
+";
+
+    /// A socket's messages and replies are classified as a route's input
+    /// and output are (area 7, "OpenAPI, the record and the client").
+    #[test]
+    fn a_change_to_a_sockets_messages_or_replies_is_a_break() {
+        let after = SOCKETS
+            .replace(
+                "    on: Bool
+
+output",
+                "    level: Int
+    on: Bool
+
+output",
+            )
+            .replace(
+                "    reports: Int
+",
+                "",
+            );
+        assert_eq!(
+            api_needs(SOCKETS, &after),
+            pairs(&[
+                ("main.LampReport.level", "ApiChange.input_field_required"),
+                ("main.LampState.reports", "ApiChange.output_field_removed"),
+            ])
+        );
+        let gone = SOCKETS.replace(
+            "WEBSOCKET /lamps/{lamp: Uuid}/live\n    input LampReport\n    output LampState\n\n",
+            "",
+        );
+        assert_eq!(
+            api_needs(SOCKETS, &gone),
+            pairs(&[(
+                "\"main WEBSOCKET /lamps/{lamp: Uuid}/live\"",
+                "ApiChange.route_removed"
+            )])
         );
     }
 

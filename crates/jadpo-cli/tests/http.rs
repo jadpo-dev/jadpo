@@ -1275,7 +1275,7 @@ fn a_route_on_a_health_path_is_refused() {
     assert!(checked.stdout.contains("rule: route.path_overlap"));
 }
 /// A project that signs members up and keeps their notes (area 8).
-const SIGN_IN: &[(&str, &str)] = &[
+pub(super) const SIGN_IN: &[(&str, &str)] = &[
     (
         "app.jadpo",
         r#"use notes/entities { Member }

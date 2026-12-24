@@ -117,11 +117,12 @@ pub fn column_type(table: &dyn TypeView, ty: &Ty) -> Result<String, String> {
             Builtin::Bytes => "bytea".into(),
             Builtin::Int => integer(table, ty),
             Builtin::Decimal => decimal(table, ty),
+            // A socket's id, made of a `Uuid` (area 7).
+            Builtin::Uuid => "uuid".into(),
             // The standard types are stored as their entries say, above;
             // the page types are made of text and numbers, which
             // `representation` has already given.
-            Builtin::Uuid
-            | Builtin::Instant
+            Builtin::Instant
             | Builtin::CalendarDate
             | Builtin::ZonedTime
             | Builtin::Duration
@@ -150,8 +151,10 @@ pub fn column_type(table: &dyn TypeView, ty: &Ty) -> Result<String, String> {
             // plural count only picks the form of a message's wording.
             | Builtin::PresentationText
             | Builtin::PluralCount
-            // Made of an `Int`, which `representation` has already given.
-            | Builtin::RecordVersion => {
+            // Made of an `Int` or a `Uuid`, which `representation` has
+            // already given.
+            | Builtin::RecordVersion
+            | Builtin::SocketId => {
                 return Err(prim.name().to_string());
             }
         },

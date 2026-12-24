@@ -713,7 +713,7 @@ pub fn compile_pattern(pattern: &str) -> Result<Pattern, String> {
 /// the reason it refuses `text`, completing "The value ...".
 pub fn check_builtin_text(builtin: Builtin, text: &str) -> Result<(), String> {
     match builtin {
-        Builtin::Uuid if uuid_version(text).is_none() => {
+        Builtin::Uuid | Builtin::SocketId if uuid_version(text).is_none() => {
             Err("isn't a UUID, written as 32 hexadecimal digits in groups of 8-4-4-4-12".into())
         }
         Builtin::Email if !is_email(text) => Err("isn't an email address".into()),

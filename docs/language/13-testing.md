@@ -289,6 +289,12 @@ event that ended the stream, if one did
 defect behind the response, which is a bug such as an overflow, ends the
 test as `test.fault`, with its frames.
 
+A [WebSocket route](07-http.md#websockets) is opened with `socket { }`
+rather than sent a request: it takes the same `path:`, `params:` and
+`as:`, and gives a `TestSocket`, whose `.send(message)` gives each
+message's reply or failure as a `Response`
+([Sockets in a route test](07-http.md#sockets-in-a-route-test)).
+
 `request { }` also follows a file's [signed link](16-built-in-services.md#downloading)
 as a client does. `link:` takes the `File` a response's output holds, or a
 link written as text, to test one that was altered, and `range:` the `Range`
@@ -3067,6 +3073,10 @@ line, `--name` and `--kind route` pick it as they pick any test:
   status, no member its schema doesn't declare, however deep, and each
   member in the JSON form its schema gives: a number where it says
   `integer`, a string where it says `string`.
+
+A `WEBSOCKET` route gets none, since its messages aren't requests and its
+document describes them only in `x-jadpo-websocket`; a route test's
+`socket { }` tests it.
 
 A generated test's request is answered as a caller of the kind the route
 takes, without signing in, since what it checks comes after sign-in. The

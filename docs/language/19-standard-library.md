@@ -1344,7 +1344,10 @@ hold.
   write `20 %`; anything else is `malformed`. On the wire it is that
   text, `"20%"`, rather than the fraction a `Decimal` would send, so no
   client reads 0.2 as 0.2%. A JSON number is the problem `type`, text
-  without `%` is `format`, and OpenAPI shows a string with its pattern.
+  without `%` is `format`, and OpenAPI shows a string with its pattern. A
+  provider that sends a bare number says which it means in its package's
+  `wire:`, `Wire.percent` for `85` or `Wire.decimal_fraction` for `0.85`
+  ([The built-in encodings](11-integrations.md#the-built-in-encodings-wire)).
 - **A percentage in storage** is one `numeric` column holding the
   fraction, 0.15 for 15%, at whatever places the value has.
 - **A percentage for people.** `text.format` is ICU4X's percent formatter
@@ -3423,8 +3426,10 @@ Stripe sends it: `{"amount": 1050, "currency": "GBP"}`. `json.read` and
   type: an object of `amount`, with the type's bounds, and `currency`, an
   `enum` of the one code when the type fixes it.
 
-A provider that uses another shape, such as `"10.50"`, is mapped in its
-package's `wire:`.
+A provider that uses another shape is mapped in its package's `wire:`:
+`Wire.minor_units` for a bare `1050`, and `Wire.number` or `Wire.text`
+for `10.50` or `"10.50"` in major units
+([Money in major units](11-integrations.md#money-in-major-units)).
 
 ### Showing money to people
 
@@ -4426,6 +4431,11 @@ number for `value` fails as `type`, and another kind's unit as
 `unknown_unit`. `json.read` and `json.write` use the same shape, and
 OpenAPI lists the kind's units as the unit's `enum`.
 
+A provider or a device that sends a bare number, `21.5` for degrees
+Celsius, is read by its package's `wire:` with the unit the number is in
+named by `unit:`
+([A quantity in a named unit](11-integrations.md#a-quantity-in-a-named-unit-unit)).
+
 ### `units` operations
 
 | Operation | Gives | Fails | SQL form |
@@ -4659,7 +4669,9 @@ interval (`P1Y-2M3D`). A period of nothing is `P0D`. Weeks (`P1W`), a
 
 Each type's JSON is its canonical text, as a `Duration`'s is, except a
 `DateRange`, which is an object of its two dates, as an `InstantRange`
-is.
+is. A provider that sends a time to the minute, `"07:30"`, is read
+by its package's `wire: Wire.hours_minutes`
+([The built-in encodings](11-integrations.md#the-built-in-encodings-wire)).
 
 Each is stored natively where PostgreSQL has the type: a `LocalTime` in
 `time`, a `LocalDateTime` in `timestamp` without a zone, a `Year` and a
@@ -10147,7 +10159,7 @@ message, an entity, `Unit`, a secret (`ApiToken`, `ServiceKey`,
 `PostgresUrl`, `RedisUrl`, `SigningKey`), a magic link's `SignInCode` or
 `SignInToken` ([Magic links](08-identity.md#magic-links)), a
 `PluralCount`, and the built-in types other pages define (`Page`,
-`File`, `IssuedToken`, `DecodeProblem`). An entity reaches a client only
+`File`, `IssuedToken`, `DecodeProblem`, `SocketClose`). An entity reaches a client only
 through an `Output` that picks what it sends, and a secret only through
 a route's `Output` or its setting.
 

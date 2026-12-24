@@ -1159,6 +1159,8 @@ impl Decoder<'_> {
                 | Callee::OperationRequests { .. }
                 | Callee::FixtureFile { .. }
                 | Callee::AdvanceClock
+                | Callee::SocketSend
+                | Callee::SocketClose
                 | Callee::Translation(_)
                 | Callee::Escape
                 | Callee::Telemetry(_)

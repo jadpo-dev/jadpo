@@ -2384,7 +2384,55 @@ These can't be groups:
   can differ from the one built into every Jadpo build
   ([Zones and local times](10-configuration-and-time.md#zones-and-local-times)).
   So no SQL form of `temporal.in_zone` gives exactly what code gives.
-  So a report keeps the day as a `CalendarDate` field.
+  So a report keeps the day as a `CalendarDate` field. A span of a fixed
+  length needs no zone, so an instant is grouped by the minute or the hour
+  with `temporal.bucket` ([A time bucket of an
+  instant](#a-time-bucket-of-an-instant)).
+
+### A time bucket of an instant
+
+`temporal.bucket(F, every:)` groups an `Instant` field by spans of a fixed
+length: the start of the span each record's time falls in, an `Instant`.
+Use it for readings and other records kept by the moment, counted or
+averaged by the minute or the hour:
+
+```jadpo fragment
+// domains/sensing/queries/hourly_temperatures.jadpo
+query hourly_temperatures(sensor_id: Sensor.id, since: Instant) -> List<HourOfReadings> {
+    from: Reading
+    where: Reading.sensor_id == sensor_id
+    where: Reading.taken_at >= since
+    group: {
+        hour: temporal.bucket(Reading.taken_at, every: 1h)
+    }
+    aggregate: {
+        readings: count()
+        warmest: max(Reading.temperature)
+    }
+    order: [hour desc]
+    limit: 48
+}
+```
+
+- **`every:`** is a duration written out that divides a day exactly: `1s`
+  up to `1d`, such as `5m`, `15m`, `1h` or `6h`. Each span starts at a
+  whole multiple of it since midnight UTC, so the spans of a day line up
+  with its UTC midnight, and every target gives the same starts. A
+  duration that doesn't divide a day, or isn't whole seconds, is
+  `query.bucket_invalid`. A day, a week or a month in a zone is a
+  `CalendarDate` field and `temporal.year`, `temporal.month` or
+  `temporal.day`, as above.
+- **It is an operation.** `temporal.bucket(instant, every:)` gives the same
+  start in code, so a test can work out what a report should say.
+- **Its SQL form** is `date_bin(every, F, '1970-01-01 00:00:00+00')`, and
+  on a [time-series entity](05-data.md#time-series-entities-on-timescaledb)
+  TimescaleDB's `time_bucket(every, F, origin => '1970-01-01
+  00:00:00+00')`. Both start the spans where the runtime does, since the
+  origin is written out, and both are one statement.
+
+Time buckets of an instant aren't built yet, and `temporal.bucket` is
+`toolchain.not_built_yet`. Until then a report keeps the hour as a field
+of its own, set when the record is made.
 
 ### The result
 
@@ -5372,6 +5420,7 @@ var owners: List<OwnerView> = identity.users_by_ids(owner_ids)
 |---|---|
 | Everything else on this page | Built. |
 | Where a read comes from | Built: a route's display read of a query with `cache:` comes from its cache, and one of a record by `id` from its entity's record cache, each skipped by a later revision ("Where a read comes from"). |
+| Time buckets of an instant | Not built yet: `temporal.bucket(F, every:)` as a group and as an operation, `query.bucket_invalid`, and its SQL forms, `date_bin` and, on a time-series entity, `time_bucket` ([A time bucket of an instant](#a-time-bucket-of-an-instant)). |
 | Entities in Redis | Built: every read and write the table in "Reading and writing entities in Redis" allows, natively and on Workers. |
 | A record's version (`RecordVersion`, `expected_version:`) | Built: a version kept in each change's statement and in Redis as the record's revision, and a change made from an old copy refused as the conflict mapped under the version, on PostgreSQL and Redis ([A change made from an old copy](#a-change-made-from-an-old-copy)). |
 
