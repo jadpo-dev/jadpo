@@ -51,8 +51,8 @@ error: `LampCommands` is keyed by `Lamp.wanted_on`, which isn't an entity's `id`
   |
 6 |     key: Lamp.wanted_on
   |          ^^^^^^^^^^^^^^ not an entity's `id`
-  reason: A channel's key is the `id` of an entity, so the right to hear a key is the right to read that record. A channel's block holds `message:`, the `Output` each message is; `key:`, the `id` of the entity whose record each socket hears the messages of, such as `Lamp.id`, or nothing for one stream every subscriber hears; and `wire_name:`, the `type` its messages carry to the client.
-  next: Key it by an entity's `id`, such as `key: Lamp.id`, or leave `key:` out for one stream (agent)
+  reason: A channel's key is the `id` of an entity, so the right to hear a key is the right to read that record. A channel's block holds `message:`, the `Output` each message is; `key:`, the `id` of the entity whose record each socket hears the messages of, `<Entity>.id`, or nothing for one stream every subscriber hears; and `wire_name:`, the `type` its messages carry to the client.
+  next: Key it by an entity's `id`, `key: <Entity>.id`, or leave `key:` out for one stream (agent)
   rule: channel.settings_invalid
   help: https://jadpo.dev/docs/errors/channel.settings_invalid
 
