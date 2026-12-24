@@ -451,6 +451,7 @@ topics = [
   "waiting-for-follow-on-work",
   "streaming-a-model-s-answer",
   "websockets",
+  "websocket-route-tests",
   "channels",
   "how-failures-reach-the-client",
   "idempotent-writes",
@@ -1145,6 +1146,7 @@ websockets = [
   "07-http: WebSockets on Workers",
   "07-http: Typed sockets in the TypeScript client",
 ]
+websocket-route-tests = ["07-http: WebSocket routes", "12-jobs-and-events: Channels"]
 channels = ["12-jobs-and-events: Channels"]
 the-websocket-driver = ["11-integrations: The WebSocket driver"]
 the-mqtt-driver = ["11-integrations: The MQTT driver"]
