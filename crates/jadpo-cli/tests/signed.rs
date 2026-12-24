@@ -34,6 +34,8 @@ use jadpo_runtime::http::{Request, Response, Worker, serve_request};
 use jadpo_runtime::{Database, Host, LocalFuture};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+use crate::support::cli::Jadpo;
+
 // --- counting round trips ----------------------------------------------------------
 
 /// Counts round trips across every connection it opens.
@@ -472,12 +474,7 @@ routes Partners {
 ];
 
 fn jadpo(cwd: &Path, args: &[&str]) {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let env = jadpo_term::Environment::empty()
-        .with_var("SOURCE_DATE_EPOCH", "1792504800")
-        .with_cwd(cwd);
-    let done = jadpo_cli::run(&args, &env);
-    assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
+    Jadpo::default().dated().succeeds(cwd, args);
 }
 
 /// The project, migrated into a database of its own, served by the

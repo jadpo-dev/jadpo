@@ -12,13 +12,10 @@ use std::path::{Path, PathBuf};
 use jadpo_cli::{Output, run};
 use jadpo_term::Environment;
 
-use crate::support;
+use crate::support::cli::Jadpo;
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut output = run(&args, &Environment::empty().with_cwd(cwd));
-    output.stdout = support::without_run_time(&output.stdout);
-    output
+    Jadpo::default().without_run_time().run(cwd, args)
 }
 
 fn copy_folder(from: &Path, to: &Path) {

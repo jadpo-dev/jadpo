@@ -18,6 +18,7 @@ use jadpo_term::Environment;
 
 use crate::acceptances::{edit, git, write};
 use crate::http::{Dev, wait_for};
+use crate::support::cli::Jadpo;
 use crate::support::fake_engine::FakeEngine;
 
 /// The image every test's package runs, pinned by its digest.
@@ -35,8 +36,7 @@ fn folder(name: &str) -> PathBuf {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    run(&args, &Environment::empty().with_cwd(cwd))
+    Jadpo::default().run(cwd, args)
 }
 
 /// The rules and messages `jadpo check --json` reports.
