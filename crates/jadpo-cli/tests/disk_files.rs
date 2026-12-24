@@ -15,11 +15,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use jadpo_cli::{Output, run};
-use jadpo_term::Environment;
+use jadpo_cli::Output;
 
 use crate::http::Dev;
 use crate::http::tempdir;
+use crate::support::cli::Jadpo;
 
 /// A bakery keeping its suppliers' price sheets in `sheets`, at
 /// `sheets_at` with no floor, and reading their prices in; and an
@@ -148,8 +148,7 @@ pub(crate) fn bakery(sheets_at: &Path, full_at: &Path) -> Vec<(String, String)> 
 pub(crate) const SHEET: &str = r#"{"supplier":"Millers","sheet_text":"code\nA1\nB2\n"}"#;
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    run(&args, &Environment::empty().with_cwd(cwd))
+    Jadpo::default().run(cwd, args)
 }
 
 /// `files` written at `root`, a file left as it was keeping its time.

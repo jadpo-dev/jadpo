@@ -10,11 +10,11 @@
 
 use std::path::Path;
 
-use jadpo_cli::run;
-use jadpo_term::Environment;
 use serde_json::Value;
 
 use super::http::{Dev, tempdir};
+
+use crate::support::cli::Jadpo;
 
 /// The lobby's files.
 pub(crate) fn project_at(root: &Path, application: &str) {
@@ -129,9 +129,7 @@ pub(crate) const REQUESTS: [(&str, u16, &str); 3] = [
 
 /// Runs `jadpo` in `root`: its code, output and error.
 pub(crate) fn jadpo(root: &Path, args: &[&str]) -> (u8, String, String) {
-    let env = Environment::empty().with_cwd(root);
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let output = run(&args, &env);
+    let output = Jadpo::default().run(root, args);
     (output.code, output.stdout, output.stderr)
 }
 

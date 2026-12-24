@@ -23,13 +23,14 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_std::HttpMethod;
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::standard::{Holds, Json, STANDARD_TYPES, StandardType, Storage, TextForm};
-use jadpo_term::Environment;
 use jadpo_value::Value;
 use jadpo_value::json::{Codecs, Path as JsonPath};
+
+use crate::support::cli::Jadpo;
 
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -38,9 +39,7 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default().dated().run(cwd, args)
 }
 
 /// `text` as a Jadpo string literal.

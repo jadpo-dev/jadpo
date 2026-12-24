@@ -1950,14 +1950,29 @@ That JSON writes every secret value (`Password`, `BearerToken` and the
 rest, see [Standard library](19-standard-library.md)) as its kind alone. So
 the digest the runtime keeps says nothing of a secret, whether it came in
 the body or the path, and whoever can read the key table can't test
-guessed passwords against it. A repeat that differs only in a secret, or
-only in its JSON's spacing or member order, is the same request, answered
-as the first was.
+guessed passwords against it. A repeat that differs only in its JSON's
+spacing or member order is the same request, answered as the first was.
+
+A repeat that differs in a secret is another request, refused with
+`idempotency_key_reused`, so someone who learns another caller's key
+can't send it with a wrong invite token or password and be answered
+with the response the right one earned. The runtime folds the request's
+secrets into the digest as their keyed hash (HMAC-SHA-256), under a key
+derived from the application's `field_encryption_key:`, which the table
+never holds, so the digest still can't be tested against a guess
+([Encrypted fields](15-personal-data.md#encrypted-fields)); once that key
+is rotated, a repeat of such a request kept before is refused as well. An app
+without that setting folds them in under a key of each process's own
+for a request no one signed in to, whose keys every such caller shares:
+there a repeat another process answers is refused too. A signed-in
+caller's keys are their own, so in such an app their secrets stay out
+of the digest. A request that holds no secret has the same digest
+either way.
 
 A response that starts a session or carries a credential is never kept.
 
-The digest isn't keyed (no secret is mixed into the hash), since a key
-would need a secret every deployment holds, and Jadpo has none
+Apart from its secrets, the digest isn't keyed, since a key would need a
+secret every deployment holds
 ([Secrets](10-configuration-and-time.md#secrets)). So a value that
 isn't secret, sent and neither stored nor answered, can still be confirmed
 by guessing, by whoever reads the table. That person reads the kept
@@ -2862,6 +2877,16 @@ agent reads `due_date_in_past`, `invalid_input` with its problems, or
 `not_permitted` as a client app does. A tool the server doesn't have is
 JSON-RPC's `-32602`.
 
+An action a route confirms with a passkey (`confirm:
+Confirmation.passkey`) or holds to a bot check (`bot_check: true`) can't
+be a tool: an agent's call carries its access token alone, so as a tool
+it would run without what the route asks for, and a stolen token would
+be enough ([Confirm one request with a passkey](08-identity.md#confirm-one-request-with-a-passkey-confirm-confirmationpasskey)).
+`jadpo check` refuses it with
+[`tools.action_confirmed`](../errors/tools.action_confirmed.md), and a
+tool's call that reached such an action anyway would be refused as the
+route's request without its confirmation is.
+
 ### The endpoint
 
 The API serves MCP's Streamable HTTP transport at `<prefix>/mcp`: here
@@ -3008,6 +3033,7 @@ what it runs; in a project each lives in its own folder.
 - [`api.prefix_required`](../errors/api.prefix_required.md)
 - [`tools.item_invalid`](../errors/tools.item_invalid.md)
 - [`tools.action_invalid`](../errors/tools.action_invalid.md)
+- [`tools.action_confirmed`](../errors/tools.action_confirmed.md)
 - [`tools.signature_invalid`](../errors/tools.signature_invalid.md)
 - [`tools.api_invalid`](../errors/tools.api_invalid.md)
 - [`tools.provider_required`](../errors/tools.provider_required.md)

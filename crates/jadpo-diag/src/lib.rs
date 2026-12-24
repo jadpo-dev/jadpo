@@ -1523,6 +1523,8 @@ rules! {
         "The project is written for a later Jadpo release line than the `jadpo` checking it, and that `jadpo` can't run the later release instead";
     TOOLCHAIN_VERSION_OLDER: "toolchain.version_older", area 1, Error, Human,
         "The project is written for an earlier Jadpo release line than the `jadpo` checking it, and that `jadpo` can't run the earlier release instead";
+    TOOLS_ACTION_CONFIRMED: "tools.action_confirmed", area 7, Error, Agent,
+        "A `tools` declaration lists an action a route confirms with a passkey or holds to a bot check, which an agent's call couldn't pass";
     TOOLS_ACTION_INVALID: "tools.action_invalid", area 7, Error, Agent,
         "A `tools` declaration lists something that isn't an action or a query, lists one twice, or lists one another `tools` declaration of its API serves";
     TOOLS_API_INVALID: "tools.api_invalid", area 7, Error, Agent,

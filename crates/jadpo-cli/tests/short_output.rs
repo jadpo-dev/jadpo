@@ -9,8 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use jadpo_cli::{Output, run};
-use jadpo_term::Environment;
+use jadpo_cli::Output;
+
+use crate::support::cli::Jadpo;
 
 const JADPO: &str = env!("CARGO_BIN_EXE_jadpo");
 
@@ -41,8 +42,7 @@ fn copy(from: &Path, to: &Path) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    run(&args, &Environment::empty().with_cwd(cwd))
+    Jadpo::default().run(cwd, args)
 }
 
 fn json(output: &Output) -> serde_json::Value {
