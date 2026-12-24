@@ -1078,6 +1078,20 @@ mod tests {
         }
     }
 
+    /// The folders lib.rs groups the runtime's modules in, each module
+    /// re-exported at the crate root.
+    const GROUPS: &[&str] = &[
+        "access",
+        "background",
+        "data",
+        "errors",
+        "integrations",
+        "llm",
+        "observability",
+        "program",
+        "testing",
+    ];
+
     /// Every `const` in the runtime's source whose statement names a
     /// system table is listed, by its module and name.
     #[test]
@@ -1107,6 +1121,12 @@ mod tests {
                     .replace('/', "::")
                     .trim_end_matches("::mod")
                     .to_string();
+                // A module in one of the folders lib.rs groups the runtime
+                // by is named by the path it is re-exported at.
+                let module = match module.split_once("::") {
+                    Some((folder, rest)) if GROUPS.contains(&folder) => rest.to_string(),
+                    _ => module,
+                };
                 let text = std::fs::read_to_string(&path).expect("a source file");
                 let text = text.split("#[cfg(test)]").next().unwrap_or_default();
                 for part in text.split("const ").skip(1) {
