@@ -605,16 +605,6 @@ impl Credentials {
         self.key_ids = key_ids;
         self
     }
-
-    /// Webhook secrets given as they are, by the webhook's place: for a
-    /// test.
-    pub fn with_webhooks(mut self, secrets: Vec<Option<String>>) -> Credentials {
-        self.webhooks = secrets
-            .into_iter()
-            .map(|secret| secret.map(|secret| (secret, None)))
-            .collect();
-        self
-    }
 }
 
 /// A connection's credential as one call sends it (chunk 10.3f): resolved

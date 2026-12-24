@@ -30,7 +30,7 @@
 //! [`MemoryRecords`], what `jadpo dev` and every test keep records in,
 //! which behaves as the driver does.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -1758,29 +1758,6 @@ pub(crate) async fn commit_all(
         }
     }
     Committed::Made
-}
-
-/// Every key `commit` names, in order, for a test to read.
-pub fn keys_named(commit: &Commit) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for check in &commit.checks {
-        match check {
-            Check::Revision { key, .. } | Check::Free { key, .. } => {
-                out.insert(key.clone());
-            }
-        }
-    }
-    for change in &commit.changes {
-        match change {
-            Change::Set { key, .. } | Change::Delete { key } | Change::Expire { key, .. } => {
-                out.insert(key.clone());
-            }
-            Change::Add { set, .. } | Change::Remove { set, .. } => {
-                out.insert(set.clone());
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]

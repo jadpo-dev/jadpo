@@ -938,11 +938,6 @@ impl RuleArm {
     pub fn keys(arms: &[RuleArm]) -> impl Iterator<Item = (Option<RuleKey>, Option<&str>)> + Clone {
         arms.iter().map(|arm| (arm.rule, arm.named.as_deref()))
     }
-
-    /// Whether it is `invalid:`, covering every rule without an arm.
-    pub fn is_invalid(&self) -> bool {
-        self.rule.is_none() && self.named.is_none()
-    }
 }
 
 /// One arm of a write's `conflict:` (area 6, "When a write is refused"):

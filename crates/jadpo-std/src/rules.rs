@@ -315,21 +315,6 @@ impl RuleKey {
         )
     }
 
-    /// Whether it is a condition of an outside call rather than of a
-    /// value: a store with no room (`storage_full`), or how a model
-    /// answered (`ai.generate`'s five, chunk 5.5v3). Only an `unavailable`
-    /// failure maps one, and `invalid:` covers none of them.
-    pub fn of_a_call(self) -> bool {
-        matches!(
-            self,
-            RuleKey::StorageFull
-                | RuleKey::Refused
-                | RuleKey::TimedOut
-                | RuleKey::OverBudget
-                | RuleKey::TooLong
-        )
-    }
-
     pub fn from_word(word: &str) -> Option<RuleKey> {
         RuleKey::ALL.into_iter().find(|key| key.word() == word)
     }
