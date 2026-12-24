@@ -147,7 +147,8 @@ the fix itself.
 
 ## How to fix it
 
-Name the reply's type with `output:`, what the action returns:
+**If the socket takes messages**, name the type of each reply with
+`output:`, what the action returns:
 
 ```jadpo fragment
 WEBSOCKET /{lamp: Lamp.id}/live {
@@ -269,8 +270,8 @@ routes Lamps {
 ```
 
 Each message the lamp sends is read as a `LampReport`, and its reply is
-the `LampState` that `record_report` returns. An action that returns
-nothing is replied to with `output: Unit`, a reply with no `data`.
+the `LampState` that `record_report` returns. For an action that returns
+nothing, write `output: Unit`, and each reply is sent with no `data`.
 
 ## Related
 

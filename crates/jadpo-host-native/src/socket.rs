@@ -159,19 +159,16 @@ impl Reader {
             }
             let length = usize::try_from(length).map_err(|_| Close::TOO_LARGE)?;
             let start = head + 4;
-            let Some(payload) = self.bytes.get(start..start + length) else {
+            let (Some(mask), Some(payload)) = (
+                self.bytes.get(head..start),
+                self.bytes.get(start..start + length),
+            ) else {
                 return Ok(None);
             };
-            let mask = [
-                self.bytes[head],
-                self.bytes[head + 1],
-                self.bytes[head + 2],
-                self.bytes[head + 3],
-            ];
             let payload: Vec<u8> = payload
                 .iter()
-                .enumerate()
-                .map(|(at, byte)| byte ^ mask[at % 4])
+                .zip(mask.iter().cycle())
+                .map(|(byte, key)| byte ^ key)
                 .collect();
             self.bytes.drain(..start + length);
             match opcode {
@@ -251,7 +248,8 @@ impl Outgoing {
     /// can't be written to.
     fn flush<W: AsyncWrite + Unpin>(&mut self, io: &mut W, cx: &mut Context<'_>) -> io::Result<()> {
         while let Some(first) = self.frames.front() {
-            match Pin::new(&mut *io).poll_write(cx, &first[self.written..]) {
+            let rest = first.get(self.written..).unwrap_or_default();
+            match Pin::new(&mut *io).poll_write(cx, rest) {
                 Poll::Ready(Ok(0)) => return Err(io::ErrorKind::WriteZero.into()),
                 Poll::Ready(Ok(wrote)) => {
                     self.written += wrote;
@@ -412,7 +410,7 @@ pub(crate) async fn hold<IO: AsyncRead + AsyncWrite + Unpin>(
             let room = reader.room();
             let at = room.len();
             room.resize(at + 8 * 1024, 0);
-            let mut buffer = ReadBuf::new(&mut room[at..]);
+            let mut buffer = ReadBuf::new(room.get_mut(at..).unwrap_or_default());
             let read = Pin::new(&mut io).poll_read(cx, &mut buffer);
             let got = buffer.filled().len();
             room.truncate(at + got);
@@ -755,7 +753,7 @@ mod tests {
             tokio::task::spawn_local(async move {
                 loop {
                     if stopping.try_recv().is_ok() {
-                        let _ = stopper.stop(Duration::from_secs(10));
+                        stopper.stop(Duration::from_secs(10)).await;
                         return;
                     }
                     tokio::time::sleep(Duration::from_millis(20)).await;
