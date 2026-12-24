@@ -1642,6 +1642,7 @@ mod tests {
             trace: None,
             items: None,
             batches: Vec::new(),
+            partitions: None,
             by_hand: false,
         };
         let ticked = Ticked {

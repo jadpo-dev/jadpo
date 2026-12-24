@@ -459,6 +459,58 @@ fn refusals(
     }
 }
 
+/// A time-series entity's `retention:` (area 15, "On a time-series
+/// entity"; chunk TS2): its records go a partition at a time, so `since:`
+/// is the time field; another would need them deleted one by one, which
+/// is `data.retention_since` at `at`, where `since:` is written. A record
+/// kept by its date counts from no `Instant`, so it keeps no retention.
+pub(super) fn retention_since(
+    lookup: &dyn TypeView,
+    entity: &EntityModel,
+    series: &TimeSeriesModel,
+    retention: &super::retention::RetentionModel,
+    at: Span,
+    out: &mut Vec<Diagnostic>,
+) {
+    let time = &series.time;
+    if &retention.since == time {
+        return;
+    }
+    let name = &entity.name;
+    let since = &retention.since;
+    let by_date = entity
+        .fields
+        .iter()
+        .find(|field| &field.name == time)
+        .is_some_and(|field| {
+            lookup.representation(&field_ty(entity, field))
+                == Some(crate::types::Prim::CalendarDate)
+        });
+    let reason = format!(
+        "`{name}`'s records go a partition at a time, each dropped once its whole span is longer ago than `after:`, so its retention counts from `{time}`, the field its partitions are kept by; counting from `{since}` would need its records deleted one by one."
+    );
+    let problem = Diagnostic::new(
+        &rule::DATA_RETENTION_SINCE,
+        format!("`{name}`'s retention counts from `{since}`, not `{time}`"),
+    )
+    .at(at.clone(), "not the time field")
+    .reason(reason);
+    out.push(if by_date {
+        problem.next(format!(
+            "Keep `{name}`'s records by an `Instant` field, or remove `retention:`"
+        ))
+    } else {
+        problem
+            .next(format!("Write `since: {time}`"))
+            .edit(at, time)
+    });
+}
+
+/// The type of `entity`'s `field`, as the lookups read it.
+fn field_ty(entity: &EntityModel, field: &super::FieldModel) -> crate::types::Ty {
+    crate::types::Ty::Field(entity.name.clone(), vec![field.name.clone()])
+}
+
 /// What the entities `file` declares say of a time-series entity that a
 /// hypertable can't keep: a reference to one, a `total:` counting its
 /// records, being the principal's user or service entity, and a

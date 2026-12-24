@@ -704,6 +704,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "checks a schedule's `every:`, a duration read by the contract's own reader",
     ),
     (
+        "crates/jadpo-check/src/bucket.rs",
+        "checks a `temporal.bucket`'s `every:`, a duration read by the contract's own reader (chunk TS2)",
+    ),
+    (
         "crates/jadpo-check/src/caches.rs",
         "checks a query cache's `keep:`, a duration read by the contract's own reader (chunk Q9)",
     ),
