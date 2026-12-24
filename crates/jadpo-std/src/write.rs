@@ -472,6 +472,11 @@ pub enum PurgeKind {
     /// record, hidden or not, whose `since:` field is older than its
     /// `after:`, with what cascades from it.
     Retention,
+    /// A time-series entity's `retention:` (area 15, "On a time-series
+    /// entity"; chunk TS2): each partition of its hypertable whose whole
+    /// span is older than its `after:`, dropped with TimescaleDB's
+    /// `drop_chunks`, with the records it held.
+    Partitions,
     /// A field's `retention:`, the field by name: its value, cleared on
     /// every record whose `since:` field is older than its `after:`.
     FieldRetention(String),
@@ -565,8 +570,15 @@ pub struct PurgePlan {
     /// hold; for [`PurgeKind::Audit`], a `DELETE` of entries written before
     /// the cutoff; for [`PurgeKind::AuditField`], an `UPDATE` of entries
     /// blanking each copy of the field kept since before the cutoff, each
-    /// returning its `"seq"`.
+    /// returning its `"seq"`; for [`PurgeKind::Partitions`], the
+    /// `drop_chunks` of every partition whose span ends at or before the
+    /// cutoff, a row for each partition it dropped, run once.
     pub sql: String,
+    /// For [`PurgeKind::Partitions`], the records the partitions `sql`
+    /// drops hold, counted in the same transaction just before, from the
+    /// same parameters: one row, its count.
+    #[serde(default)]
+    pub counted: Option<String>,
     pub params: Vec<PurgeParam>,
     /// The lifecycle's `after:`, in milliseconds; 0 when a setting gives it
     /// (`after_setting`), as it always does for a retention.
@@ -587,7 +599,9 @@ impl PurgePlan {
     pub fn what(&self) -> String {
         match &self.kind {
             PurgeKind::Hidden => format!("the purge of `{}`", self.entity),
-            PurgeKind::Retention => format!("the retention of `{}`", self.entity),
+            PurgeKind::Retention | PurgeKind::Partitions => {
+                format!("the retention of `{}`", self.entity)
+            }
             PurgeKind::FieldRetention(field) => {
                 format!("the retention of `{}.{field}`", self.entity)
             }

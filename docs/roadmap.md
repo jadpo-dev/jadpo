@@ -304,20 +304,7 @@ examples.
   natively.
   Rows: area 11, "The MQTT driver".
 - [x] **TS1 Time-series entities on TimescaleDB**: [Time-series entities on TimescaleDB](language/05-data.md#time-series-entities-on-timescaledb) and [`data.time_series_invalid`](errors/data.time_series_invalid.md).
-- [ ] **TS2 Retention by partition, and buckets of an instant** `opus ·
-  high` after TS1: area 15, "On a time-series entity"; area 6, "A time
-  bucket of an instant"; area 19, the `temporal` operations' table, which
-  gains `temporal.bucket` with its SQL form. The purge schedule dropping
-  partitions with `drop_chunks`, `since:` held to the `time:` field, the
-  caches cleared and the run's counts; `temporal.bucket(F, every:)` as a
-  group and an operation, `query.bucket_invalid`, `date_bin` on any
-  PostgreSQL store and `time_bucket` on a hypertable, each giving the
-  runtime's starts. Done when a retention run on TimescaleDB drops exactly
-  the partitions wholly past its period and nothing else, and an hourly
-  report over readings gives the same rows as the runtime's
-  `temporal.bucket`, on both executors.
-  Rows: area 15, "Retention on a time-series entity"; area 6, "Time
-  buckets of an instant".
+- [x] **TS2 Retention by partition, and buckets of an instant**: [On a time-series entity](language/15-personal-data.md#on-a-time-series-entity), [A time bucket of an instant](language/06-reads-and-writes.md#a-time-bucket-of-an-instant), [`query.bucket_invalid`](errors/query.bucket_invalid.md) and the `temporal` operations' table in [area 19](language/19-standard-library.md#time-and-calendar-additions).
 
 ## Matter and Thread
 
