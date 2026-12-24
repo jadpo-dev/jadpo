@@ -8,21 +8,16 @@
 
 use std::path::Path;
 
-use jadpo_cli::{Output, run};
-use jadpo_term::Environment;
+use jadpo_cli::Output;
 use serde_json::Value;
 
 use crate::http::tempdir;
+use crate::support::cli::Jadpo;
 use crate::support::fake_product::{FakeProduct, Faults};
 use crate::telemetry::{APPLICATION, project_at};
 
 fn jadpo(root: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty().with_cwd(root);
-    for (name, value) in vars {
-        env = env.with_var(name, value);
-    }
-    run(&args, &env)
+    Jadpo::default().vars(vars).run(root, args)
 }
 
 fn json(root: &Path, args: &[&str], vars: &[(&str, &str)]) -> Value {

@@ -27,6 +27,8 @@ use jadpo_interp::{Prepared, Program};
 use jadpo_runtime::http::{Request, Response, Worker, serve_request};
 use jadpo_runtime::{Host, SqlValue};
 
+use crate::support::cli::Jadpo;
+
 const FILES: &[(&str, &str)] = &[
     ("app.jadpo", "application {}\n"),
     (
@@ -229,12 +231,7 @@ const SENT: &str = r#"{
 }"#;
 
 fn jadpo(cwd: &std::path::Path, args: &[&str]) {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let env = jadpo_term::Environment::empty()
-        .with_var("SOURCE_DATE_EPOCH", "1792504800")
-        .with_cwd(cwd);
-    let done = jadpo_cli::run(&args, &env);
-    assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
+    Jadpo::default().dated().succeeds(cwd, args);
 }
 
 /// The project, migrated into a database of its own and served by the

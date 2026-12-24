@@ -16,14 +16,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use jadpo_cli::Session;
 use jadpo_cli::keys::{Key, Keys};
 use jadpo_cli::watch::{Frame, Pressed, WatchArgs, Watcher, serve_to};
-use jadpo_cli::{Session, run};
 use jadpo_db::Database;
 use jadpo_term::{ColorChoice, Environment};
 use jadpo_test::Options;
 use jadpo_test::watch::{Edit, EditKind, Event, Watch};
 use jadpo_test::{Ran, Run};
+
+use crate::support::cli::Jadpo;
 
 /// The ceiling on one save's results in the gate (§2.7): the 1-second
 /// target plus 250 ms for a loaded CI machine. The slowest save on CI's
@@ -1069,10 +1071,7 @@ fn the_session_ends_when_its_output_closes() {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> jadpo_cli::Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut output = run(&args, &Environment::empty().with_cwd(cwd));
-    output.stdout = support::without_run_time(&output.stdout);
-    output
+    Jadpo::default().without_run_time().run(cwd, args)
 }
 
 #[test]

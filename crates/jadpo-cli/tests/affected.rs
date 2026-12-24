@@ -8,11 +8,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use jadpo_cli::{Output, run};
-use jadpo_term::Environment;
+use jadpo_cli::Output;
 
 use crate::acceptances::git;
-use crate::support;
+use crate::support::cli::Jadpo;
 
 const APP: &str = "application {}\n";
 const COUNT: &str = "type Count = Int {\n    min: 0\n}\n";
@@ -87,10 +86,7 @@ pub(crate) fn edit(root: &Path, path: &str, from: &str, to: &str) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut output = run(&args, &Environment::empty().with_cwd(cwd));
-    output.stdout = support::without_run_time(&output.stdout);
-    output
+    Jadpo::default().without_run_time().run(cwd, args)
 }
 
 #[test]

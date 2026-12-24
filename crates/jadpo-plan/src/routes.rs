@@ -145,6 +145,10 @@ fn mcp(
                     .collect();
                 let mut segments = plan.endpoint.clone();
                 segments.push(tool.name.clone());
+                // What a route running the action is held to, a tool's
+                // call is too, so one that reaches it is refused: `jadpo
+                // check` never serves such a tool (`tools.action_confirmed`).
+                let (confirm, bot_check) = jadpo_check::tools::guarded(db, project, tool);
                 let route = u32::try_from(out.routes.len()).unwrap_or(u32::MAX);
                 out.routes.push(RoutePlan {
                     key: format!("tool {api_name} {}", tool.name),
@@ -173,8 +177,8 @@ fn mcp(
                     args,
                     authentication: jadpo_std::http::Authentication::Required,
                     caller: Some(jadpo_std::http::PrincipalKind::User),
-                    confirm: false,
-                    bot_check: false,
+                    confirm,
+                    bot_check,
                     rate_limit: jadpo_check::tools::tool_limit(db, project, set, tool),
                     file: set.path.clone(),
                     line: 0,

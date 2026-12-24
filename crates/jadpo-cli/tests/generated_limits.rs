@@ -8,15 +8,15 @@
 
 use std::path::Path;
 
-use jadpo_cli::{Output, run};
-use jadpo_term::Environment;
+use jadpo_cli::Output;
 use serde_json::{Value, json};
 
 use super::http::{Dev, tempdir};
 
+use crate::support::cli::Jadpo;
+
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    run(&args, &Environment::empty().with_cwd(cwd))
+    Jadpo::default().run(cwd, args)
 }
 
 /// `files`, with `vault` kept at a path this machine may write to, so a

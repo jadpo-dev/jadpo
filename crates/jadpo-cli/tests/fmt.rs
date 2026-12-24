@@ -9,13 +9,12 @@ use std::path::{Path, PathBuf};
 use jadpo_cli::{Output, run};
 use jadpo_term::Environment;
 
+use crate::support::cli::Jadpo;
+
 const FORMATTED_APP: &str = "application {\n    revocation_delay: 5m\n}\n";
 const MESSY_COUNT: &str = "type Count = Int { min: 0 }\n";
 const TIDY_COUNT: &str = "type Count = Int {\n    min: 0\n}\n";
 const COUNT: &str = "domains/planning/types/count.jadpo";
-
-/// A fresh folder for one test under cargo's temporary directory.
-use crate::support;
 
 fn folder(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("fmt-{name}"));
@@ -49,10 +48,7 @@ fn strip_bold(text: &str) -> String {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut output = run(&args, &Environment::empty().with_cwd(cwd));
-    output.stdout = support::without_run_time(&output.stdout);
-    output
+    Jadpo::default().without_run_time().run(cwd, args)
 }
 
 #[test]

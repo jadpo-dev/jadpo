@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_host_native::{Postgres, Runtime};
 use jadpo_interp::Program;
 use jadpo_runtime::capability::Capability;
@@ -42,17 +42,13 @@ use jadpo_runtime::erasure::{Replayed, replay};
 use jadpo_runtime::files::MemoryFiles;
 use jadpo_runtime::runner::sweep;
 use jadpo_runtime::{Database, Executor, Host, Outcome, SqlValue};
-use jadpo_term::Environment;
 use jadpo_test::host::Harness;
 use jadpo_value::Value;
 
+use crate::support::cli::Jadpo;
+
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
-    if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
-        env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
-    }
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default().dated().test_database().run(cwd, args)
 }
 
 const OPEN: &str = "    policy: {

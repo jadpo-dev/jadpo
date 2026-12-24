@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::support::cli::Jadpo;
+
 const FILES: &[(&str, &str)] = &[
     ("app.jadpo", "application {}\n"),
     (
@@ -308,8 +310,7 @@ fn an_editor_gets_diagnostics_hover_and_definitions_over_stdio() {
 }
 
 fn jadpo(env: jadpo_term::Environment, args: &[&str]) -> jadpo_cli::Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    jadpo_cli::run(&args, &env.with_cwd("/projects/notes"))
+    Jadpo::with(env).run("/projects/notes", args)
 }
 
 #[test]
