@@ -242,6 +242,14 @@ fn a_socket_subscribes_to_a_channel_at_its_key() {
             "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` doesn't say which `LampCommands` key its client hears"
         )]
     );
+    // A socket the client only listens on isn't built yet.
+    let listening = "        subscribe: LampCommands(lamp)\n";
+    assert_eq!(
+        problems(&[(CHANNEL_PATH, CHANNEL), (ROUTE_PATH, &route(listening))]),
+        [format!(
+            "{ROUTE_PATH} toolchain.not_built_yet: `WEBSOCKET /lamps/{{lamp}}/live` only listens, which isn't built yet"
+        )]
+    );
 }
 
 /// A channel lets in its key's record's readers, or its line under
