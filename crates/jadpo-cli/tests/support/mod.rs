@@ -1,5 +1,6 @@
 //! Shared by the CLI's snapshot tests.
 
+pub mod cli;
 pub mod fake_engine;
 pub mod fake_hooks;
 pub mod fake_hq;

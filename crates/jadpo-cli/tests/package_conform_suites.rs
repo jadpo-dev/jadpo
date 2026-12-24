@@ -9,9 +9,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
-use jadpo_term::Environment;
+use jadpo_cli::Output;
 
+use crate::support::cli::Jadpo;
 use crate::support::fake_provider::FakeProvider;
 
 fn folder(name: &str) -> PathBuf {
@@ -28,8 +28,7 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    run(&args, &Environment::empty().with_cwd(cwd))
+    Jadpo::default().run(cwd, args)
 }
 
 fn said(out: &Output) -> String {

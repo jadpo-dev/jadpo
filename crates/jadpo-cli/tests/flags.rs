@@ -25,6 +25,8 @@ use jadpo_term::Environment;
 use jadpo_test::host::Harness;
 use jadpo_value::Value;
 
+use crate::support::cli::Jadpo;
+
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().expect("parent")).expect("folders");
@@ -32,12 +34,7 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
-    if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
-        env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
-    }
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default().dated().test_database().run(cwd, args)
 }
 
 const FILES: &[(&str, &str)] = &[

@@ -8,14 +8,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_interp::Program;
 use jadpo_runtime::{Clock, Ctx, Env, NoStore};
-use jadpo_term::Environment;
 use jadpo_test::host::Harness;
 use serde_json::Value;
 
 use crate::http::tempdir;
+use crate::support::cli::Jadpo;
 
 const FILES: &[(&str, &str)] = &[
     ("app.jadpo", "application {}\n"),
@@ -56,9 +56,7 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let env = Environment::empty().with_var("JADPO_PLAIN", "1");
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default().var("JADPO_PLAIN", "1").run(cwd, args)
 }
 
 fn project() -> (tempdir::Dir, PathBuf) {

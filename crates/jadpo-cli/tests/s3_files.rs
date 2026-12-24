@@ -18,9 +18,9 @@ use jadpo_runtime::capability::{Answer, Call, Capability};
 use jadpo_runtime::http::{Request, Worker, serve_request};
 use jadpo_std::files::key_for;
 use jadpo_std::subscriber::Repeat;
-use jadpo_term::Environment;
 use jadpo_value::Value;
 
+use crate::support::cli::Jadpo;
 use crate::support::fake_s3::{FakeS3, exchange};
 
 pub(crate) const KEY_ID: &str = "AKIAJADPOSTANDIN";
@@ -65,14 +65,7 @@ pub(crate) fn project_files() -> Vec<(String, String)> {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
-    if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
-        env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
-    }
-    let out = run(&args, &env.with_cwd(cwd));
-    assert_eq!(out.code, 0, "{args:?}: {}{}", out.stdout, out.stderr);
-    out
+    Jadpo::default().dated().test_database().succeeds(cwd, args)
 }
 
 /// `files` written under a fresh folder of `name` and checked.

@@ -20,7 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_drivers::package::JsonHttp;
 use jadpo_host_native::Runtime;
 use jadpo_host_native::fetch::NativeFetch;
@@ -29,10 +29,10 @@ use jadpo_runtime::capability::{Capability, Fake, Faked};
 use jadpo_runtime::runner::{Deferred, run_deferred};
 use jadpo_runtime::schedules::tick;
 use jadpo_runtime::{Database, Executor, Host, Outcome, SqlValue};
-use jadpo_term::Environment;
 use jadpo_test::host::Harness;
 use jadpo_value::Value;
 
+use crate::support::cli::Jadpo;
 use crate::support::fake_provider::FakeProvider;
 
 fn write(root: &Path, path: &str, text: &str) {
@@ -431,14 +431,11 @@ pub(crate) const TRIES: usize = 3;
 pub(crate) const STEPS_KEY: &str = "a-signing-key-for-the-record-of-steps-long-enough";
 
 pub(crate) fn jadpo(cwd: &Path, at: i64, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty()
-        .with_var("SOURCE_DATE_EPOCH", &(at / 1000).to_string())
-        .with_var("NO_COLOR", "1");
-    if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
-        env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
-    }
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default()
+        .dated_at(at / 1000)
+        .var("NO_COLOR", "1")
+        .test_database()
+        .run(cwd, args)
 }
 
 /// The build id `jadpo check` writes in the manifest for the project's one

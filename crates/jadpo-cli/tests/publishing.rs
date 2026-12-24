@@ -37,10 +37,10 @@ use jadpo_runtime::capability::{Capability, Faked};
 use jadpo_runtime::outbox::Trace;
 use jadpo_runtime::runner::{run_deferred, sweep};
 use jadpo_runtime::{Executor, Outcome, SqlValue};
-use jadpo_term::Environment;
 use jadpo_test::host::Harness;
 use jadpo_value::Value;
 
+use crate::support::cli::Jadpo;
 use crate::support::fake_hooks::{FakeHooks, Received};
 
 /// When the test starts: 2026-10-19T09:00:00Z.
@@ -273,12 +273,7 @@ application {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
-    if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
-        env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
-    }
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default().dated().test_database().run(cwd, args)
 }
 
 /// The desk, written into a folder of its own, migrated and recorded.

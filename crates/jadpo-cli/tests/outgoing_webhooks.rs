@@ -30,7 +30,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_drivers::package::Fetch;
 use jadpo_drivers::webhook::Outgoing;
 use jadpo_host_native::Runtime;
@@ -41,10 +41,10 @@ use jadpo_runtime::outbox::Trace;
 use jadpo_runtime::runner::{run_deferred, sweep};
 use jadpo_runtime::{Caller, Executor, Host, Outcome, SqlValue};
 use jadpo_std::http::PrincipalKind;
-use jadpo_term::Environment;
 use jadpo_test::host::Harness;
 use jadpo_value::Value;
 
+use crate::support::cli::Jadpo;
 use crate::support::fake_hooks::{FakeHooks, Received};
 
 /// When the test starts: 2026-11-14T09:00:00Z.
@@ -504,12 +504,10 @@ test \"a seller's addresses and their shop's are each their own\" {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1794646800");
-    if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
-        env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
-    }
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default()
+        .dated_at(1794646800)
+        .test_database()
+        .run(cwd, args)
 }
 
 /// The market, written into a folder of its own, migrated and recorded.

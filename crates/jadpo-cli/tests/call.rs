@@ -19,9 +19,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_runtime::{Database, SqlValue};
-use jadpo_term::Environment;
+
+use crate::support::cli::Jadpo;
 
 const ANN: &str = "0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7";
 const BOB: &str = "0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8db0";
@@ -59,8 +60,7 @@ fn walk(root: &Path, folder: &Path, out: &mut Vec<(String, String)>) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    run(&args, &Environment::empty().with_cwd(cwd))
+    Jadpo::default().run(cwd, args)
 }
 
 fn printed(output: &Output) -> String {
