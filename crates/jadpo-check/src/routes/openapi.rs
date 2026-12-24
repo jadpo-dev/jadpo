@@ -1675,7 +1675,8 @@ fn grant_operation(
         "description",
         match step {
             S::Start => "Starts connecting an owner's account at the provider: answers with the provider's consent address, which the browser goes to. The caller must be allowed to update the owner's record.",
-            S::Callback => "Where the provider sends the person back: keeps the owner's grant, once, and redirects to the connection's `return_to`, or to it with `?error=<code>`.",
+            S::Callback => "Where the provider sends the person back. A connection started in this browser keeps the owner's grant, once, and redirects to the connection's `return_to`, or to it with `?error=<code>`. One started with an API token or any other credential redirects there with `?completion=<code>`, for that credential to complete.",
+            S::Complete => "Completes a connection started with an API token or any credential but the browser session's: keeps the owner's grant, once, when the caller who started it sends the code the callback gave with the same credential.",
             S::Disconnect => "Deletes the owner's grant, revoking it at the provider where the provider takes a revocation. The caller must be allowed to update the owner's record.",
             S::Status => "Whether the owner is connected at the provider, with the scopes it granted and when it last connected. The caller must be allowed to read the owner's record.",
         },
@@ -1745,6 +1746,45 @@ fn grant_operation(
             responses.set("400", shared_response("InvalidRequest"));
             responses.set("413", shared_response("RequestTooLarge"));
             responses.set("422", shared_response("InvalidInput"));
+            responses.set("429", shared_response("RateLimited"));
+            responses.set("500", shared_response("InternalFault"));
+            responses.set("503", shared_response("Unavailable"));
+            responses.set("504", shared_response("DeadlineExceeded"));
+        }
+        S::Complete => {
+            let mut properties = Value::object();
+            properties.set(
+                jadpo_std::http::COMPLETION,
+                text("The code the callback's redirect gave after `?completion=`."),
+            );
+            let mut schema = Value::object();
+            schema.set("type", "object");
+            schema.set("properties", properties);
+            schema.set("required", vec![Value::from(jadpo_std::http::COMPLETION)]);
+            schema.set("additionalProperties", false);
+            let mut json = Value::object();
+            json.set("schema", schema);
+            let mut content = Value::object();
+            content.set("application/json", json);
+            let mut request = Value::object();
+            request.set("required", true);
+            request.set("content", content);
+            out.set("requestBody", request);
+            responses.set("204", response("The owner's grant is kept.", None));
+            failure_schemas.insert(
+                "GrantFailed".to_string(),
+                envelope(
+                    jadpo_std::http::GRANT_FAILED,
+                    "The code is unknown, used, expired or another caller's, or the provider refused it or couldn't be reached. Nothing is kept; start connecting again.",
+                    None,
+                ),
+            );
+            responses.set(
+                "403",
+                response("Fails with `grant_failed`.", Some(reference("GrantFailed"))),
+            );
+            responses.set("400", shared_response("InvalidRequest"));
+            responses.set("413", shared_response("RequestTooLarge"));
             responses.set("429", shared_response("RateLimited"));
             responses.set("500", shared_response("InternalFault"));
             responses.set("503", shared_response("Unavailable"));
@@ -1838,7 +1878,7 @@ fn grant_operation(
             responses.set(
                 "303",
                 response(
-                    "To the connection's `return_to`, connected, or to it with `?error=` and `grant_declined` or `grant_failed`.",
+                    "To the connection's `return_to`: connected; or with `?completion=<code>` for a connection started with any credential but the browser session's, to complete; or with `?error=` and `grant_declined`, `grant_other_browser` or `grant_failed`.",
                     None,
                 ),
             );

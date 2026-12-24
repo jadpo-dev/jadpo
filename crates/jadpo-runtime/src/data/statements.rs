@@ -661,6 +661,18 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "http::grants::SESSION_LIVE",
             crate::http::grants::SESSION_LIVE.to_string(),
         ),
+        (
+            "http::grants::SWEEP_COMPLETIONS",
+            crate::http::grants::SWEEP_COMPLETIONS.to_string(),
+        ),
+        (
+            "http::grants::PUT_COMPLETION",
+            crate::http::grants::PUT_COMPLETION.to_string(),
+        ),
+        (
+            "http::grants::TAKE_COMPLETION",
+            crate::http::grants::TAKE_COMPLETION.to_string(),
+        ),
         ("http::grants::KEEP", crate::http::grants::KEEP.to_string()),
         ("http::grants::END", crate::http::grants::END.to_string()),
         (

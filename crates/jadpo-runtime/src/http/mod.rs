@@ -1499,7 +1499,14 @@ async fn run_route(
         // is used once, and disconnecting twice leaves none.
         (None, Run::Grant(at, step)) => {
             let answered = crate::boxed(|| {
-                grants::answer(app, ctx, request, request_id, (*at, *step), caller.as_ref())
+                grants::answer(
+                    app,
+                    ctx,
+                    request,
+                    request_id,
+                    (*at, *step),
+                    (caller.as_ref(), browser),
+                )
             });
             match race(answered, &mut deadline).await {
                 First::Left(response) => response,

@@ -933,9 +933,10 @@ pub const GRANTS: SystemTable = SystemTable {
 
 /// Connections under way (area 11, "Connecting"; chunk K12): each found by
 /// its `state`'s digest and taken once, for the owner and the connection
-/// it was started for, bound to the browser session or API token that
-/// started it, with its PKCE verifier sealed as a grant's tokens are. Ten
-/// minutes each.
+/// it was started for, bound to the caller who started it: their browser
+/// session or API token, their key (`user <id>`), and, for a start made
+/// in a browser, the digest of the binding cookie it set. Its PKCE
+/// verifier is sealed as a grant's tokens are. Ten minutes each.
 pub const GRANT_STARTS: SystemTable = SystemTable {
     table: "jadpo_grant_starts",
     columns: &[
@@ -946,6 +947,10 @@ pub const GRANT_STARTS: SystemTable = SystemTable {
         column("verifier", SqlType::Bytes, false),
         column("session", SqlType::Uuid, true),
         column("expires_at", SqlType::Timestamp, false),
+        // The binding cookie's digest, for a start made in a browser; and
+        // the key of the caller who started it.
+        column("binding", SqlType::Text, true),
+        column("caller", SqlType::Text, true),
     ],
     primary_key: &["id"],
     unique: &[SystemUnique {
@@ -956,6 +961,38 @@ pub const GRANT_STARTS: SystemTable = SystemTable {
     indexes: &[SystemIndex {
         columns: &["expires_at"],
         reason: "system grant starts",
+    }],
+};
+
+/// Connections waiting to be completed (area 11, "Connecting"): a start
+/// made with an API token or any credential but the browser session's,
+/// whose consent the callback took. Each is found by its completion
+/// code's digest and taken once, for the caller and credential that
+/// started it, with the provider's code and the PKCE verifier sealed as a
+/// grant's tokens are, so nothing here can be exchanged without the
+/// grants' key. Five minutes each.
+pub const GRANT_COMPLETIONS: SystemTable = SystemTable {
+    table: "jadpo_grant_completions",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("connection", SqlType::Text, false),
+        column("owner", SqlType::Uuid, false),
+        column("completion", SqlType::Text, false),
+        column("verifier", SqlType::Bytes, false),
+        column("code", SqlType::Bytes, false),
+        column("session", SqlType::Uuid, true),
+        column("caller", SqlType::Text, false),
+        column("expires_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["completion"],
+        rule: "system grant completions",
+    }],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["expires_at"],
+        reason: "system grant completions",
     }],
 };
 
@@ -1555,7 +1592,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 45] = [
+pub const ALL: [&SystemTable; 46] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1578,6 +1615,7 @@ pub const ALL: [&SystemTable; 45] = [
     &OAUTH_KEYS,
     &GRANTS,
     &GRANT_STARTS,
+    &GRANT_COMPLETIONS,
     &GRANT_REVOCATIONS,
     &PRIVACY_ADDRESS_CHECKS,
     &PRIVACY_REQUESTS,
