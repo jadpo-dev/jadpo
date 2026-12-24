@@ -2085,11 +2085,16 @@ dependencies = [
  "blake3",
  "html5ever",
  "idna",
+ "jadpo-std-data",
  "regex",
  "serde",
  "serde_json",
  "spdx",
 ]
+
+[[package]]
+name = "jadpo-std-data"
+version = "0.8.0"
 
 [[package]]
 name = "jadpo-syntax"

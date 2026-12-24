@@ -176,7 +176,8 @@ in this list changed a rule.
   milliseconds in PostgreSQL's microsecond column was carried from area 5;
   named types in signatures were decided in area 2; `clock.advance(...)`
   outside a test is area 13's. The `Zone` and `Locale` tables live in
-  `jadpo-std` (`src/zones.rs`, which says how each was made).
+  `jadpo-std-data` (`src/zones.rs`, which says how each was made), which
+  `jadpo-std` re-exports.
 - **A duration setting** reads ISO 8601 text because every boundary reads a
   standard type through its contract (area 19, "Every boundary through the
   contract").
