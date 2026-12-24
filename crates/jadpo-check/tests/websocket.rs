@@ -182,10 +182,7 @@ fn a_devices_socket_may_publish_a_packages_public_event_in_its_spelling() {
             .filter(|problem| !problem.contains("package."))
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        used(&publishing.replace("{\n    publishing", "{\n    publishing")),
-        Vec::<String>::new()
-    );
+    assert_eq!(used(publishing), Vec::<String>::new());
     // Through a webhook, what leaves is the app's own contract.
     let hook = "        hook: {\n            driver: Driver.webhook\n            url: \"https://partner.example/hooks\"\n            secret: config.hub_token\n        }\n";
     let hooked = "    publishing: {\n        hook: {\n            events: [AcmePlugs.PlugSwitched]\n        }\n    }\n";
