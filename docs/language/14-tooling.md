@@ -4754,8 +4754,14 @@ for another. Its fields:
   one in `JADPO_D1_<binding>` (`JADPO_D1_MAIN`), and left out otherwise,
   which `wrangler deploy` refuses. Create the database with `wrangler d1
   create <database_name>`, which prints its id.
-- **`triggers: { crons: ["* * * * *"] }`**: the minute's cron trigger,
-  which runs the tick when the tick has a store to keep or sweep.
+- **`triggers: { crons: ["* * * * *"] }`**: the cron trigger, which runs
+  the tick when the tick has a store to keep or sweep, as often as the
+  app ticks ([The tick](12-jobs-and-events.md#the-tick)): every minute
+  while it has work that can't wait, such as deliveries, otherwise as
+  often as its schedules fall due (`*/15 * * * *` for a `15m` schedule),
+  and `0 * * * *` with no schedule. The app may change it, and
+  [Changing a Worker's cron](12-jobs-and-events.md#changing-a-workers-cron)
+  says what slows down when it ticks less often.
 - **`ratelimits`**, with rate limits counted in Cloudflare's binding: a
   binding for each limit, with its name, its `namespace_id` and
   `simple: { limit, period }` ([Rate
@@ -4914,7 +4920,7 @@ waited longest.
 
 ### The tick
 
-Each run of the minute's cron trigger calls the Worker's `scheduled`. That
+Each run of the cron trigger calls the Worker's `scheduled`. That
 starts the isolate as a request does and, once its databases are current and
 the erasure log replayed,
 runs the runtime's tick ([The tick](12-jobs-and-events.md#the-tick)): the

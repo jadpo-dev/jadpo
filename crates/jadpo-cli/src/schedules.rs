@@ -201,6 +201,11 @@ impl Project {
         })
     }
 
+    /// How often the app ticks ([`tick_period`]).
+    fn period(&self) -> u64 {
+        tick_period(&self.loaded)
+    }
+
     /// What a schedule is called on screen: its name, or `domain.name`
     /// when another domain has a schedule of the same name.
     fn shown(&self, schedule: &ScheduleModel) -> String {
@@ -377,6 +382,27 @@ pub(crate) fn url_of(
     Ok(dev_stores(root).remove(store).map(Address::by_default))
 }
 
+/// How often the app `loaded` ticks (area 12, "The tick";
+/// jadpo-dev/jadpo#768), which a tick must reach a schedule within twice
+/// of: its deployable's that runs the schedules, the shortest where
+/// several do, else the whole app's. A native server's timer and a
+/// Worker's cron tick at it alike.
+pub(crate) fn tick_period(loaded: &jadpo_db::Loaded) -> u64 {
+    let (db, project) = (&loaded.db, loaded.project);
+    jadpo_check::deployables::deployables(db, project)
+        .list
+        .iter()
+        .filter_map(|deployable| jadpo_plan::Plan::for_deployable(db, project, deployable).ok())
+        .filter(|plan| plan.runtime().runs.schedules)
+        .map(|plan| plan.schedules().tick_every_ms())
+        .min()
+        .unwrap_or_else(|| {
+            jadpo_plan::Plan::build(db, project)
+                .schedules()
+                .tick_every_ms()
+        })
+}
+
 /// The databases a running `jadpo dev` started, by store.
 pub(crate) fn dev_stores(root: &Path) -> BTreeMap<String, String> {
     let Ok(text) = std::fs::read_to_string(root.join(DEV_STORES)) else {
@@ -406,16 +432,6 @@ pub(crate) fn now(call: &Call) -> i64 {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
         })
-}
-
-/// How often the host ticks: once a minute, or as often as the shortest
-/// `every:` when that is shorter, at least once a second.
-pub(crate) fn tick_every(declared: &[Declared]) -> u64 {
-    declared
-        .iter()
-        .map(|schedule| schedule.every_ms)
-        .min()
-        .map_or(60_000, |shortest| shortest.clamp(1_000, 60_000))
 }
 
 /// Runs `work` against the database at `url` on a runtime of its own; a
@@ -792,7 +808,7 @@ fn list(call: &Call, project: &Project) -> Reply {
     };
     let declared = project.declared();
     let now = now(call);
-    let period = tick_every(&declared);
+    let period = project.period();
     let watched = match with_database(&store, &url, |database| {
         let declared = declared.clone();
         Box::pin(async move { watch::watch(database, &declared, period, now).await })
@@ -1071,7 +1087,7 @@ fn history(call: &Call, project: &Project, schedule: &ScheduleModel) -> Reply {
         every_ms: schedule.every_ms,
     }];
     let now = now(call);
-    let period = tick_every(&declared);
+    let period = project.period();
     let read = with_database(&store, &url, |database| {
         let key = key.clone();
         let declared = declared.clone();
@@ -1284,7 +1300,7 @@ fn pause(call: &Call, project: &Project, schedule: &ScheduleModel, paused: bool)
         every_ms: schedule.every_ms,
     };
     let now = now(call);
-    let period = tick_every(std::slice::from_ref(&declared));
+    let period = project.period();
     let done = with_database(&store, &url, |database| {
         let declared = declared.clone();
         Box::pin(async move {
@@ -1527,7 +1543,7 @@ fn request(
         every_ms: schedule.every_ms,
     };
     // The application ticks for all its schedules at once.
-    let period = tick_every(&project.declared());
+    let period = project.period();
     ask_tick(&declared, period, now(call), store, url)
 }
 
@@ -1840,7 +1856,7 @@ fn explain(call: &Call, project: &Project, schedule: &ScheduleModel) -> Reply {
         every_ms: schedule.every_ms,
     };
     let now = now(call);
-    let period = tick_every(std::slice::from_ref(&declared));
+    let period = project.period();
     // The answer is the runtime's, as data (chunk 6.9); this says it.
     let why = match with_database(&store, &url, |database| {
         Box::pin(async move { why::why(database, &declared, period, now).await })

@@ -147,6 +147,7 @@ Rust 1.88 or later).
 | Crate | Responsibility | wasm32 |
 |---|---|---|
 | `jadpo-std` | Shared leaf: built-in types, exact numbers, value rules and their validators, the standard types' data entries and storage codec, the standard library's enums Rust interprets, the typed operation table; the plans both executors run, as plain data (type and failure plans, constants, read, write and purge plans, the route, settings, JSON, translation and prompt tables), and the runtime's plan as one value with its canonical byte encoding | yes |
+| `jadpo-std-data` | The committed data tables `jadpo-std` reads and re-exports, each generated once from its source: time zones and locales, countries, subdivisions, languages and scripts, phone numbering plans, address formats, postal codes, emoji and person-name formats; a crate of its own so editing `jadpo-std` doesn't compile them again | yes |
 | `jadpo-diag` | Rule catalogue, diagnostic model, edits | |
 | `jadpo-syntax` | Lexer, parser, lossless syntax tree, typed AST, `jadpo.ungram` | |
 | `jadpo-fmt` | Formatter | |
@@ -299,10 +300,11 @@ stays on this machine.
 **Dependency direction.** Compiler crates never depend on runtime crates,
 except `jadpo-interp`, which links the runtime it shares with compiled
 code. Runtime crates never depend on compiler crates, and a generated
-application depends only on runtime crates and the shared leaf. The one
-shared crate, `jadpo-std`, depends on no workspace crate, so both sides may
-depend on it: what a valid value is, and what each standard-library
-operation takes and gives, is decided once. The layers are a table in the root `Cargo.toml`
+application depends only on runtime crates and the shared crates. The
+shared crates, `jadpo-std` and the tables it reads, `jadpo-std-data`, reach
+no other workspace crate, so both sides may depend on them: what a valid
+value is, and what each standard-library operation takes and gives, is
+decided once. The layers are a table in the root `Cargo.toml`
 (`[workspace.metadata.layers]`: shared, compiler, runtime and tooling, with
 every workspace crate in one). A workspace test
 (`crates/jadpo-cli/tests/crate_graph.rs`) reads it and `cargo metadata` and
@@ -6014,10 +6016,19 @@ Workers deployable"). `jadpo check` refuses, for a Workers deployable
 that runs `Trigger.schedules`, each schedule whose `every:` is under a
 minute (`deployable.target_unsupported` at its `every:`, naming it,
 beside the other target refusals in `jadpo_check::deployables::target_problems`),
-since the minute's cron can't run it. `jadpo build` writes the cron,
-`triggers: { crons: ["* * * * *"] }`, into a Workers deployable's
-Wrangler file when its tick has a store to keep or sweep
-(`SchedulesPlan::ticks`), as every native deployable ticks; the
+since a cron can't run it. `jadpo build` writes the cron,
+`triggers: { crons: [...] }`, into a Workers deployable's Wrangler file
+when its tick has a store to keep or sweep (`SchedulesPlan::ticks`), as
+every native deployable ticks, from the period every host ticks at,
+`SchedulesPlan::tick_every_ms` (`jadpo_codegen::workers::cron`): every
+minute while the plan has work that can't wait (`SchedulesPlan::unhurried`
+false: deliveries or grants to revoke where the deployable runs the
+subscribers, batch runs or polls where it runs the schedules), otherwise
+the longest whole number of minutes dividing an hour and every `every:`,
+an hour with no schedule (jadpo-dev/jadpo#768). The CLI's readers,
+`jadpo schedules`, `jadpo why` and `jadpo deliveries`, time the
+ticks-stopped alert and a run by hand from the same period, the plan's
+of the deployable that runs the schedules; the
 generated crate exports `scheduled` beside `fetch` and the shim hands
 it the controller, `env` and `ctx`.
 `jadpo_host_workers::deployable::scheduled` starts the isolate as

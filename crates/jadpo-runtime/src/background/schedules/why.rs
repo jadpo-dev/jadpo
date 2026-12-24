@@ -240,8 +240,21 @@ pub async fn why(
         .first()
         .and_then(|watched| watched.state.as_ref())
         .is_some_and(|state| state.requested.is_some());
+    // The period the app ticks at, which the caller worked out from the
+    // whole plan, not only from this schedule's `every:` (area 12, "The
+    // tick").
+    let answer = match answer(&read, &recent, now) {
+        Answer::TicksStopped {
+            since, missed_due, ..
+        } => Answer::TicksStopped {
+            since,
+            missed_due,
+            tick_every_ms,
+        },
+        answer => answer,
+    };
     Ok(Why {
-        answer: answer(&read, &recent, now),
+        answer,
         requested,
         alerts: read.alerts,
     })
