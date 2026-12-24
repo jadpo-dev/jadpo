@@ -1202,8 +1202,8 @@ fn erasing_an_owner_deletes_and_revokes_their_grant() {
 }
 
 /// A consent completes only for the caller who started it (area 11,
-/// "Connecting"). Bo starting a connection for his own record and sending
-/// its consent address to Ann connects nothing when she follows it: a
+/// "Connecting"). Bo starting a connection for Bo's own record and sending
+/// its consent address to Ann connects nothing when Ann follows it: a
 /// start made in Bo's browser refuses a browser without its binding
 /// cookie, and one made with Bo's API token waits for that token to post
 /// the completion code, which only the browser that came back holds. Ann's
@@ -1398,9 +1398,9 @@ fn a_consent_completes_only_for_the_caller_who_started_it() {
     let refused = |response: &Response| (response.status, response.code.clone());
     let grant_failed = (403, Some("grant_failed".to_string()));
 
-    // Ann connects in her own browser: the start sets the binding cookie,
-    // kept on the server only as its digest, and the callback that brings
-    // it back keeps her grant.
+    // Ann connects in Ann's own browser: the start sets the binding
+    // cookie, kept on the server only as its digest, and the callback that
+    // brings it back keeps Ann's grant.
     let (asked, set) = begin(from_browser(ann, None), ANN);
     let ann_binding = bound(&set);
     let kept = super::deployable::rows(&url, "SELECT \"binding\" FROM \"jadpo_grant_starts\"");
@@ -1412,8 +1412,8 @@ fn a_consent_completes_only_for_the_caller_who_started_it() {
     assert_eq!(owners(), [ANN]);
     assert_eq!(exchanges(), 1);
 
-    // Bo starts connecting his own record in his browser and sends Ann the
-    // consent address. She consents, and her browser comes back without
+    // Bo starts connecting Bo's own record in Bo's browser and sends Ann
+    // the consent address. Ann consents, and Ann's browser comes back without
     // Bo's binding cookie: refused, nothing exchanged and nothing kept,
     // and the start used up, so Bo's own browser can't take it after.
     let (lure, set) = begin(from_browser(bo, None), BO);
@@ -1477,10 +1477,10 @@ fn a_consent_completes_only_for_the_caller_who_started_it() {
     assert_eq!(ended.status, 204);
     assert_eq!(owners(), [ANN]);
 
-    // Bo starts with his API token instead, and Ann follows the consent
+    // Bo starts with an API token instead, and Ann follows the consent
     // address. The callback can't tell whose browser came back, so it
     // keeps nothing: it redirects with a completion code. Ann's page
-    // posting that code with her own session is refused, keeping nothing,
+    // posting that code with Ann's own session is refused, keeping nothing,
     // and uses the code up, so Bo can't complete it either.
     let (lure, set) = begin(with_token(&bo_token), BO);
     assert!(
@@ -1492,12 +1492,12 @@ fn a_consent_completes_only_for_the_caller_who_started_it() {
     let code = completion_of(&followed);
     assert_eq!(owners(), [ANN]);
     assert_eq!(exchanges(), 3);
-    let hers = complete(from_browser(ann, Some(&ann_binding)), &code);
-    assert_eq!(refused(&hers), grant_failed);
-    let her_token = complete(with_token(&ann_token), &code);
-    assert_eq!(refused(&her_token), grant_failed);
-    let his = complete(with_token(&bo_token), &code);
-    assert_eq!(refused(&his), grant_failed, "used up");
+    let anns = complete(from_browser(ann, Some(&ann_binding)), &code);
+    assert_eq!(refused(&anns), grant_failed);
+    let anns_token = complete(with_token(&ann_token), &code);
+    assert_eq!(refused(&anns_token), grant_failed);
+    let bos = complete(with_token(&bo_token), &code);
+    assert_eq!(refused(&bos), grant_failed, "used up");
     assert_eq!(owners(), [ANN]);
     assert_eq!(exchanges(), 3, "the provider was never asked");
 
