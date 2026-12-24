@@ -108,7 +108,7 @@ pub fn from_wire(
     encoding: jadpo_std::provider::WireEncoding,
     sent: &serde_json::Value,
 ) -> Result<serde_json::Value, &'static str> {
-    wire::read(encoding, None, sent, None)
+    wire::read(encoding, &jadpo_std::provider::WireHeld::Own, sent, None)
 }
 
 /// A standard type's part and the member of the object holding its field
@@ -366,8 +366,8 @@ impl Codecs<'_> {
             Codec::Wired { contract, coding } => match (self.coder, coding) {
                 (None, _) => self.read(*contract, json, path, problems),
                 _ if json.is_null() => self.read(*contract, json, path, problems),
-                (Some(_), WireCoding::Encoding { encoding, currency }) => {
-                    match wire::read(*encoding, currency.as_deref(), json, path.written_number()) {
+                (Some(_), WireCoding::Encoding { encoding, held }) => {
+                    match wire::read(*encoding, held, json, path.written_number()) {
                         Ok(contract_json) => self.read(*contract, &contract_json, path, problems),
                         Err(rule) => {
                             Self::problem(problems, path, rule);
@@ -1434,10 +1434,10 @@ impl Codecs<'_> {
             // 7.2c2), and as the contract writes it anywhere else.
             (Some(Codec::Wired { contract, coding }), value) => match (self.coder, coding) {
                 (None, _) => self.write(*contract, value, out),
-                (Some(coder), WireCoding::Encoding { encoding, .. }) => {
+                (Some(coder), WireCoding::Encoding { encoding, held }) => {
                     let mut written = String::new();
                     self.write(*contract, value, &mut written);
-                    match wire::write(*encoding, &written) {
+                    match wire::write(*encoding, held, &written) {
                         Ok(sent) => out.push_str(&sent),
                         Err(rule) => {
                             coder.unwritten(rule);
