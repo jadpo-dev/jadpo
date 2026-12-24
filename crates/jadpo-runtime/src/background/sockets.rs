@@ -48,7 +48,7 @@ pub trait Socket {
 
     /// Closes the socket, if it is open, and opens none until
     /// [`Socket::heard`] is next asked: this server no longer holds it.
-    fn let_go(&self);
+    fn release(&self);
 
     /// Whether this worker's socket is open now.
     fn connected(&self) -> bool;
@@ -125,7 +125,7 @@ async fn one(
                 holding(executor, host, connection, &*socket, queue.as_ref(), &*held),
             )
             .await;
-            socket.let_go();
+            socket.release();
             if matches!(stopped, First::Left(())) {
                 return;
             }

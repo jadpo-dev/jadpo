@@ -705,7 +705,7 @@ impl Socket for WebSocket {
         Box::pin(self.next())
     }
 
-    fn let_go(&self) {
+    fn release(&self) {
         self.holding.set(false);
         if self.open.borrow().is_some() {
             self.closed(Some(wire::NORMAL), false);

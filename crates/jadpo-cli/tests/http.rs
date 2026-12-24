@@ -1083,7 +1083,7 @@ impl HeldRow {
         HeldRow { release, holder }
     }
 
-    fn let_go(self) {
+    fn release(self) {
         self.release.send(()).expect("lets go");
         self.holder.join().expect("the holder ends");
     }
@@ -1129,7 +1129,7 @@ fn a_write_past_its_deadline_commits_nothing_and_answers_504() {
     assert_eq!(late.json()["error"]["code"], "deadline_exceeded");
     // It gave its key up as it answered; the key didn't just lapse later.
     assert!(kept_edit_key(&dev.url).is_empty());
-    held.let_go();
+    held.release();
 
     assert_eq!(
         note_text(&dev.url, &id),
@@ -1191,7 +1191,7 @@ fn a_repeat_while_its_first_request_is_running_answers_409() {
     assert_eq!(busy.json()["error"]["code"], "conflict");
     assert_eq!(note_text(&dev.url, &id), "first");
 
-    held.let_go();
+    held.release();
     let first = first.join().expect("answered");
     assert_eq!(first.status, 200, "{first:?}");
     assert_eq!(note_text(&dev.url, &id), "late");

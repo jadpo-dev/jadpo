@@ -10910,15 +10910,15 @@ public type ButtonPressed = Event {
 /// A light is to be switched.
 public type LightCommanded = Event {
     wire_name: "light.commanded"
-    light: Text {
+    lamp: Text {
         max_length: 40
     }
     on: Bool
 }
 ```
 
-```jadpo check project=websocket-hub file=domains/devices/entities/light.jadpo hidden migrate=initial
-entity Light {
+```jadpo check project=websocket-hub file=domains/devices/entities/lamp.jadpo hidden migrate=initial
+entity Lamp {
     id: Uuid
     name: Text {
         max_length: 40

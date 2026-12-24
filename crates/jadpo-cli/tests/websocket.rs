@@ -256,7 +256,7 @@ fn a_devices_socket_is_received_once_published_to_and_held_again() {
             until(&server, |state| state.received.len() == 2).await;
         })
         .await;
-        socket.let_go();
+        socket.release();
         let ids = host
             .host()
             .rows("SELECT \"source\", \"event_id\" FROM \"jadpo_received_events\" ORDER BY 2")
@@ -331,7 +331,7 @@ fn a_devices_socket_is_received_once_published_to_and_held_again() {
             }
         })
         .await;
-        socket.let_go();
+        socket.release();
         assert_eq!(
             deliveries(&host).await[2],
             vec![

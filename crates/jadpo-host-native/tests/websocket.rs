@@ -128,7 +128,7 @@ fn a_delivery_is_written_as_one_text_frame_by_the_worker_holding_the_socket() {
             published.body
         );
         // Down, the delivery surely did nothing, and is tried again.
-        socket.let_go();
+        socket.release();
         assert!(socket.elsewhere());
         until(&server, |state| state.closes == [1000]).await;
     });

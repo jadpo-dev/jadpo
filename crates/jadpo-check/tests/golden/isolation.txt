@@ -34,7 +34,7 @@
   action cost_recipe                 read_committed
   action hand_over_recipe            read_committed
   action import_recipe               read_committed
-  action let_go                      read_committed
+  action release                      read_committed
   action list_ingredient             read_committed
   action open_bakery                 read_committed
   action register                    read_committed
