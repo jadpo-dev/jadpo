@@ -409,9 +409,7 @@ pub fn operation(op: Op, args: &[Arg<'_>]) -> Option<Form> {
 /// (`crates/jadpo-cli/tests/operation_conditions.rs`).
 pub fn indexable(op: Op, first: Held) -> bool {
     match op {
-        // `temporal.bucket` is a time bucket of a report, never a
-        // condition's (chunk TS2).
-        Op::MapCount | Op::TemporalPeriodBetween | Op::TemporalBucket => false,
+        Op::MapCount | Op::TemporalPeriodBetween => false,
         Op::RangeContains | Op::RangeOverlaps | Op::RangeIntersection => false,
         Op::HashSha256 => {
             matches!(first, Held::Builtin(builtin) if builtin.representation() == Builtin::Bytes)

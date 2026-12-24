@@ -69,7 +69,7 @@ pub(crate) fn every(value: &Expr, at: Span) -> Result<i64, Box<Diagnostic>> {
     )
     .at(at, "not a span of a day")
     .reason(format!(
-        "{TAKES} A day, a week or a month in a zone is a `CalendarDate` field, grouped with `temporal.year`, `temporal.month` or `temporal.day`."
+        "{TAKES} A day in a zone is a `CalendarDate` field, grouped by itself, and its month or year is `temporal.month` or `temporal.year` of it."
     ))
     .next(format!("Use a span that divides a day, such as `every: {near}`"))))
 }

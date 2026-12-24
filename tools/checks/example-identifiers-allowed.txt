@@ -775,3 +775,7 @@ power
 reading
 taken_at
 online
+
+# Words the language itself defines: `temporal.hour`, a local time's hour,
+# which a time bucket of an instant also names (area 6, chunk TS2)
+hour

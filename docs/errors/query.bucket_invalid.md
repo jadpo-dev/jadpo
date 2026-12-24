@@ -27,7 +27,7 @@ entity Measurement {
 
 type SpanOfReadings = Output {
     started: Instant
-    readings: Int
+    count: Int
 }
 
 query readings_by_span() -> List<SpanOfReadings> {
@@ -36,7 +36,7 @@ query readings_by_span() -> List<SpanOfReadings> {
         started: temporal.bucket(Measurement.sampled_at, every: 7m)
     }
     aggregate: {
-        readings: count()
+        count: count()
     }
     order: [started desc]
     limit: 48
@@ -49,7 +49,7 @@ error: `every: 7m` doesn't divide a day
    |
 15 |         started: temporal.bucket(Measurement.sampled_at, every: 7m)
    |                                                                 ^^ not a span of a day
-  reason: `every:` is a duration that divides a day exactly in whole seconds, from `1s` to `1d`, such as `5m`, `15m`, `1h` or `6h`, so the spans of each day line up with its UTC midnight and every target gives the same starts. A day, a week or a month in a zone is a `CalendarDate` field, grouped with `temporal.year`, `temporal.month` or `temporal.day`.
+  reason: `every:` is a duration that divides a day exactly in whole seconds, from `1s` to `1d`, such as `5m`, `15m`, `1h` or `6h`, so the spans of each day line up with its UTC midnight and every target gives the same starts. A day in a zone is a `CalendarDate` field, grouped by itself, and its month or year is `temporal.month` or `temporal.year` of it.
   next: Use a span that divides a day, such as `every: 5m` (agent)
   rule: query.bucket_invalid
   help: https://jadpo.dev/docs/errors/query.bucket_invalid
@@ -106,7 +106,7 @@ entity Measurement {
 
 type SpanOfReadings = Output {
     started: Instant
-    readings: Int
+    count: Int
 }
 
 query readings_by_span() -> List<SpanOfReadings> {
@@ -115,7 +115,7 @@ query readings_by_span() -> List<SpanOfReadings> {
         started: temporal.bucket(Measurement.sampled_at, every: 5m)
     }
     aggregate: {
-        readings: count()
+        count: count()
     }
     order: [started desc]
     limit: 48
@@ -125,10 +125,36 @@ query readings_by_span() -> List<SpanOfReadings> {
 Each reading is now counted in the five minutes from 00:00, 00:05, and
 so on through each day, UTC.
 
-**If the span is a day, a week or a month in a zone**, keep the day as
-a `CalendarDate` field and group by `temporal.year`, `temporal.month` or
-`temporal.day` of it
-([The groups](../language/06-reads-and-writes.md#the-groups)).
+**If the span is a day or a month in a zone**, keep the day as a
+`CalendarDate` field and group by it, or by `temporal.month` or
+`temporal.year` of it
+([The groups](../language/06-reads-and-writes.md#the-groups)):
+
+```jadpo check project=e-bucket-invalid-fix-2
+entity Measurement {
+    id: Uuid
+    sampled_at: Instant
+    sampled_on: CalendarDate
+    temperature: Temperature
+}
+
+type DayOfReadings = Output {
+    day: CalendarDate
+    count: Int
+}
+
+query readings_by_day() -> List<DayOfReadings> {
+    from: Measurement
+    group: {
+        day: Measurement.sampled_on
+    }
+    aggregate: {
+        count: count()
+    }
+    order: [day desc]
+    limit: 31
+}
+```
 
 ## Related
 

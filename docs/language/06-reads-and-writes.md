@@ -2438,11 +2438,11 @@ entity Measurement {
 }
 ```
 
-```jadpo check project=hourly-readings file=domains/sensing/types/hour_of_readings.jadpo hidden
+```jadpo check project=hourly-readings file=domains/sensing/types/hourly_temperature.jadpo hidden
 /// One hour of a sensor's readings.
-type HourOfReadings = Output {
+type HourlyTemperature = Output {
     hour: Instant
-    readings: Int
+    count: Int
     warmest: Temperature
 }
 ```
@@ -2451,10 +2451,13 @@ type HourOfReadings = Output {
 
 ```jadpo check project=hourly-readings file=domains/sensing/queries/hourly_temperatures.jadpo
 use sensing/entities { Measurement, Sensor }
-use sensing/types { HourOfReadings }
+use sensing/types { HourlyTemperature }
 
 /// A sensor's readings since a time, by the hour, newest first.
-query hourly_temperatures(sensor_id: Sensor.id, since: Measurement.sampled_at) -> List<HourOfReadings> {
+query hourly_temperatures(
+    sensor_id: Sensor.id,
+    since: Measurement.sampled_at
+) -> List<HourlyTemperature> {
     from: Measurement
     where: Measurement.sensor_id == sensor_id
     where: Measurement.sampled_at >= since
@@ -2462,7 +2465,7 @@ query hourly_temperatures(sensor_id: Sensor.id, since: Measurement.sampled_at) -
         hour: temporal.bucket(Measurement.sampled_at, every: 1h)
     }
     aggregate: {
-        readings: count()
+        count: count()
         warmest: max(Measurement.temperature)
     }
     order: [hour desc]
@@ -2475,9 +2478,9 @@ query hourly_temperatures(sensor_id: Sensor.id, since: Measurement.sampled_at) -
   whole multiple of it since midnight UTC, so the spans of a day line up
   with its UTC midnight, and every target gives the same starts. A
   duration that doesn't divide a day, or isn't whole seconds, is
-  [`query.bucket_invalid`](../errors/query.bucket_invalid.md). A day, a
-  week or a month in a zone is a `CalendarDate` field and `temporal.year`,
-  `temporal.month` or `temporal.day`, as above.
+  [`query.bucket_invalid`](../errors/query.bucket_invalid.md). A day in a
+  zone is a `CalendarDate` field, grouped by itself, and its month or year
+  is `temporal.month` or `temporal.year` of it, as above.
 - **It is an operation.** `temporal.bucket(instant, every:)` gives the same
   start in code, so a test can work out what a report should say. Its
   `every:` is written out there too.
@@ -2522,29 +2525,30 @@ action record_measurement(
 ```
 
 ```jadpo check project=hourly-readings file=domains/sensing/queries/hourly_temperatures.test.jadpo
-use sensing/actions { add_sensor, record_measurement }
 use sensing/entities { Measurement, Sensor }
-use sensing/types { HourOfReadings }
+use sensing/types { HourlyTemperature }
+use sensing/actions { add_sensor, record_measurement }
 
 test "each hour of the report starts where temporal.bucket does" {
     var sensor: Sensor = add_sensor("Kitchen")
-    var early: Measurement = record_measurement(sensor, "2026-12-24T08:05:00Z", 19.5degC)
+    var first: Measurement = record_measurement(sensor, "2026-12-24T08:05:00Z", 19.5degC)
     var later: Measurement = record_measurement(sensor, "2026-12-24T08:40:00Z", 20degC)
     var next: Measurement = record_measurement(sensor, "2026-12-24T09:10:00Z", 21degC)
-    var hours: List<HourOfReadings> = hourly_temperatures(sensor.id, "2026-12-24T00:00:00Z")
+    var hours: List<HourlyTemperature> = hourly_temperatures(sensor.id, "2026-12-24T00:00:00Z")
     assert hours == [
-        HourOfReadings {
+        HourlyTemperature {
             hour: temporal.bucket(next.sampled_at, every: 1h)
-            readings: 1
+            count: 1
             warmest: 21degC
         },
-        HourOfReadings {
-            hour: temporal.bucket(early.sampled_at, every: 1h)
-            readings: 2
+        HourlyTemperature {
+            hour: temporal.bucket(first.sampled_at, every: 1h)
+            count: 2
             warmest: 20degC
         }
     ]
-    assert temporal.bucket(later.sampled_at, every: 1h) == temporal.bucket(early.sampled_at, every: 1h)
+    var first_hour: Instant = temporal.bucket(first.sampled_at, every: 1h)
+    assert temporal.bucket(later.sampled_at, every: 1h) == first_hour
 }
 ```
 

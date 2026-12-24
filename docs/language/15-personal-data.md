@@ -2085,7 +2085,7 @@ entity Sensor {
 
 `domains/sensing/entities/measurement.jadpo`:
 
-```jadpo check project=kept-readings file=domains/sensing/entities/measurement.jadpo
+```jadpo check project=kept-readings file=domains/sensing/entities/measurement.jadpo migrate=initial
 use sensing/entities { Sensor }
 
 /// One temperature a sensor reported.
