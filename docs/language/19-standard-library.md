@@ -14204,6 +14204,126 @@ test "an embedding has its model's length" {
 [What is built: AI](21-ai.md#what-is-built) says which parts of AI work
 are built.
 
+## Matter types
+<!-- topic: matter-types -->
+
+The Matter types are the values a Matter device holds and takes, typed
+as your app's own data: a thermostat's setpoint is a `Temperature`, a
+lamp's transition a `Duration`, a system mode an enum. They are generated
+from the Matter specification, so they say what the standard says, and
+your code never handles a raw number in hundredths of a degree.
+
+Here a sensor's report is compared with the temperature a room is kept
+at, as any two temperatures are:
+
+```jadpo fragment
+type RoomTemperature = Temperature {
+    min: 5degC
+    max: 30degC
+}
+
+/// Whether a sensor reads colder than its room is kept.
+function too_cold(state: Matter.TemperatureMeasurement.State, wanted: RoomTemperature) -> Bool {
+    return match state.measured_value {
+        some(temperature) -> temperature < wanted
+        none -> false
+    }
+}
+
+test "18 °C is too cold for a room kept at 20 °C" {
+    var state: Matter.TemperatureMeasurement.State = make.Matter.TemperatureMeasurement.State {
+        measured_value: 18degC
+    }
+    assert too_cold(state, 20degC)
+}
+```
+
+`Matter.TemperatureMeasurement.State` is built in: what a temperature
+sensor reports, its `measured_value` a `Temperature?`, `none` while the
+sensor has no reading. `make.` gives one in a test, each attribute you
+leave out at the specification's default, as a data builder fills a
+record's. `RoomTemperature` and `too_cold` are your own.
+
+### How they are named
+
+Every Matter type is under `Matter.`, as a package's types are under the
+package's name, since the specification's names, `Thermostat`, `Device`,
+`OnOff`, are names your app may use for its own. So adding a cluster never
+clashes with your code, and `Matter` is a name your app can't give a type,
+domain or package (`type.standard_clash`).
+
+- **The controller's own types** are under `Matter.` directly:
+  `Matter.Device`, `Matter.Endpoint`, `Matter.DeviceType`,
+  `Matter.Cluster`, `Matter.SetupCode`, `Matter.Status`, and the device
+  events ([Matter devices](11-integrations.md#matter-devices)).
+- **Each cluster's types** are under its name as the specification writes
+  it, in Pascal case: `Matter.OnOff`, `Matter.LevelControl`,
+  `Matter.TemperatureMeasurement`, `Matter.Thermostat`. A cluster has:
+
+| Type | Is |
+|---|---|
+| `Matter.<Cluster>.State` | Every attribute, as a record with a field each, in snake case |
+| `Matter.<Cluster>.Attribute` | An enum naming each attribute, for `Changed`'s `changed` |
+| `Matter.<Cluster>.Changed` | The event a report of the cluster becomes |
+| `Matter.<Cluster>.<Command>` | Each command's fields, as `.requests` in a test holds them, with the `endpoint` |
+| `Matter.<Cluster>.<Enum>`, `<Bitmap>`, `<Struct>` | Each enum, bitmap and struct the cluster defines, as `Matter.Thermostat.SystemMode` |
+
+The connection's call groups are the clusters' names in snake case,
+`home.level_control`, and its calls their commands', `move_to_level`.
+
+### What each value becomes
+
+| In the specification | In Jadpo |
+|---|---|
+| `bool` | `Bool` |
+| An integer with no unit | `Int`, or a type with the attribute's bounds, such as `Matter.LevelControl.Level`, an `Int` from 0 to 254 |
+| A temperature, in hundredths of a degree Celsius | `Temperature` |
+| A temperature difference, such as a calibration or a dead band, in tenths or hundredths of a degree | `TemperatureDifference` |
+| A percentage, whole or in hundredths | `Percentage` |
+| A time in tenths of a second, seconds or milliseconds | `Duration` |
+| A time since the epoch | `Instant` |
+| A pressure, an illuminance, an energy, a power, a voltage or a current | `Pressure`, `Illuminance`, `Energy`, `Power`, `Voltage`, `Current`, converted from the unit the specification gives |
+| A character string | `Text`, with its maximum length |
+| An octet string | `Bytes` |
+| An enum | An `Enum`, its values in snake case |
+| A bitmap | A `Set` of an enum of its bits |
+| A struct | A record type of its fields |
+| A list | A `List` |
+| A nullable value, or an attribute the endpoint doesn't have | The type with `?` |
+
+A value the specification gives a meaning when it is null is a variant
+instead: `Matter.OnOff.StartUpOnOff` has `previous` for null, the state
+the device had before it lost power. Each enum also has `other: { value:
+Int }`, for a value the device sends that the specification Jadpo follows
+doesn't name, so a newer device never fails to report.
+
+### The clusters
+
+| Cluster | Attributes | Commands and writes |
+|---|---|---|
+| `Matter.OnOff` | `on_off`, `on_time`, `off_wait_time`, `start_up_on_off` | `on`, `off`, `toggle`, `on_with_timed_off`; writes `on_time`, `off_wait_time` and `start_up_on_off` |
+| `Matter.LevelControl` | `current_level`, `min_level`, `max_level`, `remaining_time`, `on_level`, the transition times and `start_up_current_level` | `move_to_level`, `move`, `step` and `stop`, each with its `_with_on_off` form; writes `on_level` and the transition times |
+| `Matter.TemperatureMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value`, `tolerance` | None |
+| `Matter.Thermostat` | `local_temperature`, `occupied_heating_setpoint`, `occupied_cooling_setpoint`, their limits, `system_mode`, `running_state`, `pi_heating_demand` and the rest the specification lists | `setpoint_raise_lower`; writes the setpoints and `system_mode` |
+
+Each type has a page of its own in `jadpo help`, as every standard type
+does, with its attributes' units and limits as the specification gives
+them. A device's attribute that its maker defines outside the
+specification isn't reached.
+
+### When the specification grows
+
+The Matter types are generated from the data model of the Matter
+version the controller follows, which each release names. A release that
+follows a newer version adds clusters, attributes, commands and enum
+values; none is removed before a major release. A value newly named in
+an enum was `other` before, so a `match` that names every variant stops
+compiling until it handles the new one, as adding a variant to your own
+enum does, and the release notes list each. Clusters beyond these four
+are added the same way, a cluster at a time, each with its device types.
+
+The Matter types aren't built yet, with the Matter controller.
+
 ## Coming from TypeScript
 <!-- topic: coming-from-typescript (was how-the-five-languages-compare) -->
 
@@ -14231,6 +14351,7 @@ what Jadpo took from each, is in the
 | Feature | Status |
 |---|---|
 | Everything on this page not listed below | Built |
+| [Matter types](#matter-types) | Not built yet: the `Matter.` types generated from the Matter specification's data model for `OnOff`, `LevelControl`, `TemperatureMeasurement` and `Thermostat`, their values as quantities, `Duration`, `Percentage` and enums with `other`, and a `jadpo help` page for each. |
 | A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Built: the migration converts each one where it is and rewrites the value in place ([Swap to the standard type](#swap-to-the-standard-type)) |
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Built: each stored text is read by the standard type's own reader, with no `backfill:` to write ([Swap to the standard type](#swap-to-the-standard-type)) |
 | A backfill of a new required amount of money | Built: worked out in Jadpo, filling both its columns, with the amount `jadpo migrate new` suggests where the type fixes the currency ([Storing money](#storing-money)) |

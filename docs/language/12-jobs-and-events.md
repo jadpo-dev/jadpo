@@ -4089,8 +4089,9 @@ Channels aren't built yet, and `type X = Channel { }` is
 ## Events from outside
 <!-- topic: events-from-outside -->
 
-Besides the events your actions emit, four sources outside the app
-produce events: webhooks, a package's own events, polls and queues. Each
+Besides the events your actions emit, five sources outside the app
+produce events: webhooks, a package's own events, polls, queues and Matter
+devices. Each
 event is written to the app's outbox and delivered to subscribers like
 any other, with the same retries.
 
@@ -4233,6 +4234,40 @@ retried when the store can't take it yet. A message the Worker can't
 take yet is retried for about 22 hours, its delay doubling up to an
 hour, so it outlasts a deploy's migration. The dead-letter queue's
 consumer parks what reaches it.
+
+### Matter devices
+
+A Matter connection's devices report their state as events
+([Controlling Matter devices](11-integrations.md#controlling-matter-devices)).
+`receiving:` lists the events the app takes from the connection, as it
+lists a queue's, and each cluster event it lists, such as
+`Matter.Thermostat.Changed`, is a subscription Jadpo holds with every
+device that has the cluster:
+
+```jadpo fragment
+// app.jadpo
+receiving: {
+    home: {
+        events: [Matter.DeviceAdded, Matter.Thermostat.Changed]
+        min_interval: 10s
+        max_interval: 5m
+    }
+}
+```
+
+Jadpo keeps each endpoint's last state, and a report that changes it
+writes the event to the outbox in the same transaction, so a device's
+event is delivered at least once and a report that changes nothing is
+none. There is no id from outside to drop repeats by: the outbox's id is
+made from the device, the endpoint, the cluster and the device's data
+version. As for every delivery no order is promised, so a subscriber
+that keeps a reading compares the event's `received_at` with the one it
+has. The device events, `Matter.DeviceAdded`, `Matter.DeviceRemoved` and
+the rest, are emitted by Jadpo itself, in the transaction that changes
+its record of the device, and are received only when `receiving:` lists
+them.
+
+Matter devices' events aren't built yet, with the Matter controller.
 
 ## Retries and giving up
 <!-- topic: retries-and-giving-up -->
@@ -4718,6 +4753,7 @@ These limits may change once they have been measured on real runs.
 | Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
 | Sending the metrics and the alerts' log events to a monitoring tool | Built: each schedule run and delivery a span of its own with its duration, lateness and failure, the tick's skipped ticks and queue, and each alert raised as a log event, sent by the `telemetry:` section once the tick or invocation has ended, natively and from a Worker's cron ([What is sent](16-built-in-services.md#what-is-sent)). |
 | Channels | Not built yet: `type X = Channel { }` in `channels/`, `<Channel>.send`, sent once the action commits to every socket subscribed to the key, who may subscribe by the key's record or `channels:`, and `assert sent` in tests ([Channels](#channels)). |
+| Events from Matter devices | Not built yet: `receiving:` for a Matter connection, each report that changes an endpoint's state kept with its event in one transaction, its id from the device's data version, and the device events ([Matter devices](#matter-devices)). |
 | The console's timeline | Not built yet ([Debugging](17-debugging-and-review.md)). |
 
 ## Errors
