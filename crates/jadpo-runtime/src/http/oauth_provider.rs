@@ -528,7 +528,7 @@ impl<'a> Site<'a> {
     fn documents(&self, client_text: &str) -> bool {
         !self.resources.is_empty()
             && client_metadata::is_address(client_text)
-            && client_metadata::origin_of(client_text) != self.base().to_ascii_lowercase()
+            && !client_metadata::same_origin(client_text, &self.base())
     }
 
     /// The client named by the metadata document at `address`: as kept

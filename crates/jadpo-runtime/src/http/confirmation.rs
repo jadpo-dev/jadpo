@@ -160,7 +160,13 @@ async fn asked(
         .ceremonies
         .start_confirmation(site.origin, lasts, &own)
         .map_err(|_| site.fail(AUTHENTICATION_MISCONFIGURED))?;
-    let digest = super::idempotency::digest(&app.codecs, route, &params, input.as_ref());
+    let digest = super::idempotency::digest(
+        &app.codecs,
+        route,
+        &params,
+        input.as_ref(),
+        super::idempotency::secrets_key(ctx, false).as_ref(),
+    );
     site.keep(
         ctx,
         &options,
@@ -205,7 +211,13 @@ pub(crate) async fn check(
     let Some(user) = user else {
         return Err(required());
     };
-    let digest = super::idempotency::digest(&app.codecs, route, params, input);
+    let digest = super::idempotency::digest(
+        &app.codecs,
+        route,
+        params,
+        input,
+        super::idempotency::secrets_key(ctx, false).as_ref(),
+    );
     let started = ctx.started();
     let confirming = async {
         let site = site!(app, executor, ctx, started, request_id);

@@ -8,8 +8,9 @@
 //!
 //! - **The address** is `https`, with a path other than `/`, no
 //!   userinfo, query, fragment or dot segment, at most 512 characters, and
-//!   not at the issuer's own origin. It is compared exactly, never
-//!   normalised.
+//!   not at the issuer's own origin, its scheme, host and port compared
+//!   as a browser reaches them ([`same_origin`]). The address itself is
+//!   compared exactly, never normalised.
 //! - **The fetch** goes through the host's [`crate::Outbound`]: `https`
 //!   only, connected only to a public address the name gives as each
 //!   connection opens (natively) or never to one written as private (on
@@ -74,11 +75,48 @@ pub(crate) fn is_address(text: &str) -> bool {
     })
 }
 
-/// The address's origin, `https://host[:port]`, lower-cased.
-pub(crate) fn origin_of(address: &str) -> String {
-    let rest = address.strip_prefix("https://").unwrap_or(address);
-    let authority = rest.split('/').next().unwrap_or_default();
-    format!("https://{}", authority.to_ascii_lowercase())
+/// Whether `address` is at `origin`'s origin, as a browser reaches it:
+/// the same scheme, the same host (lower-cased, percent-decoded, each
+/// label beyond ASCII as its A-label, a trailing dot dropped) and the same
+/// port, a scheme's default port the same as none written. So
+/// `https://app.example:443/c` and `https://App.Example./c` are both at
+/// `https://app.example`.
+pub(crate) fn same_origin(address: &str, origin: &str) -> bool {
+    match (parsed_origin(address), parsed_origin(origin)) {
+        (Some(one), Some(other)) => one == other,
+        // What can't be read is never taken as another origin.
+        _ => true,
+    }
+}
+
+/// An address's scheme, host and port, as [`same_origin`] compares them.
+fn parsed_origin(address: &str) -> Option<(String, String, u16)> {
+    let (scheme, rest) = address.trim().split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    let authority = rest.split(['/', '?', '#', '\\']).next()?;
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let port = match authority.strip_prefix('[') {
+        Some(inner) => inner.split_once(']')?.1,
+        None => authority.split_once(':').map_or("", |(_, port)| port),
+    };
+    let port = port.strip_prefix(':').unwrap_or(port);
+    let port = if port.is_empty() {
+        match scheme.as_str() {
+            "https" => 443,
+            "http" => 80,
+            _ => return None,
+        }
+    } else {
+        port.parse::<u16>().ok()?
+    };
+    let host = jadpo_std::oauth::redirect_host(address);
+    let host = host.trim_end_matches('.').to_string();
+    if host.is_empty() {
+        return None;
+    }
+    Some((scheme, host, port))
 }
 
 /// The host of an `https` address, without its port.
@@ -284,11 +322,50 @@ mod tests {
             "https://a.example/{}",
             "x".repeat(512)
         )));
-        assert_eq!(
-            origin_of("https://Agent.Example:8443/c"),
-            "https://agent.example:8443"
-        );
         assert_eq!(host_of("https://Agent.Example:8443/c"), "agent.example");
+    }
+
+    /// An address at the issuer's own origin is one however its origin is
+    /// written: its default port, a trailing dot, another case, or its
+    /// name beyond ASCII written either way.
+    #[test]
+    fn an_address_at_the_issuers_own_origin_is_found_however_it_is_written() {
+        let issuer = "https://app.example";
+        for own in [
+            "https://app.example/c",
+            "https://APP.example/c",
+            "https://app.example:443/c",
+            "https://app.example:0443/c",
+            "https://app.example./c",
+            "https://App.Example.:443/c",
+            "https://app.example:/c",
+        ] {
+            assert!(same_origin(own, issuer), "{own}");
+        }
+        for other in [
+            "https://app.example:8443/c",
+            "https://agent.example/c",
+            "https://sub.app.example/c",
+            "https://app.example.evil/c",
+        ] {
+            assert!(!same_origin(other, issuer), "{other}");
+        }
+        assert!(same_origin(
+            "https://app.example:8443/c",
+            "https://app.example:8443"
+        ));
+        assert!(same_origin(
+            "https://b\u{fc}cher.example/c",
+            "https://xn--bcher-kva.example"
+        ));
+        assert!(same_origin(
+            "https://[2001:db8::1]:443/c",
+            "https://[2001:db8::1]"
+        ));
+        assert!(!same_origin(
+            "https://[2001:db8::1]:444/c",
+            "https://[2001:db8::1]"
+        ));
     }
 
     fn document(extra: serde_json::Value) -> Vec<u8> {
