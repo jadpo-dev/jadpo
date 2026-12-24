@@ -3927,8 +3927,8 @@ to the app (an owner in a database, `grants: { encryption_key: }`, the
 browser session's `origin:`) as `Grants`, which the routes
 (`Generating::Grant`, in `served::grants_api`, the first API taking browser
 sessions), the API record, OpenAPI, `jadpo routes`, the schema
-(`jadpo_grants`, `jadpo_grant_starts` and `jadpo_grant_revocations` beside
-the owner's records), the network report (the token and revocation
+(`jadpo_grants`, `jadpo_grant_starts`, `jadpo_grant_completions` and
+`jadpo_grant_revocations` beside the owner's records), the network report (the token and revocation
 origins) and the personal-data report (`personal_held::oauth_grants`, the
 review's `grants <connection>` headings) read. A call through a grant
 connection is `body::provider::grant_call`: the operation's scope against
@@ -3939,11 +3939,18 @@ connection's addresses, scopes, client settings by name and `may_update`,
 `routes.identity` is set; `Run::Grant(at, GrantStep)` routes reach
 `http::grants`, which both executors share. The start runs `may_update`
 as the caller and keeps the start (the `state`'s digest, the owner, the
-caller's session and the PKCE verifier sealed under a key derived from
-the setting); the callback takes it once, checks its time and session,
-exchanges the code through `Outbound::post_form_with` (native `Outward`
-and Workers' fetch, HTTP Basic for the client, never repeated), and keeps
-the grant with `KEEP`; the disconnection moves it to
+caller's key and session, for a caller who came with the browser
+session's cookie the digest of the binding cookie `__Host-<cookie>_grant`
+it sets, and the PKCE verifier sealed under a key derived from the
+setting); the callback takes it once and checks its time, the binding
+cookie and the session. A browser's start then exchanges the code through
+`Outbound::post_form_with` (native `Outward` and Workers' fetch, HTTP
+Basic for the client, never repeated) and keeps the grant with `KEEP`
+(`Site::keep`). Any other start's callback exchanges nothing: it seals
+the code and the verifier into `jadpo_grant_completions` under a
+completion code's digest (`PUT_COMPLETION`) and redirects with the code,
+which `GrantStep::Complete` takes once (`TAKE_COMPLETION`) and completes
+with `Site::keep` only for the same caller key and session; the disconnection moves it to
 `jadpo_grant_revocations` with `END_REVOKING` and sends the revocation at
 once. `grants::revoke_due` sends the rest on the tick
 (`schedules::tick`, `Ticked::revoked`), claiming each for five minutes and

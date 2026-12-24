@@ -1,8 +1,12 @@
 //! OAuth grants (area 11, "Connecting", "Where grants are kept", "Who may
 //! connect", "Disconnecting" and "Whether an owner is connected"; chunks
-//! K12 and K12c): the four routes each connection whose credential is an
+//! K12 and K12c): the five routes each connection whose credential is an
 //! OAuth grant generates, which the runtime answers itself, and the
 //! revocations it sends once a grant is deleted.
+//!
+//! A grant completes only for the caller who started it, so a consent
+//! link one person starts and another follows connects no one's account
+//! to the first person's owner:
 //!
 //! - **`POST /connections/<name>/start`** takes `{ "owner": "<id>" }` from a
 //!   signed-in user who may `update` that record (the plan's
@@ -12,19 +16,36 @@
 //!   random bytes and an S256 PKCE challenge (RFC 6749 §4.1.1, RFC 7636
 //!   §4.3). It keeps the start in `jadpo_grant_starts` by the `state`'s
 //!   digest, for ten minutes, with the owner, the browser session or API
-//!   token the caller came with, and the PKCE verifier sealed with the
-//!   grants' key, so the table holds nothing that can be exchanged.
-//! - **`GET /connections/<name>/callback`** needs no cookie. It takes the
-//!   start once by its `state`'s digest and connection, so a consent
-//!   completes only once and only for the caller and owner it was started
-//!   for; refuses it once expired or once the session or token that started
-//!   it has ended; exchanges the code at the provider's token address with
-//!   the verifier, the client authenticating with HTTP Basic (RFC 6749
-//!   §2.3.1, §4.1.3), sent once; keeps the grant sealed in `jadpo_grants`,
-//!   one for each connection and owner; and redirects to the connection's
-//!   `return_to`, or to it with `?error=grant_declined` or
-//!   `?error=grant_failed`. A provider that gives no refresh token on
-//!   connecting again leaves the one it gave before.
+//!   token the caller came with, the caller's key and the PKCE verifier
+//!   sealed with the grants' key, so the table holds nothing that can be
+//!   exchanged. A caller who came with the browser session's cookie is
+//!   also given a binding cookie (`__Host-<cookie>_grant`, `HttpOnly`,
+//!   `Secure`, `SameSite=Lax` so it comes back on the provider's redirect,
+//!   ten minutes) of 32 random bytes, kept only as their digest; one the
+//!   browser already holds is kept, so two connections started at once
+//!   both complete.
+//! - **`GET /connections/<name>/callback`** needs none of the app's
+//!   credentials. It takes the start once by its `state`'s digest and
+//!   connection; refuses it once expired or once the session or token
+//!   that started it has ended; and refuses a browser's start, with
+//!   `?error=grant_other_browser`, unless the binding cookie comes back
+//!   with it. A browser's start is then completed: the code exchanged at
+//!   the provider's token address with the verifier, the client
+//!   authenticating with HTTP Basic (RFC 6749 §2.3.1, §4.1.3), sent once;
+//!   the grant kept sealed in `jadpo_grants`, one for each connection and
+//!   owner; and a redirect to the connection's `return_to`, or to it with
+//!   `?error=grant_declined` or `?error=grant_failed`. A provider that
+//!   gives no refresh token on connecting again leaves the one it gave
+//!   before. Any other start exchanges nothing yet: the provider's code
+//!   and the verifier are sealed in `jadpo_grant_completions` under a
+//!   completion code of 32 random bytes, kept as its digest for five
+//!   minutes, and the redirect is to `return_to?completion=<code>`.
+//! - **`POST /connections/<name>/complete`** takes `{ "completion":
+//!   "<code>" }` from a signed-in caller, takes the completion once by the
+//!   code's digest and connection, and completes it as the callback
+//!   completes a browser's, answering `204`, only for the caller who
+//!   started it and with the same browser session or API token; anything
+//!   else is `403 grant_failed`, and stores nothing.
 //! - **`POST /connections/<name>/disconnect`** takes `{ "owner": "<id>" }`
 //!   as the start does, deletes the owner's grant and, where the package
 //!   declares `revoke:`, moves it to `jadpo_grant_revocations` in the same
@@ -49,10 +70,13 @@
 //! it. Each sealed value is bound to its connection, its owner and its
 //! column, so a value moved to another row opens for no one.
 
-use jadpo_std::http::{GRANT_DECLINED, GRANT_FAILED, GrantPlan, GrantStep, GrantsPlan};
+use jadpo_std::http::{
+    COMPLETION, GRANT_DECLINED, GRANT_FAILED, GRANT_OTHER_BROWSER, GrantPlan, GrantStep, GrantsPlan,
+};
 
 use super::identity::{
-    AUTHENTICATION_MISCONFIGURED, AUTHENTICATION_UNAVAILABLE, NOT_PERMITTED, new_token, verifier,
+    AUTHENTICATION_MISCONFIGURED, AUTHENTICATION_UNAVAILABLE, NOT_PERMITTED, constant_eq,
+    cookie_values, new_token, verifier,
 };
 use super::signed::GrantSettings;
 use super::{App, Request, Response, runtime_failure};
@@ -62,6 +86,26 @@ use crate::{Ctx, Host, SqlValue};
 /// How long a start lasts: ten minutes, in milliseconds, the most RFC 6749
 /// §4.1.2 recommends a code live.
 const START_MS: i64 = 600_000;
+
+/// How long a completion code lasts once the callback gives it: five
+/// minutes, in milliseconds.
+const COMPLETION_MS: i64 = 300_000;
+
+/// A completion that is unknown, used, expired or another caller's, or
+/// whose code the provider refused or couldn't be asked about: one answer
+/// for each, so it tells a caller nothing of a connection that isn't
+/// theirs.
+pub(crate) const COMPLETION_FAILED: (u16, &str, &str) = (
+    403,
+    GRANT_FAILED,
+    "That connection didn't complete. Start connecting again.",
+);
+
+/// The cookie binding a start to the browser that made it, of the browser
+/// session's cookie `cookie`.
+pub(crate) fn binding_cookie(cookie: &str) -> String {
+    format!("__Host-{cookie}_grant")
+}
 
 /// The most a token or revocation address's answer may hold, and how long
 /// it may take.
@@ -86,12 +130,28 @@ pub(crate) const SWEEP_STARTS: &str =
 
 /// Keeps a start: `$1` its `id`, `$2` the connection, `$3` the owner, `$4`
 /// the `state`'s digest, `$5` the sealed PKCE verifier, `$6` the session
-/// or API token that started it and `$7` when it expires.
-pub(crate) const PUT_START: &str = "INSERT INTO \"jadpo_grant_starts\" (\"id\", \"connection\", \"owner\", \"state\", \"verifier\", \"session\", \"expires_at\") VALUES ($1, $2, $3, $4, $5, $6, $7)";
+/// or API token that started it, `$7` when it expires, `$8` the binding
+/// cookie's digest for a start made in a browser and `$9` the key of the
+/// caller who started it.
+pub(crate) const PUT_START: &str = "INSERT INTO \"jadpo_grant_starts\" (\"id\", \"connection\", \"owner\", \"state\", \"verifier\", \"session\", \"expires_at\", \"binding\", \"caller\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
 
 /// Takes a start once, by `$1` its `state`'s digest and `$2` its
 /// connection.
-pub(crate) const TAKE_START: &str = "DELETE FROM \"jadpo_grant_starts\" WHERE \"state\" = $1 AND \"connection\" = $2 RETURNING \"owner\", \"verifier\", \"session\", \"expires_at\"";
+pub(crate) const TAKE_START: &str = "DELETE FROM \"jadpo_grant_starts\" WHERE \"state\" = $1 AND \"connection\" = $2 RETURNING \"owner\", \"verifier\", \"session\", \"expires_at\", \"binding\", \"caller\"";
+
+/// Drops the completions that expired before `$1`.
+pub(crate) const SWEEP_COMPLETIONS: &str =
+    "DELETE FROM \"jadpo_grant_completions\" WHERE \"expires_at\" <= $1";
+
+/// Keeps a completion: `$1` its `id`, `$2` the connection, `$3` the owner,
+/// `$4` the completion code's digest, `$5` the sealed PKCE verifier, `$6`
+/// the provider's code sealed, `$7` the session or API token that started
+/// it, `$8` the key of the caller who started it and `$9` when it expires.
+pub(crate) const PUT_COMPLETION: &str = "INSERT INTO \"jadpo_grant_completions\" (\"id\", \"connection\", \"owner\", \"completion\", \"verifier\", \"code\", \"session\", \"caller\", \"expires_at\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
+
+/// Takes a completion once, by `$1` its code's digest and `$2` its
+/// connection.
+pub(crate) const TAKE_COMPLETION: &str = "DELETE FROM \"jadpo_grant_completions\" WHERE \"completion\" = $1 AND \"connection\" = $2 RETURNING \"owner\", \"verifier\", \"code\", \"session\", \"caller\", \"expires_at\"";
 
 /// Whether the session or API token `$1` is still going at `$2`.
 pub(crate) const SESSION_LIVE: &str =
@@ -156,19 +216,22 @@ pub(crate) const STATUS: &str = "SELECT \"scopes\", \"connected_at\" FROM \"jadp
 pub(crate) const RETRY: &str =
     "UPDATE \"jadpo_grant_revocations\" SET \"attempts\" = $2, \"next_at\" = $3 WHERE \"id\" = $1";
 
-/// A grant connection's route `step`, of the connection at `at`, answered.
+/// A grant connection's route `step`, of the connection at `at`, answered
+/// for `caller`, who came with the browser session's cookie when
+/// `browser`.
 pub(crate) async fn answer(
     app: &App<'_>,
     ctx: &mut Ctx<'_>,
     request: &Request,
     request_id: &str,
     (at, step): (u32, GrantStep),
-    caller: Option<&Caller>,
+    (caller, browser): (Option<&Caller>, bool),
 ) -> Response {
     let mut response = match Site::of(app, ctx, at) {
         Some(site) => match step {
-            GrantStep::Start => site.start(ctx, request, caller).await,
+            GrantStep::Start => site.start(ctx, request, caller, browser).await,
             GrantStep::Callback => Ok(site.callback(ctx, request).await),
+            GrantStep::Complete => site.complete(ctx, request, caller).await,
             GrantStep::Disconnect => site.disconnect(ctx, request, caller).await,
             GrantStep::Status => site.status(ctx, request, caller).await,
         },
@@ -189,6 +252,8 @@ struct Site<'a> {
     origin: String,
     /// The store sessions and API tokens are kept in.
     sessions: &'a str,
+    /// The binding cookie's name, when the app has a browser session.
+    binding: Option<String>,
 }
 
 impl<'a> Site<'a> {
@@ -203,6 +268,7 @@ impl<'a> Site<'a> {
             client: started.auth().grant(at)?.clone(),
             origin: started.auth().origin()?.to_string(),
             sessions: identity.store.as_str(),
+            binding: identity.cookie.as_deref().map(binding_cookie),
         })
     }
 
@@ -227,12 +293,26 @@ impl<'a> Site<'a> {
         ctx: &mut Ctx<'_>,
         request: &Request,
         caller: Option<&Caller>,
+        browser: bool,
     ) -> Result<Response, (u16, &'static str, &'static str)> {
         let owner = owner(request)?;
         self.permitted(ctx, caller, owner, self.connection.may_update.as_ref())
             .await?;
+        let Some(caller) = caller else {
+            return Err(NOT_PERMITTED);
+        };
         let ring = self.ring(ctx).ok_or(AUTHENTICATION_MISCONFIGURED)?;
         let now = ctx.now();
+        // A start made in a browser is bound to it by a cookie of 32
+        // random bytes; one it already holds is kept, so a second start
+        // doesn't strand the first.
+        let binding = match (browser, &self.binding) {
+            (true, Some(name)) => match cookie_values(request, name).as_slice() {
+                [held] if is_token(held) => Some((name, held.to_string())),
+                _ => Some((name, new_token(ctx).ok_or(AUTHENTICATION_MISCONFIGURED)?)),
+            },
+            _ => None,
+        };
         // A `state` and a PKCE verifier of 32 random bytes each, which no
         // recording keeps (RFC 7636 §4.1, §7.1).
         let (Some(state), Some(id)) = (new_token(ctx), ctx.new_id()) else {
@@ -258,33 +338,40 @@ impl<'a> Site<'a> {
             .database(&self.connection.store)
             .ok_or(AUTHENTICATION_UNAVAILABLE)?;
         let at = SqlValue::Timestamp(now.saturating_mul(1000));
-        let session = match caller.and_then(|caller| caller.session) {
+        let session = match caller.session {
             Some(session) => SqlValue::Uuid(session),
             None => SqlValue::Null(jadpo_std::SqlType::Uuid),
+        };
+        let bound = match &binding {
+            Some((_, value)) => SqlValue::Text(verifier(value)),
+            None => SqlValue::Null(jadpo_std::SqlType::Text),
         };
         let mut transaction = database
             .begin()
             .await
             .map_err(|_| AUTHENTICATION_UNAVAILABLE)?;
-        let kept = match transaction.execute(SWEEP_STARTS, &[at]).await {
-            Ok(_) => {
-                transaction
-                    .execute(
-                        PUT_START,
-                        &[
-                            SqlValue::Uuid(id),
-                            SqlValue::Text(self.connection.name.clone()),
-                            SqlValue::Uuid(owner),
-                            SqlValue::Text(digest),
-                            SqlValue::Bytes(sealed),
-                            session,
-                            SqlValue::Timestamp(now.saturating_add(START_MS).saturating_mul(1000)),
-                        ],
-                    )
-                    .await
-            }
-            Err(error) => Err(error),
-        };
+        let mut kept = transaction.execute(SWEEP_STARTS, &[at.clone()]).await;
+        if kept.is_ok() {
+            kept = transaction.execute(SWEEP_COMPLETIONS, &[at]).await;
+        }
+        if kept.is_ok() {
+            kept = transaction
+                .execute(
+                    PUT_START,
+                    &[
+                        SqlValue::Uuid(id),
+                        SqlValue::Text(self.connection.name.clone()),
+                        SqlValue::Uuid(owner),
+                        SqlValue::Text(digest),
+                        SqlValue::Bytes(sealed),
+                        session,
+                        SqlValue::Timestamp(now.saturating_add(START_MS).saturating_mul(1000)),
+                        bound,
+                        SqlValue::Text(caller.key.clone()),
+                    ],
+                )
+                .await;
+        }
         if kept.is_err() {
             let _ = transaction.rollback().await;
             return Err(AUTHENTICATION_UNAVAILABLE);
@@ -315,9 +402,19 @@ impl<'a> Site<'a> {
         let mut body = String::from("{\"address\":");
         jadpo_value::json::write_string(&address, &mut body);
         body.push('}');
+        let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
+        if let Some((name, value)) = binding {
+            headers.push((
+                "set-cookie".to_string(),
+                format!(
+                    "{name}={value}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax",
+                    START_MS / 1000
+                ),
+            ));
+        }
         Ok(Response {
             status: 200,
-            headers: vec![("content-type".to_string(), "application/json".to_string())],
+            headers,
             body: body.into_bytes(),
             ..Response::default()
         })
@@ -400,6 +497,8 @@ impl<'a> Site<'a> {
                 SqlValue::Bytes(sealed),
                 session,
                 SqlValue::Timestamp(ends),
+                binding,
+                started_by,
             ],
         ) = rows.first().map(Vec::as_slice)
         else {
@@ -409,24 +508,30 @@ impl<'a> Site<'a> {
         if *ends <= now.saturating_mul(1000) {
             return failed(GRANT_FAILED);
         }
-        // The session or API token that started it is still going.
-        if let SqlValue::Uuid(session) = session {
-            let live = match ctx.host().database(self.sessions) {
-                Some(sessions) => sessions
-                    .query_once(
-                        SESSION_LIVE,
-                        &[
-                            SqlValue::Uuid(*session),
-                            SqlValue::Timestamp(now.saturating_mul(1000)),
-                        ],
-                    )
-                    .await
-                    .is_ok_and(|rows| !rows.is_empty()),
-                None => false,
-            };
-            if !live {
-                return failed(GRANT_FAILED);
+        // A start made in a browser completes only in that browser: the
+        // one holding the cookie the start set.
+        let in_browser = match binding {
+            SqlValue::Text(bound) => {
+                let held = match &self.binding {
+                    Some(name) => cookie_values(request, name),
+                    None => Vec::new(),
+                };
+                let same = match held.as_slice() {
+                    [held] => constant_eq(verifier(held).as_bytes(), bound.as_bytes()),
+                    _ => false,
+                };
+                if !same {
+                    return failed(GRANT_OTHER_BROWSER);
+                }
+                true
             }
+            _ => false,
+        };
+        // The session or API token that started it is still going.
+        if let SqlValue::Uuid(session) = session
+            && !self.live(ctx, session, now).await
+        {
+            return failed(GRANT_FAILED);
         }
         // The owner said no at the provider (RFC 6749 §4.1.2.1).
         if let Some(error) = query.get("error") {
@@ -452,30 +557,218 @@ impl<'a> Site<'a> {
         let Ok(pkce) = String::from_utf8(pkce) else {
             return failed(GRANT_FAILED);
         };
-        let Some(tokens) = self.exchange(ctx.host(), &code, &pkce).await else {
+        if in_browser {
+            return match self.keep(ctx, database, &ring, owner, &code, &pkce).await {
+                Some(()) => self.going(None),
+                None => failed(GRANT_FAILED),
+            };
+        }
+        // Started with any other credential: nothing is exchanged until
+        // the same credential posts the completion code, which only the
+        // browser that came back here is given.
+        let SqlValue::Text(started_by) = started_by else {
             return failed(GRANT_FAILED);
         };
-        let Some(id) = ctx.new_id() else {
-            return failed(GRANT_FAILED);
+        let session = match session {
+            SqlValue::Uuid(session) => SqlValue::Uuid(*session),
+            _ => SqlValue::Null(jadpo_std::SqlType::Uuid),
         };
+        let waiting = Waiting {
+            owner,
+            session,
+            started_by: started_by.clone(),
+        };
+        match self
+            .awaiting(ctx, database, &ring, waiting, &code, &pkce)
+            .await
+        {
+            Some(completion) => self.completing(&completion),
+            None => failed(GRANT_FAILED),
+        }
+    }
+
+    /// Whether the session or API token `session` is still going at `now`.
+    async fn live(&self, ctx: &Ctx<'_>, session: &[u8; 16], now: i64) -> bool {
+        match ctx.host().database(self.sessions) {
+            Some(sessions) => sessions
+                .query_once(
+                    SESSION_LIVE,
+                    &[
+                        SqlValue::Uuid(*session),
+                        SqlValue::Timestamp(now.saturating_mul(1000)),
+                    ],
+                )
+                .await
+                .is_ok_and(|rows| !rows.is_empty()),
+            None => false,
+        }
+    }
+
+    /// Keeps a consent that awaits its completion: the provider's `code`
+    /// and the `pkce` verifier, sealed and bound to the connection and the
+    /// completion code's digest, for five minutes. Gives the completion
+    /// code, which is kept only as its digest; `None` when it couldn't be
+    /// kept.
+    async fn awaiting(
+        &self,
+        ctx: &mut Ctx<'_>,
+        database: &dyn crate::Database,
+        ring: &jadpo_value::crypto::KeyRing,
+        waiting: Waiting,
+        code: &str,
+        pkce: &str,
+    ) -> Option<String> {
+        let now = ctx.now();
+        let completion = new_token(ctx)?;
+        let id = ctx.new_id()?;
+        let digest = verifier(&completion);
+        let mut seal = |column: &str, text: &str| {
+            jadpo_value::crypto::encrypt(
+                text.as_bytes(),
+                ring,
+                &completion_context(column, &self.connection.name, &digest),
+                &mut |bytes: &mut [u8]| ctx.secret_random_bytes(bytes),
+            )
+            .ok()
+        };
+        let sealed_pkce = seal("verifier", pkce)?;
+        let sealed_code = seal("code", code)?;
+        let at = SqlValue::Timestamp(now.saturating_mul(1000));
+        let mut transaction = database.begin().await.ok()?;
+        let mut kept = transaction.execute(SWEEP_COMPLETIONS, &[at]).await;
+        if kept.is_ok() {
+            kept = transaction
+                .execute(
+                    PUT_COMPLETION,
+                    &[
+                        SqlValue::Uuid(id),
+                        SqlValue::Text(self.connection.name.clone()),
+                        SqlValue::Uuid(waiting.owner),
+                        SqlValue::Text(digest),
+                        SqlValue::Bytes(sealed_pkce),
+                        SqlValue::Bytes(sealed_code),
+                        waiting.session,
+                        SqlValue::Text(waiting.started_by),
+                        SqlValue::Timestamp(now.saturating_add(COMPLETION_MS).saturating_mul(1000)),
+                    ],
+                )
+                .await;
+        }
+        if kept.is_err() {
+            let _ = transaction.rollback().await;
+            return None;
+        }
+        transaction.commit().await.ok()?;
+        Some(completion)
+    }
+
+    /// `POST /connections/<name>/complete`: a consent started with an API
+    /// token, or any credential but the browser session's, completed by
+    /// the same credential posting the code the callback gave.
+    async fn complete(
+        &self,
+        ctx: &mut Ctx<'_>,
+        request: &Request,
+        caller: Option<&Caller>,
+    ) -> Result<Response, (u16, &'static str, &'static str)> {
+        let completion = completion(request)?;
+        let Some(caller) = caller else {
+            return Err(NOT_PERMITTED);
+        };
+        let now = ctx.now();
+        let database = ctx
+            .host()
+            .database(&self.connection.store)
+            .ok_or(AUTHENTICATION_UNAVAILABLE)?;
+        let digest = verifier(&completion);
+        // Taken once, whatever comes of it, so a code another caller
+        // posted is used up too.
+        let rows = database
+            .query_once(
+                TAKE_COMPLETION,
+                &[
+                    SqlValue::Text(digest.clone()),
+                    SqlValue::Text(self.connection.name.clone()),
+                ],
+            )
+            .await
+            .map_err(|_| AUTHENTICATION_UNAVAILABLE)?;
+        let Some(
+            [
+                SqlValue::Uuid(owner),
+                SqlValue::Bytes(sealed_pkce),
+                SqlValue::Bytes(sealed_code),
+                session,
+                SqlValue::Text(started_by),
+                SqlValue::Timestamp(ends),
+            ],
+        ) = rows.first().map(Vec::as_slice)
+        else {
+            return Err(COMPLETION_FAILED);
+        };
+        if *ends <= now.saturating_mul(1000) {
+            return Err(COMPLETION_FAILED);
+        }
+        // Only the caller who started it, with the same browser session
+        // or API token.
+        let started_with = match session {
+            SqlValue::Uuid(session) => Some(*session),
+            _ => None,
+        };
+        if caller.key != *started_by || caller.session != started_with {
+            return Err(COMPLETION_FAILED);
+        }
+        let ring = self.ring(ctx).ok_or(COMPLETION_FAILED)?;
+        let opened = |sealed: &[u8], column: &str| {
+            jadpo_value::crypto::decrypt(
+                sealed,
+                &ring,
+                &completion_context(column, &self.connection.name, &digest),
+            )
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+        };
+        let pkce = opened(sealed_pkce, "verifier").ok_or(COMPLETION_FAILED)?;
+        let code = opened(sealed_code, "code").ok_or(COMPLETION_FAILED)?;
+        let owner = *owner;
+        self.keep(ctx, database, &ring, owner, &code, &pkce)
+            .await
+            .ok_or(COMPLETION_FAILED)?;
+        Ok(Response {
+            status: 204,
+            ..Response::default()
+        })
+    }
+
+    /// Exchanges the provider's `code`, with the `pkce` verifier, and
+    /// keeps the grant it gives for `owner`, sealed, in place of the one
+    /// it had; `None` when the provider refused it, couldn't be reached or
+    /// the grant couldn't be kept.
+    async fn keep(
+        &self,
+        ctx: &mut Ctx<'_>,
+        database: &dyn crate::Database,
+        ring: &jadpo_value::crypto::KeyRing,
+        owner: [u8; 16],
+        code: &str,
+        pkce: &str,
+    ) -> Option<()> {
+        let now = ctx.now();
+        let tokens = self.exchange(ctx.host(), code, pkce).await?;
+        let id = ctx.new_id()?;
         let bound = owner_text(&self.connection.name, &owner);
         let mut seal = |column: &str, token: &str| {
             jadpo_value::crypto::encrypt(
                 token.as_bytes(),
-                &ring,
+                ring,
                 &token_context(column, &bound),
                 &mut |bytes: &mut [u8]| ctx.secret_random_bytes(bytes),
             )
             .ok()
         };
-        let Some(access) = seal("access_token", &tokens.access) else {
-            return failed(GRANT_FAILED);
-        };
+        let access = seal("access_token", &tokens.access)?;
         let refresh = match &tokens.refresh {
-            Some(refresh) => match seal("refresh_token", refresh) {
-                Some(sealed) => SqlValue::Bytes(sealed),
-                None => return failed(GRANT_FAILED),
-            },
+            Some(refresh) => SqlValue::Bytes(seal("refresh_token", refresh)?),
             None => SqlValue::Null(jadpo_std::SqlType::Bytes),
         };
         // The scopes the provider granted, which it says when they differ
@@ -492,7 +785,7 @@ impl<'a> Site<'a> {
             None => SqlValue::Null(jadpo_std::SqlType::Timestamp),
         };
         drop(tokens);
-        let kept = database
+        database
             .query_once(
                 KEEP,
                 &[
@@ -506,11 +799,9 @@ impl<'a> Site<'a> {
                     SqlValue::Timestamp(now.saturating_mul(1000)),
                 ],
             )
-            .await;
-        if kept.is_err() {
-            return failed(GRANT_FAILED);
-        }
-        self.going(None)
+            .await
+            .ok()?;
+        Some(())
     }
 
     /// The tokens the provider gives for `code`, from its token address,
@@ -678,6 +969,24 @@ impl<'a> Site<'a> {
         })
     }
 
+    /// The callback's redirect to `return_to` with `?completion=<code>`,
+    /// for the credential that started the connection to post.
+    fn completing(&self, completion: &str) -> Response {
+        let to = &self.connection.return_to;
+        let separator = if to.contains('?') { '&' } else { '?' };
+        Response {
+            status: 303,
+            headers: vec![
+                (
+                    "location".to_string(),
+                    format!("{to}{separator}{COMPLETION}={completion}"),
+                ),
+                ("referrer-policy".to_string(), "no-referrer".to_string()),
+            ],
+            ..Response::default()
+        }
+    }
+
     fn going(&self, failure: Option<&str>) -> Response {
         let to = &self.connection.return_to;
         let location = match failure {
@@ -697,6 +1006,14 @@ impl<'a> Site<'a> {
             ..Response::default()
         }
     }
+}
+
+/// Whose a consent awaiting its completion is: the owner it was started
+/// for, the session or API token that started it, and that caller's key.
+struct Waiting {
+    owner: [u8; 16],
+    session: SqlValue,
+    started_by: String,
 }
 
 /// What the token address answers with, held only while the callback
@@ -791,6 +1108,43 @@ fn owner(request: &Request) -> Result<[u8; 16], (u16, &'static str, &'static str
         .ok_or(super::INVALID_REQUEST)
 }
 
+/// `{ "completion": "<code>" }`, the code a completion is posted with.
+fn completion(request: &Request) -> Result<String, (u16, &'static str, &'static str)> {
+    let json = request
+        .header("content-type")
+        .map(|kind| {
+            kind.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .is_some_and(|kind| kind == "application/json" || kind.ends_with("+json"));
+    if !json {
+        return Err(super::BODY_NOT_JSON);
+    }
+    let Some(serde_json::Value::Object(document)) =
+        jadpo_value::jwt::strict_document(&request.body)
+    else {
+        return Err(super::INVALID_REQUEST);
+    };
+    if document.keys().any(|key| key != COMPLETION) {
+        return Err(super::INVALID_REQUEST);
+    }
+    document
+        .get(COMPLETION)
+        .and_then(serde_json::Value::as_str)
+        .filter(|code| !code.is_empty())
+        .map(str::to_string)
+        .ok_or(super::INVALID_REQUEST)
+}
+
+/// Whether `text` could be a value the runtime made: 64 hexadecimal
+/// digits.
+fn is_token(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// The owner `GET .../status?owner=<id>` names: its one query value, an
 /// `id`, and nothing else, no body included.
 fn queried_owner(request: &Request) -> Result<[u8; 16], (u16, &'static str, &'static str)> {
@@ -826,6 +1180,15 @@ pub(crate) fn ring(
 fn start_context(connection: &str, digest: &str) -> String {
     jadpo_std::read::sealed_context(
         &format!("{}.verifier", jadpo_std::system::GRANT_STARTS.table),
+        &format!("{connection} {digest}"),
+    )
+}
+
+/// What a completion's sealed `column`, its PKCE verifier or the
+/// provider's code, is bound to: its connection and its code's digest.
+fn completion_context(column: &str, connection: &str, digest: &str) -> String {
+    jadpo_std::read::sealed_context(
+        &format!("{}.{column}", jadpo_std::system::GRANT_COMPLETIONS.table),
         &format!("{connection} {digest}"),
     )
 }

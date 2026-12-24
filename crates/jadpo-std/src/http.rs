@@ -1854,8 +1854,14 @@ pub enum GrantStep {
     /// the server.
     Start,
     /// `GET /connections/<name>/callback`: where the provider sends the
-    /// person back, which keeps the grant and redirects to `return_to`.
+    /// person back, which keeps the grant of a start made in this browser
+    /// and redirects to `return_to`, or, for a start made with any other
+    /// credential, redirects there with a completion code.
     Callback,
+    /// `POST /connections/<name>/complete`: a completion code the callback
+    /// gave, posted with the credential that started the connection, which
+    /// keeps the grant.
+    Complete,
     /// `POST /connections/<name>/disconnect`: the owner's grant deleted,
     /// and revoked at the provider where its package says how.
     Disconnect,
@@ -1866,9 +1872,10 @@ pub enum GrantStep {
 }
 
 impl GrantStep {
-    pub const ALL: [GrantStep; 4] = [
+    pub const ALL: [GrantStep; 5] = [
         GrantStep::Start,
         GrantStep::Callback,
+        GrantStep::Complete,
         GrantStep::Disconnect,
         GrantStep::Status,
     ];
@@ -1876,7 +1883,9 @@ impl GrantStep {
     pub fn method(self) -> crate::HttpMethod {
         match self {
             GrantStep::Callback | GrantStep::Status => crate::HttpMethod::Get,
-            GrantStep::Start | GrantStep::Disconnect => crate::HttpMethod::Post,
+            GrantStep::Start | GrantStep::Complete | GrantStep::Disconnect => {
+                crate::HttpMethod::Post
+            }
         }
     }
 
@@ -1885,19 +1894,22 @@ impl GrantStep {
         let tail = match self {
             GrantStep::Start => "start",
             GrantStep::Callback => "callback",
+            GrantStep::Complete => "complete",
             GrantStep::Disconnect => "disconnect",
             GrantStep::Status => "status",
         };
         vec![GRANTS_PATH.to_string(), name.to_string(), tail.to_string()]
     }
 
-    /// The start, the disconnection and the status need a signed-in
-    /// caller; the callback needs none, since the `state` the start kept is
-    /// what ties it to that caller.
+    /// The start, the completion, the disconnection and the status need a
+    /// signed-in caller. The callback needs none: the session's cookie
+    /// isn't sent on the provider's redirect, so the binding cookie the
+    /// start set, or the completion's credential, ties it to the caller
+    /// who started it.
     pub fn authentication(self) -> Authentication {
         match self {
             GrantStep::Callback => Authentication::Public,
-            GrantStep::Start | GrantStep::Disconnect | GrantStep::Status => {
+            GrantStep::Start | GrantStep::Complete | GrantStep::Disconnect | GrantStep::Status => {
                 Authentication::Required
             }
         }
@@ -1907,7 +1919,7 @@ impl GrantStep {
     /// ([`GrantStep::code`]), which no route of the app's can.
     pub fn status(self) -> crate::SuccessStatus {
         match self {
-            GrantStep::Disconnect => crate::SuccessStatus::NoContent,
+            GrantStep::Complete | GrantStep::Disconnect => crate::SuccessStatus::NoContent,
             GrantStep::Start | GrantStep::Callback | GrantStep::Status => crate::SuccessStatus::Ok,
         }
     }
@@ -1917,7 +1929,7 @@ impl GrantStep {
         match self {
             GrantStep::Start | GrantStep::Status => 200,
             GrantStep::Callback => 303,
-            GrantStep::Disconnect => 204,
+            GrantStep::Complete | GrantStep::Disconnect => 204,
         }
     }
 
@@ -1926,6 +1938,7 @@ impl GrantStep {
         match self {
             GrantStep::Start => "grant start",
             GrantStep::Callback => "grant callback",
+            GrantStep::Complete => "grant complete",
             GrantStep::Disconnect => "grant disconnect",
             GrantStep::Status => "grant status",
         }
@@ -1961,16 +1974,25 @@ pub fn scope_token(text: &str) -> bool {
 pub const GRANT_OWNER: &str = "GrantOwner";
 pub const GRANT_ADDRESS: &str = "GrantAddress";
 
+/// What `POST /connections/<name>/complete` takes, by the name the API
+/// record and OpenAPI give it: `{ "completion": "<code>" }`, the code the
+/// callback's redirect gave after `?completion=`.
+pub const GRANT_COMPLETION: &str = "GrantCompletion";
+pub const COMPLETION: &str = "completion";
+
 /// What `GET /connections/<name>/status` answers with, by the name the API
 /// record and OpenAPI give it (chunk K12c): `connected`, `scopes` and
 /// `connected_at`, never a token or anything worked out from one.
 pub const GRANT_STATUS: &str = "GrantStatus";
 
 /// The codes the callback's redirect names after `?error=` (chunk K12):
-/// the owner said no at the provider; or the consent expired, was used,
-/// was started from a session that has since ended, or the provider
-/// refused the code, answered with no usable token or couldn't be reached.
+/// the owner said no at the provider; the consent came back to a browser
+/// that didn't start it; or the consent expired, was used, was started
+/// from a session that has since ended, or the provider refused the code,
+/// answered with no usable token or couldn't be reached. The completion
+/// refuses with `grant_failed` too.
 pub const GRANT_DECLINED: &str = "grant_declined";
+pub const GRANT_OTHER_BROWSER: &str = "grant_other_browser";
 pub const GRANT_FAILED: &str = "grant_failed";
 
 /// The two conditions a call through a grant raises for its `attempt` to

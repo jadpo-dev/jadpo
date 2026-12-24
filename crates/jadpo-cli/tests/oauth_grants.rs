@@ -8,7 +8,11 @@
 //!
 //! Each property a grant's tokens are held to has its own check: the
 //! `state` is kept on the server, digested, and works once, for the
-//! connection and the caller's session it was started for; PKCE's S256
+//! connection and the caller's session it was started for; a consent
+//! completes only for the caller who started it, in the browser that
+//! started it or by the same API token posting the completion code, so a
+//! consent link one member starts and another follows connects nothing;
+//! PKCE's S256
 //! challenge is sent and its verifier proves it; the client authenticates
 //! with HTTP Basic and its secret goes nowhere else; the tokens are kept
 //! only sealed, bound to their connection, owner and column; nothing
@@ -39,6 +43,8 @@ pub(super) const SITE: &str = "https://bookings.example";
 pub(super) const GRANT_KEY: &str = "a-grant-encryption-key-of-forty-characters";
 pub(super) const SESSION_KEY: &str = "a-session-signing-key-of-forty-characters";
 const CALLBACK: &str = "https://bookings.example/connections/calendar/callback";
+/// The cookie binding a start to the browser that made it.
+const BINDING: &str = "__Host-bookings_session_grant";
 
 /// 2026-10-19T09:00:00Z.
 pub(super) const T0: i64 = 1_792_400_400_000;
@@ -659,6 +665,26 @@ fn connects_lists_and_disconnects(name: &str, compiled_too: bool) {
         form(query)
     };
     let location = |response: &Response| header(response, "location").join(",");
+    // A start made with an API token completes only once that token posts
+    // the completion code the callback's redirect gives.
+    let complete = |token: &str, completion: &str| {
+        post(
+            "/connections/calendar/complete",
+            Some(token),
+            json!({ "completion": completion }),
+        )
+    };
+    let completion_of = |response: &Response| -> String {
+        let at = location(response);
+        at.strip_prefix("/settings/integrations?completion=")
+            .unwrap_or_else(|| panic!("a completion code: {at}"))
+            .to_string()
+    };
+    let connect = |token: &str, asked: &BTreeMap<String, String>, code: &str| -> Response {
+        let back = callback(&format!("code={code}&state={}", asked["state"]));
+        assert_eq!(back.status, 303, "{:?}", back.code);
+        complete(token, &completion_of(&back))
+    };
     let grants = || {
         super::deployable::rows(
             &url,
@@ -708,7 +734,7 @@ fn connects_lists_and_disconnects(name: &str, compiled_too: bool) {
     // verifier only sealed.
     let kept = super::deployable::rows(
         &url,
-        "SELECT \"state\", \"owner\"::text, \"session\"::text FROM \"jadpo_grant_starts\"",
+        "SELECT \"state\", \"owner\"::text, \"session\"::text, coalesce(\"binding\", 'none'), \"caller\" FROM \"jadpo_grant_starts\"",
     );
     assert_eq!(kept.len(), 1);
     assert_ne!(kept[0][0], asked["state"]);
@@ -721,6 +747,8 @@ fn connects_lists_and_disconnects(name: &str, compiled_too: bool) {
         kept[0][2], "00000000-0000-4000-8000-00000000c0a1",
         "bound to Ann's token"
     );
+    assert_eq!(kept[0][3], "none", "an API token's start sets no cookie");
+    assert_eq!(kept[0][4], format!("user \"{ANN}\""), "and Ann started it");
 
     // A state the server never gave, or none, connects nothing.
     let forged = callback(&format!("code=c-0&state={}", "f0".repeat(32)));
@@ -734,15 +762,49 @@ fn connects_lists_and_disconnects(name: &str, compiled_too: bool) {
         "/settings/integrations?error=grant_failed"
     );
 
-    // The owner consents: the callback exchanges the code with the
-    // verifier, the client authenticating with HTTP Basic, and keeps the
-    // grant.
+    // The owner consents. The start was made with an API token, so the
+    // callback exchanges nothing and keeps nothing yet: it redirects with a
+    // completion code, which it keeps only as its digest, beside the
+    // provider's code sealed.
     host.provider.consent("c-1", &asked, true);
     let connected = callback(&format!("code=c-1&state={}", asked["state"]));
     assert_eq!(connected.status, 303, "{:?}", connected.code);
-    assert_eq!(location(&connected), "/settings/integrations");
+    let completion = completion_of(&connected);
+    assert_eq!(completion.len(), 64, "32 random bytes");
     assert_eq!(header(&connected, "referrer-policy"), ["no-referrer"]);
     assert_eq!(header(&connected, "cache-control"), ["no-store"]);
+    assert!(host.provider.exchanged.borrow().is_empty());
+    assert!(grants().is_empty());
+    assert_eq!(super::deployable::count(&url, "\"jadpo_grant_starts\""), 0);
+    let waiting = super::deployable::rows(
+        &url,
+        "SELECT \"completion\", \"owner\"::text, \"session\"::text, \"caller\", encode(\"code\", 'escape') FROM \"jadpo_grant_completions\"",
+    );
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(
+        waiting[0][0],
+        jadpo_runtime::http::identity::verifier(&completion)
+    );
+    assert_eq!(waiting[0][1], ANN);
+    assert_eq!(waiting[0][2], "00000000-0000-4000-8000-00000000c0a1");
+    assert_eq!(waiting[0][3], format!("user \"{ANN}\""));
+    assert!(!waiting[0][4].contains("c-1"), "the code is kept sealed");
+    // Completing needs a signed-in caller; Ann's token posts the code, and
+    // the code is exchanged with the verifier, the client authenticating
+    // with HTTP Basic, and the grant kept.
+    let unsigned = post(
+        "/connections/calendar/complete",
+        None,
+        json!({ "completion": completion }),
+    );
+    assert_eq!(unsigned.status, 401, "{:?}", unsigned.code);
+    let completed = complete(&ann_token, &completion);
+    assert_eq!(completed.status, 204, "{:?}", completed.code);
+    assert_eq!(header(&completed, "cache-control"), ["no-store"]);
+    assert_eq!(
+        super::deployable::count(&url, "\"jadpo_grant_completions\""),
+        0
+    );
     let (exchanged, sent_headers) = host
         .provider
         .exchanged
@@ -782,7 +844,7 @@ fn connects_lists_and_disconnects(name: &str, compiled_too: bool) {
     // each opens only as its own column of its own connection and owner.
     let dumped = super::deployable::rows(
         &url,
-        "SELECT string_agg(t::text, ' ') FROM (SELECT * FROM \"jadpo_grants\") t UNION ALL SELECT string_agg(t::text, ' ') FROM (SELECT * FROM \"jadpo_grant_starts\") t",
+        "SELECT string_agg(t::text, ' ') FROM (SELECT * FROM \"jadpo_grants\") t UNION ALL SELECT string_agg(t::text, ' ') FROM (SELECT * FROM \"jadpo_grant_starts\") t UNION ALL SELECT string_agg(t::text, ' ') FROM (SELECT * FROM \"jadpo_grant_completions\") t",
     );
     let dumped = format!("{dumped:?}");
     for given in host.provider.given.borrow().iter() {
@@ -812,11 +874,17 @@ fn connects_lists_and_disconnects(name: &str, compiled_too: bool) {
         "bound to its column"
     );
 
-    // The same consent again: its state worked once.
+    // The same consent again: its state worked once, and so did its
+    // completion code.
     let replayed = callback(&format!("code=c-1&state={}", asked["state"]));
     assert_eq!(
         location(&replayed),
         "/settings/integrations?error=grant_failed"
+    );
+    let twice = complete(&ann_token, &completion);
+    assert_eq!(
+        (twice.status, twice.code.as_deref()),
+        (403, Some("grant_failed"))
     );
 
     // The owner says no at the provider.
@@ -853,18 +921,18 @@ fn connects_lists_and_disconnects(name: &str, compiled_too: bool) {
 
     // A provider that refuses the code connects nothing.
     let refused = begin(&ann_token, ANN);
-    let wrong = callback(&format!("code=not-a-code&state={}", refused["state"]));
+    let wrong = connect(&ann_token, &refused, "not-a-code");
     assert_eq!(
-        location(&wrong),
-        "/settings/integrations?error=grant_failed"
+        (wrong.status, wrong.code.as_deref()),
+        (403, Some("grant_failed"))
     );
 
     // Connecting again with no refresh token in the answer keeps the one
     // given before.
     let again = begin(&ann_token, ANN);
     host.provider.consent("c-2", &again, false);
-    let reconnected = callback(&format!("code=c-2&state={}", again["state"]));
-    assert_eq!(location(&reconnected), "/settings/integrations");
+    let reconnected = connect(&ann_token, &again, "c-2");
+    assert_eq!(reconnected.status, 204, "{:?}", reconnected.code);
     assert_eq!(grants().len(), 1);
     let access = sealed(&url, "jadpo_grants", "access_token");
     let refresh = sealed(&url, "jadpo_grants", "refresh_token");
@@ -924,10 +992,7 @@ fn connects_lists_and_disconnects(name: &str, compiled_too: bool) {
     // once, and its revocation waits, sealed, for the tick.
     let third = begin(&ann_token, ANN);
     host.provider.consent("c-3", &third, true);
-    assert_eq!(
-        location(&callback(&format!("code=c-3&state={}", third["state"]))),
-        "/settings/integrations"
-    );
+    assert_eq!(connect(&ann_token, &third, "c-3").status, 204);
     host.provider.revoke_status.set(Some(503));
     let waiting = post(
         "/connections/calendar/disconnect",
@@ -1000,7 +1065,7 @@ fn connects_lists_and_disconnects(name: &str, compiled_too: bool) {
     assert!(!logged.contains(SECRET), "{logged}");
     assert!(!logged.contains(GRANT_KEY), "{logged}");
     assert!(!logged.contains(&asked["state"]), "{logged}");
-    for answer in [&connected, &disconnected, &forged, &said_no] {
+    for answer in [&connected, &completed, &disconnected, &forged, &said_no] {
         let text = format!("{answer:?}");
         for given in host.provider.given.borrow().iter() {
             assert!(!text.contains(given.as_str()), "{text}");
@@ -1085,13 +1150,21 @@ fn erasing_an_owner_deletes_and_revokes_their_grant() {
             .1,
     );
     host.provider.consent("c-1", &asked, true);
-    let connected = send(Request {
+    let back = send(Request {
         method: "GET".into(),
         path: "/connections/calendar/callback".into(),
         query: Some(format!("code=c-1&state={}", asked["state"])),
         ..Request::default()
     });
-    assert_eq!(header(&connected, "location"), ["/settings/integrations"]);
+    let completion = header(&back, "location").join(",");
+    let completion = completion
+        .strip_prefix("/settings/integrations?completion=")
+        .expect("a completion code");
+    let connected = post(
+        "/connections/calendar/complete",
+        &json!({ "completion": completion }).to_string(),
+    );
+    assert_eq!(connected.status, 204, "{:?}", connected.code);
     assert_eq!(super::deployable::count(&url, "\"jadpo_grants\""), 1);
 
     // Ann erases herself: her grant goes in the erasure's statement, kept
@@ -1126,4 +1199,358 @@ fn erasing_an_owner_deletes_and_revokes_their_grant() {
         host.provider.revoked.borrow().clone(),
         [("1//refresh-0".to_string(), "refresh_token".to_string())]
     );
+}
+
+/// A consent completes only for the caller who started it (area 11,
+/// "Connecting"). Bo starting a connection for his own record and sending
+/// its consent address to Ann connects nothing when she follows it: a
+/// start made in Bo's browser refuses a browser without its binding
+/// cookie, and one made with Bo's API token waits for that token to post
+/// the completion code, which only the browser that came back holds. Ann's
+/// grant is never kept under Bo's record, and the provider is never asked
+/// for tokens. The start and completion are the runtime's own, the same
+/// compiled, so this runs on the interpreter.
+#[test]
+fn a_consent_completes_only_for_the_caller_who_started_it() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = project("bound");
+    let loaded = jadpo_db::load(&root);
+    let prepared = Prepared::load(&loaded.db, loaded.project).expect("checks");
+    let server = jadpo_test::database::server().expect("server");
+    let url = server
+        .create_database("oauth_grants_bound")
+        .expect("database");
+    super::deployable::apply(&url, &super::deployable::migrations(&root));
+    let store = jadpo_host_native::postgres(&url).expect("store");
+    let host = Native {
+        inner: NativeHost::new().with_store("main", store),
+        provider: Provider::default(),
+        now: Cell::new(T0),
+        logged: RefCell::default(),
+    };
+    let config = prepared
+        .config(
+            &variables(),
+            jadpo_runtime::config::Mode::Environment,
+            &|bytes| host.random(bytes),
+        )
+        .expect("config");
+    let program = Program::new(prepared).with_config(&config);
+    let app = program.app();
+    let runtime = Runtime::new().expect("runtime");
+    let worker = Worker::default();
+    let send = |request: Request| -> Response {
+        runtime.block_on(serve_request(&app, &program, &host, &worker, &request))
+    };
+    // Ann and Bo each have a browser session and an API token; Bo has a
+    // second API token.
+    let browser = |n: &str| (n.repeat(32), format!("c{n}d").repeat(16));
+    let (ann_session, ann_csrf) = browser("a1");
+    let (bo_session, bo_csrf) = browser("b2");
+    let ann_token = "a3".repeat(32);
+    let bo_token = "b4".repeat(32);
+    let bo_other = "b5".repeat(32);
+    let verifier = jadpo_runtime::http::identity::verifier;
+    let token_row = |id: &str, owner: &str, token: &str| {
+        format!(
+            "('{id}', '{owner}', '{}', NULL, TIMESTAMPTZ '2026-10-19 08:00:00+00', TIMESTAMPTZ '2026-11-19 08:00:00+00')",
+            verifier(&format!("jadpo_token_{token}"))
+        )
+    };
+    let browser_row = |id: &str, owner: &str, session: &str, csrf: &str| {
+        format!(
+            "('{id}', '{owner}', '{}', '{}', TIMESTAMPTZ '2026-10-19 08:00:00+00', TIMESTAMPTZ '2026-11-19 08:00:00+00')",
+            verifier(session),
+            verifier(csrf)
+        )
+    };
+    super::deployable::rows(
+        &url,
+        &format!(
+            "WITH m AS (INSERT INTO \"member\" (\"id\", \"handle\", \"active\") VALUES ('{ANN}', 'ann', true), ('{BO}', 'bo', true) RETURNING 1) INSERT INTO \"jadpo_sessions\" (\"id\", \"principal_id\", \"verifier\", \"csrf_verifier\", \"started_at\", \"ends_at\") VALUES {}, {}, {}, {}, {} RETURNING 1",
+            browser_row(
+                "00000000-0000-4000-8000-00000000c0a1",
+                ANN,
+                &ann_session,
+                &ann_csrf
+            ),
+            browser_row(
+                "00000000-0000-4000-8000-00000000c0b2",
+                BO,
+                &bo_session,
+                &bo_csrf
+            ),
+            token_row("00000000-0000-4000-8000-00000000c1a3", ANN, &ann_token),
+            token_row("00000000-0000-4000-8000-00000000c1b4", BO, &bo_token),
+            token_row("00000000-0000-4000-8000-00000000c1b5", BO, &bo_other),
+        ),
+    );
+    let json_post = |path: &str, mut headers: Vec<(String, String)>, body: Value| {
+        headers.push(("content-type".to_string(), "application/json".to_string()));
+        send(Request {
+            method: "POST".into(),
+            path: path.into(),
+            headers,
+            body: body.to_string().into_bytes(),
+            ..Request::default()
+        })
+    };
+    // A request from a member's browser: their session's cookie, its CSRF
+    // token and the site's origin, with the binding cookie it holds.
+    let from_browser = |(session, csrf): (&str, &str), binding: Option<&str>| {
+        let mut cookie = format!("bookings_session={session}");
+        if let Some(binding) = binding {
+            cookie.push_str(&format!("; {BINDING}={binding}"));
+        }
+        vec![
+            ("cookie".to_string(), cookie),
+            ("origin".to_string(), SITE.to_string()),
+            ("x-jadpo-csrf".to_string(), csrf.to_string()),
+        ]
+    };
+    let with_token = |token: &str| {
+        vec![(
+            "authorization".to_string(),
+            format!("Bearer jadpo_token_{token}"),
+        )]
+    };
+    let ann = (ann_session.as_str(), ann_csrf.as_str());
+    let bo = (bo_session.as_str(), bo_csrf.as_str());
+    // A start: the consent address's query, and the binding cookie set.
+    let begin = |headers: Vec<(String, String)>, owner: &str| {
+        let started = json_post(
+            "/connections/calendar/start",
+            headers,
+            json!({ "owner": owner }),
+        );
+        assert_eq!(
+            started.status,
+            200,
+            "{:?}",
+            String::from_utf8_lossy(&started.body)
+        );
+        let answer: Value = serde_json::from_slice(&started.body).expect("JSON");
+        let address = answer["address"].as_str().expect("an address").to_string();
+        let asked = form(address.split_once('?').expect("a query").1);
+        // The browser session's own cookie may be renewed beside it.
+        let set: Vec<String> = header(&started, "set-cookie")
+            .into_iter()
+            .filter(|cookie| cookie.starts_with(BINDING))
+            .map(str::to_string)
+            .collect();
+        (asked, set)
+    };
+    let bound = |set: &[String]| -> String {
+        let [cookie] = set else {
+            panic!("one binding cookie: {set:?}")
+        };
+        let (pair, attributes) = cookie.split_once("; ").expect("attributes");
+        assert_eq!(
+            attributes,
+            "Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax"
+        );
+        let value = pair
+            .strip_prefix(&format!("{BINDING}="))
+            .unwrap_or_else(|| panic!("the binding cookie: {cookie}"));
+        assert_eq!(value.len(), 64, "32 random bytes");
+        value.to_string()
+    };
+    // The provider sends a browser back, holding `binding` when it does.
+    let callback = |code: &str, asked: &BTreeMap<String, String>, binding: Option<&str>| {
+        let mut headers = Vec::new();
+        if let Some(binding) = binding {
+            headers.push(("cookie".to_string(), format!("{BINDING}={binding}")));
+        }
+        send(Request {
+            method: "GET".into(),
+            path: "/connections/calendar/callback".into(),
+            query: Some(format!("code={code}&state={}", asked["state"])),
+            headers,
+            ..Request::default()
+        })
+    };
+    let complete = |headers: Vec<(String, String)>, completion: &str| {
+        json_post(
+            "/connections/calendar/complete",
+            headers,
+            json!({ "completion": completion }),
+        )
+    };
+    let location = |response: &Response| header(response, "location").join(",");
+    let completion_of = |response: &Response| -> String {
+        let at = location(response);
+        at.strip_prefix("/settings/integrations?completion=")
+            .unwrap_or_else(|| panic!("a completion code: {at}"))
+            .to_string()
+    };
+    let owners = || {
+        super::deployable::rows(
+            &url,
+            "SELECT \"owner\"::text FROM \"jadpo_grants\" ORDER BY \"owner\"",
+        )
+        .into_iter()
+        .map(|row| row[0].clone())
+        .collect::<Vec<_>>()
+    };
+    let exchanges = || host.provider.exchanged.borrow().len();
+    let refused = |response: &Response| (response.status, response.code.clone());
+    let grant_failed = (403, Some("grant_failed".to_string()));
+
+    // Ann connects in her own browser: the start sets the binding cookie,
+    // kept on the server only as its digest, and the callback that brings
+    // it back keeps her grant.
+    let (asked, set) = begin(from_browser(ann, None), ANN);
+    let ann_binding = bound(&set);
+    let kept = super::deployable::rows(&url, "SELECT \"binding\" FROM \"jadpo_grant_starts\"");
+    assert_eq!(kept, [[verifier(&ann_binding)]]);
+    host.provider.consent("a-1", &asked, true);
+    let connected = callback("a-1", &asked, Some(&ann_binding));
+    assert_eq!(connected.status, 303, "{:?}", connected.code);
+    assert_eq!(location(&connected), "/settings/integrations");
+    assert_eq!(owners(), [ANN]);
+    assert_eq!(exchanges(), 1);
+
+    // Bo starts connecting his own record in his browser and sends Ann the
+    // consent address. She consents, and her browser comes back without
+    // Bo's binding cookie: refused, nothing exchanged and nothing kept,
+    // and the start used up, so Bo's own browser can't take it after.
+    let (lure, set) = begin(from_browser(bo, None), BO);
+    let bo_binding = bound(&set);
+    assert_ne!(bo_binding, ann_binding);
+    host.provider.consent("b-1", &lure, true);
+    let followed = callback("b-1", &lure, Some(&ann_binding));
+    assert_eq!(
+        location(&followed),
+        "/settings/integrations?error=grant_other_browser"
+    );
+    assert_eq!(followed.code.as_deref(), Some("grant_other_browser"));
+    assert_eq!(owners(), [ANN], "nothing kept under Bo's record");
+    assert_eq!(exchanges(), 1, "the provider was never asked");
+    let after = callback("b-1", &lure, Some(&bo_binding));
+    assert_eq!(
+        location(&after),
+        "/settings/integrations?error=grant_failed"
+    );
+    assert_eq!(owners(), [ANN]);
+
+    // A browser that brings no binding cookie back, or another value, is
+    // refused alike.
+    for brought in [None, Some("0f".repeat(32))] {
+        let (lure, _) = begin(from_browser(bo, Some(&bo_binding)), BO);
+        host.provider.consent("b-2", &lure, true);
+        let back = callback("b-2", &lure, brought.as_deref());
+        assert_eq!(
+            location(&back),
+            "/settings/integrations?error=grant_other_browser",
+            "{brought:?}"
+        );
+    }
+    assert_eq!(owners(), [ANN]);
+    assert_eq!(exchanges(), 1);
+
+    // A browser that already holds a binding cookie keeps it, so two
+    // connections started at once both complete there.
+    let (first, set) = begin(from_browser(bo, Some(&bo_binding)), BO);
+    assert_eq!(bound(&set), bo_binding);
+    let (second, set) = begin(from_browser(bo, Some(&bo_binding)), BO);
+    assert_eq!(bound(&set), bo_binding);
+    host.provider.consent("b-3", &first, true);
+    host.provider.consent("b-4", &second, true);
+    assert_eq!(
+        location(&callback("b-3", &first, Some(&bo_binding))),
+        "/settings/integrations"
+    );
+    assert_eq!(
+        location(&callback("b-4", &second, Some(&bo_binding))),
+        "/settings/integrations"
+    );
+    assert_eq!(owners(), [ANN, BO]);
+    assert_eq!(exchanges(), 3);
+    // Bo disconnects, for what follows.
+    let ended = json_post(
+        "/connections/calendar/disconnect",
+        with_token(&bo_token),
+        json!({ "owner": BO }),
+    );
+    assert_eq!(ended.status, 204);
+    assert_eq!(owners(), [ANN]);
+
+    // Bo starts with his API token instead, and Ann follows the consent
+    // address. The callback can't tell whose browser came back, so it
+    // keeps nothing: it redirects with a completion code. Ann's page
+    // posting that code with her own session is refused, keeping nothing,
+    // and uses the code up, so Bo can't complete it either.
+    let (lure, set) = begin(with_token(&bo_token), BO);
+    assert!(
+        set.is_empty(),
+        "an API token's start sets no cookie: {set:?}"
+    );
+    host.provider.consent("b-5", &lure, true);
+    let followed = callback("b-5", &lure, Some(&ann_binding));
+    let code = completion_of(&followed);
+    assert_eq!(owners(), [ANN]);
+    assert_eq!(exchanges(), 3);
+    let hers = complete(from_browser(ann, Some(&ann_binding)), &code);
+    assert_eq!(refused(&hers), grant_failed);
+    let her_token = complete(with_token(&ann_token), &code);
+    assert_eq!(refused(&her_token), grant_failed);
+    let his = complete(with_token(&bo_token), &code);
+    assert_eq!(refused(&his), grant_failed, "used up");
+    assert_eq!(owners(), [ANN]);
+    assert_eq!(exchanges(), 3, "the provider was never asked");
+
+    // Only the same API token completes, not another of Bo's own.
+    let (asked, _) = begin(with_token(&bo_token), BO);
+    host.provider.consent("b-6", &asked, true);
+    let code = completion_of(&callback("b-6", &asked, None));
+    let other = complete(with_token(&bo_other), &code);
+    assert_eq!(refused(&other), grant_failed);
+    assert_eq!(owners(), [ANN]);
+    let (asked, _) = begin(with_token(&bo_token), BO);
+    host.provider.consent("b-7", &asked, true);
+    let code = completion_of(&callback("b-7", &asked, None));
+    let completed = complete(with_token(&bo_token), &code);
+    assert_eq!(completed.status, 204, "{:?}", completed.code);
+    assert_eq!(owners(), [ANN, BO]);
+    assert_eq!(exchanges(), 4);
+    // A code works once.
+    let again = complete(with_token(&bo_token), &code);
+    assert_eq!(refused(&again), grant_failed);
+    assert_eq!(exchanges(), 4);
+
+    // A completion code lasts five minutes, and is kept only as its digest,
+    // the provider's code only sealed.
+    let (asked, _) = begin(with_token(&bo_token), BO);
+    host.provider.consent("b-8-code", &asked, true);
+    let code = completion_of(&callback("b-8-code", &asked, None));
+    let dumped = super::deployable::rows(
+        &url,
+        "SELECT string_agg(t::text, ' ') FROM (SELECT \"completion\", encode(\"verifier\", 'escape') AS v, encode(\"code\", 'escape') AS c FROM \"jadpo_grant_completions\") t",
+    );
+    let dumped = format!("{dumped:?}");
+    assert!(!dumped.contains(&code), "{dumped}");
+    assert!(!dumped.contains("b-8-code"), "{dumped}");
+    host.now.set(T0 + 6 * MINUTE);
+    let late = complete(with_token(&bo_token), &code);
+    assert_eq!(refused(&late), grant_failed);
+    assert_eq!(exchanges(), 4);
+    // Nothing is kept for a body that isn't one completion code.
+    for body in [
+        json!({}),
+        json!({ "completion": "" }),
+        json!({ "completion": code, "owner": BO }),
+    ] {
+        let malformed = json_post(
+            "/connections/calendar/complete",
+            with_token(&bo_token),
+            body,
+        );
+        assert_eq!(malformed.status, 400, "{:?}", malformed.code);
+    }
+    // Nothing the binding or completion was made of reached a log.
+    let logged = host.logged.borrow().join("\n");
+    assert!(!logged.contains(&ann_binding), "{logged}");
+    assert!(!logged.contains(&code), "{logged}");
 }

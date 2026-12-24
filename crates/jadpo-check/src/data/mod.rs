@@ -4118,6 +4118,7 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             for table in [
                 &system::GRANTS,
                 &system::GRANT_STARTS,
+                &system::GRANT_COMPLETIONS,
                 &system::GRANT_REVOCATIONS,
             ] {
                 found
