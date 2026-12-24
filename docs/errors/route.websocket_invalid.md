@@ -136,7 +136,7 @@ error: `WEBSOCKET /lamps/{lamp}/live` takes a message but names no reply
    |
 10 |     WEBSOCKET /{lamp: Lamp.id}/live {
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no `output:`
-  reason: Each message gets a reply, so a socket that takes messages names the reply's type with `output:`, as a `POST` names its response's, and `Unit` for a reply with no `data`. A `WEBSOCKET` route holds `input:`, the `Input` each message from the client is; `output:`, the type of each message's reply, an `Output` or `Unit`; `run:`, the action each message runs, which returns the reply; `subscribe:`, the channel the client hears; and `authentication:` and `rate_limit:`, as any route does.
+  reason: Each message gets a reply, so a socket that takes messages names the reply's type with `output:`, as a `POST` names its response's, and `Unit` for a reply with no `data`. A `WEBSOCKET` route holds `input:`, the `Input` each message from the client is; `output:`, the type of each message's reply, an `Output` or `Unit`; `run:`, the action each message runs, which returns the reply; `subscribe:`, the channel the client hears; `opened:` and `closed:`, the actions run as it opens and as it ends; and `authentication:` and `rate_limit:`, as any route does.
   next: Add `output: LampState`, what `record_report` returns (agent)
   rule: route.websocket_invalid
   help: https://jadpo.dev/docs/errors/route.websocket_invalid
@@ -157,6 +157,24 @@ WEBSOCKET /{lamp: Lamp.id}/live {
     input: LampReport
     output: LampState
     run: record_report(lamp, input)
+}
+```
+
+```jadpo check project=e-route-websocket-fixed file=domains/devices/routes/lamps.jadpo hidden
+use devices/entities { Lamp }
+use devices/types { LampReport, LampState }
+use devices/actions { record_report }
+
+/// Each lamp's live connection.
+routes Lamps {
+    prefix: /lamps
+
+    /// A lamp reports its state as it changes.
+    WEBSOCKET /{lamp: Lamp.id}/live {
+        input: LampReport
+        output: LampState
+        run: record_report(lamp, input)
+    }
 }
 ```
 
@@ -249,24 +267,6 @@ action record_report(lamp_id: Lamp.id, input: LampReport) fails LampNotFound -> 
     }
     return LampState {
         on: lamp.on
-    }
-}
-```
-
-```jadpo check project=e-route-websocket-fixed file=domains/devices/routes/lamps.jadpo hidden
-use devices/entities { Lamp }
-use devices/types { LampReport, LampState }
-use devices/actions { record_report }
-
-/// Each lamp's live connection.
-routes Lamps {
-    prefix: /lamps
-
-    /// A lamp reports its state as it changes.
-    WEBSOCKET /{lamp: Lamp.id}/live {
-        input: LampReport
-        output: LampState
-        run: record_report(lamp, input)
     }
 }
 ```

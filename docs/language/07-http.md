@@ -1974,10 +1974,12 @@ reconnects, from a query, so keep them as records.
   each route, which opens it, sends a message and resolves with its reply,
   calls back for each channel message, sends the pings and reconnects.
 
-### Sockets in a route test
+## Sockets in a route test
+<!-- topic: websocket-route-tests -->
 
-`socket { path: }` in a route test opens the route as the test's caller,
-and gives a `TestSocket`. It takes `path:`, `params:`, `as:`, `sign_in:`,
+`socket { path: }` in a route test opens a `WEBSOCKET` route
+([WebSockets](#websockets)) as the test's caller, and gives a
+`TestSocket`. It takes `path:`, `params:`, `as:`, `sign_in:`,
 `strength:` and `scopes:` as `request { }` does
 ([Route tests](13-testing.md#route-tests)), and nothing a socket has no
 use for, such as `method:` or `input:` (`semantic.request_invalid`).
