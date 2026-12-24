@@ -147,6 +147,7 @@ Rust 1.88 or later).
 | Crate | Responsibility | wasm32 |
 |---|---|---|
 | `jadpo-std` | Shared leaf: built-in types, exact numbers, value rules and their validators, the standard types' data entries and storage codec, the standard library's enums Rust interprets, the typed operation table; the plans both executors run, as plain data (type and failure plans, constants, read, write and purge plans, the route, settings, JSON, translation and prompt tables), and the runtime's plan as one value with its canonical byte encoding | yes |
+| `jadpo-std-data` | The committed data tables `jadpo-std` reads and re-exports, each generated once from its source: time zones and locales, countries, subdivisions, languages and scripts, phone numbering plans, address formats, postal codes, emoji and person-name formats; a crate of its own so editing `jadpo-std` doesn't compile them again | yes |
 | `jadpo-diag` | Rule catalogue, diagnostic model, edits | |
 | `jadpo-syntax` | Lexer, parser, lossless syntax tree, typed AST, `jadpo.ungram` | |
 | `jadpo-fmt` | Formatter | |
@@ -299,10 +300,11 @@ stays on this machine.
 **Dependency direction.** Compiler crates never depend on runtime crates,
 except `jadpo-interp`, which links the runtime it shares with compiled
 code. Runtime crates never depend on compiler crates, and a generated
-application depends only on runtime crates and the shared leaf. The one
-shared crate, `jadpo-std`, depends on no workspace crate, so both sides may
-depend on it: what a valid value is, and what each standard-library
-operation takes and gives, is decided once. The layers are a table in the root `Cargo.toml`
+application depends only on runtime crates and the shared crates. The
+shared crates, `jadpo-std` and the tables it reads, `jadpo-std-data`, reach
+no other workspace crate, so both sides may depend on them: what a valid
+value is, and what each standard-library operation takes and gives, is
+decided once. The layers are a table in the root `Cargo.toml`
 (`[workspace.metadata.layers]`: shared, compiler, runtime and tooling, with
 every workspace crate in one). A workspace test
 (`crates/jadpo-cli/tests/crate_graph.rs`) reads it and `cargo metadata` and
