@@ -3800,6 +3800,12 @@ routes Parcels {
   your domains, since it becomes another system's contract, or the
   built-in `AuditEntryRecorded` while an entity keeps an audit trail
   ([Sending audit entries elsewhere](16-built-in-services.md#sending-audit-entries-elsewhere)).
+  A connection to a device, `Driver.websocket` or `Driver.mqtt`, may also
+  list a package's public event as `Package.Event`, as `receiving:` may:
+  a command declared in the device's package, so it is written in the
+  device's own spelling, its `wire_name:` and `wire:` encodings, while
+  your app's own events keep Jadpo's ([Publishing in a device's own
+  spelling](11-integrations.md#publishing-in-a-devices-own-spelling)).
   An event holding a `File` or `FileContents` stays in the app, since a
   file's store and key mean nothing outside it. Personal data in an
   event leaves through its connection, which can't be asked to erase it,
@@ -3824,6 +3830,9 @@ routes Parcels {
   device or another server, each event sent as one message, natively, and
   its entry says how long an event stays worth sending, `expires_after:`
   ([The WebSocket driver](11-integrations.md#the-websocket-driver)).
+  One with `driver: Driver.mqtt` is a broker, each event published to the
+  topic its entry builds from the event's fields, natively, with
+  `expires_after:` too ([The MQTT driver](11-integrations.md#the-mqtt-driver)).
   One with `package:` names a package that provides `publishing`, such as SQS's, each event
   sent through the operation its `provides/publishing.jadpo` maps
   ([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)),
@@ -4129,6 +4138,10 @@ subscribing to one is a compile error.
 A package emits only about the outside world, never as a side effect of
 the app calling it. When calling a package should announce something,
 the app's action emits its own event there, where a reviewer sees it.
+A device's command is the exception: a public event of the device's
+package, which the app's action emits and a device connection publishes
+in the device's own spelling
+([Publishing events outward](#publishing-events-outward)).
 
 A package's subscriber hears its webhooks' events once for each
 connection that receives them, and its action calls the API through
@@ -4222,7 +4235,9 @@ Which kind of connection reads which queue:
   ([The Kafka driver](11-integrations.md#the-kafka-driver)). A socket a
   device or another server sends its events on is a built-in driver on a
   native server too
-  ([The WebSocket driver](11-integrations.md#the-websocket-driver)).
+  ([The WebSocket driver](11-integrations.md#the-websocket-driver)), and
+  so is an MQTT broker, each topic filter mapped to its events
+  ([The MQTT driver](11-integrations.md#the-mqtt-driver)).
 
 The Cloudflare Queues driver
 ([A Workers deployable](14-tooling.md#a-workers-deployable)) is a
