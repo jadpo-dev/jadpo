@@ -7434,6 +7434,7 @@ This is why each is here and where you set it up.
 | Outgoing webhooks | Yes | Payloads typed from events; signing and retries generated; one guarded network exception | `publishing:` in `application { }`, through a `Driver.webhook` connection; the addresses customers register, `webhooks:` on the customer's entity |
 | Field encryption | Yes | Encrypted fields kept out of logs, indexes and filters | [Encrypted fields](15-personal-data.md#encrypted-fields) |
 | Realtime messages | Yes, as part of HTTP | Sign-in and policy are checked when a socket opens and for each message; a channel's messages hold only what every subscriber may read | `WEBSOCKET` routes ([WebSockets](07-http.md#websockets)) and channels in a domain's `channels/` ([Channels](12-jobs-and-events.md#channels)) |
+| Matter devices | Yes, through `Driver.matter`, natively | A device's attributes are typed as the app's own values; every command passes policy and is logged; each device's certificates are checked before it joins; no hub or other program between the app and its devices | A `Driver.matter` connection in `app.jadpo` with a `Matter.Fabric` setting; devices in the events store ([Matter devices](11-integrations.md#matter-devices)) |
 | Admin screens, payments, CMS, analytics, quotas, media transformations | No, or later | The compiler gains little, or the feature is not a backend's | Not built in; media services (Cloudinary, Uploadcare) are ordinary packages |
 
 ## Rate limits on Workers

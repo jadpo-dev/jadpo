@@ -768,6 +768,10 @@ leaders
 socket_id
 
 # Ordinary words the device examples (WebSockets, MQTT, TimescaleDB, Matter) declare
+endpoint
+pairing
+report
+wanted
 battery
 device
 off

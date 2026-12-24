@@ -7193,6 +7193,22 @@ encodings match, and escapes every value; a value XML can't carry is a
 is the name rule both use. Nothing reads XML. Live tests in
 `crates/jadpo-cli/tests/webhook_replies.rs`.
 
+**Quantities and money sent as bare numbers** (area 11). The checker
+reads a provider field's `unit:` beside its `wire:`
+(`types::shape::UNIT`, `WrittenCoding::Encoding`'s `unit`), holds it to
+its quantity's own unit enum, and the graph's `FieldCoding::Encoding`
+keeps the unit's name. `jadpo-plan` gives each `WireCoding::Encoding` a
+`jadpo_std::provider::WireHeld`: `Quantity` with its kind and unit,
+`Money` with its type's one currency, `Bool`, or `Own`, so
+`jadpo_value::json`'s `wire` module, which turns the provider's JSON
+into the contract's and back, reads `Wire.number` and `Wire.text` by
+what the field holds: a quantity through `quantity::to_base` and back
+through `quantity::shown_in`, money by its currency's exponent (more
+places is `too_many_places`), a `Bool` from `1` and `0`. The field's
+contract codec then checks its type's rules. A number is read from the
+digits the document wrote (`Path::written_number`), never a float. Tests
+in `crates/jadpo-cli/tests/provider_bare_numbers.rs`, the webhook's live.
+
 **Publishing events outward** (area 12, "Where events travel"; area 16,
 "Outgoing webhooks"). `jadpo_check::published` reads each connection
 with `driver: Driver.webhook` (`webhook_connections`: `url:`, a `Url`
