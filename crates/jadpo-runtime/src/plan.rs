@@ -562,12 +562,6 @@ impl<'a> Plan<'a> {
             .map(|documents| documents.connection.as_str())
     }
 
-    /// The email connection, whose mail a test's host catches whole (area
-    /// 16; chunk 7.3c).
-    pub fn mail_connection(self) -> Option<&'a str> {
-        self.events?.emails.connection.as_deref()
-    }
-
     /// The connection bot checks are made through (area 16, "Bot
     /// protection"; chunk C5), whose local driver a test's host and
     /// `jadpo dev` give in its place.

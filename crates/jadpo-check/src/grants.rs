@@ -50,18 +50,6 @@ impl Grants {
         stores.dedup();
         stores
     }
-
-    /// The entities that own grants, each once, in order.
-    pub fn owner_entities(&self) -> Vec<String> {
-        let mut found: Vec<String> = self
-            .connections
-            .iter()
-            .map(|connection| connection.owner.clone())
-            .collect();
-        found.sort();
-        found.dedup();
-        found
-    }
 }
 
 /// One connection whose credential is a grant.
