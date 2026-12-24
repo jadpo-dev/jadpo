@@ -1698,7 +1698,7 @@ action switch_lamp(lamp_id: Lamp.id, on: Bool) -> Unit {
 use devices/entities { Lamp }
 
 /// Marks a lamp connected, through the socket it just opened.
-action mark_online(lamp_id: Lamp.id, socket_id: Uuid) -> Unit {
+action mark_online(lamp_id: Lamp.id, socket_id: SocketId) -> Unit {
     var lamp: Lamp = Lamp.update(lamp_id) {
         set: {
             online: true
@@ -1715,7 +1715,7 @@ action mark_online(lamp_id: Lamp.id, socket_id: Uuid) -> Unit {
 use devices/entities { Lamp }
 
 /// Marks a lamp gone, unless it has opened a newer socket since.
-action mark_offline(lamp_id: Lamp.id, socket_id: Uuid) fails LampNotFound -> Unit {
+action mark_offline(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> Unit {
     var lamp: Lamp = attempt Lamp.get(lamp_id)
     if (lamp.socket_id == socket_id) {
         Lamp.update(lamp) {
@@ -1727,7 +1727,7 @@ action mark_offline(lamp_id: Lamp.id, socket_id: Uuid) fails LampNotFound -> Uni
 }
 ```
 
-`Lamp` is an entity, with `online: Bool`, `socket_id: Uuid?` and
+`Lamp` is an entity, with `online: Bool`, `socket_id: SocketId?` and
 `last_seen: Instant`; `LampReport` is an `Input` and `LampCommand` an
 `Output`, all your app's own; `Channel` is built in. `switch_lamp` runs
 from any route, schedule or subscriber, and once its change commits,
@@ -1796,7 +1796,9 @@ and stays open until one side closes it.
 `opened:` and `closed:` let an app keep track of which clients are
 connected, such as a lamp's `online` field. Each names an action and
 runs it with the path's placeholders, and with `socket_id`, the socket's
-own id, a version 7 UUID that no other socket has. `closed:` may also
+own id, a `SocketId`: a built-in type built on `Uuid`, as `ServiceKey` is
+built on `Text`, holding a version 7 UUID that no other socket has. An
+entity keeps one as `SocketId?`, in a `uuid` column. `closed:` may also
 pass `close`, a built-in `SocketClose`: its `code`, the close code as an
 `Int`, and its `reason`, a `Text` that is Jadpo's reason from [the
 table](#closing) when Jadpo closed the socket, the client's own when the
