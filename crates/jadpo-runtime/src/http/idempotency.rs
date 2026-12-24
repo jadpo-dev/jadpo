@@ -82,13 +82,21 @@ pub(crate) fn key(request: &Request) -> Result<Option<String>, ()> {
 /// route decoded them, each written back through its codec, the contract's
 /// own JSON. That JSON writes a secret value as its kind alone
 /// (`<redacted Password>`), so whoever reads the keys table can't test a
-/// guessed password or token against a digest (chunk 5.8a): a repeat that
-/// differs only in a secret is the same request.
+/// guessed password or token against a digest (chunk 5.8a).
+///
+/// With `secrets`, a key only the server holds ([`secrets_key`]), the
+/// secret values the request holds are folded in too, as their keyed
+/// hash: a repeat with another password or token is another request,
+/// refused as one, so no one can be answered with a response someone
+/// else's secret earned. Without it, a repeat that differs only in a
+/// secret is the same request. A request that holds no secret has the
+/// same digest either way.
 pub fn digest(
     codecs: &Codecs<'_>,
     route: &RoutePlan,
     params: &[Option<Value>],
     input: Option<&Value>,
+    secrets: Option<&[u8; 32]>,
 ) -> String {
     let mut hasher = blake3::Hasher::new();
     let mut part = |bytes: &[u8]| {
@@ -113,7 +121,98 @@ pub fn digest(
     if let Some(plan) = &route.input {
         part(written(plan.codec, input).as_bytes());
     }
+    if let Some(key) = secrets {
+        let mut held = Vec::new();
+        for value in params.iter().flatten().chain(input) {
+            secrets_of(value, &mut held);
+        }
+        if !held.is_empty() {
+            part(&jadpo_value::crypto::mac(
+                key,
+                &[SECRETS_CONTEXT.as_bytes(), &held],
+            ));
+        }
+    }
     hasher.finalize().to_hex().to_string()
+}
+
+/// What the keyed hash of a request's secrets is taken under, apart from
+/// any other use of the same key.
+const SECRETS_CONTEXT: &str = "jadpo 2026-12-24 idempotency secrets v1";
+
+/// A process's own key, drawn the first time one is needed.
+static PROCESS_KEY: std::sync::OnceLock<Option<[u8; 32]>> = std::sync::OnceLock::new();
+
+/// The key a request's secrets are folded into its digest under: derived
+/// from `application { field_encryption_key: }`'s current value, so every
+/// process of the app agrees; without one, for a request no one signed in
+/// to, whose keys every anonymous caller shares, the process's own, so a
+/// repeat another process answers is refused rather than answered with
+/// another caller's response. `None`, keeping the redacted digest, for a
+/// signed-in caller of an app without the setting, whose keys are their
+/// own.
+pub(crate) fn secrets_key(ctx: &Ctx<'_>, anonymous: bool) -> Option<[u8; 32]> {
+    if let Some(ring) = ctx.started().field_ring()
+        && let Ok(key) = jadpo_value::crypto::hmac(SECRETS_CONTEXT.as_bytes(), ring)
+    {
+        return Some(key);
+    }
+    if !anonymous {
+        return None;
+    }
+    let host = ctx.host();
+    let drawn = *PROCESS_KEY.get_or_init(|| {
+        let mut key = [0; 32];
+        host.random(&mut key).then_some(key)
+    });
+    // With no randomness to draw on, a key of this request's own, which
+    // no repeat can match.
+    static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    Some(drawn.unwrap_or_else(|| {
+        let count = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut unmatched = blake3::Hasher::new_derive_key(SECRETS_CONTEXT);
+        unmatched.update(&ctx.now().to_le_bytes());
+        unmatched.update(&count.to_le_bytes());
+        *unmatched.finalize().as_bytes()
+    }))
+}
+
+/// Each secret value `value` holds, however deep, appended to `out` as
+/// its kind and text, each with its length, in the order the value holds
+/// them.
+fn secrets_of(value: &Value, out: &mut Vec<u8>) {
+    let mut put = |bytes: &[u8]| {
+        out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        out.extend_from_slice(bytes);
+    };
+    match value {
+        Value::Secret(secret) => {
+            put(secret.kind().as_bytes());
+            put(secret.expose().as_bytes());
+        }
+        Value::List(items) | Value::Set(items) => {
+            for item in items.iter() {
+                secrets_of(item, out);
+            }
+        }
+        Value::Map(entries) => {
+            for (key, item) in entries.iter() {
+                secrets_of(key, out);
+                secrets_of(item, out);
+            }
+        }
+        Value::Record(record) => {
+            for (_, item) in &record.fields {
+                secrets_of(item, out);
+            }
+        }
+        Value::Variant(variant) => {
+            for (_, item) in &variant.fields {
+                secrets_of(item, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// What claiming a key found.
@@ -537,7 +636,7 @@ mod tests {
     fn a_digest_leaves_out_every_secret_value() {
         with_codecs(|codecs| {
             let sign_up = route("route POST /accounts/sign-up", 0, Some(FORM));
-            let of = |input: &Value| digest(codecs, &sign_up, &[], Some(input));
+            let of = |input: &Value| digest(codecs, &sign_up, &[], Some(input), None);
             assert_eq!(
                 of(&form("ann", "hunter2hunter2")),
                 of(&form("ann", "correct horse battery"))
@@ -545,15 +644,15 @@ mod tests {
             let reset = route("route POST /accounts/{p0}", 1, None);
             let token = |text: &str| [Some(Value::secret("BearerToken", text))];
             assert_eq!(
-                digest(codecs, &reset, &token("abc"), None),
-                digest(codecs, &reset, &token("xyz"), None)
+                digest(codecs, &reset, &token("abc"), None, None),
+                digest(codecs, &reset, &token("xyz"), None, None)
             );
             // Every kind of secret value, whichever way it came.
             for kind in jadpo_std::standard::security::SECRET_VALUES {
                 let of = |text: &str| [Some(Value::secret(kind, text))];
                 assert_eq!(
-                    digest(codecs, &reset, &of("first"), None),
-                    digest(codecs, &reset, &of("second"), None),
+                    digest(codecs, &reset, &of("first"), None, None),
+                    digest(codecs, &reset, &of("second"), None, None),
                     "{kind}"
                 );
             }
@@ -566,26 +665,26 @@ mod tests {
     fn a_digest_covers_the_route_and_everything_else_the_request_says() {
         with_codecs(|codecs| {
             let sign_up = route("route POST /accounts/sign-up", 0, Some(FORM));
-            let of = |input: &Value| digest(codecs, &sign_up, &[], Some(input));
+            let of = |input: &Value| digest(codecs, &sign_up, &[], Some(input), None);
             assert_ne!(of(&form("ann", "x")), of(&form("bo", "x")));
             let sign_in = route("route POST /accounts/sign-in", 0, Some(FORM));
             assert_ne!(
                 of(&form("ann", "x")),
-                digest(codecs, &sign_in, &[], Some(&form("ann", "x")))
+                digest(codecs, &sign_in, &[], Some(&form("ann", "x")), None)
             );
             let named = route("route POST /accounts/{p0}", 1, None);
             let name = |text: &str| [Some(Value::text(text))];
             assert_ne!(
-                digest(codecs, &named, &name("a"), None),
-                digest(codecs, &named, &name("b"), None)
+                digest(codecs, &named, &name("a"), None, None),
+                digest(codecs, &named, &name("b"), None, None)
             );
             // Parts are told apart, not run together.
             let listed = route("route POST /accounts/lists", 0, Some(TEXTS));
             let texts =
                 |items: &[&str]| Value::list(items.iter().map(|text| Value::text(text)).collect());
             assert_ne!(
-                digest(codecs, &listed, &[], Some(&texts(&["ab", "c"]))),
-                digest(codecs, &listed, &[], Some(&texts(&["a", "bc"])))
+                digest(codecs, &listed, &[], Some(&texts(&["ab", "c"])), None),
+                digest(codecs, &listed, &[], Some(&texts(&["a", "bc"])), None)
             );
             // A field left out isn't one sent as `none`: a patch tells them
             // apart.
@@ -598,13 +697,60 @@ mod tests {
                 }))
             };
             assert_ne!(
-                digest(codecs, &patched, &[], Some(&patch(None))),
+                digest(codecs, &patched, &[], Some(&patch(None)), None),
                 digest(
                     codecs,
                     &patched,
                     &[],
-                    Some(&patch(Some(Rc::from(&[0u32][..]))))
+                    Some(&patch(Some(Rc::from(&[0u32][..])))),
+                    None
                 )
+            );
+        });
+    }
+
+    /// Under the server's key, a repeat with another secret is another
+    /// request, so an anonymous caller replaying someone's key with a
+    /// wrong invite token or password is refused rather than answered
+    /// with their response; the same secret is the same request, and the
+    /// digest holds nothing a guess could be tested against without the
+    /// key.
+    #[test]
+    fn under_the_servers_key_a_digest_tells_secrets_apart() {
+        with_codecs(|codecs| {
+            let key = [7u8; 32];
+            let other_key = [8u8; 32];
+            let sign_up = route("route POST /accounts/sign-up", 0, Some(FORM));
+            let of = |input: &Value, key: &[u8; 32]| {
+                digest(codecs, &sign_up, &[], Some(input), Some(key))
+            };
+            assert_ne!(
+                of(&form("ann", "hunter2hunter2"), &key),
+                of(&form("ann", "correct horse battery"), &key)
+            );
+            assert_eq!(
+                of(&form("ann", "hunter2hunter2"), &key),
+                of(&form("ann", "hunter2hunter2"), &key)
+            );
+            // Another key gives another digest: one can't be computed
+            // without the key.
+            assert_ne!(
+                of(&form("ann", "hunter2hunter2"), &key),
+                of(&form("ann", "hunter2hunter2"), &other_key)
+            );
+            // A secret in a placeholder too.
+            let reset = route("route POST /invites/{p0}/accept", 1, None);
+            let token = |text: &str| [Some(Value::secret("BearerToken", text))];
+            assert_ne!(
+                digest(codecs, &reset, &token("abc"), None, Some(&key)),
+                digest(codecs, &reset, &token("xyz"), None, Some(&key))
+            );
+            // A request with no secret has the digest it had without a key.
+            let named = route("route POST /accounts/{p0}", 1, None);
+            let name = [Some(Value::text("a"))];
+            assert_eq!(
+                digest(codecs, &named, &name, None, Some(&key)),
+                digest(codecs, &named, &name, None, None)
             );
         });
     }

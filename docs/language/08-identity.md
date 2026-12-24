@@ -3847,7 +3847,10 @@ other opens it to anyone.
 
 Use it where a stolen session or token must not be enough, such as
 releasing a package, moving money or deleting an account. The signed-in
-person approves this one request with one of their own passkeys.
+person approves this one request with one of their own passkeys. So an
+action a route confirms is never also an agent's tool, which runs on an
+access token alone
+([`tools.action_confirmed`](../errors/tools.action_confirmed.md)).
 
 ```jadpo check project=confirmation file=domains/payouts/routes/payouts.jadpo
 use payouts/entities { Payout }
@@ -6129,7 +6132,9 @@ Jadpo reads the document the first time the agent asks:
   host alone.
 - The address is `https`, with a path other than `/`, and no user,
   query, fragment or `.` and `..` segments. It is compared exactly as
-  written, and an address at your app's own origin is refused.
+  written, and an address at your app's own origin is refused, however
+  that origin is written: `https://notes.example:443/c` and
+  `https://notes.example./c` are both at `https://notes.example`.
 - Anything that doesn't check answers `400` and sends the browser
   nowhere, as for a client Jadpo doesn't know.
 
