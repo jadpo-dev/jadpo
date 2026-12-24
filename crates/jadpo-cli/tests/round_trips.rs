@@ -23,6 +23,8 @@ use jadpo_runtime::LocalFuture;
 use jadpo_runtime::http::{Request, Response, Worker, serve_request};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+use crate::support::cli::Jadpo;
+
 /// Counts round trips across every connection it opens.
 #[derive(Clone, Default)]
 struct Counting {
@@ -316,12 +318,7 @@ routes Notes {
 ];
 
 fn jadpo(cwd: &Path, args: &[&str]) {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let env = jadpo_term::Environment::empty()
-        .with_var("SOURCE_DATE_EPOCH", "1792504800")
-        .with_cwd(cwd);
-    let done = jadpo_cli::run(&args, &env);
-    assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
+    Jadpo::default().dated().succeeds(cwd, args);
 }
 
 /// A request, as the native host hands one over, from one address.

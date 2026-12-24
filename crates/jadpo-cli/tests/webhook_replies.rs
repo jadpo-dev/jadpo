@@ -25,15 +25,16 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_host_native::Runtime;
 use jadpo_host_native::fetch::Outward;
 use jadpo_interp::{Prepared, Program};
 use jadpo_runtime::SqlValue;
 use jadpo_runtime::http::{Request, Response, handle};
 use jadpo_runtime::runner::Deferred;
-use jadpo_term::Environment;
 use jadpo_test::host::Harness;
+
+use crate::support::cli::Jadpo;
 
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -335,14 +336,11 @@ const FROM_ELSEWHERE: &str = r#"{"Type":"Notification","MessageId":"m-3","TopicA
 const CONFIRMATION: &str = r#"{"Type":"SubscriptionConfirmation","MessageId":"m-4","Token":"tok-1","TopicArn":"arn:aws:sns:eu-west-2:123456789012:orders","Message":"You have chosen to subscribe to the topic.","SubscribeURL":"https://sns.eu-west-2.amazonaws.com/?Action=ConfirmSubscription&TopicArn=arn:aws:sns:eu-west-2:123456789012:orders&Token=tok-1","Timestamp":"2026-10-19T08:58:00.000Z","SignatureVersion":"1","SigningCertURL":"https://sns.eu-west-2.amazonaws.com/SimpleNotificationService-7b2test.pem","Signature":"Wxs3nvMdgtvh2zH6B5bO/LtofRsPjThwsaPbXhbhoNSsQymSyRNQcUkcbZMukFz9UnTCb/XnJfPXBvEcA1eujWWe5P9ZdyfJjEoLhbRI/wmn0ljECIjqau6HYUE9drPVUvaW6LArsBKC5ly7AOmwbtQ3jLR9I5JV0ogjVj/ubL3rl6g5iMu74UHe+n77sJwrhWy1BpvRWBDqszRJP0YBfSL7LbIfrc+0wX5AimZbFfeNbsCNWnBVXxQvhqd7h+/mirk4Exf9pnFEHdSOcMXyuid+j9rsbL6zI0XZw0atoQS8gqiVWX8JhGeZNXhBZoG9tETuIpsD612toGjMSzAHDw=="}"#;
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty()
-        .with_var("SOURCE_DATE_EPOCH", &(T0 / 1000).to_string())
-        .with_var("NO_COLOR", "1");
-    if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
-        env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
-    }
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default()
+        .dated_at(T0 / 1000)
+        .var("NO_COLOR", "1")
+        .test_database()
+        .run(cwd, args)
 }
 
 struct Loaded {

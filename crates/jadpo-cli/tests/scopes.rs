@@ -16,6 +16,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::support::cli::Jadpo;
+
 pub(super) const NOTEBOOK: &[(&str, &str)] = &[
     (
         "app.jadpo",
@@ -663,12 +665,7 @@ pub(crate) fn notebook() -> Vec<(String, String)> {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> jadpo_cli::Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = jadpo_term::Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
-    if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
-        env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
-    }
-    jadpo_cli::run(&args, &env.with_cwd(cwd))
+    Jadpo::default().dated().test_database().run(cwd, args)
 }
 
 fn project(name: &str, files: &[(String, String)]) -> PathBuf {
