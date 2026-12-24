@@ -1650,7 +1650,8 @@ routes Lamps {
 
     /// A lamp reports its state, and hears the commands sent to it.
     WEBSOCKET /{lamp: Lamp.id}/live {
-        receives: LampReport
+        input: LampReport
+        output: Unit
         subscribe: LampCommands(lamp)
         run: record_report(lamp, input)
     }
@@ -1695,22 +1696,25 @@ socket subscribed to `LampCommands` for that lamp gets the command.
 
 ### What a WebSocket route holds
 
-- **`receives:`** is the type of each message from the client, an `Input`,
-  checked as a request's body is. A route the client only listens on
-  leaves it out, and then takes no `run:`.
+- **`input:`** is the type of each message from the client, an `Input`,
+  checked as a request's body is, as on a `POST`. A route the client only
+  listens on leaves it out, and then takes no `output:` or `run:`.
+- **`output:`** is the type of the reply to each message, an `Output`, or
+  `Unit` for none, as on a `POST`; what `run:` returns must match it
+  (`route.output_mismatch`).
 - **`run:`** names the action that runs for each message, as a `POST`'s
   does, with `input` the message and the path's placeholders. It runs with
   the caller signed in at the upgrade as `current_principal`, under its
   own policy, in a transaction of its own. Its result is sent back to the
-  client as the message's reply: an `Output`, or `Unit` for none.
+  client as the message's reply, of the route's `output:` type.
 - **`subscribe:`** names the channel whose messages go to the client, and
   its key, from a placeholder or the caller (`LampCommands(lamp)`). A
   socket subscribes to one channel and one key, fixed when it opens.
 - **`authentication:`**, `rate_limit:` and the route group's `api:` work as
   on any route.
 
-A route with neither `receives:` nor `subscribe:`, a `receives:` that isn't
-an `Input`, a `run:` that isn't an action, and a `subscribe:` naming
+A route with neither `input:` nor `subscribe:`, an `input:` that isn't
+an `Input`, an `input:` with no `output:`, a `run:` that isn't an action, and a `subscribe:` naming
 anything but a channel are `route.websocket_invalid`. A `WEBSOCKET` and a
 `GET` on the same path are `route.path_overlap`, since the upgrade is a
 `GET`.
@@ -1746,7 +1750,7 @@ and stays open until one side closes it.
 Each message is one text frame of JSON, at most 64 KiB, as UTF-8.
 
 From the client, a message is `{"id": "…", "data": {…}}`. `data` is the
-`receives:` type, and `id` names the message, 1 to 255 printable ASCII
+`input:` type, and `id` names the message, 1 to 255 printable ASCII
 characters, so a repeat can be told from a new one. It is optional unless
 the route's API says `idempotency: Idempotency.required`.
 
@@ -1862,10 +1866,10 @@ reconnects, from a query, so keep them as records.
 ### OpenAPI, the record and the client
 
 - **OpenAPI** lists the route as a `GET` answering 101, its schemas for
-  each way in `x-jadpo-websocket` (`receives:`, `reply:` and `channel:`),
+  each way in `x-jadpo-websocket` (`input:`, `output:` and `channel:`),
   since OpenAPI 3.1 has no field for a socket's messages.
 - **The API record** writes the route as `WEBSOCKET /lamps/{lamp}/live`,
-  with its `receives`, `reply` and `channel` types, so a change to any of
+  with its `input`, `output` and `channel` types, so a change to any of
   them is classified as a change to a route's input or output is
   ([Breaking changes](#breaking-changes)).
 - **[`jadpo client ts`](#a-typescript-client)** writes a typed socket for
