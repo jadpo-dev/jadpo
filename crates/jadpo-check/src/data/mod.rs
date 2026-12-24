@@ -30,6 +30,7 @@ pub mod report;
 pub mod retention;
 pub mod sealed;
 pub mod search;
+pub mod time_series;
 pub mod totals;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -381,6 +382,10 @@ pub struct EntityModel {
     /// Its rules across its stored fields, in the order written (area 5,
     /// "Rules across an entity's fields"; chunk Q14).
     pub rules: Vec<entity_rules::RuleModel>,
+    /// Its `time_series:` (area 5, "Time-series entities on TimescaleDB";
+    /// chunk TS1), when `time:` and `partition:` read: its records are
+    /// kept in a TimescaleDB hypertable, partitioned by `time:`.
+    pub time_series: Option<time_series::TimeSeriesModel>,
 }
 
 /// One field of an entity.
@@ -726,6 +731,8 @@ pub struct EntitySpans {
     /// Its search's `store:` value, when it names an engine's connection
     /// (area 16, "An engine instead of PostgreSQL"; chunk C4).
     pub search_store: Option<Span>,
+    /// Its `time_series:` key, when it has one (area 5; chunk TS1).
+    pub time_series: Option<Span>,
 }
 
 /// Where an entity kept in Redis declares what only a database keeps
@@ -834,6 +841,7 @@ pub fn entity_read<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> O
             audit_retention: None,
             caches: None,
             search_store: None,
+            time_series: None,
         },
         retentions: Vec::new(),
         out: Vec::new(),
@@ -1057,6 +1065,7 @@ pub fn data_clean(db: &dyn Db, project: Project) -> bool {
         })
         && queries::queries_clean(db, project)
         && totals::totals_read(db, project).problems.is_empty()
+        && time_series::time_series_clean(db, project)
 }
 
 /// Area 5's problems in one file: those of the entities it declares, and
@@ -1130,6 +1139,7 @@ impl Reader<'_> {
             expires_after_ms: None,
             records_cache: None,
             rules: Vec::new(),
+            time_series: None,
         };
         let mut store: Option<(String, Span)> = None;
         let mut expiry: Option<(ast::Member, Span)> = None;
@@ -1138,6 +1148,7 @@ impl Reader<'_> {
         let mut retention: Option<(ast::Member, Span)> = None;
         let mut with_matches: Option<(ast::Member, Span)> = None;
         let mut audited: Option<(ast::Member, Span)> = None;
+        let mut series: Option<(ast::Member, Span)> = None;
         let mut cached: Option<(ast::Member, Span)> = None;
         let mut unique = None;
         let mut indexes = None;
@@ -1222,6 +1233,16 @@ impl Reader<'_> {
                         .is_some_and(|value| crate::types::looks_like_type(&value)) =>
                 {
                     audited = Some((member.clone(), key_span));
+                }
+                // `time_series:` (area 5, "Time-series entities on
+                // TimescaleDB"; chunk TS1), read once every field and
+                // section is. A field may still be named `time_series`.
+                "time_series"
+                    if !member
+                        .value()
+                        .is_some_and(|value| crate::types::looks_like_type(&value)) =>
+                {
+                    series = Some((member.clone(), key_span));
                 }
                 // `webhooks:` (area 16, "Outgoing webhooks"; chunk C1b),
                 // whose events [`crate::outgoing`] reads. A field may still
@@ -1385,6 +1406,7 @@ impl Reader<'_> {
                 .and_then(|member| member.member_key().map(|key| node_span(path, key.syntax())))
         };
         let (unique_span, indexes_span) = (section(&unique), section(&indexes));
+        let unique_written = unique.clone();
         if let Some(member) = unique {
             entity.unique = self.rules(path, &entity, &member, true);
         }
@@ -1468,6 +1490,21 @@ impl Reader<'_> {
                 self.spans.audit = Some(key_span);
                 self.spans.audit_retention = retention;
             }
+        }
+        if let Some((member, key_span)) = series {
+            self.spans.time_series = Some(key_span.clone());
+            let field_spans = self.spans.fields.clone();
+            entity.time_series = time_series::read(
+                self.lookup,
+                self.connections,
+                path,
+                &entity,
+                &field_spans,
+                unique_written.as_ref(),
+                (&key_span, self.spans.audit.as_ref()),
+                &member,
+                &mut self.out,
+            );
         }
         if let Some((member, key_span)) = with_matches {
             entity.search_written = true;
@@ -1815,17 +1852,21 @@ impl Reader<'_> {
         // in [`SECTIONS`] so that a field may still be named any of them.
         let near = nearest(
             written,
-            SECTIONS
-                .iter()
-                .copied()
-                .chain(["person", "retention", "search", "audit", "webhooks"]),
+            SECTIONS.iter().copied().chain([
+                "person",
+                "retention",
+                "search",
+                "audit",
+                "webhooks",
+                "time_series",
+            ]),
         );
         let mut problem = Diagnostic::new(
             &rule::DATA_UNKNOWN_SECTION,
             format!("`{written}` isn't something an entity holds"),
         )
         .at(span.clone(), "not a field or a section");
-        let reason = "An entity's file holds only its data definition: fields (`name: Type`), and the sections `store:`, `unique:`, `indexes:`, `lifecycle:`, `caches:`, `policy:`, `membership:`, `person:`, `retention:`, `search:`, `audit:` and `webhooks:`. Its identity is always the field `id`; actions, queries and failures go in the domain's own folders.";
+        let reason = "An entity's file holds only its data definition: fields (`name: Type`), and the sections `store:`, `unique:`, `indexes:`, `lifecycle:`, `caches:`, `policy:`, `membership:`, `person:`, `retention:`, `search:`, `audit:`, `webhooks:` and `time_series:`. Its identity is always the field `id`; actions, queries and failures go in the domain's own folders.";
         problem = match near {
             Some(near) if near != written => problem
                 .reason(format!("{reason} Did you mean `{near}`?"))
@@ -4726,19 +4767,50 @@ fn table_of(
     totals: &[totals::Total],
 ) -> physical::Table {
     let table = entity.table.as_str();
+    // A time-series entity's hypertable (area 5, "Time-series entities on
+    // TimescaleDB"; chunk TS1): its primary key holds the time field's
+    // column after `id`, as TimescaleDB needs of every unique index, and
+    // an index on that column serves a read of a span of time within
+    // each partition.
+    let series = entity.time_series.as_ref().and_then(|series| {
+        let field = entity.fields.iter().find(|f| f.name == series.time)?;
+        Some((series, field))
+    });
+    let mut key = vec!["id".to_string()];
+    if let Some((_, field)) = series {
+        key.push(field.column.clone());
+    }
     let mut out = physical::Table {
         holds: physical::Holds::Entity(entity.born.clone()),
         retired: false,
         columns: BTreeMap::new(),
         primary_key: physical::Key {
             name: physical::object_name(&[table], "pkey"),
-            columns: vec!["id".to_string()],
+            columns: key,
         },
         unique: BTreeMap::new(),
         foreign_keys: BTreeMap::new(),
         indexes: BTreeMap::new(),
         checks: BTreeMap::new(),
+        hypertable: series.map(|(series, field)| physical::Hypertable {
+            time: field.column.clone(),
+            partition: series.interval(),
+        }),
     };
+    if let Some((_, field)) = series {
+        out.indexes.insert(
+            physical::object_name(&[table, &field.column], "idx"),
+            physical::Index {
+                expression: None,
+                columns: vec![field.column.clone()],
+                reason: format!("time {}.{}", entity.born, field.born),
+                predicate: None,
+                collate: Vec::new(),
+                digest: Vec::new(),
+                method: None,
+            },
+        );
+    }
     // A field's columns, by its name: a compound type's several.
     let column = |name: &str| -> Vec<String> {
         match entity.fields.iter().find(|f| f.name == name) {
@@ -5270,6 +5342,10 @@ pub struct WriteRules {
     /// makes"; chunk F2): a create may give it, and one that does can be
     /// refused by the identity, keyed `Note.id` in `conflict:`.
     pub supplied: bool,
+    /// The field a time-series entity's records are kept by (area 5,
+    /// "Time-series entities on TimescaleDB"; chunk TS1), which no update
+    /// sets, since a record's time decides its partition.
+    pub time: Option<String>,
 }
 
 /// A total with a bound that counts an entity's records (chunk Q17): a
@@ -5357,6 +5433,7 @@ pub fn write_rules<'db>(
         person: found.person,
         audited: found.audit.is_some(),
         redis: found.redis,
+        time: found.time_series.as_ref().map(|series| series.time.clone()),
         rules: found
             .rules
             .iter()

@@ -82,7 +82,7 @@ jobs:
           # The whole history: `jadpo check` compares a change with the
           # default branch at its merge base to judge acceptances (area 18).
           fetch-depth: 0
-      # PostgreSQL 16 with pgvector and PostGIS, built from
+      # PostgreSQL 16 with pgvector, PostGIS and TimescaleDB (preloaded), built from
       # tools/fixtures/postgres/Dockerfile (chunk 5.5v1), with durability off, as the
       # disposable servers local runs start have it (docs/compiler-runtime.md
       # §2.7); a service container can't be built or given the settings. It
@@ -159,7 +159,7 @@ jobs:
       # nothing here uses these toolchains.
       - name: Free the runner's disk
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-      # PostgreSQL 16 with pgvector and PostGIS, built from
+      # PostgreSQL 16 with pgvector, PostGIS and TimescaleDB (preloaded), built from
       # tools/fixtures/postgres/Dockerfile (chunk 5.5v1), with durability off, as the
       # disposable servers local runs start have it (docs/compiler-runtime.md
       # §2.7); a service container can't be built or given the settings. It
@@ -257,7 +257,7 @@ jobs:
       # runs, so make room first; nothing here uses these toolchains.
       - name: Free the runner's disk
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-      # PostgreSQL 16 with pgvector and PostGIS, as the `tests` job has it:
+      # PostgreSQL 16 with pgvector, PostGIS and TimescaleDB (preloaded), as the `tests` job has it:
       # the corpus's projects with vectors and geometries need both, and
       # teaching example 22 pgvector 0.8 or later.
       - name: Start PostgreSQL
@@ -333,7 +333,7 @@ jobs:
       # runs, so make room first; nothing here uses these toolchains.
       - name: Free the runner's disk
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-      # PostgreSQL 16 with pgvector and PostGIS, as the `tests` job has it,
+      # PostgreSQL 16 with pgvector, PostGIS and TimescaleDB (preloaded), as the `tests` job has it,
       # built and started in the background while the toolchain installs.
       - name: Start PostgreSQL
         run: |

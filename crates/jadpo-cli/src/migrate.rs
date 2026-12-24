@@ -1393,6 +1393,29 @@ fn change_groups(
             ),
             // Refused before a screen is drawn.
             Change::ReviveTable { .. } => continue,
+            // A time series (chunk TS1): removing one or changing its
+            // `time:` is refused before a screen is drawn.
+            Change::TimeSeries { .. } => {
+                let Some(now) = table(after, store, name).and_then(|t| t.hypertable.clone()) else {
+                    continue;
+                };
+                let was = table(before, store, name).and_then(|t| t.hypertable.clone());
+                (
+                    if was.is_some() {
+                        ChangeMark::Changed
+                    } else {
+                        ChangeMark::Added
+                    },
+                    vec![
+                        "time series".into(),
+                        format!("({})", now.time),
+                        match was {
+                            Some(_) => format!("each new partition holds {}", now.partition),
+                            None => format!("a hypertable, a partition each {}", now.partition),
+                        },
+                    ],
+                )
+            }
             Change::AddColumn { column: c, .. } => (
                 ChangeMark::Added,
                 vec![
@@ -2295,6 +2318,7 @@ fn extension_purpose(extension: &str) -> String {
     match extension {
         "vector" => "`vector` is pgvector, which stores and searches the project's vectors; there is no fallback, since a search held anywhere else would behave differently from the one that was tested.".to_string(),
         "postgis" => "`postgis` is PostGIS, which keeps the project's geometries in `geography` columns; there is no fallback, since a geometry kept any other way would be measured and compared differently.".to_string(),
+        "timescaledb" => "`timescaledb` is TimescaleDB, which keeps the project's time-series entities in hypertables; there is no fallback, since their tables are made as hypertables.".to_string(),
         other => format!("`{other}` is a PostgreSQL extension the project's columns need."),
     }
 }
@@ -2334,6 +2358,7 @@ pub(crate) fn migrate_failed(store: &str, error: jadpo_runtime::MigrateError) ->
             match extension.as_str() {
                 "vector" => "Install pgvector on the database server, or use a server that has it (the major hosted services do), then run the command again".to_string(),
                 "postgis" => "Install PostGIS on the database server, or use a server that has it (the major hosted services do), then run the command again".to_string(),
+                "timescaledb" => "Install TimescaleDB on the database server, with `timescaledb` in its `shared_preload_libraries`, or use a server that has it (check your provider's list of extensions), then run the command again".to_string(),
                 other => format!("Install `{other}` on the database server, or use a server that has it, then run the command again"),
             },
             Decider::Human,
@@ -2534,6 +2559,20 @@ pub(crate) fn migrate_failed(store: &str, error: jadpo_runtime::MigrateError) ->
         ))
         .next_for(
             format!("Have a role allowed to create it run `CREATE EXTENSION {extension}` once in this database, then run the command again"),
+            Decider::Human,
+        ),
+        // TimescaleDB is offered and not loaded when the server starts
+        // (area 5, "Time-series entities on TimescaleDB"; chunk TS1).
+        MigrateError::ExtensionNotPreloaded { extension } => Diagnostic::new(
+            &rule::MIGRATION_EXTENSION_MISSING,
+            format!("`{store}`'s server doesn't preload `{extension}`"),
+        )
+        .reason(format!(
+            "{} The project's migrations create it, and its database server offers it, but the server must load it when it starts, through `shared_preload_libraries`, which it doesn't name, so nothing was applied. Only whoever runs the server can set it.",
+            extension_purpose(&extension)
+        ))
+        .next_for(
+            format!("Add `{extension}` to the server's `shared_preload_libraries` and restart it (on a hosted service, in its settings), then run the command again"),
             Decider::Human,
         ),
         MigrateError::Stopped { name } => Diagnostic::new(

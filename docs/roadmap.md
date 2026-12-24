@@ -263,21 +263,7 @@ examples.
   closes, and refuses a public address with `private_network: true` and a
   private one without it, natively.
   Rows: area 11, "The WebSocket driver".
-- [ ] **TS1 Time-series entities on TimescaleDB** `opus · high`: area 5,
-  "Time-series entities on TimescaleDB"; area 20, "A store with no
-  PostGIS", whose extension check it shares. `time_series:` with `time:`
-  and `partition:`; the migration making the hypertable, its primary key
-  of `id` and the time field, `migrate_data` for a table with rows, a new
-  `partition:` applied to later partitions, removal and a changed `time:`
-  refused; `CREATE EXTENSION timescaledb` and `migration.extension_missing`
-  for a server without it preloaded; `data.time_series_invalid`; `jadpo
-  dev`'s and `jadpo test`'s disposable PostgreSQL started with TimescaleDB
-  preloaded, and CI's database with TimescaleDB. Done when a migration on
-  a TimescaleDB server makes the hypertable, each refusal is
-  `data.time_series_invalid` where it is written, a server without the
-  extension stops `jadpo migrate apply` with `migration.extension_missing`,
-  and a time-series entity's tests pass on both executors.
-  Rows: area 5, "Time-series entities on TimescaleDB".
+- [x] **TS1 Time-series entities on TimescaleDB**: [Time-series entities on TimescaleDB](language/05-data.md#time-series-entities-on-timescaledb) and [`data.time_series_invalid`](errors/data.time_series_invalid.md).
 - [ ] **TS2 Retention by partition, and buckets of an instant** `opus ·
   high` after TS1: area 15, "On a time-series entity"; area 6, "A time
   bucket of an instant"; area 19, the `temporal` operations' table, which

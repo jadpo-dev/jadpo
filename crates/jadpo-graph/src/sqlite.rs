@@ -685,6 +685,7 @@ fn describe(change: &Change) -> String {
         Change::DropCheck { table, name, .. } => {
             format!("check `{name}` dropped from `{table}`")
         }
+        Change::TimeSeries { table, .. } => format!("table `{table}` kept as a time series"),
     }
 }
 

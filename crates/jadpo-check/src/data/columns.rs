@@ -638,5 +638,6 @@ pub fn system_table(system: &jadpo_std::system::SystemTable) -> Table {
         foreign_keys,
         indexes,
         checks: BTreeMap::new(),
+        hypertable: None,
     }
 }

@@ -2169,7 +2169,10 @@ fn stores(
     if wanting.is_empty() {
         return Ok(out);
     }
-    let server = jadpo_test::postgres::Server::start().map_err(|error| {
+    // A project with a time-series entity gets TimescaleDB preloaded,
+    // when the machine has it (area 5; chunk TS1).
+    let timescaledb = jadpo_test::database::needs_timescaledb(ready.steps.values().flatten());
+    let server = jadpo_test::postgres::Server::start_preloading(timescaledb).map_err(|error| {
         Box::new(
             Diagnostic::new(&rule::CLI_DEV_START_FAILED, "No PostgreSQL to run the app on")
                 .reason(format!(

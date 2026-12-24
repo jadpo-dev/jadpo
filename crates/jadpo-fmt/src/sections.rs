@@ -53,6 +53,7 @@ const ENTITY_OTHER: &[&str] = &[
     "retention",
     "audit",
     "search",
+    "time_series",
 ];
 
 /// The declarations whose sections the formatter orders.

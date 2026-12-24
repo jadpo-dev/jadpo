@@ -254,6 +254,7 @@ mod tenant_reach;
 mod test_command;
 mod thresholds;
 mod tick_deletes;
+mod time_series;
 mod token_subjects;
 mod totals;
 mod trace_across_apps;
