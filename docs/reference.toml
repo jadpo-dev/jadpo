@@ -787,6 +787,7 @@ topics = [
   "connecting-in-app-jadpo",
   "calling",
   "decoding",
+  "quantities-and-money-sent-as-bare-numbers",
   "a-providers-failures",
   "several-changing-provider-calls",
   "packages-from-other-jadpo-apps",

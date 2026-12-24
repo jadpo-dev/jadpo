@@ -55,7 +55,8 @@ it in `app.jadpo`.
 | The surface | `surface.jadpo_record`, generated and readable, pointing at each file; `jadpo package show` |
 | Connecting | `connections:` in `app.jadpo`; built-in drivers are configured there, never packaged |
 | Calling | `couriers.bookings.create(request)` and package actions such as `stripe.start_subscription(...)`, from actions only, failures mapped at the call |
-| Decoding | The package declares how values are written on the wire; the runtime decodes; the app translates |
+| [Decoding](#decoding) ▲ partly | The package declares how values are written on the wire; the runtime decodes; the app translates |
+| [Quantities and money sent as bare numbers](#quantities-and-money-sent-as-bare-numbers) ○ not built | A quantity as a number in the unit `unit:` names; money as a decimal number of major units, never rounded |
 | Package code | No state; package actions call only their own API; events only about the outside world; polls |
 | Several calls in order | Each step recorded before it is sent, replayed on a rerun, stopped as `diverged` on any difference |
 | Receiving | Webhooks, replies, handshakes and queues, each arriving as an event |
@@ -3857,9 +3858,10 @@ public type Parcel = Object {
 <!-- topic: decoding -->
 
 Providers often send values in odd forms: a date as Unix seconds, a
-number as text, money as a whole number of pence. Decoding turns these
-into proper typed values, so your code only ever sees an `Instant`, a
-`Decimal` or `Money`. The package declares how each value is written on
+number as text, money as a whole number of pence, a temperature as a bare
+number of degrees. Decoding turns these into proper typed values, so your
+code only ever sees an `Instant`, a `Decimal`, `Money` or a
+`Temperature`. The package declares how each value is written on
 the wire, and the runtime decodes it.
 
 Decoding is one of two kinds of conversion. To tell which one you need,
@@ -3919,7 +3921,7 @@ public resource tracking {
 
 | Written | On | Means |
 |---|---|---|
-| `wire: Wire.x` | A field | One of the built-in encodings: Unix seconds and milliseconds, ISO dates, numbers as text, joined lists, base64, JSON inside a string, money in minor units. A fixed list extended by Jadpo releases |
+| `wire: Wire.x` | A field | One of the built-in encodings: Unix seconds and milliseconds, ISO dates, numbers as text, a quantity as a number in a named unit, money in minor or major units, durations as seconds, percentages as numbers, joined lists, base64, JSON inside a string. A fixed list extended by Jadpo releases |
 | `decode:` and `encode:` | A field | A pure function pair from the package's own `libraries/`, for anything else; checked to round-trip at publish |
 | `wire_output:` and `decode:` | An operation | The response as sent, and a pure function turning it into `output:`; run over every recorded response at publish |
 | `output: Bytes` | An operation | The answer's whole body is the value, whatever it holds, as a provider that answers with a file sends it: a PDF, an image ([An answer read whole](#an-answer-read-whole)) |
@@ -4050,21 +4052,80 @@ and `part_of_day: SlotWindow.after_noon`, and `{"ok": false, "error": {"code":
 
 ### The built-in encodings: `wire:`
 
-A field names one of these eleven built-in encodings with `wire:`:
+A field names one of these sixteen built-in encodings with `wire:`:
 
 | `wire:` | On a field of | The provider sends |
 |---|---|---|
-| `Wire.unix_seconds` | `Instant` | A whole number of seconds since 1970: `1792400400` |
+| `Wire.unix_seconds` | `Instant` | A number of seconds since 1970: `1792400400`, or `1792400400.25` with a fraction; written whole |
 | `Wire.unix_milliseconds` | `Instant` | A whole number of milliseconds since 1970 |
 | `Wire.iso_8601` | `Instant` | ISO 8601 text with any offset from UTC, `"2026-10-19T10:00:00+01:00"`; written in UTC |
 | `Wire.day_month_year` | `CalendarDate` | `"19/10/2026"` |
+| `Wire.hours_minutes` | `LocalTime` | `"07:30"`, a time to the minute |
+| `Wire.seconds` | `Duration` | A number of seconds: `3600`, `1.5` |
+| `Wire.milliseconds` | `Duration` | A whole number of milliseconds: `250` |
 | `Wire.text` | `Int`, `Decimal` | The number as text: `"3"`, `"2.50"` |
 | `Wire.number` | `Int`, `Decimal` | A JSON number, every place written kept: `2.50` |
+| `Wire.number` or `Wire.text`, with `unit:` | A quantity | The number in the unit `unit:` names, as a JSON number or as text: `21.5` for `unit: TemperatureUnit.celsius` ([A quantity in a named unit](#a-quantity-in-a-named-unit-unit)) |
+| `Wire.number` or `Wire.text` | `Money` whose type fixes its `currency:` | The amount in major units, as a JSON number or as text: `12.50`, `"12.50"` ([Money in major units](#money-in-major-units)) |
+| `Wire.number` or `Wire.text` | `Bool` | `1` or `0`; `"true"` or `"false"` in any case, written in lower case |
+| `Wire.percent` | `Percentage` | A JSON number of percent: `85` is 85% |
+| `Wire.decimal_fraction` | `Percentage` | A JSON number of the fraction: `0.85` is 85% |
 | `Wire.comma_separated` | A list of text, numbers or an enum's plain variants | One text, joined by commas: `"fragile,heavy"` |
 | `Wire.base64` | `Text` | The Base64 of its UTF-8 |
 | `Wire.json_text` | Anything | Its JSON, inside a string |
 | `Wire.minor_units` | `Money` whose type fixes its `currency:` | A whole number of the currency's minor units: `1250` |
 | `Wire.xml_text` | One value, in a reply its provider takes as XML | The value as its element's text rather than an attribute ([Replies in XML](#replies-in-xml)) |
+
+> The encodings for a quantity, money in major units, a `Bool`, a
+> `Duration`, a `Percentage` and a `LocalTime`, and a fraction in
+> `Wire.unix_seconds`, aren't built yet
+> ([What is built](#what-is-built)).
+
+Devices and many services send readings as bare numbers. A thermostat
+that reports `{"ts": 1792400400, "temp_c": 21.5, "heating": 1,
+"battery": 85}` is read with no code of the package's own:
+
+```jadpo fragment
+// shared/providers/acme_heating/v1/types/room_reading.jadpo
+/// What a thermostat reports about its room.
+public type RoomReading = Object {
+    taken_at: Instant {
+        wire: Wire.unix_seconds
+        wire_name: "ts"
+    }
+    temperature: RoomTemperature {
+        wire: Wire.number
+        unit: TemperatureUnit.celsius
+        wire_name: "temp_c"
+    }
+    heating: Bool {
+        wire: Wire.number
+    }
+    battery: BatteryLevel {
+        wire: Wire.percent
+    }
+}
+
+// shared/providers/acme_heating/v1/types/room_temperature.jadpo
+/// A room's temperature, as far as a thermostat can read it.
+public type RoomTemperature = Temperature {
+    min: -20degC
+    max: 50degC
+}
+
+// shared/providers/acme_heating/v1/types/battery_level.jadpo
+/// How much charge a thermostat's battery has left.
+public type BatteryLevel = Percentage {
+    min: 0%
+    max: 100%
+}
+```
+
+The app's code sees a `RoomTemperature` of 21.5 °C, `heating` as `true`
+and a battery at 85%. It never sees the provider's numbers, and an app's
+own clients get each value as the contract sends it. How a quantity's
+unit and money's places are read is under
+[Quantities and money sent as bare numbers](#quantities-and-money-sent-as-bare-numbers).
 
 ### A field's own functions: `decode:` and `encode:`
 
@@ -4491,6 +4552,82 @@ writes its type.
   alone; returning it, passing it on, or anything else uses it whole.
   Fields further in are decoded with the field that holds them. An
   answer decoded whole by an operation's `decode:` is read whole.
+
+## Quantities and money sent as bare numbers
+<!-- topic: quantities-and-money-sent-as-bare-numbers -->
+
+This is the detail behind two of [the built-in encodings](#the-built-in-encodings-wire):
+a quantity a provider sends as a number in some unit, and money it sends
+as a decimal number of pounds, euros or dollars.
+
+> Neither is built yet ([What is built](#what-is-built)).
+
+### A quantity in a named unit: `unit:`
+
+A provider that sends a quantity as a bare number always means some unit:
+degrees Celsius, kilowatt-hours, grams. The field names that unit with
+`unit:`, a unit of the quantity's kind, beside `wire: Wire.number` or
+`wire: Wire.text`. The number has no unit of its own, so Jadpo can't
+guess one, and the field must say it.
+
+- **Reading** converts the number to the kind's base unit exactly, and
+  rounds half to even to the kind's scale, as `units.of` does
+  ([Physical quantities](19-standard-library.md#physical-quantities)):
+  `21.5` degrees Celsius is 294.65 K, and `70.1` degrees Fahrenheit is
+  held as 294.317 K. A measurement finer than the kind keeps is rounded,
+  never refused.
+- **The type's rules apply to the result.** A reading outside its type's
+  `min:` and `max:` is a fault naming the rule, `min` or `max`. A number
+  past what the kind can hold is the fault `max`, never a defect as an
+  overflow in code is, since it came from outside.
+- **Writing** sends the value in that unit, the number worked out as
+  `text.format` works it out for that unit: exact where the conversion
+  ends within the places the kind's scale gives, and otherwise rounded
+  half to even to one place fewer. So a reading taken in an inexact unit
+  goes back as it came: 294.317 K is written as `70.1` degrees
+  Fahrenheit. `Wire.number` writes the JSON number with no trailing
+  zeros, and `Wire.text` the same digits as text.
+- **A difference is its own kind.** A field holding how far a
+  temperature moved is a `TemperatureDifference`, with a unit from
+  `TemperatureDifferenceUnit`, so `2` degrees Celsius of difference is 2
+  K, never 275.15 K.
+
+A quantity field with `Wire.number` or `Wire.text` and no `unit:`, a
+`unit:` of another kind, and a `unit:` beside any other encoding or on a
+field that isn't a quantity, are each `package.wire_invalid`. A quantity
+field with no `wire:` is sent as the contract sends every quantity, with
+its unit named, so `unit:` is needed only where the provider leaves the
+unit out.
+
+### Money in major units
+
+Many services send an amount as a decimal number of pounds, euros or
+dollars, `12.50`, rather than in pence or cents. A `Money` field whose
+type fixes its `currency:` reads that with `wire: Wire.number`, or with
+`wire: Wire.text` for `"12.50"`. The currency's number of decimal places,
+its minor unit, comes from the currency itself: two for `Currency.gbp`,
+none for `Currency.jpy`, three for `Currency.bhd`.
+
+- **Fewer places are exact:** `12.5` and `12` are £12.50 and £12.00,
+  since a JSON writer drops trailing zeros.
+- **More places are refused, never rounded.** `12.505` for pounds is the
+  fault `too_many_places`, the failure `money.of` gives for the same
+  amount ([Money operations](19-standard-library.md#money-operations)).
+  So is `12.500`, which writes more places than the currency has, as
+  money's text refuses it. Rounding money a provider sent would change
+  what was charged.
+- **The type's rules apply,** as for any field: an amount outside its
+  `min:` and `max:` is the fault `min` or `max`, and one past `Money`'s
+  limit the fault `max`.
+- **Writing** sends exactly the currency's places: `12.50`, `500` for
+  yen, as a JSON number or as text.
+
+`Wire.number` or `Wire.text` on money whose type doesn't fix its
+currency is `package.wire_invalid`, since the places it may have depend
+on the currency. An amount in major units beside a member naming its
+currency, `"total": 12.50, "currency": "gbp"`, is read by the operation's
+own decoder ([A whole answer](#a-whole-answer-wire_output)); `wire_parts:`
+reads the amount in minor units, as the contract sends it.
 
 ## A provider's failures
 <!-- topic: a-providers-failures -->
@@ -9549,21 +9686,44 @@ This is the detail behind [Decoding](#decoding) and
 package's own decoders, which fields are decoded, and how `retry:` and
 `timed_out:` work.
 
-- **The built-in encodings** are ten, by these names: `unix_seconds` and
-  `unix_milliseconds` (an `Instant` as a whole number), `iso_8601` (an
+- **The built-in encodings** are sixteen, by these names: `unix_seconds`
+  and `unix_milliseconds` (an `Instant` as a number), `iso_8601` (an
   `Instant` with any offset from UTC, which the contract refuses, since it
   writes only `Z`), `day_month_year` (a `CalendarDate`, the encoding
   [Background work](12-jobs-and-events.md) and the
   [Standard library](19-standard-library.md) name for file rows, here
-  built for providers), `text` (an `Int` or a `Decimal` as text),
-  `comma_separated` (a list of single values), `base64` (`Text` as the
-  Base64 of its UTF-8), `json_text` (any value's JSON in a string),
-  `minor_units` (`Money` in the one currency its type's `currency:`
-  fixes, which `Wire.minor_units` needs) and `number` (an `Int` or a
-  `Decimal` as a JSON number, its digits kept as written both ways). The
+  built for providers), `hours_minutes` (a `LocalTime` to the minute,
+  which the contract refuses, since it writes the seconds), `seconds` and
+  `milliseconds` (a `Duration` as a number), `text` and `number` (a value
+  as text or as a JSON number: an `Int` or a `Decimal`, a quantity in the
+  unit `unit:` names, `Money` in major units in the one currency its type
+  fixes, or a `Bool`), `percent` and `decimal_fraction` (a `Percentage` as
+  a number of percent or as its fraction), `comma_separated` (a list of
+  single values), `base64` (`Text` as the Base64 of its UTF-8),
+  `json_text` (any value's JSON in a string), `minor_units` (`Money` in
+  the one currency its type's `currency:` fixes, which `Wire.minor_units`
+  needs) and `xml_text` (a value as its XML element's text). `number`
+  keeps an `Int`'s or a `Decimal`'s digits as written both ways. The
   contract writes a `Decimal` as text and reads no number for one, so
   without `number` a provider sending `2.50` could not be read at all,
   not even by a package's own decoder.
+- **How the newer encodings read and write** (not built yet).
+  `unix_seconds` reads a fraction of a second, kept to the millisecond an
+  `Instant` holds, any finer places dropped toward the earlier time, and
+  writes whole seconds as it always has. `seconds` reads up to three
+  places, any more the fault `format`, and writes only the places a value
+  needs; `milliseconds` reads and writes a whole number. `hours_minutes`
+  reads two digits, `:` and two digits, `00:00` to `23:59`; writing a time
+  whose seconds aren't zero is the fault `hours_minutes` when the call is
+  sent, since the minute would lose them. `number` on a `Bool` reads only
+  `0` and `1`, and `text` only `true` and `false`, in any case; anything
+  else is the fault `format`. `percent` and `decimal_fraction` read every
+  place exactly and write no trailing zeros. A quantity and money in
+  major units read and write as
+  [A quantity in a named unit](#a-quantity-in-a-named-unit-unit) and
+  [Money in major units](#money-in-major-units) say. Each checks the
+  field's type's rules on the value it reads, a value outside them a
+  fault naming the rule.
 - **Where they apply.** On the provider's wire only: a call's input, its
   answer and a webhook's event. `json.write`, a route's answer
   and an event's payload write the field as the contract writes its
@@ -9572,12 +9732,16 @@ package's own decoders, which fields are decoded, and how `retry:` and
   plan a field that says how it is sent has a codec of its own, holding
   its type's contract codec and how the provider sends it.
 - **What each refuses.** `wire:` holds `Wire.<name>` naming one of the
-  ten, on a field of a type that encoding holds; outside a provider
+  sixteen, on a field of a type that encoding holds; outside a provider
   package, beside `decode:` or `encode:`, or naming anything else, it is
-  `package.wire_invalid`. A value the provider sends that its encoding
+  `package.wire_invalid`. So is `number` or `text` on a quantity without
+  `unit:`, or on money whose type doesn't fix its currency, and a `unit:`
+  naming another kind's unit, beside any other encoding, or on a field
+  that isn't a quantity. A value the provider sends that its encoding
   can't read is a fault naming the operation, the field and the rule
   (`type`, `format`, `max` for an instant past the years an `Instant`
-  holds), and a list item holding a comma, which `comma_separated` would
+  holds, `too_many_places` for money with more places than its currency
+  has), and a list item holding a comma, which `comma_separated` would
   split, is the fault `comma_separated` when the call is sent.
 - **A field's own functions.** `decode:` and `encode:` come together,
   each `library.function` in the package's own `libraries/`, internal or
@@ -11204,6 +11368,7 @@ package's name, as its types are.
 | [Packages from other Jadpo apps](#packages-from-other-jadpo-apps): `add` in one step, `update` making one again, `jadpo check`'s alert when one is out of date and the called app's report of the calls a change breaks | Built. |
 | Provider calls, decoding, `wire_parts:` and retries | Built, with the provider's request ID from `request_id_header:` on each call's span ([How provider calls are made](#how-provider-calls-are-made)). |
 | A provider's failures read by `wire_status:` and `wire_name:` ([A provider's failures](#a-providers-failures)) | Built. |
+| Encodings for quantities, money in major units, `Bool`, durations, percentages and `LocalTime` ([The built-in encodings](#the-built-in-encodings-wire)) | Not built yet: `Wire.number` and `Wire.text` with `unit:` on a quantity, on `Money` whose type fixes its currency and on a `Bool`; `Wire.seconds`, `Wire.milliseconds`, `Wire.percent`, `Wire.decimal_fraction` and `Wire.hours_minutes`; and a fraction of a second read by `Wire.unix_seconds`. |
 | Walking a list operation's pages with `batches.each` or a file helper's write ([Pages of results](#pages-of-results)) | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Jobs and events](12-jobs-and-events.md#items-that-make-outside-calls)). |
 | No transaction open during a call, and several changing calls in one action | Built. |
 | Fakes, recordings and provider calls faked in development | Built. |
