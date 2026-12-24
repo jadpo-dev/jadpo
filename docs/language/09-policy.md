@@ -4043,6 +4043,44 @@ test "a role removed is refused on the next request" {
 }
 ```
 
+### Who may subscribe to a channel
+
+A socket hears a [channel](12-jobs-and-events.md#channels) only when
+policy lets its caller in. A channel keyed by an entity's `id` lets in
+whoever may read that record, by the entity's own `read:` grants and its
+tenant, so a lamp's socket hears the lamp's commands when its caller may
+read the lamp. You write nothing for that.
+
+A channel without a key, or one that needs other people than its record's
+readers, has a line under `channels:` in `policy.jadpo`, with the same
+kinds of entry as an action's line. The line replaces the record's
+`read:` grants for that channel:
+
+```jadpo fragment
+// policy.jadpo
+policy {
+    tenant: Household
+    channels: {
+        devices.LampCommands: [Lamp.controller_id]
+        devices.HouseholdAlerts: [HouseholdRole.member]
+    }
+}
+```
+
+`Lamp.controller_id` lets in the service a lamp names as its controller,
+and only for that lamp's key. `HouseholdRole.member` lets in every member
+of the household. In an app with a `tenant:`, a channel without a key is
+one stream for each tenant: a send reaches the sockets of the sending
+action's tenant only, and a keyed channel's record is in a tenant already,
+so a member never hears another household's messages. A line that lets nobody in, or a channel without a key and
+without a line, is `policy.channel_ungranted`.
+
+Policy is asked when the socket opens, and again at each message from it
+and once a minute, so a caller who loses the right stops hearing the
+channel within a minute ([Staying signed in](07-http.md#staying-signed-in)).
+[The permissions report](#the-permissions-report) lists each channel with
+who may subscribe.
+
 ## Field restrictions
 <!-- topic: field-restrictions -->
 
@@ -5912,6 +5950,7 @@ Everything on this page is built except the features below. Each is
 | [Readers chosen per record](#readers-chosen-per-record): a grant's `when:`, another record's grant through a reference or a link, and a membership scoped to a record | Built. |
 | [Scopes](#scopes): `scopes:`, with the tokens `external_token` narrows | Built. |
 | Scopes on `oauth_token` tokens | Built: an OAuth access token is narrowed to the scopes its person approved, or a client credentials token to those its client asked for ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)). |
+| [Who may subscribe to a channel](#who-may-subscribe-to-a-channel) | Not built yet: a key's record's `read:` grants and tenant, `channels:` lines and `policy.channel_ungranted`, asked again each minute. |
 | An acceptance for a change that widens access, with `access.jadpo_record` ([Acceptances](18-records-and-manifest.md#acceptances)) | Built. |
 | A field copy a person approves, `PolicyChange.field_copied` ([What else shows a field](#what-else-shows-a-field)) | Built. |
 | The approval report that shows the report's changes in plain terms ([Reviewing a change](17-debugging-and-review.md#reviewing-a-change)) | Built. |

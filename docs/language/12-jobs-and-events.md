@@ -3820,6 +3820,10 @@ routes Parcels {
   messages would come back as the app's own events. One with `driver:
   Driver.kafka` is the topic each event is written to, as one record,
   natively ([The Kafka driver](11-integrations.md#the-kafka-driver)).
+  One with `driver: Driver.websocket` is a socket the app holds open to a
+  device or another server, each event sent as one message, natively, and
+  its entry says how long an event stays worth sending, `expires_after:`
+  ([The WebSocket driver](11-integrations.md#the-websocket-driver)).
   One with `package:` names a package that provides `publishing`, such as SQS's, each event
   sent through the operation its `provides/publishing.jadpo` maps
   ([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)),
@@ -3994,6 +3998,94 @@ stops short.
   the same runner, a batch at a time. Each value is kept and checked by
   its field's rules, as any value of the field's type is.
 
+## Channels
+<!-- topic: channels -->
+
+A channel carries messages to the clients holding a
+[WebSocket](07-http.md#websockets) open, as they happen: a command to one
+device, or a reading to every panel showing it. An event is work for your
+own subscribers, kept until each has had it. A channel's message is for
+whoever is connected now, and nobody else.
+
+A channel is declared in a domain's `channels/` folder, one to a file, as
+an event is in `events/`. Here each lamp has its own stream of commands:
+
+`domains/devices/channels/lamp_commands.jadpo`:
+
+```jadpo fragment
+use devices/entities { Lamp }
+use devices/types { LampCommand }
+
+/// The commands sent to one lamp.
+type LampCommands = Channel {
+    key: Lamp.id
+    message: LampCommand
+}
+```
+
+- **`message:`** is the type of each message, an `Output`, sent as a route
+  sends its output, so field policy holds it to what every subscriber may
+  read ([Field restrictions](09-policy.md#field-restrictions)).
+- **`key:`** splits the channel, so each socket hears only its own part:
+  the commands for one lamp, not every lamp's. It is the `id` of an entity,
+  `Lamp.id`, and then the right to hear a key is the right to read that
+  record. A channel without `key:` is one stream for every subscriber, or
+  in an app with a `tenant:`, one for each tenant.
+- **`wire_name:`** is the `type` a message carries to the client, as an
+  event's is outside the app; without it, the domain and name,
+  `devices.LampCommands`.
+
+### Sending to a channel
+
+Every channel has an operation `<Channel>.send(key, message)`, which an
+action calls, and a channel without a key `<Channel>.send(message)`.
+`LampCommands.send(lamp.id, LampCommand { on: true })` sends the command
+to every socket subscribed to that lamp, on every server of the
+deployable.
+
+- **Only once the action commits.** A send is part of the action that
+  makes it, like `emit`: it is never sent for an action that rolls back,
+  and goes once the action's change has committed, after the work that
+  needs it. An action that runs again on a concurrent change sends once.
+- **At most once.** Each socket open when the message goes gets it once.
+  Nothing is kept for a socket that isn't open, and nothing is retried:
+  a client that was away reads what it missed from your records when it
+  reconnects. A message that must arrive is a record the client reads, or
+  an event your own subscriber handles.
+- **In the order sent, from one action.** Messages one action sends to one
+  key reach each socket in that order. Messages from different actions
+  have no order between them, as events have none, so a message carries
+  what a client needs to tell old from new, such as the time it was
+  decided.
+- **Who may send.** A send needs no permission of its own: permission to
+  run the action covers it, as it covers calling a provider.
+
+A `GET` never sends: a message can make a device act, and a read
+mustn't, so an action that sends is not read-only, and a `GET` that runs
+one is `route.run_kind`.
+
+### Who may subscribe
+
+A channel with a key lets in whoever may read the record it names, by
+that entity's `read:` grants: a lamp's socket hears its commands when the
+caller may read the lamp. A channel without a key, or one whose subscribers
+aren't its record's readers, is listed under `channels:` in `policy.jadpo`
+with who may subscribe, in the same kinds of entry as an action's line
+([Who may subscribe to a channel](09-policy.md#who-may-subscribe-to-a-channel)).
+A channel that lets nobody in is `policy.channel_ungranted`.
+
+### Channels in tests
+
+A route test opens a socket with `socket { path: }` and reads what it got
+from `.received` ([Sockets in a route
+test](07-http.md#sockets-in-a-route-test)). Any test asserts what an
+action sent with `assert sent LampCommands(lamp.id)`, or `assert sent
+LampCommands(lamp.id) == LampCommand { on: true }`, as `assert emitted`
+asserts an event.
+
+Channels aren't built yet, and `type X = Channel { }` is
+`toolchain.not_built_yet`. Until then a device polls a `GET` route.
+
 ## Events from outside
 <!-- topic: events-from-outside -->
 
@@ -4127,7 +4219,10 @@ Which kind of connection reads which queue:
   consumer written into the Wrangler configuration, and a package (its
   HTTP pull API) from a native server. Kafka is a built-in driver on a
   native server, read through a consumer group
-  ([The Kafka driver](11-integrations.md#the-kafka-driver)).
+  ([The Kafka driver](11-integrations.md#the-kafka-driver)). A socket a
+  device or another server sends its events on is a built-in driver on a
+  native server too
+  ([The WebSocket driver](11-integrations.md#the-websocket-driver)).
 
 The Cloudflare Queues driver
 ([A Workers deployable](14-tooling.md#a-workers-deployable)) is a
@@ -4622,6 +4717,7 @@ These limits may change once they have been measured on real runs.
 | `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Items that make outside calls](#items-that-make-outside-calls)). |
 | Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
 | Sending the metrics and the alerts' log events to a monitoring tool | Built: each schedule run and delivery a span of its own with its duration, lateness and failure, the tick's skipped ticks and queue, and each alert raised as a log event, sent by the `telemetry:` section once the tick or invocation has ended, natively and from a Worker's cron ([What is sent](16-built-in-services.md#what-is-sent)). |
+| Channels | Not built yet: `type X = Channel { }` in `channels/`, `<Channel>.send`, sent once the action commits to every socket subscribed to the key, who may subscribe by the key's record or `channels:`, and `assert sent` in tests ([Channels](#channels)). |
 | The console's timeline | Not built yet ([Debugging](17-debugging-and-review.md)). |
 
 ## Errors

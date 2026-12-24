@@ -341,6 +341,7 @@ topics = [
   "computed-backfills",
   "seeds",
   "entities-in-redis",
+  "time-series-entities",
   "where-things-live",
 ]
 details = [
@@ -449,6 +450,8 @@ topics = [
   "time-limits",
   "waiting-for-follow-on-work",
   "streaming-a-model-s-answer",
+  "websockets",
+  "channels",
   "how-failures-reach-the-client",
   "idempotent-writes",
   "generated-routes",
@@ -805,6 +808,7 @@ topics = [
   "receiving-from-outside",
   "the-cloudflare-queues-driver",
   "the-kafka-driver",
+  "the-websocket-driver",
 ]
 details = [
   "how-webhooks-are-received",
@@ -1133,6 +1137,18 @@ topics = [
 
 # A topic whose rows are its own: wholly unbuilt, or a different story from its page.
 [topic_status]
+websockets = [
+  "07-http: WebSocket routes",
+  "07-http: WebSockets on Workers",
+  "07-http: Typed sockets in the TypeScript client",
+]
+channels = ["12-jobs-and-events: Channels"]
+the-websocket-driver = ["11-integrations: The WebSocket driver"]
+time-series-entities = ["05-data: Time-series entities on TimescaleDB"]
+counts-sums-and-groups = ["06-reads-and-writes: Everything else on this page", "06-reads-and-writes: Time buckets of an instant"]
+retention = ["15-personal-data: `retention:` on a field or an entity", "15-personal-data: Retention on a time-series entity"]
+action-permissions = ["09-policy: Grants, user fields", "09-policy: Who may subscribe to a channel"]
+routes-signed-in-by-default = ["08-identity: Everything else on this page", "08-identity: A WebSocket stays signed in"]
 logging = ["04-failures: Logging"]
 entities-in-redis = ["05-data: Entities in Redis"]
 queries-on-entities-in-redis = ["06-reads-and-writes: Entities in Redis"]

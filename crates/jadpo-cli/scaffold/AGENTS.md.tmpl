@@ -142,17 +142,17 @@ Each area links to its "What is built" topic, which says more.
 | [Values and types](https://jadpo.dev/docs/values-and-types-built.md) | All of it |
 | [Logic](https://jadpo.dev/docs/logic-built.md) | All of it |
 | [Failures](https://jadpo.dev/docs/failures-built.md) | All of it |
-| [Entities, stores and migrations](https://jadpo.dev/docs/data-built.md) | PostgreSQL over TLS and through Hyperdrive (partly); A database implied only when something needs one |
-| [Reads and writes](https://jadpo.dev/docs/reads-and-writes-built.md) | All of it |
-| [HTTP](https://jadpo.dev/docs/http-built.md) | All of it |
-| [Sign-in and identity](https://jadpo.dev/docs/identity-built.md) | `Driver.apple`; Acting as an OAuth provider (partly) |
-| [Policy](https://jadpo.dev/docs/policy-built.md) | All of it |
+| [Entities, stores and migrations](https://jadpo.dev/docs/data-built.md) | PostgreSQL over TLS and through Hyperdrive (partly); Time-series entities on TimescaleDB; A database implied only when something needs one |
+| [Reads and writes](https://jadpo.dev/docs/reads-and-writes-built.md) | Time buckets of an instant |
+| [HTTP](https://jadpo.dev/docs/http-built.md) | WebSocket routes; WebSockets on Workers; Typed sockets in the TypeScript client |
+| [Sign-in and identity](https://jadpo.dev/docs/identity-built.md) | `Driver.apple`; A WebSocket stays signed in; Acting as an OAuth provider (partly) |
+| [Policy](https://jadpo.dev/docs/policy-built.md) | Who may subscribe to a channel |
 | [Configuration](https://jadpo.dev/docs/configuration-and-time-built.md) | All of it |
-| [External services](https://jadpo.dev/docs/external-services-built.md) | OAuth grants (partly); The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs (partly); Importers other than OpenAPI; Choosing a provider when deploying |
-| [Background work](https://jadpo.dev/docs/jobs-and-events-built.md) | The console's timeline |
+| [External services](https://jadpo.dev/docs/external-services-built.md) | OAuth grants (partly); The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs (partly); The WebSocket driver; Importers other than OpenAPI; Choosing a provider when deploying |
+| [Background work](https://jadpo.dev/docs/jobs-and-events-built.md) | Channels; The console's timeline |
 | [Testing](https://jadpo.dev/docs/testing-built.md) | Integration fakes (partly); The trace `--keep-failed` keeps, for `jadpo trace` (partly) |
 | [Tools](https://jadpo.dev/docs/tooling-built.md) | Commands (partly); Suggestions (partly) |
-| [Personal data](https://jadpo.dev/docs/personal-data-built.md) | All of it |
+| [Personal data](https://jadpo.dev/docs/personal-data-built.md) | Retention on a time-series entity |
 | [Built-in services](https://jadpo.dev/docs/built-in-services-built.md) | The dev inbox and the health score (partly); Rate limits (partly); Files (partly); The bot-check packages on the registry; The `telemetry:` section (partly); Monitoring thresholds (partly) |
 | [Debugging](https://jadpo.dev/docs/debugging-and-review-built.md) | The developer console and the review web view; `jadpo incidents` |
 | [Review and records](https://jadpo.dev/docs/records-and-manifest-built.md) | All of it |

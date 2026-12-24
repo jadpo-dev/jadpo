@@ -6283,6 +6283,10 @@ a platform binding is a built-in driver. So:
   connection with `driver: Driver.kafka`, `brokers:`, `topic:` and
   `group:`, read through a consumer group on a native server and
   published to as well ([The Kafka driver](#the-kafka-driver)).
+- A WebSocket a device or another server holds open is a built-in driver,
+  a connection with `driver: Driver.websocket` and `address:`, received
+  and published to from a native server
+  ([The WebSocket driver](#the-websocket-driver)).
 
 ### Senders with no package
 
@@ -7602,8 +7606,8 @@ support can't arise.
 | `cache` | `caches:` ([Caches](05-data.md#caches)) | Redis (Upstash, Valkey and ElastiCache through it, on Workers too); in memory, a warning in production and an error on Workers | No |
 | `files` | `File` fields, `store.read` and `store.put` ([Files](16-built-in-services.md#files)) | Disk, native only, one server; S3 (R2, B2, MinIO and the rest through its settings) | Only one that does the whole job |
 | `email` | `type X = EmailMessage`, emitted, and Jadpo's own emails ([Email](16-built-in-services.md#email)) | SMTP; the local inbox | Yes |
-| `publishing` | Chosen public events sent outward after commit; outgoing webhooks | `Driver.webhook`, one address; Kafka, natively; Cloudflare Queues on Workers; the local log in development and tests | Yes (SQS, Pub/Sub, Cloudflare Queues' HTTP API) |
-| `receiving` | Queue messages arriving as events | Cloudflare Queues on Workers; Kafka, natively | Yes (SQS, Pub/Sub pull) |
+| `publishing` | Chosen public events sent outward after commit; outgoing webhooks | `Driver.webhook`, one address; Kafka and WebSockets, natively; Cloudflare Queues on Workers; the local log in development and tests | Yes (SQS, Pub/Sub, Cloudflare Queues' HTTP API) |
+| `receiving` | Queue messages arriving as events | Cloudflare Queues on Workers; Kafka and WebSockets, natively | Yes (SQS, Pub/Sub pull) |
 | `schedules` | `schedule` ([Schedules](12-jobs-and-events.md#schedules)) | Timer; Cloudflare cron; external tick | No |
 | `search` | `search:` on an entity ([Search](16-built-in-services.md#search)) | PostgreSQL full-text search, the default | Yes (hosted engines) |
 | `bot_check` | `bot_check: true` on a route or generated feature ([Bot protection](16-built-in-services.md#bot-protection)) | A local driver passing every check in development and tests | Yes (Turnstile, hCaptcha, reCAPTCHA) |
@@ -10468,6 +10472,193 @@ error: `warehouse_events` doesn't say which consumer group reads its topic
 check failed: 1 error, 3 files
 ```
 
+## The WebSocket driver
+<!-- topic: the-websocket-driver -->
+
+Use the WebSocket driver when your app holds a socket open to a device or
+another server: to receive the events it sends as your own events, and to
+send your app's events to it as they happen. A hub that reports each
+button pressed, and takes commands to switch a light, is one connection.
+It is a built-in driver, since a socket stays open between calls, and it
+runs on a native server. Here the app reads a hub on the local network
+and sends it commands:
+
+`app.jadpo`:
+
+```jadpo fragment
+use devices/events { ButtonPressed, LightCommanded }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        hall_hub: {
+            driver: Driver.websocket
+            address: config.hall_hub_address
+            private_network: true
+            authority: config.hall_hub_certificate
+            credential: {
+                bearer: config.hall_hub_token
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        hall_hub: {
+            type_at: "type"
+            id_at: "id"
+            events: [ButtonPressed]
+        }
+    }
+    publishing: {
+        hall_hub: {
+            events: [LightCommanded]
+            expires_after: 30s
+        }
+    }
+}
+```
+
+`config.jadpo`:
+
+```jadpo fragment
+config {
+    /// The hub's socket, such as `wss://hall-hub.lan:8443/events`.
+    hall_hub_address: Url
+    /// The certificate the hub signs its own with.
+    hall_hub_certificate: Certificate
+    hall_hub_token: Text {
+        secret: true
+    }
+    main_url: PostgresUrl
+}
+```
+
+`ButtonPressed` and `LightCommanded` are events of your app's, each with
+its `wire_name:`, as for any queue ([Queues, through
+`receiving`](12-jobs-and-events.md#queues-through-receiving)).
+
+### The connection
+
+- **`address:`** is the socket's `wss://` address, a `Url` setting or
+  written out. `ws://`, with no TLS, is only for this machine, or for a
+  private network with `tls: false` (below). It is listed in [the network
+  report](#the-network-report) like any connection's host.
+- **`private_network: true`** says the address is on a private network,
+  such as a house's or an office's. Without it, Jadpo connects only to
+  public addresses, as it does for a provider. With it, Jadpo connects
+  only to private ones: IPv4's private ranges, its shared range (which
+  Tailscale's addresses are in) and IPv6's unique local addresses. It
+  never connects to a link-local address, where a cloud's metadata service
+  answers, nor to a public one, so a name that changes can't send the
+  socket elsewhere. This machine is reached either way. The network
+  report says `private network` beside the host.
+- **TLS** is checked as a database's is ([PostgreSQL over
+  TLS](05-data.md#postgresql-over-tls)): against Mozilla's roots for the
+  address's host, or against `authority:`, a `Certificate` setting, for a
+  device that signs its own, such as a hub with a certificate of its own
+  making. `tls: false` is for a device on a private network that offers
+  none, and needs `private_network: true`. The report then says `without
+  TLS`, so a reviewer sees that anything the socket carries, its
+  credential included, crosses the network as it is.
+- **`credential:`** is sent once, with the upgrade: `bearer:`, a `secret:
+  true` setting sent as `Authorization: Bearer`, or `username:` and
+  `password:`, sent as HTTP Basic. Neither is ever logged or written into
+  an error. A device that wants its credential in a first message, or in
+  its address, needs a package of its own.
+- **`protocol:`** names the subprotocol to ask for, in
+  `Sec-WebSocket-Protocol`, for a device that needs one. A device that
+  doesn't agree to it fails the connection as `misconfigured`.
+
+The driver's settings are checked as other connections' are
+(`connection.key_missing`, `connection.key_invalid` and
+`connection.value_invalid`).
+
+### Receiving
+
+Each text frame the device sends is one message, read as a queue's
+message is ([How queues are received](#how-queues-are-received)): its
+`type_at:` field says which event it is, and its `id_at:` field is its id,
+by which a repeat is dropped. `id_at:` may be left out for a device whose
+messages carry no id; each message then takes a new id, and a repeat
+can't be told apart.
+
+- **In the order sent.** Messages are kept one at a time, in the order
+  they came, each in a transaction with its id, and then delivered to
+  your subscribers from the outbox.
+- **What can't be read is parked.** A frame that isn't JSON, a type that
+  isn't listed and a message that doesn't decode as its event are parked
+  whole in `jadpo_parked_messages`, which `jadpo deliveries` lists,
+  retries and dismisses, as for every queue. So is a binary frame.
+- **When the store can't take it.** Jadpo stops reading the socket and
+  tries again, so the device waits. A socket gives no receipt, so the
+  device can't send again what Jadpo hadn't kept: messages are received
+  at most once if the server stops before keeping them.
+- **A frame over 64 KiB** closes the socket with 1009, and Jadpo
+  reconnects.
+
+### Publishing
+
+Each event a delivery hands the connection is one text frame, the body a
+webhook posts: `{"id": "…", "type": "light.commanded", "data": {…}}`
+([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)),
+`traceparent` after `data` for an app you trust.
+
+- **Written is sent.** The delivery ends once the frame is written to the
+  socket. A socket gives no receipt, so a frame the connection lost after
+  it was written isn't sent again.
+- **While the socket is down,** each delivery waits, tried again as a
+  webhook's is, under the same id.
+- **`expires_after:`** says how long an event stays worth sending, from
+  when it was emitted: a duration written out, at most 24 hours. A
+  delivery not sent by then fails as `expired`, which `jadpo deliveries`
+  shows. Every WebSocket publishing entry gives one, since a command a
+  device gets an hour late, to open a door or start a heater, can do harm
+  ([`publishing.invalid`](../errors/publishing.invalid.md)).
+- **No order** is promised between events, as for every delivery, so an
+  event carries what a device needs to tell old from new.
+
+### Staying connected
+
+- **One server holds it.** Of a deployable's servers, exactly one holds
+  each connection's socket at a time, chosen by a lock in the events
+  store, so a device's messages aren't kept twice. When that server
+  stops, another takes the socket within ten seconds.
+- **Reconnecting.** A socket that closes, or can't be opened, is opened
+  again after a wait that starts at one second and doubles to a minute,
+  at a random point within each wait, so a hub that restarts isn't met by
+  every app at once. Each closing and failed try is logged with the
+  connection's name. `/health/ready` lists the connection under
+  `integrations` as `connected` or `reconnecting`, and never fails for
+  it, since a device that is off isn't the server's fault.
+- **Keeping it alive.** Jadpo sends a WebSocket ping every 30 seconds, and
+  reconnects when 90 seconds pass with nothing from the device, not even
+  a pong.
+- **A credential or certificate refused,** a 401, a 403 or a refused
+  subprotocol, keeps reconnecting at the longest wait, since a device may
+  be reset by hand, and logs each refusal as `misconfigured`.
+
+### Where it runs
+
+- **Natively only.** A Worker's isolate lives for one invocation and
+  can't reach a private network, so a deployable built for Workers that
+  reaches a WebSocket connection is refused
+  (`deployable.target_unsupported`; [Targets](#targets)): hold the socket
+  in a native deployable.
+- **In development and tests.** `jadpo dev` opens no socket and logs each
+  event it would publish, and a test's host catches each one, as for any
+  publishing connection. A test of what a device sends emits the event,
+  with its fixture's `wire_name:`, as a received message is kept. The
+  driver's own tests run against an in-process WebSocket server.
+
+The WebSocket driver isn't built yet, and `Driver.websocket` is
+`toolchain.not_built_yet`. Until then a device that can call out posts to
+a webhook route, and one that can be called is a package's API.
+
 ## How queues are received
 <!-- topic: how-queues-are-received -->
 
@@ -11032,6 +11223,7 @@ package's name, as its types are.
 | A package's publisher ([Names and publishers](#names-and-publishers)): `publisher:` in the index, on its surface and in its facts, the bar's `publisher` row, `jadpo package publish` and `verify --publisher`, the verifier's request and the registry's check of a release | Built. |
 | [Starting a package](#developing-and-publishing-a-package): `jadpo package new`, and the bar's `licence` row refusing `Licence.proprietary` for `verify` and `publish` | Built. |
 | The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs | Partly built: publishing from a tag, confirming a release with a passkey, automatic release, installing and updating by name with the log's proofs, search by words and by meaning, the written account and the review of each release's diff, yanks and takedowns, urgent releases and advisories, compatibility runs against each Jadpo release, reporting a tag that moves, organisations with several members, successors and reports. Built in `jadpo`, for the registry to use: a verifier image for each pre-release, what `jadpo fix` would change in the verifier's answer, `GET log/signed-head` checked against the keys it holds, and an app's contract run sending `POST decode-failures` the shape of an answer a package can't decode, when the app opts in with `report_decode_failures: true`. Not built yet: compatibility runs against Jadpo's pre-releases, telling a publisher what `jadpo fix` would change, signed heads from jadpo.dev and the key it signs with held in `jadpo`, and keeping and showing an app's reports from its contract runs. Accounts are open to a short list of people for now; anyone can search and install. |
+| The WebSocket driver | Not built yet: `Driver.websocket` connections, natively, receiving each message as an event and publishing events as messages, with `private_network:`, `expires_after:`, one server holding each socket, and reconnecting ([The WebSocket driver](#the-websocket-driver)). |
 | Importers other than OpenAPI | Not built yet. |
 | Choosing a provider when deploying | Not built yet. |
 | Erasure at providers | Built: the package's and the connection's `erasure:` are read and checked, a connection that can't erase what it receives needs an `ErasureNotPossible` acceptance, and a generated subscriber calls each provider after the commit ([Erasure at providers](15-personal-data.md#erasure-at-providers)). |

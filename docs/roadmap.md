@@ -187,6 +187,112 @@ D1 first: the site starts once D1 has merged.
   that answers it. Codex usage isn't capped for this round. The report says
   the language was tuned on this product's gaps.
 
+## WebSockets and TimescaleDB
+
+Richard, 2026-12-24: apps that control devices need to send events to the
+hardware that subscribes and receive the events it sends, and to keep
+its readings on TimescaleDB. WS1 to WS3 are taken in order; WS4 and TS1
+touch other crates and pages and may run beside them, and TS2 follows
+TS1. Each chunk turns the fragments of the topics it builds into checked
+examples.
+
+- [ ] **WS1 WebSocket routes, natively** `opus · xhigh`: area 7,
+  "WebSockets" but for channels and Workers; area 8, "A WebSocket stays
+  signed in"; area 13, a route test's `socket { }`. `WEBSOCKET` entries and
+  `route.websocket_invalid`; the upgrade signed in, its `Origin` checked
+  for a cookie and counted as a request, 426 for a plain `GET`; each
+  message's action run in order, its reply or failure frame; repeats by
+  `id`, kept as idempotency keys are; the credential checked again at each
+  message and once a minute; 64 KiB frames, the 90-second silence,
+  `{"type": "ping"}`, the close codes and the 1 MiB queue; the drain on
+  SIGTERM and 10,000 sockets a server; OpenAPI's `x-jadpo-websocket`, the
+  record and its breaking changes; `socket { path: }` and `.send`; the
+  request timeline in `jadpo dev`; interpreted and compiled natively. A
+  route with `subscribe:` stays `toolchain.not_built_yet`. Done when a
+  test's device signs in with a service key, sends a report that runs its
+  action and gets its reply, gets the same reply for a repeated `id`, and
+  is closed with 1008 within a minute of its key being revoked, interpreted
+  and compiled.
+  Rows: area 7, "WebSocket routes"; area 8, "A WebSocket stays signed in".
+- [ ] **WS2 Channels** `opus · xhigh` after WS1: area 12, "Channels";
+  area 9, "Who may subscribe to a channel"; area 7, "WebSockets"
+  (`subscribe:`, a channel's messages, "When the client reads slowly",
+  "OpenAPI, the record and the client"). `type X = Channel { }` in
+  `channels/`, `<Channel>.send` sent once the action commits, across a
+  deployable's servers by `NOTIFY` in the action's transaction, a payload
+  past 8,000 bytes as a row the tick deletes; `subscribe:`; who may
+  subscribe, `channels:` and `policy.channel_ungranted`, asked again each
+  minute; the permissions report's channels and the manifest's channel
+  nodes; `.received` and `assert sent`; `route.run_kind` for a `GET` that
+  sends; `jadpo client ts`'s typed sockets. Done when switching a lamp in a
+  test sends the command to that lamp's socket only, an action that rolls
+  back sends nothing, and a caller who can no longer read the lamp is
+  closed within a minute, interpreted and compiled, natively with two
+  servers on one database.
+  Rows: area 12, "Channels"; area 9, "Who may subscribe to a channel";
+  area 7, "Typed sockets in the TypeScript client".
+- [ ] **WS3 WebSockets on Workers** `opus · xhigh` after WS2: area 7,
+  "Where it runs"; area 14, "The Wrangler file". A SQLite-backed Durable
+  Object class exported from `worker.mjs` for a deployable serving a
+  `WEBSOCKET` route, one object for each channel's key, by name; the
+  upgrade handed to it and its sockets accepted with hibernation;
+  `{"type": "ping"}` answered by its auto-response; the minute's checks
+  and the silence closing from its alarm; a send handed to the key's
+  object in `waitUntil` once the action commits; the `durable_objects`
+  binding and `migrations` entry, accepted by `wrangler deploy --dry-run`;
+  route tests under workerd. Check Cloudflare's documentation for how many
+  sockets one object holds and what a deploy does to them, and write both
+  on area 7's page. Done when WS1's and WS2's socket tests pass under
+  workerd.
+  Rows: area 7, "WebSockets on Workers".
+- [ ] **WS4 The WebSocket driver** `opus · high`: area 11, "The WebSocket
+  driver", "Queues" and "Capabilities"; area 12, "Publishing events
+  outward" and "Queues, through `receiving`". `Driver.websocket` and its
+  settings' checks; the outbound guard's private-only mode for
+  `private_network: true`, never link-local; TLS with `authority:` and
+  `tls: false`; `bearer:` and Basic credentials and `protocol:`; receiving
+  frames as a queue's messages, parking what can't be read; publishing
+  each delivery as a frame, `expires_after:` required and `expired`; one
+  server holding each socket by an advisory lock; reconnecting with
+  jittered backoff, Jadpo's pings and the 90-second silence;
+  `/health/ready`'s `connected` and `reconnecting`; the network report;
+  `deployable.target_unsupported` on Workers. Done when a test against an
+  in-process WebSocket server receives a message as its event, drops a
+  repeat by its id, parks a frame it can't read, publishes an event as a
+  frame and fails one past `expires_after:`, reconnects after the server
+  closes, and refuses a public address with `private_network: true` and a
+  private one without it, natively.
+  Rows: area 11, "The WebSocket driver".
+- [ ] **TS1 Time-series entities on TimescaleDB** `opus · high`: area 5,
+  "Time-series entities on TimescaleDB"; area 20, "A store with no
+  PostGIS", whose extension check it shares. `time_series:` with `time:`
+  and `partition:`; the migration making the hypertable, its primary key
+  of `id` and the time field, `migrate_data` for a table with rows, a new
+  `partition:` applied to later partitions, removal and a changed `time:`
+  refused; `CREATE EXTENSION timescaledb` and `migration.extension_missing`
+  for a server without it preloaded; `data.time_series_invalid`; `jadpo
+  dev`'s and `jadpo test`'s disposable PostgreSQL started with TimescaleDB
+  preloaded, and CI's database with TimescaleDB. Done when a migration on
+  a TimescaleDB server makes the hypertable, each refusal is
+  `data.time_series_invalid` where it is written, a server without the
+  extension stops `jadpo migrate apply` with `migration.extension_missing`,
+  and a time-series entity's tests pass on both executors.
+  Rows: area 5, "Time-series entities on TimescaleDB".
+- [ ] **TS2 Retention by partition, and buckets of an instant** `opus ·
+  high` after TS1: area 15, "On a time-series entity"; area 6, "A time
+  bucket of an instant"; area 19, the `temporal` operations' table, which
+  gains `temporal.bucket` with its SQL form. The purge schedule dropping
+  partitions with `drop_chunks`, `since:` held to the `time:` field, the
+  caches cleared and the run's counts; `temporal.bucket(F, every:)` as a
+  group and an operation, `query.bucket_invalid`, `date_bin` on any
+  PostgreSQL store and `time_bucket` on a hypertable, each giving the
+  runtime's starts. Done when a retention run on TimescaleDB drops exactly
+  the partitions wholly past its period and nothing else, and an hourly
+  report over readings gives the same rows as the runtime's
+  `temporal.bucket`, on both executors.
+  Rows: area 15, "Retention on a time-series entity"; area 6, "Time
+  buckets of an instant".
+
 ## What the 0.2.0 run found
 
 - [ ] **A16 Run the sign-in half again** **needs a maintainer** after 0.3.0: the
