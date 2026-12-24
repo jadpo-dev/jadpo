@@ -132,9 +132,10 @@ pub use jadpo_std::types::Section;
 /// "Decoding"; chunk 7.2c2).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum FieldCoding {
-    /// One of the built-in encodings, by its name after `Wire.`:
-    /// `unix_seconds`.
-    Encoding(String),
+    /// One of the built-in encodings, by its name after `Wire.`
+    /// (`unix_seconds`), and for a quantity the unit its number is in, by
+    /// its name in its kind's unit enum (`celsius`; chunk WR1).
+    Encoding { name: String, unit: Option<String> },
     /// The package's own `decode:` and `encode:` functions, and the type
     /// the value has on the wire: the one `decode:` takes.
     Functions {

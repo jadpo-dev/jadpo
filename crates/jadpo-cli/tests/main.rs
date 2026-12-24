@@ -180,6 +180,7 @@ mod policy;
 mod pooled_statements;
 mod privacy_requests;
 mod production_counts;
+mod provider_bare_numbers;
 mod provider_calls;
 mod provider_failures;
 mod provider_fakes;

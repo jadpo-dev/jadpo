@@ -141,11 +141,12 @@ pub enum Codec {
 /// How a provider package's field is sent ([`Codec::Wired`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum WireCoding {
-    /// One of the built-in encodings its `wire:` names; `currency` is the
-    /// code of the one currency a `Wire.minor_units` amount is in.
+    /// One of the built-in encodings its `wire:` names, and what the
+    /// field holds where the encoding alone doesn't say how it is read:
+    /// a quantity's unit, money's one currency or a `Bool` (chunk WR1).
     Encoding {
         encoding: crate::provider::WireEncoding,
-        currency: Option<String>,
+        held: crate::provider::WireHeld,
     },
     /// Its own `decode:` and `encode:`, the package's functions by
     /// identity key, run by the executor at the call's site: the value on

@@ -265,25 +265,7 @@ examples.
   on area 7's page. Done when WS1's and WS2's socket tests pass under
   workerd.
   Rows: area 7, "WebSockets on Workers".
-- [ ] **WR1 Wire encodings for quantities and decimal money** `opus ·
-  high`: area 11, "The built-in encodings: `wire:`", "A quantity in a
-  named unit: `unit:`", "Money in major units" and "Wire encodings,
-  decoders and retries". `Wire.number` and `Wire.text` with `unit:` on a
-  quantity, read as `units.of` converts and written as `text.format`
-  works out the number; on `Money` whose type fixes its currency, in
-  major units, more places than the currency has the fault
-  `too_many_places`; and on a `Bool`. `Wire.seconds`, `Wire.milliseconds`,
-  `Wire.percent`, `Wire.decimal_fraction` and `Wire.hours_minutes`; a
-  fraction read by `Wire.unix_seconds`. The type's `min:` and `max:`
-  checked on each value read; each new refusal `package.wire_invalid`,
-  with its page's list. The area's fragments become checked examples. Done when a provider's webhook event
-  `{"ts": 1792400400.25, "temp_c": 21.5, "heating": 1, "battery": 85}`
-  decodes into an `Instant`, a `Temperature`, a `Bool` and a
-  `Percentage`, a price of `12.50` into £12.50 while `12.505` fails
-  `too_many_places`, a `Temperature` read as `70.1` degrees Fahrenheit is
-  written back as `70.1`, and a quantity without `unit:` is
-  `package.wire_invalid`, interpreted and compiled.
-  Rows: area 11, "Encodings for quantities".
+- [x] **WR1 Wire encodings for quantities and decimal money**: [The built-in encodings: `wire:`](language/11-integrations.md#the-built-in-encodings-wire), [Quantities and money sent as bare numbers](language/11-integrations.md#quantities-and-money-sent-as-bare-numbers), and "Quantities and money sent as bare numbers" in [compiler-runtime](compiler-runtime.md).
 - [x] **WS4 The WebSocket driver**: [The WebSocket driver](language/11-integrations.md#the-websocket-driver), and "The WebSocket driver" in [compiler-runtime](compiler-runtime.md).
 - [ ] **WS5 The MQTT driver** `opus · high` after WS4 and WR1: area 11,
   "The MQTT driver", "How the MQTT driver holds its session" and
@@ -336,6 +318,318 @@ examples.
   `temporal.bucket`, on both executors.
   Rows: area 15, "Retention on a time-series entity"; area 6, "Time
   buckets of an instant".
+
+## Matter and Thread
+
+Richard, 2026-12-24: apps that control devices need a Matter controller
+built into Jadpo, with no Home Assistant, Matter server or other program
+between the app and its devices. It reaches Thread devices both through a
+border router already on the network and through a USB radio of Jadpo's
+own, as a Thread router and a border router. Device attestation is
+verified, never skipped outside tests. The controller is rs-matter,
+pinned, wrapped in a native-only crate behind Jadpo's own types; Jadpo's
+own Thread radio is OpenThread, embedded through esp-rs/openthread over
+Spinel. Neither the C++ SDK nor ot-br-posix is used. The stages are taken
+in order: devices on the network (MT1 to MT7), Bluetooth and Thread
+datasets (MT8 to MT11), a radio of Jadpo's own (MT12 to MT15), and Jadpo
+as a border router (MT16 to MT20). MT4 touches other crates and pages and
+may run beside MT2 and MT3; the rest follow the chunk before them. Each
+chunk turns the fragments of the topics it builds into checked examples,
+and designs each CLI screen it builds with the design skills first.
+Stage one covers the devices most homes have: lights, plug sockets with
+and without metering, thermostats, radiator valves, temperature and
+humidity sensors, and the batteries they run on. CI pairs virtual
+devices built on rs-matter's own device side, a plug, a metering plug, a
+thermostat and a radiator valve among them, and OpenThread's simulated
+radios.
+
+- [ ] **MT1 The Matter connection and its fabric** `opus · xhigh`: area
+  11, "Matter devices" (the connection, making a fabric, keys and secrets,
+  where it runs) and "Targets"; area 14, `jadpo matter fabric new` and
+  `show`, and "Its target, checked". A native-only crate wrapping
+  rs-matter at a pinned version, held to `deny.toml` (crates.io only and
+  its licences; stop and ask if something it needs isn't there);
+  `Driver.matter` and its settings' checks, `connection.matter_repeated`;
+  `Matter.Fabric`, its root, intermediate and operational certificates and
+  group key, the root key written apart and never into the setting; the
+  `jadpo_matter_*` tables in the events store; one server holding the
+  fabric by a lock, the standby not ready and its takeover;
+  `deployable.matter_shared`; `deployable.target_unsupported` on Workers;
+  the network report's `the local network`; `/health/ready`; `jadpo dev`
+  with no fabric set. Done when `jadpo matter fabric new` writes a setting
+  whose root, intermediate and operational certificates an independent
+  parser of Matter's certificate format accepts as one chain, with no root
+  key in it, a second server waits not ready and takes the fabric within
+  ten seconds of the first stopping, and a Workers deployable reaching the
+  connection is refused, interpreted and compiled natively.
+  Rows: area 11, "The Matter connection and its fabric"; area 14, "jadpo
+  matter and jadpo thread".
+- [ ] **MT2 Device attestation and the trust store** `opus · xhigh` after
+  MT1: area 11, "Attestation", "Test devices" and "The trust store"; area
+  18, `PolicyChange.matter_test_devices`. Each device's certificate chain
+  through its maker's intermediate to an authority the CSA lists, with
+  validity, key usage and the vendor and product ids each certificate
+  carries; the product's certification, its signature by the CSA's keys
+  and its vendor and product matched; the device's signature of a fresh
+  challenge; revocation; the trust store generated from the CSA's ledger
+  as a release step, with a check that fails a release whose snapshot is
+  stale; test authorities only with `test_devices: true` and its
+  acceptance; `Matter.Attestation`. No setting skips a check. Done when
+  the development certificates the CSA publishes verify only with
+  `test_devices: true`, and a chain with a bad signature, a vendor that
+  differs between certificate and certification, an expired
+  intermediate, a revoked device certificate and a challenge signed by
+  another key are each refused with their reason.
+  Rows: area 11, "Matter device attestation".
+- [ ] **MT3 Pairing a device on the network, and removing it** `opus ·
+  xhigh` after MT2: area 11, "Pairing Matter devices" (pairing a device,
+  removing a device), "Devices and endpoints" and "How the Matter
+  controller works"; area 14, `jadpo matter pair`, `devices` and
+  `remove`. Finding the device by mDNS; the PASE session from the code;
+  the fail-safe; the device's certificate issued with the next node id;
+  Jadpo's own access-list entry only; the fabric label; CASE and
+  `CommissioningComplete`; the device's endpoints and basic information
+  read into `Matter.Device`; `home.devices.pair`, `get`, `list` and
+  `remove`, one pairing at a time, `Matter.PairingId`; `DeviceAdded`,
+  `PairingFailed`, `DeviceChanged` and `DeviceRemoved`; `Matter.SetupCode`
+  as a secret value, from its manual digits or its QR code's text; the
+  `pairing` record and its clean-up once the fail-safe passes; removal,
+  `forget:` and `left`; `type.matter_endpoint_made`; the route check for a
+  device behind a border router, naming the host's settings; the test
+  rig's virtual devices, each a process on the CI machine with a test
+  certificate: a light, a plug, a metering plug, a thermostat, a radiator
+  valve (a heating-only thermostat on a battery) and a temperature and
+  humidity sensor. Done when each virtual device pairs from its code with
+  `test_devices: true` and emits `DeviceAdded` with its endpoints, device
+  types and features, a wrong
+  code fails `wrong_code`, a server stopped mid-pairing leaves the device
+  holding no certificate Jadpo doesn't know, and a removed device holds
+  Jadpo's fabric no more, natively.
+  Rows: area 11, "Pairing and removing a Matter device on the network";
+  area 14, "jadpo matter and jadpo thread".
+- [ ] **MT4 Matter's types, generated** `opus · high`: area 19, "Matter
+  types"; area 11, "Devices and endpoints". A generator reading Matter
+  1.6's data model, the version the pinned rs-matter follows, its output
+  committed and a check that fails when the two differ; the controller's
+  types and the device types of "The devices"; `State`, `Attribute`,
+  `Feature`, `Changed`, each command's type and each enum, bitmap and
+  struct of `OnOff`, `LevelControl`, `ElectricalPowerMeasurement`,
+  `ElectricalEnergyMeasurement`, `PowerTopology`, `Thermostat`,
+  `ThermostatUserInterfaceConfiguration`, `TemperatureMeasurement`,
+  `RelativeHumidityMeasurement` and `PowerSource`; deprecated attributes
+  from earlier versions kept, `pi_heating_demand` read from Matter 1.3 to
+  1.5's definition; the value table, `other`, a null with a meaning as its
+  variant; `Matter` reserved (`type.standard_clash`); `make.` for a
+  cluster's state; a `jadpo help` page for each type. Check each device
+  type's clusters and features against the data model, and if it
+  disagrees with area 19's tables, correct the tables in the same pull
+  request. Done when every attribute, command and field of those clusters
+  has its type, each unit converts as the table says both ways (a
+  thermostat's 2150 is 21.5 °C, a transition of 10 is one second, a
+  plug's 1500000 mW is 1.5 kW, an energy of 1000 mWh is 3600 J, a
+  battery's 170 is 85%, a humidity of 4550 is 45.5%), a value the data
+  model doesn't name decodes as `other`, and the generator's check
+  passes, interpreted and compiled.
+  Rows: area 19, "Matter types".
+- [ ] **MT5 Commands, reads and writes** `opus · xhigh` after MT3 and MT4:
+  area 11, "Controlling Matter devices" (commands, reads and writes, and
+  everything under it) and "Matter in development and tests"; area 9,
+  "Commands to a Matter device"; area 14, `jadpo matter log` and
+  `simulate`. Invoke, read and write over the device's session, with
+  Matter's acknowledgements and retries; each cluster's calls, checked
+  against the device's record first (`unsupported`, sent nowhere); the
+  failures; commands marked safe to repeat, the rest unkeyed and
+  `outcome_unknown` when their answer is lost; `timeout:`; `rate_limit:`
+  for each device; the command log written before sending, `audit:`,
+  `Matter.CommandRecorded` and erasure; a command as an update of the
+  record its endpoint came from, the lines for `home.devices`,
+  `policy.matter_devices_tenant` and the permissions report; a test's
+  simulated fabric, `make.Matter.Device`, the fake and `.requests`; `jadpo
+  dev`'s simulated devices of every device type. Done when, against the
+  test rig's virtual devices natively, a test switches a virtual plug its
+  caller may update and is refused one it may not with nothing sent,
+  reads the metering plug's power and energy as a `Power` and an
+  `Energy`, writes a virtual thermostat's heating setpoint and system
+  mode and makes a preset active, writes a virtual radiator valve's
+  setpoint and child lock and reads its battery as a `Percentage`; a lost
+  toggle's answer parks its delivery while a lost `on` is sent again; the
+  eleventh command in a second fails `rate_limited` unsent; and every
+  command sent has its entry. The same tests pass against the fake,
+  interpreted and compiled.
+  Rows: area 11, "Matter commands, reads and writes"; area 9, "Commands to a Matter device"; area 14,
+  "jadpo matter and jadpo thread".
+- [ ] **MT6 Device reports as events** `opus · xhigh` after MT5: area 11,
+  "What devices report" and "Subscriptions"; area 12, "Matter devices".
+  `receiving:` for a Matter connection and `receiving.invalid` for an
+  event that isn't one of its own; one subscription for each device,
+  over the clusters listed and its descriptor and basic information;
+  `min_interval:`, `max_interval:` and the device's own choice; the state
+  kept and the event written only on a change, in one transaction, its id
+  from the data version; subscribing again with a new session;
+  reachability, the backoff and its jitter, a fresh read when the device
+  returns, `ReachabilityChanged`; `DeviceChanged`. Done when the virtual
+  plug, switched by another controller, emits one `Matter.OnOff.Changed`;
+  the metering plug's power and energy, the thermostat's and radiator
+  valve's local temperature, the sensor's temperature and humidity and
+  the valve's battery each arrive as their cluster's `Changed`, and a
+  power reading is kept in a time-series entity; a renewed subscription
+  emits none; and a device stopped past its maximum interval emits
+  `ReachabilityChanged` and, started again in another state, emits the
+  change, natively.
+  Rows: area 11, "Matter device reports"; area 12, "Events from Matter
+  devices".
+- [ ] **MT7 Security review of the Matter controller** `opus · xhigh`
+  after MT6, **needs a maintainer** at the end, with real certified
+  devices: area 11, "Matter devices", "Pairing Matter devices" and
+  "Controlling Matter devices". Two reviewers go over MT1 to MT6 against
+  the pages: where the fabric's keys go and never go (the setting, memory,
+  logs, crash reports, `--json`), every attestation check and refusal,
+  the setup code's path, policy on every path to a command, the log's
+  completeness, the rate limit, node ids, removal, and the session and
+  subscription code against malformed and hostile messages, with a fuzz
+  target for the message decoder; and rs-matter's pinned version against
+  its advisories. Fixes go in the same pull request. Then a maintainer
+  shares certified devices from Apple Home or Google Home: a plug socket,
+  a metering one if they have it, on Wi-Fi, and a thermostat or radiator
+  valve on Thread behind a border router. They pair each, switch the plug,
+  set the thermostat's setpoint, hear the reports, and remove one. Done
+  when both reviews' findings are fixed or written on the pages, and the
+  maintainer's devices pair with production attestation, answer commands,
+  report, and stay in the other app's control.
+  Rows: area 11, "Pairing and removing a Matter device on the network",
+  "Matter device attestation".
+- [ ] **MT8 Bluetooth pairing, and Wi-Fi credentials** `opus · xhigh`
+  after MT7: area 11, "Pairing a new device". `wifi:` and its checks;
+  finding a device by its discriminator over Bluetooth through BlueZ on
+  Linux, Matter's transport over Bluetooth, the network commissioning
+  cluster's Wi-Fi commands, then finding the device on the network;
+  `no_network`; macOS's refusal named. Check what rs-matter's Bluetooth
+  transport gives a controller, and build the central's side through
+  `bluer` where it doesn't. Done when a device simulated over Linux's
+  virtual Bluetooth controller pairs from its code to `DeviceAdded` and
+  is handed the credentials `wifi:` gives, and a connection without
+  `wifi:` fails `no_network`, natively on Linux.
+  Rows: area 11, "Pairing a new Matter device over Bluetooth".
+- [ ] **MT9 Thread datasets, and pairing a Thread device** `opus · xhigh`
+  after MT8: area 11, "Through a border router on your network" and
+  "Pairing a new device" (`thread:`). `Matter.ThreadDataset`, read from
+  its hexadecimal TLVs and checked; `jadpo config set` and `--generate`,
+  a network key, ids, mesh-local prefix, key and channel of its own; the
+  network commissioning cluster's Thread commands over Bluetooth;
+  reaching the device once it joins. Done when a pasted dataset is
+  written back byte for byte, a generated one passes OpenThread's own
+  dataset check, and a Thread device simulated over the virtual
+  Bluetooth controller is given the dataset and then reached on the
+  address it advertises, natively on Linux.
+  Rows: area 11, "Thread through a border router on the network".
+- [ ] **MT10 Reading a border router's dataset** `opus · xhigh` after MT9:
+  area 11, "Through a border router on your network"; area 14, `jadpo
+  thread dataset fetch`. Finding border routers by mDNS; the secure session
+  a border router's one-time code opens, and reading its active dataset;
+  refusals named; the setting written only on success. Done when the
+  dataset is read from OpenThread's border agent, running simulated on
+  the CI machine, and a wrong code is refused without a setting written.
+  Rows: area 11, "Thread through a border router on the network"; area
+  14, "jadpo matter and jadpo thread".
+- [ ] **MT11 Sharing a device, and a fabric's new intermediate key**
+  `opus · xhigh` after MT10: area 11, "Sharing a device, and its access";
+  area 14, `jadpo matter share` and `fabric rotate`. Opening a device's
+  pairing window with a new passcode and its verifier, the code and the QR
+  code's text; `fabric rotate`'s new intermediate and operational
+  certificates, the setting written again, and every device still
+  answering. Done when a device Jadpo shares with a second Jadpo app is
+  commanded by both and removing it from one leaves it in the other, and
+  every device answers after `fabric rotate`, natively.
+  Rows: area 11, "Sharing a Matter device"; area 14, "jadpo matter and
+  jadpo thread".
+- [ ] **MT12 OpenThread over a dongle** `opus · xhigh` after MT11: area
+  11, "Through a radio of Jadpo's own" and "Radios Jadpo works with".
+  OpenThread in the native crate on a host platform layer: Spinel over USB
+  serial, its framing, the radio's capabilities and protocol version
+  checked, resets and recovery, timers and randomness from the host;
+  `thread: { radio: }` and its checks; forming a network from a dataset,
+  and joining one as a router. Before building, check that
+  esp-rs/openthread and what it needs are on crates.io under licences
+  `deny.toml` takes and run on a host with a Spinel radio; if not, stop and
+  ask with a recommendation. Done when two Jadpo processes, each on
+  OpenThread's simulated radio, form and join one network from one
+  dataset, and a radio on other firmware is refused naming what it found,
+  natively on Linux and macOS.
+  Rows: area 11, "A Thread radio of Jadpo's own".
+- [ ] **MT13 Matter over Jadpo's own Thread network** `opus · xhigh` after
+  MT12: area 11, "Through a radio of Jadpo's own". A service registration
+  server in-process, so devices register their Matter service with
+  Jadpo; Matter's messages over OpenThread's own UDP, so Jadpo needs no
+  network interface of the host for its own devices; pairing a Thread
+  device out of its box onto Jadpo's network over Bluetooth. Done when a
+  Matter device on OpenThread's simulated radio pairs onto Jadpo's
+  network, registers with it, answers commands and reports through the
+  radio, natively on Linux.
+  Rows: area 11, "A Thread radio of Jadpo's own".
+- [ ] **MT14 Reaching Thread devices both ways** `opus · high` after MT13:
+  area 11, "Both at once". Each device's route: the radio for one on
+  Jadpo's network, IP for the rest, and IP when the radio can't reach a
+  device found both ways. Done when one app reaches a device over IP and
+  another through its radio, and a device found both ways is reached over
+  IP once its radio route goes.
+  Rows: area 11, "A Thread radio of Jadpo's own".
+- [ ] **MT15 Radio checks, and `jadpo thread`** `opus · high` after MT14:
+  area 11, "Radios Jadpo works with" and "Where Thread runs"; area 14,
+  "`jadpo thread`". `jadpo thread` and its `--json`; the serial device
+  checked as the app starts (present, readable and writable, with the
+  `dialout` hint), its firmware named; a radio unplugged and plugged in
+  again recovered; `/health/ready`'s line for the radio. Done when each
+  refusal names its fix, a radio that returns is in use again within a
+  minute with no restart, and `jadpo thread` shows the simulated network.
+  Rows: area 11, "A Thread radio of Jadpo's own"; area 14, "jadpo matter
+  and jadpo thread".
+- [ ] **MT16 OpenThread's border router, built in** `opus · xhigh` after
+  MT15: area 11, "Jadpo as a border router". OpenThread's border-routing
+  features in the native crate; `border_router: true` and its checks;
+  `NetworkChange.border_router`; `CAP_NET_ADMIN`, `CAP_NET_RAW` and a TUN
+  device checked as the deployable starts and listed by `jadpo build`;
+  refused where it is written for a deployable that isn't Linux. Done
+  when a deployable lacking a permission stops naming it, one with them
+  brings up its interface, and a macOS build with `border_router: true` is
+  refused.
+  Rows: area 11, "Jadpo as a Thread border router".
+- [ ] **MT17 Router advertisements on the infrastructure link** `opus ·
+  xhigh` after MT16: area 11, "Jadpo as a border router". Announcing
+  routes to the Thread network and an address range when none exists,
+  neighbour discovery, and sharing one network with other border routers.
+  Done when another host in a Linux network namespace takes Jadpo's route
+  and reaches the Thread network's prefix, and two Jadpo border routers on
+  one network settle on one prefix.
+  Rows: area 11, "Jadpo as a Thread border router".
+- [ ] **MT18 The advertising proxy** `opus · xhigh` after MT17: area 11,
+  "Jadpo as a border router". Each Thread device's registration published
+  on the infrastructure link's mDNS, updated and withdrawn. Done when a
+  host on the link finds a Thread device's Matter service and loses it
+  when the device leaves.
+  Rows: area 11, "Jadpo as a Thread border router".
+- [ ] **MT19 Forwarding and NAT64** `opus · xhigh` after MT18: area 11,
+  "Jadpo as a border router". Packets between the Thread network and the
+  infrastructure link, held to the network's prefixes; NAT64 for an
+  address with no IPv6. Done when a host on the link commands a Matter
+  device on Jadpo's Thread network over IP, and a Thread device reaches an
+  IPv4-only host.
+  Rows: area 11, "Jadpo as a Thread border router".
+- [ ] **MT20 Security review of Thread and the border router** `opus ·
+  xhigh` after MT19, **needs a maintainer** at the end, with a real radio
+  and devices: area 11, "Pairing a new device", "Thread networks". Two
+  reviewers go over MT8 to MT19 against the pages: Wi-Fi and Thread
+  credentials (settings, memory, logs, Bluetooth), the dataset fetch's
+  session, the Spinel parser with a fuzz target, service registration,
+  what forwarding lets through and what the border router exposes, and the
+  permissions it holds. Fixes go in the same pull request. Then a
+  maintainer runs Jadpo on Linux with an nRF52840 or ESP32-H2 radio on
+  OpenThread's co-processor firmware, pairs a Thread device out of its box
+  over Bluetooth onto Jadpo's own network and a Wi-Fi device the same
+  way, and reaches the Thread device from a phone through Jadpo as the
+  border router. Done when both reviews' findings are fixed or written on
+  the pages, and the maintainer's devices work as the pages say.
+  Rows: area 11, "Pairing a new Matter device over Bluetooth", "A Thread
+  radio of Jadpo's own", "Jadpo as a Thread border router".
 
 ## What the 0.2.0 run found
 
