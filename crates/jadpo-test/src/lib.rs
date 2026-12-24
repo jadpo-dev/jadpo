@@ -840,6 +840,7 @@ pub(crate) fn choose_and_run(
             error,
             jadpo_runtime::MigrateError::ExtensionMissing { .. }
                 | jadpo_runtime::MigrateError::ExtensionNotCreatable { .. }
+                | jadpo_runtime::MigrateError::ExtensionNotPreloaded { .. }
                 | jadpo_runtime::MigrateError::ExtensionOutdated { .. }
         )
     {

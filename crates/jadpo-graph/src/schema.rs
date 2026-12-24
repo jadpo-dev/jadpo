@@ -77,6 +77,22 @@ pub struct Table {
     /// values, as a `Money` type that fixes its currency gives its
     /// currency column (area 19).
     pub checks: BTreeMap<String, Check>,
+    /// For a time-series entity's table, the TimescaleDB hypertable it is
+    /// (area 5, "Time-series entities on TimescaleDB"; chunk TS1). A
+    /// snapshot written before chunk TS1 has none.
+    pub hypertable: Option<Hypertable>,
+}
+
+/// A table kept as a TimescaleDB hypertable: partitioned by one column's
+/// time, each partition holding `partition` of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hypertable {
+    /// The column its partitions are chosen by, which the primary key
+    /// holds after `id`.
+    pub time: String,
+    /// How much time one partition holds, as PostgreSQL writes an
+    /// interval: `1 day`.
+    pub partition: String,
 }
 
 impl Table {
@@ -791,6 +807,14 @@ impl Table {
             checks.set(name, entry);
         }
         value.set_some("checks", checks);
+        // Written only for a hypertable, so older snapshots stay
+        // canonical (chunk TS1).
+        if let Some(hypertable) = &self.hypertable {
+            let mut held = Value::object();
+            held.set("time", &hypertable.time);
+            held.set("partition", &hypertable.partition);
+            value.set("hypertable", held);
+        }
         value
     }
 
@@ -951,6 +975,13 @@ impl Table {
                 },
             );
         }
+        let hypertable = match value.get("hypertable") {
+            Some(held) => Some(Hypertable {
+                time: text_of(held, "time")?,
+                partition: text_of(held, "partition")?,
+            }),
+            None => None,
+        };
         Ok(Table {
             holds,
             retired: flag(value, "retired"),
@@ -960,6 +991,7 @@ impl Table {
             foreign_keys,
             indexes,
             checks,
+            hypertable,
         })
     }
 }
@@ -1096,6 +1128,13 @@ pub enum Change {
         table: String,
         name: String,
     },
+    /// A table that becomes a TimescaleDB hypertable, stops being one, or
+    /// whose partitioning changes (chunk TS1); its primary key changes
+    /// with it.
+    TimeSeries {
+        store: String,
+        table: String,
+    },
 }
 
 /// What differs from `before` to `after`.
@@ -1190,6 +1229,12 @@ fn table_changes(store: &str, table: &str, was: &Table, now: &Table, out: &mut V
     keyed(&made(&was.checks), &made(&now.checks), |name, added| {
         out.push(at(if added { add_check } else { drop_check }, name));
     });
+    if was.hypertable != now.hypertable || was.primary_key != now.primary_key {
+        out.push(Change::TimeSeries {
+            store: store.to_string(),
+            table: table.to_string(),
+        });
+    }
 }
 
 /// Calls `found(name, false)` for each entry gone or changed, then
@@ -1287,7 +1332,8 @@ impl Change {
             | Change::AddIndex { store, table, .. }
             | Change::DropIndex { store, table, .. }
             | Change::AddCheck { store, table, .. }
-            | Change::DropCheck { store, table, .. } => (store, Some(table)),
+            | Change::DropCheck { store, table, .. }
+            | Change::TimeSeries { store, table } => (store, Some(table)),
         }
     }
 
@@ -1467,6 +1513,7 @@ impl Change {
                 match reason.split_once(' ') {
                     Some(("query", what)) => format!("{verb} index for query `{what}`"),
                     Some(("reference", what)) => format!("{verb} index on reference `{what}`"),
+                    Some(("time", what)) => format!("{verb} index on time `{what}`"),
                     Some((kind, what)) => format!("{verb} {kind} `{what}`"),
                     None => format!("{verb} {reason}"),
                 }
@@ -1527,6 +1574,27 @@ impl Change {
                     None => format!("{verb} check `{name}`"),
                 }
             }
+            // A time series (chunk TS1): made, changed or removed.
+            Change::TimeSeries { store, table } => {
+                let was = self::table(before, store, table).and_then(|t| t.hypertable.clone());
+                let now = self::table(after, store, table).and_then(|t| t.hypertable.clone());
+                let what = holds(store, table);
+                match (was, now) {
+                    (None, Some(now)) => format!(
+                        "{what} kept as a time series by `{}`, a partition each {}",
+                        now.time, now.partition
+                    ),
+                    (Some(_), None) => format!("{what} no longer kept as a time series"),
+                    (Some(was), Some(now)) if was.time != now.time => format!(
+                        "{what} kept as a time series by `{}` instead of `{}`",
+                        now.time, was.time
+                    ),
+                    (Some(_), Some(now)) => {
+                        format!("{what}'s time series partitioned each {}", now.partition)
+                    }
+                    (None, None) => format!("{what}'s primary key changes"),
+                }
+            }
         }
     }
 }
@@ -1581,6 +1649,7 @@ mod tests {
         }
         let table = Table {
             holds: Holds::Entity("Todo".into()),
+            hypertable: None,
             retired: false,
             columns,
             primary_key: Key {

@@ -47,6 +47,27 @@ pub fn server() -> Result<Arc<Server>, ServerError> {
     SERVER.get_or_init(|| Server::start().map(Arc::new)).clone()
 }
 
+/// [`server`], or for a run whose migrations create TimescaleDB (area 5,
+/// "Time-series entities on TimescaleDB"; chunk TS1) a disposable server
+/// of its own loading it as it starts, when the machine has it: kept
+/// apart so the rest of the process's tests keep the server they had.
+pub fn server_for(timescaledb: bool) -> Result<Arc<Server>, ServerError> {
+    if !timescaledb {
+        return server();
+    }
+    static SERIES: OnceLock<Result<Arc<Server>, ServerError>> = OnceLock::new();
+    SERIES
+        .get_or_init(|| Server::start_preloading(true).map(Arc::new))
+        .clone()
+}
+
+/// Whether `steps` create TimescaleDB, which their server must preload.
+pub fn needs_timescaledb<'s>(steps: impl IntoIterator<Item = &'s Migration>) -> bool {
+    steps
+        .into_iter()
+        .any(|step| step.extensions().iter().any(|e| e == "timescaledb"))
+}
+
 /// The digest naming a store's template: its migrations' names and
 /// digests, in order.
 pub fn template_digest(steps: &[Migration]) -> String {
@@ -665,7 +686,8 @@ fn prepare(shared: &Arc<Shared>) {
     let ready = (|| -> Result<Started, (Option<String>, Unmade)> {
         let server = match &shared.server {
             Some(server) => Arc::clone(server),
-            None => server().map_err(|error| (None, Unmade::Failed(error)))?,
+            None => server_for(needs_timescaledb(shared.steps.values().flatten()))
+                .map_err(|error| (None, Unmade::Failed(error)))?,
         };
         let mut templates = BTreeMap::new();
         for (store, steps) in &shared.steps {

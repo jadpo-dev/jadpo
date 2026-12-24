@@ -1180,6 +1180,84 @@ pub fn migration_sql(
                     for name in new.indexes.keys() {
                         plan.indexes.push(create_index(table, name, new));
                     }
+                    // A time-series entity's table, made a hypertable
+                    // while it holds no row (chunk TS1).
+                    if let Some(hypertable) = &new.hypertable {
+                        plan.hypertables.push(Statement {
+                            sql: table::create_hypertable(
+                                table,
+                                &hypertable.time,
+                                &hypertable.partition,
+                                false,
+                            ),
+                            does: "make a hypertable",
+                        });
+                    }
+                }
+            }
+            // A table that becomes a time series, or whose partitions
+            // change (chunk TS1). TimescaleDB can't turn a hypertable back
+            // into a table, nor partition one by another column.
+            Change::TimeSeries { table, .. } => {
+                let (Some(old), Some(new)) = (old, new) else {
+                    continue;
+                };
+                let what = old.holds.to_string();
+                match (&old.hypertable, &new.hypertable) {
+                    (None, Some(hypertable)) => {
+                        if old.primary_key != new.primary_key {
+                            plan.hypertables.push(Statement {
+                                sql: table::drop_constraint(table, &old.primary_key.name),
+                                does: "drop primary key",
+                            });
+                            plan.hypertables.push(Statement {
+                                sql: table::add_primary_key(
+                                    table,
+                                    &new.primary_key.name,
+                                    &new.primary_key.columns,
+                                ),
+                                does: "add primary key",
+                            });
+                        }
+                        plan.hypertables.push(Statement {
+                            sql: format!(
+                                "{}\n{}",
+                                table::comment(&format!(
+                                    "moves every row of `{table}` into the hypertable's partitions, holding the table locked against reads and writes while it copies them: best applied while the table is quiet"
+                                )),
+                                table::create_hypertable(
+                                    table,
+                                    &hypertable.time,
+                                    &hypertable.partition,
+                                    true,
+                                )
+                            ),
+                            does: "make a hypertable of the rows there",
+                        });
+                    }
+                    (Some(_), None) => refusals.push(Refusal {
+                        change: format!("{what} no longer kept as a time series"),
+                        reason: "TimescaleDB can't turn a hypertable back into a table. Declare a new entity without `time_series:`, copy the records across in an action, then remove this one.".into(),
+                    }),
+                    (Some(was), Some(now)) if was.time != now.time => refusals.push(Refusal {
+                        change: format!(
+                            "{what} kept as a time series by `{}` instead of `{}`",
+                            now.time, was.time
+                        ),
+                        reason: "TimescaleDB can't partition a hypertable by another column. Declare a new entity kept by the new field, copy the records across in an action, then remove this one.".into(),
+                    }),
+                    (Some(was), Some(now)) => {
+                        if was.partition != now.partition {
+                            plan.hypertables.push(Statement {
+                                sql: table::set_partition(table, &now.partition),
+                                does: "change the time each new partition holds",
+                            });
+                        }
+                    }
+                    (None, None) => refusals.push(Refusal {
+                        change: format!("{what}'s primary key changes"),
+                        reason: "An entity's primary key is its `id`, and a time-series entity's its `id` and its time field; nothing else changes it.".into(),
+                    }),
                 }
             }
             // Nothing in the database changes: the table stays, and what
@@ -1968,6 +2046,7 @@ pub fn migration_sql(
             .chain(plan.columns)
             .chain(plan.batches)
             .chain(last)
+            .chain(plan.hypertables)
             .chain(plan.constraints)
             .chain(plan.references)
             .chain(plan.indexes)
@@ -2186,6 +2265,11 @@ pub fn extensions(schema: &Schema, store: &str) -> BTreeSet<&'static str> {
                 _ => {}
             }
         }
+        // A time-series entity's hypertable (area 5, "Time-series
+        // entities on TimescaleDB"; chunk TS1).
+        if table.hypertable.is_some() {
+            out.insert("timescaledb");
+        }
         // A search inside text's trigram index (area 6, "Searching inside
         // text"; chunk 10.3).
         if table.indexes.values().any(|index| {
@@ -2242,6 +2326,11 @@ struct Plan {
     /// Retired columns and tables going for good, last of all, so nothing
     /// is lost to a migration that stops on anything else (chunk V3).
     removals: Vec<Statement>,
+    /// Each table made a TimescaleDB hypertable, or whose partitions
+    /// change, once its columns are filled and before its constraints,
+    /// references and indexes, which then hold on every partition (chunk
+    /// TS1).
+    hypertables: Vec<Statement>,
 }
 
 impl Plan {
@@ -2844,6 +2933,7 @@ mod tests {
     fn schema(columns: &[(&str, &str, bool, bool)]) -> Schema {
         let mut table = Table {
             holds: Holds::Entity("Todo".into()),
+            hypertable: None,
             retired: false,
             columns: BTreeMap::new(),
             primary_key: Key {
@@ -3234,6 +3324,7 @@ mod tests {
                 "jadpo_files".into(),
                 Table {
                     holds: Holds::System("files".into()),
+                    hypertable: None,
                     retired: false,
                     columns: BTreeMap::new(),
                     primary_key: Key {
