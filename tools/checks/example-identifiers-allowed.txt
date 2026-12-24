@@ -139,10 +139,6 @@ service_name
 # Rust keywords and ordinary programming vocabulary
 # ordinary English: `configuration.move_name_taken`
 taken
-# ordinary English: the verifier reading a source, and its `READING_LIMIT`
-reading
-# when the runtime took a step, its own `jadpo_step_records.taken_at`
-taken_at
 self
 add
 after
