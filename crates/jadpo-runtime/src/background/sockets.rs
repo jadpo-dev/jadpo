@@ -181,7 +181,7 @@ async fn holding(
         loop {
             host.sleep(jadpo_std::websocket::SEND_EVERY_MS).await;
             seconds += 1;
-            if seconds % every.max(1) == 0 && !held.still_held().await {
+            if seconds.is_multiple_of(every.max(1)) && !held.still_held().await {
                 return;
             }
             if socket.connected()
