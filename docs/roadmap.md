@@ -191,9 +191,11 @@ D1 first: the site starts once D1 has merged.
 
 Richard, 2026-12-24: apps that control devices need to send events to the
 hardware that subscribes and receive the events it sends, and to keep
-its readings on TimescaleDB. WS1 to WS3 are taken in order; WS4 and TS1
-touch other crates and pages and may run beside them, and TS2 follows
-TS1. Each chunk turns the fragments of the topics it builds into checked
+its readings on TimescaleDB. WS1 to WS3 are taken in order; WR1, WS4
+and TS1 touch other crates and pages and may run beside them, and TS2
+follows TS1. Richard, 2026-12-24: devices and integrations send bare
+numbers, so WR1 lets a package read them into quantities, money and the
+other standard types with no code of its own. Each chunk turns the fragments of the topics it builds into checked
 examples.
 
 - [ ] **WS1 WebSocket routes, natively** `opus · xhigh`: area 7,
@@ -245,6 +247,25 @@ examples.
   on area 7's page. Done when WS1's and WS2's socket tests pass under
   workerd.
   Rows: area 7, "WebSockets on Workers".
+- [ ] **WR1 Wire encodings for quantities and decimal money** `opus ·
+  high`: area 11, "The built-in encodings: `wire:`", "A quantity in a
+  named unit: `unit:`", "Money in major units" and "Wire encodings,
+  decoders and retries". `Wire.number` and `Wire.text` with `unit:` on a
+  quantity, read as `units.of` converts and written as `text.format`
+  works out the number; on `Money` whose type fixes its currency, in
+  major units, more places than the currency has the fault
+  `too_many_places`; and on a `Bool`. `Wire.seconds`, `Wire.milliseconds`,
+  `Wire.percent`, `Wire.decimal_fraction` and `Wire.hours_minutes`; a
+  fraction read by `Wire.unix_seconds`. The type's `min:` and `max:`
+  checked on each value read; each new refusal `package.wire_invalid`,
+  with its page's list. The area's fragments become checked examples. Done when a provider's webhook event
+  `{"ts": 1792400400.25, "temp_c": 21.5, "heating": 1, "battery": 85}`
+  decodes into an `Instant`, a `Temperature`, a `Bool` and a
+  `Percentage`, a price of `12.50` into £12.50 while `12.505` fails
+  `too_many_places`, a `Temperature` read as `70.1` degrees Fahrenheit is
+  written back as `70.1`, and a quantity without `unit:` is
+  `package.wire_invalid`, interpreted and compiled.
+  Rows: area 11, "Encodings for quantities".
 - [ ] **WS4 The WebSocket driver** `opus · high`: area 11, "The WebSocket
   driver", "Queues" and "Capabilities"; area 12, "Publishing events
   outward" and "Queues, through `receiving`". `Driver.websocket` and its
