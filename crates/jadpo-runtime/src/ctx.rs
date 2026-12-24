@@ -536,11 +536,6 @@ impl<'p> Ctx<'p> {
         self.started = Some(started);
     }
 
-    /// Whether it has been given what its program started with.
-    pub fn is_started(&self) -> bool {
-        self.started.is_some()
-    }
-
     /// What the program running in it started with (chunk 7.9e): nothing,
     /// no setting with a value, until it is given that.
     pub fn started(&self) -> std::rc::Rc<crate::Started> {
