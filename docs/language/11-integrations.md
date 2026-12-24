@@ -11146,9 +11146,9 @@ carry `wire_name:` and `wire:` as a provider's do ([Spellings:
 `Package.Event`, as `receiving:` does, and your action emits it:
 
 ```jadpo fragment
-// shared/providers/acme_plugs/v1/types/power.jadpo
+// shared/providers/acme_plugs/v1/types/plug_switch.jadpo
 /// Whether a plug is to be on.
-public type Power = Enum {
+public type PlugSwitch = Enum {
     on: {
         wire_name: "ON"
     }
@@ -11157,26 +11157,26 @@ public type Power = Enum {
     }
 }
 
-// shared/providers/acme_plugs/v1/events/power_commanded.jadpo
+// shared/providers/acme_plugs/v1/events/plug_switched.jadpo
 /// A plug told to switch.
-public type PowerCommanded = Event {
-    wire_name: "power.commanded"
+public type PlugSwitched = Event {
+    wire_name: "plug.switched"
     device: Text {
         max_length: 64
     }
-    power: Power
+    switch_to: PlugSwitch
 }
 
 // app.jadpo, in publishing: { broker: { topics: { … } } }
 "cmnd/{device}/POWER": {
-    events: [AcmePlugs.PowerCommanded]
-    payload_field: "power"
+    events: [AcmePlugs.PlugSwitched]
+    payload_field: "switch_to"
 }
 
 // an action of the app's, with use shared/providers/acme_plugs
-emit AcmePlugs.PowerCommanded {
+emit AcmePlugs.PlugSwitched {
     device: "hall-lamp"
-    power: AcmePlugs.Power.off
+    switch_to: AcmePlugs.PlugSwitch.off
 }
 ```
 
