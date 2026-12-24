@@ -10790,6 +10790,13 @@ webhook posts: `{"id": "…", "type": "light.commanded", "data": {…}}`
   ([`publishing.invalid`](../errors/publishing.invalid.md)).
 - **No order** is promised between events, as for every delivery, so an
   event carries what a device needs to tell old from new.
+- **In a device's own spelling.** `events:` lists your app's own public
+  events, written in Jadpo's spelling, and may also list a package's
+  public event as `Package.Event`, as `receiving:` may, for a device whose
+  names and values differ. Such an event names its `type` with a text
+  `wire_name:` (`publishing.invalid` without one), and its `data` is
+  written with the package's `wire_name:` and `wire:` spellings, as [the
+  MQTT driver](#the-mqtt-driver)'s commands are.
 
 ### Staying connected
 
@@ -11127,6 +11134,58 @@ under two topics, a `{name}` or `payload_field:` that isn't a field of
 every event the topic lists, a field neither gives beside `payload_field:`,
 and a topic that a receiving filter of the same connection matches, since
 the app would receive its own events back.
+
+### Publishing in a device's own spelling
+
+Your app's own events are written in Jadpo's spelling: `PlugState.off`
+is published as `off`, which Shelly's plugs read. A device that reads
+another spelling, such as Tasmota's `ON` and `OFF`, takes commands
+declared in a device's package, a public event whose enums and fields
+carry `wire_name:` and `wire:` as a provider's do ([Spellings:
+`wire_name:`](#spellings-wire_name)). `publishing:` lists it as
+`Package.Event`, as `receiving:` does, and your action emits it:
+
+```jadpo fragment
+// shared/providers/acme_plugs/v1/types/power.jadpo
+/// Whether a plug is to be on.
+public type Power = Enum {
+    on: {
+        wire_name: "ON"
+    }
+    off: {
+        wire_name: "OFF"
+    }
+}
+
+// shared/providers/acme_plugs/v1/events/power_commanded.jadpo
+/// A plug told to switch.
+public type PowerCommanded = Event {
+    wire_name: "power.commanded"
+    device: Text {
+        max_length: 64
+    }
+    power: Power
+}
+
+// app.jadpo, in publishing: { broker: { topics: { … } } }
+"cmnd/{device}/POWER": {
+    events: [AcmePlugs.PowerCommanded]
+    payload_field: "power"
+}
+
+// an action of the app's, with use shared/providers/acme_plugs
+emit AcmePlugs.PowerCommanded {
+    device: "hall-lamp"
+    power: AcmePlugs.Power.off
+}
+```
+
+Jadpo publishes `OFF` to `cmnd/hall-lamp/POWER`. A topic's levels and the
+payload are written with the package's spellings, and the MQTT 5 `type`
+property is the event's `wire_name:`, which such an event gives
+(`publishing.invalid` without one). Only a device connection publishes a
+package's event: everywhere else, what leaves is your app's own contract
+([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)).
 
 ### Where it runs
 
@@ -11841,8 +11900,8 @@ package's name, as its types are.
 | A package's publisher ([Names and publishers](#names-and-publishers)): `publisher:` in the index, on its surface and in its facts, the bar's `publisher` row, `jadpo package publish` and `verify --publisher`, the verifier's request and the registry's check of a release | Built. |
 | [Starting a package](#developing-and-publishing-a-package): `jadpo package new`, and the bar's `licence` row refusing `Licence.proprietary` for `verify` and `publish` | Built. |
 | The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs | Partly built: publishing from a tag, confirming a release with a passkey, automatic release, installing and updating by name with the log's proofs, search by words and by meaning, the written account and the review of each release's diff, yanks and takedowns, urgent releases and advisories, compatibility runs against each Jadpo release, reporting a tag that moves, organisations with several members, successors and reports. Built in `jadpo`, for the registry to use: a verifier image for each pre-release, what `jadpo fix` would change in the verifier's answer, `GET log/signed-head` checked against the keys it holds, and an app's contract run sending `POST decode-failures` the shape of an answer a package can't decode, when the app opts in with `report_decode_failures: true`. Not built yet: compatibility runs against Jadpo's pre-releases, telling a publisher what `jadpo fix` would change, signed heads from jadpo.dev and the key it signs with held in `jadpo`, and keeping and showing an app's reports from its contract runs. Accounts are open to a short list of people for now; anyone can search and install. |
-| The WebSocket driver | Not built yet: `Driver.websocket` connections, natively, receiving each message as an event and publishing events as messages, with `private_network:`, `expires_after:`, one server holding each socket, and reconnecting ([The WebSocket driver](#the-websocket-driver)). |
-| The MQTT driver | Not built yet: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
+| The WebSocket driver | Not built yet: `Driver.websocket` connections, natively, receiving each message as an event and publishing events as messages, a package's events among them in the device's spelling, with `private_network:`, `expires_after:`, one server holding each socket, and reconnecting ([The WebSocket driver](#the-websocket-driver)). |
+| The MQTT driver | Not built yet: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, a package's events among them in the device's spelling, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
 | Importers other than OpenAPI | Not built yet. |
 | Choosing a provider when deploying | Not built yet. |
 | Erasure at providers | Built: the package's and the connection's `erasure:` are read and checked, a connection that can't erase what it receives needs an `ErasureNotPossible` acceptance, and a generated subscriber calls each provider after the commit ([Erasure at providers](15-personal-data.md#erasure-at-providers)). |

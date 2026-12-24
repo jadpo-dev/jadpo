@@ -207,7 +207,9 @@ examples.
   signed in"; area 13, a route test's `socket { }`. `WEBSOCKET` entries and
   `route.websocket_invalid`; the upgrade signed in, its `Origin` checked
   for a cookie and counted as a request, 426 for a plain `GET`; each
-  message's action run in order, its reply or failure frame; repeats by
+  message's action run in order, its reply or failure frame; `opened:`
+  and `closed:` with `socket_id` and `close`, run once each around the
+  socket's messages, `closed:` for every way a socket ends; repeats by
   `id`, kept as idempotency keys are; the credential checked again at each
   message and once a minute; 64 KiB frames, the 90-second silence,
   `{"type": "ping"}`, the close codes and the 1 MiB queue; the drain on
@@ -217,8 +219,9 @@ examples.
   route with `subscribe:` stays `toolchain.not_built_yet`. Done when a
   test's device signs in with a service key, sends a report that runs its
   action and gets its reply, gets the same reply for a repeated `id`, and
-  is closed with 1008 within a minute of its key being revoked, interpreted
-  and compiled.
+  is closed with 1008 within a minute of its key being revoked, its
+  `opened:` and `closed:` setting the lamp's `online` and a late `closed:`
+  of an older socket leaving it, interpreted and compiled.
   Rows: area 7, "WebSocket routes"; area 8, "A WebSocket stays signed in".
 - [ ] **WS2 Channels** `opus · xhigh` after WS1: area 12, "Channels";
   area 9, "Who may subscribe to a channel"; area 7, "WebSockets"
@@ -243,7 +246,8 @@ examples.
   `WEBSOCKET` route, one object for each channel's key, by name; the
   upgrade handed to it and its sockets accepted with hibernation;
   `{"type": "ping"}` answered by its auto-response; the minute's checks
-  and the silence closing from its alarm; a send handed to the key's
+  and the silence closing from its alarm; `opened:` and `closed:` run in
+  the object; a send handed to the key's
   object in `waitUntil` once the action commits; the `durable_objects`
   binding and `migrations` entry, accepted by `wrangler deploy --dry-run`;
   route tests under workerd. Check Cloudflare's documentation for how many
@@ -277,7 +281,8 @@ examples.
   `private_network: true`, never link-local; TLS with `authority:` and
   `tls: false`; `bearer:` and Basic credentials and `protocol:`; receiving
   frames as a queue's messages, parking what can't be read; publishing
-  each delivery as a frame, `expires_after:` required and `expired`; one
+  each delivery as a frame, `expires_after:` required and `expired`, a
+  package's public event written with its spellings; one
   server holding each socket by an advisory lock; reconnecting with
   jittered backoff, Jadpo's pings and the 90-second silence;
   `/health/ready`'s `connected` and `reconnecting`; the network report;
@@ -305,7 +310,9 @@ examples.
   messages once for each subscription, Receive Maximum and Maximum Packet
   Size; publishing to topics built from fields, the payload or
   `payload_field:`, `qos:`, `retain:`, `expires_after:` required and sent
-  as MQTT 5's expiry, `publishing.invalid` for each refusal; one server
+  as MQTT 5's expiry, a package's public event written with its
+  `wire_name:` and `wire:` spellings, `publishing.invalid` for each
+  refusal; one server
   holding each session by the advisory lock, keep-alive, jittered
   reconnecting, a session taken over logged `misconfigured`;
   `/health/ready`, the network report and `deployable.target_unsupported`
