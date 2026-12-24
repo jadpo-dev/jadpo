@@ -187,7 +187,7 @@ D1 first: the site starts once D1 has merged.
   that answers it. Codex usage isn't capped for this round. The report says
   the language was tuned on this product's gaps.
 
-## WebSockets and TimescaleDB
+## WebSockets, TimescaleDB and MQTT
 
 Richard, 2026-12-24: apps that control devices need to send events to the
 hardware that subscribes and receive the events it sends, and to keep
@@ -195,7 +195,11 @@ its readings on TimescaleDB. WS1 to WS3 are taken in order; WR1, WS4
 and TS1 touch other crates and pages and may run beside them, and TS2
 follows TS1. Richard, 2026-12-24: devices and integrations send bare
 numbers, so WR1 lets a package read them into quantities, money and the
-other standard types with no code of its own. Each chunk turns the fragments of the topics it builds into checked
+other standard types with no code of its own. Richard, 2026-12-24: most
+off-the-shelf home automation devices and bridges publish to an MQTT
+broker on the local network, so WS5 adds an MQTT driver; it follows WS4,
+whose lock, reconnecting and private-network guard it reuses, and WR1,
+whose encodings read the devices' bare numbers. Each chunk turns the fragments of the topics it builds into checked
 examples.
 
 - [ ] **WS1 WebSocket routes, natively** `opus · xhigh`: area 7,
@@ -284,6 +288,40 @@ examples.
   closes, and refuses a public address with `private_network: true` and a
   private one without it, natively.
   Rows: area 11, "The WebSocket driver".
+- [ ] **WS5 The MQTT driver** `opus · high` after WS4 and WR1: area 11,
+  "The MQTT driver", "How the MQTT driver holds its session" and
+  "Queues"; area 12, "Publishing events outward" and "Queues, through
+  `receiving`". `Driver.mqtt` and its settings' checks, `client_id:`
+  required; `mqtts://` and `mqtt://` with `private_network:`,
+  `authority:` and `tls: false` as WS4 has them; username and password;
+  MQTT 5, falling back to 3.1.1, and `version:`; `receiving:`'s
+  `topics:` with `+`, `#` and `{name}` levels, `events:`, `type_at:`,
+  `id_at:`, `payload_field:`, `qos:` and `retained:`, a bare value read
+  as text or JSON by its field, an empty payload skipped, and
+  `receiving.invalid` for each refusal, overlapping filters among them;
+  acknowledging after the commit, repeats told by packet identifier and
+  digest, parking what can't be read; the session kept an hour,
+  subscribing only when it is new or the filters changed, retained
+  messages once for each subscription, Receive Maximum and Maximum Packet
+  Size; publishing to topics built from fields, the payload or
+  `payload_field:`, `qos:`, `retain:`, `expires_after:` required and sent
+  as MQTT 5's expiry, `publishing.invalid` for each refusal; one server
+  holding each session by the advisory lock, keep-alive, jittered
+  reconnecting, a session taken over logged `misconfigured`;
+  `/health/ready`, the network report and `deployable.target_unsupported`
+  on Workers. Done when a test against an in-process broker, on MQTT 5
+  and on 3.1.1, receives `{"temperature": 21.5, "battery": 85}` on
+  `zigbee2mqtt/{device}` as a package's event with the device's name, a
+  `Temperature` and a `Percentage`, reads a bare `ON` into an enum through
+  `payload_field:`, gets a retained message on its first subscription and
+  not after a reconnect that finds its session, drops a QoS 1 message the
+  broker sends again after the server stopped between commit and
+  acknowledgement, parks a payload it can't read, publishes a command to
+  a topic built from the event's fields and fails one past
+  `expires_after:`, falls back to 3.1.1, reconnects after the broker
+  closes, and refuses two overlapping filters as `receiving.invalid`,
+  natively.
+  Rows: area 11, "The MQTT driver".
 - [ ] **TS1 Time-series entities on TimescaleDB** `opus · high`: area 5,
   "Time-series entities on TimescaleDB"; area 20, "A store with no
   PostGIS", whose extension check it shares. `time_series:` with `time:`

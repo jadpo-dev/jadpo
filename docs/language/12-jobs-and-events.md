@@ -3824,6 +3824,9 @@ routes Parcels {
   device or another server, each event sent as one message, natively, and
   its entry says how long an event stays worth sending, `expires_after:`
   ([The WebSocket driver](11-integrations.md#the-websocket-driver)).
+  One with `driver: Driver.mqtt` is a broker, each event published to the
+  topic its entry builds from the event's fields, natively, with
+  `expires_after:` too ([The MQTT driver](11-integrations.md#the-mqtt-driver)).
   One with `package:` names a package that provides `publishing`, such as SQS's, each event
   sent through the operation its `provides/publishing.jadpo` maps
   ([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)),
@@ -4222,7 +4225,9 @@ Which kind of connection reads which queue:
   ([The Kafka driver](11-integrations.md#the-kafka-driver)). A socket a
   device or another server sends its events on is a built-in driver on a
   native server too
-  ([The WebSocket driver](11-integrations.md#the-websocket-driver)).
+  ([The WebSocket driver](11-integrations.md#the-websocket-driver)), and
+  so is an MQTT broker, each topic filter mapped to its events
+  ([The MQTT driver](11-integrations.md#the-mqtt-driver)).
 
 The Cloudflare Queues driver
 ([A Workers deployable](14-tooling.md#a-workers-deployable)) is a

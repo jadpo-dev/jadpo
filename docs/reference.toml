@@ -810,11 +810,13 @@ topics = [
   "the-cloudflare-queues-driver",
   "the-kafka-driver",
   "the-websocket-driver",
+  "the-mqtt-driver",
 ]
 details = [
   "how-webhooks-are-received",
   "webhook-replies-handshakes-and-further-signature-schemes",
   "how-queues-are-received",
+  "how-the-mqtt-driver-holds-its-session",
   "how-polls-and-max-concurrent-run",
 ]
 
@@ -1145,6 +1147,8 @@ websockets = [
 ]
 channels = ["12-jobs-and-events: Channels"]
 the-websocket-driver = ["11-integrations: The WebSocket driver"]
+the-mqtt-driver = ["11-integrations: The MQTT driver"]
+how-the-mqtt-driver-holds-its-session = ["11-integrations: The MQTT driver"]
 time-series-entities = ["05-data: Time-series entities on TimescaleDB"]
 counts-sums-and-groups = ["06-reads-and-writes: Everything else on this page", "06-reads-and-writes: Time buckets of an instant"]
 retention = ["15-personal-data: `retention:` on a field or an entity", "15-personal-data: Retention on a time-series entity"]
