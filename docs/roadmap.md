@@ -232,7 +232,7 @@ whose lock, reconnecting and private-network guard it reuses, and WR1,
 whose encodings read the devices' bare numbers. Each chunk turns the fragments of the topics it builds into checked
 examples.
 
-- [x] **WS1 WebSocket routes, natively**: [WebSockets](language/07-http.md#websockets), [A WebSocket stays signed in](language/08-identity.md#a-websocket-stays-signed-in), and "WebSocket routes" in [compiler-runtime](compiler-runtime.md).
+- [x] **WS1 WebSocket routes, natively**: [WebSockets](language/07-http.md#websockets), [Sockets in a route test](language/07-http.md#sockets-in-a-route-test), [A WebSocket stays signed in](language/08-identity.md#a-websocket-stays-signed-in), and "WebSocket routes" in [compiler-runtime](compiler-runtime.md).
 - [ ] **WS2 Channels** `opus · xhigh` after WS1: area 12, "Channels";
   area 9, "Who may subscribe to a channel"; area 7, "WebSockets"
   (`subscribe:`, a channel's messages, "When the client reads slowly",
