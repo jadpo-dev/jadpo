@@ -1676,7 +1676,7 @@ fn grant_operation(
         match step {
             S::Start => "Starts connecting an owner's account at the provider: answers with the provider's consent address, which the browser goes to. The caller must be allowed to update the owner's record.",
             S::Callback => "Where the provider sends the person back. A connection started in this browser keeps the owner's grant, once, and redirects to the connection's `return_to`, or to it with `?error=<code>`. One started with an API token or any other credential redirects there with `?completion=<code>`, for that credential to complete.",
-            S::Complete => "Completes a connection started with an API token or any credential but the browser session's: keeps the owner's grant, once, for the caller who started it, posting the code the callback gave with the same credential.",
+            S::Complete => "Completes a connection started with an API token or any credential but the browser session's: keeps the owner's grant, once, when the caller who started it sends the code the callback gave with the same credential.",
             S::Disconnect => "Deletes the owner's grant, revoking it at the provider where the provider takes a revocation. The caller must be allowed to update the owner's record.",
             S::Status => "Whether the owner is connected at the provider, with the scopes it granted and when it last connected. The caller must be allowed to read the owner's record.",
         },

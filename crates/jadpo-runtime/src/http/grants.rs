@@ -350,7 +350,9 @@ impl<'a> Site<'a> {
             .begin()
             .await
             .map_err(|_| AUTHENTICATION_UNAVAILABLE)?;
-        let mut kept = transaction.execute(SWEEP_STARTS, &[at.clone()]).await;
+        let mut kept = transaction
+            .execute(SWEEP_STARTS, std::slice::from_ref(&at))
+            .await;
         if kept.is_ok() {
             kept = transaction.execute(SWEEP_COMPLETIONS, &[at]).await;
         }
