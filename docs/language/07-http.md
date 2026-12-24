@@ -1641,8 +1641,8 @@ reports its state, and hears the commands the app sends it.
 ```jadpo fragment
 use devices/entities { Lamp }
 use devices/types { LampReport }
-use devices/channels { LampCommands }
 use devices/actions { record_report }
+use devices/channels { LampCommands }
 
 /// Each lamp's live connection.
 routes Lamps {
@@ -1674,8 +1674,8 @@ type LampCommands = Channel {
 
 ```jadpo fragment
 use devices/entities { Lamp }
-use devices/channels { LampCommands }
 use devices/types { LampCommand }
+use devices/channels { LampCommands }
 
 /// Turns a lamp on or off, and tells the lamp.
 action switch_lamp(lamp_id: Lamp.id, on: Bool) -> Unit {
@@ -2027,9 +2027,11 @@ test "a lamp's report is kept and answered" {
         }
         as: Principal.service(hub)
     }
-    var replied: Response = live.send(LampReport {
-        on: true
-    })
+    var replied: Response = live.send(
+        LampReport {
+            on: true
+        }
+    )
     assert replied.status == 200
     assert replied.output == LampState {
         on: true
@@ -2050,9 +2052,11 @@ test "a socket nobody signed in to is refused" {
             lamp: lamp.id
         }
     }
-    var refused: Response = live.send(LampReport {
-        on: true
-    })
+    var refused: Response = live.send(
+        LampReport {
+            on: true
+        }
+    )
     assert refused.status == 401
     assert refused.code == "authentication_required"
 }
@@ -3434,7 +3438,7 @@ where an app uses it.
 | The `Jadpo-Revision` header | Built: each successful write of an app with a cache answers with its revision as a header and a cookie, which a later read sends back to skip what a cache kept before it ([Write revisions](#write-revisions)). |
 | Calls from another origin | Built: an API's `allowed_origins:` lists `Url` settings and fixed origins of other schemes; the runtime answers a listed origin's requests and preflights with CORS headers, never `*`, sends `Vary: Origin` on every response of such an API, accepts a listed origin's cookie writes and sends it the session's CSRF token, natively and on Workers ([Calls from another origin](#calls-from-another-origin)). |
 | A TypeScript client | Built: `jadpo client ts` writes a client from an API's document, and `jadpo check` finds one in the same repository out of date or edited ([A TypeScript client](#a-typescript-client)). Ids aren't typed per entity: every id is a `string`. |
-| WebSocket routes | Built: `WEBSOCKET` entries, their checks (`route.websocket_invalid`), the upgrade signed in and held to policy, each message's action and its reply or failure, repeats by `id`, the checks each minute, the limits and close codes, the drain, OpenAPI's `x-jadpo-websocket`, the record and `socket { }` in tests, natively, interpreted and compiled, and in `jadpo dev` ([WebSockets](#websockets)). Channels, `subscribe:`, are not built yet. |
+| WebSocket routes | Built: `WEBSOCKET` entries, their checks (`route.websocket_invalid`), the upgrade signed in and held to policy, each message's action and its reply or failure, repeats by `id`, the checks each minute, the limits and close codes, the drain, OpenAPI's `x-jadpo-websocket`, the record and `socket { }` in tests, natively, interpreted and compiled, and in `jadpo dev` ([WebSockets](#websockets)). A socket's channel, `subscribe:`, is [Channels](12-jobs-and-events.md#channels)' row. |
 | WebSockets on Workers | Not built yet: a Durable Object for each channel's key, holding its sockets with hibernation, its alarm and the Wrangler file's binding ([Where it runs](#where-it-runs)). |
 | Typed sockets in the TypeScript client | Not built yet: `jadpo client ts` writing a socket for each `WEBSOCKET` route ([OpenAPI, the record and the client](#openapi-the-record-and-the-client)). |
 | Actions as tools for agents | Built: a `tools` declaration serves actions and queries as MCP tools at `<prefix>/mcp`, signed in by OAuth tokens issued for the endpoint, with protected-resource metadata, self-registering clients and clients named by a metadata document, per-client limits and the `mcp.tool_called` log, interpreted and compiled ([Actions as tools for agents](#actions-as-tools-for-agents)). |

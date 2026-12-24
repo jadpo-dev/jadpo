@@ -127,6 +127,22 @@ routes Lamps {
 ```
 
 ```text output
+error: `WEBSOCKET /lamps/{lamp}/live` can't hold `input:`
+ --> domains/devices/routes/lamps.jadpo:11:9
+   |
+11 |         input: LampReport
+   |         ^^^^^ not a socket's
+  reason: Each message from the client is the type `receives:` names; a socket has no request body. A `WEBSOCKET` route holds `receives:`, the `Input` each message from the client is; `run:`, the action each message runs, whose result is the message's reply; `subscribe:`, the channel the client hears; and `authentication:` and `rate_limit:`, as any route does.
+  next: Use `receives` instead of `input` (agent)
+  fix:
+    11 - input: LampReport
+    11 + receives: LampReport
+  rule: route.websocket_invalid
+  help: https://jadpo.dev/docs/errors/route.websocket_invalid
+
+check failed: 1 error, 9 files
+
+next: jadpo fix  fixes this error for you, then checks again
 ```
 
 `(agent)` at the end of the `next:` line means your coding agent can make

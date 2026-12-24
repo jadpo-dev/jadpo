@@ -48,7 +48,7 @@ const FILES: [(&str, &str); 7] = [
     ),
     (
         "domains/devices/queries/lamp_view.jadpo",
-        "use devices/entities { Lamp, LampNotFound }\nuse devices/types { LampState }\n\n/// A lamp's state.\nquery lamp_view(lamp_id: Lamp.id) fails LampNotFound -> LampState {\n    var lamp: Lamp = attempt Lamp.get(lamp_id)\n    return LampState {\n        on: lamp.on\n    }\n}\n",
+        "use devices/entities { Lamp, LampNotFound }\nuse devices/types { LampState }\n\n/// A lamp's state.\nquery lamp_view(lamp_id: Lamp.id) fails LampNotFound -> LampState {\n    from: Lamp\n    where: Lamp.id == lamp_id\n    missing: LampNotFound\n}\n",
     ),
 ];
 
@@ -76,7 +76,9 @@ fn problems_in(app: (&str, &str), files: &[(&str, &str)]) -> Vec<String> {
     let project = support::project_with_migrated_records(&db, Layout::Project, &all, &[]);
     jadpo_check::check(&db, project)
         .iter()
-        .filter(|d| d.rule.id != "record.out_of_date")
+        // The API's record is `jadpo api update`'s, and each case imports
+        // what all of them use.
+        .filter(|d| d.rule.id != "record.out_of_date" && d.rule.id != "import.unused")
         .map(|d| {
             let path = d
                 .primary
@@ -99,15 +101,28 @@ fn a_socket_route_and_its_test_check_clean() {
         problems(&[(ROUTE_PATH, &route(SOCKET)), (TEST_PATH, TEST)]),
         NONE
     );
-    // Signed in and limited as any route.
+    // Limited as any route.
     assert_eq!(
         problems(&[(
             ROUTE_PATH,
             &route(&format!(
-                "        authentication: RouteAuthentication.none\n        rate_limit: {{\n            requests: 600\n            within: 1m\n        }}\n{SOCKET}"
+                "        rate_limit: {{\n            requests: 600\n            within: 1m\n        }}\n{SOCKET}"
             ))
         )]),
         NONE
+    );
+    // And held to policy as any route: one anyone may open writes only
+    // what anyone may.
+    assert_eq!(
+        problems(&[(
+            ROUTE_PATH,
+            &route(&format!(
+                "        authentication: RouteAuthentication.none\n{SOCKET}"
+            ))
+        )]),
+        [format!(
+            "{ROUTE_PATH} policy.public_grant_missing: `WEBSOCKET /lamps/{{lamp}}/live` lets anyone call it, but not everyone may update `Lamp`"
+        )]
     );
 }
 

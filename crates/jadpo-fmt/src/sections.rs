@@ -16,12 +16,15 @@ use jadpo_syntax::ast::{AstNode, BareMember, Member, SingletonDecl, TypeDecl};
 /// `type X = Failure { ... }` (area 4).
 const FAILURE: &[&str] = &["kind", "code", "message", "client", "internal"];
 
-/// A route entry, `GET /path { ... }` (area 7).
+/// A route entry, `GET /path { ... }` (area 7), a `WEBSOCKET` one's
+/// message and channel where a request's input is.
 const ROUTE: &[&str] = &[
     "authentication",
     "confirm",
     "rate_limit",
     "input",
+    "receives",
+    "subscribe",
     "output",
     "sends",
     "status",

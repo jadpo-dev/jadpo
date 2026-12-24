@@ -1796,6 +1796,58 @@ failure todo_locked
         );
     }
 
+    const SOCKETS: &str = "
+WEBSOCKET /lamps/{lamp: Uuid}/live
+    receives LampReport
+    reply LampState
+
+input LampReport
+    on: Bool
+
+output LampState
+    on: Bool
+    reports: Int
+";
+
+    /// A socket's messages and replies are classified as a route's input
+    /// and output are (area 7, "OpenAPI, the record and the client").
+    #[test]
+    fn a_change_to_a_sockets_messages_or_replies_is_a_break() {
+        let after = SOCKETS
+            .replace(
+                "    on: Bool
+
+output",
+                "    level: Int
+    on: Bool
+
+output",
+            )
+            .replace(
+                "    reports: Int
+",
+                "",
+            );
+        assert_eq!(
+            api_needs(SOCKETS, &after),
+            pairs(&[
+                ("main.LampReport.level", "ApiChange.input_field_required"),
+                ("main.LampState.reports", "ApiChange.output_field_removed"),
+            ])
+        );
+        let gone = SOCKETS.replace(
+            "WEBSOCKET /lamps/{lamp: Uuid}/live\n    receives LampReport\n    reply LampState\n\n",
+            "",
+        );
+        assert_eq!(
+            api_needs(SOCKETS, &gone),
+            pairs(&[(
+                "\"main WEBSOCKET /lamps/{lamp: Uuid}/live\"",
+                "ApiChange.route_removed"
+            )])
+        );
+    }
+
     #[test]
     fn a_route_made_public_is_a_policy_change() {
         let after = TODOS.replace("POST /todos\n", "POST /todos\n    authentication none\n");
