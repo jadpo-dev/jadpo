@@ -1,0 +1,16 @@
+[package]
+name = "jadpo-std-data"
+description = "The standard library's committed data tables: time zones and locales, countries and places, phone numbering plans, address formats, postal codes, emoji and person-name formats"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# A shared crate (docs/compiler-runtime.md §2.1): the tables jadpo-std
+# reads, each generated once from its source and committed, kept apart so
+# editing jadpo-std doesn't compile them again. It depends on nothing and
+# builds for wasm32-unknown-unknown.
+
+[lints]
+workspace = true

@@ -389,7 +389,12 @@ pub fn build(call: &Call) -> Reply {
                             required: &required,
                             hyperdrive: &hyperdrive,
                             d1: &d1,
-                            ticks: plan.schedules().ticks(),
+                            // As often as the app ticks, when it has
+                            // anything to tick for (jadpo-dev/jadpo#768).
+                            tick_every_ms: plan
+                                .schedules()
+                                .ticks()
+                                .then(|| plan.schedules().tick_every_ms()),
                             rate_limits: plan
                                 .routes()
                                 .rate_limits

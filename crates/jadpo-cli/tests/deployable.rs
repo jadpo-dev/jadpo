@@ -934,14 +934,14 @@ fn a_teaching_example_is_built_refuses_to_start_out_of_date_serves_and_drains_th
     // deployable, with the runtime's HTTP component and the driver factory.
     let bytes = fs::read(&binary).expect("the binary");
     for absent in [
-        path(&["jadpo_runtime", "fakes"]),
+        path(&["jadpo_runtime", "testing", "fakes"]),
         path(&["ai", "fake"]),
         path(&["capability", "Faked"]),
-        path(&["jadpo_runtime", "recorded"]),
-        path(&["jadpo_runtime", "prompt_recordings"]),
-        path(&["jadpo_runtime", "crashes"]),
-        path(&["jadpo_runtime", "record"]),
-        path(&["jadpo_runtime", "test_steps"]),
+        path(&["jadpo_runtime", "testing", "recorded"]),
+        path(&["jadpo_runtime", "testing", "prompt_recordings"]),
+        path(&["jadpo_runtime", "testing", "crashes"]),
+        path(&["jadpo_runtime", "testing", "record"]),
+        path(&["jadpo_runtime", "testing", "test_steps"]),
     ] {
         assert!(
             !holds(&bytes, &absent),

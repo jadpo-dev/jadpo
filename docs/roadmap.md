@@ -119,6 +119,36 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
+- [ ] **9.2 Password hashing off the request's core:** `opus · high` Argon2
+  verification and hashing (`jadpo-value/src/crypto.rs`) run inline and hold
+  the request's core for their whole cost; move them to a blocking pool on
+  native and measure sign-in throughput and p95 under concurrent sign-ins
+  before and after. Done when a sign-in burst no longer stalls other requests
+  on the same core and the measurement is in the pull request.
+- [ ] **9.3 Database connections kept across requests on Workers:** `opus · xhigh`
+  `host-workers` opens a PostgreSQL pool or Redis connection per request
+  (`host-workers/src/lib.rs`); keep them for the isolate's life where the
+  platform allows, and run cold start's database steps
+  (`host-workers/src/deployable.rs`) together rather than one after another.
+  Done when CPU time per request and cold start under workerd fall, measured
+  against the reference.
+- [ ] **9.4 Reads: includes and statements:** `opus · high` includes run one
+  after another and dedupe their keys in O(n²) (`jadpo-runtime/src/read.rs`);
+  PostgreSQL statements aren't prepared once and reused
+  (`jadpo-drivers/src/postgres/driver.rs`); rows allocate a name per field.
+  Done when the signed-in list and large-rows workloads improve with no
+  change in results.
+- [ ] **9.5 Incremental checking in `jadpo dev` and the LSP:** `opus · xhigh`
+  every save re-checks the project from scratch (`jadpo-cli/src/dev.rs`), a
+  node's byte offsets invalidate the whole graph (`jadpo-graph/src/node.rs`),
+  `Graph::children` is O(n), and the LSP checks synchronously. Done when an
+  edit to one file in the golden todo re-checks in a fraction of a full check,
+  measured.
+- [ ] **9.6 Smaller costs per request:** `sonnet · high` regexes compiled at
+  startup or on request paths (`jadpo-check/src/rules.rs` and the runtime's
+  callers), the per-request extension-type lookup on Workers, the native
+  pool's `MAX_OPEN` per thread, and the Wasm module's size. Done when each is
+  measured and the ones that pay are kept.
 
 ## Documentation and releases
 

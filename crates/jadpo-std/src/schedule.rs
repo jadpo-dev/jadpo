@@ -62,7 +62,27 @@ pub struct SchedulesPlan {
     /// scheduler running its `tick` command. `jadpo dev` ticks on its
     /// timer and a Worker on its cron whichever it is.
     pub trigger: crate::ScheduleTrigger,
+    /// Whether nothing the tick does has to be done within a minute: no
+    /// delivery to sweep or retry, no batch run to pick up again, no poll
+    /// and no grant to revoke where the deployable runs them, so the tick
+    /// need only come as often as its schedules fall due, and at least
+    /// once an hour for the cleanup ([`SchedulesPlan::tick_every_ms`];
+    /// area 12, "The tick"; jadpo-dev/jadpo#768). False, as a plan written
+    /// by hand leaves it, keeps the minute's tick.
+    #[serde(default)]
+    pub unhurried: bool,
 }
+
+/// A minute, in milliseconds: how often an app with work that can't wait
+/// ticks at least.
+pub const MINUTE_MS: u64 = 60_000;
+
+/// An hour, in milliseconds: how often an app ticks at least, its cleanup
+/// running at most once an hour.
+pub const HOUR_MS: u64 = 3_600_000;
+
+/// How often at least a host ticks while its app receives a queue.
+pub const QUEUE_TICK_MS: u64 = 10_000;
 
 impl SchedulesPlan {
     /// The schedule whose identity key is `key`.
@@ -95,6 +115,46 @@ impl SchedulesPlan {
             .map(|schedule| schedule.every_ms)
             .min()
     }
+
+    /// How often the app ticks, in milliseconds, which every host follows:
+    /// a native server's timer, `jadpo dev`'s, and the cron `jadpo build`
+    /// writes for a Worker (area 12, "The tick"; jadpo-dev/jadpo#768).
+    ///
+    /// - Receiving a queue, every 10 seconds, or as often as the shortest
+    ///   `every:` when that is shorter, but at most once a second.
+    /// - With work that can't wait ([`SchedulesPlan::unhurried`] false),
+    ///   every minute, or as often as the shortest `every:` when that is
+    ///   shorter, but at most once a second.
+    /// - Otherwise as often as every schedule falls due: the longest
+    ///   whole number of minutes that divides an hour and every `every:`,
+    ///   so each tick lands on the UTC grid a schedule's runs fall on
+    ///   once its first tick did; an hour with no schedule, for the
+    ///   cleanup; and as often as the shortest `every:` when that is under
+    ///   a minute, at most once a second.
+    pub fn tick_every_ms(&self) -> u64 {
+        let shortest = self.shortest_every();
+        if self.parked.is_some() {
+            return shortest.map_or(QUEUE_TICK_MS, |every| every.clamp(1_000, QUEUE_TICK_MS));
+        }
+        if !self.unhurried {
+            return shortest.map_or(MINUTE_MS, |every| every.clamp(1_000, MINUTE_MS));
+        }
+        match shortest {
+            None => HOUR_MS,
+            Some(every) if every < MINUTE_MS => every.max(1_000),
+            Some(_) => {
+                let common = self
+                    .schedules
+                    .iter()
+                    .fold(HOUR_MS, |common, schedule| gcd(common, schedule.every_ms));
+                if common % MINUTE_MS == 0 {
+                    common
+                } else {
+                    MINUTE_MS
+                }
+            }
+        }
+    }
 }
 
 /// One schedule (area 12, "Schedules").
@@ -125,4 +185,12 @@ pub enum ScheduleRun {
     /// The built-in re-seal of every sealed field (area 15, "Rotating the
     /// key"; chunk P9), the plan's `reseals`.
     Reseal,
+}
+
+/// The greatest common divisor of `a` and `b`.
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
 }
