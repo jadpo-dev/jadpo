@@ -38,20 +38,20 @@ A sensor keeps its latest reading by reference:
 application {}
 ```
 
-```jadpo check project=e-time-series-invalid file=domains/sensing/entities/reading.jadpo
+```jadpo check project=e-time-series-invalid file=domains/sensing/entities/measurement.jadpo
 use sensing/entities { Sensor }
 
 /// One temperature a sensor reported.
-entity Reading {
+entity Measurement {
     id: Uuid
     sensor_id: Sensor.id {
         on_delete: OnDelete.cascade
     }
-    taken_at: Instant
+    sampled_at: Instant
     temperature: Temperature
 
     time_series: {
-        time: taken_at
+        time: sampled_at
         partition: 1d
     }
 }
@@ -60,25 +60,25 @@ entity Reading {
 domains/sensing/entities/sensor.jadpo:
 
 ```jadpo check project=e-time-series-invalid file=domains/sensing/entities/sensor.jadpo expect=data.time_series_invalid
-use sensing/entities { Reading }
+use sensing/entities { Measurement }
 
 /// A thermometer that reports readings.
 entity Sensor {
     id: Uuid
-    latest_id: Reading.id? {
+    latest_id: Measurement.id? {
         on_delete: OnDelete.cleared
     }
 }
 ```
 
 ```text output
-error: `Sensor.latest_id` refers to `Reading`, a time-series entity
+error: `Sensor.latest_id` refers to `Measurement`, a time-series entity
  --> domains/sensing/entities/sensor.jadpo:6:5
   |
-6 |     latest_id: Reading.id? {
+6 |     latest_id: Measurement.id? {
   |     ^^^^^^^^^ a reference to a time series
-  reason: TimescaleDB drops old `Reading` records a partition at a time, which a reference to one couldn't follow, so nothing may refer to a time-series entity.
-  next: Keep what `latest_id` needs of the record on `Sensor` itself, or remove `time_series:` from `Reading` (agent)
+  reason: TimescaleDB drops old `Measurement` records a partition at a time, which a reference to one couldn't follow, so nothing may refer to a time-series entity.
+  next: Keep what `latest_id` needs of the record on `Sensor` itself, or remove `time_series:` from `Measurement` (agent)
   rule: data.time_series_invalid
   help: https://jadpo.dev/docs/errors/data.time_series_invalid
 
@@ -104,20 +104,20 @@ entity Sensor {
 application {}
 ```
 
-```jadpo check project=e-time-series-invalid-fix file=domains/sensing/entities/reading.jadpo hidden migrate=initial
+```jadpo check project=e-time-series-invalid-fix file=domains/sensing/entities/measurement.jadpo hidden migrate=initial
 use sensing/entities { Sensor }
 
 /// One temperature a sensor reported.
-entity Reading {
+entity Measurement {
     id: Uuid
     sensor_id: Sensor.id {
         on_delete: OnDelete.cascade
     }
-    taken_at: Instant
+    sampled_at: Instant
     temperature: Temperature
 
     time_series: {
-        time: taken_at
+        time: sampled_at
         partition: 1d
     }
 }

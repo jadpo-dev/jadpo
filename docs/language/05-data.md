@@ -3350,29 +3350,29 @@ entity Sensor {
 }
 ```
 
-`domains/sensing/entities/reading.jadpo`:
+`domains/sensing/entities/measurement.jadpo`:
 
-```jadpo check project=readings file=domains/sensing/entities/reading.jadpo
+```jadpo check project=readings file=domains/sensing/entities/measurement.jadpo
 use sensing/entities { Sensor }
 
 /// One temperature a sensor reported.
-entity Reading {
+entity Measurement {
     id: Uuid
     sensor_id: Sensor.id {
         on_delete: OnDelete.cascade
     }
-    taken_at: Instant
+    sampled_at: Instant
     temperature: Temperature
 
     time_series: {
-        time: taken_at
+        time: sampled_at
         partition: 1d
     }
 }
 ```
 
 `Sensor` is your app's own. Everything else your code does with
-`Reading` is what it does with any entity: create, read, query, update
+`Measurement` is what it does with any entity: create, read, query, update
 and delete.
 
 ### The settings
@@ -3417,45 +3417,45 @@ Here a sensor would keep its latest reading by reference:
 application {}
 ```
 
-```jadpo check project=e-series-referenced file=domains/sensing/entities/reading.jadpo hidden
+```jadpo check project=e-series-referenced file=domains/sensing/entities/measurement.jadpo hidden
 use sensing/entities { Sensor }
 
 /// One temperature a sensor reported.
-entity Reading {
+entity Measurement {
     id: Uuid
     sensor_id: Sensor.id {
         on_delete: OnDelete.cascade
     }
-    taken_at: Instant
+    sampled_at: Instant
     temperature: Temperature
 
     time_series: {
-        time: taken_at
+        time: sampled_at
         partition: 1d
     }
 }
 ```
 
 ```jadpo check project=e-series-referenced file=domains/sensing/entities/sensor.jadpo expect=data.time_series_invalid
-use sensing/entities { Reading }
+use sensing/entities { Measurement }
 
 /// A thermometer that reports readings.
 entity Sensor {
     id: Uuid
-    latest_id: Reading.id? {
+    latest_id: Measurement.id? {
         on_delete: OnDelete.cleared
     }
 }
 ```
 
 ```text output
-error: `Sensor.latest_id` refers to `Reading`, a time-series entity
+error: `Sensor.latest_id` refers to `Measurement`, a time-series entity
  --> domains/sensing/entities/sensor.jadpo:6:5
   |
-6 |     latest_id: Reading.id? {
+6 |     latest_id: Measurement.id? {
   |     ^^^^^^^^^ a reference to a time series
-  reason: TimescaleDB drops old `Reading` records a partition at a time, which a reference to one couldn't follow, so nothing may refer to a time-series entity.
-  next: Keep what `latest_id` needs of the record on `Sensor` itself, or remove `time_series:` from `Reading` (agent)
+  reason: TimescaleDB drops old `Measurement` records a partition at a time, which a reference to one couldn't follow, so nothing may refer to a time-series entity.
+  next: Keep what `latest_id` needs of the record on `Sensor` itself, or remove `time_series:` from `Measurement` (agent)
   rule: data.time_series_invalid
   help: https://jadpo.dev/docs/errors/data.time_series_invalid
 
@@ -3518,18 +3518,18 @@ error: `main`'s server doesn't preload `timescaledb`
 ### Reading and dropping by time
 
 A query on a time-series entity is written as any query is. One whose
-condition bounds the time field, such as `Reading.taken_at >= since`,
+condition bounds the time field, such as `Measurement.sampled_at >= since`,
 lets PostgreSQL skip every partition outside it, and the index on the
 time field the migration makes finds the rows within each:
 
-```jadpo check project=readings file=domains/sensing/queries/readings_since.jadpo
-use sensing/entities { Reading, Sensor }
+```jadpo check project=readings file=domains/sensing/queries/measurements_since.jadpo
+use sensing/entities { Measurement, Sensor }
 
 /// A sensor's readings since a time, newest first.
-query readings_since(sensor_id: Sensor.id, since: Reading.taken_at) -> List<Reading> {
-    from: Reading
-    where: Reading.sensor_id == sensor_id and Reading.taken_at >= since
-    order: [Reading.taken_at desc]
+query measurements_since(sensor_id: Sensor.id, since: Measurement.sampled_at) -> List<Measurement> {
+    from: Measurement
+    where: Measurement.sensor_id == sensor_id and Measurement.sampled_at >= since
+    order: [Measurement.sampled_at desc]
     limit: 100
 }
 ```
@@ -3547,38 +3547,38 @@ action add_sensor(name: Sensor.name) -> Sensor {
 }
 ```
 
-```jadpo check project=readings file=domains/sensing/actions/record_reading.jadpo migrate=initial
-use sensing/entities { Reading, Sensor }
+```jadpo check project=readings file=domains/sensing/actions/record_measurement.jadpo migrate=initial
+use sensing/entities { Measurement, Sensor }
 
 /// Keeps one temperature a sensor reported.
-action record_reading(
+action record_measurement(
     sensor: Sensor,
-    taken_at: Reading.taken_at,
-    temperature: Reading.temperature
-) -> Reading {
-    return Reading.create {
+    sampled_at: Measurement.sampled_at,
+    temperature: Measurement.temperature
+) -> Measurement {
+    return Measurement.create {
         set: {
             sensor_id: sensor.id
-            taken_at: taken_at
+            sampled_at: sampled_at
             temperature: temperature
         }
     }
 }
 ```
 
-```jadpo check project=readings file=domains/sensing/actions/record_reading.test.jadpo
-use sensing/entities { Reading, Sensor }
+```jadpo check project=readings file=domains/sensing/actions/record_measurement.test.jadpo
+use sensing/entities { Measurement, Sensor }
 use sensing/actions { add_sensor }
-use sensing/queries { readings_since }
+use sensing/queries { measurements_since }
 
 test "a sensor's readings are kept and read back by time" {
     var sensor: Sensor = add_sensor("Kitchen")
-    var older: Reading = record_reading(sensor, "2026-12-20T08:00:00Z", 19.5degC)
-    var newer: Reading = record_reading(sensor, "2026-12-24T08:00:00Z", 21degC)
-    var recent: List<Reading> = readings_since(sensor.id, "2026-12-23T00:00:00Z")
-    assert recent == [newer]
-    var back: Reading = attempt Reading.get(older.id)
-    assert back == older
+    var first: Measurement = record_measurement(sensor, "2026-12-20T08:00:00Z", 19.5degC)
+    var second: Measurement = record_measurement(sensor, "2026-12-24T08:00:00Z", 21degC)
+    var found: List<Measurement> = measurements_since(sensor.id, "2026-12-23T00:00:00Z")
+    assert found == [second]
+    var kept: Measurement = attempt Measurement.get(first.id)
+    assert kept == first
 }
 ```
 

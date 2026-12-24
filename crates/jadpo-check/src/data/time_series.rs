@@ -213,7 +213,7 @@ fn time_field(
             span,
             "not a field",
             TAKES.to_string(),
-            "Name the `Instant` field the records are kept by, bare: `time: taken_at`".to_string(),
+            "Name the `Instant` field the records are kept by, bare".to_string(),
         ));
         return None;
     };
@@ -365,7 +365,7 @@ fn refusals(
                 field_at("id"),
                 "`supplied: true`",
                 format!(
-                    "A hypertable's primary key holds its time field, so the database keeps `id` and `{time}` unique only together; an `id` Jadpo makes is unique all the same, and one a caller supplies may not be."
+                    "A hypertable's primary key holds its time field, so the database keeps only the pair of `id` and `{time}` unique; an `id` Jadpo makes is unique all the same, and one a caller supplies may not be."
                 ),
                 "Remove `supplied: true` from `id`".to_string(),
             )

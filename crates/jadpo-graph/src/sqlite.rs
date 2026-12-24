@@ -996,6 +996,7 @@ mod tests {
     fn todo() -> Schema {
         let mut table = Table {
             holds: Holds::Entity("Todo".into()),
+            hypertable: None,
             retired: false,
             columns: BTreeMap::new(),
             primary_key: Key {
@@ -1089,6 +1090,7 @@ mod tests {
         let mut schema = todo();
         let mut user = Table {
             holds: Holds::Entity("User".into()),
+            hypertable: None,
             retired: false,
             columns: BTreeMap::new(),
             primary_key: Key {

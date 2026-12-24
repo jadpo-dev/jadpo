@@ -1649,6 +1649,7 @@ mod tests {
         }
         let table = Table {
             holds: Holds::Entity("Todo".into()),
+            hypertable: None,
             retired: false,
             columns,
             primary_key: Key {

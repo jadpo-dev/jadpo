@@ -40,18 +40,19 @@ fn jadpo(cwd: &Path, args: &[&str]) -> Output {
 
 const SENSOR: &str = "use sensing/types { SensorName }\n\n/// A thermometer that reports readings.\nentity Sensor {\n    id: Uuid\n    name: SensorName\n}\n";
 
-const SERIES: &str = "\n    time_series: {\n        time: taken_at\n        partition: 1d\n    }\n";
+const SERIES: &str =
+    "\n    time_series: {\n        time: sampled_at\n        partition: 1d\n    }\n";
 
-/// `Reading`, with `extra` after its fields: a `time_series:` section, or
+/// `Measurement`, with `extra` after its fields: a `time_series:` section, or
 /// nothing.
-fn reading(extra: &str) -> String {
+fn measurement(extra: &str) -> String {
     format!(
-        "use sensing/entities {{ Sensor }}\n\n/// One temperature a sensor reported.\nentity Reading {{\n    id: Uuid\n    sensor_id: Sensor.id {{\n        on_delete: OnDelete.cascade\n    }}\n    taken_at: Instant\n    temperature: Temperature\n{extra}}}\n"
+        "use sensing/entities {{ Sensor }}\n\n/// One temperature a sensor reported.\nentity Measurement {{\n    id: Uuid\n    sensor_id: Sensor.id {{\n        on_delete: OnDelete.cascade\n    }}\n    sampled_at: Instant\n    temperature: Temperature\n{extra}}}\n"
     )
 }
 
 /// A project keeping each sensor's readings, with a test that records two
-/// and reads back those since a time; `series` makes `Reading` a time
+/// and reads back those since a time; `series` makes `Measurement` a time
 /// series.
 fn project(name: &str, series: bool) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("time-series-{name}"));
@@ -65,8 +66,8 @@ fn project(name: &str, series: bool) -> PathBuf {
     write(&root, "domains/sensing/entities/sensor.jadpo", SENSOR);
     write(
         &root,
-        "domains/sensing/entities/reading.jadpo",
-        &reading(if series { SERIES } else { "" }),
+        "domains/sensing/entities/measurement.jadpo",
+        &measurement(if series { SERIES } else { "" }),
     );
     write(
         &root,
@@ -75,18 +76,18 @@ fn project(name: &str, series: bool) -> PathBuf {
     );
     write(
         &root,
-        "domains/sensing/actions/record_reading.jadpo",
-        "use sensing/entities { Reading, Sensor }\n\n/// Keeps one temperature a sensor reported.\naction record_reading(sensor: Sensor, taken_at: Reading.taken_at, temperature: Reading.temperature) -> Reading {\n    return Reading.create {\n        set: {\n            sensor_id: sensor.id\n            taken_at: taken_at\n            temperature: temperature\n        }\n    }\n}\n",
+        "domains/sensing/actions/record_measurement.jadpo",
+        "use sensing/entities { Measurement, Sensor }\n\n/// Keeps one temperature a sensor reported.\naction record_measurement(sensor: Sensor, sampled_at: Measurement.sampled_at, temperature: Measurement.temperature) -> Measurement {\n    return Measurement.create {\n        set: {\n            sensor_id: sensor.id\n            sampled_at: sampled_at\n            temperature: temperature\n        }\n    }\n}\n",
     );
     write(
         &root,
-        "domains/sensing/queries/readings_since.jadpo",
-        "use sensing/entities { Reading, Sensor }\n\n/// A sensor's readings since a time, newest first.\nquery readings_since(sensor_id: Sensor.id, since: Reading.taken_at) -> List<Reading> {\n    from: Reading\n    where: Reading.sensor_id == sensor_id and Reading.taken_at >= since\n    order: [Reading.taken_at desc]\n    limit: 100\n}\n",
+        "domains/sensing/queries/measurements_since.jadpo",
+        "use sensing/entities { Measurement, Sensor }\n\n/// A sensor's readings since a time, newest first.\nquery measurements_since(sensor_id: Sensor.id, since: Measurement.sampled_at) -> List<Measurement> {\n    from: Measurement\n    where: Measurement.sensor_id == sensor_id and Measurement.sampled_at >= since\n    order: [Measurement.sampled_at desc]\n    limit: 100\n}\n",
     );
     write(
         &root,
-        "domains/sensing/actions/record_reading.test.jadpo",
-        "use sensing/actions { add_sensor }\nuse sensing/entities { Reading, Sensor }\nuse sensing/queries { readings_since }\n\ntest \"a sensor's readings are kept and read back by time\" {\n    var sensor: Sensor = add_sensor(\"Kitchen\")\n    var older: Reading = record_reading(sensor, \"2026-12-20T08:00:00Z\", 19.5degC)\n    var newer: Reading = record_reading(sensor, \"2026-12-24T08:00:00Z\", 21degC)\n    var recent: List<Reading> = readings_since(sensor.id, \"2026-12-23T00:00:00Z\")\n    assert recent == [newer]\n    var back: Reading = attempt Reading.get(older.id)\n    assert back == older\n}\n",
+        "domains/sensing/actions/record_measurement.test.jadpo",
+        "use sensing/actions { add_sensor }\nuse sensing/entities { Measurement, Sensor }\nuse sensing/queries { measurements_since }\n\ntest \"a sensor's readings are kept and read back by time\" {\n    var sensor: Sensor = add_sensor(\"Kitchen\")\n    var first: Measurement = record_measurement(sensor, \"2026-12-20T08:00:00Z\", 19.5degC)\n    var second: Measurement = record_measurement(sensor, \"2026-12-24T08:00:00Z\", 21degC)\n    var found: List<Measurement> = measurements_since(sensor.id, \"2026-12-23T00:00:00Z\")\n    assert found == [second]\n    var kept: Measurement = attempt Measurement.get(first.id)\n    assert kept == first\n}\n",
     );
     root
 }
@@ -186,15 +187,17 @@ fn a_migration_makes_the_hypertable_and_the_tests_pass() {
         "{sql}"
     );
     assert!(
-        sql.contains("    CONSTRAINT \"reading_pkey\" PRIMARY KEY (\"id\", \"taken_at\")\n"),
+        sql.contains("    CONSTRAINT \"measurement_pkey\" PRIMARY KEY (\"id\", \"sampled_at\")\n"),
         "{sql}"
     );
     assert!(
-        sql.contains("SELECT create_hypertable('\"reading\"', by_range('taken_at', INTERVAL '1 day'), create_default_indexes => false);\n"),
+        sql.contains("SELECT create_hypertable('\"measurement\"', by_range('sampled_at', INTERVAL '1 day'), create_default_indexes => false);\n"),
         "{sql}"
     );
     assert!(
-        sql.contains("CREATE INDEX \"reading_taken_at_idx\" ON \"reading\" (\"taken_at\");\n"),
+        sql.contains(
+            "CREATE INDEX \"measurement_sampled_at_idx\" ON \"measurement\" (\"sampled_at\");\n"
+        ),
         "{sql}"
     );
     // The hypertable comes before the reference and the index, which
@@ -202,7 +205,7 @@ fn a_migration_makes_the_hypertable_and_the_tests_pass() {
     let made = sql.find("create_hypertable").expect("made");
     assert!(
         made < sql
-            .find("ADD CONSTRAINT \"reading_sensor_id_fkey\"")
+            .find("ADD CONSTRAINT \"measurement_sensor_id_fkey\"")
             .expect("reference")
     );
     let checked = jadpo(&root, &["check"]);
@@ -221,14 +224,14 @@ fn a_migration_makes_the_hypertable_and_the_tests_pass() {
         &[],
     )
     .expect("dimensions");
-    assert_eq!(text(&found), [["reading", "taken_at", "1 day"]]);
+    assert_eq!(text(&found), [["measurement", "sampled_at", "1 day"]]);
     let key = rows(
         &url,
-        "SELECT a.attname::text FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) WHERE i.indrelid = 'reading'::regclass AND i.indisprimary ORDER BY array_position(i.indkey, a.attnum)",
+        "SELECT a.attname::text FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) WHERE i.indrelid = 'measurement'::regclass AND i.indisprimary ORDER BY array_position(i.indkey, a.attnum)",
         &[],
     )
     .expect("key");
-    assert_eq!(text(&key), [["id"], ["taken_at"]]);
+    assert_eq!(text(&key), [["id"], ["sampled_at"]]);
     let tested = jadpo(&root, &["test"]);
     assert_eq!(tested.code, 0, "{}{}", tested.stdout, tested.stderr);
     assert!(
@@ -245,14 +248,14 @@ fn a_table_with_rows_moves_them_into_the_hypertable() {
     assert_eq!(first.code, 0, "{}{}", first.stdout, first.stderr);
     write(
         &root,
-        "domains/sensing/entities/reading.jadpo",
-        &reading(SERIES),
+        "domains/sensing/entities/measurement.jadpo",
+        &measurement(SERIES),
     );
     let second = jadpo(&root, &["migrate", "new", "keep_readings_by_time"]);
     assert_eq!(second.code, 0, "{}{}", second.stdout, second.stderr);
     let (sql, _) = latest_sql(&root);
     assert!(
-        sql.contains("ALTER TABLE \"reading\" DROP CONSTRAINT \"reading_pkey\";\nALTER TABLE \"reading\" ADD CONSTRAINT \"reading_pkey\" PRIMARY KEY (\"id\", \"taken_at\");\n-- moves every row of `reading` into the hypertable's partitions, holding the table locked against reads and writes while it copies them: best applied while the table is quiet\nSELECT create_hypertable('\"reading\"', by_range('taken_at', INTERVAL '1 day'), create_default_indexes => false, migrate_data => true);\n"),
+        sql.contains("ALTER TABLE \"measurement\" DROP CONSTRAINT \"measurement_pkey\";\nALTER TABLE \"measurement\" ADD CONSTRAINT \"measurement_pkey\" PRIMARY KEY (\"id\", \"sampled_at\");\n-- moves every row of `measurement` into the hypertable's partitions, holding the table locked against reads and writes while it copies them: best applied while the table is quiet\nSELECT create_hypertable('\"measurement\"', by_range('sampled_at', INTERVAL '1 day'), create_default_indexes => false, migrate_data => true);\n"),
         "{sql}"
     );
     assert!(
@@ -282,7 +285,7 @@ fn a_table_with_rows_moves_them_into_the_hypertable() {
     .expect("a sensor");
     rows(
         &url,
-        "INSERT INTO reading (id, sensor_id, taken_at, temperature) SELECT gen_random_uuid(), '0190a000-0000-7000-8000-000000000001', timestamptz '2026-12-01T00:00:00Z' + n * interval '1 day', 290.15 FROM generate_series(0, 9) AS n",
+        "INSERT INTO measurement (id, sensor_id, sampled_at, temperature) SELECT gen_random_uuid(), '0190a000-0000-7000-8000-000000000001', timestamptz '2026-12-01T00:00:00Z' + n * interval '1 day', 290.15 FROM generate_series(0, 9) AS n",
         &[],
     )
     .expect("rows");
@@ -291,7 +294,7 @@ fn a_table_with_rows_moves_them_into_the_hypertable() {
     assert_eq!(applied.code, 0, "{}{}", applied.stdout, applied.stderr);
     let counted = rows(
         &url,
-        "SELECT (SELECT count(*)::int FROM reading), (SELECT count(*)::int FROM timescaledb_information.chunks WHERE hypertable_name = 'reading')",
+        "SELECT (SELECT count(*)::int FROM measurement), (SELECT count(*)::int FROM timescaledb_information.chunks WHERE hypertable_name = 'measurement')",
         &[],
     )
     .expect("counted");
@@ -304,23 +307,23 @@ fn a_new_partition_applies_to_later_partitions() {
     assert_eq!(jadpo(&root, &["migrate", "new", "initial"]).code, 0);
     write(
         &root,
-        "domains/sensing/entities/reading.jadpo",
-        &reading(&SERIES.replace("partition: 1d", "partition: 6h")),
+        "domains/sensing/entities/measurement.jadpo",
+        &measurement(&SERIES.replace("partition: 1d", "partition: 6h")),
     );
     let second = jadpo(&root, &["migrate", "new", "finer_partitions"]);
     assert_eq!(second.code, 0, "{}{}", second.stdout, second.stderr);
     let (sql, _) = latest_sql(&root);
     assert!(
         sql.ends_with(
-            "-- store: main\nSELECT set_chunk_time_interval('\"reading\"', INTERVAL '6 hours');\n"
+            "-- store: main\nSELECT set_chunk_time_interval('\"measurement\"', INTERVAL '6 hours');\n"
         ),
         "{sql}"
     );
     // The same span written another way is no change.
     write(
         &root,
-        "domains/sensing/entities/reading.jadpo",
-        &reading(&SERIES.replace("partition: 1d", "partition: 360m")),
+        "domains/sensing/entities/measurement.jadpo",
+        &measurement(&SERIES.replace("partition: 1d", "partition: 360m")),
     );
     let checked = jadpo(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}{}", checked.stdout, checked.stderr);
@@ -334,7 +337,7 @@ fn a_new_partition_applies_to_later_partitions() {
     assert_eq!(applied.code, 0, "{}{}", applied.stdout, applied.stderr);
     let found = rows(
         &url,
-        "SELECT time_interval::text FROM timescaledb_information.dimensions WHERE hypertable_name = 'reading'",
+        "SELECT time_interval::text FROM timescaledb_information.dimensions WHERE hypertable_name = 'measurement'",
         &[],
     )
     .expect("dimensions");
@@ -347,14 +350,14 @@ fn removing_a_time_series_or_changing_its_time_is_refused() {
     assert_eq!(jadpo(&root, &["migrate", "new", "initial"]).code, 0);
     write(
         &root,
-        "domains/sensing/entities/reading.jadpo",
-        &reading(""),
+        "domains/sensing/entities/measurement.jadpo",
+        &measurement(""),
     );
     let found = rules(&root);
     assert!(
         found.contains(&(
             "data.time_series_invalid".to_string(),
-            "`Reading` is no longer a time-series entity".to_string()
+            "`Measurement` is no longer a time-series entity".to_string()
         )),
         "{found:?}"
     );
@@ -369,19 +372,19 @@ fn removing_a_time_series_or_changing_its_time_is_refused() {
     );
     write(
         &root,
-        "domains/sensing/entities/reading.jadpo",
-        &reading(SERIES)
+        "domains/sensing/entities/measurement.jadpo",
+        &measurement(SERIES)
             .replace(
-                "    taken_at: Instant\n",
-                "    taken_at: Instant\n    received_at: Instant\n",
+                "    sampled_at: Instant\n",
+                "    sampled_at: Instant\n    received_at: Instant\n",
             )
-            .replace("time: taken_at", "time: received_at"),
+            .replace("time: sampled_at", "time: received_at"),
     );
     let found = rules(&root);
     assert!(
         found.contains(&(
             "data.time_series_invalid".to_string(),
-            "`Reading` would be kept by `received_at` instead of `taken_at`".to_string()
+            "`Measurement` would be kept by `received_at` instead of `sampled_at`".to_string()
         )),
         "{found:?}"
     );
@@ -419,69 +422,69 @@ fn each_thing_a_hypertable_can_t_keep_is_refused_where_it_is_written() {
     let cases: [(&str, &str, &str, &str); 11] = [
         (
             "no-time",
-            "domains/sensing/entities/reading.jadpo",
-            "time: taken_at\n",
-            "`Reading`'s `time_series:` has no `time:`",
+            "domains/sensing/entities/measurement.jadpo",
+            "time: sampled_at\n",
+            "`Measurement`'s `time_series:` has no `time:`",
         ),
         (
             "optional-time",
-            "domains/sensing/entities/reading.jadpo",
-            "taken_at: Instant\n",
-            "`Reading.taken_at` can be `none`",
+            "domains/sensing/entities/measurement.jadpo",
+            "sampled_at: Instant\n",
+            "`Measurement.sampled_at` can be `none`",
         ),
         (
             "not-a-time",
-            "domains/sensing/entities/reading.jadpo",
-            "time: taken_at",
-            "`Reading.temperature` isn't a time to keep records by",
+            "domains/sensing/entities/measurement.jadpo",
+            "time: sampled_at",
+            "`Measurement.temperature` isn't a time to keep records by",
         ),
         (
             "partition",
-            "domains/sensing/entities/reading.jadpo",
+            "domains/sensing/entities/measurement.jadpo",
             "partition: 1d",
-            "`Reading`'s `partition:` must be a time from `1h` to `365d`",
+            "`Measurement`'s `partition:` must be a time from `1h` to `365d`",
         ),
         (
             "supplied",
-            "domains/sensing/entities/reading.jadpo",
+            "domains/sensing/entities/measurement.jadpo",
             "    id: Uuid\n",
-            "`Reading` is a time-series entity whose `id` callers supply",
+            "`Measurement` is a time-series entity whose `id` callers supply",
         ),
         (
             "unique",
-            "domains/sensing/entities/reading.jadpo",
+            "domains/sensing/entities/measurement.jadpo",
             "    temperature: Temperature\n",
-            "`Reading`'s unique rule `one_per_sensor` doesn't hold `taken_at`",
+            "`Measurement`'s unique rule `one_per_sensor` doesn't hold `sampled_at`",
         ),
         (
             "reference",
             "domains/sensing/entities/sensor.jadpo",
             "    name: SensorName\n",
-            "`Sensor.latest_id` refers to `Reading`, a time-series entity",
+            "`Sensor.latest_id` refers to `Measurement`, a time-series entity",
         ),
         (
             "audit",
-            "domains/sensing/entities/reading.jadpo",
+            "domains/sensing/entities/measurement.jadpo",
             "    temperature: Temperature\n",
-            "`Reading` is a time-series entity with an `audit:`",
+            "`Measurement` is a time-series entity with an `audit:`",
         ),
         (
             "total",
             "domains/sensing/entities/sensor.jadpo",
             "    name: SensorName\n",
-            "`Sensor.readings` totals `Reading`, a time-series entity",
+            "`Sensor.readings` totals `Measurement`, a time-series entity",
         ),
         (
             "redis",
-            "domains/sensing/entities/reading.jadpo",
+            "domains/sensing/entities/measurement.jadpo",
             "    temperature: Temperature\n",
-            "`Reading` is a time-series entity in `cache`, which is a Redis connection",
+            "`Measurement` is a time-series entity in `cache`, which is a Redis connection",
         ),
         (
             "update",
-            "domains/sensing/actions/record_reading.jadpo",
+            "domains/sensing/actions/record_measurement.jadpo",
             "",
-            "`Reading.update` changes `Reading.taken_at`, the time its records are kept by",
+            "`Measurement.update` changes `Measurement.sampled_at`, the time its records are kept by",
         ),
     ];
     for (name, file, find, message) in cases {
@@ -490,7 +493,7 @@ fn each_thing_a_hypertable_can_t_keep_is_refused_where_it_is_written() {
         let was = fs::read_to_string(&path).expect("file");
         let now = match name {
             "no-time" => was.replace(find, ""),
-            "optional-time" => was.replace(find, "taken_at: Instant?\n"),
+            "optional-time" => was.replace(find, "sampled_at: Instant?\n"),
             "not-a-time" => was.replace(find, "time: temperature"),
             "partition" => was.replace(find, "partition: 30m"),
             "supplied" => was.replace(find, "    id: Uuid {\n        supplied: true\n    }\n"),
@@ -499,25 +502,24 @@ fn each_thing_a_hypertable_can_t_keep_is_refused_where_it_is_written() {
                 "    temperature: Temperature\n\n    unique: {\n        one_per_sensor: [sensor_id, temperature]\n    }\n",
             ),
             "reference" => format!(
-                "use sensing/entities {{ Reading }}\n{}",
+                "use sensing/entities {{ Measurement }}\n{}",
                 was.replace(
                     find,
-                    "    name: SensorName\n    latest_id: Reading.id? {\n        on_delete: OnDelete.cleared\n    }\n",
+                    "    name: SensorName\n    latest_id: Measurement.id? {\n        on_delete: OnDelete.cleared\n    }\n",
                 )
             ),
             "audit" => was.replace(find, "    temperature: Temperature\n\n    audit: {}\n"),
             "total" => {
                 write(
                     &root,
-                    "domains/sensing/types/reading_count.jadpo",
-                    "/// How many readings a sensor has reported.\ntype ReadingCount = Int {\n    min: 0\n}\n",
+                    "domains/sensing/types/measurement_count.jadpo",
+                    "/// How many readings a sensor has reported.\ntype MeasurementCount = Int {\n    min: 0\n}\n",
                 );
                 format!(
-                    "use sensing/entities {{ Reading }}\nuse sensing/types {{ ReadingCount }}\n{}",
-                    was.replace("use sensing/types { SensorName }\n", "use sensing/types { SensorName }\n")
-                        .replace(
+                    "use sensing/entities {{ Measurement }}\nuse sensing/types {{ MeasurementCount }}\n{}",
+                    was.replace(
                             find,
-                            "    name: SensorName\n    readings: ReadingCount {\n        total: count(Reading.sensor_id)\n    }\n",
+                            "    name: SensorName\n    readings: MeasurementCount {\n        total: count(Measurement.sensor_id)\n    }\n",
                         )
                 )
             }
@@ -531,7 +533,7 @@ fn each_thing_a_hypertable_can_t_keep_is_refused_where_it_is_written() {
                 was.replace(find, "    temperature: Temperature\n\n    store: cache\n    expires_after: 1d\n")
             }
             _ => format!(
-                "{was}\n/// Moves a reading to another time.\naction retime_reading(reading: Reading, taken_at: Reading.taken_at) -> Reading {{\n    return Reading.update(reading) {{\n        set: {{\n            taken_at: taken_at\n        }}\n    }}\n}}\n"
+                "{was}\n/// Moves a reading to another time.\naction retime_measurement(reading: Measurement, sampled_at: Measurement.sampled_at) -> Measurement {{\n    return Measurement.update(reading) {{\n        set: {{\n            sampled_at: sampled_at\n        }}\n    }}\n}}\n"
             ),
         };
         assert_ne!(was, now, "{name}");

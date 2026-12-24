@@ -2933,6 +2933,7 @@ mod tests {
     fn schema(columns: &[(&str, &str, bool, bool)]) -> Schema {
         let mut table = Table {
             holds: Holds::Entity("Todo".into()),
+            hypertable: None,
             retired: false,
             columns: BTreeMap::new(),
             primary_key: Key {
@@ -3323,6 +3324,7 @@ mod tests {
                 "jadpo_files".into(),
                 Table {
                     holds: Holds::System("files".into()),
+                    hypertable: None,
                     retired: false,
                     columns: BTreeMap::new(),
                     primary_key: Key {

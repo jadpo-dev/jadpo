@@ -2055,22 +2055,22 @@ deleting its rows one by one. Here a sensor's readings are kept for 90
 days:
 
 ```jadpo fragment
-// domains/sensing/entities/reading.jadpo
-entity Reading {
+// domains/sensing/entities/measurement.jadpo
+entity Measurement {
     id: Uuid
     sensor_id: Sensor.id {
         on_delete: OnDelete.cascade
     }
-    taken_at: Instant
+    sampled_at: Instant
     temperature: Celsius
 
     time_series: {
-        time: taken_at
+        time: sampled_at
         partition: 1d
     }
     retention: {
         after: config.reading_retention
-        since: taken_at
+        since: sampled_at
     }
 }
 ```
