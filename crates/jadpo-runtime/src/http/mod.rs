@@ -1954,11 +1954,20 @@ async fn run_with_caller(
         }
         match (key, &route.keys) {
             (Some(key), Some(store)) => {
+                // An anonymous caller's secrets are told apart however the
+                // app is set up, since every such caller shares one scope.
+                let secrets = idempotency::secrets_key(ctx, scope == idempotency::ANONYMOUS);
                 guard = Some(Guard {
                     store: store.clone(),
                     scope,
                     key,
-                    digest: idempotency::digest(codecs, route, &params, input.as_ref()),
+                    digest: idempotency::digest(
+                        codecs,
+                        route,
+                        &params,
+                        input.as_ref(),
+                        secrets.as_ref(),
+                    ),
                     at: ctx.now(),
                 });
             }
