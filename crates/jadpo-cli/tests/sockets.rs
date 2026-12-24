@@ -127,7 +127,7 @@ entity Lamp {
     on: Bool
     reports: Int
     online: Bool
-    socket_id: Uuid?
+    socket_id: SocketId?
     closes: Int
     last_close: Int
 
@@ -152,12 +152,12 @@ entity Lamp {
         "/// Whether a lamp is connected, and how its sockets closed.\ntype LampPresence = Output {\n    online: Bool\n    closes: Int\n    last_close: Int\n}\n",
     ),
     (
-        "domains/devices/queries/lamp_presence.jadpo",
+        "domains/devices/queries/presence_of.jadpo",
         "use devices/entities { Lamp, LampNotFound }
 use devices/types { LampPresence }
 
 /// Whether a lamp is connected, and how its sockets closed.
-query lamp_presence(lamp_id: Lamp.id) fails LampNotFound -> LampPresence {
+query presence_of(lamp_id: Lamp.id) fails LampNotFound -> LampPresence {
     from: Lamp
     where: Lamp.id == lamp_id
     missing: LampNotFound
@@ -169,7 +169,7 @@ query lamp_presence(lamp_id: Lamp.id) fails LampNotFound -> LampPresence {
         "use devices/entities { Lamp, LampNotFound }
 
 /// Marks a lamp connected, through the socket it just opened.
-action mark_online(lamp_id: Lamp.id, socket_id: Uuid) fails LampNotFound -> Unit {
+action mark_online(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> Unit {
     attempt Lamp.update(lamp_id) {
         set: {
             online: true
@@ -185,7 +185,7 @@ action mark_online(lamp_id: Lamp.id, socket_id: Uuid) fails LampNotFound -> Unit
 
 /// Counts a closed socket, and marks the lamp gone unless it has opened
 /// a newer one since.
-action mark_offline(lamp_id: Lamp.id, socket_id: Uuid, close: SocketClose) fails LampNotFound -> Unit {
+action mark_offline(lamp_id: Lamp.id, socket_id: SocketId, close: SocketClose) fails LampNotFound -> Unit {
     var lamp: Lamp = attempt Lamp.update(lamp_id) {
         set: {
             closes: Lamp.closes + 1
@@ -257,6 +257,7 @@ action add_lamp(hub: Principal.service) -> LampAdded {
             on: false
             reports: 0
             online: false
+            socket_id: none
             closes: 0
             last_close: 0
         }
@@ -329,7 +330,7 @@ routes Hubs {
         "use devices/entities { Lamp }
 use devices/types { LampAdded, LampPresence, LampReport, LampState }
 use devices/actions { add_lamp, mark_offline, mark_online, record_report }
-use devices/queries { lamp_presence }
+use devices/queries { presence_of }
 
 /// Lamps, and each one's live connection.
 routes Lamps {
@@ -346,7 +347,7 @@ routes Lamps {
     GET /{lamp: Lamp.id}/presence {
         authentication: RouteAuthentication.none
         output: LampPresence
-        run: lamp_presence(lamp)
+        run: presence_of(lamp)
     }
 
     /// A lamp reports its state as it changes, and hears each report's

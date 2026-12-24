@@ -326,7 +326,7 @@ impl Reader<'_> {
     ) -> Option<Result<(ArgRoot, Ty), ()>> {
         let refused = match root {
             jadpo_std::http::SOCKET_ID => {
-                return Some(Ok((ArgRoot::SocketId, Ty::Prim(Prim::Uuid))));
+                return Some(Ok((ArgRoot::SocketId, Ty::Prim(Prim::SocketId))));
             }
             jadpo_std::http::SOCKET_CLOSE_ARG if hook == Hook::Closed => {
                 return Some(Ok((

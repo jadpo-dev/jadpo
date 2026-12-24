@@ -247,11 +247,11 @@ fn a_sockets_output_is_what_its_action_returns() {
 const HOOKS: [(&str, &str); 2] = [
     (
         "domains/devices/actions/mark_online.jadpo",
-        "use devices/entities { Lamp, LampNotFound }\n\n/// Marks a lamp connected.\naction mark_online(lamp_id: Lamp.id) fails LampNotFound -> Unit {\n    attempt Lamp.update(lamp_id) {\n        set: {\n            on: true\n        }\n    }\n}\n",
+        "use devices/entities { Lamp, LampNotFound }\n\n/// Marks a lamp connected.\naction mark_online(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> Unit {\n    attempt Lamp.update(lamp_id) {\n        set: {\n            on: true\n        }\n    }\n}\n",
     ),
     (
         "domains/devices/actions/mark_offline.jadpo",
-        "use devices/entities { Lamp, LampNotFound }\n\n/// Marks a lamp gone, unless it closed cleanly.\naction mark_offline(lamp_id: Lamp.id, close: SocketClose) fails LampNotFound -> Unit {\n    attempt Lamp.update(lamp_id) {\n        set: {\n            on: close.code == 1000 and close.reason == \"\"\n        }\n    }\n}\n",
+        "use devices/entities { Lamp, LampNotFound }\n\n/// Marks a lamp gone, unless it closed cleanly.\naction mark_offline(lamp_id: Lamp.id, socket_id: SocketId, close: SocketClose) fails LampNotFound -> Unit {\n    attempt Lamp.update(lamp_id) {\n        set: {\n            on: close.code == 1000 and close.reason == \"\"\n        }\n    }\n}\n",
     ),
 ];
 
@@ -275,16 +275,25 @@ fn hook_problems(hooks: &str) -> Vec<String> {
 /// placeholders and the socket's id, and `closed:` with how it ended.
 #[test]
 fn opened_and_closed_run_actions_with_the_socket_s_id_and_its_close() {
-    let both = "        opened: mark_online(lamp)\n        closed: mark_offline(lamp, close)\n";
+    let both = "        opened: mark_online(lamp, socket_id)\n        closed: mark_offline(lamp, socket_id, close)\n";
     assert_eq!(hook_problems(both), NONE);
     // The same action for both.
     assert_eq!(
-        hook_problems("        opened: mark_online(lamp)\n        closed: mark_online(lamp)\n"),
+        hook_problems(
+            "        opened: mark_online(lamp, socket_id)\n        closed: mark_online(lamp, socket_id)\n"
+        ),
         NONE
+    );
+    // `socket_id` is a `SocketId`, which only a `SocketId` takes.
+    let found = hook_problems("        opened: record_report(lamp, socket_id)\n");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("type.mismatch: `input` takes `LampReport`, not `SocketId`"),
+        "{found:?}"
     );
     // `socket_id` is a socket's own: a `POST` has none.
     let post = "use devices/entities { Lamp }\nuse devices/actions { mark_online }\n\n/// Lamps.\nroutes Online {\n    prefix: /online\n\n    /// Marks a lamp online.\n    POST /{lamp: Lamp.id} {\n        run: mark_online(lamp, socket_id)\n    }\n}\n";
-    let socket = hooked("        closed: mark_offline(lamp, close)\n");
+    let socket = hooked("        closed: mark_offline(lamp, socket_id, close)\n");
     let mut files: Vec<(&str, &str)> = HOOKS.to_vec();
     files.push(("domains/devices/routes/online.jadpo", post));
     files.push((ROUTE_PATH, &socket));
@@ -319,7 +328,7 @@ fn opened_and_closed_are_actions_that_take_no_message() {
             format!("{label}'s `closed:` passes `input`, but no message comes with it"),
         ),
         (
-            "        opened: mark_offline(lamp, close)\n",
+            "        opened: mark_offline(lamp, socket_id, close)\n",
             format!("{label}'s `opened:` passes `close`, but the socket hasn't ended"),
         ),
     ] {

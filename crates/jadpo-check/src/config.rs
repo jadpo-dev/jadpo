@@ -848,7 +848,8 @@ impl Reader<'_> {
             | Prim::SignInCode
             | Prim::SignInToken
             | Prim::PresentationText
-            | Prim::RecordVersion => {
+            | Prim::RecordVersion
+            | Prim::SocketId => {
                 return Err(format!(
                     "`{}` is made by the runtime, not read from a deployment.",
                     base.name()

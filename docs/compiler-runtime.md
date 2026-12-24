@@ -7030,7 +7030,9 @@ and gives an opaque `TestSocket`; `.send` is `Callee::SocketSend`,
 `http::socket_test` and `http::socket_send` in both executors, the second
 making a message's request from the socket's record. `opened:` and
 `closed:` are read as `run:` is, with `ArgRoot::SocketId` and
-`ArgRoot::Close` for `socket_id` and `close`, into `RouteModel::opened`
+`ArgRoot::Close` for `socket_id` and `close`, typed `Builtin::SocketId`
+(a meaning built on `Uuid`, held as `Value::Uuid` and kept in a `uuid`
+column) and the built-in record `SocketClose`, into `RouteModel::opened`
 and `closed`, and lowered to `RoutePlan::opened` and `closed`
 (`SocketHook`). The upgrade gives the socket an id from `Ctx::new_id`
 and keeps the caller it signed in (`Opened::caller`); the host runs

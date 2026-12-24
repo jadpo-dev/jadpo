@@ -2052,7 +2052,7 @@ entity Lamp {
     }
     on: Bool
     online: Bool
-    socket_id: Uuid?
+    socket_id: SocketId?
 
     policy: {
         create: [hub_id]
@@ -2097,7 +2097,7 @@ action record_report(lamp_id: Lamp.id, input: LampReport) fails LampNotFound -> 
 use devices/entities { Lamp, LampNotFound }
 
 /// Marks a lamp connected, through the socket it just opened.
-action mark_online(lamp_id: Lamp.id, socket_id: Uuid) fails LampNotFound -> Unit {
+action mark_online(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> Unit {
     attempt Lamp.update(lamp_id) {
         set: {
             online: true
@@ -2111,7 +2111,7 @@ action mark_online(lamp_id: Lamp.id, socket_id: Uuid) fails LampNotFound -> Unit
 use devices/entities { Lamp, LampNotFound }
 
 /// Marks a lamp gone, unless it has opened a newer socket since.
-action mark_offline(lamp_id: Lamp.id, socket_id: Uuid) fails LampNotFound -> Unit {
+action mark_offline(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> Unit {
     var lamp: Lamp = attempt Lamp.get(lamp_id)
     if (lamp.socket_id == socket_id) {
         attempt Lamp.update(lamp.id) {
