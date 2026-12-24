@@ -55,8 +55,8 @@ it in `app.jadpo`.
 | The surface | `surface.jadpo_record`, generated and readable, pointing at each file; `jadpo package show` |
 | Connecting | `connections:` in `app.jadpo`; built-in drivers are configured there, never packaged |
 | Calling | `couriers.bookings.create(request)` and package actions such as `stripe.start_subscription(...)`, from actions only, failures mapped at the call |
-| [Decoding](#decoding) ▲ partly | The package declares how values are written on the wire; the runtime decodes; the app translates |
-| [Quantities and money sent as bare numbers](#quantities-and-money-sent-as-bare-numbers) ○ not built | A quantity as a number in the unit `unit:` names; money as a decimal number of major units, never rounded |
+| [Decoding](#decoding) | The package declares how values are written on the wire; the runtime decodes; the app translates |
+| [Quantities and money sent as bare numbers](#quantities-and-money-sent-as-bare-numbers) | A quantity as a number in the unit `unit:` names; money as a decimal number of major units, never rounded |
 | Package code | No state; package actions call only their own API; events only about the outside world; polls |
 | Several calls in order | Each step recorded before it is sent, replayed on a rerun, stopped as `diverged` on any difference |
 | Receiving | Webhooks, replies, handshakes and queues, each arriving as an event |
@@ -4076,17 +4076,11 @@ A field names one of these sixteen built-in encodings with `wire:`:
 | `Wire.minor_units` | `Money` whose type fixes its `currency:` | A whole number of the currency's minor units: `1250` |
 | `Wire.xml_text` | One value, in a reply its provider takes as XML | The value as its element's text rather than an attribute ([Replies in XML](#replies-in-xml)) |
 
-> The encodings for a quantity, money in major units, a `Bool`, a
-> `Duration`, a `Percentage` and a `LocalTime`, and a fraction in
-> `Wire.unix_seconds`, aren't built yet
-> ([What is built](#what-is-built)).
-
 Devices and many services send readings as bare numbers. A thermostat
-that reports `{"ts": 1792400400, "temp_c": 21.5, "heating": 1,
+that reports `{"ts": 1792400400.25, "temp_c": 21.5, "heating": 1,
 "battery": 85}` is read with no code of the package's own:
 
-```jadpo fragment
-// shared/providers/acme_heating/v1/types/room_reading.jadpo
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/room_reading.jadpo
 /// What a thermostat reports about its room.
 public type RoomReading = Object {
     taken_at: Instant {
@@ -4105,15 +4099,17 @@ public type RoomReading = Object {
         wire: Wire.percent
     }
 }
+```
 
-// shared/providers/acme_heating/v1/types/room_temperature.jadpo
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/room_temperature.jadpo
 /// A room's temperature, as far as a thermostat can read it.
 public type RoomTemperature = Temperature {
     min: -20degC
     max: 50degC
 }
+```
 
-// shared/providers/acme_heating/v1/types/battery_level.jadpo
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/battery_level.jadpo
 /// How much charge a thermostat's battery has left.
 public type BatteryLevel = Percentage {
     min: 0%
@@ -4121,7 +4117,127 @@ public type BatteryLevel = Percentage {
 }
 ```
 
-The app's code sees a `RoomTemperature` of 21.5 °C, `heating` as `true`
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/recordings/rooms.latest.json
+{
+  "ts": 1792400400.25,
+  "temp_c": 21.5,
+  "heating": 1,
+  "battery": 85
+}
+```
+
+```jadpo check project=wr1-readings file=domains/home/actions/reading_of.jadpo hidden
+use app { heating }
+use shared/providers/acme_heating
+
+/// What a room's thermostat last read.
+action reading_of(room: AcmeHeating.RoomRef) -> AcmeHeating.RoomReading {
+    return heating.rooms.latest(
+        AcmeHeating.RoomLookup {
+            room: room
+        }
+    )
+}
+```
+
+```jadpo check project=wr1-readings file=domains/home/actions/reading_of.test.jadpo hidden
+use app { heating }
+use shared/providers/acme_heating
+
+test "a reading comes back in its own units" {
+    fakes: {
+        heating.rooms.latest: [
+            AcmeHeating.RoomReading {
+                taken_at: "2026-10-19T09:00:00.250Z"
+                temperature: 70.1degF
+                heating: true
+                battery: 85%
+            }
+        ]
+    }
+    var reading: AcmeHeating.RoomReading = reading_of("lounge")
+    assert reading.temperature == 70.1degF
+    assert reading.heating
+    assert reading.battery == 85%
+}
+```
+
+```jadpo check project=wr1-readings file=app.jadpo hidden
+application {
+    connections: {
+        heating: {
+            package: AcmeHeating.v1
+            domains: [home]
+            credential: config.heating_api_key
+            environment: config.heating_environment
+        }
+    }
+}
+```
+
+```jadpo check project=wr1-readings file=config.jadpo hidden
+config {
+    heating_api_key: Text {
+        secret: true
+    }
+    heating_environment: ProviderEnvironment {
+        default: ProviderEnvironment.sandbox
+    }
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/package.jadpo hidden
+/// Acme Heating's thermostat API.
+package AcmeHeating.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/provider.jadpo hidden
+/// Acme Heating's thermostat API.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://api.acme-heating.example"
+        sandbox: "https://sandbox.acme-heating.example"
+    }
+    credential: CredentialScheme.bearer
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/resources/rooms.jadpo hidden
+public resource rooms {
+    latest: {
+        method: HttpMethod.get
+        path: "/v1/rooms/{room}"
+        input: RoomLookup
+        output: RoomReading
+        changes: false
+        source: PackageSource.written
+    }
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/room_lookup.jadpo hidden
+/// Which room to read.
+public type RoomLookup = Object {
+    room: RoomRef {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/room_ref.jadpo hidden
+/// The thermostat's name for a room.
+public type RoomRef = Text {
+    max_length: 40
+}
+```
+
+The recording is the thermostat's answer as it sent it, which `jadpo
+test` decodes whole. The app's code sees a reading taken a quarter of a
+second after 09:00, a `RoomTemperature` of 21.5 °C, `heating` as `true`
 and a battery at 85%. It never sees the provider's numbers, and an app's
 own clients get each value as the contract sends it. How a quantity's
 unit and money's places are read is under
@@ -4560,8 +4676,6 @@ This is the detail behind two of [the built-in encodings](#the-built-in-encoding
 a quantity a provider sends as a number in some unit, and money it sends
 as a decimal number of pounds, euros or dollars.
 
-> Neither is built yet ([What is built](#what-is-built)).
-
 ### A quantity in a named unit: `unit:`
 
 A provider that sends a quantity as a bare number always means some unit:
@@ -4621,6 +4735,36 @@ none for `Currency.jpy`, three for `Currency.bhd`.
   limit the fault `max`.
 - **Writing** sends exactly the currency's places: `12.50`, `500` for
   yen, as a JSON number or as text.
+
+So a tariff's `"unit_price": 0.245` is refused, and `0.24` is 24p:
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/tariff.jadpo
+/// What the thermostat's energy tariff charges.
+public type Tariff = Object {
+    unit_price: TariffPrice {
+        wire: Wire.number
+    }
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/tariff_price.jadpo
+/// A price in pounds.
+public type TariffPrice = Money {
+    currency: Currency.gbp
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/resources/tariffs.jadpo hidden
+public resource tariffs {
+    current: {
+        method: HttpMethod.get
+        path: "/v1/tariff"
+        output: Tariff
+        changes: false
+        source: PackageSource.written
+    }
+}
+```
 
 `Wire.number` or `Wire.text` on money whose type doesn't fix its
 currency is `package.wire_invalid`, since the places it may have depend
@@ -9754,7 +9898,7 @@ package's own decoders, which fields are decoded, and how `retry:` and
   contract writes a `Decimal` as text and reads no number for one, so
   without `number` a provider sending `2.50` could not be read at all,
   not even by a package's own decoder.
-- **How the newer encodings read and write** (not built yet).
+- **How the newer encodings read and write.**
   `unix_seconds` reads a fraction of a second, kept to the millisecond an
   `Instant` holds, any finer places dropped toward the earlier time, and
   writes whole seconds as it always has. `seconds` reads up to three
@@ -11922,7 +12066,7 @@ package's name, as its types are.
 | [Packages from other Jadpo apps](#packages-from-other-jadpo-apps): `add` in one step, `update` making one again, `jadpo check`'s alert when one is out of date and the called app's report of the calls a change breaks | Built. |
 | Provider calls, decoding, `wire_parts:` and retries | Built, with the provider's request ID from `request_id_header:` on each call's span ([How provider calls are made](#how-provider-calls-are-made)). |
 | A provider's failures read by `wire_status:` and `wire_name:` ([A provider's failures](#a-providers-failures)) | Built. |
-| Encodings for quantities, money in major units, `Bool`, durations, percentages and `LocalTime` ([The built-in encodings](#the-built-in-encodings-wire)) | Not built yet: `Wire.number` and `Wire.text` with `unit:` on a quantity, on `Money` whose type fixes its currency and on a `Bool`; `Wire.seconds`, `Wire.milliseconds`, `Wire.percent`, `Wire.decimal_fraction` and `Wire.hours_minutes`; and a fraction of a second read by `Wire.unix_seconds`. |
+| Encodings for quantities, money in major units, `Bool`, durations, percentages and `LocalTime` ([The built-in encodings](#the-built-in-encodings-wire)) | Built: `Wire.number` and `Wire.text` with `unit:` on a quantity, on `Money` whose type fixes its currency, in major units and refusing more places than the currency has as `too_many_places`, and on a `Bool`; `Wire.seconds`, `Wire.milliseconds`, `Wire.percent`, `Wire.decimal_fraction` and `Wire.hours_minutes`; a fraction of a second read by `Wire.unix_seconds`; each value read checked against its type's `min:` and `max:`; on a call's input, its answer and a webhook's event, interpreted and compiled ([Quantities and money sent as bare numbers](#quantities-and-money-sent-as-bare-numbers)). |
 | Walking a list operation's pages with `batches.each` or a file helper's write ([Pages of results](#pages-of-results)) | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Jobs and events](12-jobs-and-events.md#items-that-make-outside-calls)). |
 | No transaction open during a call, and several changing calls in one action | Built. |
 | Fakes, recordings and provider calls faked in development | Built. |

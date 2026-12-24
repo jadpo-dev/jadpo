@@ -1363,20 +1363,42 @@ impl<'t> Codecs<'t> {
             return contract;
         };
         let coding = match coding {
-            jadpo_graph::FieldCoding::Encoding(name) => {
-                let Some(encoding) = jadpo_std::provider::WireEncoding::from_name(&name) else {
+            jadpo_graph::FieldCoding::Encoding { name, unit } => {
+                use jadpo_std::Builtin;
+                use jadpo_std::provider::{WireEncoding, WireHeld};
+                let Some(encoding) = WireEncoding::from_name(&name) else {
                     return contract;
                 };
-                // An amount sent in minor units is in its type's one
-                // currency.
-                let currency = (encoding == jadpo_std::provider::WireEncoding::MinorUnits)
-                    .then(|| {
-                        let (_, rules) = self.types.chain(&ty)?;
-                        merge(&rules).currency.and_then(jadpo_std::money::code)
-                    })
-                    .flatten()
-                    .map(str::to_string);
-                jadpo_std::http::WireCoding::Encoding { encoding, currency }
+                // What the field holds where the encoding alone doesn't
+                // say how it is read (chunk WR1): a quantity's unit, the
+                // one currency an amount of money is in, or a `Bool`.
+                let chain = self.types.chain(&ty);
+                let currency = || {
+                    let (_, rules) = chain.as_ref()?;
+                    merge(rules)
+                        .currency
+                        .and_then(jadpo_std::money::code)
+                        .map(str::to_string)
+                };
+                let held = match (encoding, chain.as_ref().map(|(builtin, _)| *builtin)) {
+                    (WireEncoding::MinorUnits, _)
+                    | (WireEncoding::Number | WireEncoding::Text, Some(Builtin::Money)) => {
+                        WireHeld::Money {
+                            currency: currency().unwrap_or_default(),
+                        }
+                    }
+                    (WireEncoding::Number | WireEncoding::Text, Some(Builtin::Bool)) => {
+                        WireHeld::Bool
+                    }
+                    (WireEncoding::Number | WireEncoding::Text, Some(Builtin::Quantity(kind))) => {
+                        match unit {
+                            Some(unit) => WireHeld::Quantity { kind, unit },
+                            None => return contract,
+                        }
+                    }
+                    _ => WireHeld::Own,
+                };
+                jadpo_std::http::WireCoding::Encoding { encoding, held }
             }
             jadpo_graph::FieldCoding::Parts { standard, parts } => {
                 jadpo_std::http::WireCoding::Parts { standard, parts }

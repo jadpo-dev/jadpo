@@ -68,8 +68,13 @@ pub struct VariantDef {
 /// declaration check holds it to what it may say.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum WrittenCoding {
-    /// `wire: Wire.<name>`: the name after `Wire.`.
-    Encoding(String),
+    /// `wire: Wire.<name>`: the name after `Wire.`, and the unit enum
+    /// and variant its `unit:` names (`TemperatureUnit`, `celsius`; chunk
+    /// WR1), when it gives one that is a path.
+    Encoding {
+        name: String,
+        unit: Option<(String, String)>,
+    },
     /// `decode:` and `encode:`, each a library and a function, as written.
     Functions {
         decode: Option<(String, String)>,
@@ -104,7 +109,16 @@ impl WrittenCoding {
         if let Some((_, value)) = given(super::shape::WIRE) {
             return match value {
                 rules::Const::Path(names) => match names.as_slice() {
-                    [wire, name] if wire == "Wire" => Some(WrittenCoding::Encoding(name.clone())),
+                    [wire, name] if wire == "Wire" => Some(WrittenCoding::Encoding {
+                        name: name.clone(),
+                        unit: match given(super::shape::UNIT) {
+                            Some((_, rules::Const::Path(names))) => match names.as_slice() {
+                                [unit_enum, unit] => Some((unit_enum.clone(), unit.clone())),
+                                _ => None,
+                            },
+                            _ => None,
+                        },
+                    }),
                     _ => None,
                 },
                 _ => None,

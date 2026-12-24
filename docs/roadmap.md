@@ -265,25 +265,7 @@ examples.
   on area 7's page. Done when WS1's and WS2's socket tests pass under
   workerd.
   Rows: area 7, "WebSockets on Workers".
-- [ ] **WR1 Wire encodings for quantities and decimal money** `opus ·
-  high`: area 11, "The built-in encodings: `wire:`", "A quantity in a
-  named unit: `unit:`", "Money in major units" and "Wire encodings,
-  decoders and retries". `Wire.number` and `Wire.text` with `unit:` on a
-  quantity, read as `units.of` converts and written as `text.format`
-  works out the number; on `Money` whose type fixes its currency, in
-  major units, more places than the currency has the fault
-  `too_many_places`; and on a `Bool`. `Wire.seconds`, `Wire.milliseconds`,
-  `Wire.percent`, `Wire.decimal_fraction` and `Wire.hours_minutes`; a
-  fraction read by `Wire.unix_seconds`. The type's `min:` and `max:`
-  checked on each value read; each new refusal `package.wire_invalid`,
-  with its page's list. The area's fragments become checked examples. Done when a provider's webhook event
-  `{"ts": 1792400400.25, "temp_c": 21.5, "heating": 1, "battery": 85}`
-  decodes into an `Instant`, a `Temperature`, a `Bool` and a
-  `Percentage`, a price of `12.50` into £12.50 while `12.505` fails
-  `too_many_places`, a `Temperature` read as `70.1` degrees Fahrenheit is
-  written back as `70.1`, and a quantity without `unit:` is
-  `package.wire_invalid`, interpreted and compiled.
-  Rows: area 11, "Encodings for quantities".
+- [x] **WR1 Wire encodings for quantities and decimal money**: [The built-in encodings: `wire:`](language/11-integrations.md#the-built-in-encodings-wire), [Quantities and money sent as bare numbers](language/11-integrations.md#quantities-and-money-sent-as-bare-numbers), and "Quantities and money sent as bare numbers" in [compiler-runtime](compiler-runtime.md).
 - [ ] **WS4 The WebSocket driver** `opus · high`: area 11, "The WebSocket
   driver", "Queues" and "Capabilities"; area 12, "Publishing events
   outward" and "Queues, through `receiving`". `Driver.websocket` and its

@@ -121,7 +121,11 @@ check failed: 1 error, 4 files
 Either way of saying it used outside a provider package, both on one field,
 `Wire.minor_units` without the field's one currency, and a `wire_parts:`
 with a part left out, unknown or given twice are this error too, each with
-its own message.
+its own message. So are a quantity sent with `Wire.number` or `Wire.text`
+and no `unit:`; a `unit:` naming another kind's unit, or no unit; a
+`unit:` beside any other encoding, with no `wire:` or on a field that isn't
+a quantity; and `Wire.number` or `Wire.text` on `Money` whose type doesn't
+fix its currency.
 
 ## How to fix it
 
