@@ -303,8 +303,16 @@ const IDENTITY_AND_BATCHES_ONLY: &[(&str, &str, &str)] = &[
         "http/mod.rs",
         "makes a caller from its record",
     ),
-    ("status(ctx, batches", "background/batches.rs", "reads a batch run"),
-    ("cancel(ctx, batches", "background/batches.rs", "cancels a batch run"),
+    (
+        "status(ctx, batches",
+        "background/batches.rs",
+        "reads a batch run",
+    ),
+    (
+        "cancel(ctx, batches",
+        "background/batches.rs",
+        "cancels a batch run",
+    ),
     ("row.locals", "background/batches.rs", "sets a row's locals"),
 ];
 

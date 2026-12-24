@@ -875,7 +875,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "crates/jadpo-runtime/src/program/flags.rs",
         "works out a flag's value for the caller from the signed-in user's `id`, a value held, never sent (chunk B9)",
     ),
-    ("crates/jadpo-runtime/src/data/store.rs", "fills a missing `now`"),
+    (
+        "crates/jadpo-runtime/src/data/store.rs",
+        "fills a missing `now`",
+    ),
     (
         "crates/jadpo-runtime/src/testing/test_steps.rs",
         "moves a test's clock by the duration `clock.advance` is given (chunk 6.11)",
