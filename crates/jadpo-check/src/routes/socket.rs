@@ -3,8 +3,9 @@
 //! [`RouteModel::socket`] set; each message the client sends runs its
 //! action as a write's request does, `input` the message's `data`.
 //!
-//! It holds `receives:`, the `Input` each message is; `run:`, the action
-//! each runs, whose result, an `Output` or `Unit`, is the message's reply;
+//! It holds `input:`, the `Input` each message is, and `output:`, its
+//! reply's type, an `Output` or `Unit`, named as a `POST`'s are; `run:`,
+//! the action each message runs, whose result must be the `output:`;
 //! `subscribe:`, a channel the client hears (chunk WS2, not built yet);
 //! and `authentication:` and `rate_limit:` as any route does. Anything
 //! else a route holds is `route.websocket_invalid`.
@@ -24,8 +25,9 @@ use crate::types::{FieldsBase, Prim, Ty, TypeRef, TypeView};
 
 /// What a `WEBSOCKET` route holds (area 7, "What a WebSocket route
 /// holds").
-pub const SOCKET_ITEMS: [&str; 5] = [
-    "receives",
+pub const SOCKET_ITEMS: [&str; 6] = [
+    "input",
+    "output",
     "run",
     "subscribe",
     "authentication",
@@ -33,7 +35,7 @@ pub const SOCKET_ITEMS: [&str; 5] = [
 ];
 
 /// Why a socket's items are what they are, for `route.websocket_invalid`.
-const HOLDS: &str = "A `WEBSOCKET` route holds `receives:`, the `Input` each message from the client is; `run:`, the action each message runs, whose result is the message's reply; `subscribe:`, the channel the client hears; and `authentication:` and `rate_limit:`, as any route does.";
+const HOLDS: &str = "A `WEBSOCKET` route holds `input:`, the `Input` each message from the client is; `output:`, the type of each message's reply, an `Output` or `Unit`; `run:`, the action each message runs, which returns the reply; `subscribe:`, the channel the client hears; and `authentication:` and `rate_limit:`, as any route does.";
 
 impl Reader<'_> {
     /// A `WEBSOCKET` entry, read: `None` when it has a problem, which is
@@ -54,9 +56,6 @@ impl Reader<'_> {
         let label = format!("{} {}", jadpo_std::http::WEBSOCKET, path_text(&label_path));
 
         let mut items = Items::default();
-        // A request's `input:`, written for `receives:`, is reported once,
-        // with its fix, rather than again as a socket taking nothing.
-        let mut wrote_input = false;
         for item in entry
             .member_list()
             .iter()
@@ -70,7 +69,6 @@ impl Reader<'_> {
                     let written = tree::written(key.syntax());
                     if !SOCKET_ITEMS.contains(&written.as_str()) {
                         if ROUTE_ITEMS.contains(&written.as_str()) {
-                            wrote_input |= written == "input";
                             self.not_a_socket_item(&key, &written, &label);
                         } else {
                             self.unknown_item(&key, &written, &SOCKET_ITEMS, "`WEBSOCKET` route");
@@ -122,7 +120,8 @@ impl Reader<'_> {
             }
             Some(written)
         });
-        let receives = items.get("receives").cloned();
+        let input_member = items.get("input").cloned();
+        let output_member = items.get("output").cloned();
         let run_member = items.get("run").cloned();
         // A socket the client only listens on hears a channel (chunk WS2).
         if let Some(member) = items.get("subscribe") {
@@ -140,33 +139,36 @@ impl Reader<'_> {
             );
             return None;
         }
-        let Some(receives) = receives else {
-            if wrote_input {
-                return None;
-            }
-            let (at, why) = match &run_member {
-                Some(member) => (
-                    member
-                        .member_key()
-                        .map_or_else(|| self.span(member), |key| self.span(&key)),
+        let Some(input_member) = input_member else {
+            let key_span = |reader: &Self, member: &ast::Member| {
+                member
+                    .member_key()
+                    .map_or_else(|| reader.span(member), |key| reader.span(&key))
+            };
+            let (at, why) = match (&run_member, &output_member) {
+                (Some(member), _) => (
+                    key_span(self, member),
                     "runs an action but takes no message",
                 ),
-                None => (head_span.clone(), "takes no message and hears no channel"),
+                (None, Some(member)) => {
+                    (key_span(self, member), "names a reply but takes no message")
+                }
+                (None, None) => (head_span.clone(), "takes no message and hears no channel"),
             };
             self.out.push(
                 Diagnostic::new(
                     &rule::ROUTE_WEBSOCKET_INVALID,
                     format!("`{label}` {why}"),
                 )
-                .at(at, "no `receives:`")
+                .at(at, "no `input:`")
                 .reason(format!(
-                    "{HOLDS} A socket that takes messages says what each is with `receives:`, and one the client only listens on hears a channel and runs nothing."
+                    "{HOLDS} A socket that takes messages says what each is with `input:`, and one the client only listens on hears a channel, with no `output:` and no `run:`."
                 ))
-                .next("Add `receives: <Input>`, the type of each message, for `run:` to take as `input`"),
+                .next("Add `input: <Input>`, the type of each message, for `run:` to take as `input`"),
             );
             return None;
         };
-        let input = self.receives(&receives, &label);
+        let input = self.socket_input(&input_member, &label);
         let Some(run_member) = run_member else {
             self.out.push(
                 Diagnostic::new(&rule::ROUTE_RUN_REQUIRED, format!("`{label}` doesn't say what it runs"))
@@ -193,26 +195,45 @@ impl Reader<'_> {
             &label,
         )?;
         let sig = self.lookup.signature(&run.name)?.clone();
-        // Its reply: an `Output`, or `Unit` for none.
-        let output = match &sig.result {
-            Ty::Prim(Prim::Unit) => None,
-            Ty::Named(name) if self.lookup.base(name) == Some(FieldsBase::Output) => {
-                Some(sig.result.clone())
-            }
-            result if result.has_error() => return None,
-            other => {
-                self.out.push(
-                    Diagnostic::new(
-                        &rule::ROUTE_OUTPUT_NOT_OUTPUT,
-                        format!("`{}` returns `{other}`, which `{label}` can't send as a reply", run.name),
-                    )
-                    .at(self.run_span(&run_member), format!("returns `{other}`"))
-                    .reason("A socket sends what its action returns as the message's reply: an `Output`, with only the fields clients see, or `Unit`, a reply with no `data`.")
-                    .next("Return an `Output` or `Unit` from the action"),
-                );
-                return None;
-            }
+        // Its reply's type, named as a `POST`'s is, and exactly what the
+        // action returns.
+        let Some(output_member) = output_member else {
+            let next = if sig.result.has_error() {
+                "Add `output: <Output>`, or `output: Unit` for a reply with no `data`".to_string()
+            } else {
+                format!("Add `output: {}`, what `{}` returns", sig.result, run.name)
+            };
+            self.out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_WEBSOCKET_INVALID,
+                    format!("`{label}` takes a message but names no reply"),
+                )
+                .at(head_span, "no `output:`")
+                .reason(format!(
+                    "Each message gets a reply, so a socket that takes messages names the reply's type with `output:`, as a `POST` names its response's, and `Unit` for a reply with no `data`. {HOLDS}"
+                ))
+                .next(next),
+            );
+            return None;
         };
+        let reply = self.socket_output(&output_member, &label)?;
+        if reply != sig.result && !sig.result.has_error() {
+            let span = output_member
+                .value()
+                .map_or_else(|| self.span(&output_member), |v| self.span(&v));
+            self.out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_OUTPUT_MISMATCH,
+                    format!("`{label}` sends `{reply}`, but `{}` returns `{}`", run.name, sig.result),
+                )
+                .at(span.clone(), format!("not `{}`", sig.result))
+                .reason("A socket's `output:` is exactly what its action returns, so the route shows each reply's contract and never sends a field its type doesn't declare.")
+                .next(format!("Write `output: {}`", sig.result))
+                .edit(span, sig.result.to_string()),
+            );
+            return None;
+        }
+        let output = (reply != Ty::Prim(Prim::Unit)).then_some(reply);
         if self.out.len() > before {
             return None;
         }
@@ -250,41 +271,29 @@ impl Reader<'_> {
     /// A route's item a socket doesn't take.
     fn not_a_socket_item(&mut self, key: &ast::MemberKey, written: &str, label: &str) {
         let span = self.span(key);
-        let (why, next) = match written {
-            "input" => (
-                "Each message from the client is the type `receives:` names; a socket has no request body.",
-                Some("receives"),
-            ),
-            "output" | "status" | "sends" | "cache" | "settle" => (
-                "Each message's reply is what its action returns, sent as a frame; a socket has no response of its own to describe.",
-                None,
-            ),
-            "deadline" => (
-                "Each message's action runs within the deadline a `POST`'s does.",
-                None,
-            ),
-            _ => (
-                "A socket's messages are sent by a device or a page that keeps it open, with no person to confirm each one or a challenge token beside it.",
-                None,
-            ),
+        let why = match written {
+            "status" | "sends" | "cache" | "settle" => {
+                "Each message's reply is sent as a frame of JSON, of the route's `output:` type; a socket has no status or response of its own to describe."
+            }
+            "deadline" => "Each message's action runs within the deadline a `POST`'s does.",
+            _ => {
+                "A socket's messages are sent by a device or a page that keeps it open, with no person to confirm each one or a challenge token beside it."
+            }
         };
-        let problem = Diagnostic::new(
-            &rule::ROUTE_WEBSOCKET_INVALID,
-            format!("`{label}` can't hold `{written}:`"),
-        )
-        .at(span.clone(), "not a socket's")
-        .reason(format!("{why} {HOLDS}"));
-        self.out.push(match next {
-            Some(near) => problem
-                .next(format!("Use `{near}` instead of `{written}`"))
-                .edit(span, near),
-            None => problem.next(format!("Remove `{written}:`")),
-        });
+        self.out.push(
+            Diagnostic::new(
+                &rule::ROUTE_WEBSOCKET_INVALID,
+                format!("`{label}` can't hold `{written}:`"),
+            )
+            .at(span, "not a socket's")
+            .reason(format!("{why} {HOLDS}"))
+            .next(format!("Remove `{written}:`")),
+        );
     }
 
-    /// `receives:`: an `Input`, checked as a request's body is, with no
+    /// `input:`: an `Input`, checked as a request's body is, with no
     /// field read from a header, since a message has none.
-    fn receives(&mut self, member: &ast::Member, label: &str) -> Option<String> {
+    fn socket_input(&mut self, member: &ast::Member, label: &str) -> Option<String> {
         let value = member.value()?;
         let span = self.span(&value);
         let mut problems = Vec::new();
@@ -303,13 +312,13 @@ impl Reader<'_> {
                 self.out.push(
                     Diagnostic::new(
                         &rule::ROUTE_WEBSOCKET_INVALID,
-                        format!("`{label}` receives `{other}`, which isn't an `Input`"),
+                        format!("`{label}` takes `{other}`, which isn't an `Input`"),
                     )
                     .at(span, "not an `Input`")
                     .reason(format!(
                         "Each message's `data` is checked as a request's body is, against an `Input`, the only type whose fields a client may leave out or have filled by default. {HOLDS}"
                     ))
-                    .next("Declare `type <Name> = Input { ... }` and receive it here"),
+                    .next("Declare `type <Name> = Input { ... }` and take it here"),
                 );
                 return None;
             }
@@ -326,12 +335,39 @@ impl Reader<'_> {
                     format!("`{name}.{}` is read from a header, which a socket's message has none of", field.name),
                 )
                 .at(span, format!("`{}` comes from a header", field.name))
-                .reason("A socket's message is one JSON frame, `{\"id\": ..., \"data\": {...}}`, and `receives:` is its `data`; only the upgrade has headers, and they sign the caller in.")
+                .reason("A socket's message is one JSON frame, `{\"id\": ..., \"data\": {...}}`, and `input:` is its `data`; only the upgrade has headers, and they sign the caller in.")
                 .next(format!("Take `{}` in the message, without `header:`", field.name)),
             );
             return None;
         }
         Some(name)
+    }
+
+    /// `output:`: `Unit`, for a reply with no `data`, or what a route's
+    /// `output:` may be, but for a model's answer streamed, which a reply's
+    /// one frame can't carry.
+    fn socket_output(&mut self, member: &ast::Member, label: &str) -> Option<Ty> {
+        let value = member.value()?;
+        if self.lookup.resolve(&TypeRef::from_expr(&value)) == Ty::Prim(Prim::Unit) {
+            return Some(Ty::Prim(Prim::Unit));
+        }
+        let ty = self.output(member)?;
+        if super::streams(&ty) {
+            let span = self.span(&value);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_WEBSOCKET_INVALID,
+                    format!("`{label}` can't stream a model's answer as a reply"),
+                )
+                .at(span, "a stream")
+                .reason(format!(
+                    "Each message's reply is one frame, sent once its action has finished, so it can't carry an answer that comes a piece at a time. {HOLDS}"
+                ))
+                .next("Stream the answer from a `POST` route, and reply here with an `Output`"),
+            );
+            return None;
+        }
+        Some(ty)
     }
 
     /// Whether `run:` names an action: a socket's message writes, as a

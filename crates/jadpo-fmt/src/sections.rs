@@ -17,15 +17,14 @@ use jadpo_syntax::ast::{AstNode, BareMember, Member, SingletonDecl, TypeDecl};
 const FAILURE: &[&str] = &["kind", "code", "message", "client", "internal"];
 
 /// A route entry, `GET /path { ... }` (area 7), a `WEBSOCKET` one's
-/// message and channel where a request's input is.
+/// channel after its messages' `input:` and `output:`.
 const ROUTE: &[&str] = &[
     "authentication",
     "confirm",
     "rate_limit",
     "input",
-    "receives",
-    "subscribe",
     "output",
+    "subscribe",
     "sends",
     "status",
     "cache",

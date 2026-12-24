@@ -1128,7 +1128,7 @@ impl Body<'_> {
     }
 
     /// `socket.send(message)` on a route test's socket (area 7, "Sockets
-    /// in a route test"): one message, of the route's `receives:` type, the
+    /// in a route test"): one message, of the route's `input:` type, the
     /// first of `args`; it gives a `Response` carrying the reply's type,
     /// the second.
     fn socket_send(

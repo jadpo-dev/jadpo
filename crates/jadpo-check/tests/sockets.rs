@@ -1,10 +1,11 @@
 //! Area 7's WebSocket routes (chunk WS1), in the checker: `WEBSOCKET
-//! /path { }` takes `receives:`, an `Input`, and runs an action on each
-//! message, signed in and limited as any route; anything else a route
-//! holds is `route.websocket_invalid`, as is a socket that takes nothing,
-//! receives something other than an `Input` or runs something other than
-//! an action; `subscribe:` is WS2's, and a Workers deployable's sockets
-//! WS3's. A route test opens one with `socket { path: }` and sends it a
+//! /path { }` takes `input:`, an `Input`, and `output:`, its reply's type,
+//! as a `POST` does, and runs an action on each message, whose result is
+//! the `output:`, signed in, limited and held to policy as any route;
+//! anything else a route holds is `route.websocket_invalid`, as is a
+//! socket that takes nothing, takes something other than an `Input` or a
+//! message with no `output:`, or runs something other than an action;
+//! `subscribe:` is WS2's, and a Workers deployable's sockets WS3's. A route test opens one with `socket { path: }` and sends it a
 //! message with `.send`, which gives the reply as a `Response`.
 
 use jadpo_db::{Database, Layout};
@@ -62,7 +63,7 @@ fn route(items: &str) -> String {
     )
 }
 
-const SOCKET: &str = "        receives: LampReport\n        run: record_report(lamp, input)\n";
+const SOCKET: &str = "        input: LampReport\n        output: LampState\n        run: record_report(lamp, input)\n";
 
 fn problems(files: &[(&str, &str)]) -> Vec<String> {
     problems_in(APP, files)
@@ -126,26 +127,15 @@ fn a_socket_route_and_its_test_check_clean() {
     );
 }
 
-/// What only a request holds is `route.websocket_invalid`, `input:` with
-/// the `receives:` it means suggested.
+/// What only a request holds is `route.websocket_invalid`.
 #[test]
 fn a_socket_holds_only_what_a_socket_takes() {
-    let found = problems(&[(
-        ROUTE_PATH,
-        &route("        input: LampReport\n        run: record_report(lamp, input)\n"),
-    )]);
-    assert_eq!(
-        found,
-        [format!(
-            "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` can't hold `input:`"
-        )]
-    );
     for item in [
-        "output: LampState",
         "status: SuccessStatus.created",
         "settle: none",
         "confirm: Confirmation.passkey",
         "cache: immutable",
+        "deadline: 5s",
     ] {
         let found = problems(&[(ROUTE_PATH, &route(&format!("        {item}\n{SOCKET}")))]);
         let written = item.split(':').next().expect("an item");
@@ -159,38 +149,95 @@ fn a_socket_holds_only_what_a_socket_takes() {
     }
 }
 
-/// A socket that takes nothing, receives what isn't an `Input`, runs a
-/// query, or runs nothing at all.
+/// A socket that takes nothing, takes what isn't an `Input`, takes a
+/// message but names no reply, runs a query, or runs nothing at all.
 #[test]
 fn a_socket_takes_an_input_and_runs_an_action() {
-    assert_eq!(
-        problems(&[(ROUTE_PATH, &route(""))]),
-        [format!(
-            "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` takes no message and hears no channel"
-        )]
+    let taking_nothing = format!(
+        "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` takes no message and hears no channel"
     );
+    assert_eq!(problems(&[(ROUTE_PATH, &route(""))]), [taking_nothing]);
     assert_eq!(
         problems(&[(
             ROUTE_PATH,
-            &route("        receives: LampState\n        run: record_report(lamp, input)\n")
+            &route("        output: LampState\n        run: record_report(lamp, input)\n")
         )]),
         [format!(
-            "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` receives `LampState`, which isn't an `Input`"
+            "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` runs an action but takes no message"
+        )]
+    );
+    assert_eq!(
+        problems(&[(ROUTE_PATH, &route("        output: LampState\n"))]),
+        [format!(
+            "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` names a reply but takes no message"
         )]
     );
     assert_eq!(
         problems(&[(
             ROUTE_PATH,
-            &route("        receives: LampReport\n        run: lamp_view(lamp)\n")
+            &route(
+                "        input: LampState\n        output: LampState\n        run: record_report(lamp, input)\n"
+            )
+        )]),
+        [format!(
+            "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` takes `LampState`, which isn't an `Input`"
+        )]
+    );
+    assert_eq!(
+        problems(&[(
+            ROUTE_PATH,
+            &route("        input: LampReport\n        run: record_report(lamp, input)\n")
+        )]),
+        [format!(
+            "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` takes a message but names no reply"
+        )]
+    );
+    assert_eq!(
+        problems(&[(
+            ROUTE_PATH,
+            &route(
+                "        input: LampReport\n        output: LampState\n        run: lamp_view(lamp)\n"
+            )
         )]),
         [format!(
             "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` runs `lamp_view`, which is a query"
         )]
     );
     assert_eq!(
-        problems(&[(ROUTE_PATH, &route("        receives: LampReport\n"))]),
+        problems(&[(
+            ROUTE_PATH,
+            &route("        input: LampReport\n        output: LampState\n")
+        )]),
         [format!(
             "{ROUTE_PATH} route.run_required: `WEBSOCKET /lamps/{{lamp}}/live` doesn't say what it runs"
+        )]
+    );
+}
+
+/// The reply is exactly what the action returns, an `Output` or `Unit`, as
+/// a `POST`'s output is.
+#[test]
+fn a_sockets_output_is_what_its_action_returns() {
+    assert_eq!(
+        problems(&[(
+            ROUTE_PATH,
+            &route(
+                "        input: LampReport\n        output: Unit\n        run: record_report(lamp, input)\n"
+            )
+        )]),
+        [format!(
+            "{ROUTE_PATH} route.output_mismatch: `WEBSOCKET /lamps/{{lamp}}/live` sends `Unit`, but `record_report` returns `LampState`"
+        )]
+    );
+    assert_eq!(
+        problems(&[(
+            ROUTE_PATH,
+            &route(
+                "        input: LampReport\n        output: LampReport\n        run: record_report(lamp, input)\n"
+            )
+        )]),
+        [format!(
+            "{ROUTE_PATH} route.output_not_output: `LampReport` isn't an `Output`"
         )]
     );
 }

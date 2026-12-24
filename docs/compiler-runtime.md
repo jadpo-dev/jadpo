@@ -6992,11 +6992,11 @@ stream from its script in the driver's own form (`stream::faked`).
 
 **WebSocket routes** (area 7, "WebSockets"; area 8, "A WebSocket stays
 signed in"). The checker reads a `WEBSOCKET` entry in `routes::socket` into
-a `RouteModel` with `method: Get` and `socket: true`, `input` its
-`receives:` and `output` each message's reply, so the trie, the overlap
-check, the record (`WEBSOCKET /path`, `receives`, `reply`), the
-acceptances and OpenAPI (`x-jadpo-websocket`, a `GET` answering 101) read
-it as a route; `RoutePlan::socket` carries it to the runtime, and a
+a `RouteModel` with `method: Get` and `socket: true`, its `input:` and
+`output:` each message's and its reply's, `None` for `Unit`, so the trie,
+the overlap check, the record (`WEBSOCKET /path` with its `input` and
+`output`), the acceptances and OpenAPI (`x-jadpo-websocket`, a `GET`
+answering 101) read it as a route; `RoutePlan::socket` carries it to the runtime, and a
 `Target.wasm` deployable serving one is `toolchain.not_built_yet`
 (`deployables::sockets_on_workers`). The protocol is
 `jadpo_runtime::socket`, free of any host: the handshake

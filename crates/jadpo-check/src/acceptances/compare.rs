@@ -451,16 +451,16 @@ fn is_route(heading: &str) -> bool {
     })
 }
 
-/// What a route takes: its `input`, or a socket's `receives`, each message
-/// (area 7, "OpenAPI, the record and the client").
+/// What a route takes: its `input`, a socket's each message (area 7,
+/// "OpenAPI, the record and the client").
 fn input_fact(entry: &Entry) -> Option<&str> {
-    fact(entry, "input").or_else(|| fact(entry, "receives"))
+    fact(entry, "input")
 }
 
-/// What a route answers with: its `output`, or a socket's `reply` to each
+/// What a route answers with: its `output`, a socket's reply to each
 /// message.
 fn output_fact(entry: &Entry) -> Option<&str> {
-    fact(entry, "output").or_else(|| fact(entry, "reply"))
+    fact(entry, "output")
 }
 
 /// The names in `text` that are entries of `types`.
@@ -492,15 +492,9 @@ fn directions(entries: &[Entry]) -> Directions<'_> {
             sent.extend(names_in(&entry.heading, &types));
             for member in &entry.members {
                 let line = member.line.as_str();
-                if let Some(input) = line
-                    .strip_prefix("input ")
-                    .or_else(|| line.strip_prefix("receives "))
-                {
+                if let Some(input) = line.strip_prefix("input ") {
                     sent.extend(names_in(input, &types));
-                } else if let Some(output) = line
-                    .strip_prefix("output ")
-                    .or_else(|| line.strip_prefix("reply "))
-                {
+                } else if let Some(output) = line.strip_prefix("output ") {
                     read.extend(names_in(output, &types));
                 }
             }
@@ -1798,8 +1792,8 @@ failure todo_locked
 
     const SOCKETS: &str = "
 WEBSOCKET /lamps/{lamp: Uuid}/live
-    receives LampReport
-    reply LampState
+    input LampReport
+    output LampState
 
 input LampReport
     on: Bool
@@ -1836,7 +1830,7 @@ output",
             ])
         );
         let gone = SOCKETS.replace(
-            "WEBSOCKET /lamps/{lamp: Uuid}/live\n    receives LampReport\n    reply LampState\n\n",
+            "WEBSOCKET /lamps/{lamp: Uuid}/live\n    input LampReport\n    output LampState\n\n",
             "",
         );
         assert_eq!(

@@ -28,7 +28,7 @@ use crate::tree::{self, dotted};
 pub(crate) const RESPONSE: &str = "Response";
 
 /// The type a route test's `socket { }` gives (area 7, "Sockets in a
-/// route test"): carrying the route's `receives:` type and its reply's.
+/// route test"): carrying the route's `input:` and `output:` types.
 pub(crate) const TEST_SOCKET: &str = "TestSocket";
 
 /// What a `socket` block holds: a `request`'s, but for its method, which

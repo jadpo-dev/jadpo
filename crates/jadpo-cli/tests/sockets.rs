@@ -260,7 +260,7 @@ routes Hubs {
     (
         "domains/devices/routes/lamps.jadpo",
         "use devices/entities { Lamp }
-use devices/types { LampAdded, LampReport }
+use devices/types { LampAdded, LampReport, LampState }
 use devices/actions { add_lamp, record_report }
 
 /// Lamps, and each one's live connection.
@@ -277,7 +277,8 @@ routes Lamps {
     /// A lamp reports its state as it changes, and hears each report's
     /// reply.
     WEBSOCKET /{lamp: Lamp.id}/live {
-        receives: LampReport
+        input: LampReport
+        output: LampState
         run: record_report(lamp, input)
     }
 }
@@ -586,6 +587,7 @@ fn a_cookie_opens_a_socket_only_from_the_sessions_origin() {
         &root,
         "domains/notes/routes/live.jadpo",
         "use notes/actions { WriteNote, write_note }
+use notes/types { NoteView }
 
 /// Notes written from an open page.
 routes Live {
@@ -593,7 +595,8 @@ routes Live {
 
     /// Writes each note the page sends.
     WEBSOCKET /notes {
-        receives: WriteNote
+        input: WriteNote
+        output: NoteView
         run: write_note(input, current_principal.user)
     }
 }

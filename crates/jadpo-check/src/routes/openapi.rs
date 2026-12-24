@@ -3205,7 +3205,7 @@ fn operation(
 
 /// A `WEBSOCKET` route's operation (area 7, "OpenAPI, the record and the
 /// client"): a `GET` answering 101, with what each message is and its
-/// reply in `x-jadpo-websocket`, since OpenAPI 3.1 has no field for a
+/// reply in `x-jadpo-websocket`'s `input` and `output`, since OpenAPI 3.1 has no field for a
 /// socket's messages. Its responses are the upgrade's: a message's own
 /// failures come back as frames on the open socket.
 fn socket_operation(
@@ -3242,11 +3242,12 @@ fn socket_operation(
         .as_ref()
         .and_then(|input| declaration_key(lookup, input))
     {
-        socket.set("receives", reference(&wire.name(&key)));
+        socket.set("input", reference(&wire.name(&key)));
         refs.insert(key);
     }
+    // `Unit`'s reply has no `data`, so it has no schema.
     if let Some(output) = &route.output {
-        socket.set("reply", constrained(wire, &type_ref(lookup, output), refs));
+        socket.set("output", constrained(wire, &type_ref(lookup, output), refs));
     }
     out.set("x-jadpo-websocket", socket);
 
@@ -3254,7 +3255,7 @@ fn socket_operation(
     responses.set(
         "101",
         response(
-            "Switching Protocols: the socket is open. Each message from the client is one JSON text frame `{\"id\", \"data\"}`, `data` what `x-jadpo-websocket` says it receives; each is answered with `{\"type\": \"reply\", \"id\", \"data\"}`, `data` its reply, or `{\"type\": \"failure\", \"id\", \"error\"}`.",
+            "Switching Protocols: the socket is open. Each message from the client is one JSON text frame `{\"id\", \"data\"}`, `data` what `x-jadpo-websocket` gives as its `input`; each is answered with `{\"type\": \"reply\", \"id\", \"data\"}`, `data` its reply, or `{\"type\": \"failure\", \"id\", \"error\"}`.",
             None,
         ),
     );

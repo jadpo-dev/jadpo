@@ -89,10 +89,10 @@ fn a_route_is_authentication_rate_limit_input_output_status_deadline_run() {
     );
 }
 
-/// A socket's message and channel sit where a request's input does (area
+/// A socket's channel follows its messages' `input:` and `output:` (area
 /// 7, "WebSockets").
 #[test]
-fn a_socket_is_authentication_rate_limit_receives_subscribe_run() {
+fn a_socket_is_authentication_rate_limit_input_output_subscribe_run() {
     assert_eq!(
         fmt(concat!(
             "routes Lamps {\n",
@@ -100,7 +100,8 @@ fn a_socket_is_authentication_rate_limit_receives_subscribe_run() {
             "    WEBSOCKET /{lamp: Lamp.id}/live {\n",
             "        run: record_report(lamp, input)\n",
             "        subscribe: LampCommands(lamp)\n",
-            "        receives: LampReport\n",
+            "        output: Unit\n",
+            "        input: LampReport\n",
             "        rate_limit: lamps\n",
             "        authentication: RouteAuthentication.fresh\n",
             "    }\n",
@@ -112,7 +113,8 @@ fn a_socket_is_authentication_rate_limit_receives_subscribe_run() {
             "    WEBSOCKET /{lamp: Lamp.id}/live {\n",
             "        authentication: RouteAuthentication.fresh\n",
             "        rate_limit: lamps\n",
-            "        receives: LampReport\n",
+            "        input: LampReport\n",
+            "        output: Unit\n",
             "        subscribe: LampCommands(lamp)\n",
             "        run: record_report(lamp, input)\n",
             "    }\n",

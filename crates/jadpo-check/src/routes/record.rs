@@ -248,8 +248,9 @@ fn typed_path(
 
 /// Where a route's input comes from, as its record says it.
 fn input_line(route: &RouteModel, input: &str) -> String {
+    // A socket's messages, each its `data` (area 7, "WebSockets").
     if route.socket {
-        return format!("receives {input}");
+        return format!("input {input}");
     }
     let source = if route.method.reads_query() {
         "query"
@@ -792,16 +793,15 @@ fn write(
             entry.push(input_line(route, input));
         }
         // A socket's messages each way (area 7, "OpenAPI, the record and
-        // the client"): what each message is, and its reply, `Unit`'s
-        // none; a socket answers its upgrade with 101, never a status of
-        // its own.
+        // the client"): what each message is, and its reply, `Unit` for
+        // one with no `data`; a socket answers its upgrade with 101, never
+        // a status of its own.
         if route.socket {
-            if let Some(output) = &route.output {
-                entry.push(format!(
-                    "reply {}",
-                    wire.render(&type_ref(lookup, output), &mut refs)
-                ));
-            }
+            let output = route.output.as_ref().map_or_else(
+                || "Unit".to_string(),
+                |output| wire.render(&type_ref(lookup, output), &mut refs),
+            );
+            entry.push(format!("output {output}"));
         } else if let Some(output) = &route.output {
             // A model's answer, streamed (area 7; chunk 5.5v6).
             if super::streams(output) {

@@ -1,16 +1,18 @@
 # `route.websocket_invalid`
 
-A `WEBSOCKET` route takes no message and hears no channel, takes something other than an `Input`, runs something other than an action, or holds an item a socket doesn't take.
+A `WEBSOCKET` route takes no message and hears no channel, takes something other than an `Input` or a message with no `output:`, runs something other than an action, or holds an item a socket doesn't take.
 
 ## Why Jadpo refuses it
 
 A WebSocket route stays open for messages both ways. Each message from the
-client is the `Input` that `receives:` names, and the action `run:` names
-runs for it; what the action returns is the message's reply. A socket has
-no request body of its own, no status and no response to describe, so
-`input:`, `output:`, `status:` and the other items only a request holds
-mean nothing on one, and a route that takes no message and hears no
-channel would hold a connection open for nothing.
+client is the `Input` that `input:` names, the action `run:` names runs
+for it, and what the action returns is the message's reply, of the type
+`output:` names, as on a `POST`. Every message gets a reply, so a socket
+that takes messages names the reply's type, `Unit` for one with no `data`.
+A socket has no status and no response of its own, so `status:`,
+`settle:` and the other items only a request holds mean nothing on one,
+and a route that takes no message and hears no channel would hold a
+connection open for nothing.
 
 ## What it looks like
 
@@ -127,22 +129,17 @@ routes Lamps {
 ```
 
 ```text output
-error: `WEBSOCKET /lamps/{lamp}/live` can't hold `input:`
- --> domains/devices/routes/lamps.jadpo:11:9
+error: `WEBSOCKET /lamps/{lamp}/live` takes a message but names no reply
+ --> domains/devices/routes/lamps.jadpo:10:5
    |
-11 |         input: LampReport
-   |         ^^^^^ not a socket's
-  reason: Each message from the client is the type `receives:` names; a socket has no request body. A `WEBSOCKET` route holds `receives:`, the `Input` each message from the client is; `run:`, the action each message runs, whose result is the message's reply; `subscribe:`, the channel the client hears; and `authentication:` and `rate_limit:`, as any route does.
-  next: Use `receives` instead of `input` (agent)
-  fix:
-    11 - input: LampReport
-    11 + receives: LampReport
+10 |     WEBSOCKET /{lamp: Lamp.id}/live {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no `output:`
+  reason: Each message gets a reply, so a socket that takes messages names the reply's type with `output:`, as a `POST` names its response's, and `Unit` for a reply with no `data`. A `WEBSOCKET` route holds `input:`, the `Input` each message from the client is; `output:`, the type of each message's reply, an `Output` or `Unit`; `run:`, the action each message runs, which returns the reply; `subscribe:`, the channel the client hears; and `authentication:` and `rate_limit:`, as any route does.
+  next: Add `output: LampState`, what `record_report` returns (agent)
   rule: route.websocket_invalid
   help: https://jadpo.dev/docs/errors/route.websocket_invalid
 
 check failed: 1 error, 9 files
-
-next: jadpo fix  fixes this error for you, then checks again
 ```
 
 `(agent)` at the end of the `next:` line means your coding agent can make
@@ -150,11 +147,12 @@ the fix itself.
 
 ## How to fix it
 
-**If it is each message's type**, write it as `receives:`:
+Name the reply's type with `output:`, what the action returns:
 
 ```jadpo fragment
 WEBSOCKET /{lamp: Lamp.id}/live {
-    receives: LampReport
+    input: LampReport
+    output: LampState
     run: record_report(lamp, input)
 }
 ```
@@ -254,7 +252,7 @@ action record_report(lamp_id: Lamp.id, input: LampReport) fails LampNotFound -> 
 
 ```jadpo check project=e-route-websocket-fixed file=domains/devices/routes/lamps.jadpo hidden
 use devices/entities { Lamp }
-use devices/types { LampReport }
+use devices/types { LampReport, LampState }
 use devices/actions { record_report }
 
 /// Each lamp's live connection.
@@ -263,17 +261,16 @@ routes Lamps {
 
     /// A lamp reports its state as it changes.
     WEBSOCKET /{lamp: Lamp.id}/live {
-        receives: LampReport
+        input: LampReport
+        output: LampState
         run: record_report(lamp, input)
     }
 }
 ```
 
-Each message the lamp sends is now read as a `LampReport`, and its reply
-is the `LampState` that `record_report` returns.
-
-**If the route answers one request**, make it a `POST` or a `GET`, with
-`input:` and `output:` as any route has.
+Each message the lamp sends is read as a `LampReport`, and its reply is
+the `LampState` that `record_report` returns. An action that returns
+nothing is replied to with `output: Unit`, a reply with no `data`.
 
 ## Related
 

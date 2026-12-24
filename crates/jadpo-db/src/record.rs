@@ -100,11 +100,7 @@ pub const API: Kind = Kind {
         "output",
         "query",
         "rate_limit",
-        // A `WEBSOCKET` route's message and reply types (area 7,
-        // "WebSockets"; chunk WS1).
-        "receives",
         "redirect",
-        "reply",
         "sends",
         "settle",
         "status",

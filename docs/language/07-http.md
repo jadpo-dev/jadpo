@@ -1883,7 +1883,7 @@ and gives a `TestSocket`. It takes `path:`, `params:`, `as:`, `sign_in:`,
 `strength:` and `scopes:` as `request { }` does
 ([Route tests](13-testing.md#route-tests)), and nothing a socket has no
 use for, such as `method:` or `input:` (`semantic.request_invalid`).
-`.send(message)` sends one message, of the route's `receives:` type, and
+`.send(message)` sends one message, of the route's `input:` type, and
 gives what came back for it, its reply or its failure, as a `Response`:
 `status` 200 and the reply as `output`, or the failure's status and
 `code`. Each message gets an `id` of its own from the test's seed. An
@@ -1995,16 +1995,17 @@ action record_report(lamp_id: Lamp.id, input: LampReport) fails LampNotFound -> 
 
 ```jadpo check project=websocket-lamps file=domains/devices/routes/lamps.jadpo
 use devices/entities { Lamp }
-use devices/types { LampReport }
+use devices/types { LampReport, LampState }
 use devices/actions { record_report }
 
 /// Each lamp's live connection.
 routes Lamps {
     prefix: /lamps
 
-    /// A lamp reports its state as it changes.
+    /// A lamp reports its state as it changes, and hears it kept.
     WEBSOCKET /{lamp: Lamp.id}/live {
-        receives: LampReport
+        input: LampReport
+        output: LampState
         run: record_report(lamp, input)
     }
 }
