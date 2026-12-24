@@ -4131,10 +4131,10 @@ use app { heating }
 use shared/providers/acme_heating
 
 /// What a room's thermostat last read.
-action reading_of(room: AcmeHeating.RoomRef) -> AcmeHeating.RoomReading {
+action reading_of(room_name: AcmeHeating.RoomRef) -> AcmeHeating.RoomReading {
     return heating.rooms.latest(
         AcmeHeating.RoomLookup {
-            room: room
+            room_name: room_name
         }
     )
 }
@@ -4210,7 +4210,7 @@ provider {
 public resource rooms {
     latest: {
         method: HttpMethod.get
-        path: "/v1/rooms/{room}"
+        path: "/v1/rooms/{room_name}"
         input: RoomLookup
         output: RoomReading
         changes: false
@@ -4222,7 +4222,7 @@ public resource rooms {
 ```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/room_lookup.jadpo hidden
 /// Which room to read.
 public type RoomLookup = Object {
-    room: RoomRef {
+    room_name: RoomRef {
         personal: none
     }
 }
@@ -4736,12 +4736,12 @@ none for `Currency.jpy`, three for `Currency.bhd`.
 - **Writing** sends exactly the currency's places: `12.50`, `500` for
   yen, as a JSON number or as text.
 
-So a tariff's `"unit_price": 0.245` is refused, and `0.24` is 24p:
+So a tariff's `"price_per_kwh": 0.245` is refused, and `0.24` is 24p:
 
 ```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/tariff.jadpo
 /// What the thermostat's energy tariff charges.
 public type Tariff = Object {
-    unit_price: TariffPrice {
+    price_per_kwh: TariffPrice {
         wire: Wire.number
     }
 }
