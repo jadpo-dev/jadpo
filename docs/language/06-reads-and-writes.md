@@ -2399,15 +2399,15 @@ averaged by the minute or the hour:
 ```jadpo fragment
 // domains/sensing/queries/hourly_temperatures.jadpo
 query hourly_temperatures(sensor_id: Sensor.id, since: Instant) -> List<HourOfReadings> {
-    from: Reading
-    where: Reading.sensor_id == sensor_id
-    where: Reading.taken_at >= since
+    from: Measurement
+    where: Measurement.sensor_id == sensor_id
+    where: Measurement.sampled_at >= since
     group: {
-        hour: temporal.bucket(Reading.taken_at, every: 1h)
+        hour: temporal.bucket(Measurement.sampled_at, every: 1h)
     }
     aggregate: {
         readings: count()
-        warmest: max(Reading.temperature)
+        warmest: max(Measurement.temperature)
     }
     order: [hour desc]
     limit: 48

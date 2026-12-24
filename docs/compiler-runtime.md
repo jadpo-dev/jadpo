@@ -8077,11 +8077,13 @@ the docs check and the teaching examples without PostgreSQL, reusing the
 build folder's dependencies; [documentation](documentation.md),
 "Versions and releases"); `docs`, `tests`, `compiled` and `wasm32` each build and
 start their own container from `tools/fixtures/postgres/Dockerfile`, PostgreSQL 16
-with pgvector and PostGIS at pinned versions (area 21,
-"Without pgvector"), while the toolchain installs. A local run's
-disposable server comes from the machine's own PostgreSQL tools, which
-need pgvector for the vector tests and PostGIS for the geography tests
-(Postgres.app ships both). The harness's workspace is kept under
+with pgvector, PostGIS and TimescaleDB (Apache edition, preloaded) at
+pinned versions (area 21, "Without pgvector"), while the toolchain
+installs. A local run's disposable server comes from the machine's own
+PostgreSQL tools, which need pgvector for the vector tests and PostGIS
+for the geography tests (Postgres.app ships both); it preloads
+TimescaleDB where it is installed beside them, and the time-series tests
+and examples are skipped, saying so, where it isn't. The harness's workspace is kept under
 `target/`, so the `compiled` job's cache keeps the registry crates built
 in its target folder as well as the workspace's: the cache action keeps
 every registry crate's build in each target folder it finds there. The

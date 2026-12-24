@@ -215,6 +215,14 @@ pub enum MigrateError {
     ExtensionNotCreatable {
         extension: String,
     },
+    /// A migration creates `extension`, which the database server offers
+    /// but doesn't load when it starts: TimescaleDB must be in the
+    /// server's `shared_preload_libraries`, which only whoever runs the
+    /// server can set (area 5, "Time-series entities on TimescaleDB";
+    /// chunk TS1).
+    ExtensionNotPreloaded {
+        extension: String,
+    },
     /// Applying stopped between two steps of `name`, as the run was asked
     /// to: what committed stays, and the next run carries on (chunk 5.6b).
     Stopped {
@@ -1537,10 +1545,37 @@ async fn offers_every_extension(
             if rows.is_empty() {
                 return Err(MigrateError::ExtensionMissing { extension });
             }
+            if PRELOADED.contains(&extension.as_str())
+                && !preloaded(transaction, &extension).await?
+            {
+                return Err(MigrateError::ExtensionNotPreloaded { extension });
+            }
             may_create(transaction, &extension).await?;
         }
     }
     Ok(standing)
+}
+
+/// The extensions a server must load when it starts, through its
+/// `shared_preload_libraries`, before a database can create them.
+const PRELOADED: [&str; 1] = ["timescaledb"];
+
+/// Whether the server loaded `extension`'s library when it started: one
+/// of the libraries `shared_preload_libraries` names.
+async fn preloaded(
+    transaction: &mut dyn Transaction,
+    extension: &str,
+) -> Result<bool, MigrateError> {
+    let rows = transaction
+        .query("SELECT current_setting('shared_preload_libraries')", &[])
+        .await?;
+    let Some(Some(SqlValue::Text(libraries))) = rows.first().map(|row| row.first()) else {
+        return Ok(false);
+    };
+    Ok(libraries
+        .split(',')
+        .map(|library| library.trim().trim_matches('"'))
+        .any(|library| library == extension))
 }
 
 /// Whether the role may create `extension`, where the database hasn't it
