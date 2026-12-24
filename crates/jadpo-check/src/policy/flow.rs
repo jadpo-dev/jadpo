@@ -1406,8 +1406,14 @@ pub fn route_lookup_problems(db: &dyn Db, project: Project, file: File) -> Vec<D
         let Some(model) = read.model.as_ref().filter(|_| read.path == *file.path(db)) else {
             continue;
         };
-        for route in model.routes.iter().filter(|route| !route.run.query) {
-            let Some(callable) = crate::graph::declaration_key(&lookup, &route.run.name)
+        // Each action a route runs: its `run:`, and a socket's `opened:`
+        // and `closed:`.
+        let runs = model
+            .routes
+            .iter()
+            .flat_map(|route| route.runs().map(move |run| (route, run)));
+        for (route, run) in runs.filter(|(_, run)| !run.query) {
+            let Some(callable) = crate::graph::declaration_key(&lookup, &run.name)
                 .and_then(|key| resolve(db, project, &key))
             else {
                 continue;
@@ -1416,7 +1422,7 @@ pub fn route_lookup_problems(db: &dyn Db, project: Project, file: File) -> Vec<D
             // A part of a parameter as the route gives it: the request's
             // input or a placeholder, with the path read through it.
             let given = |part: &(usize, Vec<String>)| -> Option<(ArgRoot, Vec<String>)> {
-                let arg = route.run.args.get(part.0)?;
+                let arg = run.args.get(part.0)?;
                 matches!(arg.root, ArgRoot::Input | ArgRoot::Param(_)).then(|| {
                     let mut path = arg.path.clone();
                     path.extend(part.1.iter().cloned());
@@ -1452,13 +1458,13 @@ pub fn route_lookup_problems(db: &dyn Db, project: Project, file: File) -> Vec<D
                         &rule::POLICY_OUTPUT_FIELD_UNPROVED,
                         format!(
                             "`{label}` passes `{}` a key it matches against `{from}` to choose what it stores in `{into}`, which not everyone who may read it may know",
-                            route.run.name
+                            run.name
                         ),
                     )
                     .at(span.clone(), format!("chooses by `{from}`"))
                     .reason(format!(
                         "`{}` stores in `{into}` the `id` of the record whose `{from}` equals the key it is given. That shows someone who doesn't know the key only which record was chosen, but {why}, and with it they would learn what `{from}` holds. A key that reaches a lookup through a call is a copy unless the whole call shows it is stored nowhere they read.",
-                        route.run.name
+                        run.name
                     ))
                     .next_for(
                         format!(

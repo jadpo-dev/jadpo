@@ -568,6 +568,8 @@ mod tests {
             sends: None,
             immutable: false,
             socket: false,
+            opened: None,
+            closed: None,
             links: false,
             keys: Some("main".into()),
             args: Vec::new(),

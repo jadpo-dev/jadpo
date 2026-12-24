@@ -964,6 +964,7 @@ fn body_features(
                         Callee::Generate { .. } => "ask a model",
                         Callee::Stream { .. } => "stream a model's answer",
                         Callee::SocketSend => "send a message on a test socket",
+                        Callee::SocketClose => "close a test socket",
                         Callee::Embed { .. } => "ask a model for embeddings",
                         Callee::AiFake { .. } => "script a model's answers",
                         Callee::AiRequests { .. } => "read what a model was asked",

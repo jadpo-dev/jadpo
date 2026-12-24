@@ -421,9 +421,10 @@ impl Observer for Lines {
                 .header("x-request-id")
                 .unwrap_or_default()
                 .to_string(),
-            // A socket's message is a request of its own (area 7,
-            // "WebSockets"), shown with the route's own word.
-            method: if request.socket == jadpo_runtime::socket::Socket::Message {
+            // A socket's message, and its `opened:` and `closed:`, are
+            // each a request of its own (area 7, "WebSockets"), shown with
+            // the route's own word.
+            method: if request.socket.on_socket() {
                 jadpo_std::http::WEBSOCKET.to_string()
             } else {
                 request.method.clone()

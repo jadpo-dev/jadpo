@@ -167,6 +167,27 @@ pub enum ArgRoot {
     /// `flags.<name>`, a feature flag's value worked out for the caller
     /// (area 16), by the flag's name.
     Flag(String),
+    /// `socket_id`, a socket's own id: only in a `WEBSOCKET` route's
+    /// `opened:` and `closed:` (area 7, "When a socket opens and closes").
+    SocketId,
+    /// `close`, how the socket ended, a `SocketClose`: only in `closed:`.
+    Close,
+}
+
+/// Which of a socket's actions is being read: `opened:` or `closed:`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hook {
+    Opened,
+    Closed,
+}
+
+impl Hook {
+    pub(crate) fn item(self) -> &'static str {
+        match self {
+            Hook::Opened => "opened",
+            Hook::Closed => "closed",
+        }
+    }
 }
 
 /// One argument: a placeholder or the input, or a field read through them.
@@ -237,6 +258,12 @@ pub struct RouteModel {
     /// `rate_limit: none`; its API's, or the defaults, when `None`.
     pub rate_limit: Option<limit::Written>,
     pub run: Run,
+    /// A `WEBSOCKET` route's `opened:` and `closed:` (area 7,
+    /// "WebSockets"): the action run once the socket opens, before any
+    /// message, and the one run once it ends, each with the path's
+    /// placeholders and the upgrade's caller.
+    pub opened: Option<Run>,
+    pub closed: Option<Run>,
     /// What it waits for before it answers, with `settle:`; its `output:`
     /// is then what `answer:` gives.
     pub settle: Option<Settle>,
@@ -283,6 +310,11 @@ impl RouteModel {
         } else {
             self.method.word()
         }
+    }
+
+    /// What it runs: its `run:`, then a socket's `opened:` and `closed:`.
+    pub fn runs(&self) -> impl Iterator<Item = &Run> {
+        std::iter::once(&self.run).chain(self.opened.iter().chain(self.closed.iter()))
     }
 
     /// Its placeholders, in path order.
@@ -455,6 +487,7 @@ pub fn group_read<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> Op
         caller: None,
         authentication: Authentication::Required,
         answering: None,
+        hook: None,
         apis: api_table(db, project),
         path: &symbol.path,
         out: Vec::new(),
@@ -1330,6 +1363,9 @@ struct Reader<'a> {
     /// While `settle:`'s `answer:` is read: the type of `result`, the
     /// only thing its arguments read.
     answering: Option<Ty>,
+    /// While a socket's `opened:` or `closed:` is read, with the route's
+    /// label: what reads `socket_id`, and for `closed:` `close`.
+    hook: Option<(Hook, String)>,
     apis: &'a Apis,
     path: &'a str,
     out: Vec<Diagnostic>,
@@ -2192,6 +2228,8 @@ impl Reader<'_> {
             bot_check,
             rate_limit,
             run,
+            opened: None,
+            closed: None,
             settle: settle.map(|(settle, _, _)| settle),
             sends,
             immutable,
@@ -3372,6 +3410,11 @@ impl Reader<'_> {
         if input.is_some() && !used.contains("input") {
             unused.push("input".to_string());
         }
+        // A socket's `opened:` and `closed:` read nothing from a request,
+        // so they pass on only what their action needs.
+        if self.hook.is_some() {
+            unused.clear();
+        }
         if let Some(first) = unused.first() {
             let what = if first == "input" {
                 "`input`".to_string()
@@ -3564,6 +3607,22 @@ impl Reader<'_> {
             return None;
         };
         let root = tree::name_ref_text(&first)?;
+        if let Some((hook, label)) = self.hook.clone() {
+            match self.hook_argument(hook, &label, &root, &first) {
+                Some(Ok((arg_root, ty))) => {
+                    let (path, ty) = self.through(ty, &rest)?;
+                    return Some((
+                        Arg {
+                            root: arg_root,
+                            path,
+                        },
+                        ty,
+                    ));
+                }
+                Some(Err(())) => return None,
+                None => {}
+            }
+        }
         let (arg_root, ty) = if root == "input" && input.is_some() {
             (ArgRoot::Input, Ty::Named(input?.to_string()))
         } else if let Some((_, ty)) = params.iter().find(|(name, _)| *name == root) {

@@ -1,6 +1,6 @@
 # `route.websocket_invalid`
 
-A `WEBSOCKET` route takes no message and hears no channel, takes something other than an `Input` or a message with no `output:`, runs something other than an action, or holds an item a socket doesn't take.
+A `WEBSOCKET` route takes no message and hears no channel, takes something other than an `Input` or a message with no `output:`, runs something other than an action in `run:`, `opened:` or `closed:`, passes `input` to `opened:` or `closed:` or `close` to `opened:`, or holds an item a socket doesn't take.
 
 ## Why Jadpo refuses it
 
@@ -12,7 +12,9 @@ that takes messages names the reply's type, `Unit` for one with no `data`.
 A socket has no status and no response of its own, so `status:`,
 `settle:` and the other items only a request holds mean nothing on one,
 and a route that takes no message and hears no channel would hold a
-connection open for nothing.
+connection open for nothing. `opened:` runs as the socket opens, before
+any message, and `closed:` once it has ended, so neither has a message to
+pass as `input`, and `opened:` has no `close` to pass.
 
 ## What it looks like
 

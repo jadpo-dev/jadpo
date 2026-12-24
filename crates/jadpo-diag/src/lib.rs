@@ -1184,7 +1184,7 @@ rules! {
     ROUTE_STREAM_INVALID: "route.stream_invalid", area 7, Error, Agent,
         "A route that streams a model's answer says another `status:` or waits with `settle:`";
     ROUTE_WEBSOCKET_INVALID: "route.websocket_invalid", area 7, Error, Agent,
-        "A `WEBSOCKET` route takes no message and hears no channel, takes something other than an `Input` or a message with no `output:`, runs something other than an action, or holds an item a socket doesn't take";
+        "A `WEBSOCKET` route takes no message and hears no channel, takes something other than an `Input` or a message with no `output:`, runs something other than an action in `run:`, `opened:` or `closed:`, passes `input` to `opened:` or `closed:` or `close` to `opened:`, or holds an item a socket doesn't take";
     RUNS_UNAVAILABLE: "runs.unavailable", area 14, Error, Human,
         "The app's unfinished runs couldn't be read from their database, because it can't be reached or has no table for them yet";
     SCHEDULE_EVERY_INVALID: "schedule.every_invalid", area 12, Error, Agent,

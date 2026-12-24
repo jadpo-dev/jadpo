@@ -1486,8 +1486,9 @@ fn a_deployable_counts_a_routes_own_limit_as_dev_does() {
 /// WS1): compiled, the hubs of `sockets.rs` do what they do on `jadpo
 /// dev`, a device signing in with its key, its report answered, its
 /// repeat answered the same and its socket closed with 1008 within a
-/// minute of the key's revocation. Told to stop, the server closes an open
-/// socket with 1001 and exits.
+/// minute of the key's revocation, its `opened:` and `closed:` marking the
+/// lamp online and offline. Told to stop, the server closes an open socket
+/// with 1001, runs its `closed:` within the drain, and exits.
 #[test]
 fn a_deployable_holds_websockets_and_closes_them_when_it_stops() {
     if !jadpo_test::live() {
@@ -1547,6 +1548,14 @@ fn a_deployable_holds_websockets_and_closes_them_when_it_stops() {
         crate::support::socket::Frame::Close(1001, "going_away".to_string())
     );
     assert_eq!(ended(&mut child, 30), Some(0));
+    // Its `closed:` ran before the server exited.
+    assert_eq!(
+        rows(
+            &url,
+            &format!("SELECT online::text, closes, last_close FROM lamp WHERE id = '{lamp}'")
+        ),
+        [["false", "1", "1001"]]
+    );
 }
 
 /// The `telemetry:` section on a native deployable (area 16, "Telemetry";

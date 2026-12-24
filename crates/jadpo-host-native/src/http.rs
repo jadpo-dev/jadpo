@@ -57,6 +57,18 @@ use crate::{DRAIN_GRACE, NativeHost, Runtime};
 pub trait Handler {
     fn handle(&self, request: Request) -> LocalFuture<'_, Response>;
 
+    /// A socket's `opened:` or `closed:`, `request`, answered as `caller`,
+    /// whom the socket's upgrade signed in (area 7, "When a socket opens
+    /// and closes"); a handler that serves no app answers it as a request.
+    fn hook(
+        &self,
+        request: Request,
+        caller: Option<jadpo_runtime::Caller>,
+    ) -> LocalFuture<'_, Response> {
+        let _ = caller;
+        self.handle(request)
+    }
+
     /// Whether a request to `path` hands its body over unread, a piece at
     /// a time, as an upload does (area 16, "Uploading"), so it never sits
     /// whole in memory.
@@ -178,6 +190,14 @@ impl AppHandler {
 impl Handler for AppHandler {
     fn handle(&self, request: Request) -> LocalFuture<'_, Response> {
         Box::pin(async move { self.serving.handle(&request).await })
+    }
+
+    fn hook(
+        &self,
+        request: Request,
+        caller: Option<jadpo_runtime::Caller>,
+    ) -> LocalFuture<'_, Response> {
+        Box::pin(async move { self.serving.hook(&request, caller).await })
     }
 
     fn streams(&self, path: &str) -> bool {

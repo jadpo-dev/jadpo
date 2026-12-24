@@ -7028,7 +7028,21 @@ within the drain. `Sockets` counts them across the workers, 10,000 at
 most. A route test's `socket { }` is checked in `types::body::request`
 and gives an opaque `TestSocket`; `.send` is `Callee::SocketSend`,
 `http::socket_test` and `http::socket_send` in both executors, the second
-making a message's request from the socket's record.
+making a message's request from the socket's record. `opened:` and
+`closed:` are read as `run:` is, with `ArgRoot::SocketId` and
+`ArgRoot::Close` for `socket_id` and `close`, into `RouteModel::opened`
+and `closed`, and lowered to `RoutePlan::opened` and `closed`
+(`SocketHook`). The upgrade gives the socket an id from `Ctx::new_id`
+and keeps the caller it signed in (`Opened::caller`); the host runs
+`opened:` before reading any message and `closed:` once `hold` has ended,
+whatever ended it, each as a request marked `Socket::Opened` or
+`Socket::Closed` whose body only the host writes
+(`socket::hook_request`), answered through `Handler::hook` as the kept
+caller (`Serving::hook`, `Ctx::admit`), so `closed:` runs for a credential
+that has lapsed; `run_route` runs the hook's action through a route of
+its own (`hook_route`). A route test's `socket { }` runs `opened:` as it
+opens, and `.close()` (`Callee::SocketClose`, `http::socket_close`) runs
+`closed:` with 1000.
 
 **Embeddings and recordings** (area 21). The checker reads `embedding_dimensions:` into
 `ai::AiSettings` and checks `ai.embed` and `ai.embed_all`

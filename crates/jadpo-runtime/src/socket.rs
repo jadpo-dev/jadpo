@@ -18,6 +18,7 @@
 //! frames itself, and Workers hands the runtime each message (chunk WS3).
 
 use crate::http::{Request, Response};
+use jadpo_value::Value;
 
 /// What a request is to sockets: set by a host or by the runtime, never
 /// read from the wire.
@@ -34,6 +35,24 @@ pub enum Socket {
     Full,
     /// A message on an open socket, made by [`request`] from its frame.
     Message,
+    /// An open socket's `opened:`, run once it opens and before any
+    /// message (area 7, "WebSockets"), made by [`hook_request`].
+    Opened,
+    /// An open socket's `closed:`, run once it ends, whatever ended it.
+    Closed,
+}
+
+impl Socket {
+    /// Whether it is sent on a socket already open, rather than asking to
+    /// open one: a message, or the socket's `opened:` or `closed:`.
+    pub fn on_socket(self) -> bool {
+        matches!(self, Socket::Message | Socket::Opened | Socket::Closed)
+    }
+
+    /// Whether it runs a socket's `opened:` or `closed:`.
+    pub fn hook(self) -> bool {
+        matches!(self, Socket::Opened | Socket::Closed)
+    }
 }
 
 /// A socket the runtime let open: its route, by number in the route
@@ -43,6 +62,58 @@ pub enum Socket {
 pub struct Opened {
     pub route: u32,
     pub request: Request,
+    /// Whether its route runs an action as it opens, `opened:`, and as it
+    /// ends, `closed:` (area 7, "When a socket opens and closes").
+    pub on_open: bool,
+    pub on_close: bool,
+    /// Its own id, a version 7 UUID no other socket has, which `opened:`
+    /// and `closed:` are given as `socket_id`.
+    pub id: String,
+    /// The caller its upgrade signed in, whom `opened:` and `closed:` run
+    /// as, `closed:` even once that caller's credential has lapsed.
+    pub caller: Kept,
+}
+
+/// The caller a socket's upgrade signed in, kept for its `opened:` and
+/// `closed:`; `None` on a route anyone may call.
+#[derive(Clone, Debug, Default)]
+pub struct Kept(pub Option<Box<crate::Caller>>);
+
+/// Equal when the callers are, so responses compare in tests.
+impl PartialEq for Kept {
+    fn eq(&self, other: &Kept) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for Kept {}
+
+/// How a socket ended, as `closed:` is given it as a `SocketClose`: the
+/// close code, and Jadpo's reason, the client's own, or none for a
+/// connection that dropped (1006).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ended {
+    pub code: u16,
+    pub reason: String,
+}
+
+impl Ended {
+    /// A connection that dropped without a close.
+    pub fn dropped() -> Ended {
+        Ended {
+            code: 1006,
+            reason: String::new(),
+        }
+    }
+}
+
+impl From<Close> for Ended {
+    fn from(close: Close) -> Ended {
+        Ended {
+            code: close.code,
+            reason: close.reason.to_string(),
+        }
+    }
 }
 
 /// What a response tells its host about a socket.
@@ -101,6 +172,7 @@ impl Close {
         code: 1008,
         reason: "not_permitted",
     };
+
     /// A frame was over 64 KiB.
     pub const TOO_LARGE: Close = Close {
         code: 1009,
@@ -110,6 +182,11 @@ impl Close {
     pub const FAULT: Close = Close {
         code: 1011,
         reason: "internal_fault",
+    };
+    /// Its `opened:` failed, so it takes no message.
+    pub const OPEN_FAILED: Close = Close {
+        code: 1011,
+        reason: "open_failed",
     };
     /// The client read too slowly: more than 1 MiB waited for it.
     pub const TOO_SLOW: Close = Close {
@@ -215,7 +292,12 @@ const UPGRADE_ONLY: [&str; 9] = [
 
 /// Route `route`'s socket, opened by `upgrade`: the request each message
 /// is sent as, without its body, its query or what only the upgrade says.
-pub fn opened(route: u32, upgrade: &Request) -> Opened {
+pub fn opened(
+    route: u32,
+    upgrade: &Request,
+    (on_open, on_close): (bool, bool),
+    (id, caller): (String, Option<crate::Caller>),
+) -> Opened {
     let headers = upgrade
         .headers
         .iter()
@@ -238,7 +320,81 @@ pub fn opened(route: u32, upgrade: &Request) -> Opened {
             stream: None,
             socket: Socket::Message,
         },
+        on_open,
+        on_close,
+        id,
+        caller: Kept(caller.map(Box::new)),
     }
+}
+
+/// The request `opened`'s `opened:` runs as, or, given how it `ended`, its
+/// `closed:`: the upgrade's path and headers, and a body only a host
+/// writes, never the wire, holding the socket's id and how it ended. It
+/// is answered as the caller the upgrade signed in.
+pub fn hook_request(opened: &Opened, ended: Option<&Ended>) -> Request {
+    let mut request = opened.request.clone();
+    let mut body = serde_json::Map::new();
+    body.insert("socket_id".into(), opened.id.clone().into());
+    if let Some(ended) = ended {
+        body.insert(
+            "close".into(),
+            serde_json::json!({"code": ended.code, "reason": ended.reason}),
+        );
+    }
+    request.body = serde_json::Value::Object(body).to_string().into_bytes();
+    request.socket = if ended.is_some() {
+        Socket::Closed
+    } else {
+        Socket::Opened
+    };
+    request
+}
+
+/// The id of the socket whose `opened:` or `closed:` `request` runs, made
+/// by [`hook_request`].
+pub fn hook_id(request: &Request) -> Option<String> {
+    if !request.socket.hook() {
+        return None;
+    }
+    let body: serde_json::Value = serde_json::from_slice(&request.body).ok()?;
+    Some(body.get("socket_id")?.as_str()?.to_string())
+}
+
+/// What a socket's `opened:` or `closed:` request, made by
+/// [`hook_request`], gives its action: `socket_id`, and for `closed:` its
+/// `close`, a `SocketClose`.
+pub fn hook_values(request: &Request) -> (Value, Value) {
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
+    let id = body
+        .get("socket_id")
+        .and_then(serde_json::Value::as_str)
+        .map_or(Value::None, Value::uuid);
+    let close = body.get("close").map_or(Value::None, |close| {
+        Value::record(
+            jadpo_std::http::SOCKET_CLOSE,
+            vec![
+                (
+                    "code".into(),
+                    Value::Int(
+                        close
+                            .get("code")
+                            .and_then(serde_json::Value::as_i64)
+                            .unwrap_or(1006),
+                    ),
+                ),
+                (
+                    "reason".into(),
+                    Value::text(
+                        close
+                            .get("reason")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or(""),
+                    ),
+                ),
+            ],
+        )
+    });
+    (id, close)
 }
 
 /// What a client's text frame asks for (area 7, "The messages").
@@ -515,7 +671,7 @@ mod tests {
             ("Idempotency-Key".to_string(), "upgrade".to_string()),
         ]);
         upgrade.query = Some("token=abc".to_string());
-        let opened = opened(4, &upgrade);
+        let opened = opened(4, &upgrade, (false, false), (String::new(), None));
         let sent = request(&opened, Some("r-1"), "{\"on\":true}");
         let names: Vec<&str> = sent.headers.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["Authorization", "content-type", "idempotency-key"]);

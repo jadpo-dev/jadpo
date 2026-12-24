@@ -499,12 +499,15 @@ impl Body<'_> {
         // A route test's socket sends a message (area 7, "Sockets in a
         // route test"; chunk WS1).
         if let [member] = rest.as_slice()
-            && member == "send"
+            && (member == "send" || member == "close")
             && let Some(Ty::Opaque(name, args)) = self
                 .find(&head)
                 .map(|local| local.ty.strip_nullable().clone())
             && name == super::request::TEST_SOCKET
         {
+            if member == "close" {
+                return self.socket_close(&first, call, &written);
+            }
             return self.socket_send(&first, &args, call, &written);
         }
         if self.is_local(&head) {
@@ -1173,6 +1176,42 @@ impl Body<'_> {
             Ty::Opaque(super::request::RESPONSE.to_string(), vec![reply]),
             CallKind::Effect(written.to_string()),
             Reach::SocketSend,
+        )
+    }
+
+    /// `socket.close()` on a route test's socket (area 7, "Sockets in a
+    /// route test"): closes it as the client would, with 1000, and runs
+    /// its route's `closed:`.
+    fn socket_close(
+        &mut self,
+        socket: &ast::NameRef,
+        call: &ast::CallExpr,
+        written: &str,
+    ) -> (Ty, CallKind, Reach) {
+        self.read(socket);
+        let given = Self::arguments(call);
+        if !given.is_empty() {
+            self.args_only(call);
+            let at = self.arg_list_span(call);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TYPE_ARGUMENT_COUNT,
+                    format!("`{written}` takes nothing"),
+                )
+                .at(at, format!("{} given", given.len()))
+                .reason("`.close()` closes the socket as its client would, with 1000, and runs its route's `closed:`.")
+                .next(format!("Write `{written}()`")),
+            );
+            return (
+                Ty::Error,
+                CallKind::Effect(written.to_string()),
+                Reach::Unknown,
+            );
+        }
+        (
+            Ty::Prim(Prim::Unit),
+            CallKind::Effect(written.to_string()),
+            Reach::SocketClose,
         )
     }
 

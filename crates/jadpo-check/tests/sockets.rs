@@ -242,6 +242,95 @@ fn a_sockets_output_is_what_its_action_returns() {
     );
 }
 
+/// The actions a socket runs as it opens and as it ends, which read the
+/// socket's id, and for `closed:` how it ended.
+const HOOKS: [(&str, &str); 2] = [
+    (
+        "domains/devices/actions/mark_online.jadpo",
+        "use devices/entities { Lamp, LampNotFound }\n\n/// Marks a lamp connected.\naction mark_online(lamp_id: Lamp.id) fails LampNotFound -> Unit {\n    attempt Lamp.update(lamp_id) {\n        set: {\n            on: true\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/devices/actions/mark_offline.jadpo",
+        "use devices/entities { Lamp, LampNotFound }\n\n/// Marks a lamp gone, unless it closed cleanly.\naction mark_offline(lamp_id: Lamp.id, close: SocketClose) fails LampNotFound -> Unit {\n    attempt Lamp.update(lamp_id) {\n        set: {\n            on: close.code == 1000 and close.reason == \"\"\n        }\n    }\n}\n",
+    ),
+];
+
+/// The lamps' routes with the socket's `opened:` and `closed:` as
+/// `hooks`, which import the actions they run.
+fn hooked(hooks: &str) -> String {
+    route(&format!("{SOCKET}{hooks}")).replace(
+        "use devices/actions { record_report }",
+        "use devices/actions { mark_offline, mark_online, record_report }",
+    )
+}
+
+fn hook_problems(hooks: &str) -> Vec<String> {
+    let routes = hooked(hooks);
+    let mut files: Vec<(&str, &str)> = HOOKS.to_vec();
+    files.push((ROUTE_PATH, &routes));
+    problems(&files)
+}
+
+/// `opened:` and `closed:` each run an action with the path's
+/// placeholders and the socket's id, and `closed:` with how it ended.
+#[test]
+fn opened_and_closed_run_actions_with_the_socket_s_id_and_its_close() {
+    let both = "        opened: mark_online(lamp)\n        closed: mark_offline(lamp, close)\n";
+    assert_eq!(hook_problems(both), NONE);
+    // The same action for both.
+    assert_eq!(
+        hook_problems("        opened: mark_online(lamp)\n        closed: mark_online(lamp)\n"),
+        NONE
+    );
+    // `socket_id` is a socket's own: a `POST` has none.
+    let post = "use devices/entities { Lamp }\nuse devices/actions { mark_online }\n\n/// Lamps.\nroutes Online {\n    prefix: /online\n\n    /// Marks a lamp online.\n    POST /{lamp: Lamp.id} {\n        run: mark_online(lamp, socket_id)\n    }\n}\n";
+    let socket = hooked("        closed: mark_offline(lamp, close)\n");
+    let mut files: Vec<(&str, &str)> = HOOKS.to_vec();
+    files.push(("domains/devices/routes/online.jadpo", post));
+    files.push((ROUTE_PATH, &socket));
+    let found = problems(&files);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("semantic.unknown_name: `socket_id` isn't something this route reads"),
+        "{found:?}"
+    );
+}
+
+/// An `opened:` or `closed:` that isn't an action, one that passes
+/// `input`, and an `opened:` that passes `close`.
+#[test]
+fn opened_and_closed_are_actions_that_take_no_message() {
+    let label = "`WEBSOCKET /lamps/{lamp}/live`";
+    for (hooks, problem) in [
+        (
+            "        opened: lamp_view(lamp)\n",
+            format!("{label}'s `opened:` runs `lamp_view`, which is a query"),
+        ),
+        (
+            "        closed: lamp_view(lamp)\n",
+            format!("{label}'s `closed:` runs `lamp_view`, which is a query"),
+        ),
+        (
+            "        opened: record_report(lamp, input)\n",
+            format!("{label}'s `opened:` passes `input`, but no message comes with it"),
+        ),
+        (
+            "        closed: record_report(lamp, input)\n",
+            format!("{label}'s `closed:` passes `input`, but no message comes with it"),
+        ),
+        (
+            "        opened: mark_offline(lamp, close)\n",
+            format!("{label}'s `opened:` passes `close`, but the socket hasn't ended"),
+        ),
+    ] {
+        assert_eq!(
+            hook_problems(hooks),
+            [format!("{ROUTE_PATH} route.websocket_invalid: {problem}")],
+            "{hooks}"
+        );
+    }
+}
+
 /// `subscribe:` is WS2's.
 #[test]
 fn a_channel_isnt_built_yet() {

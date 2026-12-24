@@ -116,6 +116,8 @@ fn table() -> RouteTable {
         sends: None,
         immutable: false,
         socket: false,
+        opened: None,
+        closed: None,
         links: false,
         keys: None,
         args: Vec::new(),

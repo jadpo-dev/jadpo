@@ -1104,6 +1104,8 @@ pub fn published_by(name: &str) -> &'static str {
 pub fn test_built_fields(name: &str) -> Option<&'static [&'static str]> {
     match name {
         FIRST_SIGN_IN => Some(&["method", "address", "address_verified", "subject", "name"]),
+        // How a socket ended, which `closed:`'s action is given (area 7).
+        SOCKET_CLOSE => Some(&["code", "reason"]),
         SIGNED_IN => Some(&["user_id", "method", "first_time"]),
         SIGN_IN_REFUSED => Some(&["method", "reason", "user_id"]),
         SIGN_IN_CODES_DISABLED => Some(&["user_id", "until"]),
@@ -1214,6 +1216,11 @@ pub enum ArgRoot {
     /// The signed-in caller, `current_principal` (area 8); a variant the
     /// route selects is the route's [`RoutePlan::caller`].
     Caller,
+    /// A socket's own id, `socket_id`, which its `opened:` and `closed:`
+    /// read (area 7, "When a socket opens and closes").
+    SocketId,
+    /// How a socket ended, `close`, which its `closed:` reads.
+    Close,
     /// `flags.<name>`, by the flag's number in the plan's flags: its value
     /// worked out for the caller (area 16, "Feature flags"; chunk B9).
     Flag(u32),
@@ -2193,6 +2200,15 @@ pub struct Arg {
     pub path: Vec<String>,
 }
 
+/// A `WEBSOCKET` route's `opened:` or `closed:` (area 7, "WebSockets"):
+/// the action, by its callable number in the plan, and its arguments, each
+/// a placeholder, the caller or a flag.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct SocketHook {
+    pub callable: u32,
+    pub args: Vec<Arg>,
+}
+
 /// How a route waits for the work its action set off (area 7, "Waiting
 /// for follow-on work"; chunk 6.3): `settle: { answer: within: }`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -2306,6 +2322,14 @@ pub struct RoutePlan {
     /// `method` is `GET`, which its upgrade is.
     #[serde(default)]
     pub socket: bool,
+    /// A `WEBSOCKET` route's `opened:`, run once the socket opens and
+    /// before any message, and `closed:`, run once it ends (area 7,
+    /// "WebSockets"): each an action with the path's placeholders and the
+    /// upgrade's caller, in its own transaction.
+    #[serde(default)]
+    pub opened: Option<SocketHook>,
+    #[serde(default)]
+    pub closed: Option<SocketHook>,
     /// For a `GET` that runs a query with `cache:` (area 5, "Caches"):
     /// where its answers are kept, unless a request carries a newer
     /// revision (area 6, "Where a read comes from"; chunk Q9).
@@ -2363,6 +2387,17 @@ impl RoutePlan {
 /// What a WebSocket route is written with in place of a method (area 7,
 /// "WebSockets"), and what its label and its record say.
 pub const WEBSOCKET: &str = "WEBSOCKET";
+
+/// The built-in `SocketClose`, how a socket ended, which `closed:` may
+/// pass on as `close` (area 7, "When a socket opens and closes"): its
+/// `code`, an `Int`, and its `reason`, a `Text`.
+pub const SOCKET_CLOSE: &str = "SocketClose";
+
+/// What a socket's `opened:` and `closed:` read besides the path's
+/// placeholders and the caller: the socket's own id, and, for `closed:`,
+/// how it ended.
+pub const SOCKET_ID: &str = "socket_id";
+pub const SOCKET_CLOSE_ARG: &str = "close";
 
 /// The code a `WEBSOCKET` route answers a plain `GET` with, 426 (area 7,
 /// "Opening the socket").

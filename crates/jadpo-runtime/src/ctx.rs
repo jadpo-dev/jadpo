@@ -360,6 +360,13 @@ pub struct Ctx<'p> {
     /// The id of the request being answered, which the development call
     /// log files each provider call under (chunk 7.2d).
     request_id: Option<String>,
+    /// The id of the socket whose `opened:` or `closed:` it runs, which
+    /// a failure it ends with is logged with (area 7, "When a socket
+    /// opens and closes").
+    socket_id: Option<String>,
+    /// The sockets a route test opened, by id, with the caller each
+    /// upgrade signed in, whom `.close()` runs `closed:` as.
+    test_sockets: Vec<(String, crate::socket::Kept)>,
     /// Whether its keyed provider calls count their steps outside an
     /// action: only `jadpo package record`'s one call (chunk 7.2d2).
     standalone_calls: bool,
@@ -493,6 +500,8 @@ impl<'p> Ctx<'p> {
             call_key: None,
             steps: 0,
             request_id: None,
+            socket_id: None,
+            test_sockets: Vec::new(),
             standalone_calls: false,
             resumable: None,
             item_start: None,
@@ -637,6 +646,31 @@ impl<'p> Ctx<'p> {
     /// The id of the request it answers, when it answers one.
     pub fn request_id(&self) -> Option<&str> {
         self.request_id.as_deref()
+    }
+
+    /// Gives the invocation the id of the socket whose `opened:` or
+    /// `closed:` it runs.
+    pub(crate) fn set_socket_id(&mut self, id: Option<String>) {
+        self.socket_id = id;
+    }
+
+    /// Keeps the caller a route test's socket `id` was opened as.
+    pub(crate) fn keep_test_socket(&mut self, id: String, caller: crate::socket::Kept) {
+        self.test_sockets.push((id, caller));
+    }
+
+    /// The caller a route test's socket `id` was opened as.
+    pub(crate) fn test_socket(&self, id: &str) -> crate::socket::Kept {
+        self.test_sockets
+            .iter()
+            .find(|(kept, _)| kept == id)
+            .map(|(_, caller)| caller.clone())
+            .unwrap_or_default()
+    }
+
+    /// The id of the socket whose `opened:` or `closed:` it runs.
+    pub fn socket_id(&self) -> Option<&str> {
+        self.socket_id.as_deref()
     }
 
     /// Gives the invocation the scope and key its provider calls' keys are

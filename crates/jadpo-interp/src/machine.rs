@@ -150,6 +150,9 @@ pub(crate) enum Target {
     /// `socket.send(message)` on a route test's socket (area 7, "Sockets
     /// in a route test"; chunk WS1).
     SocketSend,
+    /// `socket.close()` on a route test's socket, which runs its route's
+    /// `closed:`.
+    SocketClose,
 }
 
 /// Where a run of the machine stopped.
@@ -1420,7 +1423,8 @@ impl<'p> Machine<'p> {
                     | Target::Embed
                     | Target::Schedule(_)
                     | Target::AdvanceClock
-                    | Target::SocketSend => {
+                    | Target::SocketSend
+                    | Target::SocketClose => {
                         return Ok(Flow::Pause { target, args, at });
                     }
                 }
@@ -2818,6 +2822,16 @@ impl<'p> Machine<'p> {
             Callee::SocketSend => {
                 self.tasks.push(Task::Invoke {
                     target: Target::SocketSend,
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
+            }
+            // A route test's socket closed, its route's `closed:` run.
+            Callee::SocketClose => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::SocketClose,
                     count: args.len(),
                     at: id,
                     then: None,

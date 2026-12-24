@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use jadpo_runtime::LocalFuture;
 use jadpo_runtime::http::Request;
-use jadpo_runtime::socket::{Asked, Close, Opened, Sent};
+use jadpo_runtime::socket::{Asked, Close, Ended, Opened, Sent, Socketed};
 use jadpo_std::http::{
     SOCKET_CHECK_MS, SOCKET_FRAME_LIMIT, SOCKET_QUEUE_LIMIT, SOCKET_SERVER_LIMIT, SOCKET_SILENCE_MS,
 };
@@ -84,8 +84,8 @@ pub(crate) enum Frame {
     Text(Vec<u8>),
     Ping(Vec<u8>),
     Pong,
-    /// The client closes, with its code when it gave one.
-    Close(Option<u16>),
+    /// The client closes, with its code when it gave one, and its reason.
+    Close(Option<u16>, String),
 }
 
 /// The client's frames, read from the bytes as they come: a message in
@@ -176,10 +176,11 @@ impl Reader {
                 PONG => return Ok(Some(Frame::Pong)),
                 CLOSE => {
                     return match payload.as_slice() {
-                        [] => Ok(Some(Frame::Close(None))),
-                        [high, low, ..] => {
-                            Ok(Some(Frame::Close(Some(u16::from_be_bytes([*high, *low])))))
-                        }
+                        [] => Ok(Some(Frame::Close(None, String::new()))),
+                        [high, low, reason @ ..] => Ok(Some(Frame::Close(
+                            Some(u16::from_be_bytes([*high, *low])),
+                            String::from_utf8_lossy(reason).into_owned(),
+                        ))),
                         [_] => Err(Close::PROTOCOL),
                     };
                 }
@@ -313,7 +314,9 @@ impl Default for Timers {
 
 /// Holds the socket `opened` on `io` until one side closes it, answering
 /// each message through `handler`; it closes with 1001 once `connections`,
-/// the worker's, are told to stop, a running message finished first.
+/// the worker's, are told to stop, a running message finished first. Its
+/// route's `opened:` runs before any message is read, and its `closed:`
+/// once it has ended, whatever ended it (area 7, "WebSockets").
 pub(crate) async fn hold<IO: AsyncRead + AsyncWrite + Unpin>(
     mut io: IO,
     handler: Rc<dyn Handler>,
@@ -321,12 +324,73 @@ pub(crate) async fn hold<IO: AsyncRead + AsyncWrite + Unpin>(
     connections: Rc<Tracked>,
     (timers, _held): (Timers, Held),
 ) {
+    let mut out = Outgoing::default();
+    // No message is read until `opened:` has committed; one that fails
+    // closes the socket with 1011, which still ends with its `closed:`.
+    let mut opening = Opening::Open;
+    if opened.on_open {
+        let request = jadpo_runtime::socket::hook_request(&opened, None);
+        let caller = opened.caller.0.clone().map(|caller| *caller);
+        let mut answering = handler.hook(request, caller);
+        let mut broken = false;
+        let response = std::future::poll_fn(|cx| {
+            if !broken && out.flush(&mut io, cx).is_err() {
+                broken = true;
+            }
+            answering.as_mut().poll(cx)
+        })
+        .await;
+        drop(answering);
+        for work in handler.take_deferred() {
+            tokio::task::spawn_local(work);
+        }
+        if broken {
+            opening = Opening::Ended(Ended::dropped());
+        } else if let Some(Socketed::Closes(close)) = response.socket.as_deref() {
+            out.push(closing(*close));
+            finish(&mut io, &mut out).await;
+            opening = Opening::Ended(Ended::from(*close));
+        }
+    }
+    let ended = match opening {
+        Opening::Open => held(&mut io, &handler, &opened, &connections, timers, out).await,
+        Opening::Ended(ended) => ended,
+    };
+    // Best effort: a crash, or a drain that runs out of time, ends the
+    // socket without it. One that fails is logged as a request is, and
+    // isn't run again.
+    if opened.on_close {
+        let request = jadpo_runtime::socket::hook_request(&opened, Some(&ended));
+        let _ = handler
+            .hook(request, opened.caller.0.clone().map(|caller| *caller))
+            .await;
+        for work in handler.take_deferred() {
+            tokio::task::spawn_local(work);
+        }
+    }
+}
+
+/// Whether a socket's `opened:` let it take messages, or how it ended.
+enum Opening {
+    Open,
+    Ended(Ended),
+}
+
+/// The socket `opened` held on `io` until it ends, `out` what waits to be
+/// written to it.
+async fn held<IO: AsyncRead + AsyncWrite + Unpin>(
+    mut io: &mut IO,
+    handler: &Rc<dyn Handler>,
+    opened: &Opened,
+    connections: &Rc<Tracked>,
+    timers: Timers,
+    mut out: Outgoing,
+) -> Ended {
     let Timers {
         silence,
         check: every,
     } = timers;
     let mut reader = Reader::default();
-    let mut out = Outgoing::default();
     let mut stopping: LocalFuture<'static, ()> = connections.stopping();
     let mut heard = tokio::time::Instant::now();
     let mut checked = tokio::time::Instant::now();
@@ -334,41 +398,45 @@ pub(crate) async fn hold<IO: AsyncRead + AsyncWrite + Unpin>(
         // Every whole frame read so far, in order.
         let read = match reader.next() {
             Ok(read) => read,
-            Err(close) => break Some(close),
+            Err(close) => break Ok(close),
         };
         // Stopping, no message starts: the socket closes.
         if connections.stopped() {
-            break Some(Close::GOING_AWAY);
+            break Ok(Close::GOING_AWAY);
         }
         if let Some(read) = read {
             heard = tokio::time::Instant::now();
             match read {
                 Frame::Ping(payload) => {
                     if !out.push(frame(PONG, &payload)) {
-                        break Some(Close::TOO_SLOW);
+                        break Ok(Close::TOO_SLOW);
                     }
                 }
                 Frame::Pong => {}
                 // The client closes: its close is answered, and nothing
                 // more is sent.
-                Frame::Close(code) => {
-                    let code = code.unwrap_or(1000);
+                // A close with no code is 1005 to the app, as the standard
+                // says, and answered with 1000.
+                Frame::Close(code, reason) => {
                     out.frames.clear();
                     out.written = 0;
-                    out.push(frame(CLOSE, &code.to_be_bytes()));
-                    break None;
+                    out.push(frame(CLOSE, &code.unwrap_or(1000).to_be_bytes()));
+                    break Err(Ended {
+                        code: code.unwrap_or(1005),
+                        reason,
+                    });
                 }
                 Frame::Text(message) => {
                     let asked = match jadpo_runtime::socket::read(&message) {
                         Ok(asked) => asked,
-                        Err(close) => break Some(close),
+                        Err(close) => break Ok(close),
                     };
                     let sent = match asked {
                         Asked::Ping => Sent::Frame(jadpo_runtime::socket::PONG.to_string()),
                         Asked::Message { id, data } => {
                             let request =
-                                jadpo_runtime::socket::request(&opened, id.as_deref(), &data);
-                            let response = answered(&handler, request, &mut io, &mut out).await;
+                                jadpo_runtime::socket::request(opened, id.as_deref(), &data);
+                            let response = answered(handler, request, &mut io, &mut out).await;
                             // The message's lookup was this minute's check.
                             checked = tokio::time::Instant::now();
                             heard = checked;
@@ -376,17 +444,17 @@ pub(crate) async fn hold<IO: AsyncRead + AsyncWrite + Unpin>(
                                 Some(response) => {
                                     jadpo_runtime::socket::reply(id.as_deref(), &response)
                                 }
-                                None => break None,
+                                None => return Ended::dropped(),
                             }
                         }
                     };
                     match sent {
                         Sent::Frame(reply) => {
                             if !out.push(text(&reply)) {
-                                break Some(Close::TOO_SLOW);
+                                break Ok(Close::TOO_SLOW);
                             }
                         }
-                        Sent::Close(close) => break Some(close),
+                        Sent::Close(close) => break Ok(close),
                     }
                 }
             }
@@ -395,7 +463,7 @@ pub(crate) async fn hold<IO: AsyncRead + AsyncWrite + Unpin>(
         let mut silent = std::pin::pin!(tokio::time::sleep_until(heard + silence));
         let mut due = std::pin::pin!(tokio::time::sleep_until(checked + every));
         let woke = std::future::poll_fn(|cx| {
-            if out.flush(&mut io, cx).is_err() {
+            if out.flush(&mut *io, cx).is_err() {
                 return Poll::Ready(Woke::Broken);
             }
             if stopping.as_mut().poll(cx).is_ready() {
@@ -411,7 +479,7 @@ pub(crate) async fn hold<IO: AsyncRead + AsyncWrite + Unpin>(
             let at = room.len();
             room.resize(at + 8 * 1024, 0);
             let mut buffer = ReadBuf::new(room.get_mut(at..).unwrap_or_default());
-            let read = Pin::new(&mut io).poll_read(cx, &mut buffer);
+            let read = Pin::new(&mut *io).poll_read(cx, &mut buffer);
             let got = buffer.filled().len();
             room.truncate(at + got);
             match read {
@@ -422,29 +490,34 @@ pub(crate) async fn hold<IO: AsyncRead + AsyncWrite + Unpin>(
         })
         .await;
         match woke {
-            Woke::Read(0) | Woke::Broken => return,
+            Woke::Read(0) | Woke::Broken => return Ended::dropped(),
             Woke::Read(_) => {}
-            Woke::Silent => break Some(Close::IDLE),
-            Woke::Stopping => break Some(Close::GOING_AWAY),
+            Woke::Silent => break Ok(Close::IDLE),
+            Woke::Stopping => break Ok(Close::GOING_AWAY),
             Woke::Check => {
                 if let Some(close) = handler.check(&opened.request).await {
-                    break Some(close);
+                    break Ok(close);
                 }
                 checked = tokio::time::Instant::now();
             }
         }
     };
-    if let Some(close) = close {
-        // A client that reads too slowly gets its close and nothing it
-        // was still owed.
-        if close == Close::TOO_SLOW {
-            out.frames.clear();
-            out.written = 0;
-            out.queued = 0;
+    let ended = match close {
+        Ok(close) => {
+            // A client that reads too slowly gets its close and nothing it
+            // was still owed.
+            if close == Close::TOO_SLOW {
+                out.frames.clear();
+                out.written = 0;
+                out.queued = 0;
+            }
+            out.push(closing(close));
+            Ended::from(close)
         }
-        out.push(closing(close));
-    }
-    finish(&mut io, &mut out).await;
+        Err(ended) => ended,
+    };
+    finish(io, &mut out).await;
+    ended
 }
 
 /// Message `request` answered through `handler`, what waits to be written
@@ -594,10 +667,13 @@ mod tests {
 
     #[test]
     fn a_close_carries_its_code() {
-        assert_eq!(read(&masked(0x88, &[])), Ok(Some(Frame::Close(None))));
+        assert_eq!(
+            read(&masked(0x88, &[])),
+            Ok(Some(Frame::Close(None, String::new())))
+        );
         assert_eq!(
             read(&masked(0x88, &[0x03, 0xE8, b'b', b'y', b'e'])),
-            Ok(Some(Frame::Close(Some(1000))))
+            Ok(Some(Frame::Close(Some(1000), "bye".to_string())))
         );
         assert_eq!(read(&masked(0x88, &[0x03])), Err(Close::PROTOCOL));
     }
@@ -633,16 +709,58 @@ mod tests {
 
     /// Answers each message with its own data; one whose data is
     /// `"revoked"` as a caller signed out is answered; checks the caller
-    /// as `signed_in` says.
+    /// as `signed_in` says. Writes in `log` each message, and the
+    /// socket's `opened:` and `closed:`, which fails as `fails` says.
     struct Echoing {
         signed_in: Rc<std::cell::Cell<bool>>,
         checks: Rc<std::cell::Cell<usize>>,
+        log: Rc<std::cell::RefCell<Vec<String>>>,
+        fails: bool,
     }
 
     impl Handler for Echoing {
+        fn hook(
+            &self,
+            request: Request,
+            caller: Option<jadpo_runtime::Caller>,
+        ) -> LocalFuture<'_, jadpo_runtime::http::Response> {
+            Box::pin(async move {
+                assert!(caller.is_none());
+                let (id, close) = jadpo_runtime::socket::hook_values(&request);
+                assert_eq!(
+                    id,
+                    jadpo_value::Value::uuid("0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1d2e")
+                );
+                let said = match close {
+                    jadpo_value::Value::Record(close) => format!(
+                        "closed {} {}",
+                        close.get("code").unwrap(),
+                        close.get("reason").unwrap()
+                    ),
+                    _ => "opened".to_string(),
+                };
+                let opening = said == "opened";
+                self.log.borrow_mut().push(said);
+                if opening && self.fails {
+                    return jadpo_runtime::http::Response {
+                        status: 500,
+                        socket: Some(Box::new(Socketed::Closes(Close::OPEN_FAILED))),
+                        ..jadpo_runtime::http::Response::default()
+                    };
+                }
+                jadpo_runtime::http::Response {
+                    status: 204,
+                    ..jadpo_runtime::http::Response::default()
+                }
+            })
+        }
+
         fn handle(&self, request: Request) -> LocalFuture<'_, jadpo_runtime::http::Response> {
             Box::pin(async move {
-                use jadpo_runtime::socket::Socketed;
+                self.log.borrow_mut().push(format!(
+                    "message {}",
+                    String::from_utf8_lossy(&request.body)
+                ));
                 if request.body == b"\"slow\"" {
                     tokio::time::sleep(Duration::from_millis(300)).await;
                 }
@@ -730,6 +848,24 @@ mod tests {
         signed_in: bool,
         client: impl FnOnce(Client, std::sync::mpsc::Sender<()>) + Send + 'static,
     ) -> usize {
+        holding(timers, (signed_in, None), client).0
+    }
+
+    /// A socket whose route has an `opened:`, which fails as `fails`
+    /// says, and a `closed:`, held as [`held`] holds one: what its
+    /// handler was asked, in order.
+    fn hooked(
+        fails: bool,
+        client: impl FnOnce(Client, std::sync::mpsc::Sender<()>) + Send + 'static,
+    ) -> Vec<String> {
+        holding(MINUTES, (true, Some(fails)), client).1
+    }
+
+    fn holding(
+        timers: Timers,
+        (signed_in, hooks): (bool, Option<bool>),
+        client: impl FnOnce(Client, std::sync::mpsc::Sender<()>) + Send + 'static,
+    ) -> (usize, Vec<String>) {
         let runtime = crate::Runtime::new().unwrap();
         runtime.block_on(async move {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -744,9 +880,12 @@ mod tests {
             });
             let (stream, _) = listener.accept().await.unwrap();
             let checks = Rc::new(std::cell::Cell::new(0));
+            let log = Rc::default();
             let handler: Rc<dyn Handler> = Rc::new(Echoing {
                 signed_in: Rc::new(std::cell::Cell::new(signed_in)),
                 checks: Rc::clone(&checks),
+                log: Rc::clone(&log),
+                fails: hooks == Some(true),
             });
             let connections = Rc::new(Tracked::default());
             let stopper = Rc::clone(&connections);
@@ -762,13 +901,17 @@ mod tests {
             let opened = Opened {
                 route: 0,
                 request: Request::default(),
+                on_open: hooks.is_some(),
+                on_close: hooks.is_some(),
+                id: "0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1d2e".to_string(),
+                caller: jadpo_runtime::socket::Kept::default(),
             };
             let place = Sockets::default().reserve().unwrap();
             hold(stream, handler, opened, connections, (timers, place)).await;
             tokio::task::spawn_blocking(move || driving.join().unwrap())
                 .await
                 .unwrap();
-            checks.get()
+            (checks.get(), log.take())
         })
     }
 
@@ -858,6 +1001,48 @@ mod tests {
             assert_eq!(client.reply(), r#"{"type":"reply","id":"a","data":"slow"}"#);
             assert_eq!(client.closed(), (1001, "going_away".to_string()));
         });
+    }
+
+    #[test]
+    fn opened_runs_before_any_message_and_closed_after_the_last_with_the_client_s_close() {
+        let log = hooked(false, |mut client, _| {
+            client.text(r#"{"id": "a", "data": "slow"}"#);
+            assert_eq!(client.reply(), r#"{"type":"reply","id":"a","data":"slow"}"#);
+            client.send(0x88, &[0x03, 0xE8, b'b', b'y', b'e']);
+            assert_eq!(client.next(), (CLOSE, 1000u16.to_be_bytes().to_vec()));
+        });
+        assert_eq!(log, ["opened", "message \"slow\"", "closed 1000 \"bye\""]);
+    }
+
+    #[test]
+    fn an_opened_that_fails_closes_with_1011_and_its_closed_still_runs() {
+        let log = hooked(true, |mut client, _| {
+            assert_eq!(client.closed(), (1011, "open_failed".to_string()));
+        });
+        assert_eq!(log, ["opened", "closed 1011 \"open_failed\""]);
+    }
+
+    #[test]
+    fn closed_runs_for_a_dropped_connection_a_lapsed_caller_and_a_stop() {
+        let log = hooked(false, |mut client, _| {
+            client.text(r#"{"data": [1]}"#);
+            assert_eq!(client.reply(), r#"{"type":"reply","data":[1]}"#);
+            drop(client);
+        });
+        assert_eq!(log, ["opened", "message [1]", "closed 1006 \"\""]);
+        let log = hooked(false, |mut client, _| {
+            client.text(r#"{"data": "revoked"}"#);
+            assert_eq!(client.closed(), (1008, "not_signed_in".to_string()));
+        });
+        assert_eq!(log.last().unwrap(), "closed 1008 \"not_signed_in\"");
+        let log = hooked(false, |mut client, stop| {
+            client.text(r#"{"id": "a", "data": "slow"}"#);
+            std::thread::sleep(Duration::from_millis(50));
+            stop.send(()).unwrap();
+            assert_eq!(client.reply(), r#"{"type":"reply","id":"a","data":"slow"}"#);
+            assert_eq!(client.closed(), (1001, "going_away".to_string()));
+        });
+        assert_eq!(log.last().unwrap(), "closed 1001 \"going_away\"");
     }
 
     #[test]

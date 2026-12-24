@@ -1993,8 +1993,8 @@ what an action sent with `assert sent LampCommands(lamp.id)`, as `assert
 emitted` asserts an event.
 
 Here a lamp only reports, so its route subscribes to nothing; one test
-sends a report as the lamp's hub, and one opens the socket with no one
-signed in:
+sends a report as the lamp's hub, one opens the socket and closes it,
+and one opens it with no one signed in:
 
 ```jadpo check project=websocket-lamps file=app.jadpo hidden
 use devices/entities { Hub }
@@ -2042,13 +2042,15 @@ entity Hub {
 ```jadpo check project=websocket-lamps file=domains/devices/entities/lamp.jadpo hidden
 use devices/entities { Hub }
 
-/// A lamp, and the state it last reported.
+/// A lamp, the state it last reported, and whether it is connected.
 entity Lamp {
     id: Uuid
     hub_id: Hub.id {
         on_delete: OnDelete.cascade
     }
     on: Bool
+    online: Bool
+    socket_id: Uuid?
 
     policy: {
         create: [hub_id]
@@ -2089,22 +2091,55 @@ action record_report(lamp_id: Lamp.id, input: LampReport) fails LampNotFound -> 
 }
 ```
 
+```jadpo check project=websocket-lamps file=domains/devices/actions/mark_online.jadpo hidden
+use devices/entities { Lamp, LampNotFound }
+
+/// Marks a lamp connected, through the socket it just opened.
+action mark_online(lamp_id: Lamp.id, socket_id: Uuid) fails LampNotFound -> Unit {
+    attempt Lamp.update(lamp_id) {
+        set: {
+            online: true
+            socket_id: socket_id
+        }
+    }
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/actions/mark_offline.jadpo hidden
+use devices/entities { Lamp, LampNotFound }
+
+/// Marks a lamp gone, unless it has opened a newer socket since.
+action mark_offline(lamp_id: Lamp.id, socket_id: Uuid) fails LampNotFound -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    if (lamp.socket_id == socket_id) {
+        attempt Lamp.update(lamp.id) {
+            set: {
+                online: false
+            }
+        }
+    }
+}
+```
+
 `domains/devices/routes/lamps.jadpo`:
 
 ```jadpo check project=websocket-lamps file=domains/devices/routes/lamps.jadpo
 use devices/entities { Lamp }
 use devices/types { LampReport, LampState }
-use devices/actions { record_report }
+use devices/actions { mark_offline, mark_online, record_report }
 
 /// Each lamp's live connection.
 routes Lamps {
     prefix: /lamps
 
-    /// A lamp reports its state as it changes, and hears it kept.
+    /// A lamp reports its state as it changes, and hears it kept; it is
+    /// online while the socket is open.
     WEBSOCKET /{lamp: Lamp.id}/live {
         input: LampReport
         output: LampState
         run: record_report(lamp, input)
+        opened: mark_online(lamp, socket_id)
+        closed: mark_offline(lamp, socket_id)
     }
 }
 ```
@@ -2122,6 +2157,7 @@ test "a lamp's report is kept and answered" {
     var lamp: Lamp = make.Lamp {
         hub_id: hub.id
         on: false
+        online: false
     }
     var live: TestSocket = socket {
         path: "/lamps/{lamp}/live"
@@ -2141,6 +2177,29 @@ test "a lamp's report is kept and answered" {
     }
 }
 
+test "a lamp is online while its socket is open" {
+    var hub: Hub = make.Hub {
+        name: "Hallway"
+    }
+    var lamp: Lamp = make.Lamp {
+        hub_id: hub.id
+        on: false
+        online: false
+    }
+    var live: TestSocket = socket {
+        path: "/lamps/{lamp}/live"
+        params: {
+            lamp: lamp.id
+        }
+        as: Principal.service(hub)
+    }
+    var opened: Lamp = attempt Lamp.get(lamp.id)
+    assert opened.online
+    live.close()
+    var closed: Lamp = attempt Lamp.get(lamp.id)
+    assert not closed.online
+}
+
 test "a socket nobody signed in to is refused" {
     var hub: Hub = make.Hub {
         name: "Hallway"
@@ -2148,6 +2207,7 @@ test "a socket nobody signed in to is refused" {
     var lamp: Lamp = make.Lamp {
         hub_id: hub.id
         on: false
+        online: false
     }
     var live: TestSocket = socket {
         path: "/lamps/{lamp}/live"

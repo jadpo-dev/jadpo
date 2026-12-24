@@ -92,13 +92,15 @@ fn a_route_is_authentication_rate_limit_input_output_status_deadline_run() {
 /// A socket's channel follows its messages' `input:` and `output:` (area
 /// 7, "WebSockets").
 #[test]
-fn a_socket_is_authentication_rate_limit_input_output_subscribe_run() {
+fn a_socket_is_authentication_rate_limit_input_output_subscribe_run_opened_closed() {
     assert_eq!(
         fmt(concat!(
             "routes Lamps {\n",
             "    prefix: /lamps\n",
             "    WEBSOCKET /{lamp: Lamp.id}/live {\n",
+            "        closed: mark_offline(lamp, socket_id)\n",
             "        run: record_report(lamp, input)\n",
+            "        opened: mark_online(lamp, socket_id)\n",
             "        subscribe: LampCommands(lamp)\n",
             "        output: Unit\n",
             "        input: LampReport\n",
@@ -117,6 +119,8 @@ fn a_socket_is_authentication_rate_limit_input_output_subscribe_run() {
             "        output: Unit\n",
             "        subscribe: LampCommands(lamp)\n",
             "        run: record_report(lamp, input)\n",
+            "        opened: mark_online(lamp, socket_id)\n",
+            "        closed: mark_offline(lamp, socket_id)\n",
             "    }\n",
             "}\n",
         )

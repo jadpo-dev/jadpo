@@ -649,6 +649,10 @@ pub enum Callee {
     /// in a route test"; chunk WS1): its two values the `TestSocket` and
     /// the message, answered as the socket's route answers a message.
     SocketSend,
+    /// `socket.close()` on a route test's socket: its one value the
+    /// `TestSocket`, closed as its client would close it, with 1000, its
+    /// route's `closed:` run.
+    SocketClose,
     /// `schedule.run()` in a test (area 13, "Kinds of test"; chunk 6.2c):
     /// the schedule run once at the test's clock, its action called with
     /// nothing as the system with no tenant.
@@ -779,6 +783,7 @@ impl Callee {
             | Callee::FakeGrant { .. }
             | Callee::AdvanceClock
             | Callee::SocketSend
+            | Callee::SocketClose
             | Callee::Translation(_)
             | Callee::Prompt(_)
             | Callee::Generate { .. }

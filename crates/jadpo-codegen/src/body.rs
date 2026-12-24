@@ -1197,6 +1197,19 @@ impl Emitter<'_> {
                     false,
                 )
             }
+            Callee::SocketClose => {
+                let [Some(socket)] = args else {
+                    let defect = self.defect("a socket's close with no socket", id);
+                    return quote!({ #defect });
+                };
+                let socket = self.expr(*socket);
+                self.waited(
+                    id,
+                    vec![quote!(let socket = #socket;)],
+                    quote!(rt::socket_close(cx, p, socket).await),
+                    false,
+                )
+            }
             Callee::AdvanceClock => {
                 let [Some(arg)] = args else {
                     let defect = self.defect("a clock moved by nothing", id);

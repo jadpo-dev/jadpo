@@ -7,8 +7,10 @@
 //! reply's type, an `Output` or `Unit`, named as a `POST`'s are; `run:`,
 //! the action each message runs, whose result must be the `output:`;
 //! `subscribe:`, a channel the client hears (chunk WS2, not built yet);
-//! and `authentication:` and `rate_limit:` as any route does. Anything
-//! else a route holds is `route.websocket_invalid`.
+//! `opened:` and `closed:`, the actions run once as it opens and once as
+//! it ends, which read `socket_id` and, for `closed:`, `close`; and
+//! `authentication:` and `rate_limit:` as any route does. Anything else a
+//! route holds is `route.websocket_invalid`.
 
 use jadpo_db::ItemKind;
 use jadpo_diag::{Diagnostic, Span, rule};
@@ -17,7 +19,9 @@ use jadpo_std::http::Authentication;
 use jadpo_std::{HttpMethod, SuccessStatus};
 use jadpo_syntax::ast::{self, AstNode, Expr, MemberItem};
 
-use super::{Items, ROUTE_ITEMS, Reader, RouteModel, Segment, limit, path_text};
+use super::{
+    ArgRoot, Hook, Items, ROUTE_ITEMS, Reader, RouteModel, Run, Segment, limit, path_text,
+};
 use crate::lookups::{NameView, SigView};
 use crate::resolve::Want;
 use crate::tree;
@@ -25,17 +29,22 @@ use crate::types::{FieldsBase, Prim, Ty, TypeRef, TypeView};
 
 /// What a `WEBSOCKET` route holds (area 7, "What a WebSocket route
 /// holds").
-pub const SOCKET_ITEMS: [&str; 6] = [
+pub const SOCKET_ITEMS: [&str; 8] = [
     "input",
     "output",
     "run",
     "subscribe",
+    "opened",
+    "closed",
     "authentication",
     "rate_limit",
 ];
 
 /// Why a socket's items are what they are, for `route.websocket_invalid`.
-const HOLDS: &str = "A `WEBSOCKET` route holds `input:`, the `Input` each message from the client is; `output:`, the type of each message's reply, an `Output` or `Unit`; `run:`, the action each message runs, which returns the reply; `subscribe:`, the channel the client hears; and `authentication:` and `rate_limit:`, as any route does.";
+const HOLDS: &str = "A `WEBSOCKET` route holds `input:`, the `Input` each message from the client is; `output:`, the type of each message's reply, an `Output` or `Unit`; `run:`, the action each message runs, which returns the reply; `subscribe:`, the channel the client hears; `opened:` and `closed:`, the actions run as it opens and as it ends; and `authentication:` and `rate_limit:`, as any route does.";
+
+/// Why `opened:` and `closed:` take what they do.
+const HOOKS: &str = "`opened:` runs once the socket is upgraded, before any message is read, and `closed:` once it has ended, each as `run:` runs, with the path's placeholders, `socket_id`, the socket's own id, and the caller who opened it; `closed:` may also pass `close`, how the socket ended.";
 
 impl Reader<'_> {
     /// A `WEBSOCKET` entry, read: `None` when it has a problem, which is
@@ -184,7 +193,7 @@ impl Reader<'_> {
             all.extend(own?);
             all
         };
-        if !self.runs_an_action(&run_member, &label) {
+        if !self.runs_an_action(&run_member, &label, None) {
             return None;
         }
         let run = self.run(
@@ -234,6 +243,18 @@ impl Reader<'_> {
             return None;
         }
         let output = (reply != Ty::Prim(Prim::Unit)).then_some(reply);
+        let opened = self.hook(
+            Hook::Opened,
+            items.get("opened").cloned(),
+            &segments,
+            &label,
+        );
+        let closed = self.hook(
+            Hook::Closed,
+            items.get("closed").cloned(),
+            &segments,
+            &label,
+        );
         if self.out.len() > before {
             return None;
         }
@@ -260,12 +281,78 @@ impl Reader<'_> {
             bot_check: false,
             rate_limit,
             run,
+            opened,
+            closed,
             settle: None,
             sends: None,
             immutable: false,
             fails: sig.fails.clone(),
             doc: crate::graph::text::doc(entry.syntax()),
         })
+    }
+
+    /// `opened:` or `closed:`, as `hook` says, `member`: an action, run
+    /// with the path's placeholders, `socket_id`, the caller and, for
+    /// `closed:`, `close`. `None` when the route has none, or it has a
+    /// problem, which is reported.
+    fn hook(
+        &mut self,
+        hook: Hook,
+        member: Option<ast::Member>,
+        segments: &[Segment],
+        label: &str,
+    ) -> Option<Run> {
+        let member = member?;
+        let what = format!("`{label}`'s `{}:`", hook.item());
+        if !self.runs_an_action(&member, &what, Some(hook)) {
+            return None;
+        }
+        self.hook = Some((hook, what.clone()));
+        let run = self.run(HttpMethod::Post, &member, segments, None, &what);
+        self.hook = None;
+        run
+    }
+
+    /// What `opened:` or `closed:`'s argument `root` is when the route
+    /// alone has nothing by that name: `socket_id`, `close` for `closed:`,
+    /// and `input`, which neither has. `None` for anything else, read as
+    /// `run:`'s arguments are; `Err` once a problem is reported.
+    pub(super) fn hook_argument(
+        &mut self,
+        hook: Hook,
+        what: &str,
+        root: &str,
+        first: &ast::NameRef,
+    ) -> Option<Result<(ArgRoot, Ty), ()>> {
+        let refused = match root {
+            jadpo_std::http::SOCKET_ID => {
+                return Some(Ok((ArgRoot::SocketId, Ty::Prim(Prim::Uuid))));
+            }
+            jadpo_std::http::SOCKET_CLOSE_ARG if hook == Hook::Closed => {
+                return Some(Ok((
+                    ArgRoot::Close,
+                    Ty::Opaque(jadpo_std::http::SOCKET_CLOSE.to_string(), Vec::new()),
+                )));
+            }
+            jadpo_std::http::SOCKET_CLOSE_ARG => (
+                "passes `close`, but the socket hasn't ended",
+                "Pass `close` from `closed:`, which runs once the socket has ended",
+            ),
+            "input" => (
+                "passes `input`, but no message comes with it",
+                "Take the message in `run:`, which runs for each one, and pass only the placeholders, `socket_id` and the caller here",
+            ),
+            _ => return None,
+        };
+        let (why, next) = refused;
+        let span = self.span(first);
+        self.out.push(
+            Diagnostic::new(&rule::ROUTE_WEBSOCKET_INVALID, format!("{what} {why}"))
+                .at(span, format!("not `{}:`'s", hook.item()))
+                .reason(format!("{HOOKS} {HOLDS}"))
+                .next(next),
+        );
+        Some(Err(()))
     }
 
     /// A route's item a socket doesn't take.
@@ -374,7 +461,7 @@ impl Reader<'_> {
     /// `POST`'s request does, so a query or a function is
     /// `route.websocket_invalid`. Anything else wrong with the call is
     /// reported where `run:` is read.
-    fn runs_an_action(&mut self, member: &ast::Member, label: &str) -> bool {
+    fn runs_an_action(&mut self, member: &ast::Member, label: &str, hook: Option<Hook>) -> bool {
         let Some(Expr::CallExpr(call)) = member.value() else {
             return true;
         };
@@ -384,7 +471,7 @@ impl Reader<'_> {
                 .expr()
                 .map(|callee| tree::written(callee.syntax()))
                 .unwrap_or_default();
-            self.not_an_action(span, label, &written, "a generated operation");
+            self.not_an_action(span, (label, hook), &written, "a generated operation");
             return false;
         }
         let name = match call.expr() {
@@ -403,23 +490,46 @@ impl Reader<'_> {
             ItemKind::Action => true,
             ref kind => {
                 let what = kind.with_a();
-                self.not_an_action(span, label, &name, &what);
+                self.not_an_action(span, (label, hook), &name, &what);
                 false
             }
         }
     }
 
-    fn not_an_action(&mut self, span: Span, label: &str, name: &str, what: &str) {
+    /// `run:`, or with `hook` `opened:` or `closed:`, of the route
+    /// `label`, running `name`, which isn't an action.
+    fn not_an_action(
+        &mut self,
+        span: Span,
+        (label, hook): (&str, Option<Hook>),
+        name: &str,
+        what: &str,
+    ) {
+        let (label, why) = match hook {
+            // A hook's label names it already.
+            Some(_) => (
+                label.to_string(),
+                format!(
+                    "{HOOKS} Each is a named action: it owns its writes and its transaction. {HOLDS}"
+                ),
+            ),
+            None => (
+                format!("`{label}`"),
+                format!(
+                    "Each message a socket receives runs a named action, as a `POST`'s request does: it owns the message's writes and its transaction, and what it returns is the reply. {HOLDS}"
+                ),
+            ),
+        };
         self.out.push(
             Diagnostic::new(
                 &rule::ROUTE_WEBSOCKET_INVALID,
-                format!("`{label}` runs `{name}`, which is {what}"),
+                format!("{label} runs `{name}`, which is {what}"),
             )
             .at(span, format!("{what} here"))
-            .reason(format!(
-                "Each message a socket receives runs a named action, as a `POST`'s request does: it owns the message's writes and its transaction, and what it returns is the reply. {HOLDS}"
-            ))
-            .next(format!("Run an action here, calling `{name}` from it if it is needed")),
+            .reason(why)
+            .next(format!(
+                "Run an action here, calling `{name}` from it if it is needed"
+            )),
         );
     }
 }

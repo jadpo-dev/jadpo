@@ -103,6 +103,9 @@ pub(crate) enum Reach {
     /// `socket.send(message)` on a route test's socket (area 7, "Sockets
     /// in a route test"; chunk WS1).
     SocketSend,
+    /// `socket.close()` on a route test's socket, which runs its route's
+    /// `closed:`.
+    SocketClose,
     /// `telemetry.<metric>.add(...)` and its kin, or `telemetry.note(...)`
     /// (area 16; chunk O1): what it records, its labels or attributes in
     /// the order their arguments are written.

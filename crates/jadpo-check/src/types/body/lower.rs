@@ -1657,6 +1657,7 @@ impl Lower<'_> {
             },
             Reach::AdvanceClock => Callee::AdvanceClock,
             Reach::SocketSend => Callee::SocketSend,
+            Reach::SocketClose => Callee::SocketClose,
             Reach::Telemetry(recording) => Callee::Telemetry(recording.clone()),
             Reach::FixtureFile {
                 store,
@@ -1808,6 +1809,14 @@ impl Lower<'_> {
                     .and_then(ast::Arg::expr)
                     .map(|message| self.expr(&message));
                 vec![socket, message]
+            }
+            // A test socket's `.close()`: the socket alone.
+            (Reach::SocketClose, _) => {
+                let socket = match call.expr() {
+                    Some(Expr::FieldExpr(field)) => field.expr().map(|socket| self.expr(&socket)),
+                    _ => None,
+                };
+                vec![socket]
             }
             // `documents.pdf`'s one value is the HTML its template's call
             // gives, made here from the document and its `locale:` (chunk
@@ -2105,6 +2114,7 @@ impl Lower<'_> {
             | Reach::GrantDisconnect(_)
             | Reach::AdvanceClock
             | Reach::SocketSend
+            | Reach::SocketClose
             | Reach::Telemetry(_)
             | Reach::FixtureFile { .. }
             | Reach::Translation { .. }

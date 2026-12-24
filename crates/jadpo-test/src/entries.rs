@@ -739,6 +739,8 @@ mod tests {
             links: false,
             immutable: false,
             socket: false,
+            opened: None,
+            closed: None,
             keys: None,
             args: Vec::new(),
             authentication: Authentication::Public,

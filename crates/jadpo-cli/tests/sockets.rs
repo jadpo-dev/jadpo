@@ -7,7 +7,10 @@
 //! its reply, hears the same reply for a repeated `id` without the action
 //! running again, is answered a failure frame for a report that doesn't
 //! read and for an `id` reused with other data, and is closed with 1008
-//! within a minute of its key being revoked, sending nothing.
+//! within a minute of its key being revoked, sending nothing. Its route's
+//! `opened:` marks the lamp online and its `closed:` offline, as the hub
+//! whose key was revoked too, and the late `closed:` of an older socket,
+//! one dropped after the device reconnected, leaves it online.
 //!
 //! Then the refusals, interpreted: a plain `GET` answers 426, a version
 //! other than 13 426 with the one it takes, an upgrade without its key
@@ -113,7 +116,9 @@ entity Hub {
         "domains/devices/entities/lamp.jadpo",
         "use devices/entities { Hub }
 
-/// A lamp, the state it last reported, and how many reports it kept.
+/// A lamp, the state it last reported, and how many reports it kept;
+/// whether it is connected, through which socket, how many of its
+/// sockets have closed and with what code the last did.
 entity Lamp {
     id: Uuid
     hub_id: Hub.id {
@@ -121,10 +126,14 @@ entity Lamp {
     }
     on: Bool
     reports: Int
+    online: Bool
+    socket_id: Uuid?
+    closes: Int
+    last_close: Int
 
     policy: {
         create: [hub_id]
-        read: [hub_id]
+        read: [Access.public]
         update: [hub_id]
     }
 }
@@ -137,6 +146,61 @@ entity Lamp {
     (
         "domains/devices/types/lamp_state.jadpo",
         "/// A lamp's state as kept.\ntype LampState = Output {\n    on: Bool\n    reports: Int\n}\n",
+    ),
+    (
+        "domains/devices/types/lamp_presence.jadpo",
+        "/// Whether a lamp is connected, and how its sockets closed.\ntype LampPresence = Output {\n    online: Bool\n    closes: Int\n    last_close: Int\n}\n",
+    ),
+    (
+        "domains/devices/queries/lamp_presence.jadpo",
+        "use devices/entities { Lamp, LampNotFound }
+use devices/types { LampPresence }
+
+/// Whether a lamp is connected, and how its sockets closed.
+query lamp_presence(lamp_id: Lamp.id) fails LampNotFound -> LampPresence {
+    from: Lamp
+    where: Lamp.id == lamp_id
+    missing: LampNotFound
+}
+",
+    ),
+    (
+        "domains/devices/actions/mark_online.jadpo",
+        "use devices/entities { Lamp, LampNotFound }
+
+/// Marks a lamp connected, through the socket it just opened.
+action mark_online(lamp_id: Lamp.id, socket_id: Uuid) fails LampNotFound -> Unit {
+    attempt Lamp.update(lamp_id) {
+        set: {
+            online: true
+            socket_id: socket_id
+        }
+    }
+}
+",
+    ),
+    (
+        "domains/devices/actions/mark_offline.jadpo",
+        "use devices/entities { Lamp, LampNotFound }
+
+/// Counts a closed socket, and marks the lamp gone unless it has opened
+/// a newer one since.
+action mark_offline(lamp_id: Lamp.id, socket_id: Uuid, close: SocketClose) fails LampNotFound -> Unit {
+    var lamp: Lamp = attempt Lamp.update(lamp_id) {
+        set: {
+            closes: Lamp.closes + 1
+            last_close: close.code
+        }
+    }
+    if (lamp.socket_id == socket_id) {
+        attempt Lamp.update(lamp.id) {
+            set: {
+                online: false
+            }
+        }
+    }
+}
+",
     ),
     (
         "domains/devices/types/lamp_added.jadpo",
@@ -192,6 +256,9 @@ action add_lamp(hub: Principal.service) -> LampAdded {
             hub_id: hub.id
             on: false
             reports: 0
+            online: false
+            closes: 0
+            last_close: 0
         }
     }
     return LampAdded {
@@ -260,8 +327,9 @@ routes Hubs {
     (
         "domains/devices/routes/lamps.jadpo",
         "use devices/entities { Lamp }
-use devices/types { LampAdded, LampReport, LampState }
-use devices/actions { add_lamp, record_report }
+use devices/types { LampAdded, LampPresence, LampReport, LampState }
+use devices/actions { add_lamp, mark_offline, mark_online, record_report }
+use devices/queries { lamp_presence }
 
 /// Lamps, and each one's live connection.
 routes Lamps {
@@ -274,12 +342,21 @@ routes Lamps {
         run: add_lamp(current_principal.service)
     }
 
+    /// Whether a lamp is connected, which anyone may ask.
+    GET /{lamp: Lamp.id}/presence {
+        authentication: RouteAuthentication.none
+        output: LampPresence
+        run: lamp_presence(lamp)
+    }
+
     /// A lamp reports its state as it changes, and hears each report's
-    /// reply.
+    /// reply; it is online while its socket is open.
     WEBSOCKET /{lamp: Lamp.id}/live {
         input: LampReport
         output: LampState
         run: record_report(lamp, input)
+        opened: mark_online(lamp, socket_id)
+        closed: mark_offline(lamp, socket_id, close)
     }
 }
 ",
@@ -363,31 +440,59 @@ pub(crate) fn hub_and_lamp(address: &str, name: &str) -> (String, String) {
     (bearer, lamp)
 }
 
+/// Whether lamp `lamp` is connected, once `closes` of its sockets have
+/// closed: what the server at `address` says, asked until it says so.
+fn presence(address: &str, lamp: &str, closes: u64) -> Value {
+    let path = format!("/lamps/{lamp}/presence");
+    let began = Instant::now();
+    loop {
+        let (status, presence) = exchange(address, "GET", &path, &[], "");
+        assert_eq!(status, 200, "{presence}");
+        if presence["closes"] == closes || began.elapsed() > Duration::from_secs(10) {
+            assert_eq!(presence["closes"], closes, "{presence}");
+            return presence;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// What every host does (area 7, "WebSockets"; chunk WS1's done-when): a
 /// device signs in with its service key, sends a report that runs its
 /// action and hears its reply, hears the same reply for a repeated `id`,
-/// and is closed with 1008 within a minute of its key being revoked.
+/// and is closed with 1008 within a minute of its key being revoked. Its
+/// socket's `opened:` marks the lamp online, and its `closed:` offline,
+/// but for the late `closed:` of the socket it had before it reconnected.
 pub(crate) fn a_device_reports_repeats_and_is_closed_once_revoked(address: &str) {
     let (bearer, lamp) = hub_and_lamp(address, "Hallway");
     let path = format!("/lamps/{lamp}/live");
-    let mut live = match socket::open(address, &path, &[("authorization", &bearer)]) {
-        Ok(live) => live,
+    assert_eq!(presence(address, &lamp, 0)["online"], false);
+    let mut old = match socket::open(address, &path, &[("authorization", &bearer)]) {
+        Ok(old) => old,
         Err(answer) => panic!("{answer:?}"),
     };
-    // A report runs its action, and its reply comes back.
-    let reply = live.ask(r#"{"id": "r-1", "data": {"on": true}}"#);
+    // A report runs its action, and its reply comes back, once `opened:`
+    // has marked the lamp online.
+    let reply = old.ask(r#"{"id": "r-1", "data": {"on": true}}"#);
     assert_eq!(
         reply,
         json!({"type": "reply", "id": "r-1", "data": {"on": true, "reports": 1}})
     );
+    assert_eq!(presence(address, &lamp, 0)["online"], true);
     // The same `id` again is answered with the reply kept: nothing ran.
-    let again = live.ask(r#"{"id": "r-1", "data": {"on": true}}"#);
+    let again = old.ask(r#"{"id": "r-1", "data": {"on": true}}"#);
     assert_eq!(again, reply);
     // On another socket too, as a device that reconnected resends it.
-    let mut other = socket::open(address, &path, &[("authorization", &bearer)])
+    let mut live = socket::open(address, &path, &[("authorization", &bearer)])
         .unwrap_or_else(|answer| panic!("{answer:?}"));
-    assert_eq!(other.ask(r#"{"id": "r-1", "data": {"on": true}}"#), reply);
-    drop(other);
+    assert_eq!(live.ask(r#"{"id": "r-1", "data": {"on": true}}"#), reply);
+    // The old socket drops after the new one opened: its `closed:` runs,
+    // and leaves the lamp online.
+    drop(old);
+    let late = presence(address, &lamp, 1);
+    assert_eq!(
+        late,
+        json!({"online": true, "closes": 1, "last_close": 1006})
+    );
     // A new one runs.
     let second = live.ask(r#"{"id": "r-2", "data": {"on": false}}"#);
     assert_eq!(
@@ -433,6 +538,11 @@ pub(crate) fn a_device_reports_repeats_and_is_closed_once_revoked(address: &str)
         revoked.elapsed() < Duration::from_secs(61),
         "closed after {:?}",
         revoked.elapsed()
+    );
+    // Its `closed:` ran as the hub, whose key no longer signs in.
+    assert_eq!(
+        presence(address, &lamp, 2),
+        json!({"online": false, "closes": 2, "last_close": 1008})
     );
     // The key opens no other.
     let refused = socket::open(address, &path, &[("authorization", &bearer)])

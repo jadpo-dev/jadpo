@@ -2072,6 +2072,13 @@ impl Body<'_> {
                     ),
                     "Build it in a test, for `test_providers.sign_in`, and remove this value",
                 )
+            } else if name == jadpo_std::http::SOCKET_CLOSE {
+                (
+                    format!(
+                        "Only the runtime builds a `{name}`, as a socket ends, and gives it to a `WEBSOCKET` route's `closed:`; a test builds one to call that action directly."
+                    ),
+                    "Take the `SocketClose` the runtime gives as the action's parameter, and remove this value",
+                )
             } else if name == jadpo_std::http::FIRST_SIGN_IN {
                 (
                     format!(
