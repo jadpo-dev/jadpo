@@ -616,15 +616,16 @@ fn mcp_entries(prefix: &[String]) -> Vec<Generated> {
     ]
 }
 
-/// A connection's four grant routes (area 11, "Connecting" and "Whether
+/// A connection's five grant routes (area 11, "Connecting" and "Whether
 /// an owner is connected"; chunks K12 and K12c), as the record lists them:
 /// the runtime's, the start, the disconnection and the status for a
-/// signed-in user, each taking the owner's `id`; the start answers with
-/// the provider's consent address, the callback is a redirect, the
-/// disconnection answers with nothing and the status with the grant's
-/// scopes and when it connected.
+/// signed-in user, each taking the owner's `id`, and the completion, for
+/// one, taking the code the callback gave; the start answers with the
+/// provider's consent address, the callback is a redirect, the completion
+/// and the disconnection answer with nothing and the status with the
+/// grant's scopes and when it connected.
 fn grant_entries(name: &str) -> Vec<Generated> {
-    use jadpo_std::http::{GRANT_ADDRESS, GRANT_OWNER, GRANT_STATUS, GrantStep};
+    use jadpo_std::http::{GRANT_ADDRESS, GRANT_COMPLETION, GRANT_OWNER, GRANT_STATUS, GrantStep};
     GrantStep::ALL
         .into_iter()
         .map(|step| {
@@ -658,6 +659,14 @@ fn grant_entries(name: &str) -> Vec<Generated> {
                     entry.push("authentication none");
                     entry.push("redirect return_to");
                     Vec::new()
+                }
+                GrantStep::Complete => {
+                    entry.push("caller user");
+                    entry.push(format!("input {GRANT_COMPLETION} (body)"));
+                    vec![(
+                        GRANT_COMPLETION.to_string(),
+                        Entry::new(format!("input {GRANT_COMPLETION}")).with("completion: Text"),
+                    )]
                 }
                 GrantStep::Disconnect => {
                     entry.push("caller user");

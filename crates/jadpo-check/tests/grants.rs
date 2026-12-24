@@ -183,7 +183,7 @@ fn problems(files: &[(&str, &str)]) -> Vec<String> {
 }
 
 #[test]
-fn a_grant_connection_checks_and_generates_its_four_routes() {
+fn a_grant_connection_checks_and_generates_its_five_routes() {
     let app = app(GRANT, KEY);
     let files = files(&app, PROVIDER, EVENTS, &[]);
     assert_eq!(problems(&files), Vec::<String>::new());
@@ -228,6 +228,7 @@ fn a_grant_connection_checks_and_generates_its_four_routes() {
         [
             "POST /connections/calendar/start user",
             "GET /connections/calendar/callback none",
+            "POST /connections/calendar/complete user",
             "POST /connections/calendar/disconnect user",
             "GET /connections/calendar/status user",
         ]
@@ -238,6 +239,7 @@ fn a_grant_connection_checks_and_generates_its_four_routes() {
     for table in [
         "jadpo_grants",
         "jadpo_grant_starts",
+        "jadpo_grant_completions",
         "jadpo_grant_revocations",
     ] {
         assert!(main.tables.contains_key(table), "{table}");
@@ -603,4 +605,66 @@ fn an_app_route_on_a_grant_routes_path_is_the_runtimes() {
         )),
         "{found:#?}"
     );
+}
+
+/// A connection started with an API token is completed by that token
+/// posting the code the callback gave: a `POST` for a signed-in caller
+/// taking `{ "completion": "<code>" }` and answering `204`, or `403
+/// grant_failed` (area 11, "Connecting").
+#[test]
+fn a_grant_connections_completion_takes_the_code_the_callback_gave() {
+    let app = app(GRANT, KEY);
+    let files = files(&app, PROVIDER, EVENTS, &[]);
+    let db = Database::default();
+    let project = support::project(&db, Layout::Project, &files);
+    let document = jadpo_check::routes::openapi::document(&db, project, "main", "app", "1")
+        .expect("a document");
+    let complete = document
+        .get("paths")
+        .and_then(|paths| paths.get("/connections/calendar/complete"))
+        .and_then(|path| path.get("post"))
+        .expect("the completion route");
+    let text = complete.to_text();
+    assert_eq!(
+        complete
+            .get("x-jadpo-generated")
+            .map(|value| value.to_text()),
+        Some("true".to_string()),
+        "{text}"
+    );
+    assert!(
+        complete.get("security").is_none(),
+        "a signed-in caller: {text}"
+    );
+    let schema = complete
+        .get("requestBody")
+        .and_then(|body| body.get("content"))
+        .and_then(|content| content.get("application/json"))
+        .and_then(|json| json.get("schema"))
+        .expect("the body");
+    assert!(
+        schema
+            .get("properties")
+            .and_then(|properties| properties.get("completion"))
+            .is_some(),
+        "{text}"
+    );
+    let responses = complete.get("responses").expect("responses");
+    assert!(responses.get("204").is_some(), "{text}");
+    assert!(responses.get("403").is_some(), "{text}");
+    let failed = document
+        .get("components")
+        .and_then(|components| components.get("schemas"))
+        .and_then(|schemas| schemas.get("GrantFailed"))
+        .expect("the failure")
+        .to_text();
+    assert!(failed.contains("grant_failed"), "{failed}");
+    let callback = document
+        .get("paths")
+        .and_then(|paths| paths.get("/connections/calendar/callback"))
+        .expect("the callback")
+        .to_text();
+    for said in ["?completion=", "grant_other_browser"] {
+        assert!(callback.contains(said), "{said}: {callback}");
+    }
 }
