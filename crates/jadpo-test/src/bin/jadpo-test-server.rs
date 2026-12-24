@@ -18,7 +18,9 @@ use std::process::ExitCode;
 use jadpo_test::postgres::{ADMIN_DATABASE, Server};
 
 fn main() -> ExitCode {
-    let server = match Server::start() {
+    // The gate's tests include time-series entities' (chunk TS1), so the
+    // server loads TimescaleDB when the machine has it.
+    let server = match Server::start_preloading(true) {
         Ok(server) => server,
         Err(error) => {
             eprintln!("{error}");

@@ -435,7 +435,7 @@ pub fn explain(call: &Call) -> Reply {
     for (group, route) in groups.routes() {
         used.insert(Construct::Route);
         let path = route.path();
-        let method = route.method.word().to_string();
+        let method = route.word().to_string();
         let mut text = format!("{method} {path} ");
         if let Some(node) = graph.get(&route.key)
             && let Detail::Route {

@@ -253,6 +253,13 @@ POSTGRES = [
     # needs PostGIS: CI's image has it (tools/fixtures/postgres/Dockerfile).
     ('live PostgreSQL: geography',
      [('jadpo-cli', 'geography'), ('jadpo-cli', 'geo_queries'), ('jadpo-cli', 'geo_layers')], []),
+    # Time-series entities in TimescaleDB hypertables: the migration that
+    # makes one, moves a table's rows into one or changes its partitions,
+    # what a hypertable can't keep refused, and a server without
+    # TimescaleDB, or not preloading it, refused (area 5, chunk TS1). The
+    # server needs TimescaleDB preloaded: CI's image has it
+    # (tools/fixtures/postgres/Dockerfile); elsewhere those tests skip.
+    ('live PostgreSQL: time series', [('jadpo-cli', 'time_series')], []),
 ]
 
 # Phase 8 (docs/compiler-runtime.md §2.5 and §2.7): the differential run.

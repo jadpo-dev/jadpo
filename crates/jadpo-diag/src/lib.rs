@@ -587,6 +587,8 @@ rules! {
         "A stored field, written `Entity.field`, is read anywhere but an update by `id` of that record";
     DATA_STORED_VALUE_UNPROVEN: "data.stored_value_unproven", area 6, Error, Human,
         "An update by `id` works out a new value from a stored field, and the value could break its type's rules, or it leaves a field an entity's rule reads as stored, and the database can't check the rule";
+    DATA_TIME_SERIES_INVALID: "data.time_series_invalid", area 5, Error, Agent,
+        "A time-series entity's `time_series:` is wrong, or the entity uses what a TimescaleDB hypertable can't keep, such as a reference to it, a unique rule without its time field or a store that isn't PostgreSQL";
     DATA_TOTAL_INVALID: "data.total_invalid", area 5, Error, Agent,
         "A field's `total:` isn't a count or a sum of another entity's records that refer to its own, kept in the same domain and database";
     DATA_TOTAL_TYPE: "data.total_type", area 5, Error, Agent,
@@ -840,7 +842,7 @@ rules! {
     MIGRATION_DROP_NOT_ACCEPTED: "migration.drop_not_accepted", area 14, Error, Human,
         "A migration removes data, and no acceptance in the project says a person agreed to it";
     MIGRATION_EXTENSION_MISSING: "migration.extension_missing", area 14, Error, Human,
-        "The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or that the role applying them can't create";
+        "The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or preload, or that the role applying them can't create";
     MIGRATION_EXTENSION_OUTDATED: "migration.extension_outdated", area 14, Error, Human,
         "The database server's PostgreSQL extension, such as pgvector, is older than the project's migrations and queries need";
     MIGRATION_OUT_OF_DATE: "migration.out_of_date", area 5, Error, Agent,
@@ -1183,6 +1185,8 @@ rules! {
         "A route's `status:` isn't a `SuccessStatus`";
     ROUTE_STREAM_INVALID: "route.stream_invalid", area 7, Error, Agent,
         "A route that streams a model's answer says another `status:` or waits with `settle:`";
+    ROUTE_WEBSOCKET_INVALID: "route.websocket_invalid", area 7, Error, Agent,
+        "A `WEBSOCKET` route takes no message and hears no channel, takes something other than an `Input` or a message with no `output:`, runs something other than an action in `run:`, `opened:` or `closed:`, passes `input` to `opened:` or `closed:` or `close` to `opened:`, or holds an item a socket doesn't take";
     RUNS_UNAVAILABLE: "runs.unavailable", area 14, Error, Human,
         "The app's unfinished runs couldn't be read from their database, because it can't be reached or has no table for them yet";
     SCHEDULE_EVERY_INVALID: "schedule.every_invalid", area 12, Error, Agent,
@@ -1362,7 +1366,7 @@ rules! {
     SYNTAX_EXPECTED_EXPRESSION: "syntax.expected_expression", area 3, Error, Agent,
         "A value is missing where one is needed";
     SYNTAX_EXPECTED_HTTP_METHOD: "syntax.expected_http_method", area 7, Error, Agent,
-        "A route is written with a word other than `GET`, `POST`, `PUT`, `PATCH` or `DELETE`";
+        "A route is written with a word other than `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `WEBSOCKET`";
     SYNTAX_EXPECTED_NAME: "syntax.expected_name", area 1, Error, Agent,
         "A name is missing, or a reserved word stands where a name is needed";
     SYNTAX_EXPECTED_STATEMENT: "syntax.expected_statement", area 3, Error, Agent,

@@ -761,3 +761,21 @@ issued_at
 heartbeat
 leader
 leaders
+
+# Words the language itself defines: what a `WEBSOCKET` route's `opened:` and
+# `closed:` pass, the socket's `socket_id` (a built-in `SocketId`) and its
+# `close` (area 7, "When a socket opens and closes")
+socket_id
+
+# Ordinary words the device examples (WebSockets, MQTT, TimescaleDB, Matter) declare
+endpoint
+pairing
+report
+wanted
+battery
+device
+off
+power
+reading
+taken_at
+online

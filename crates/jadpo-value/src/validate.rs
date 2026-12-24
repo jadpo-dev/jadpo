@@ -127,6 +127,7 @@ impl Validator {
                 matches!(
                     builtin,
                     Builtin::Uuid
+                        | Builtin::SocketId
                         | Builtin::Email
                         | Builtin::Url
                         | Builtin::IpAddress

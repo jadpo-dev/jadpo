@@ -210,6 +210,8 @@ impl Body<'_> {
                 | Reach::Batch(_)
                 | Reach::Files(..)
                 | Reach::AdvanceClock
+                | Reach::SocketSend
+                | Reach::SocketClose
                 | Reach::Telemetry(_)
                 | Reach::FixtureFile { .. }
                 | Reach::Translation { .. }

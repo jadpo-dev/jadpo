@@ -2930,7 +2930,8 @@ The sections inside a declaration go in one order:
 
 - a failure's `kind`, `code`, `message`, `client`, `internal`;
 - a route's `authentication`, `confirm`, `rate_limit`, `input`, `output`,
-  `sends`, `status`, `cache`, `deadline`, `run`;
+  `subscribe`, `sends`, `status`, `cache`, `deadline`, `run`, `opened`,
+  `closed`;
 - an entity's fields, then `identity`, `persistence`, `lifecycle`,
   `membership`, `policy`, `freshness`, `guard`, `person`.
 
@@ -4880,8 +4881,14 @@ for another. Its fields:
   one in `JADPO_D1_<binding>` (`JADPO_D1_MAIN`), and left out otherwise,
   which `wrangler deploy` refuses. Create the database with `wrangler d1
   create <database_name>`, which prints its id.
-- **`triggers: { crons: ["* * * * *"] }`**: the minute's cron trigger,
-  which runs the tick when the tick has a store to keep or sweep.
+- **`triggers: { crons: ["* * * * *"] }`**: the cron trigger, which runs
+  the tick when the tick has a store to keep or sweep, as often as the
+  app ticks ([The tick](12-jobs-and-events.md#the-tick)): every minute
+  while it has work that can't wait, such as deliveries, otherwise as
+  often as its schedules fall due (`*/15 * * * *` for a `15m` schedule),
+  and `0 * * * *` with no schedule. The app may change it, and
+  [Changing a Worker's cron](12-jobs-and-events.md#changing-a-workers-cron)
+  says what slows down when it ticks less often.
 - **`ratelimits`**, with rate limits counted in Cloudflare's binding: a
   binding for each limit, with its name, its `namespace_id` and
   `simple: { limit, period }` ([Rate
@@ -5040,7 +5047,7 @@ waited longest.
 
 ### The tick
 
-Each run of the minute's cron trigger calls the Worker's `scheduled`. That
+Each run of the cron trigger calls the Worker's `scheduled`. That
 starts the isolate as a request does and, once its databases are current and
 the erasure log replayed,
 runs the runtime's tick ([The tick](12-jobs-and-events.md#the-tick)): the
@@ -5372,7 +5379,7 @@ against one.
 | `flags.unavailable` | `flags` | The flags' state couldn't be read or changed in their database, because it can't be reached, has no table for them yet, or changed while the command ran |
 | `migration.apply_failed` | `migrate apply`, `seed`, `dev`, `test` | Applying the project's migrations to a database stopped at a step that failed |
 | `migration.drop_not_accepted` | `check`, `build`, `migrate apply`, `seed`, `dev` | A migration removes data, and no acceptance in the project says a person agreed to it |
-| `migration.extension_missing` | `migrate apply`, `seed`, `dev`, `test` | The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or that the role applying them can't create |
+| `migration.extension_missing` | `migrate apply`, `seed`, `dev`, `test` | The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or preload, or that the role applying them can't create |
 | `migration.extension_outdated` | `migrate apply`, `seed`, `dev`, `test` | The database server's PostgreSQL extension, such as pgvector, is older than the project's migrations and queries need |
 | `migration.store_diverged` | `migrate apply`, `seed`, `dev` | The migrations a database has applied don't match the project's: one has changed since it ran, the project doesn't have one, or one comes out of order |
 | `privacy.unavailable` | `privacy` | The app's data requests couldn't be read from their database, because it can't be reached or has no table for them yet |

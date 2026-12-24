@@ -570,3 +570,21 @@ fn export_kind(
         recipients: recipients.keys().map(|name| name.to_string()).collect(),
     })
 }
+
+/// The person entity a data request's export and erasure read, whether
+/// or not the application's own code ever does (area 15): the user's,
+/// when the project takes requests.
+pub(crate) fn requested(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    types: &Types,
+) -> Option<Key> {
+    jadpo_check::privacy::privacy(db, project)
+        .takes_requests()
+        .then(|| {
+            let identity = jadpo_check::identity::identity(db, project);
+            let user = identity.variant(jadpo_std::http::PrincipalKind::User)?;
+            types.named(&user.entity)
+        })
+        .flatten()
+}

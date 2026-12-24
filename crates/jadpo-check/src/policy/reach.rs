@@ -638,17 +638,24 @@ pub fn reach_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
         }
         let Some(model) = &read.model else { continue };
         // Each route, then, for one that waits for its work, the query it
-        // answers with, checked as a route running it would be (chunk 6.3).
+        // answers with (chunk 6.3), and a socket's `opened:` and `closed:`
+        // (area 7, "WebSockets"), each checked as a route running it would
+        // be.
         let answers: Vec<crate::routes::RouteModel> = model
             .routes
             .iter()
-            .filter_map(|route| {
-                let settle = route.settle.as_ref()?;
-                Some(crate::routes::RouteModel {
-                    run: settle.answer.clone(),
-                    settle: None,
-                    ..route.clone()
-                })
+            .flat_map(|route| {
+                let settle = route.settle.as_ref().map(|settle| settle.answer.clone());
+                [settle, route.opened.clone(), route.closed.clone()]
+                    .into_iter()
+                    .flatten()
+                    .map(|run| crate::routes::RouteModel {
+                        run,
+                        opened: None,
+                        closed: None,
+                        settle: None,
+                        ..route.clone()
+                    })
             })
             .collect();
         for route in model.routes.iter().chain(&answers) {

@@ -421,7 +421,14 @@ impl Observer for Lines {
                 .header("x-request-id")
                 .unwrap_or_default()
                 .to_string(),
-            method: request.method.clone(),
+            // A socket's message, and its `opened:` and `closed:`, are
+            // each a request of its own (area 7, "WebSockets"), shown with
+            // the route's own word.
+            method: if request.socket.on_socket() {
+                jadpo_std::http::WEBSOCKET.to_string()
+            } else {
+                request.method.clone()
+            },
             path: request.path.clone(),
             status: response.status,
             code: response.code.clone(),
@@ -2169,7 +2176,10 @@ fn stores(
     if wanting.is_empty() {
         return Ok(out);
     }
-    let server = jadpo_test::postgres::Server::start().map_err(|error| {
+    // A project with a time-series entity gets TimescaleDB preloaded,
+    // when the machine has it (area 5; chunk TS1).
+    let timescaledb = jadpo_test::database::needs_timescaledb(ready.steps.values().flatten());
+    let server = jadpo_test::postgres::Server::start_preloading(timescaledb).map_err(|error| {
         Box::new(
             Diagnostic::new(&rule::CLI_DEV_START_FAILED, "No PostgreSQL to run the app on")
                 .reason(format!(

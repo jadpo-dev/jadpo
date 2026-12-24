@@ -1514,9 +1514,11 @@ impl Body<'_> {
                 });
                 let ty = match (declared, var.expr()) {
                     // `var response: Response = request { ... }`: the response
-                    // carries the route's output type (area 13).
+                    // carries the route's output type (area 13), and a
+                    // `TestSocket` its route's message and reply types.
                     (Some(Ty::Opaque(name, args)), Some(value))
-                        if name == request::RESPONSE && args.is_empty() =>
+                        if (name == request::RESPONSE || name == request::TEST_SOCKET)
+                            && args.is_empty() =>
                     {
                         let actual = self.infer(&value);
                         match &actual {

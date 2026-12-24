@@ -93,7 +93,7 @@ pub fn api_features(db: &dyn Db, project: Project, api: &str) -> BTreeSet<Featur
     if browser
         && callers
             .iter()
-            .any(|route| route.method != jadpo_std::HttpMethod::Get)
+            .any(|route| route.method != jadpo_std::HttpMethod::Get || route.socket)
     {
         out.insert(Feature::BrowserSession);
     }

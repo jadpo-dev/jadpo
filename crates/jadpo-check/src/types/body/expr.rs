@@ -1701,6 +1701,14 @@ impl Body<'_> {
         {
             return self.request(record);
         }
+        // `socket { ... }` in a route test (area 7, "Sockets in a route
+        // test").
+        if let Some(Expr::NameRef(head)) = record.expr()
+            && text(&head) == "socket"
+            && self.find("socket").is_none()
+        {
+            return self.socket(record);
+        }
         // `make.Todo { ... }`, a data builder (area 13).
         if let Some(head) = record.expr()
             && let Some((first, rest)) = dotted(&head)
@@ -2063,6 +2071,13 @@ impl Body<'_> {
                         "A `{name}` is what a route test's provider says about the person `test_providers.sign_in` signs in; a real provider says it anywhere else."
                     ),
                     "Build it in a test, for `test_providers.sign_in`, and remove this value",
+                )
+            } else if name == jadpo_std::http::SOCKET_CLOSE {
+                (
+                    format!(
+                        "Only the runtime builds a `{name}`, as a socket ends, and gives it to a `WEBSOCKET` route's `closed:`; a test builds one to call that action directly."
+                    ),
+                    "Take the `SocketClose` the runtime gives as the action's parameter, and remove this value",
                 )
             } else if name == jadpo_std::http::FIRST_SIGN_IN {
                 (

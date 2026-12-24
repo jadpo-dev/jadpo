@@ -147,6 +147,7 @@ Rust 1.88 or later).
 | Crate | Responsibility | wasm32 |
 |---|---|---|
 | `jadpo-std` | Shared leaf: built-in types, exact numbers, value rules and their validators, the standard types' data entries and storage codec, the standard library's enums Rust interprets, the typed operation table; the plans both executors run, as plain data (type and failure plans, constants, read, write and purge plans, the route, settings, JSON, translation and prompt tables), and the runtime's plan as one value with its canonical byte encoding | yes |
+| `jadpo-std-data` | The committed data tables `jadpo-std` reads and re-exports, each generated once from its source: time zones and locales, countries, subdivisions, languages and scripts, phone numbering plans, address formats, postal codes, emoji and person-name formats; a crate of its own so editing `jadpo-std` doesn't compile them again | yes |
 | `jadpo-diag` | Rule catalogue, diagnostic model, edits | |
 | `jadpo-syntax` | Lexer, parser, lossless syntax tree, typed AST, `jadpo.ungram` | |
 | `jadpo-fmt` | Formatter | |
@@ -235,7 +236,14 @@ actions and tests, given the invocation's random bytes or clock.
 **`jadpo-runtime`, `jadpo-drivers` and the hosts** are §2.6: the runtime
 owns the action boundary and the components, a driver implements one
 capability over a transport the host supplies, and a host is the only code
-that knows its platform. The PostgreSQL driver sends pgvector and PostGIS
+that knows its platform. The runtime keeps its central modules (the
+host seam, the per-invocation context, the action boundary, the runner,
+the capability seam and the effect and call entry points) at the top of
+its `src/`, and the rest in folders by concern: `program/`, `errors/`,
+`data/`, `background/`, `access/`, `llm/`, `integrations/`,
+`observability/`, `testing/` and `http/`; its `lib.rs` re-exports each
+module at the crate root, so `jadpo_runtime::outbox` names the outbox
+wherever its file is. The PostgreSQL driver sends pgvector and PostGIS
 values in their binary forms with no type number, knowing those columns by
 their type's name, and refuses to encode a geometry whose positions mix
 with and without altitude, since EWKB flags a third coordinate once for the
@@ -292,10 +300,11 @@ stays on this machine.
 **Dependency direction.** Compiler crates never depend on runtime crates,
 except `jadpo-interp`, which links the runtime it shares with compiled
 code. Runtime crates never depend on compiler crates, and a generated
-application depends only on runtime crates and the shared leaf. The one
-shared crate, `jadpo-std`, depends on no workspace crate, so both sides may
-depend on it: what a valid value is, and what each standard-library
-operation takes and gives, is decided once. The layers are a table in the root `Cargo.toml`
+application depends only on runtime crates and the shared crates. The
+shared crates, `jadpo-std` and the tables it reads, `jadpo-std-data`, reach
+no other workspace crate, so both sides may depend on them: what a valid
+value is, and what each standard-library operation takes and gives, is
+decided once. The layers are a table in the root `Cargo.toml`
 (`[workspace.metadata.layers]`: shared, compiler, runtime and tooling, with
 every workspace crate in one). A workspace test
 (`crates/jadpo-cli/tests/crate_graph.rs`) reads it and `cargo metadata` and
@@ -3920,8 +3929,8 @@ to the app (an owner in a database, `grants: { encryption_key: }`, the
 browser session's `origin:`) as `Grants`, which the routes
 (`Generating::Grant`, in `served::grants_api`, the first API taking browser
 sessions), the API record, OpenAPI, `jadpo routes`, the schema
-(`jadpo_grants`, `jadpo_grant_starts` and `jadpo_grant_revocations` beside
-the owner's records), the network report (the token and revocation
+(`jadpo_grants`, `jadpo_grant_starts`, `jadpo_grant_completions` and
+`jadpo_grant_revocations` beside the owner's records), the network report (the token and revocation
 origins) and the personal-data report (`personal_held::oauth_grants`, the
 review's `grants <connection>` headings) read. A call through a grant
 connection is `body::provider::grant_call`: the operation's scope against
@@ -3932,11 +3941,18 @@ connection's addresses, scopes, client settings by name and `may_update`,
 `routes.identity` is set; `Run::Grant(at, GrantStep)` routes reach
 `http::grants`, which both executors share. The start runs `may_update`
 as the caller and keeps the start (the `state`'s digest, the owner, the
-caller's session and the PKCE verifier sealed under a key derived from
-the setting); the callback takes it once, checks its time and session,
-exchanges the code through `Outbound::post_form_with` (native `Outward`
-and Workers' fetch, HTTP Basic for the client, never repeated), and keeps
-the grant with `KEEP`; the disconnection moves it to
+caller's key and session, for a caller who came with the browser
+session's cookie the digest of the binding cookie `__Host-<cookie>_grant`
+it sets, and the PKCE verifier sealed under a key derived from the
+setting); the callback takes it once and checks its time, the binding
+cookie and the session. A browser's start then exchanges the code through
+`Outbound::post_form_with` (native `Outward` and Workers' fetch, HTTP
+Basic for the client, never repeated) and keeps the grant with `KEEP`
+(`Site::keep`). Any other start's callback exchanges nothing: it seals
+the code and the verifier into `jadpo_grant_completions` under a
+completion code's digest (`PUT_COMPLETION`) and redirects with the code,
+which `GrantStep::Complete` takes once (`TAKE_COMPLETION`) and completes
+with `Site::keep` only for the same caller key and session; the disconnection moves it to
 `jadpo_grant_revocations` with `END_REVOKING` and sends the revocation at
 once. `grants::revoke_due` sends the rest on the tick
 (`schedules::tick`, `Ticked::revoked`), claiming each for five minutes and
@@ -6000,10 +6016,19 @@ Workers deployable"). `jadpo check` refuses, for a Workers deployable
 that runs `Trigger.schedules`, each schedule whose `every:` is under a
 minute (`deployable.target_unsupported` at its `every:`, naming it,
 beside the other target refusals in `jadpo_check::deployables::target_problems`),
-since the minute's cron can't run it. `jadpo build` writes the cron,
-`triggers: { crons: ["* * * * *"] }`, into a Workers deployable's
-Wrangler file when its tick has a store to keep or sweep
-(`SchedulesPlan::ticks`), as every native deployable ticks; the
+since a cron can't run it. `jadpo build` writes the cron,
+`triggers: { crons: [...] }`, into a Workers deployable's Wrangler file
+when its tick has a store to keep or sweep (`SchedulesPlan::ticks`), as
+every native deployable ticks, from the period every host ticks at,
+`SchedulesPlan::tick_every_ms` (`jadpo_codegen::workers::cron`): every
+minute while the plan has work that can't wait (`SchedulesPlan::unhurried`
+false: deliveries or grants to revoke where the deployable runs the
+subscribers, batch runs or polls where it runs the schedules), otherwise
+the longest whole number of minutes dividing an hour and every `every:`,
+an hour with no schedule (jadpo-dev/jadpo#768). The CLI's readers,
+`jadpo schedules`, `jadpo why` and `jadpo deliveries`, time the
+ticks-stopped alert and a run by hand from the same period, the plan's
+of the deployable that runs the schedules; the
 generated crate exports `scheduled` beside `fetch` and the shim hands
 it the controller, `env` and `ctx`.
 `jadpo_host_workers::deployable::scheduled` starts the isolate as
@@ -6989,6 +7014,62 @@ the body is dropped. `JsonHttp::stream` hands over a success's body as it comes;
 `Fetch::open` defaults to the whole body. A route test reads every event
 (`http::route_test`), giving `pieces` and `code`. The `ai` fake answers a
 stream from its script in the driver's own form (`stream::faked`).
+
+**WebSocket routes** (area 7, "WebSockets"; area 8, "A WebSocket stays
+signed in"). The checker reads a `WEBSOCKET` entry in `routes::socket` into
+a `RouteModel` with `method: Get` and `socket: true`, its `input:` and
+`output:` each message's and its reply's, `None` for `Unit`, so the trie,
+the overlap check, the record (`WEBSOCKET /path` with its `input` and
+`output`), the acceptances and OpenAPI (`x-jadpo-websocket`, a `GET`
+answering 101) read it as a route; `RoutePlan::socket` carries it to the runtime, and a
+`Target.wasm` deployable serving one is `toolchain.not_built_yet`
+(`deployables::sockets_on_workers`). The protocol is
+`jadpo_runtime::socket`, free of any host: the handshake
+(`handshake`, `accept`, SHA-1 from `jadpo_value::hash`), what a message
+reads as (`read`: `{"id", "data"}` or `{"type": "ping"}`), the request a
+message becomes (`request`: the upgrade's headers less the handshake's,
+`Idempotency-Key` its `id`, its `data` the body, `Request::socket` set to
+`Socket::Message`), the frame a response becomes (`reply`) and the close
+codes (`Close`). The HTTP component answers an upgrade in `route_request`
+before anything else (426, 400, or 503 when the host found no place,
+`Socket::Full`), then signs it in, limits it and reads its placeholders
+as a `GET`'s, and answers 101 with `Response::socket` holding
+`Socketed::Opened`, the route and the request each message is made from.
+Each message then goes through `route_request` again: a write's
+idempotency, its own sign-in (a cookie's `Origin` checked by
+`identity::origin_holds` at the upgrade and each message), its rate limit
+and its action; a refusal at sign-in carries the close it gives
+(`Close::for_refusal`). `http::socket_check` is the minute's lookup, the
+credential alone, under the route's deadline. The native host holds the
+socket (`jadpo_host_native::socket`): hyper's upgrade hands the
+connection to `hold`, a task on the worker's thread tracked with the
+connection, which reads frames (`Reader`: the 64 KiB limit read from each
+frame's head before its payload, masks, fragments and control frames),
+runs one message at a time through the handler while it writes, queues
+what it sends (`Outgoing`, past 1 MiB a 1013), runs `Handler::check` a
+minute after the last lookup, closes after 90 seconds of silence, and on
+the server's stop lets the running message finish and closes with 1001
+within the drain. `Sockets` counts them across the workers, 10,000 at
+most. A route test's `socket { }` is checked in `types::body::request`
+and gives an opaque `TestSocket`; `.send` is `Callee::SocketSend`,
+`http::socket_test` and `http::socket_send` in both executors, the second
+making a message's request from the socket's record. `opened:` and
+`closed:` are read as `run:` is, with `ArgRoot::SocketId` and
+`ArgRoot::Close` for `socket_id` and `close`, typed `Builtin::SocketId`
+(a meaning built on `Uuid`, held as `Value::Uuid` and kept in a `uuid`
+column) and the built-in record `SocketClose`, into `RouteModel::opened`
+and `closed`, and lowered to `RoutePlan::opened` and `closed`
+(`SocketHook`). The upgrade gives the socket an id from `Ctx::new_id`
+and keeps the caller it signed in (`Opened::caller`); the host runs
+`opened:` before reading any message and `closed:` once `hold` has ended,
+whatever ended it, each as a request marked `Socket::Opened` or
+`Socket::Closed` whose body only the host writes
+(`socket::hook_request`), answered through `Handler::hook` as the kept
+caller (`Serving::hook`, `Ctx::admit`), so `closed:` runs for a credential
+that has lapsed; `run_route` runs the hook's action through a route of
+its own (`hook_route`). A route test's `socket { }` runs `opened:` as it
+opens, and `.close()` (`Callee::SocketClose`, `http::socket_close`) runs
+`closed:` with 1000.
 
 **Embeddings and recordings** (area 21). The checker reads `embedding_dimensions:` into
 `ai::AiSettings` and checks `ai.embed` and `ai.embed_all`
@@ -7996,11 +8077,13 @@ the docs check and the teaching examples without PostgreSQL, reusing the
 build folder's dependencies; [documentation](documentation.md),
 "Versions and releases"); `docs`, `tests`, `compiled` and `wasm32` each build and
 start their own container from `tools/fixtures/postgres/Dockerfile`, PostgreSQL 16
-with pgvector and PostGIS at pinned versions (area 21,
-"Without pgvector"), while the toolchain installs. A local run's
-disposable server comes from the machine's own PostgreSQL tools, which
-need pgvector for the vector tests and PostGIS for the geography tests
-(Postgres.app ships both). The harness's workspace is kept under
+with pgvector, PostGIS and TimescaleDB (Apache edition, preloaded) at
+pinned versions (area 21, "Without pgvector"), while the toolchain
+installs. A local run's disposable server comes from the machine's own
+PostgreSQL tools, which need pgvector for the vector tests and PostGIS
+for the geography tests (Postgres.app ships both); it preloads
+TimescaleDB where it is installed beside them, and the time-series tests
+and examples are skipped, saying so, where it isn't. The harness's workspace is kept under
 `target/`, so the `compiled` job's cache keeps the registry crates built
 in its target folder as well as the workspace's: the cache action keeps
 every registry crate's build in each target folder it finds there. The

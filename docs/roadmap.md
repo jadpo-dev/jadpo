@@ -119,6 +119,36 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
+- [ ] **9.2 Password hashing off the request's core:** `opus · high` Argon2
+  verification and hashing (`jadpo-value/src/crypto.rs`) run inline and hold
+  the request's core for their whole cost; move them to a blocking pool on
+  native and measure sign-in throughput and p95 under concurrent sign-ins
+  before and after. Done when a sign-in burst no longer stalls other requests
+  on the same core and the measurement is in the pull request.
+- [ ] **9.3 Database connections kept across requests on Workers:** `opus · xhigh`
+  `host-workers` opens a PostgreSQL pool or Redis connection per request
+  (`host-workers/src/lib.rs`); keep them for the isolate's life where the
+  platform allows, and run cold start's database steps
+  (`host-workers/src/deployable.rs`) together rather than one after another.
+  Done when CPU time per request and cold start under workerd fall, measured
+  against the reference.
+- [ ] **9.4 Reads: includes and statements:** `opus · high` includes run one
+  after another and dedupe their keys in O(n²) (`jadpo-runtime/src/read.rs`);
+  PostgreSQL statements aren't prepared once and reused
+  (`jadpo-drivers/src/postgres/driver.rs`); rows allocate a name per field.
+  Done when the signed-in list and large-rows workloads improve with no
+  change in results.
+- [ ] **9.5 Incremental checking in `jadpo dev` and the LSP:** `opus · xhigh`
+  every save re-checks the project from scratch (`jadpo-cli/src/dev.rs`), a
+  node's byte offsets invalidate the whole graph (`jadpo-graph/src/node.rs`),
+  `Graph::children` is O(n), and the LSP checks synchronously. Done when an
+  edit to one file in the golden todo re-checks in a fraction of a full check,
+  measured.
+- [ ] **9.6 Smaller costs per request:** `sonnet · high` regexes compiled at
+  startup or on request paths (`jadpo-check/src/rules.rs` and the runtime's
+  callers), the per-request extension-type lookup on Workers, the native
+  pool's `MAX_OPEN` per thread, and the Wasm module's size. Done when each is
+  measured and the ones that pay are kept.
 
 ## Documentation and releases
 
@@ -202,27 +232,7 @@ whose lock, reconnecting and private-network guard it reuses, and WR1,
 whose encodings read the devices' bare numbers. Each chunk turns the fragments of the topics it builds into checked
 examples.
 
-- [ ] **WS1 WebSocket routes, natively** `opus · xhigh`: area 7,
-  "WebSockets" but for channels and Workers; area 8, "A WebSocket stays
-  signed in"; area 13, a route test's `socket { }`. `WEBSOCKET` entries and
-  `route.websocket_invalid`; the upgrade signed in, its `Origin` checked
-  for a cookie and counted as a request, 426 for a plain `GET`; each
-  message's action run in order, its reply or failure frame; `opened:`
-  and `closed:` with `socket_id` and `close`, run once each around the
-  socket's messages, `closed:` for every way a socket ends; repeats by
-  `id`, kept as idempotency keys are; the credential checked again at each
-  message and once a minute; 64 KiB frames, the 90-second silence,
-  `{"type": "ping"}`, the close codes and the 1 MiB queue; the drain on
-  SIGTERM and 10,000 sockets a server; OpenAPI's `x-jadpo-websocket`, the
-  record and its breaking changes; `socket { path: }` and `.send`; the
-  request timeline in `jadpo dev`; interpreted and compiled natively. A
-  route with `subscribe:` stays `toolchain.not_built_yet`. Done when a
-  test's device signs in with a service key, sends a report that runs its
-  action and gets its reply, gets the same reply for a repeated `id`, and
-  is closed with 1008 within a minute of its key being revoked, its
-  `opened:` and `closed:` setting the lamp's `online` and a late `closed:`
-  of an older socket leaving it, interpreted and compiled.
-  Rows: area 7, "WebSocket routes"; area 8, "A WebSocket stays signed in".
+- [x] **WS1 WebSocket routes, natively**: [WebSockets](language/07-http.md#websockets), [Sockets in a route test](language/07-http.md#sockets-in-a-route-test), [A WebSocket stays signed in](language/08-identity.md#a-websocket-stays-signed-in), and "WebSocket routes" in [compiler-runtime](compiler-runtime.md).
 - [ ] **WS2 Channels** `opus · xhigh` after WS1: area 12, "Channels";
   area 9, "Who may subscribe to a channel"; area 7, "WebSockets"
   (`subscribe:`, a channel's messages, "When the client reads slowly",
@@ -329,21 +339,7 @@ examples.
   closes, and refuses two overlapping filters as `receiving.invalid`,
   natively.
   Rows: area 11, "The MQTT driver".
-- [ ] **TS1 Time-series entities on TimescaleDB** `opus · high`: area 5,
-  "Time-series entities on TimescaleDB"; area 20, "A store with no
-  PostGIS", whose extension check it shares. `time_series:` with `time:`
-  and `partition:`; the migration making the hypertable, its primary key
-  of `id` and the time field, `migrate_data` for a table with rows, a new
-  `partition:` applied to later partitions, removal and a changed `time:`
-  refused; `CREATE EXTENSION timescaledb` and `migration.extension_missing`
-  for a server without it preloaded; `data.time_series_invalid`; `jadpo
-  dev`'s and `jadpo test`'s disposable PostgreSQL started with TimescaleDB
-  preloaded, and CI's database with TimescaleDB. Done when a migration on
-  a TimescaleDB server makes the hypertable, each refusal is
-  `data.time_series_invalid` where it is written, a server without the
-  extension stops `jadpo migrate apply` with `migration.extension_missing`,
-  and a time-series entity's tests pass on both executors.
-  Rows: area 5, "Time-series entities on TimescaleDB".
+- [x] **TS1 Time-series entities on TimescaleDB**: [Time-series entities on TimescaleDB](language/05-data.md#time-series-entities-on-timescaledb) and [`data.time_series_invalid`](errors/data.time_series_invalid.md).
 - [ ] **TS2 Retention by partition, and buckets of an instant** `opus ·
   high` after TS1: area 15, "On a time-series entity"; area 6, "A time
   bucket of an instant"; area 19, the `temporal` operations' table, which

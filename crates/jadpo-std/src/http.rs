@@ -1104,6 +1104,8 @@ pub fn published_by(name: &str) -> &'static str {
 pub fn test_built_fields(name: &str) -> Option<&'static [&'static str]> {
     match name {
         FIRST_SIGN_IN => Some(&["method", "address", "address_verified", "subject", "name"]),
+        // How a socket ended, which `closed:`'s action is given (area 7).
+        SOCKET_CLOSE => Some(&["code", "reason"]),
         SIGNED_IN => Some(&["user_id", "method", "first_time"]),
         SIGN_IN_REFUSED => Some(&["method", "reason", "user_id"]),
         SIGN_IN_CODES_DISABLED => Some(&["user_id", "until"]),
@@ -1214,6 +1216,11 @@ pub enum ArgRoot {
     /// The signed-in caller, `current_principal` (area 8); a variant the
     /// route selects is the route's [`RoutePlan::caller`].
     Caller,
+    /// A socket's own id, `socket_id`, which its `opened:` and `closed:`
+    /// read (area 7, "When a socket opens and closes").
+    SocketId,
+    /// How a socket ended, `close`, which its `closed:` reads.
+    Close,
     /// `flags.<name>`, by the flag's number in the plan's flags: its value
     /// worked out for the caller (area 16, "Feature flags"; chunk B9).
     Flag(u32),
@@ -1854,8 +1861,14 @@ pub enum GrantStep {
     /// the server.
     Start,
     /// `GET /connections/<name>/callback`: where the provider sends the
-    /// person back, which keeps the grant and redirects to `return_to`.
+    /// person back, which keeps the grant of a start made in this browser
+    /// and redirects to `return_to`, or, for a start made with any other
+    /// credential, redirects there with a completion code.
     Callback,
+    /// `POST /connections/<name>/complete`: a completion code the callback
+    /// gave, posted with the credential that started the connection, which
+    /// keeps the grant.
+    Complete,
     /// `POST /connections/<name>/disconnect`: the owner's grant deleted,
     /// and revoked at the provider where its package says how.
     Disconnect,
@@ -1866,9 +1879,10 @@ pub enum GrantStep {
 }
 
 impl GrantStep {
-    pub const ALL: [GrantStep; 4] = [
+    pub const ALL: [GrantStep; 5] = [
         GrantStep::Start,
         GrantStep::Callback,
+        GrantStep::Complete,
         GrantStep::Disconnect,
         GrantStep::Status,
     ];
@@ -1876,7 +1890,9 @@ impl GrantStep {
     pub fn method(self) -> crate::HttpMethod {
         match self {
             GrantStep::Callback | GrantStep::Status => crate::HttpMethod::Get,
-            GrantStep::Start | GrantStep::Disconnect => crate::HttpMethod::Post,
+            GrantStep::Start | GrantStep::Complete | GrantStep::Disconnect => {
+                crate::HttpMethod::Post
+            }
         }
     }
 
@@ -1885,19 +1901,22 @@ impl GrantStep {
         let tail = match self {
             GrantStep::Start => "start",
             GrantStep::Callback => "callback",
+            GrantStep::Complete => "complete",
             GrantStep::Disconnect => "disconnect",
             GrantStep::Status => "status",
         };
         vec![GRANTS_PATH.to_string(), name.to_string(), tail.to_string()]
     }
 
-    /// The start, the disconnection and the status need a signed-in
-    /// caller; the callback needs none, since the `state` the start kept is
-    /// what ties it to that caller.
+    /// The start, the completion, the disconnection and the status need a
+    /// signed-in caller. The callback needs none: the session's cookie
+    /// isn't sent on the provider's redirect, so the binding cookie the
+    /// start set, or the completion's credential, ties it to the caller
+    /// who started it.
     pub fn authentication(self) -> Authentication {
         match self {
             GrantStep::Callback => Authentication::Public,
-            GrantStep::Start | GrantStep::Disconnect | GrantStep::Status => {
+            GrantStep::Start | GrantStep::Complete | GrantStep::Disconnect | GrantStep::Status => {
                 Authentication::Required
             }
         }
@@ -1907,7 +1926,7 @@ impl GrantStep {
     /// ([`GrantStep::code`]), which no route of the app's can.
     pub fn status(self) -> crate::SuccessStatus {
         match self {
-            GrantStep::Disconnect => crate::SuccessStatus::NoContent,
+            GrantStep::Complete | GrantStep::Disconnect => crate::SuccessStatus::NoContent,
             GrantStep::Start | GrantStep::Callback | GrantStep::Status => crate::SuccessStatus::Ok,
         }
     }
@@ -1917,7 +1936,7 @@ impl GrantStep {
         match self {
             GrantStep::Start | GrantStep::Status => 200,
             GrantStep::Callback => 303,
-            GrantStep::Disconnect => 204,
+            GrantStep::Complete | GrantStep::Disconnect => 204,
         }
     }
 
@@ -1926,6 +1945,7 @@ impl GrantStep {
         match self {
             GrantStep::Start => "grant start",
             GrantStep::Callback => "grant callback",
+            GrantStep::Complete => "grant complete",
             GrantStep::Disconnect => "grant disconnect",
             GrantStep::Status => "grant status",
         }
@@ -1961,16 +1981,25 @@ pub fn scope_token(text: &str) -> bool {
 pub const GRANT_OWNER: &str = "GrantOwner";
 pub const GRANT_ADDRESS: &str = "GrantAddress";
 
+/// What `POST /connections/<name>/complete` takes, by the name the API
+/// record and OpenAPI give it: `{ "completion": "<code>" }`, the code the
+/// callback's redirect gave after `?completion=`.
+pub const GRANT_COMPLETION: &str = "GrantCompletion";
+pub const COMPLETION: &str = "completion";
+
 /// What `GET /connections/<name>/status` answers with, by the name the API
 /// record and OpenAPI give it (chunk K12c): `connected`, `scopes` and
 /// `connected_at`, never a token or anything worked out from one.
 pub const GRANT_STATUS: &str = "GrantStatus";
 
 /// The codes the callback's redirect names after `?error=` (chunk K12):
-/// the owner said no at the provider; or the consent expired, was used,
-/// was started from a session that has since ended, or the provider
-/// refused the code, answered with no usable token or couldn't be reached.
+/// the owner said no at the provider; the consent came back to a browser
+/// that didn't start it; or the consent expired, was used, was started
+/// from a session that has since ended, or the provider refused the code,
+/// answered with no usable token or couldn't be reached. The completion
+/// refuses with `grant_failed` too.
 pub const GRANT_DECLINED: &str = "grant_declined";
+pub const GRANT_OTHER_BROWSER: &str = "grant_other_browser";
 pub const GRANT_FAILED: &str = "grant_failed";
 
 /// The two conditions a call through a grant raises for its `attempt` to
@@ -2193,6 +2222,15 @@ pub struct Arg {
     pub path: Vec<String>,
 }
 
+/// A `WEBSOCKET` route's `opened:` or `closed:` (area 7, "WebSockets"):
+/// the action, by its callable number in the plan, and its arguments, each
+/// a placeholder, the caller or a flag.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct SocketHook {
+    pub callable: u32,
+    pub args: Vec<Arg>,
+}
+
 /// How a route waits for the work its action set off (area 7, "Waiting
 /// for follow-on work"; chunk 6.3): `settle: { answer: within: }`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -2300,6 +2338,20 @@ pub struct RoutePlan {
     /// good ([`CACHE_IMMUTABLE`]; chunk G3).
     #[serde(default)]
     pub immutable: bool,
+    /// A `WEBSOCKET` route (area 7, "WebSockets"): its `GET` asks to
+    /// become a socket, and each message the client sends on it runs
+    /// its action as a write's request does, `input` its `data`. Its
+    /// `method` is `GET`, which its upgrade is.
+    #[serde(default)]
+    pub socket: bool,
+    /// A `WEBSOCKET` route's `opened:`, run once the socket opens and
+    /// before any message, and `closed:`, run once it ends (area 7,
+    /// "WebSockets"): each an action with the path's placeholders and the
+    /// upgrade's caller, in its own transaction.
+    #[serde(default)]
+    pub opened: Option<SocketHook>,
+    #[serde(default)]
+    pub closed: Option<SocketHook>,
     /// For a `GET` that runs a query with `cache:` (area 5, "Caches"):
     /// where its answers are kept, unless a request carries a newer
     /// revision (area 6, "Where a read comes from"; chunk Q9).
@@ -2343,11 +2395,56 @@ impl RoutePlan {
         path_text(&self.segments)
     }
 
-    /// `POST /todos`.
+    /// `POST /todos`, or `WEBSOCKET /lamps/{lamp}/live`.
     pub fn label(&self) -> String {
-        format!("{} {}", self.method.word(), self.path())
+        let word = if self.socket {
+            WEBSOCKET
+        } else {
+            self.method.word()
+        };
+        format!("{word} {}", self.path())
     }
 }
+
+/// What a WebSocket route is written with in place of a method (area 7,
+/// "WebSockets"), and what its label and its record say.
+pub const WEBSOCKET: &str = "WEBSOCKET";
+
+/// The built-in `SocketClose`, how a socket ended, which `closed:` may
+/// pass on as `close` (area 7, "When a socket opens and closes"): its
+/// `code`, an `Int`, and its `reason`, a `Text`.
+pub const SOCKET_CLOSE: &str = "SocketClose";
+
+/// What a socket's `opened:` and `closed:` read besides the path's
+/// placeholders and the caller: the socket's own id, and, for `closed:`,
+/// how it ended.
+pub const SOCKET_ID: &str = "socket_id";
+pub const SOCKET_CLOSE_ARG: &str = "close";
+
+/// The code a `WEBSOCKET` route answers a plain `GET` with, 426 (area 7,
+/// "Opening the socket").
+pub const UPGRADE_REQUIRED: &str = "upgrade_required";
+
+/// The most a socket's message may hold, either way (area 7, "The
+/// messages"): one text frame of 64 KiB, refused before it is read.
+pub const SOCKET_FRAME_LIMIT: usize = 64 * 1024;
+
+/// How much a socket's outgoing messages may queue before the client is
+/// closed for reading too slowly (area 7, "When the client reads slowly").
+pub const SOCKET_QUEUE_LIMIT: usize = 1024 * 1024;
+
+/// How long a socket may stay silent before it is closed (area 7,
+/// "Keeping it open"): the client sends something at least every 60
+/// seconds.
+pub const SOCKET_SILENCE_MS: u64 = 90_000;
+
+/// How often an open socket's caller is checked again when it sends
+/// nothing (area 7, "Staying signed in").
+pub const SOCKET_CHECK_MS: u64 = 60_000;
+
+/// The most sockets one native server holds, apart from its HTTP
+/// connections (area 7, "Where it runs"); an upgrade past it answers 503.
+pub const SOCKET_SERVER_LIMIT: usize = 10_000;
 
 /// A path as written in a route, its placeholders by name: `/todos/{todo_id}`.
 pub fn path_text(segments: &[Segment]) -> String {

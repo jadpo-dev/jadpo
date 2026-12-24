@@ -228,7 +228,11 @@ pub fn read_only_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diag
             continue;
         };
         for route in &group.routes {
-            if route.method != HttpMethod::Get || route.run.query || route.run.generated.is_some() {
+            if route.method != HttpMethod::Get
+                || route.socket
+                || route.run.query
+                || route.run.generated.is_some()
+            {
                 continue;
             }
             let label = route.label();

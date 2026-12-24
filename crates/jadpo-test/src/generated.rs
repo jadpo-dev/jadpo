@@ -209,11 +209,14 @@ pub fn discover(
         .collect();
     for (number, route) in app.table.routes.iter().enumerate() {
         // Only the routes the application writes: the runtime's own are
-        // proven by its own tests.
+        // proven by its own tests. A socket's messages aren't requests,
+        // so a route test's `socket { }` proves it (area 7, "Sockets in a
+        // route test").
         if !matches!(
             route.run,
             Run::Action(_) | Run::Query(_) | Run::Listing { .. }
-        ) {
+        ) || route.socket
+        {
             continue;
         }
         let Some(place) = graph

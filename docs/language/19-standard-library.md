@@ -10159,7 +10159,7 @@ message, an entity, `Unit`, a secret (`ApiToken`, `ServiceKey`,
 `PostgresUrl`, `RedisUrl`, `SigningKey`), a magic link's `SignInCode` or
 `SignInToken` ([Magic links](08-identity.md#magic-links)), a
 `PluralCount`, and the built-in types other pages define (`Page`,
-`File`, `IssuedToken`, `DecodeProblem`). An entity reaches a client only
+`File`, `IssuedToken`, `DecodeProblem`, `SocketClose`). An entity reaches a client only
 through an `Output` that picks what it sends, and a secret only through
 a route's `Output` or its setting.
 

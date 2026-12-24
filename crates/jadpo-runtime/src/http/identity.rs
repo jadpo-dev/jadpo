@@ -745,6 +745,11 @@ async fn user_credential(
     };
     let route = signing.route;
     let writes = route.method != jadpo_std::HttpMethod::Get;
+    // A browser can't set a header on a socket, so a socket opened with
+    // the session's cookie, and each of its messages, is held to its
+    // `Origin` alone, as a write is, so another site can't open one in
+    // the person's name (area 8, "A WebSocket stays signed in").
+    let socket = route.socket;
     // What is kept of the credential as issued: an API token's verifier
     // is of its whole text, prefix and all.
     let prefix = bearer_prefix(method);
@@ -769,6 +774,9 @@ async fn user_credential(
                 signing.listed,
             )
         {
+            return Err(Refused::new(CSRF_REJECTED));
+        }
+        if cookie && socket && !origin_holds(request, signing.settings, signing.listed) {
             return Err(Refused::new(CSRF_REJECTED));
         }
         let caller = caller_of(
@@ -814,6 +822,9 @@ async fn user_credential(
         return Err(Refused::new(USER_DISABLED));
     }
     if cookie && writes && !csrf_holds(request, csrf.as_deref(), signing.settings, signing.listed) {
+        return Err(Refused::new(CSRF_REJECTED));
+    }
+    if cookie && socket && !origin_holds(request, signing.settings, signing.listed) {
         return Err(Refused::new(CSRF_REJECTED));
     }
     let caller = caller_of(
@@ -1306,10 +1317,23 @@ fn csrf_holds(
     settings: &AuthSettings,
     listed: &[String],
 ) -> bool {
+    if !origin_holds(request, settings, listed) {
+        return false;
+    }
+    let (Some(sent), Some(kept)) = (request.header(CSRF_HEADER), csrf) else {
+        return false;
+    };
+    is_token(sent) && constant_eq(verifier(sent).as_bytes(), kept.as_bytes())
+}
+
+/// Whether `request`'s `Origin` is this site's: one its API lists in
+/// `allowed_origins:`, the configured `origin:`, or, with none
+/// configured, the server its `Host` names.
+fn origin_holds(request: &Request, settings: &AuthSettings, listed: &[String]) -> bool {
     let Some(origin) = request.header("origin") else {
         return false;
     };
-    let from_here = super::cors::Origins::holds(listed, origin)
+    super::cors::Origins::holds(listed, origin)
         || match settings.origin() {
             Some(configured) => signed::origin_of(origin).is_some_and(|sent| sent == configured),
             None => {
@@ -1320,14 +1344,7 @@ fn csrf_holds(
                     .split_once("://")
                     .is_some_and(|(_, authority)| authority.eq_ignore_ascii_case(host.trim()))
             }
-        };
-    if !from_here {
-        return false;
-    }
-    let (Some(sent), Some(kept)) = (request.header(CSRF_HEADER), csrf) else {
-        return false;
-    };
-    is_token(sent) && constant_eq(verifier(sent).as_bytes(), kept.as_bytes())
+        }
 }
 
 /// Compares in time that doesn't depend on where they differ.

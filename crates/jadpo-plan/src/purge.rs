@@ -791,3 +791,42 @@ pub(crate) fn reseals(
     }
     out
 }
+
+/// Every purge and retention `model`'s entities run where schedules run,
+/// and each event's or email's field's retention, which clears the value
+/// in each store keeping an outbox (area 15; chunk P13).
+pub(crate) fn project_purges(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    model: &DataModel,
+    setting: &dyn Fn(&str) -> Option<u32>,
+) -> Vec<PurgePlan> {
+    // Someone who signs in goes with their sign-in state, in the
+    // tables their store holds (area 15; chunks P2 and P4).
+    let sign_in = sign_in_state(db, project);
+    // A record owning OAuth grants goes with them (chunk K12c).
+    let granting = crate::writes::granting_entities(db, project);
+    let mut purges: Vec<PurgePlan> = model
+        .entities
+        .iter()
+        .flat_map(|entity| plans(model, entity, setting, (&sign_in, &granting)))
+        .collect();
+    let schema = jadpo_check::data::schema(db, project);
+    let outboxes: Vec<(String, bool)> = schema
+        .stores
+        .iter()
+        .filter(|(_, store)| store.tables.contains_key(jadpo_std::system::OUTBOX.table))
+        .map(|(name, store)| {
+            (
+                name.clone(),
+                store
+                    .tables
+                    .contains_key(jadpo_std::system::PARKED_MESSAGES.table),
+            )
+        })
+        .collect();
+    for found in jadpo_check::data::event_retention::event_retentions(db, project).iter() {
+        purges.extend(event_field(found, &outboxes, setting));
+    }
+    purges
+}

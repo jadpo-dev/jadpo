@@ -65,6 +65,12 @@ pub(crate) fn sign_in_object_fields(
                 Ty::Named(jadpo_std::AuthenticationStrength::NAME.to_string()).nullable(),
             ),
         ]),
+        // How a socket ended, which `closed:` passes on (area 7, "When a
+        // socket opens and closes").
+        jadpo_std::http::SOCKET_CLOSE => Some(vec![
+            ("code", Ty::Prim(Prim::Int)),
+            ("reason", Ty::Prim(Prim::Text)),
+        ]),
         jadpo_std::http::FIRST_SIGN_IN => Some(vec![
             ("method", method()),
             ("address", Ty::Prim(Prim::Email).nullable()),

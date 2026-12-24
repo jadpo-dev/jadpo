@@ -592,15 +592,15 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "reads `--slower-than` as a duration in milliseconds, by the contract's own reader (chunk O1)",
     ),
     (
-        "crates/jadpo-runtime/src/telemetry/mod.rs",
+        "crates/jadpo-runtime/src/observability/telemetry/mod.rs",
         "records a `Measure` given a `Duration` as its milliseconds, a metric's number, never sent as the type (chunk O1)",
     ),
     (
-        "crates/jadpo-runtime/src/timeline.rs",
+        "crates/jadpo-runtime/src/observability/timeline.rs",
         "shows a statement's time and date parameters in a timeline, a report read by people and never read back as data (chunk E0)",
     ),
     (
-        "crates/jadpo-runtime/src/test_run.rs",
+        "crates/jadpo-runtime/src/testing/test_run.rs",
         "writes a test's clock and a delivery's retry into its record, which the differential run compares and never reads back as data (chunk W3)",
     ),
     (
@@ -632,7 +632,7 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "writes the times production path counts were taken over into the approval report, which is read and never read back as data (chunk E1c)",
     ),
     (
-        "crates/jadpo-runtime/src/recording.rs",
+        "crates/jadpo-runtime/src/observability/recording.rs",
         "writes a failing request's clock as its recording's `at`, as `jadpo dev` writes a kept request's, which `jadpo replay` reads back as the test's `clock:` (chunk E1b)",
     ),
     (
@@ -644,7 +644,7 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "reads `--timeout` as a duration in milliseconds, by the contract's own reader, and writes when a run was kept into a match, a report read by people and never read back as data (chunk E6)",
     ),
     (
-        "crates/jadpo-runtime/src/logging.rs",
+        "crates/jadpo-runtime/src/observability/logging.rs",
         "writes a log event: an access record's time through the contract's `text.from`, and a value by the rule a log follows",
     ),
     (
@@ -708,11 +708,11 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "checks a query cache's `keep:`, a duration read by the contract's own reader (chunk Q9)",
     ),
     (
-        "crates/jadpo-runtime/src/caches.rs",
+        "crates/jadpo-runtime/src/data/caches.rs",
         "hashes a cached read's arguments into its key, a value's text never sent (chunk Q9)",
     ),
     (
-        "crates/jadpo-runtime/src/redis.rs",
+        "crates/jadpo-runtime/src/data/redis.rs",
         "works with an entity's records in Redis: a new record's `id`, the clock a generated field takes, and an `id` read as a key; every record crosses as its codec's JSON (chunk Q10)",
     ),
     (
@@ -760,6 +760,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "reads that a retention's period is a `Duration` setting",
     ),
     (
+        "crates/jadpo-check/src/data/time_series.rs",
+        "reads a time series' `partition:` duration and that its time field is an `Instant` or a `CalendarDate`",
+    ),
+    (
         "crates/jadpo-check/src/data/queries.rs",
         "reads a constant into the literal a query condition compares",
     ),
@@ -800,7 +804,7 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "makes sample values that compiled code's typed entries and the codec walk read and write both ways, to hold the two to each other (chunk 8.1p)",
     ),
     (
-        "crates/jadpo-runtime/src/ai_budget.rs",
+        "crates/jadpo-runtime/src/llm/ai_budget.rs",
         "counts what `ai` calls use: the day's cost limit read from its `Money` setting's value, and the day a price holds from (chunk 5.5v5)",
     ),
     (
@@ -808,15 +812,15 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "shows the day `jadpo ai usage` counts are for (chunk 5.5v5)",
     ),
     (
-        "crates/jadpo-runtime/src/read.rs",
+        "crates/jadpo-runtime/src/data/read.rs",
         "turns a row's column into a value by the column kind the plan chose",
     ),
     (
-        "crates/jadpo-runtime/src/fakes.rs",
+        "crates/jadpo-runtime/src/testing/fakes.rs",
         "makes a provider fake's generated default: an instant at the invocation's clock and its date, written by the type's own codec (chunk 7.2d)",
     ),
     (
-        "crates/jadpo-runtime/src/audit.rs",
+        "crates/jadpo-runtime/src/data/audit.rs",
         "makes the audit entries `history` gives and `AuditEntryRecorded`, values in memory; an entry keeps each field as the contract's own text, and its event's payload ids and times as the runtime's own text and numbers (chunk B11)",
     ),
     (
@@ -856,7 +860,7 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "reads how long a data request's records are kept and works out when each ends from the records' own values, in memory, and writes a step's times in its own payload as numbers",
     ),
     (
-        "crates/jadpo-runtime/src/email.rs",
+        "crates/jadpo-runtime/src/integrations/email.rs",
         "fills a privacy email's `Instant` fields, values in memory rendered through the contract's own formatting (Built-in services, level 5)",
     ),
     (
@@ -864,7 +868,7 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "shows a data request's date in a list, for an operator to read, never for a program to take back",
     ),
     (
-        "crates/jadpo-runtime/src/grant_calls.rs",
+        "crates/jadpo-runtime/src/access/grant_calls.rs",
         "reads the owner a call through a grant names from the value code gave, an `id` or a record holding one, in memory; nothing is sent",
     ),
     (
@@ -872,28 +876,31 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "makes the sign-in events a subscriber's action is given, values in memory; their payload keeps ids and times as the runtime's own text and numbers",
     ),
     (
-        "crates/jadpo-runtime/src/flags.rs",
+        "crates/jadpo-runtime/src/program/flags.rs",
         "works out a flag's value for the caller from the signed-in user's `id`, a value held, never sent (chunk B9)",
     ),
-    ("crates/jadpo-runtime/src/store.rs", "fills a missing `now`"),
     (
-        "crates/jadpo-runtime/src/test_steps.rs",
+        "crates/jadpo-runtime/src/data/store.rs",
+        "fills a missing `now`",
+    ),
+    (
+        "crates/jadpo-runtime/src/testing/test_steps.rs",
         "moves a test's clock by the duration `clock.advance` is given (chunk 6.11)",
     ),
     (
-        "crates/jadpo-runtime/src/write.rs",
+        "crates/jadpo-runtime/src/data/write.rs",
         "writes `now` into a stamped field",
     ),
     (
-        "crates/jadpo-runtime/src/erasure.rs",
+        "crates/jadpo-runtime/src/data/erasure.rs",
         "builds and reads `PersonErased`'s value, whose payload only the runtime reads",
     ),
     (
-        "crates/jadpo-runtime/src/purge.rs",
+        "crates/jadpo-runtime/src/data/purge.rs",
         "compares a purge's cutoff with `now`",
     ),
     (
-        "crates/jadpo-runtime/src/schedules/watch.rs",
+        "crates/jadpo-runtime/src/background/schedules/watch.rs",
         "writes a schedule's own times (due, started, a lease's end) in an alert's log event, never an app's value (chunk 6.2b)",
     ),
     (
@@ -929,11 +936,11 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "shows an unfinished run's own start time to an operator, never an app's value (chunk 7.5c)",
     ),
     (
-        "crates/jadpo-runtime/src/policy.rs",
+        "crates/jadpo-runtime/src/access/policy.rs",
         "keys a policy check by a record's identifier",
     ),
     (
-        "crates/jadpo-runtime/src/config.rs",
+        "crates/jadpo-runtime/src/program/config.rs",
         "takes a setting's duration as milliseconds",
     ),
     (
