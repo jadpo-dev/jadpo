@@ -156,6 +156,9 @@ query readings_by_day() -> List<DayOfReadings> {
 }
 ```
 
+Each reading is now counted on the day it was kept under, in whichever
+zone wrote it, and the database compares the days exactly as code does.
+
 ## Related
 
 - [A time bucket of an instant](../language/06-reads-and-writes.md#a-time-bucket-of-an-instant)
