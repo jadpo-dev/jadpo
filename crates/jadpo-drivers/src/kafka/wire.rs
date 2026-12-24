@@ -774,12 +774,6 @@ pub fn heartbeat_request(group: &str, generation: i32, member: &str) -> Vec<u8> 
     out.bytes
 }
 
-pub fn leave_group_request(group: &str, member: &str) -> Vec<u8> {
-    let mut out = Writer::new();
-    out.string(group).string(member);
-    out.bytes
-}
-
 /// Heartbeat's and LeaveGroup's answer: their error.
 pub fn read_group_error(body: &[u8]) -> Result<i16, Unreadable> {
     let mut r = Reader::new(body);

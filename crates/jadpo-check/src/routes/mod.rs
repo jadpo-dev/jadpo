@@ -137,12 +137,6 @@ pub enum Segment {
     },
 }
 
-impl Segment {
-    pub fn is_param(&self) -> bool {
-        matches!(self, Segment::Param { .. })
-    }
-}
-
 /// A path as a route writes it, placeholders by name: `/todos/{todo_id}`.
 pub fn path_text(segments: &[Segment]) -> String {
     if segments.is_empty() {

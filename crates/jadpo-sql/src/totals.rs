@@ -193,21 +193,6 @@ pub fn create_triggers(counted: &str, function: &str) -> Vec<String> {
         .collect()
 }
 
-/// Drops the triggers on `counted`, so ones running another function can
-/// take their place.
-pub fn drop_triggers(counted: &str) -> Vec<String> {
-    TRIGGERS
-        .iter()
-        .map(|(trigger, _)| {
-            format!(
-                "DROP TRIGGER IF EXISTS {} ON {}",
-                ident(trigger),
-                ident(counted)
-            )
-        })
-        .collect()
-}
-
 /// Drops the function `name`, with the triggers that run it.
 pub fn drop_function(name: &str) -> String {
     format!("DROP FUNCTION IF EXISTS {}() CASCADE", ident(name))

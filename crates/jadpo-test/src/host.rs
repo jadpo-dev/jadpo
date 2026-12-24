@@ -244,11 +244,6 @@ impl<D: Database> Harness<D> {
         std::mem::take(&mut *self.deferred.borrow_mut())
     }
 
-    /// The work it was given to hand on, in order.
-    pub fn take_handed(&self) -> Vec<LocalFuture<'static, ()>> {
-        std::mem::take(&mut *self.handed.borrow_mut())
-    }
-
     /// The rows `sql` gives, run on its own.
     pub async fn rows(&self, sql: &str) -> Vec<Row> {
         self.database

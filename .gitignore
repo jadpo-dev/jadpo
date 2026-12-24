@@ -29,3 +29,6 @@ benchmarks/contract/work/
 
 # Any cargo target, wherever a harness builds one.
 target/
+
+# Build and gate logs.
+*.log

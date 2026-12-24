@@ -148,13 +148,6 @@ pub fn plural_categories(locale: u32) -> Vec<PluralCategory> {
         .collect()
 }
 
-/// The mask of a list of categories, as [`PLURAL_MASKS`] holds them.
-pub fn plural_mask(categories: &[PluralCategory]) -> u8 {
-    categories
-        .iter()
-        .fold(0, |mask, category| mask | category.bit())
-}
-
 /// A piece of a wording.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Piece {

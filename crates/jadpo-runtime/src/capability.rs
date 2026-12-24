@@ -838,21 +838,11 @@ impl<H: Host> Faked<H> {
         self
     }
 
-    /// The stores of records it keeps in memory, by connection.
-    pub fn memory_records(&self) -> &crate::redis::MemoryStores {
-        &self.records
-    }
-
     /// Keeps each cache in `connections` in memory of its own, empty at
     /// first: a test's caches (area 13, "Events and caches in tests").
     pub fn with_caches<'s>(mut self, connections: impl IntoIterator<Item = &'s str>) -> Faked<H> {
         self.caches = connections.into_iter().map(str::to_string).collect();
         self
-    }
-
-    /// The caches it keeps in memory, by connection.
-    pub fn memory_caches(&self) -> &crate::caches::MemoryCaches {
-        &self.memory
     }
 
     /// Hides `host`'s monotonic clock, as a test's host has none: a
