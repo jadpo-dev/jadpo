@@ -451,6 +451,7 @@ topics = [
   "waiting-for-follow-on-work",
   "streaming-a-model-s-answer",
   "websockets",
+  "websocket-route-tests",
   "channels",
   "how-failures-reach-the-client",
   "idempotent-writes",
@@ -787,6 +788,7 @@ topics = [
   "connecting-in-app-jadpo",
   "calling",
   "decoding",
+  "quantities-and-money-sent-as-bare-numbers",
   "a-providers-failures",
   "several-changing-provider-calls",
   "packages-from-other-jadpo-apps",
@@ -809,11 +811,13 @@ topics = [
   "the-cloudflare-queues-driver",
   "the-kafka-driver",
   "the-websocket-driver",
+  "the-mqtt-driver",
 ]
 details = [
   "how-webhooks-are-received",
   "webhook-replies-handshakes-and-further-signature-schemes",
   "how-queues-are-received",
+  "how-the-mqtt-driver-holds-its-session",
   "how-polls-and-max-concurrent-run",
 ]
 
@@ -1142,8 +1146,11 @@ websockets = [
   "07-http: WebSockets on Workers",
   "07-http: Typed sockets in the TypeScript client",
 ]
+websocket-route-tests = ["07-http: WebSocket routes", "12-jobs-and-events: Channels"]
 channels = ["12-jobs-and-events: Channels"]
 the-websocket-driver = ["11-integrations: The WebSocket driver"]
+the-mqtt-driver = ["11-integrations: The MQTT driver"]
+how-the-mqtt-driver-holds-its-session = ["11-integrations: The MQTT driver"]
 counts-sums-and-groups = ["06-reads-and-writes: Everything else on this page", "06-reads-and-writes: Time buckets of an instant"]
 retention = ["15-personal-data: `retention:` on a field or an entity", "15-personal-data: Retention on a time-series entity"]
 action-permissions = ["09-policy: Grants, user fields", "09-policy: Who may subscribe to a channel"]

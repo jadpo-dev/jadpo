@@ -346,3 +346,34 @@ pub(crate) fn subscribers_of(
     out.sort();
     out
 }
+
+/// Gives each audited write in `writes` and in the erasure tests' makes
+/// its entity's subscribers, which its entries are emitted to as
+/// `AuditEntryRecorded` (area 16, "Sending audit entries elsewhere").
+pub(crate) fn attach_subscribers(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    writes: &mut [crate::WriteSitePlan],
+    erasure_tests: &mut [jadpo_std::testing::ErasureTest],
+) {
+    let audit_subscribers = subscribers(db, project);
+    let erasure_creates = erasure_tests
+        .iter_mut()
+        .flat_map(|test| test.makes.iter_mut().map(|making| &mut making.create));
+    for plan in writes
+        .iter_mut()
+        .map(|write| &mut write.plan)
+        .chain(erasure_creates)
+    {
+        if let Some(audit) = &mut plan.audit {
+            audit.subscribers = audit_subscribers.clone();
+        }
+        for reached in plan
+            .cascades
+            .iter_mut()
+            .flat_map(|cascades| &mut cascades.reached)
+        {
+            reached.plan.subscribers = audit_subscribers.clone();
+        }
+    }
+}

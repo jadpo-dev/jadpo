@@ -859,3 +859,33 @@ fn gives_back(write: &WritePlan, fields: &[String]) -> bool {
             })
     })
 }
+
+/// Every query a cache keeps, whether or not this deployable serves the
+/// routes that read it, since each write it runs clears them (area 5,
+/// "Caches"; chunk Q9): planned apart for a deployable, whose own plan
+/// keeps only what it reaches, from scratch copies of `types` and
+/// `json_types`.
+pub(crate) fn cached_queries(
+    db: &dyn Db,
+    project: Project,
+    pruning: Option<&crate::deployable::Pruning<'_>>,
+    queries: &[QueryPlan],
+    types: &crate::Types,
+    json_types: &std::cell::RefCell<Vec<jadpo_graph::TypeRef>>,
+) -> Vec<QueryPlan> {
+    let is_cached = |key: &jadpo_graph::Key| {
+        jadpo_check::caches::query_cache(db, project, key.name()).is_some()
+    };
+    match pruning {
+        None => queries
+            .iter()
+            .filter(|query| is_cached(&query.key))
+            .cloned()
+            .collect(),
+        Some(_) => {
+            let mut scratch = types.clone();
+            let json = std::cell::RefCell::new(json_types.borrow().clone());
+            crate::queries::plans(db, project, &mut scratch, &json, &is_cached).0
+        }
+    }
+}

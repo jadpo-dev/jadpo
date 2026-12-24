@@ -7,7 +7,7 @@ resolver = "3"
 # tools/verify.py, which builds the shared and runtime crates for wasm32. A
 # crate listed before it exists takes its place when it is created.
 [workspace.metadata.layers]
-shared = ["jadpo-std"]
+shared = ["jadpo-std", "jadpo-std-data"]
 compiler = [
     "jadpo-diag",
     "jadpo-syntax",
@@ -46,7 +46,7 @@ tooling = [
 native_only = ["jadpo-host-native"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -65,6 +65,7 @@ jadpo-runtime = { path = "crates/jadpo-runtime" }
 jadpo-interp = { path = "crates/jadpo-interp" }
 jadpo-plan = { path = "crates/jadpo-plan" }
 jadpo-std = { path = "crates/jadpo-std" }
+jadpo-std-data = { path = "crates/jadpo-std-data" }
 jadpo-graph = { path = "crates/jadpo-graph" }
 jadpo-sql = { path = "crates/jadpo-sql" }
 jadpo-lsp = { path = "crates/jadpo-lsp" }

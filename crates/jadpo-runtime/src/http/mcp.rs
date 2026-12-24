@@ -570,6 +570,7 @@ async fn call_tool(
         address: request.address.clone(),
         too_large: false,
         stream: None,
+        socket: crate::socket::Socket::Unheld,
     };
     let allow = super::trie::Methods::default();
     ctx.admit(caller);

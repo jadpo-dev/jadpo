@@ -163,6 +163,8 @@ pub fn mentions(db: &dyn Db, project: Project, file: File) -> Mentions {
                 | Callee::FakeGrant { .. }
                 | Callee::FixtureFile { .. }
                 | Callee::AdvanceClock
+                | Callee::SocketSend
+                | Callee::SocketClose
                 | Callee::Escape
                 | Callee::Telemetry(_)
                 | Callee::Unknown => {}

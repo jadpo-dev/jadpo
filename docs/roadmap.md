@@ -119,6 +119,36 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
+- [ ] **9.2 Password hashing off the request's core:** `opus · high` Argon2
+  verification and hashing (`jadpo-value/src/crypto.rs`) run inline and hold
+  the request's core for their whole cost; move them to a blocking pool on
+  native and measure sign-in throughput and p95 under concurrent sign-ins
+  before and after. Done when a sign-in burst no longer stalls other requests
+  on the same core and the measurement is in the pull request.
+- [ ] **9.3 Database connections kept across requests on Workers:** `opus · xhigh`
+  `host-workers` opens a PostgreSQL pool or Redis connection per request
+  (`host-workers/src/lib.rs`); keep them for the isolate's life where the
+  platform allows, and run cold start's database steps
+  (`host-workers/src/deployable.rs`) together rather than one after another.
+  Done when CPU time per request and cold start under workerd fall, measured
+  against the reference.
+- [ ] **9.4 Reads: includes and statements:** `opus · high` includes run one
+  after another and dedupe their keys in O(n²) (`jadpo-runtime/src/read.rs`);
+  PostgreSQL statements aren't prepared once and reused
+  (`jadpo-drivers/src/postgres/driver.rs`); rows allocate a name per field.
+  Done when the signed-in list and large-rows workloads improve with no
+  change in results.
+- [ ] **9.5 Incremental checking in `jadpo dev` and the LSP:** `opus · xhigh`
+  every save re-checks the project from scratch (`jadpo-cli/src/dev.rs`), a
+  node's byte offsets invalidate the whole graph (`jadpo-graph/src/node.rs`),
+  `Graph::children` is O(n), and the LSP checks synchronously. Done when an
+  edit to one file in the golden todo re-checks in a fraction of a full check,
+  measured.
+- [ ] **9.6 Smaller costs per request:** `sonnet · high` regexes compiled at
+  startup or on request paths (`jadpo-check/src/rules.rs` and the runtime's
+  callers), the per-request extension-type lookup on Workers, the native
+  pool's `MAX_OPEN` per thread, and the Wasm module's size. Done when each is
+  measured and the ones that pay are kept.
 
 ## Documentation and releases
 
@@ -187,33 +217,22 @@ D1 first: the site starts once D1 has merged.
   that answers it. Codex usage isn't capped for this round. The report says
   the language was tuned on this product's gaps.
 
-## WebSockets and TimescaleDB
+## WebSockets, TimescaleDB and MQTT
 
 Richard, 2026-12-24: apps that control devices need to send events to the
 hardware that subscribes and receive the events it sends, and to keep
-its readings on TimescaleDB. WS1 to WS3 are taken in order; WS4 and TS1
-touch other crates and pages and may run beside them, and TS2 follows
-TS1. Each chunk turns the fragments of the topics it builds into checked
+its readings on TimescaleDB. WS1 to WS3 are taken in order; WR1, WS4
+and TS1 touch other crates and pages and may run beside them, and TS2
+follows TS1. Richard, 2026-12-24: devices and integrations send bare
+numbers, so WR1 lets a package read them into quantities, money and the
+other standard types with no code of its own. Richard, 2026-12-24: most
+off-the-shelf home automation devices and bridges publish to an MQTT
+broker on the local network, so WS5 adds an MQTT driver; it follows WS4,
+whose lock, reconnecting and private-network guard it reuses, and WR1,
+whose encodings read the devices' bare numbers. Each chunk turns the fragments of the topics it builds into checked
 examples.
 
-- [ ] **WS1 WebSocket routes, natively** `opus · xhigh`: area 7,
-  "WebSockets" but for channels and Workers; area 8, "A WebSocket stays
-  signed in"; area 13, a route test's `socket { }`. `WEBSOCKET` entries and
-  `route.websocket_invalid`; the upgrade signed in, its `Origin` checked
-  for a cookie and counted as a request, 426 for a plain `GET`; each
-  message's action run in order, its reply or failure frame; repeats by
-  `id`, kept as idempotency keys are; the credential checked again at each
-  message and once a minute; 64 KiB frames, the 90-second silence,
-  `{"type": "ping"}`, the close codes and the 1 MiB queue; the drain on
-  SIGTERM and 10,000 sockets a server; OpenAPI's `x-jadpo-websocket`, the
-  record and its breaking changes; `socket { path: }` and `.send`; the
-  request timeline in `jadpo dev`; interpreted and compiled natively. A
-  route with `subscribe:` stays `toolchain.not_built_yet`. Done when a
-  test's device signs in with a service key, sends a report that runs its
-  action and gets its reply, gets the same reply for a repeated `id`, and
-  is closed with 1008 within a minute of its key being revoked, interpreted
-  and compiled.
-  Rows: area 7, "WebSocket routes"; area 8, "A WebSocket stays signed in".
+- [x] **WS1 WebSocket routes, natively**: [WebSockets](language/07-http.md#websockets), [Sockets in a route test](language/07-http.md#sockets-in-a-route-test), [A WebSocket stays signed in](language/08-identity.md#a-websocket-stays-signed-in), and "WebSocket routes" in [compiler-runtime](compiler-runtime.md).
 - [ ] **WS2 Channels** `opus · xhigh` after WS1: area 12, "Channels";
   area 9, "Who may subscribe to a channel"; area 7, "WebSockets"
   (`subscribe:`, a channel's messages, "When the client reads slowly",
@@ -237,7 +256,8 @@ examples.
   `WEBSOCKET` route, one object for each channel's key, by name; the
   upgrade handed to it and its sockets accepted with hibernation;
   `{"type": "ping"}` answered by its auto-response; the minute's checks
-  and the silence closing from its alarm; a send handed to the key's
+  and the silence closing from its alarm; `opened:` and `closed:` run in
+  the object; a send handed to the key's
   object in `waitUntil` once the action commits; the `durable_objects`
   binding and `migrations` entry, accepted by `wrangler deploy --dry-run`;
   route tests under workerd. Check Cloudflare's documentation for how many
@@ -245,6 +265,25 @@ examples.
   on area 7's page. Done when WS1's and WS2's socket tests pass under
   workerd.
   Rows: area 7, "WebSockets on Workers".
+- [ ] **WR1 Wire encodings for quantities and decimal money** `opus ·
+  high`: area 11, "The built-in encodings: `wire:`", "A quantity in a
+  named unit: `unit:`", "Money in major units" and "Wire encodings,
+  decoders and retries". `Wire.number` and `Wire.text` with `unit:` on a
+  quantity, read as `units.of` converts and written as `text.format`
+  works out the number; on `Money` whose type fixes its currency, in
+  major units, more places than the currency has the fault
+  `too_many_places`; and on a `Bool`. `Wire.seconds`, `Wire.milliseconds`,
+  `Wire.percent`, `Wire.decimal_fraction` and `Wire.hours_minutes`; a
+  fraction read by `Wire.unix_seconds`. The type's `min:` and `max:`
+  checked on each value read; each new refusal `package.wire_invalid`,
+  with its page's list. The area's fragments become checked examples. Done when a provider's webhook event
+  `{"ts": 1792400400.25, "temp_c": 21.5, "heating": 1, "battery": 85}`
+  decodes into an `Instant`, a `Temperature`, a `Bool` and a
+  `Percentage`, a price of `12.50` into £12.50 while `12.505` fails
+  `too_many_places`, a `Temperature` read as `70.1` degrees Fahrenheit is
+  written back as `70.1`, and a quantity without `unit:` is
+  `package.wire_invalid`, interpreted and compiled.
+  Rows: area 11, "Encodings for quantities".
 - [ ] **WS4 The WebSocket driver** `opus · high`: area 11, "The WebSocket
   driver", "Queues" and "Capabilities"; area 12, "Publishing events
   outward" and "Queues, through `receiving`". `Driver.websocket` and its
@@ -252,7 +291,8 @@ examples.
   `private_network: true`, never link-local; TLS with `authority:` and
   `tls: false`; `bearer:` and Basic credentials and `protocol:`; receiving
   frames as a queue's messages, parking what can't be read; publishing
-  each delivery as a frame, `expires_after:` required and `expired`; one
+  each delivery as a frame, `expires_after:` required and `expired`, a
+  package's public event written with its spellings; one
   server holding each socket by an advisory lock; reconnecting with
   jittered backoff, Jadpo's pings and the 90-second silence;
   `/health/ready`'s `connected` and `reconnecting`; the network report;
@@ -263,6 +303,42 @@ examples.
   closes, and refuses a public address with `private_network: true` and a
   private one without it, natively.
   Rows: area 11, "The WebSocket driver".
+- [ ] **WS5 The MQTT driver** `opus · high` after WS4 and WR1: area 11,
+  "The MQTT driver", "How the MQTT driver holds its session" and
+  "Queues"; area 12, "Publishing events outward" and "Queues, through
+  `receiving`". `Driver.mqtt` and its settings' checks, `client_id:`
+  required; `mqtts://` and `mqtt://` with `private_network:`,
+  `authority:` and `tls: false` as WS4 has them; username and password;
+  MQTT 5, falling back to 3.1.1, and `version:`; `receiving:`'s
+  `topics:` with `+`, `#` and `{name}` levels, `events:`, `type_at:`,
+  `id_at:`, `payload_field:`, `qos:` and `retained:`, a bare value read
+  as text or JSON by its field, an empty payload skipped, and
+  `receiving.invalid` for each refusal, overlapping filters among them;
+  acknowledging after the commit, repeats told by packet identifier and
+  digest, parking what can't be read; the session kept an hour,
+  subscribing only when it is new or the filters changed, retained
+  messages once for each subscription, Receive Maximum and Maximum Packet
+  Size; publishing to topics built from fields, the payload or
+  `payload_field:`, `qos:`, `retain:`, `expires_after:` required and sent
+  as MQTT 5's expiry, a package's public event written with its
+  `wire_name:` and `wire:` spellings, `publishing.invalid` for each
+  refusal; one server
+  holding each session by the advisory lock, keep-alive, jittered
+  reconnecting, a session taken over logged `misconfigured`;
+  `/health/ready`, the network report and `deployable.target_unsupported`
+  on Workers. Done when a test against an in-process broker, on MQTT 5
+  and on 3.1.1, receives `{"temperature": 21.5, "battery": 85}` on
+  `zigbee2mqtt/{device}` as a package's event with the device's name, a
+  `Temperature` and a `Percentage`, reads a bare `ON` into an enum through
+  `payload_field:`, gets a retained message on its first subscription and
+  not after a reconnect that finds its session, drops a QoS 1 message the
+  broker sends again after the server stopped between commit and
+  acknowledgement, parks a payload it can't read, publishes a command to
+  a topic built from the event's fields and fails one past
+  `expires_after:`, falls back to 3.1.1, reconnects after the broker
+  closes, and refuses two overlapping filters as `receiving.invalid`,
+  natively.
+  Rows: area 11, "The MQTT driver".
 - [x] **TS1 Time-series entities on TimescaleDB**: [Time-series entities on TimescaleDB](language/05-data.md#time-series-entities-on-timescaledb) and [`data.time_series_invalid`](errors/data.time_series_invalid.md).
 - [ ] **TS2 Retention by partition, and buckets of an instant** `opus ·
   high` after TS1: area 15, "On a time-series entity"; area 6, "A time

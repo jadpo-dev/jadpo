@@ -661,6 +661,18 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "http::grants::SESSION_LIVE",
             crate::http::grants::SESSION_LIVE.to_string(),
         ),
+        (
+            "http::grants::SWEEP_COMPLETIONS",
+            crate::http::grants::SWEEP_COMPLETIONS.to_string(),
+        ),
+        (
+            "http::grants::PUT_COMPLETION",
+            crate::http::grants::PUT_COMPLETION.to_string(),
+        ),
+        (
+            "http::grants::TAKE_COMPLETION",
+            crate::http::grants::TAKE_COMPLETION.to_string(),
+        ),
         ("http::grants::KEEP", crate::http::grants::KEEP.to_string()),
         ("http::grants::END", crate::http::grants::END.to_string()),
         (
@@ -1078,6 +1090,20 @@ mod tests {
         }
     }
 
+    /// The folders lib.rs groups the runtime's modules in, each module
+    /// re-exported at the crate root.
+    const GROUPS: &[&str] = &[
+        "access",
+        "background",
+        "data",
+        "errors",
+        "integrations",
+        "llm",
+        "observability",
+        "program",
+        "testing",
+    ];
+
     /// Every `const` in the runtime's source whose statement names a
     /// system table is listed, by its module and name.
     #[test]
@@ -1107,6 +1133,12 @@ mod tests {
                     .replace('/', "::")
                     .trim_end_matches("::mod")
                     .to_string();
+                // A module in one of the folders lib.rs groups the runtime
+                // by is named by the path it is re-exported at.
+                let module = match module.split_once("::") {
+                    Some((folder, rest)) if GROUPS.contains(&folder) => rest.to_string(),
+                    _ => module,
+                };
                 let text = std::fs::read_to_string(&path).expect("a source file");
                 let text = text.split("#[cfg(test)]").next().unwrap_or_default();
                 for part in text.split("const ").skip(1) {

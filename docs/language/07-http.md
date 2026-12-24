@@ -1634,15 +1634,16 @@ A WebSocket route is an entry `WEBSOCKET /path { }` in a route group, like
 `GET /path { }`. It says what each message from the client holds, what
 runs for it, and which [channel](12-jobs-and-events.md#channels)'s
 messages the app sends the client. Here each lamp keeps a socket open: it
-reports its state, and hears the commands the app sends it.
+reports its state, hears the commands the app sends it, and is marked
+online while the socket is open.
 
 `domains/devices/routes/lamps.jadpo`:
 
 ```jadpo fragment
 use devices/entities { Lamp }
 use devices/types { LampReport }
+use devices/actions { mark_offline, mark_online, record_report }
 use devices/channels { LampCommands }
-use devices/actions { record_report }
 
 /// Each lamp's live connection.
 routes Lamps {
@@ -1650,9 +1651,12 @@ routes Lamps {
 
     /// A lamp reports its state, and hears the commands sent to it.
     WEBSOCKET /{lamp: Lamp.id}/live {
-        receives: LampReport
+        input: LampReport
+        output: Unit
         subscribe: LampCommands(lamp)
         run: record_report(lamp, input)
+        opened: mark_online(lamp, socket_id)
+        closed: mark_offline(lamp, socket_id)
     }
 }
 ```
@@ -1674,8 +1678,8 @@ type LampCommands = Channel {
 
 ```jadpo fragment
 use devices/entities { Lamp }
-use devices/channels { LampCommands }
 use devices/types { LampCommand }
+use devices/channels { LampCommands }
 
 /// Turns a lamp on or off, and tells the lamp.
 action switch_lamp(lamp_id: Lamp.id, on: Bool) -> Unit {
@@ -1688,30 +1692,76 @@ action switch_lamp(lamp_id: Lamp.id, on: Bool) -> Unit {
 }
 ```
 
-`Lamp` is an entity, `LampReport` an `Input` and `LampCommand` an `Output`,
-all your app's own; `Channel` is built in. `switch_lamp` runs from any
-route, schedule or subscriber, and once its change commits, every lamp
-socket subscribed to `LampCommands` for that lamp gets the command.
+`domains/devices/actions/mark_online.jadpo`:
+
+```jadpo fragment
+use devices/entities { Lamp }
+
+/// Marks a lamp connected, through the socket it just opened.
+action mark_online(lamp_id: Lamp.id, socket_id: SocketId) -> Unit {
+    var lamp: Lamp = Lamp.update(lamp_id) {
+        set: {
+            online: true
+            socket_id: socket_id
+            last_seen: clock.now
+        }
+    }
+}
+```
+
+`domains/devices/actions/mark_offline.jadpo`:
+
+```jadpo fragment
+use devices/entities { Lamp }
+
+/// Marks a lamp gone, unless it has opened a newer socket since.
+action mark_offline(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    if (lamp.socket_id == socket_id) {
+        Lamp.update(lamp) {
+            set: {
+                online: false
+            }
+        }
+    }
+}
+```
+
+`Lamp` is an entity, with `online: Bool`, `socket_id: SocketId?` and
+`last_seen: Instant`; `LampReport` is an `Input` and `LampCommand` an
+`Output`, all your app's own; `Channel` is built in. `switch_lamp` runs
+from any route, schedule or subscriber, and once its change commits,
+every lamp socket subscribed to `LampCommands` for that lamp gets the
+command. `record_report` sets `last_seen` too.
 
 ### What a WebSocket route holds
 
-- **`receives:`** is the type of each message from the client, an `Input`,
-  checked as a request's body is. A route the client only listens on
-  leaves it out, and then takes no `run:`.
+- **`input:`** is the type of each message from the client, an `Input`,
+  checked as a request's body is, as on a `POST`. A route the client only
+  listens on leaves it out, and then takes no `output:` or `run:`.
+- **`output:`** is the type of the reply to each message, an `Output`, or
+  `Unit` for none, as on a `POST`; what `run:` returns must match it
+  (`route.output_mismatch`).
 - **`run:`** names the action that runs for each message, as a `POST`'s
   does, with `input` the message and the path's placeholders. It runs with
   the caller signed in at the upgrade as `current_principal`, under its
   own policy, in a transaction of its own. Its result is sent back to the
-  client as the message's reply: an `Output`, or `Unit` for none.
+  client as the message's reply, of the route's `output:` type.
 - **`subscribe:`** names the channel whose messages go to the client, and
   its key, from a placeholder or the caller (`LampCommands(lamp)`). A
   socket subscribes to one channel and one key, fixed when it opens.
+- **`opened:`** and **`closed:`** each name an action, run once as the
+  socket opens and once as it ends, so a field such as `Lamp.online` says
+  which devices are connected ([When a socket opens and
+  closes](#when-a-socket-opens-and-closes)). Both are optional.
 - **`authentication:`**, `rate_limit:` and the route group's `api:` work as
   on any route.
 
-A route with neither `receives:` nor `subscribe:`, a `receives:` that isn't
-an `Input`, a `run:` that isn't an action, and a `subscribe:` naming
-anything but a channel are `route.websocket_invalid`. A `WEBSOCKET` and a
+A route with neither `input:` nor `subscribe:`, an `input:` that isn't
+an `Input`, an `input:` with no `output:`, a `run:` that isn't an action, a `subscribe:` naming
+anything but a channel, an `opened:` or `closed:` that isn't an action,
+one that takes `input`, and an `opened:` that takes `close` are
+`route.websocket_invalid`. A `WEBSOCKET` and a
 `GET` on the same path are `route.path_overlap`, since the upgrade is a
 `GET`.
 
@@ -1741,12 +1791,57 @@ status (401, 403, 404, 429), and opens nothing. A plain `GET` to the path
 answers 426 `upgrade_required`. Once it is open, the socket answers 101
 and stays open until one side closes it.
 
+### When a socket opens and closes
+
+`opened:` and `closed:` let an app keep track of which clients are
+connected, such as a lamp's `online` field. Each names an action and
+runs it with the path's placeholders, and with `socket_id`, the socket's
+own id, a `SocketId`: a built-in type built on `Uuid`, as `ServiceKey` is
+built on `Text`, holding a version 7 UUID that no other socket has. An
+entity keeps one as `SocketId?`, in a `uuid` column. `closed:` may also
+pass `close`, a built-in `SocketClose`: its `code`, the close code as an
+`Int`, and its `reason`, a `Text` that is Jadpo's reason from [the
+table](#closing) when Jadpo closed the socket, the client's own when the
+client did, and empty when the connection dropped (code 1006). Each runs
+as `run:` does: with the caller signed in at the upgrade as
+`current_principal`, under its own policy, in a transaction of its own.
+
+- **`opened:`** runs once the socket is upgraded, before any message is
+  read; messages wait until it commits. If it fails, Jadpo closes the
+  socket with 1011 `open_failed`.
+- **`closed:`** runs once the socket ends, for any reason: either side
+  closing it, 90 seconds of silence, 1001 on a deploy or a stop, 1008 for
+  a lapsed credential, 1013 for a slow reader, or a connection that
+  dropped. It runs after the last message's action has finished, so a
+  socket's actions run in order: `opened:`, each message's `run:`, then
+  `closed:`. It runs as the caller who opened the socket even when the
+  socket closed because that caller's credential lapsed, so a device whose
+  key is revoked is still marked as gone. One that fails is logged with
+  the route and the socket's id, and isn't run again.
+
+`closed:` is best effort. A server that crashes, is killed or loses its
+machine runs no `closed:` for its sockets, and nor does a Durable Object
+that is lost. A field it sets can then say a client is connected when it
+isn't, until the client comes back:
+
+- **The next `opened:` corrects it.** When the device reconnects, its new
+  socket's `opened:` sets the field again, so it is right from then.
+- **An old socket's `closed:` can't undo a new one.** A device that
+  restarts may open its new socket before its old one is closed for
+  silence, up to 90 seconds later. Keep the socket's id in `opened:`, and
+  have `closed:` change the record only while it still holds that id, as
+  `mark_offline` does.
+- **Where it must be certain, check `last_seen`.** An app that must know a
+  device is there, before it shows it as reachable or relies on a command
+  arriving, also asks when it last heard from it: a lamp that reports
+  every minute and hasn't for two is gone, whatever `online` says.
+
 ### The messages
 
 Each message is one text frame of JSON, at most 64 KiB, as UTF-8.
 
 From the client, a message is `{"id": "…", "data": {…}}`. `data` is the
-`receives:` type, and `id` names the message, 1 to 255 printable ASCII
+`input:` type, and `id` names the message, 1 to 255 printable ASCII
 characters, so a repeat can be told from a new one. It is optional unless
 the route's API says `idempotency: Idempotency.required`.
 
@@ -1813,7 +1908,7 @@ its own code:
 | 1007 | `invalid_message` | A frame wasn't UTF-8, or wasn't a JSON object holding `data` |
 | 1008 | `not_signed_in`, `not_permitted` | The caller's credential lapsed, or policy no longer lets it hear the channel |
 | 1009 | `message_too_large` | A frame was over 64 KiB |
-| 1011 | `internal_fault` | The server failed |
+| 1011 | `internal_fault`, `open_failed` | The server failed, or `opened:` failed |
 | 1013 | `too_slow` | The client read too slowly (below) |
 
 A client that closes is let go: the message it was waiting on still
@@ -1830,7 +1925,8 @@ client reconnects and reads what it missed from the app's records.
 
 Natively, a server told to stop accepts no new socket, lets each running
 message's action finish, and closes every socket with 1001 within its
-10-second drain. On Workers a deploy closes the sockets too. Either way
+10-second drain, running each one's `closed:`; one not finished when the
+drain ends is lost, as on a crash. On Workers a deploy closes the sockets too. Either way
 the client reconnects, waiting longer after each failed try, and a
 channel's messages sent while it was away aren't sent again. A device
 that must not miss a command reads the commands it missed when it
@@ -1844,7 +1940,7 @@ reconnects, from a query, so keep them as records.
   server of the deployable through the events store: it is sent with
   PostgreSQL's `NOTIFY` in the action's own transaction, so it is sent
   only if the action commits, and each server passes it to its own
-  sockets.
+  sockets. The server holding a socket runs its `opened:` and `closed:`.
 - **On Workers**, each channel's key is a Durable Object that holds its
   sockets with Cloudflare's WebSocket hibernation, so a quiet socket costs
   no running time. The upgrade is handed to the object for the key the
@@ -1853,7 +1949,13 @@ reconnects, from a query, so keep them as records.
   waking the object, and the once-a-minute check is the object's alarm.
   `jadpo build` exports the object's class from the Worker's shim, and
   writes its `durable_objects` binding and the `migrations` entry that
-  creates it, a SQLite-backed class, into the Wrangler file.
+  creates it, a SQLite-backed class, into the Wrangler file. The object
+  runs each socket's `opened:` as it accepts the socket, and its
+  `closed:` from its close handler, or from its alarm for a socket closed
+  for silence, waking from hibernation to do so. Whether a deploy lets
+  the old object run its close handler is Cloudflare's to say (to check
+  against its documentation when this is built); where it doesn't, no
+  `closed:` runs, as on a crash.
   How many sockets one object holds is Cloudflare's limit (to check
   against its documentation when this is built).
 - **In `jadpo dev`**, sockets are served beside the routes, and the
@@ -1862,29 +1964,276 @@ reconnects, from a query, so keep them as records.
 ### OpenAPI, the record and the client
 
 - **OpenAPI** lists the route as a `GET` answering 101, its schemas for
-  each way in `x-jadpo-websocket` (`receives:`, `reply:` and `channel:`),
+  each way in `x-jadpo-websocket` (`input:`, `output:` and `channel:`),
   since OpenAPI 3.1 has no field for a socket's messages.
 - **The API record** writes the route as `WEBSOCKET /lamps/{lamp}/live`,
-  with its `receives`, `reply` and `channel` types, so a change to any of
+  with its `input`, `output` and `channel` types, so a change to any of
   them is classified as a change to a route's input or output is
   ([Breaking changes](#breaking-changes)).
 - **[`jadpo client ts`](#a-typescript-client)** writes a typed socket for
   each route, which opens it, sends a message and resolves with its reply,
   calls back for each channel message, sends the pings and reconnects.
 
-### Sockets in a route test
+## Sockets in a route test
+<!-- topic: websocket-route-tests -->
 
-`socket { path: }` in a route test opens the route as the test's caller,
-and gives a `TestSocket`. `.send(message)` sends one message and gives
-what came back for it, its reply or its failure, as a `Response`. After
+`socket { path: }` in a route test opens a `WEBSOCKET` route
+([WebSockets](#websockets)) as the test's caller, and gives a
+`TestSocket`. It takes `path:`, `params:`, `as:`, `sign_in:`,
+`strength:` and `scopes:` as `request { }` does
+([Route tests](13-testing.md#route-tests)), and nothing a socket has no
+use for, such as `method:` or `input:` (`semantic.request_invalid`).
+`.send(message)` sends one message, of the route's `input:` type, and
+gives what came back for it, its reply or its failure, as a `Response`:
+`status` 200 and the reply as `output`, or the failure's status and
+`code`. Each message gets an `id` of its own from the test's seed. An
+upgrade that was refused, or a message refused at sign-in, which closes
+the socket, gives that refusal for every message sent after it. After
 each action the test runs commits, `.received` lists every channel message
-the socket got, in order. A test that opens no socket can still assert
+the socket got, in order. Opening the socket runs its `opened:`, and
+`.close()` closes it as the client would, with 1000, and runs its
+`closed:`. A test that opens no socket can still assert
 what an action sent with `assert sent LampCommands(lamp.id)`, as `assert
 emitted` asserts an event.
 
-Not built yet: WebSocket routes, channels and the typed sockets of `jadpo
-client ts`, which are `toolchain.not_built_yet` where they are written.
-Until then a device polls a `GET` route for its commands.
+Here a lamp only reports, so its route subscribes to nothing; one test
+sends a report as the lamp's hub, one opens the socket and closes it,
+and one opens it with no one signed in:
+
+```jadpo check project=websocket-lamps file=app.jadpo hidden
+use devices/entities { Hub }
+
+application {}
+
+principal {
+    service: {
+        subject: Hub.name
+    }
+}
+```
+
+```jadpo check project=websocket-lamps file=authentication.jadpo hidden
+authentication {
+    service_key: {}
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/types/hub_name.jadpo hidden
+/// What a hub is called.
+type HubName = Text {
+    min_length: 1
+    max_length: 60
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/entities/hub.jadpo hidden
+use devices/types { HubName }
+
+/// A home's hub, which signs in with its key.
+entity Hub {
+    id: Uuid
+    name: HubName {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+    }
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/entities/lamp.jadpo hidden
+use devices/entities { Hub }
+
+/// A lamp, the state it last reported, and whether it is connected.
+entity Lamp {
+    id: Uuid
+    hub_id: Hub.id {
+        on_delete: OnDelete.cascade
+    }
+    on: Bool
+    online: Bool
+    socket_id: SocketId?
+
+    policy: {
+        create: [hub_id]
+        read: [hub_id]
+        update: [hub_id]
+    }
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/types/lamp_report.jadpo hidden
+/// What a lamp reports.
+type LampReport = Input {
+    on: Bool
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/types/lamp_state.jadpo hidden
+/// A lamp's state, as kept.
+type LampState = Output {
+    on: Bool
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/actions/record_report.jadpo hidden migrate=initial
+use devices/entities { Lamp, LampNotFound }
+use devices/types { LampReport, LampState }
+
+/// Keeps what a lamp reports.
+action record_report(lamp_id: Lamp.id, input: LampReport) fails LampNotFound -> LampState {
+    var lamp: Lamp = attempt Lamp.update(lamp_id) {
+        set: {
+            on: input.on
+        }
+    }
+    return LampState {
+        on: lamp.on
+    }
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/actions/mark_online.jadpo hidden
+use devices/entities { Lamp, LampNotFound }
+
+/// Marks a lamp connected, through the socket it just opened.
+action mark_online(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> Unit {
+    attempt Lamp.update(lamp_id) {
+        set: {
+            online: true
+            socket_id: socket_id
+        }
+    }
+}
+```
+
+```jadpo check project=websocket-lamps file=domains/devices/actions/mark_offline.jadpo hidden
+use devices/entities { Lamp, LampNotFound }
+
+/// Marks a lamp gone, unless it has opened a newer socket since.
+action mark_offline(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    if (lamp.socket_id == socket_id) {
+        attempt Lamp.update(lamp.id) {
+            set: {
+                online: false
+            }
+        }
+    }
+}
+```
+
+`domains/devices/routes/lamps.jadpo`:
+
+```jadpo check project=websocket-lamps file=domains/devices/routes/lamps.jadpo
+use devices/entities { Lamp }
+use devices/types { LampReport, LampState }
+use devices/actions { mark_offline, mark_online, record_report }
+
+/// Each lamp's live connection.
+routes Lamps {
+    prefix: /lamps
+
+    /// A lamp reports its state as it changes, and hears it kept; it is
+    /// online while the socket is open.
+    WEBSOCKET /{lamp: Lamp.id}/live {
+        input: LampReport
+        output: LampState
+        run: record_report(lamp, input)
+        opened: mark_online(lamp, socket_id)
+        closed: mark_offline(lamp, socket_id)
+    }
+}
+```
+
+`domains/devices/routes/lamps.test.jadpo`:
+
+```jadpo check project=websocket-lamps file=domains/devices/routes/lamps.test.jadpo
+use devices/entities { Hub, Lamp }
+use devices/types { LampReport, LampState }
+
+test "a lamp's report is kept and answered" {
+    var hub: Hub = make.Hub {
+        name: "Hallway"
+    }
+    var lamp: Lamp = make.Lamp {
+        hub_id: hub.id
+        on: false
+        online: false
+    }
+    var live: TestSocket = socket {
+        path: "/lamps/{lamp}/live"
+        params: {
+            lamp: lamp.id
+        }
+        as: Principal.service(hub)
+    }
+    var replied: Response = live.send(
+        LampReport {
+            on: true
+        }
+    )
+    assert replied.status == 200
+    assert replied.output == LampState {
+        on: true
+    }
+}
+
+test "a lamp is online while its socket is open" {
+    var hub: Hub = make.Hub {
+        name: "Hallway"
+    }
+    var lamp: Lamp = make.Lamp {
+        hub_id: hub.id
+        on: false
+        online: false
+    }
+    var live: TestSocket = socket {
+        path: "/lamps/{lamp}/live"
+        params: {
+            lamp: lamp.id
+        }
+        as: Principal.service(hub)
+    }
+    var opened: Lamp = attempt Lamp.get(lamp.id)
+    assert opened.online
+    live.close()
+    var closed: Lamp = attempt Lamp.get(lamp.id)
+    assert not closed.online
+}
+
+test "a socket nobody signed in to is refused" {
+    var hub: Hub = make.Hub {
+        name: "Hallway"
+    }
+    var lamp: Lamp = make.Lamp {
+        hub_id: hub.id
+        on: false
+        online: false
+    }
+    var live: TestSocket = socket {
+        path: "/lamps/{lamp}/live"
+        params: {
+            lamp: lamp.id
+        }
+    }
+    var refused: Response = live.send(
+        LampReport {
+            on: true
+        }
+    )
+    assert refused.status == 401
+    assert refused.code == "authentication_required"
+}
+```
+
+Not built yet: channels, so `subscribe:`, `.received` and `assert sent`,
+and sockets on Workers, which are `toolchain.not_built_yet` where they are
+written, and the typed sockets of `jadpo client ts`, which leaves a
+`WEBSOCKET` route out of the client it writes. Until then a device polls a
+`GET` route for its commands.
 
 ## Health
 <!-- topic: health -->
@@ -2286,8 +2635,9 @@ Some features generate their routes for you:
   ([Confirm one request with a passkey](08-identity.md#confirm-one-request-with-a-passkey-confirm-confirmationpasskey));
 - connecting and disconnecting an OAuth grant, and whether an owner is
   connected: `POST /connections/<name>/start`,
-  `GET /connections/<name>/callback`, `POST /connections/<name>/disconnect`
-  and `GET /connections/<name>/status`
+  `GET /connections/<name>/callback`, `POST /connections/<name>/complete`,
+  `POST /connections/<name>/disconnect` and
+  `GET /connections/<name>/status`
   ([OAuth grants](11-integrations.md#oauth-grants));
 - each store of files' upload and download addresses,
   `PUT /files/<store>/uploads/<token>` and its parts, and
@@ -3256,8 +3606,8 @@ where an app uses it.
 | The `Jadpo-Revision` header | Built: each successful write of an app with a cache answers with its revision as a header and a cookie, which a later read sends back to skip what a cache kept before it ([Write revisions](#write-revisions)). |
 | Calls from another origin | Built: an API's `allowed_origins:` lists `Url` settings and fixed origins of other schemes; the runtime answers a listed origin's requests and preflights with CORS headers, never `*`, sends `Vary: Origin` on every response of such an API, accepts a listed origin's cookie writes and sends it the session's CSRF token, natively and on Workers ([Calls from another origin](#calls-from-another-origin)). |
 | A TypeScript client | Built: `jadpo client ts` writes a client from an API's document, and `jadpo check` finds one in the same repository out of date or edited ([A TypeScript client](#a-typescript-client)). Ids aren't typed per entity: every id is a `string`. |
-| WebSocket routes | Not built yet: `WEBSOCKET` entries, their checks (`route.websocket_invalid`), the upgrade signed in and held to policy, each message's action and its reply or failure, repeats by `id`, the checks each minute, the limits and close codes, the drain, OpenAPI's `x-jadpo-websocket`, the record and `socket { }` in tests, natively ([WebSockets](#websockets)). |
-| WebSockets on Workers | Not built yet: a Durable Object for each channel's key, holding its sockets with hibernation, its alarm and the Wrangler file's binding ([Where it runs](#where-it-runs)). |
+| WebSocket routes | Built: `WEBSOCKET` entries, their checks (`route.websocket_invalid`), the upgrade signed in and held to policy, each message's action and its reply or failure, the `opened:` and `closed:` actions, repeats by `id`, the checks each minute, the limits and close codes, the drain, OpenAPI's `x-jadpo-websocket`, the record and `socket { }` in tests, natively, interpreted and compiled, and in `jadpo dev` ([WebSockets](#websockets)). A socket's channel, `subscribe:`, is [Channels](12-jobs-and-events.md#channels)' row. |
+| WebSockets on Workers | Not built yet: a Durable Object for each channel's key, holding its sockets with hibernation, running their `opened:` and `closed:`, its alarm and the Wrangler file's binding ([Where it runs](#where-it-runs)). |
 | Typed sockets in the TypeScript client | Not built yet: `jadpo client ts` writing a socket for each `WEBSOCKET` route ([OpenAPI, the record and the client](#openapi-the-record-and-the-client)). |
 | Actions as tools for agents | Built: a `tools` declaration serves actions and queries as MCP tools at `<prefix>/mcp`, signed in by OAuth tokens issued for the endpoint, with protected-resource metadata, self-registering clients and clients named by a metadata document, per-client limits and the `mcp.tool_called` log, interpreted and compiled ([Actions as tools for agents](#actions-as-tools-for-agents)). |
 
@@ -3288,6 +3638,7 @@ what it runs; in a project each lives in its own folder.
 - [`route.cache_invalid`](../errors/route.cache_invalid.md)
 - [`route.settle_invalid`](../errors/route.settle_invalid.md)
 - [`route.stream_invalid`](../errors/route.stream_invalid.md)
+- [`route.websocket_invalid`](../errors/route.websocket_invalid.md)
 - [`route.authentication_invalid`](../errors/route.authentication_invalid.md)
 - [`route.placeholder_type`](../errors/route.placeholder_type.md)
 - [`route.placeholder_duplicate`](../errors/route.placeholder_duplicate.md)

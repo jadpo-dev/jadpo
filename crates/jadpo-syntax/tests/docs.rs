@@ -42,6 +42,16 @@ const EXPECTED_TO_FAIL: &[(&str, &str, &str)] = &[
         "the block also shows a JSON translations file",
     ),
     (
+        "docs/language/11-integrations.md",
+        "\"zigbee2mqtt/{device}\": {",
+        "the block also shows one entry of `app.jadpo`'s `receiving: { broker: { topics: } }`, out of its block",
+    ),
+    (
+        "docs/language/11-integrations.md",
+        "\"cmnd/{device}/POWER\": {",
+        "the block also shows one entry of `app.jadpo`'s `publishing: { broker: { topics: } }`, out of its block",
+    ),
+    (
         "docs/language/21-ai.md",
         "order: [HelpArticle.body_meaning nearest question_meaning]",
         "`nearest` in a query's `order:`, decided 2026-10-18 (AI), parses with vectors in PostgreSQL (chunk 5.5v1)",

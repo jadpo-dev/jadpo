@@ -24,6 +24,7 @@ pub mod limit;
 pub mod openapi;
 pub mod record;
 pub mod served;
+pub mod socket;
 pub mod wire;
 
 use std::collections::BTreeSet;
@@ -166,6 +167,27 @@ pub enum ArgRoot {
     /// `flags.<name>`, a feature flag's value worked out for the caller
     /// (area 16), by the flag's name.
     Flag(String),
+    /// `socket_id`, a socket's own id: only in a `WEBSOCKET` route's
+    /// `opened:` and `closed:` (area 7, "When a socket opens and closes").
+    SocketId,
+    /// `close`, how the socket ended, a `SocketClose`: only in `closed:`.
+    Close,
+}
+
+/// Which of a socket's actions is being read: `opened:` or `closed:`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hook {
+    Opened,
+    Closed,
+}
+
+impl Hook {
+    pub(crate) fn item(self) -> &'static str {
+        match self {
+            Hook::Opened => "opened",
+            Hook::Closed => "closed",
+        }
+    }
 }
 
 /// One argument: a placeholder or the input, or a field read through them.
@@ -209,6 +231,10 @@ pub struct Settle {
 pub struct RouteModel {
     pub key: Key,
     pub method: HttpMethod,
+    /// A `WEBSOCKET` route (area 7, "WebSockets"): its upgrade is a `GET`,
+    /// its `method`; `input` is what it receives, and `output` each
+    /// message's reply.
+    pub socket: bool,
     /// Its full path, its group's prefix first.
     pub segments: Vec<Segment>,
     /// Its `Input` type.
@@ -232,6 +258,12 @@ pub struct RouteModel {
     /// `rate_limit: none`; its API's, or the defaults, when `None`.
     pub rate_limit: Option<limit::Written>,
     pub run: Run,
+    /// A `WEBSOCKET` route's `opened:` and `closed:` (area 7,
+    /// "WebSockets"): the action run once the socket opens, before any
+    /// message, and the one run once it ends, each with the path's
+    /// placeholders and the upgrade's caller.
+    pub opened: Option<Run>,
+    pub closed: Option<Run>,
     /// What it waits for before it answers, with `settle:`; its `output:`
     /// is then what `answer:` gives.
     pub settle: Option<Settle>,
@@ -266,9 +298,23 @@ impl RouteModel {
         })
     }
 
-    /// `GET /todos/{todo_id}`.
+    /// `GET /todos/{todo_id}`, or `WEBSOCKET /lamps/{lamp}/live`.
     pub fn label(&self) -> String {
-        format!("{} {}", self.method.word(), self.path())
+        format!("{} {}", self.word(), self.path())
+    }
+
+    /// The word it is written with: its method, or `WEBSOCKET`.
+    pub fn word(&self) -> &'static str {
+        if self.socket {
+            jadpo_std::http::WEBSOCKET
+        } else {
+            self.method.word()
+        }
+    }
+
+    /// What it runs: its `run:`, then a socket's `opened:` and `closed:`.
+    pub fn runs(&self) -> impl Iterator<Item = &Run> {
+        std::iter::once(&self.run).chain(self.opened.iter().chain(self.closed.iter()))
     }
 
     /// Its placeholders, in path order.
@@ -441,6 +487,7 @@ pub fn group_read<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> Op
         caller: None,
         authentication: Authentication::Required,
         answering: None,
+        hook: None,
         apis: api_table(db, project),
         path: &symbol.path,
         out: Vec::new(),
@@ -486,12 +533,19 @@ pub struct RouteShape {
     pub input: Option<String>,
     pub output: Option<Ty>,
     pub needs_caller: bool,
+    /// A `WEBSOCKET` route (area 7, "WebSockets").
+    pub socket: bool,
 }
 
 impl RouteShape {
-    /// `POST /todos`.
+    /// `POST /todos`, or `WEBSOCKET /lamps/{lamp}/live`.
     pub fn label(&self) -> String {
-        format!("{} {}", self.method.word(), path_text(&self.segments))
+        let word = if self.socket {
+            jadpo_std::http::WEBSOCKET
+        } else {
+            self.method.word()
+        };
+        format!("{word} {}", path_text(&self.segments))
     }
 }
 
@@ -512,6 +566,7 @@ pub fn route_at<'db>(db: &'db dyn Db, project: Project, label: Name<'db>) -> Opt
             input: route.input.clone(),
             output: route.output.clone(),
             needs_caller: route.authentication.needs_caller(),
+            socket: route.socket,
         })
 }
 
@@ -1123,7 +1178,19 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         });
         if let Some((other_group, other, other_span)) = earlier {
             let same = other.path() == route.path();
-            let reason = if same {
+            let reason = if same && other.socket != route.socket {
+                let (socket, get) = if route.socket {
+                    (route, other)
+                } else {
+                    (other, route)
+                };
+                format!(
+                    "`{}` opens with a `GET` asking to upgrade, so it and `{}` would both answer a `GET` to `{}`.",
+                    socket.label(),
+                    get.label(),
+                    socket.path()
+                )
+            } else if same {
                 format!(
                     "`{}` is already a route{}; a request can only be answered once.",
                     other.label(),
@@ -1296,6 +1363,9 @@ struct Reader<'a> {
     /// While `settle:`'s `answer:` is read: the type of `result`, the
     /// only thing its arguments read.
     answering: Option<Ty>,
+    /// While a socket's `opened:` or `closed:` is read, with the route's
+    /// label: what reads `socket_id`, and for `closed:` `close`.
+    hook: Option<(Hook, String)>,
     apis: &'a Apis,
     path: &'a str,
     out: Vec<Diagnostic>,
@@ -1799,8 +1869,12 @@ impl Reader<'_> {
     ) -> Option<RouteModel> {
         let before = self.out.len();
         let method_token = entry.method()?;
+        let socket = method_token.text() == jadpo_std::http::WEBSOCKET;
         // A method no route is written with is a syntax error already.
-        let method = HttpMethod::from_word(method_token.text())?;
+        let method = match socket {
+            true => HttpMethod::Get,
+            false => HttpMethod::from_word(method_token.text())?,
+        };
         let own = self.segments(entry.route_path(), params_seen);
         let head_span = {
             let start = u32::from(method_token.text_range().start());
@@ -1811,6 +1885,10 @@ impl Reader<'_> {
                 });
             Span::new(self.path, start, end)
         };
+        if socket {
+            let _ = group;
+            return self.socket_route(prefix, entry, head_span, own);
+        }
 
         // Its items.
         let mut items = Items::default();
@@ -2138,6 +2216,7 @@ impl Reader<'_> {
         Some(RouteModel {
             key,
             method,
+            socket: false,
             segments,
             input,
             output,
@@ -2149,6 +2228,8 @@ impl Reader<'_> {
             bot_check,
             rate_limit,
             run,
+            opened: None,
+            closed: None,
             settle: settle.map(|(settle, _, _)| settle),
             sends,
             immutable,
@@ -3329,6 +3410,11 @@ impl Reader<'_> {
         if input.is_some() && !used.contains("input") {
             unused.push("input".to_string());
         }
+        // A socket's `opened:` and `closed:` read nothing from a request,
+        // so they pass on only what their action needs.
+        if self.hook.is_some() {
+            unused.clear();
+        }
         if let Some(first) = unused.first() {
             let what = if first == "input" {
                 "`input`".to_string()
@@ -3521,6 +3607,22 @@ impl Reader<'_> {
             return None;
         };
         let root = tree::name_ref_text(&first)?;
+        if let Some((hook, label)) = self.hook.clone() {
+            match self.hook_argument(hook, &label, &root, &first) {
+                Some(Ok((arg_root, ty))) => {
+                    let (path, ty) = self.through(ty, &rest)?;
+                    return Some((
+                        Arg {
+                            root: arg_root,
+                            path,
+                        },
+                        ty,
+                    ));
+                }
+                Some(Err(())) => return None,
+                None => {}
+            }
+        }
         let (arg_root, ty) = if root == "input" && input.is_some() {
             (ArgRoot::Input, Ty::Named(input?.to_string()))
         } else if let Some((_, ty)) = params.iter().find(|(name, _)| *name == root) {

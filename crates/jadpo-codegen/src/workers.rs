@@ -21,8 +21,8 @@
 //!   it (no bundling, each kind by an explicit rule), the compatibility
 //!   date Jadpo's Workers host is run under, Workers Logs on, each setting
 //!   the deployable needs set, by its variable, each database's address
-//!   as a Hyperdrive binding (chunk 8.2i), the minute's cron trigger when
-//!   its tick has something to do, the rate-limiting bindings its rate
+//!   as a Hyperdrive binding (chunk 8.2i), the cron trigger, as often as
+//!   the app ticks, when its tick has something to do, the rate-limiting bindings its rate
 //!   limits are counted in, and a consumer for each queue on Cloudflare
 //!   Queues it receives and for each one's dead-letter queue (chunks 8.2k
 //!   and 8.4b). No binding names the Worker itself: work is handed on to
@@ -143,6 +143,28 @@ pub fn shim(name: &str) -> String {
 /// (area 12, "The tick").
 pub const EVERY_MINUTE: &str = "* * * * *";
 
+/// The cron trigger for an app ticking every `tick_every_ms`
+/// ([`jadpo_std::schedule::SchedulesPlan::tick_every_ms`]; area 12, "The
+/// tick"; jadpo-dev/jadpo#768), on the UTC grid as a native server's timer
+/// ticks: every minute for a minute or less, the Worker ticking again
+/// within each cron's minute for less; `*/15 * * * *` for 15 minutes and
+/// `0 * * * *` for an hour. A period that doesn't divide the hour ticks
+/// as often as the longest whole number of minutes that divides both.
+pub fn cron(tick_every_ms: u64) -> String {
+    let minutes = tick_every_ms / 60_000;
+    let gcd = |mut a: u64, mut b: u64| {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    };
+    match gcd(minutes.max(1), 60) {
+        1 => EVERY_MINUTE.to_string(),
+        60 => "0 * * * *".to_string(),
+        minutes => format!("*/{minutes} * * * *"),
+    }
+}
+
 /// The longest name Cloudflare gives a Worker.
 pub const WORKER_NAME_LIMIT: usize = 63;
 
@@ -213,8 +235,9 @@ pub struct Wrangler<'a> {
     pub hyperdrive: &'a [Hyperdrive],
     /// Each D1 store's binding (chunk Q20).
     pub d1: &'a [D1],
-    /// Whether its tick has a store to keep or sweep.
-    pub ticks: bool,
+    /// How often its tick comes, in milliseconds, when it has a store to
+    /// keep or sweep; `None` when it has none.
+    pub tick_every_ms: Option<u64>,
     /// What the runtime fetches on its own account must use the public
     /// Internet on Workers: external identity discovery, the addresses
     /// customers register for outgoing webhooks (chunk C1b), and the
@@ -246,8 +269,8 @@ pub struct Wrangler<'a> {
 /// - `d1_databases`, each D1 store's binding, its database's name and, when
 ///   the build was given one, its id; without one, Wrangler refuses to
 ///   deploy until it is (chunk Q20);
-/// - `triggers: { crons }`, the minute's cron trigger, when it ticks
-///   (chunk 8.2f);
+/// - `triggers: { crons }`, the cron trigger, when it ticks (chunk 8.2f),
+///   as often as its app ticks ([`cron`]; jadpo-dev/jadpo#768);
 /// - `ratelimits`, Cloudflare's rate-limiting bindings (area 16, "Rate
 ///   limits"; chunk 8.2m2): each its name, its namespace id, as text as
 ///   Wrangler takes it, and the limit it counts, `simple: { limit, period
@@ -320,11 +343,8 @@ pub fn wrangler(file: &Wrangler<'_>) -> String {
         });
         entries.push(("d1_databases", Json::List(bindings.collect())));
     }
-    if file.ticks {
-        entries.push((
-            "triggers",
-            object(vec![("crons", texts(&[EVERY_MINUTE.into()]))]),
-        ));
+    if let Some(every) = file.tick_every_ms {
+        entries.push(("triggers", object(vec![("crons", texts(&[cron(every)]))])));
     }
     if !file.rate_limits.is_empty() {
         let bindings = file.rate_limits.iter().map(|binding| {

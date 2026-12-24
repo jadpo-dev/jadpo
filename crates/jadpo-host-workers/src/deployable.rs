@@ -33,7 +33,8 @@
 //! 500 is logged with its `.jadpo` frames. Every event is one JSON line
 //! on the console, which Workers Logs reads, carrying the stamp.
 //!
-//! [`scheduled`] is the minute's cron trigger (chunk 8.2f): it starts the
+//! [`scheduled`] is the cron trigger (chunk 8.2f), which `jadpo build`
+//! writes as often as the app ticks (jadpo-dev/jadpo#768): it starts the
 //! isolate as `fetch` does, and once its stores are current runs the
 //! runtime's tick through `Serving` on a host of its own, whose ticks
 //! share the cron's 15 minutes, each logged as `runtime.ticked` with the
@@ -224,7 +225,8 @@ async fn cron(deployable: &Deployable, controller: &JsValue, env: JsValue, ctx: 
     }
 }
 
-/// The cron trigger's minute, in milliseconds: how often it runs.
+/// A minute, in milliseconds: how often at most the cron trigger runs, and
+/// the span within which a program ticking more often ticks again.
 const MINUTE_MS: i64 = 60_000;
 
 /// When the next tick of the cron for the minute starting at `minute`
@@ -446,6 +448,7 @@ async fn read(request: JsValue, host: &WorkersHost) -> Option<Request> {
             address: None,
             too_large: false,
             stream: None,
+            socket: jadpo_runtime::socket::Socket::Unheld,
         });
     }
     let declared = headers
@@ -477,6 +480,7 @@ async fn read(request: JsValue, host: &WorkersHost) -> Option<Request> {
         address: None,
         too_large,
         stream: None,
+        socket: jadpo_runtime::socket::Socket::Unheld,
     })
 }
 

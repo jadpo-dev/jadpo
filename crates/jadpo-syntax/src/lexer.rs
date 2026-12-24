@@ -66,8 +66,16 @@ pub(crate) enum LexMode {
     Template,
 }
 
-pub(crate) const HTTP_METHODS: &[&str] =
-    &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+pub(crate) const HTTP_METHODS: &[&str] = &[
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "HEAD",
+    "OPTIONS",
+    "WEBSOCKET",
+];
 
 /// Whether `word`, starting at `start` in `text`, reads as a route
 /// entry's method: an HTTP method, or any upper-case word that starts its

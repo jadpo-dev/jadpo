@@ -74,6 +74,7 @@ pub mod http;
 mod instance;
 pub mod services;
 mod signals;
+mod socket;
 pub mod spamassassin;
 pub mod supervisor;
 pub mod tls;

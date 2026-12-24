@@ -164,7 +164,12 @@ pub fn sights(
                     .settle
                     .as_ref()
                     .is_none_or(|settle| runs(&role, &settle.answer.name, settle.answer.query));
-                if answered && runs(&role, &run, route.run.query) {
+                // A socket's `opened:` and `closed:` run as its caller too.
+                let hooks = route.opened.iter().chain(route.closed.iter()).all(|hook| {
+                    crate::graph::declaration_key(&lookup, &hook.name)
+                        .is_some_and(|key| runs(&role, &registry.now_name(&key), false))
+                });
+                if answered && hooks && runs(&role, &run, route.run.query) {
                     sees.insert(route.key.as_str().to_string());
                 }
             }

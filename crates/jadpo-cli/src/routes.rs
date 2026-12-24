@@ -543,7 +543,7 @@ fn listing(apis: &Apis, groups: &Groups, graph: &jadpo_graph::Graph) -> Vec<Line
                 .map_or(0, |place| place.lines.0);
             Line {
                 api: group.api.clone(),
-                method: route.method.word().to_string(),
+                method: route.word().to_string(),
                 path: route.path(),
                 runs: format!(
                     "{} {}",

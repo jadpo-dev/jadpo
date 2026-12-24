@@ -71,6 +71,9 @@ fn mcp(
                 sends: None,
                 links: false,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 cache: None,
                 keys: None,
                 args: Vec::new(),
@@ -172,6 +175,9 @@ fn mcp(
                         .as_ref()
                         .is_some_and(|ty| jadpo_check::types::holds_file(&lookup, ty)),
                     immutable: false,
+                    socket: false,
+                    opened: None,
+                    closed: None,
                     cache: None,
                     keys: None,
                     args,
@@ -362,7 +368,7 @@ pub(crate) fn table(
                 .unwrap_or_default();
             Some(InputPlan {
                 codec: codecs.codec(&TypeRef::Node(key)),
-                query: route.method.reads_query(),
+                query: route.method.reads_query() && !route.socket,
                 headers,
             })
         });
@@ -409,26 +415,38 @@ pub(crate) fn table(
             let keys = jadpo_check::routes::keys_store(db, project, &key);
             (Run::Action(id), keys)
         };
-        let args = route
-            .run
-            .args
-            .iter()
-            .map(|arg| Arg {
-                root: match &arg.root {
-                    ArgRoot::Input => jadpo_std::http::ArgRoot::Input,
-                    ArgRoot::Param(name) => jadpo_std::http::ArgRoot::Param(
-                        params.iter().position(|p| p == name).unwrap_or(0) as u32,
-                    ),
-                    ArgRoot::Caller => jadpo_std::http::ArgRoot::Caller,
-                    ArgRoot::Flag(name) => jadpo_std::http::ArgRoot::Flag(
-                        crate::flags::number(db, project, name).unwrap_or(0),
-                    ),
-                    // `result` is read only by `settle:`'s `answer:`.
-                    ArgRoot::Result => jadpo_std::http::ArgRoot::Input,
-                },
-                path: arg.path.clone(),
+        let lowered = |args: &[jadpo_check::routes::Arg]| -> Vec<Arg> {
+            args.iter()
+                .map(|arg| Arg {
+                    root: match &arg.root {
+                        ArgRoot::Input => jadpo_std::http::ArgRoot::Input,
+                        ArgRoot::Param(name) => jadpo_std::http::ArgRoot::Param(
+                            params.iter().position(|p| p == name).unwrap_or(0) as u32,
+                        ),
+                        ArgRoot::Caller => jadpo_std::http::ArgRoot::Caller,
+                        ArgRoot::Flag(name) => jadpo_std::http::ArgRoot::Flag(
+                            crate::flags::number(db, project, name).unwrap_or(0),
+                        ),
+                        // `result` is read only by `settle:`'s `answer:`.
+                        ArgRoot::Result => jadpo_std::http::ArgRoot::Input,
+                        ArgRoot::SocketId => jadpo_std::http::ArgRoot::SocketId,
+                        ArgRoot::Close => jadpo_std::http::ArgRoot::Close,
+                    },
+                    path: arg.path.clone(),
+                })
+                .collect()
+        };
+        let args = lowered(&route.run.args);
+        // A socket's `opened:` and `closed:` (area 7, "WebSockets").
+        let hook = |run: &Option<jadpo_check::routes::Run>| {
+            let run = run.as_ref()?;
+            let key = jadpo_check::graph::declaration_key(&lookup, &run.name)?;
+            Some(jadpo_std::http::SocketHook {
+                callable: callable(&key)?,
+                args: lowered(&run.args),
             })
-            .collect();
+        };
+        let (opened, closed) = (hook(&route.opened), hook(&route.closed));
         // What it waits for, and the query it answers with (area 7,
         // "Waiting for follow-on work"; chunk 6.3).
         let settle = match &route.settle {
@@ -532,6 +550,9 @@ pub(crate) fn table(
             stream,
             sends: route.sends.clone(),
             immutable: route.immutable,
+            socket: route.socket,
+            opened,
+            closed,
             cache,
             links: route
                 .output
@@ -584,6 +605,9 @@ pub(crate) fn table(
             sends: None,
             links: false,
             immutable: false,
+            socket: false,
+            opened: None,
+            closed: None,
             cache: None,
             keys: None,
             args: Vec::new(),
@@ -625,6 +649,9 @@ pub(crate) fn table(
             sends: None,
             links: false,
             immutable: false,
+            socket: false,
+            opened: None,
+            closed: None,
             cache: None,
             keys: None,
             args: Vec::new(),
@@ -678,6 +705,9 @@ pub(crate) fn table(
                 sends: None,
                 links: false,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 cache: None,
                 keys: None,
                 args: Vec::new(),
@@ -715,6 +745,9 @@ pub(crate) fn table(
                     sends: None,
                     links: false,
                     immutable: false,
+                    socket: false,
+                    opened: None,
+                    closed: None,
                     cache: None,
                     keys: None,
                     args: Vec::new(),
@@ -764,6 +797,9 @@ pub(crate) fn table(
                 sends: None,
                 links: false,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 cache: None,
                 keys: None,
                 args: Vec::new(),
@@ -802,6 +838,9 @@ pub(crate) fn table(
                     sends: None,
                     links: false,
                     immutable: false,
+                    socket: false,
+                    opened: None,
+                    closed: None,
                     cache: None,
                     keys: None,
                     args: Vec::new(),
@@ -844,6 +883,9 @@ pub(crate) fn table(
                 sends: None,
                 links: false,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 cache: None,
                 keys: None,
                 args: Vec::new(),
@@ -884,6 +926,9 @@ pub(crate) fn table(
                 sends: None,
                 links: false,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 cache: None,
                 keys: None,
                 args: Vec::new(),
@@ -928,6 +973,9 @@ pub(crate) fn table(
             sends: None,
             links: false,
             immutable: false,
+            socket: false,
+            opened: None,
+            closed: None,
             cache: None,
             keys: None,
             args: Vec::new(),
@@ -976,6 +1024,9 @@ pub(crate) fn table(
                 sends: None,
                 links: false,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 cache: None,
                 keys: None,
                 args: Vec::new(),
@@ -1031,6 +1082,9 @@ pub(crate) fn table(
             sends: None,
             links: false,
             immutable: false,
+            socket: false,
+            opened: None,
+            closed: None,
             cache: None,
             keys: None,
             args: Vec::new(),

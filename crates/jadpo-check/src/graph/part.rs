@@ -488,10 +488,13 @@ impl Part<'_> {
                 deadline_ms: route.deadline_ms,
             };
             self.out.nodes.push(node);
-            if let Some(callee) = declaration_key(self.lookup, &route.run.name) {
-                self.out
-                    .edges
-                    .push((route.key.clone(), EdgeKind::Runs, callee));
+            // Its `run:`, and a socket's `opened:` and `closed:`.
+            for run in route.runs() {
+                if let Some(callee) = declaration_key(self.lookup, &run.name) {
+                    self.out
+                        .edges
+                        .push((route.key.clone(), EdgeKind::Runs, callee));
+                }
             }
             // The query it answers with once its work settles (chunk 6.3).
             if let Some(settle) = &route.settle
@@ -509,8 +512,8 @@ impl Part<'_> {
             for (_, ty) in route.params() {
                 uses.extend(type_ref(self.lookup, ty).keys().into_iter().cloned());
             }
-            // The flags its `run:` passes on (area 16).
-            for arg in &route.run.args {
+            // The flags what it runs is passed (area 16).
+            for arg in route.runs().flat_map(|run| &run.args) {
                 if let crate::routes::ArgRoot::Flag(name) = &arg.root {
                     uses.insert(self.lookup.registry().key(Kind::Flag, name, None));
                 }

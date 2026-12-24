@@ -73,8 +73,8 @@ fn outline<'a>(lines: &'a [Line<'a>]) -> Vec<Outline<'a>> {
 /// The kind of symbol an entry's heading word makes.
 fn kind_of(word: &str) -> SymbolKind {
     match word {
-        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" | "operation"
-        | "action" | "function" | "poll" | "query" | "recipe" => SymbolKind::FUNCTION,
+        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" | "WEBSOCKET"
+        | "operation" | "action" | "function" | "poll" | "query" | "recipe" => SymbolKind::FUNCTION,
         "input" | "output" | "object" | "entity" | "type" => SymbolKind::STRUCT,
         "enum" => SymbolKind::ENUM,
         "event" | "message" => SymbolKind::EVENT,

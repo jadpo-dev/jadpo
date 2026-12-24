@@ -197,9 +197,25 @@ hourly purge schedule from the compiler, such as `Member.purge` for
 ### The tick
 
 The tick is how background work gets started when no request is
-running. It happens once a minute, or as often as the shortest `every:`
-when that is shorter, but at most once a second. Every host calls the
-same entry point for it, `jadpo_runtime::schedules::tick`.
+running. How often it comes follows what the app gives it to do, and
+every host ticks as often, calling the same entry point,
+`jadpo_runtime::schedules::tick`:
+
+- **Every minute** while the app has work that can't wait: deliveries,
+  whose sweep makes the first retry within half a minute
+  ([How long between tries](#how-long-between-tries)), batch runs to
+  pick up again, polls, or grants to revoke. A shorter `every:` ticks as
+  often as it, at most once a second, and a received queue every 10
+  seconds.
+- **Otherwise as often as its schedules fall due:** the longest whole
+  number of minutes dividing an hour and every `every:`. `15m` ticks
+  every 15 minutes, `45m` with `1h` too, and `1d` every hour.
+- **Every hour** with no schedule, for the cleanup.
+
+So a database that suspends when idle isn't asked something every minute
+unless the app needs it. Ticks fall on whole periods of UTC, and so does
+a schedule's grid from its first tick. A grid begun under more frequent
+ticks stays: its runs wait for the first tick past their due time.
 
 What does the ticking depends on where the app runs. A **deployable** is
 one program you build and run: a native server, or a Cloudflare Worker
@@ -208,11 +224,11 @@ one program you build and run: a native server, or a Cloudflare Worker
 
 - **A native server** ticks on its own timer, on its first worker's
   thread, at each whole period of UTC. You don't write anything for that.
-- **A Worker** ticks on a cron trigger that runs every minute, which
-  `jadpo build` writes into the Wrangler file. While the app receives a
-  queue, each cron run ticks again at each 10-second mark of its minute,
-  so a queue is read as often as on a native server. A minute's cron
-  can't run anything more often than once a minute, so on a Worker an
+- **A Worker** ticks on a cron trigger, which `jadpo build` writes into
+  the Wrangler file from the same period: `* * * * *` for a minute or
+  less, `*/15 * * * *` for 15 minutes, `0 * * * *` for an hour. While the
+  app receives a queue, each cron run ticks again at each 10-second mark
+  of its minute. A cron runs at most once a minute, so on a Worker an
   `every:` under a minute is `deployable.target_unsupported`, naming the
   schedule.
 - **`jadpo dev`** ticks on its own timer, whatever `trigger:` says.
@@ -252,6 +268,17 @@ decides which one runs each schedule.
 `trigger:` changes only a native deployable. Without it, the value is
 `ScheduleTrigger.native`, the server's own timer. A Worker always ticks
 on its cron, whichever is written.
+
+#### Changing a Worker's cron
+
+The cron is the app's to change in the Wrangler file it deploys, after
+each build, since `jadpo build` writes its own again. Ticking more often
+costs only each tick's work. Ticking less often slows down schedules,
+retries and leftover deliveries, batch runs, polls and queues, which all
+wait for the next tick, and the hourly cleanup. `jadpo schedules` and
+`jadpo why` then show ticks stopped once twice the period `jadpo build`
+worked out passes with no tick, and `jadpo schedules run` against the
+deployment gives up after the same time with `schedules.no_tick`.
 
 #### What each tick does
 
@@ -3800,6 +3827,12 @@ routes Parcels {
   your domains, since it becomes another system's contract, or the
   built-in `AuditEntryRecorded` while an entity keeps an audit trail
   ([Sending audit entries elsewhere](16-built-in-services.md#sending-audit-entries-elsewhere)).
+  A connection to a device, `Driver.websocket` or `Driver.mqtt`, may also
+  list a package's public event as `Package.Event`, as `receiving:` may:
+  a command declared in the device's package, so it is written in the
+  device's own spelling, its `wire_name:` and `wire:` encodings, while
+  your app's own events keep Jadpo's ([Publishing in a device's own
+  spelling](11-integrations.md#publishing-in-a-devices-own-spelling)).
   An event holding a `File` or `FileContents` stays in the app, since a
   file's store and key mean nothing outside it. Personal data in an
   event leaves through its connection, which can't be asked to erase it,
@@ -3824,6 +3857,9 @@ routes Parcels {
   device or another server, each event sent as one message, natively, and
   its entry says how long an event stays worth sending, `expires_after:`
   ([The WebSocket driver](11-integrations.md#the-websocket-driver)).
+  One with `driver: Driver.mqtt` is a broker, each event published to the
+  topic its entry builds from the event's fields, natively, with
+  `expires_after:` too ([The MQTT driver](11-integrations.md#the-mqtt-driver)).
   One with `package:` names a package that provides `publishing`, such as SQS's, each event
   sent through the operation its `provides/publishing.jadpo` maps
   ([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)),
@@ -4129,6 +4165,10 @@ subscribing to one is a compile error.
 A package emits only about the outside world, never as a side effect of
 the app calling it. When calling a package should announce something,
 the app's action emits its own event there, where a reviewer sees it.
+A device's command is the exception: a public event of the device's
+package, which the app's action emits and a device connection publishes
+in the device's own spelling
+([Publishing events outward](#publishing-events-outward)).
 
 A package's subscriber hears its webhooks' events once for each
 connection that receives them, and its action calls the API through
@@ -4222,7 +4262,9 @@ Which kind of connection reads which queue:
   ([The Kafka driver](11-integrations.md#the-kafka-driver)). A socket a
   device or another server sends its events on is a built-in driver on a
   native server too
-  ([The WebSocket driver](11-integrations.md#the-websocket-driver)).
+  ([The WebSocket driver](11-integrations.md#the-websocket-driver)), and
+  so is an MQTT broker, each topic filter mapped to its events
+  ([The MQTT driver](11-integrations.md#the-mqtt-driver)).
 
 The Cloudflare Queues driver
 ([A Workers deployable](14-tooling.md#a-workers-deployable)) is a
