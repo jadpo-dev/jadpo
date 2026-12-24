@@ -47,6 +47,9 @@ pub enum Fact {
     Webhooks(String, SessionOp),
     /// `emit`: the event type's key (area 12).
     Emits(Key),
+    /// `<Channel>.send`: the channel's type's key (area 12, "Sending to a
+    /// channel"; chunk WS2).
+    Sends(Key),
     /// `batches.each` (area 12): a run, started once the action commits,
     /// walking a query and calling an action per item, and another once
     /// it finishes. The calls are the run's, as the system, never the
@@ -172,6 +175,7 @@ pub fn fact_of(node: &Node) -> Option<Fact> {
             Callee::Session(op) => Fact::Session(*op),
             Callee::Webhooks { entity, op } => Fact::Webhooks(entity.name().to_string(), *op),
             Callee::Batch(op @ (BatchOp::Status | BatchOp::Cancel)) => Fact::Runs(*op),
+            Callee::ChannelSend { channel } => Fact::Sends(channel.clone()),
             _ => return None,
         },
         Expr::Write {

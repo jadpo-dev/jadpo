@@ -239,6 +239,27 @@ pub const RECEIVED_EVENTS: SystemTable = SystemTable {
     }],
 };
 
+/// A channel's message too long for PostgreSQL's `NOTIFY` (area 7, "Where
+/// it runs"; chunk WS2): kept in the sending action's transaction, the
+/// notification naming its `id`, so every server reads it once it
+/// commits, and deleted by the tick five minutes on. `frame` is the frame
+/// the client is sent.
+pub const CHANNEL_MESSAGES: SystemTable = SystemTable {
+    table: "jadpo_channel_messages",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("frame", SqlType::Text, false),
+        column("sent_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["sent_at"],
+        reason: "system channel messages",
+    }],
+};
+
 /// Queue messages parked for an operator (area 12, "Events from outside";
 /// chunk 7.7c): one whose type the queue doesn't list, or that can't be
 /// read as its event, kept whole so nothing is dropped, in the store its
@@ -1592,7 +1613,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 46] = [
+pub const ALL: [&SystemTable; 47] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1639,6 +1660,7 @@ pub const ALL: [&SystemTable; 46] = [
     &WEBHOOK_ADDRESSES,
     &WEBHOOK_SENDS,
     &UNSUBSCRIBES,
+    &CHANNEL_MESSAGES,
 ];
 
 /// The system table called `name`, without its prefix; `None` for a name

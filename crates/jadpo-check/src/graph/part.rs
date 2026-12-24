@@ -496,6 +496,18 @@ impl Part<'_> {
                         .push((route.key.clone(), EdgeKind::Runs, callee));
                 }
             }
+            // The channel a socket hears (chunk WS2).
+            if let Some(subscribe) = &route.subscribe
+                && let Some(channel) = declaration_key(self.lookup, &subscribe.channel)
+            {
+                let heard = self
+                    .lookup
+                    .registry()
+                    .key(Kind::Channel, channel.name(), None);
+                self.out
+                    .edges
+                    .push((route.key.clone(), EdgeKind::Subscribes, heard));
+            }
             // The query it answers with once its work settles (chunk 6.3).
             if let Some(settle) = &route.settle
                 && let Some(answer) = declaration_key(self.lookup, &settle.answer.name)
@@ -852,6 +864,17 @@ impl Part<'_> {
         self.edges(key, EdgeKind::Reads, reads);
         self.edges(key, EdgeKind::Writes, writes);
         self.edges(key, EdgeKind::Emits, emits);
+        // The channels it sends to (area 12; chunk WS2).
+        let sends: BTreeSet<Key> = body
+            .calls()
+            .filter_map(|(_, callee)| match callee {
+                jadpo_graph::body::Callee::ChannelSend { channel } => {
+                    Some(registry.key(Kind::Channel, channel.name(), None))
+                }
+                _ => None,
+            })
+            .collect();
+        self.edges(key, EdgeKind::Sends, sends);
         if let Some((_, set)) = &checked.set {
             let raises: BTreeSet<Key> = set
                 .failures
@@ -911,6 +934,7 @@ impl Part<'_> {
             }
             Some(Def::Fields { base, .. }) => fields_base(*base),
             Some(Def::Enum { .. }) => Base::Enum,
+            Some(Def::Channel) => Base::Channel,
             _ => match written_base.as_str() {
                 "Object" => Base::Object,
                 "Enum" => Base::Enum,

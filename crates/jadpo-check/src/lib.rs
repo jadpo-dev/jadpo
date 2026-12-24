@@ -26,6 +26,7 @@ pub mod bot_check;
 mod bulk_sends;
 pub mod caches;
 mod case;
+pub mod channels;
 pub mod client_address;
 pub mod completion;
 pub mod config;
@@ -477,6 +478,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .cloned(),
         );
         out.extend(prompts::prompt_problems(db, project).iter().cloned());
+        out.extend(channels::channel_problems(db, project).iter().cloned());
         out.extend(emails::email_problems(db, project).iter().cloned());
         out.extend(documents::problems(db, project).iter().cloned());
         out.extend(assets::asset_problems(db, project).iter().cloned());

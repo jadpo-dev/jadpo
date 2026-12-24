@@ -115,6 +115,17 @@ pub trait Handler {
         let _ = request;
         Box::pin(async { None })
     }
+
+    /// What a socket hearing `channel` at `key` is sent (area 7, "Where it
+    /// runs"; chunk WS2): `None` for a handler with no channels.
+    fn hear(&self, channel: &str, key: &str) -> Option<crate::channels::Heard> {
+        let _ = (channel, key);
+        None
+    }
+
+    /// Starts listening for channel messages as its worker starts, so a
+    /// socket opened at once hears what is sent to it (chunk WS2).
+    fn listen(&self) {}
 }
 
 /// A host a worker serves on: the runtime's `Host`, over the worker's
@@ -234,6 +245,19 @@ impl Handler for AppHandler {
     fn check(&self, request: &Request) -> LocalFuture<'_, Option<jadpo_runtime::socket::Close>> {
         let request = request.clone();
         Box::pin(async move { self.serving.check(&request).await })
+    }
+
+    fn hear(&self, channel: &str, key: &str) -> Option<crate::channels::Heard> {
+        let stores = self.serving.channel_stores();
+        let hub = self.host.native().channels();
+        Some(hub.hear(&self.host, &stores, channel, key))
+    }
+
+    fn listen(&self) {
+        let stores = self.serving.channel_stores();
+        if !stores.is_empty() {
+            self.host.native().channels().listen(&self.host, &stores);
+        }
     }
 }
 
@@ -507,6 +531,7 @@ fn worker(
         if first {
             tokio::task::spawn_local(ticker(Rc::clone(&handler), Rc::clone(&draining)));
         }
+        handler.listen();
         while let Some(accepted) = receiver.recv().await {
             let serving = connection(
                 accepted,

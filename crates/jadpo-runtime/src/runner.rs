@@ -2149,6 +2149,7 @@ impl<'c, 'p> Batch<'c, 'p> {
         transaction.commit().await?;
         crate::boundary::confirm_erased(ctx, boundary.take_erased());
         ctx.note_emitted(boundary.take_emitted());
+        ctx.note_sent(boundary.take_sends());
         crate::boundary::committed(ctx, boundary.take_sealed());
         // What its items wrote leaves no stale cached copy (chunk Q9).
         crate::boundary::cleared(ctx, &boundary.take_clears()).await;

@@ -212,6 +212,16 @@ pub struct Run {
     pub generated: Option<jadpo_std::http::SessionOp>,
 }
 
+/// The channel a socket's client hears (area 7, "What a WebSocket route
+/// holds"; chunk WS2): its name in the type table, and where its key
+/// comes from, a placeholder or the caller; `None` for a channel without
+/// one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Subscribe {
+    pub channel: String,
+    pub key: Option<Arg>,
+}
+
 /// How a route waits for the work its action set off (area 7, "Waiting
 /// for follow-on work"; chunk 6.3).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -264,6 +274,9 @@ pub struct RouteModel {
     /// placeholders and the upgrade's caller.
     pub opened: Option<Run>,
     pub closed: Option<Run>,
+    /// A `WEBSOCKET` route's `subscribe:` (area 7, "What a WebSocket route
+    /// holds"; chunk WS2): the channel its client hears, and its key.
+    pub subscribe: Option<Subscribe>,
     /// What it waits for before it answers, with `settle:`; its `output:`
     /// is then what `answer:` gives.
     pub settle: Option<Settle>,
@@ -535,6 +548,9 @@ pub struct RouteShape {
     pub needs_caller: bool,
     /// A `WEBSOCKET` route (area 7, "WebSockets").
     pub socket: bool,
+    /// The channel a socket hears, by its name in the type table (chunk
+    /// WS2).
+    pub subscribe: Option<String>,
 }
 
 impl RouteShape {
@@ -567,6 +583,10 @@ pub fn route_at<'db>(db: &'db dyn Db, project: Project, label: Name<'db>) -> Opt
             output: route.output.clone(),
             needs_caller: route.authentication.needs_caller(),
             socket: route.socket,
+            subscribe: route
+                .subscribe
+                .as_ref()
+                .map(|subscribe| subscribe.channel.clone()),
         })
 }
 
@@ -2230,6 +2250,7 @@ impl Reader<'_> {
             run,
             opened: None,
             closed: None,
+            subscribe: None,
             settle: settle.map(|(settle, _, _)| settle),
             sends,
             immutable,

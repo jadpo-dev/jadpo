@@ -191,6 +191,10 @@ rules! {
         "A query or action was run with `jadpo call` against a database that isn't on this machine, which may be production";
     CALL_UNAVAILABLE: "call.unavailable", area 14, Error, Human,
         "The database `jadpo call` runs against couldn't be reached or has migrations not yet applied, so nothing was run";
+    CHANNEL_SEND_INVALID: "channel.send_invalid", area 12, Error, Agent,
+        "Something other than an action sends to a channel, or a send, an `assert sent` or a socket's `.received` is written in a way a channel doesn't take";
+    CHANNEL_SETTINGS_INVALID: "channel.settings_invalid", area 12, Error, Agent,
+        "A channel's `key:`, `message:` or `wire_name:` is missing, or isn't what a channel takes";
     CLI_ACCEPTANCE_ARGUMENTS: "cli.acceptance_arguments", area 14, Error, Agent,
         "A `jadpo acceptance` command names no action, one it doesn't have, or no purpose for `new`";
     CLI_AI_ARGUMENTS: "cli.ai_arguments", area 14, Error, Agent,
@@ -913,6 +917,8 @@ rules! {
         "A grant, a membership or a `tenant:` names something that can't say who is allowed or where";
     POLICY_CALL_UNGRANTED: "policy.call_ungranted", area 9, Security, Human,
         "An action listed under `actions:` calls another action that refuses some of the people the listed action's line lets in";
+    POLICY_CHANNEL_UNGRANTED: "policy.channel_ungranted", area 9, Error, Human,
+        "A channel lets nobody subscribe: its key's record's `read:` grants, or its line under `channels:`, let no caller in, or a channel without a key has no line";
     POLICY_DECLARATION_DUPLICATE: "policy.declaration_duplicate", area 9, Error, Agent,
         "An entity declares `policy:` twice, or the app declares root `policy { }` twice";
     POLICY_EFFECT_DUPLICATE: "policy.effect_duplicate", area 9, Error, Agent,

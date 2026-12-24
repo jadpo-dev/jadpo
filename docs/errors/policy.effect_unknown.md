@@ -10,7 +10,8 @@ so a new word like `publish` would be a grant nothing ever checks: it would
 read like protection and protect nothing.
 
 The other blocks are as fixed. A membership holds `scope:`, `member:`, `role:`
-and `requires:`, and root `policy { }` holds `tenant:` and `actions:`.
+and `requires:`, and root `policy { }` holds `tenant:`, `actions:` and
+`channels:`.
 
 ## What it looks like
 
@@ -156,7 +157,7 @@ error: `owners` isn't part of root `policy { }`
    |
 25 |     owners: []
    |     ^^^^^^ not part of root policy
-  reason: Root `policy { }` holds `tenant:` and `actions:`; everything else is written beside each entity.
+  reason: Root `policy { }` holds `tenant:`, `actions:` and `channels:`; everything else is written beside each entity.
   next: Remove `owners`, or write it in the entity's `policy:` (agent)
   rule: policy.effect_unknown
   help: https://jadpo.dev/docs/errors/policy.effect_unknown

@@ -64,6 +64,7 @@
     )
 )]
 
+pub mod channels;
 pub mod control;
 pub mod deployable;
 mod deployable_services;
@@ -347,6 +348,8 @@ pub struct NativeHost {
     /// The program's telemetry on this worker (area 16, "Telemetry";
     /// chunk O1): what each request's trace, metrics and logs go to.
     telemetry: Option<Rc<jadpo_runtime::telemetry::Telemetry>>,
+    /// What its sockets hear of each channel (chunk WS2).
+    channels: Rc<channels::Hub>,
     /// `jadpo dev`'s local issuer, in the configured external-token
     /// issuer's place (area 8, "External tokens in tests and `jadpo dev`";
     /// chunk A3). Only with `testing`: a deployable has none.
@@ -409,6 +412,19 @@ impl std::fmt::Debug for Deferred {
 impl NativeHost {
     pub fn new() -> NativeHost {
         NativeHost::default()
+    }
+
+    /// What its sockets hear of each channel (chunk WS2).
+    pub(crate) fn channels(&self) -> &Rc<channels::Hub> {
+        &self.channels
+    }
+
+    /// The store `store` when it is PostgreSQL's: what a worker listens on
+    /// for channel messages (chunk WS2).
+    pub(crate) fn postgres_store(&self, store: &str) -> Option<&Postgres> {
+        self.stores
+            .get(store)
+            .or_else(|| self.drivers.database(store))
     }
 
     /// Gives each connection the driver `drivers` built for it from the

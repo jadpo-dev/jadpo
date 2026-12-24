@@ -4056,20 +4056,112 @@ readers, has a line under `channels:` in `policy.jadpo`, with the same
 kinds of entry as an action's line. The line replaces the record's
 `read:` grants for that channel:
 
-```jadpo fragment
-// policy.jadpo
+`policy.jadpo`:
+
+```jadpo check project=channel-policy file=policy.jadpo
+use devices/entities { Lamp }
+use devices
+
 policy {
-    tenant: Household
     channels: {
         devices.LampCommands: [Lamp.controller_id]
-        devices.HouseholdAlerts: [HouseholdRole.member]
+        devices.Announcements: [Access.authenticated]
     }
 }
 ```
 
-`Lamp.controller_id` lets in the service a lamp names as its controller,
-and only for that lamp's key. `HouseholdRole.member` lets in every member
-of the household. In an app with a `tenant:`, a channel without a key is
+```jadpo check project=channel-policy file=app.jadpo hidden
+use devices/entities { Controller }
+
+application {}
+
+principal {
+    service: {
+        subject: Controller.name
+    }
+}
+```
+
+```jadpo check project=channel-policy file=authentication.jadpo hidden
+authentication {
+    service_key: {}
+}
+```
+
+```jadpo check project=channel-policy file=domains/devices/entities/controller.jadpo hidden
+/// A service that drives lamps, which signs in with its key.
+entity Controller {
+    id: Uuid
+    name: Text {
+        unique: true
+        max_length: 60
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+    }
+}
+```
+
+```jadpo check project=channel-policy file=domains/devices/entities/lamp.jadpo hidden
+use devices/entities { Controller }
+
+/// A lamp, which anyone may look up, and the controller that drives it.
+entity Lamp {
+    id: Uuid
+    controller_id: Controller.id {
+        on_delete: OnDelete.cascade
+    }
+    wanted_on: Bool
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=channel-policy file=domains/devices/types/lamp_command.jadpo hidden
+/// What a lamp is told to do.
+type LampCommand = Output {
+    on: Bool
+}
+```
+
+```jadpo check project=channel-policy file=domains/devices/types/announcement.jadpo hidden
+/// Something every signed-in screen shows.
+type Announcement = Output {
+    text: Text
+}
+```
+
+```jadpo check project=channel-policy file=domains/devices/channels/lamp_commands.jadpo hidden
+use devices/entities { Lamp }
+use devices/types { LampCommand }
+
+/// The commands sent to one lamp.
+type LampCommands = Channel {
+    key: Lamp.id
+    message: LampCommand
+}
+```
+
+```jadpo check project=channel-policy file=domains/devices/channels/announcements.jadpo hidden migrate=initial
+use devices/types { Announcement }
+
+/// What every signed-in screen shows.
+type Announcements = Channel {
+    message: Announcement
+}
+```
+
+Anyone may read a lamp, but `Lamp.controller_id` lets in only the service
+a lamp names as its controller, and only for that lamp's key.
+`Access.authenticated` lets anyone signed in hear the announcements. In
+an app with a `tenant:`, a line such as `devices.HouseholdAlerts:
+[HouseholdRole.member]` lets in every member of the household, and a
+channel without a key is
 one stream for each tenant: a send reaches the sockets of the sending
 action's tenant only, and a keyed channel's record is in a tenant already,
 so a member never hears another household's messages. A line that lets nobody in, or a channel without a key and
@@ -5161,8 +5253,8 @@ test "each project archived is checked, and an archive of none checks nothing" {
 Policy is written beside each entity, so nobody has to keep a central
 copy. To see the whole app at once, read the report `jadpo check` writes:
 `build/report/permissions.md`, with a `.json` twin. It says who can do
-what to every entity and field, and which actions and queries are listed
-separately.
+what to every entity and field, which actions and queries are listed
+separately, and who may hear each channel.
 Each list is shown as written, and an effect nobody is granted says so.
 
 Here is part of the report for [Policy, end to end](#policy-end-to-end):
@@ -5950,7 +6042,7 @@ Everything on this page is built except the features below. Each is
 | [Readers chosen per record](#readers-chosen-per-record): a grant's `when:`, another record's grant through a reference or a link, and a membership scoped to a record | Built. |
 | [Scopes](#scopes): `scopes:`, with the tokens `external_token` narrows | Built. |
 | Scopes on `oauth_token` tokens | Built: an OAuth access token is narrowed to the scopes its person approved, or a client credentials token to those its client asked for ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)). |
-| [Who may subscribe to a channel](#who-may-subscribe-to-a-channel) | Not built yet: a key's record's `read:` grants and tenant, `channels:` lines and `policy.channel_ungranted`, asked again each minute. |
+| [Who may subscribe to a channel](#who-may-subscribe-to-a-channel) | Built: a key's record's `read:` grants and tenant, `channels:` lines in place of them, and `policy.channel_ungranted`, asked as a socket opens, at each message and once a minute, and the permissions report's channels. A channel without a key in an app with a `tenant:` is a row of [Channels](12-jobs-and-events.md#channels)' own. |
 | An acceptance for a change that widens access, with `access.jadpo_record` ([Acceptances](18-records-and-manifest.md#acceptances)) | Built. |
 | A field copy a person approves, `PolicyChange.field_copied` ([What else shows a field](#what-else-shows-a-field)) | Built. |
 | The approval report that shows the report's changes in plain terms ([Reviewing a change](17-debugging-and-review.md#reviewing-a-change)) | Built. |

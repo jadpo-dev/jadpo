@@ -35,6 +35,10 @@ pub struct EventsPlan {
     /// target is [`Target::Search`].
     #[serde(default)]
     pub search: crate::search::EnginesPlan,
+    /// Every channel, and the socket routes that hear one (area 12,
+    /// "Channels"; chunk WS2).
+    #[serde(default)]
+    pub channels: crate::channel::ChannelsPlan,
 }
 
 impl EventsPlan {

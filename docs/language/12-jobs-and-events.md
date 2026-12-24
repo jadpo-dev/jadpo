@@ -4048,7 +4048,7 @@ an event is in `events/`. Here each lamp has its own stream of commands:
 
 `domains/devices/channels/lamp_commands.jadpo`:
 
-```jadpo fragment
+```jadpo check project=lamp-channel file=domains/devices/channels/lamp_commands.jadpo
 use devices/entities { Lamp }
 use devices/types { LampCommand }
 
@@ -4056,6 +4056,31 @@ use devices/types { LampCommand }
 type LampCommands = Channel {
     key: Lamp.id
     message: LampCommand
+}
+```
+
+```jadpo check project=lamp-channel file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=lamp-channel file=domains/devices/entities/lamp.jadpo hidden
+/// A lamp, and whether it should be on.
+entity Lamp {
+    id: Uuid
+    wanted_on: Bool
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=lamp-channel file=domains/devices/types/lamp_command.jadpo hidden
+/// What a lamp is told to do.
+type LampCommand = Output {
+    on: Bool
 }
 ```
 
@@ -4075,9 +4100,32 @@ type LampCommands = Channel {
 
 Every channel has an operation `<Channel>.send(key, message)`, which an
 action calls, and a channel without a key `<Channel>.send(message)`.
-`LampCommands.send(lamp.id, LampCommand { on: true })` sends the command
-to every socket subscribed to that lamp, on every server of the
-deployable.
+Here `switch_lamp` sends the command to every socket subscribed to that
+lamp, on every server of the deployable:
+
+`domains/devices/actions/switch_lamp.jadpo`:
+
+```jadpo check project=lamp-channel file=domains/devices/actions/switch_lamp.jadpo migrate=initial
+use devices/entities { Lamp, LampNotFound }
+use devices/types { LampCommand }
+use devices/channels { LampCommands }
+
+/// Turns a lamp on or off, and tells the lamp.
+action switch_lamp(lamp_id: Lamp.id, command: LampCommand) fails LampNotFound -> Unit {
+    var lamp: Lamp = attempt Lamp.update(lamp_id) {
+        set: {
+            wanted_on: command.on
+        }
+    }
+    LampCommands.send(lamp.id, command)
+}
+```
+
+A function never sends, and a send outside an action is
+`channel.send_invalid`. An action that sends keeps its message, like its
+events, in the store it writes; one that writes none names the store
+with `events: { store: }` (`event.store_required`). One action sends at
+most 1,000 messages, and each is at most 64 KiB as JSON.
 
 - **Only once the action commits.** A send is part of the action that
   makes it, like `emit`: it is never sent for an action that rolls back,
@@ -4117,10 +4165,38 @@ from `.received` ([Sockets in a route
 test](07-http.md#sockets-in-a-route-test)). Any test asserts what an
 action sent with `assert sent LampCommands(lamp.id)`, or `assert sent
 LampCommands(lamp.id) == LampCommand { on: true }`, as `assert emitted`
-asserts an event.
+asserts an event. It holds when a step of the test that committed sent
+a message to that key, equal to the one given; a message sent by an
+action that rolled back was never sent:
 
-Channels aren't built yet, and `type X = Channel { }` is
-`toolchain.not_built_yet`. Until then a device polls a `GET` route.
+```jadpo check project=lamp-channel file=domains/devices/actions/switch_lamp.test.jadpo
+use devices/entities { Lamp }
+use devices/types { LampCommand }
+use devices/channels { LampCommands }
+
+test "switching a lamp tells the lamp" {
+    var lamp: Lamp = make.Lamp {
+        wanted_on: false
+    }
+    var command: LampCommand = LampCommand {
+        on: true
+    }
+    attempt switch_lamp(lamp.id, command)
+    assert sent LampCommands(lamp.id) == command
+}
+```
+
+`assert sent` given anything but a channel and its key is
+`channel.send_invalid`, and so is a test socket's `.received` on a route
+that subscribes to nothing.
+
+Not built yet: a channel without a key in an app with a `tenant:`, which
+is `toolchain.not_built_yet` where it is declared, since a request has
+no tenant of its own to say which tenant's stream it hears; key it by
+the tenant's `id` instead, as `key: Household.id`. And holding a
+message's fields to what every subscriber may read: until then no check
+refuses a message field that someone who may subscribe can't read, so keep a
+message to what everyone who may hear it may read.
 
 ## Events from outside
 <!-- topic: events-from-outside -->
@@ -4759,7 +4835,9 @@ These limits may change once they have been measured on real runs.
 | `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Items that make outside calls](#items-that-make-outside-calls)). |
 | Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
 | Sending the metrics and the alerts' log events to a monitoring tool | Built: each schedule run and delivery a span of its own with its duration, lateness and failure, the tick's skipped ticks and queue, and each alert raised as a log event, sent by the `telemetry:` section once the tick or invocation has ended, natively and from a Worker's cron ([What is sent](16-built-in-services.md#what-is-sent)). |
-| Channels | Not built yet: `type X = Channel { }` in `channels/`, `<Channel>.send`, sent once the action commits to every socket subscribed to the key, who may subscribe by the key's record or `channels:`, and `assert sent` in tests ([Channels](#channels)). |
+| Channels | Built: `type X = Channel { }` in `channels/` (`channel.settings_invalid`), `<Channel>.send` from an action (`channel.send_invalid`), kept in its boundary and sent once it commits, natively with PostgreSQL's `NOTIFY` in the action's transaction to every server of the deployable, a message past 8,000 bytes as a row the tick deletes after five minutes; `subscribe:`, who may hear by the key's record or `channels:`, asked as a socket opens, at each message and once a minute; `assert sent` and a test socket's `.received`; a `GET` that sends is `route.run_kind`; OpenAPI's and the record's `channel`, the permissions report's channels and the manifest's channel nodes; interpreted, compiled and in `jadpo dev` ([Channels](#channels)). Channels on Workers are [WebSockets](07-http.md#websockets)' row "WebSockets on Workers". |
+| A channel without a key in an app with a `tenant:` | Not built yet: one stream for each tenant, `toolchain.not_built_yet` where the channel is declared ([Channels](#channels)). |
+| A channel's message held to every subscriber's reads | Not built yet: `policy.output_field_unproved` for a field of a channel's message that someone who may subscribe can't read ([Channels](#channels)). |
 | The console's timeline | Not built yet ([Debugging](17-debugging-and-review.md)). |
 
 ## Errors

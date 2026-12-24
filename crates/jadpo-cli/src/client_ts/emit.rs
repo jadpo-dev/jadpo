@@ -170,6 +170,18 @@ struct Route {
     codes: Vec<String>,
     stream_failures: Vec<String>,
     stream_codes: Vec<String>,
+    /// A `WEBSOCKET` route's messages, when it is one.
+    socket: Option<SocketShape>,
+}
+
+/// A typed socket's messages (area 7, "OpenAPI, the record and the
+/// client"): what each is, its reply, and its channel's messages, with
+/// the `type` they carry.
+struct SocketShape {
+    input: String,
+    output: String,
+    message: String,
+    channel: Option<String>,
 }
 
 struct Idempotency {
@@ -206,7 +218,7 @@ struct Writer<'d> {
     made: Vec<String>,
 }
 
-const RUNTIME_TYPES: [&str; 18] = [
+const RUNTIME_TYPES: [&str; 23] = [
     "Result",
     "Page",
     "PageCursor",
@@ -225,6 +237,11 @@ const RUNTIME_TYPES: [&str; 18] = [
     "Bytes",
     "UploadFailure",
     "UploadOptions",
+    "Socket",
+    "SocketCall",
+    "SocketClosed",
+    "SocketFailure",
+    "SocketHandlers",
 ];
 
 /// What the generated declarations call the runtime's module.
@@ -290,8 +307,8 @@ impl<'d> Writer<'d> {
         let operation = &named.operation;
         // A socket is a typed socket of its own, not a call (area 7,
         // "OpenAPI, the record and the client").
-        if operation.get("x-jadpo-websocket").is_some() {
-            return None;
+        if let Some(socket) = operation.get("x-jadpo-websocket") {
+            return Some(self.socket_route(named, socket));
         }
         let generated = operation.get("x-jadpo-generated") == Some(&Value::Bool(true));
         let body = operation
@@ -546,7 +563,88 @@ impl<'d> Writer<'d> {
             codes,
             stream_failures,
             stream_codes,
+            socket: None,
         })
+    }
+
+    /// A `WEBSOCKET` route, whose operation's `x-jadpo-websocket` is
+    /// `socket`, as a typed socket.
+    fn socket_route(&mut self, named: &Named, socket: &Value) -> Route {
+        let operation = &named.operation;
+        let key = format!("{}.{}", named.resource, named.name);
+        let stem = format!("{}{}", camel(&named.resource), camel(&named.name));
+        let doc = operation
+            .get("description")
+            .and_then(Value::as_str)
+            .and_then(|text| text.split("\n\n").next())
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty());
+        let mut params = Vec::new();
+        for parameter in named.shared.iter().chain(
+            operation
+                .get("parameters")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten(),
+        ) {
+            let parameter = self.resolve(parameter).clone();
+            if parameter.get("in").and_then(Value::as_str) != Some("path") {
+                continue;
+            }
+            let Some(name) = parameter.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let schema = parameter.get("schema").cloned().unwrap_or(Value::Null);
+            let ty = self.ts(&schema, None, None, 2);
+            params.push((name.to_string(), ty));
+        }
+        let input = socket
+            .pointer("/input/$ref")
+            .and_then(Value::as_str)
+            .map_or_else(|| "never".to_string(), ref_name);
+        let output = match socket.get("output") {
+            Some(schema) => {
+                let hint = constraint(schema);
+                self.ts(schema, hint.as_ref(), Some(&key), 2)
+            }
+            None => "undefined".to_string(),
+        };
+        let message = socket
+            .pointer("/channel/data/$ref")
+            .and_then(Value::as_str)
+            .map_or_else(|| "never".to_string(), ref_name);
+        let channel = socket
+            .pointer("/channel/type")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        Route {
+            key,
+            resource: named.resource.clone(),
+            name: named.name.clone(),
+            stem,
+            doc,
+            method: "GET".to_string(),
+            path: named.path.clone(),
+            params,
+            query: false,
+            body: false,
+            headers: Vec::new(),
+            options: Vec::new(),
+            idempotency: None,
+            result: Answer::None,
+            cursor: None,
+            input: None,
+            failures: Vec::new(),
+            codes: Vec::new(),
+            stream_failures: Vec::new(),
+            stream_codes: Vec::new(),
+            socket: Some(SocketShape {
+                input,
+                output,
+                message,
+                channel,
+            }),
+        }
     }
 
     /// The failure types `schema` names, a reference or a choice of them,
@@ -853,6 +951,22 @@ impl<'d> Writer<'d> {
 
     fn route_declarations(&self, route: &Route) -> String {
         let mut out = String::new();
+        // A socket takes its path's placeholders only.
+        if route.socket.is_some() {
+            out.push_str(&format!(
+                "/** What `{}` takes. */\nexport interface {}Args {{\n",
+                route.key, route.stem
+            ));
+            if !route.params.is_empty() {
+                out.push_str("  params: {\n");
+                for (name, ty) in &route.params {
+                    out.push_str(&format!("    {}: {ty};\n", property(name)));
+                }
+                out.push_str("  };\n");
+            }
+            out.push_str("}\n");
+            return out;
+        }
         let base = if route.idempotency.is_some() {
             "WriteOptions"
         } else {
@@ -907,6 +1021,12 @@ impl<'d> Writer<'d> {
 
     fn call_type(&self, route: &Route) -> String {
         let args = format!("{}Args", route.stem);
+        if let Some(socket) = &route.socket {
+            return format!(
+                "{RT}.SocketCall<{args}, {}, {}, {}>",
+                socket.input, socket.output, socket.message
+            );
+        }
         let failure = format!("{}Failure", route.stem);
         match &route.result {
             Answer::Page(item) if route.cursor.is_some() => format!(
@@ -978,6 +1098,15 @@ impl<'d> Writer<'d> {
                     "streamCodes": route.stream_codes,
                 }),
             );
+            if let Some(socket) = &route.socket
+                && let Some(Value::Object(entry)) = table.get_mut(&route.key)
+            {
+                entry.insert("socket".to_string(), Value::Bool(true));
+                entry.insert(
+                    "channel".to_string(),
+                    socket.channel.clone().map_or(Value::Null, Value::from),
+                );
+            }
         }
         let mut out = String::new();
         out.push_str("\nimport { createRuntime } from \"./runtime.js\";\n\n");
@@ -997,8 +1126,13 @@ impl<'d> Writer<'d> {
         for (resource, members) in by_resource(routes) {
             out.push_str(&format!("    {}: {{\n", property(resource)));
             for route in members {
+                let made = if route.socket.is_some() {
+                    "socket"
+                } else {
+                    "call"
+                };
                 out.push_str(&format!(
-                    "      {}: runtime.call({}),\n",
+                    "      {}: runtime.{made}({}),\n",
                     property(&route.name),
                     Value::from(route.key.as_str())
                 ));

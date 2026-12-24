@@ -1549,6 +1549,33 @@ impl Body<'_> {
                 }
             };
         }
+        // What a route test's socket heard of its channel (area 7,
+        // "Sockets in a route test"; chunk WS2).
+        if let Ty::Opaque(held, args) = receiver.strip_nullable()
+            && held == super::request::TEST_SOCKET
+        {
+            if field != "received" {
+                self.unknown_field(held, &field, &[], span, false);
+                return Ty::Error;
+            }
+            let Some(message) = args.get(2).filter(|message| !message.has_error()) else {
+                return Ty::Error;
+            };
+            if *message == Ty::Prim(Prim::Unit) {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::CHANNEL_SEND_INVALID,
+                        "This socket's route subscribes to no channel",
+                    )
+                    .at(span, "hears nothing")
+                    .reason("`.received` lists the messages a socket heard of the channel its route's `subscribe:` names, and this route names none, so it never hears one.")
+                    .next("Add `subscribe:` to the route, or check its replies with `.send(...)`"),
+                );
+                return Ty::Error;
+            }
+            self.facts.received.insert(node_key(node.syntax()));
+            return Ty::List(Box::new(message.clone()));
+        }
         // A caller (area 8).
         if let Some(ty) = self.caller_field(receiver, name, node) {
             return ty;

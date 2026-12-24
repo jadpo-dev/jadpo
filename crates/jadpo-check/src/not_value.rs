@@ -28,6 +28,8 @@ pub(crate) enum Named {
     },
     Failure,
     Entity,
+    /// A channel (area 12, "Channels"): sent to, never held.
+    Channel,
     /// A function, action, query or fixture, called and never passed.
     Callable(&'static str),
     /// A name that groups others: a standard or generated namespace, a
@@ -51,6 +53,7 @@ fn from_def(def: &Def) -> Option<Named> {
         }),
         // A time format has its own message (area 10).
         Def::Format { .. } => None,
+        Def::Channel => Some(Named::Channel),
     }
 }
 
@@ -95,6 +98,7 @@ pub(crate) fn classify(
             ItemKind::Entity => Some(Named::Entity),
             ItemKind::Library => Some(Named::Group("library")),
             ItemKind::Type(jadpo_db::Base::Failure) => Some(Named::Failure),
+            ItemKind::Type(jadpo_db::Base::Channel) => Some(Named::Channel),
             ItemKind::Type(_) => Some(Named::Scalar { built_in: false }),
             other => Some(Named::Other(other.word())),
         };
@@ -157,6 +161,11 @@ pub(crate) fn diagnostic(name: &str, named: &Named, span: Span) -> Diagnostic {
             "an entity".to_string(),
             "An entity names a table of stored records, not a value; a record is read and written through the entity's operations.".to_string(),
             format!("Read a record with `{name}.get(id)`, or use a value here"),
+        ),
+        Named::Channel => (
+            "a channel".to_string(),
+            format!("A channel carries messages to the WebSockets subscribed to it, as they happen; it holds no value, so `{name}` is named only to send to it, to subscribe a route to it and in `assert sent`."),
+            format!("Send to it from an action with `{name}.send(...)`, or use a value here"),
         ),
         Named::Callable(word) => (
             with_a(word),

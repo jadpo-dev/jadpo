@@ -63,6 +63,7 @@ pub mod bot_check;
 mod builtin;
 pub mod caches;
 pub mod canonical;
+pub mod channel;
 pub mod compiled;
 pub mod config;
 mod connection_url;

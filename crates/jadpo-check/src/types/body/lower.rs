@@ -1107,7 +1107,11 @@ impl Lower<'_> {
                 value: emit.expr().map(|value| self.expr(&value)),
             },
             Stmt::AssertStmt(assert) => {
-                let value = assert.expr().map(|value| self.expr(&value));
+                let value = match assert.expr() {
+                    Some(value) if assert.sent_kw_token().is_some() => Some(self.sent(&value)),
+                    Some(value) => Some(self.expr(&value)),
+                    None => None,
+                };
                 let fails = assert.assert_fails().and_then(|fails| fails.ty());
                 if let Some(ty) = &fails {
                     self.type_names(ty.syntax());
@@ -1132,6 +1136,53 @@ impl Lower<'_> {
             TypeRef::Builtin(Prim::Unit),
             typed::Node::Stmt(lowered),
         );
+        SiteId(id as u32)
+    }
+
+    /// `assert sent Channel(key)`'s value, or `assert sent Channel(key) ==
+    /// message`'s (area 12, "Channels in tests"; chunk WS2): one call,
+    /// whether that was sent, its values the key and the message compared.
+    fn sent(&mut self, value: &Expr) -> SiteId {
+        let call = match value {
+            Expr::CallExpr(call) => Some(call.clone()),
+            Expr::BinExpr(bin) => match bin.lhs() {
+                Some(Expr::CallExpr(call)) => Some(call),
+                _ => None,
+            },
+            _ => None,
+        };
+        let fact = call
+            .as_ref()
+            .and_then(|call| self.facts.sent.get(&node_key(call.syntax())).cloned());
+        let (Some(call), Some((channel, compared))) = (call, fact) else {
+            return self.expr(value);
+        };
+        if let Some(Expr::NameRef(head)) = call.expr() {
+            self.path_names(&[head]);
+        }
+        let mut args: Vec<Option<SiteId>> = call
+            .arg_list()
+            .iter()
+            .flat_map(|list| list.args())
+            .map(|arg| arg.expr().map(|key| self.expr(&key)))
+            .collect();
+        if compared.is_some()
+            && let Expr::BinExpr(bin) = value
+        {
+            args.push(bin.rhs().map(|message| self.expr(&message)));
+        }
+        let id = self.alloc();
+        self.at.insert(node_key(value.syntax()), SiteId(id as u32));
+        let lowered = match self.type_key(&channel) {
+            Some(channel) => typed::Expr::Call {
+                callee: Callee::ChannelSent { channel },
+                args,
+                fallible: typed::Fallible::Never,
+            },
+            None => typed::Expr::Unchecked,
+        };
+        let ty = self.ty(&Ty::Prim(Prim::Bool));
+        self.fill(id, value.syntax(), ty, typed::Node::Expr(lowered));
         SiteId(id as u32)
     }
 
@@ -1274,6 +1325,14 @@ impl Lower<'_> {
                     typed::Expr::Unchecked
                 }
             },
+            // What a route test's socket heard (area 7; chunk WS2).
+            Expr::FieldExpr(field) if self.facts.received.contains(&node_key(field.syntax())) => {
+                typed::Expr::Call {
+                    callee: Callee::SocketReceived,
+                    args: vec![field.expr().map(|socket| self.expr(&socket))],
+                    fallible: typed::Fallible::Never,
+                }
+            }
             Expr::FieldExpr(field) => self.field(expr, field),
             Expr::CallExpr(call) => self.call(call),
             Expr::RecordExpr(record) => self.record(record),
@@ -1658,6 +1717,10 @@ impl Lower<'_> {
             Reach::AdvanceClock => Callee::AdvanceClock,
             Reach::SocketSend => Callee::SocketSend,
             Reach::SocketClose => Callee::SocketClose,
+            Reach::ChannelSend(channel) => match self.type_key(channel) {
+                Some(channel) => Callee::ChannelSend { channel },
+                None => Callee::Unknown,
+            },
             Reach::Telemetry(recording) => Callee::Telemetry(recording.clone()),
             Reach::FixtureFile {
                 store,
@@ -2081,6 +2144,7 @@ impl Lower<'_> {
                 let refs: Vec<ast::NameRef> = std::iter::once(first).chain(rest).collect();
                 self.path_names(&refs);
             }
+            Reach::ChannelSend(_) => self.path_names(&[first]),
             Reach::Callable { .. } | Reach::Library { .. } => {
                 let last = rest.last().cloned().unwrap_or_else(|| first.clone());
                 if let Some(qualifier) = (!rest.is_empty()).then_some(&first)

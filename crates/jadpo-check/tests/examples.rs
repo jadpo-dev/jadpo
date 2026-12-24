@@ -965,6 +965,9 @@ fn body_features(
                         Callee::Stream { .. } => "stream a model's answer",
                         Callee::SocketSend => "send a message on a test socket",
                         Callee::SocketClose => "close a test socket",
+                        Callee::SocketReceived => "read what a test socket heard",
+                        Callee::ChannelSend { .. } => "send to a channel",
+                        Callee::ChannelSent { .. } => "assert what a channel was sent",
                         Callee::Embed { .. } => "ask a model for embeddings",
                         Callee::AiFake { .. } => "script a model's answers",
                         Callee::AiRequests { .. } => "read what a model was asked",
@@ -1404,6 +1407,7 @@ fn used_by(project_dir: &Path) -> BTreeSet<String> {
             | Detail::Tenancy { .. }
             | Detail::ActionException { .. }
             | Detail::Prompt { .. }
+            | Detail::Channel { .. }
             | Detail::Api { .. }
             | Detail::Connection { .. }
             | Detail::Package { .. }

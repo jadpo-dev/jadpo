@@ -144,12 +144,12 @@ Each area links to its "What is built" topic, which says more.
 | [Failures](https://jadpo.dev/docs/failures-built.md) | All of it |
 | [Entities, stores and migrations](https://jadpo.dev/docs/data-built.md) | PostgreSQL over TLS and through Hyperdrive (partly); Time-series entities on TimescaleDB; A database implied only when something needs one |
 | [Reads and writes](https://jadpo.dev/docs/reads-and-writes-built.md) | Time buckets of an instant |
-| [HTTP](https://jadpo.dev/docs/http-built.md) | WebSockets on Workers; Typed sockets in the TypeScript client |
+| [HTTP](https://jadpo.dev/docs/http-built.md) | Sockets the client only listens on; WebSockets on Workers |
 | [Sign-in and identity](https://jadpo.dev/docs/identity-built.md) | `Driver.apple`; Acting as an OAuth provider (partly) |
-| [Policy](https://jadpo.dev/docs/policy-built.md) | Who may subscribe to a channel |
+| [Policy](https://jadpo.dev/docs/policy-built.md) | All of it |
 | [Configuration](https://jadpo.dev/docs/configuration-and-time-built.md) | All of it |
 | [External services](https://jadpo.dev/docs/external-services-built.md) | Encodings for quantities, money in major units, `Bool`, durations, percentages and `LocalTime`; OAuth grants (partly); The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs (partly); The WebSocket driver; The MQTT driver; Importers other than OpenAPI; Choosing a provider when deploying |
-| [Background work](https://jadpo.dev/docs/jobs-and-events-built.md) | Channels; The console's timeline |
+| [Background work](https://jadpo.dev/docs/jobs-and-events-built.md) | A channel without a key in an app with a `tenant:`; A channel's message held to every subscriber's reads; The console's timeline |
 | [Testing](https://jadpo.dev/docs/testing-built.md) | Integration fakes (partly); The trace `--keep-failed` keeps, for `jadpo trace` (partly) |
 | [Tools](https://jadpo.dev/docs/tooling-built.md) | Commands (partly); Suggestions (partly) |
 | [Personal data](https://jadpo.dev/docs/personal-data-built.md) | Retention on a time-series entity |

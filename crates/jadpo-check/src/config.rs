@@ -829,6 +829,9 @@ impl Reader<'_> {
                 Some(Def::Scalar { .. }) => self.scalar(ty),
                 // A format holds no value, which the type's own check says.
                 Some(Def::Format { .. }) | None => Err(String::new()),
+                Some(Def::Channel) => Err(
+                    "A channel carries messages to WebSockets and holds no value.".to_string(),
+                ),
             },
             _ => self.scalar(ty),
         }

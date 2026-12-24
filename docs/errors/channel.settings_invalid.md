@@ -1,0 +1,164 @@
+# `channel.settings_invalid`
+
+A channel's `key:`, `message:` or `wire_name:` is missing, or isn't what a channel takes.
+
+## Why Jadpo refuses it
+
+A channel's `key:` splits its messages so each socket hears only its own
+part, and who may hear a key is who may read the record it names, so a
+key is an entity's `id`, never another field. Its `message:` is the
+`Output` every subscriber is sent, and its `wire_name:` the `type` each
+message carries to the client, which mustn't be one of the frames Jadpo
+sends itself, `reply`, `failure` or `pong`. Jadpo won't guess which
+record a key names or what a message holds.
+
+## What it looks like
+
+```jadpo check project=e-channel-settings-invalid file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=e-channel-settings-invalid file=domains/devices/entities/lamp.jadpo hidden migrate=initial
+/// A lamp, and whether it should be on.
+entity Lamp {
+    id: Uuid
+    wanted_on: Bool
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+domains/devices/channels/lamp_commands.jadpo:
+
+```jadpo check project=e-channel-settings-invalid file=domains/devices/channels/lamp_commands.jadpo expect=channel.settings_invalid
+use devices/entities { Lamp }
+use devices/types { LampCommand }
+
+/// The commands sent to one lamp.
+type LampCommands = Channel {
+    key: Lamp.wanted_on
+    message: LampCommand
+}
+```
+
+```text output
+error: `LampCommands` is keyed by `Lamp.wanted_on`, which isn't an entity's `id`
+ --> domains/devices/channels/lamp_commands.jadpo:6:10
+  |
+6 |     key: Lamp.wanted_on
+  |          ^^^^^^^^^^^^^^ not an entity's `id`
+  reason: A channel's key is the `id` of an entity, so the right to hear a key is the right to read that record. A channel's block holds `message:`, the `Output` each message is; `key:`, the `id` of the entity whose record each socket hears the messages of, such as `Lamp.id`, or nothing for one stream every subscriber hears; and `wire_name:`, the `type` its messages carry to the client.
+  next: Key it by an entity's `id`, such as `key: Lamp.id`, or leave `key:` out for one stream (agent)
+  rule: channel.settings_invalid
+  help: https://jadpo.dev/docs/errors/channel.settings_invalid
+
+check failed: 1 error, 4 files
+```
+
+```jadpo check project=e-channel-settings-invalid file=domains/devices/types/lamp_command.jadpo hidden
+/// What a lamp is told to do.
+type LampCommand = Output {
+    on: Bool
+}
+```
+
+`(agent)` at the end of the `next:` line means your coding agent can make
+the fix itself.
+
+## How to fix it
+
+**If each lamp hears its own commands**, key the channel by the lamp's
+`id`:
+
+```jadpo fragment
+key: Lamp.id
+```
+
+```jadpo check project=e-channel-settings-fixed file=domains/devices/channels/lamp_commands.jadpo hidden
+use devices/entities { Lamp }
+use devices/types { LampCommand }
+
+/// The commands sent to one lamp.
+type LampCommands = Channel {
+    key: Lamp.id
+    message: LampCommand
+}
+```
+
+```jadpo check project=e-channel-settings-fixed file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=e-channel-settings-fixed file=domains/devices/entities/lamp.jadpo hidden
+/// A lamp, and whether it should be on.
+entity Lamp {
+    id: Uuid
+    wanted_on: Bool
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-channel-settings-fixed file=domains/devices/types/lamp_command.jadpo hidden migrate=initial
+/// What a lamp is told to do.
+type LampCommand = Output {
+    on: Bool
+}
+```
+
+A socket now hears a lamp's commands when its caller may read that lamp.
+
+**If every subscriber hears every message**, leave `key:` out:
+
+```jadpo fragment
+type LampCommands = Channel {
+    message: LampCommand
+}
+```
+
+```jadpo check project=e-channel-settings-keyless file=domains/devices/channels/lamp_commands.jadpo hidden
+use devices/types { LampCommand }
+
+/// The commands every lamp hears.
+type LampCommands = Channel {
+    message: LampCommand
+}
+```
+
+```jadpo check project=e-channel-settings-keyless file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=e-channel-settings-keyless file=policy.jadpo hidden
+use devices
+
+policy {
+    channels: {
+        devices.LampCommands: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-channel-settings-keyless file=domains/devices/types/lamp_command.jadpo hidden
+/// What a lamp is told to do.
+type LampCommand = Output {
+    on: Bool
+}
+```
+
+Every socket subscribed to it then hears every command, so `policy.jadpo`
+says who may subscribe under `channels:`
+([`policy.channel_ungranted`](policy.channel_ungranted.md)).
+
+## Related
+
+- [Channels](../language/12-jobs-and-events.md#channels)
+- [Who may subscribe to a channel](../language/09-policy.md#who-may-subscribe-to-a-channel)

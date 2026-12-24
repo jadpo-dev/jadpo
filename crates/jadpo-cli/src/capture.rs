@@ -1885,7 +1885,7 @@ impl<'k> Writer<'k> {
                         out.push_str(&format!("{}}}", INDENT.repeat(2)));
                         Some(out)
                     }
-                    Def::Format { .. } => None,
+                    Def::Format { .. } | Def::Channel => None,
                 },
             },
             _ => None,

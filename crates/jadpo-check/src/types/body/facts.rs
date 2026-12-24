@@ -106,6 +106,9 @@ pub(crate) enum Reach {
     /// `socket.close()` on a route test's socket, which runs its route's
     /// `closed:`.
     SocketClose,
+    /// `<Channel>.send(key, message)` in an action (area 12, "Sending to a
+    /// channel"; chunk WS2), by the channel's name in the type table.
+    ChannelSend(String),
     /// `telemetry.<metric>.add(...)` and its kin, or `telemetry.note(...)`
     /// (area 16; chunk O1): what it records, its labels or attributes in
     /// the order their arguments are written.
@@ -296,6 +299,13 @@ pub(crate) struct Facts {
     /// Each `assert emitted Event { ... }`'s record, with the event's type
     /// (area 13).
     pub emitted: BTreeMap<NodeKey, String>,
+    /// Each `assert sent Channel(key)`'s call, with the channel's name, and
+    /// the message it is compared with, when it is (area 12, "Channels in
+    /// tests"; chunk WS2).
+    pub sent: BTreeMap<NodeKey, (String, Option<NodeKey>)>,
+    /// Each `socket.received` read on a route test's socket (area 7,
+    /// "Sockets in a route test"; chunk WS2).
+    pub received: std::collections::BTreeSet<NodeKey>,
     /// Each stored field an update by `id` reads (`Post.view_count`).
     pub stored: BTreeSet<NodeKey>,
     /// Each construction an update by `id` works out from stored fields
