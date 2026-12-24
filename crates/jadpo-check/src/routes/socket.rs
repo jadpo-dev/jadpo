@@ -319,7 +319,7 @@ impl Reader<'_> {
                 Diagnostic::new(&rule::ROUTE_WEBSOCKET_INVALID, format!("`{label}` {why}"))
                     .at(at, "not a channel")
                     .reason(format!(
-                        "`subscribe:` names the channel whose messages go to the client and, for a channel with a key, the placeholder or the caller its key is: `subscribe: LampCommands(lamp)`. {HOLDS}"
+                        "`subscribe:` names the channel whose messages go to the client and, for a channel with a key, the placeholder or the caller its key is: `subscribe: <Channel>(<placeholder>)`. {HOLDS}"
                     ))
                     .next(next),
             );
@@ -414,7 +414,7 @@ impl Reader<'_> {
                 .reason(format!(
                     "`{written}` is keyed by `{key_ty}`, so the socket names the record whose messages it hears with a placeholder or a field of the caller of that type. {HOLDS}"
                 ))
-                .next(format!("Pass a `{key_ty}`, such as a placeholder `{{lamp: {key_ty}}}` in the path")),
+                .next(format!("Pass a `{key_ty}`, such as a placeholder `{{<name>: {key_ty}}}` in the path")),
             );
             return None;
         }

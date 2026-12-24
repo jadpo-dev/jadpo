@@ -257,10 +257,7 @@ pub struct StandardCodecs {
 /// Each `WEBSOCKET` route's `subscribe:` (area 7, "What a WebSocket route
 /// holds"; chunk WS2): its channel, by domain and name, and where its key
 /// comes from, a placeholder by its place in the path or the caller.
-pub(crate) fn subscriptions(
-    db: &dyn Db,
-    project: Project,
-) -> Vec<jadpo_std::channel::Subscription> {
+pub(crate) fn subscribed(db: &dyn Db, project: Project) -> Vec<jadpo_std::channel::Subscription> {
     let channels = jadpo_check::channels::analysis(db, project);
     let mut out = Vec::new();
     for (_, route) in routes::groups(db, project).routes() {

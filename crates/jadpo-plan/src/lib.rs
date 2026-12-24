@@ -1374,7 +1374,7 @@ impl Plan {
         // Every channel and the sockets that hear one (area 12; chunk WS2).
         events.channels = jadpo_std::channel::ChannelsPlan {
             channels: channel_plans,
-            subscriptions: routes::subscriptions(db, project),
+            subscribed: routes::subscribed(db, project),
             stores: jadpo_check::channels::sending_stores(db, project)
                 .iter()
                 .cloned()

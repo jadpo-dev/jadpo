@@ -12,7 +12,7 @@ pub struct ChannelsPlan {
     /// In name order.
     pub channels: Vec<ChannelPlan>,
     /// Each `WEBSOCKET` route's `subscribe:`, by its route's key.
-    pub subscriptions: Vec<Subscription>,
+    pub subscribed: Vec<Subscription>,
     /// The stores an action sends from, its events' store, which each
     /// server listens on for what is sent (chunk WS2).
     #[serde(default)]
@@ -35,7 +35,7 @@ impl ChannelsPlan {
     /// its channel.
     pub fn subscription(&self, route: &str) -> Option<(&Subscription, &ChannelPlan)> {
         let subscription = self
-            .subscriptions
+            .subscribed
             .iter()
             .find(|subscription| subscription.route == route)?;
         let channel = self.channel(&subscription.channel)?;

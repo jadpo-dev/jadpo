@@ -323,10 +323,10 @@ impl Pool {
     }
 
     /// [`Pool::connect`], the connection's notifications given to
-    /// `notices` when there are any to hear (chunk WS2).
+    /// `notified` when there are any to hear (chunk WS2).
     async fn connect_hearing(
         &self,
-        notices: Option<&Rc<RefCell<Notices>>>,
+        notified: Option<&Rc<RefCell<Notified>>>,
     ) -> Result<(Client, Written), StoreError> {
         let mut last = StoreError::Unavailable;
         for endpoint in &self.endpoints {
@@ -334,7 +334,7 @@ impl Pool {
             // seconds, from opening the socket to the server being ready,
             // so a server that never answers is the next one's turn
             // (chunk 8.4d).
-            let attempt = self.connect_to(endpoint, notices.cloned());
+            let attempt = self.connect_to(endpoint, notified.cloned());
             match within(&*self.transport, self.connect_ms, attempt).await {
                 Some(Ok(connected)) => return Ok(connected),
                 Some(Err(Attempt::Next(error))) => last = error,
@@ -349,7 +349,7 @@ impl Pool {
     async fn connect_to(
         &self,
         endpoint: &Endpoint,
-        notices: Option<Rc<RefCell<Notices>>>,
+        notified: Option<Rc<RefCell<Notified>>>,
     ) -> Result<(Client, Written), Attempt> {
         let Ok(stream) = self.transport.connect(endpoint).await else {
             return Err(Attempt::Next(StoreError::Unavailable));
@@ -394,7 +394,7 @@ impl Pool {
                 self.transport.spawn(Box::pin(async move {
                     // The connection ends when its client is dropped or
                     // the server goes; either way its client sees it.
-                    let Some(notices) = notices else {
+                    let Some(notified) = notified else {
                         let _ = connection.await;
                         return;
                     };
@@ -404,13 +404,13 @@ impl Pool {
                         let message = std::future::poll_fn(|cx| connection.poll_message(cx)).await;
                         match message {
                             Some(Ok(tokio_postgres::AsyncMessage::Notification(notice))) => {
-                                notices.borrow_mut().hear(notice.payload().to_string());
+                                notified.borrow_mut().hear(notice.payload().to_string());
                             }
                             Some(Ok(_)) => {}
                             Some(Err(_)) | None => break,
                         }
                     }
-                    notices.borrow_mut().end();
+                    notified.borrow_mut().end();
                 }));
                 Ok((client, written))
             }
@@ -646,13 +646,13 @@ pub struct Postgres {
 /// What a listening connection heard and hasn't been read, and whether it
 /// has ended.
 #[derive(Default)]
-struct Notices {
+struct Notified {
     payloads: std::collections::VecDeque<String>,
     waker: Option<Waker>,
     ended: bool,
 }
 
-impl Notices {
+impl Notified {
     fn hear(&mut self, payload: String) {
         self.payloads.push_back(payload);
         if let Some(waker) = self.waker.take() {
@@ -671,7 +671,7 @@ impl Notices {
 /// A connection that has run `LISTEN` ([`Postgres::listen`]).
 pub struct Listening {
     _client: Client,
-    notices: Rc<RefCell<Notices>>,
+    notified: Rc<RefCell<Notified>>,
 }
 
 impl fmt::Debug for Listening {
@@ -685,14 +685,14 @@ impl Listening {
     /// ended, when everything it heard has been read.
     pub async fn next(&self) -> Option<String> {
         std::future::poll_fn(|cx| {
-            let mut notices = self.notices.borrow_mut();
-            if let Some(payload) = notices.payloads.pop_front() {
+            let mut notified = self.notified.borrow_mut();
+            if let Some(payload) = notified.payloads.pop_front() {
                 return Poll::Ready(Some(payload));
             }
-            if notices.ended {
+            if notified.ended {
                 return Poll::Ready(None);
             }
-            notices.waker = Some(cx.waker().clone());
+            notified.waker = Some(cx.waker().clone());
             Poll::Pending
         })
         .await
@@ -779,15 +779,15 @@ impl Postgres {
                     "`{channel}` isn't a channel this driver listens on"
                 )));
             }
-            let notices = Rc::new(RefCell::new(Notices::default()));
-            let (client, _) = self.pool.connect_hearing(Some(&notices)).await?;
+            let notified = Rc::new(RefCell::new(Notified::default()));
+            let (client, _) = self.pool.connect_hearing(Some(&notified)).await?;
             client
                 .batch_execute(&format!("LISTEN {channel}"))
                 .await
                 .map_err(|error| store_error(&error))?;
             Ok(Listening {
                 _client: client,
-                notices,
+                notified,
             })
         })
     }

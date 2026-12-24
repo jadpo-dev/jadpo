@@ -37,10 +37,11 @@ pub fn frame(channel: &ChannelPlan, id: &str, data: &str) -> String {
     format!("{{\"type\":{wire},\"id\":\"{id}\",\"data\":{data}}}")
 }
 
-/// The key a value names, for a channel with one: an `id` as text.
+/// The key a value names, for a channel with one: an `id` as its
+/// canonical text, as `text.from` gives it.
 pub fn key_text(value: &Value) -> Option<String> {
-    match value {
-        Value::Uuid(text) | Value::Text(text) => Some(text.to_string()),
+    match jadpo_value::standard::from(value) {
+        Ok(Value::Text(text)) => Some(text.to_string()),
         _ => None,
     }
 }
@@ -59,10 +60,10 @@ pub(crate) fn kept_as_row(message: &Sent) -> bool {
 }
 
 const NOTIFY: &str = "SELECT pg_notify($1, $2)";
-const KEEP: &str = "INSERT INTO jadpo_channel_messages (id, frame, sent_at) VALUES ($1, $2, $3)";
+const KEEP: &str = "INSERT INTO jadpo_channel_messages (id, frame, kept_at) VALUES ($1, $2, $3)";
 /// What the tick deletes: each message kept as a row past
 /// [`jadpo_std::channel::KEPT_MS`].
-pub const SWEEP: &str = "DELETE FROM jadpo_channel_messages WHERE sent_at < $1";
+pub const SWEEP: &str = "DELETE FROM jadpo_channel_messages WHERE kept_at < $1";
 /// What a server reads a message kept as a row with.
 pub const READ_KEPT: &str = "SELECT frame FROM jadpo_channel_messages WHERE id = $1";
 

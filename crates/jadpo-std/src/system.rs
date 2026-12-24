@@ -249,13 +249,13 @@ pub const CHANNEL_MESSAGES: SystemTable = SystemTable {
     columns: &[
         column("id", SqlType::Uuid, false),
         column("frame", SqlType::Text, false),
-        column("sent_at", SqlType::Timestamp, false),
+        column("kept_at", SqlType::Timestamp, false),
     ],
     primary_key: &["id"],
     unique: &[],
     foreign_keys: &[],
     indexes: &[SystemIndex {
-        columns: &["sent_at"],
+        columns: &["kept_at"],
         reason: "system channel messages",
     }],
 };

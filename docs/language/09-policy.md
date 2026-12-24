@@ -4064,20 +4064,20 @@ use devices
 
 policy {
     channels: {
-        devices.LampCommands: [Lamp.controller_id]
+        devices.LampCommands: [Lamp.hub_id]
         devices.Announcements: [Access.authenticated]
     }
 }
 ```
 
 ```jadpo check project=channel-policy file=app.jadpo hidden
-use devices/entities { Controller }
+use devices/entities { Hub }
 
 application {}
 
 principal {
     service: {
-        subject: Controller.name
+        subject: Hub.name
     }
 }
 ```
@@ -4088,9 +4088,9 @@ authentication {
 }
 ```
 
-```jadpo check project=channel-policy file=domains/devices/entities/controller.jadpo hidden
-/// A service that drives lamps, which signs in with its key.
-entity Controller {
+```jadpo check project=channel-policy file=domains/devices/entities/hub.jadpo hidden
+/// A home's hub, which drives its lamps and signs in with its key.
+entity Hub {
     id: Uuid
     name: Text {
         unique: true
@@ -4105,12 +4105,12 @@ entity Controller {
 ```
 
 ```jadpo check project=channel-policy file=domains/devices/entities/lamp.jadpo hidden
-use devices/entities { Controller }
+use devices/entities { Hub }
 
-/// A lamp, which anyone may look up, and the controller that drives it.
+/// A lamp, which anyone may look up, and the hub that drives it.
 entity Lamp {
     id: Uuid
-    controller_id: Controller.id {
+    hub_id: Hub.id {
         on_delete: OnDelete.cascade
     }
     wanted_on: Bool
@@ -4156,8 +4156,8 @@ type Announcements = Channel {
 }
 ```
 
-Anyone may read a lamp, but `Lamp.controller_id` lets in only the service
-a lamp names as its controller, and only for that lamp's key.
+Anyone may read a lamp, but `Lamp.hub_id` lets in only the service
+a lamp names as its hub, and only for that lamp's key.
 `Access.authenticated` lets anyone signed in hear the announcements. In
 an app with a `tenant:`, a line such as `devices.HouseholdAlerts:
 [HouseholdRole.member]` lets in every member of the household, and a

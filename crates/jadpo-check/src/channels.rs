@@ -34,7 +34,7 @@ pub const SETTINGS: [&str; 3] = ["key", "message", "wire_name"];
 pub const RESERVED_WIRE_NAMES: [&str; 4] = ["reply", "failure", "ping", "pong"];
 
 /// Why a channel's settings are what they are.
-const HOLDS: &str = "A channel's block holds `message:`, the `Output` each message is; `key:`, the `id` of the entity whose record each socket hears the messages of, such as `Lamp.id`, or nothing for one stream every subscriber hears; and `wire_name:`, the `type` its messages carry to the client.";
+const HOLDS: &str = "A channel's block holds `message:`, the `Output` each message is; `key:`, the `id` of the entity whose record each socket hears the messages of, `<Entity>.id`, or nothing for one stream every subscriber hears; and `wire_name:`, the `type` its messages carry to the client.";
 
 /// One channel, read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -444,7 +444,7 @@ impl Reading<'_, '_> {
                     .reason(format!(
                         "A channel's key is the `id` of an entity, so the right to hear a key is the right to read that record. {HOLDS}"
                     ))
-                    .next("Key it by an entity's `id`, such as `key: Lamp.id`, or leave `key:` out for one stream"),
+                    .next("Key it by an entity's `id`, `key: <Entity>.id`, or leave `key:` out for one stream"),
                 );
                 None
             }
@@ -501,7 +501,7 @@ impl Reading<'_, '_> {
             )
             .at(span, "not a wire name")
             .reason(format!(
-                "`wire_name:` is the `type` each message carries to the client, such as `\"lamp.command\"`: 1 to 100 printable ASCII characters, never `reply`, `failure`, `ping` or `pong`, which a socket's own frames carry. {HOLDS}"
+                "`wire_name:` is the `type` each message carries to the client, such as `\"sensors.reading\"`: 1 to 100 printable ASCII characters, never `reply`, `failure`, `ping` or `pong`, which a socket's own frames carry. {HOLDS}"
             ))
             .next("Write the wire name in quotes, or remove `wire_name:` to send the channel's domain and name"),
         );

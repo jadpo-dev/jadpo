@@ -1340,7 +1340,7 @@ impl Body<'_> {
                     "`assert sent` is given something other than a channel and its key",
                 )
                 .at(span, "not a channel")
-                .reason("`assert sent` names the channel and the key a message was sent to, as a send is written, and may compare the message: `assert sent LampCommands(lamp.id)` or `assert sent LampCommands(lamp.id) == command`.")
+                .reason("`assert sent` names the channel and the key a message was sent to, as a send is written, and may compare the message: `assert sent <Channel>(<key>)` or `assert sent <Channel>(<key>) == <message>`.")
                 .next("Write `assert sent <Channel>(key)`, or `assert sent <Channel>(key) == message`"),
             );
         };

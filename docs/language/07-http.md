@@ -1682,13 +1682,13 @@ use devices/types { LampCommand }
 use devices/channels { LampCommands }
 
 /// Turns a lamp on or off, and tells the lamp.
-action switch_lamp(lamp_id: Lamp.id, command: LampCommand) fails LampNotFound -> Unit {
+action switch_lamp(lamp_id: Lamp.id, next_state: LampCommand) fails LampNotFound -> Unit {
     var lamp: Lamp = attempt Lamp.update(lamp_id) {
         set: {
-            wanted_on: command.on
+            wanted_on: next_state.on
         }
     }
-    LampCommands.send(lamp.id, command)
+    LampCommands.send(lamp.id, next_state)
 }
 ```
 
@@ -1703,7 +1703,7 @@ action mark_online(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> 
         set: {
             online: true
             socket_id: socket_id
-            last_seen: clock.now
+            reported_at: clock.now
         }
     }
 }
@@ -1782,7 +1782,7 @@ entity Lamp {
     wanted_on: Bool
     online: Bool
     socket_id: SocketId?
-    last_seen: Instant
+    reported_at: Instant
 
     policy: {
         create: [hub_id]
@@ -1815,18 +1815,18 @@ action record_report(lamp_id: Lamp.id, input: LampReport) fails LampNotFound -> 
     attempt Lamp.update(lamp_id) {
         set: {
             online: true
-            last_seen: clock.now
+            reported_at: clock.now
         }
     }
 }
 ```
 
 `Lamp` is an entity, with `wanted_on: Bool`, `online: Bool`,
-`socket_id: SocketId?` and `last_seen: Instant`; `LampReport` is an
+`socket_id: SocketId?` and `reported_at: Instant`; `LampReport` is an
 `Input` and `LampCommand` an `Output`, all your app's own; `Channel` is
 built in. `switch_lamp` runs from any route, schedule or subscriber, and
 once its change commits, every lamp socket subscribed to `LampCommands`
-for that lamp gets the command. `record_report` sets `last_seen`.
+for that lamp gets the command. `record_report` sets `reported_at`.
 
 ### What a WebSocket route holds
 
@@ -1925,7 +1925,7 @@ isn't, until the client comes back:
   silence, up to 90 seconds later. Keep the socket's id in `opened:`, and
   have `closed:` change the record only while it still holds that id, as
   `mark_offline` does.
-- **Where it must be certain, check `last_seen`.** An app that must know a
+- **Where it must be certain, check `reported_at`.** An app that must know a
   device is there, before it shows it as reachable or relies on a command
   arriving, also asks when it last heard from it: a lamp that reports
   every minute and hasn't for two is gone, whatever `online` says.
@@ -2359,19 +2359,19 @@ test "a lamp's socket hears its own commands" {
         }
         as: Principal.service(hub)
     }
-    var elsewhere: TestSocket = socket {
+    var next_door: TestSocket = socket {
         path: "/lamps/{lamp}/live"
         params: {
             lamp: other.id
         }
         as: Principal.service(hub)
     }
-    var command: LampCommand = LampCommand {
+    var next_state: LampCommand = LampCommand {
         on: true
     }
-    attempt switch_lamp(lamp.id, command)
-    assert live.received == [command]
-    assert elsewhere.received == []
+    attempt switch_lamp(lamp.id, next_state)
+    assert live.received == [next_state]
+    assert next_door.received == []
 }
 ```
 

@@ -4111,13 +4111,13 @@ use devices/types { LampCommand }
 use devices/channels { LampCommands }
 
 /// Turns a lamp on or off, and tells the lamp.
-action switch_lamp(lamp_id: Lamp.id, command: LampCommand) fails LampNotFound -> Unit {
+action switch_lamp(lamp_id: Lamp.id, next_state: LampCommand) fails LampNotFound -> Unit {
     var lamp: Lamp = attempt Lamp.update(lamp_id) {
         set: {
-            wanted_on: command.on
+            wanted_on: next_state.on
         }
     }
-    LampCommands.send(lamp.id, command)
+    LampCommands.send(lamp.id, next_state)
 }
 ```
 
@@ -4178,11 +4178,11 @@ test "switching a lamp tells the lamp" {
     var lamp: Lamp = make.Lamp {
         wanted_on: false
     }
-    var command: LampCommand = LampCommand {
+    var next_state: LampCommand = LampCommand {
         on: true
     }
-    attempt switch_lamp(lamp.id, command)
-    assert sent LampCommands(lamp.id) == command
+    attempt switch_lamp(lamp.id, next_state)
+    assert sent LampCommands(lamp.id) == next_state
 }
 ```
 

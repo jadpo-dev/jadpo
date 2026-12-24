@@ -1677,10 +1677,10 @@ async fn sweep_channel_messages(
         if database.speaks_sqlite() {
             continue;
         }
-        let swept = database
+        let cleared = database
             .query_once(crate::channel::SWEEP, &[crate::SqlValue::Timestamp(before)])
             .await;
-        if let Err(error) = swept {
+        if let Err(error) = cleared {
             problems.push((store.clone(), error));
         }
     }
