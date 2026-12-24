@@ -6425,6 +6425,11 @@ a platform binding is a built-in driver. So:
   a connection with `driver: Driver.websocket` and `address:`, received
   and published to from a native server
   ([The WebSocket driver](#the-websocket-driver)).
+- An MQTT broker, which most devices in houses and buildings and their
+  bridges publish to, is a built-in driver: a connection with `driver:
+  Driver.mqtt`, `address:` and `client_id:`, whose `receiving:` and
+  `publishing:` entries map MQTT topics to events under `topics:`, from a
+  native server ([The MQTT driver](#the-mqtt-driver)).
 
 ### Senders with no package
 
@@ -10788,6 +10793,13 @@ webhook posts: `{"id": "…", "type": "light.commanded", "data": {…}}`
   ([`publishing.invalid`](../errors/publishing.invalid.md)).
 - **No order** is promised between events, as for every delivery, so an
   event carries what a device needs to tell old from new.
+- **In a device's own spelling.** `events:` lists your app's own public
+  events, written in Jadpo's spelling, and may also list a package's
+  public event as `Package.Event`, as `receiving:` may, for a device whose
+  names and values differ. Such an event names its `type` with a text
+  `wire_name:` (`publishing.invalid` without one), and its `data` is
+  written with the package's `wire_name:` and `wire:` spellings, as [the
+  MQTT driver](#the-mqtt-driver)'s commands are.
 
 ### Staying connected
 
@@ -10825,6 +10837,506 @@ webhook posts: `{"id": "…", "type": "light.commanded", "data": {…}}`
 The WebSocket driver isn't built yet, and `Driver.websocket` is
 `toolchain.not_built_yet`. Until then a device that can call out posts to
 a webhook route, and one that can be called is a package's API.
+
+## The MQTT driver
+<!-- topic: the-mqtt-driver -->
+
+Use the MQTT driver to receive what devices publish to an MQTT broker as
+your app's events, and to publish your app's events to the topics they
+read. Most devices in houses and buildings talk to a broker on the local
+network, either themselves, as Tasmota's, ESPHome's and Shelly's firmware
+do, or through a bridge such as Zigbee2MQTT. MQTT is a protocol of its own
+that holds a session open, so this is a built-in driver, and it runs on a
+native server. Here the app reads whether each plug is on, as Shelly's
+plugs report it, and switches plugs:
+
+`app.jadpo`:
+
+```jadpo fragment
+use devices/events { PlugCommanded, PlugSwitched }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        broker: {
+            driver: Driver.mqtt
+            address: config.broker_address
+            private_network: true
+            authority: config.broker_certificate
+            client_id: config.broker_client_id
+            credential: {
+                username: config.broker_username
+                password: config.broker_password
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        broker: {
+            topics: {
+                "shellies/{device}/relay/0": {
+                    events: [PlugSwitched]
+                    payload_field: "state"
+                }
+            }
+        }
+    }
+    publishing: {
+        broker: {
+            topics: {
+                "shellies/{device}/relay/0/command": {
+                    events: [PlugCommanded]
+                    payload_field: "state"
+                }
+            }
+            expires_after: 30s
+        }
+    }
+}
+```
+
+`config.jadpo`:
+
+```jadpo fragment
+config {
+    /// The broker, such as `mqtts://broker.lan:8883`.
+    broker_address: Url
+    /// The certificate the broker's own is signed with.
+    broker_certificate: Certificate
+    /// The name the broker knows this deployment by.
+    broker_client_id: Text
+    broker_password: Text {
+        secret: true
+    }
+    broker_username: Text
+    main_url: PostgresUrl
+}
+```
+
+`domains/devices/events/plug_switched.jadpo`:
+
+```jadpo fragment
+use devices/types { PlugState }
+
+/// A plug reported whether it is on.
+type PlugSwitched = Event {
+    wire_name: "plug.switched"
+    device: Text {
+        max_length: 64
+    }
+    state: PlugState
+}
+```
+
+`domains/devices/events/plug_commanded.jadpo`:
+
+```jadpo fragment
+use devices/types { PlugState }
+
+/// The app asked a plug to switch.
+public type PlugCommanded = Event {
+    wire_name: "plug.commanded"
+    device: Text {
+        max_length: 64
+    }
+    state: PlugState
+}
+```
+
+`domains/devices/types/plug_state.jadpo`:
+
+```jadpo fragment
+/// Whether a plug's relay is closed.
+public type PlugState = Enum {
+    on
+    off
+}
+```
+
+A plug called `hall-lamp` publishes `on` to `shellies/hall-lamp/relay/0`,
+which the app keeps as `PlugSwitched` with `device` set to `hall-lamp` and
+`state` to `PlugState.on`. When an action emits `PlugCommanded` for
+`hall-lamp` with `PlugState.off`, Jadpo publishes `off` to
+`shellies/hall-lamp/relay/0/command`.
+
+### The connection
+
+- **`address:`** is the broker's `mqtts://` address, a `Url` setting or
+  written out, port 8883 when it gives none. `mqtt://`, with no TLS and
+  port 1883 by default, is only for this machine, or for a private network
+  with `tls: false`. It is listed in [the network
+  report](#the-network-report) like any connection's host.
+- **`private_network: true`** says the broker is on a private network,
+  such as a house's or an office's, as it does for [the WebSocket
+  driver](#the-websocket-driver): Jadpo then connects only to private
+  addresses, never to a link-local or a public one, and without it only to
+  public ones. This machine is reached either way, and the network report
+  says `private network` beside the host.
+- **TLS** is checked as a database's is ([PostgreSQL over
+  TLS](05-data.md#postgresql-over-tls)): against Mozilla's roots for the
+  address's host, or against `authority:`, a `Certificate` setting, for a
+  broker whose certificate you signed yourself. `tls: false` is for a
+  broker on a private network that offers none, and needs
+  `private_network: true`. The report then says `without TLS`, so a
+  reviewer sees that the password and every message cross the network as
+  they are. A client certificate isn't taken: sign in with a username and
+  password.
+- **`client_id:`** is the name the broker knows this deployment by, text
+  or a `Text` setting: 1 to 64 letters, digits, `-` and `_`. A broker
+  holds one session for each name and closes the older connection when a
+  second one uses it, so give each deployment its own, such as one setting
+  for staging and another for production. It is required, since a name
+  Jadpo made up could be another client's.
+- **`credential:`** gives `username:`, text or a setting, and `password:`,
+  a `secret: true` setting, sent once as the connection opens. Neither is
+  ever logged or written into an error. A broker that takes anyone leaves
+  `credential:` out.
+- **`version:`** pins the protocol, `MqttVersion.v5` or
+  `MqttVersion.v3_1_1`. Without it, Jadpo speaks MQTT 5 and falls back to
+  3.1.1 for a broker that answers it doesn't speak 5
+  ([MQTT 5 and 3.1.1](#mqtt-5-and-311)).
+
+The driver's settings are checked as other connections' are
+(`connection.key_missing`, `connection.key_invalid` and
+`connection.value_invalid`).
+
+### Receiving
+
+`topics:` maps each topic filter Jadpo subscribes to onto the events its
+messages are. A filter is written as MQTT writes it: `/` between levels,
+`+` for any one level, and `#`, as the last level, for any number of
+levels, none included. A filter that starts with a wildcard never matches
+a topic that starts with `$`, as MQTT says, so `$SYS/#` is written out to
+read a broker's own reports.
+
+- **A level as a field.** `{device}` matches one level, as `+` does, and
+  puts that level in the event's `device` field. Every event the filter
+  lists has the field, and none is named twice. Where the payload has a
+  member of the same name, the topic's value is the one kept, since a
+  broker's access rules are written for topics.
+- **One event for each filter.** `events:` lists one event, and every
+  message on the filter is that event, so most topics need nothing else.
+  A filter whose messages are several kinds gives `type_at:`, the member
+  holding the type, matched against each event's `wire_name:`, as for a
+  queue ([Queues](#queues)). `id_at:` names the member holding a message's
+  id, for a device that sends one; MQTT gives a message no id of its own,
+  so Jadpo otherwise tells a repeat by how the broker sends it again
+  ([Repeats](#repeats)).
+- **A JSON object** is read as a queue's message is: the event from its
+  root, every member the event doesn't declare left out.
+- **One value: `payload_field:`.** Many devices publish a bare value, such
+  as Tasmota's `ON`, Shelly's `on` or ESPHome's `21.5`. `payload_field:`
+  names the event's field that the whole payload is. Every other field the
+  event requires comes from the topic, and a filter with `payload_field:`
+  gives no `type_at:` or `id_at:`.
+- **How a bare value is read.** A payload read whole, and a level of the
+  topic, is text. It is given as it is to a field the contract sends as
+  text, such as a `Text`, an enum or a field with `wire: Wire.text`, and
+  is read as JSON by any other: `21.5` as a number, `true` as a `Bool`.
+  So `on` reads as `PlugState.on`, and `ON` needs an enum whose variant
+  has `wire_name: "ON"`, in a device's package.
+- **An empty payload** is MQTT's way of deleting a retained message
+  ([Retained messages](#retained-messages)). It is no event: Jadpo
+  acknowledges it and keeps nothing.
+- **`qos:`**, 0, 1 or 2, is the most the broker is asked for, and 1 when
+  left out: each message is received at least once while the session
+  lasts ([Quality of service](#quality-of-service)). **`retained:
+  false`** skips the message a broker keeps on a topic, which a new
+  subscription is otherwise sent first, as each device's last state.
+
+A device's package reads the device's numbers into the standard types with
+[the built-in encodings](#the-built-in-encodings-wire), so neither the
+package nor the app needs code of its own. Zigbee2MQTT publishes each
+sensor's state to `zigbee2mqtt/<name>` as `{"temperature": 21.5,
+"humidity": 48, "battery": 85, "linkquality": 120}`:
+
+```jadpo fragment
+// shared/providers/acme_sensors/v1/events/climate_reported.jadpo
+/// What a room sensor reports through its bridge.
+public type ClimateReported = Event {
+    device: Text
+    temperature: Temperature {
+        wire: Wire.number
+        unit: TemperatureUnit.celsius
+    }
+    humidity: Percentage {
+        wire: Wire.percent
+    }
+    battery: Percentage {
+        wire: Wire.percent
+    }
+}
+
+// app.jadpo, in receiving: { broker: { topics: { … } } }
+"zigbee2mqtt/{device}": {
+    events: [AcmeSensors.ClimateReported]
+}
+```
+
+What can't be read is parked whole in `jadpo_parked_messages`, as for
+every queue ([How queues are received](#how-queues-are-received)), and
+acknowledged: a payload that isn't JSON where an object is expected, a type
+that isn't listed, a value its event refuses, and a payload over 64 KiB.
+`jadpo deliveries` lists, retries and dismisses each, by its connection and
+topic.
+
+These are each `receiving.invalid`, in `app.jadpo`: a filter with `#`
+anywhere but alone in its last level, or with a wildcard or `{name}`
+sharing a level with other characters; a `{name}` or `payload_field:` that
+isn't a field of every event the filter lists; a filter with
+`payload_field:` whose events require a field neither it nor the topic
+gives; and two filters one topic could match, such as `tele/{device}/STATE`
+and `tele/#`, so each message belongs to exactly one filter and a broker
+never sends it twice. `$share/` isn't taken, since one server holds the
+connection ([One server holds it](#one-server-holds-it)).
+
+### Publishing
+
+`topics:` maps each topic Jadpo publishes to onto the events sent there,
+each event under one topic. A `{name}` level is filled from the event's
+field of that name: its text, as the contract writes it, or its JSON for a
+field the contract doesn't send as text. A topic has no wildcards, and a
+value that is empty or holds `/`, `+` or `#` fails its delivery as
+`refused`, since it would publish to another topic.
+
+- **The payload** is the event's data as the contract writes it, a JSON
+  object, the fields the topic gives left out. With `payload_field:` it is
+  that one field alone, written as a bare value is read: its text, or its
+  JSON. Every field of the event is then in the topic or the payload, so
+  nothing an action set is quietly left out. On MQTT 5 the message also
+  carries the event's id and type as the user properties `id` and `type`.
+- **`qos:`**, 1 when left out, is how sure the broker's receipt is. At 1
+  or 2 a delivery ends once the broker acknowledges the message; at 0 it
+  ends once the message is written, and a message the connection lost then
+  isn't sent again.
+- **`retain: true`** has the broker keep the message as the topic's last,
+  for clients that subscribe later. Use it for a topic that holds state,
+  never for a command, which a device would carry out again each time it
+  reconnects. It is `false` when left out.
+- **`expires_after:`** says how long an event stays worth sending, from
+  when it was emitted, at most 24 hours, as for [the WebSocket
+  driver](#the-websocket-driver). A delivery not sent by then fails as
+  `expired`. On MQTT 5 a message that isn't retained carries what is left
+  of that time as its expiry, so a broker holding it for a device that is
+  away drops it then. Every MQTT publishing entry gives one
+  ([`publishing.invalid`](../errors/publishing.invalid.md)).
+- **While the broker is away,** each delivery waits, tried again as a
+  webhook's is, under the same id. A broker that refuses the message for
+  this client, on MQTT 5, fails it as `misconfigured`, and one too large
+  for the broker as `refused`.
+- **No order** is promised between events, as for every delivery, so an
+  event carries what a device needs to tell old from new.
+
+These are each `publishing.invalid`: a topic with `+` or `#`, an event
+under two topics, a `{name}` or `payload_field:` that isn't a field of
+every event the topic lists, a field neither gives beside `payload_field:`,
+and a topic that a receiving filter of the same connection matches, since
+the app would receive its own events back.
+
+### Publishing in a device's own spelling
+
+Your app's own events are written in Jadpo's spelling: `PlugState.off`
+is published as `off`, which Shelly's plugs read. A device that reads
+another spelling, such as Tasmota's `ON` and `OFF`, takes commands
+declared in a device's package, a public event whose enums and fields
+carry `wire_name:` and `wire:` as a provider's do ([Spellings:
+`wire_name:`](#spellings-wire_name)). `publishing:` lists it as
+`Package.Event`, as `receiving:` does, and your action emits it:
+
+```jadpo fragment
+// shared/providers/acme_plugs/v1/types/power.jadpo
+/// Whether a plug is to be on.
+public type Power = Enum {
+    on: {
+        wire_name: "ON"
+    }
+    off: {
+        wire_name: "OFF"
+    }
+}
+
+// shared/providers/acme_plugs/v1/events/power_commanded.jadpo
+/// A plug told to switch.
+public type PowerCommanded = Event {
+    wire_name: "power.commanded"
+    device: Text {
+        max_length: 64
+    }
+    power: Power
+}
+
+// app.jadpo, in publishing: { broker: { topics: { … } } }
+"cmnd/{device}/POWER": {
+    events: [AcmePlugs.PowerCommanded]
+    payload_field: "power"
+}
+
+// an action of the app's, with use shared/providers/acme_plugs
+emit AcmePlugs.PowerCommanded {
+    device: "hall-lamp"
+    power: AcmePlugs.Power.off
+}
+```
+
+Jadpo publishes `OFF` to `cmnd/hall-lamp/POWER`. A topic's levels and the
+payload are written with the package's spellings, and the MQTT 5 `type`
+property is the event's `wire_name:`, which such an event gives
+(`publishing.invalid` without one). Only a device connection publishes a
+package's event: everywhere else, what leaves is your app's own contract
+([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)).
+
+### Where it runs
+
+- **Natively only.** A Worker's isolate lives for one invocation, and a
+  session stays open between messages, so a deployable built for Workers
+  that reaches an MQTT connection is refused
+  (`deployable.target_unsupported`; [Targets](#targets)): hold the
+  connection in a native deployable.
+- **In development and tests.** `jadpo dev` connects to no broker and logs
+  each event it would publish, and a test's host catches each one, as for
+  any publishing connection. A test of what a device sends emits the
+  event, as a received message is kept. The driver's own tests run against
+  an in-process broker that speaks both versions, and against a real one
+  when `JADPO_TEST_MQTT_URL` names it.
+
+How the session is kept, repeats told apart and a lost connection made
+good is under [How the MQTT driver holds its
+session](#how-the-mqtt-driver-holds-its-session).
+
+The MQTT driver isn't built yet, and `Driver.mqtt` is
+`toolchain.not_built_yet`. Until then a device or bridge that can call out
+posts to a webhook route.
+
+## How the MQTT driver holds its session
+<!-- topic: how-the-mqtt-driver-holds-its-session -->
+
+This is the detail behind [The MQTT driver](#the-mqtt-driver): what each
+quality of service promises, how a repeat is told apart, how long the
+broker keeps the session, what retained messages do at startup, what
+changes on MQTT 3.1.1, and how Jadpo stays connected.
+
+### Quality of service
+
+MQTT names three levels, and a message arrives at the lower of the level
+its sender published at and the level the subscription asked for.
+
+- **0, at most once.** The broker sends the message once and never again.
+  Use it for readings sent every few seconds, where the next one makes up
+  for a lost one.
+- **1, at least once,** the default. Jadpo acknowledges a message only once
+  the transaction keeping its event commits, so a message the server hadn't
+  kept is sent again. Repeats are dropped, so each event is kept once.
+- **2, exactly once at the broker.** It takes two more packets for each
+  message, and Jadpo keeps each event once at level 1 already, so it is
+  only worth asking for where a broker's rules need it.
+
+### Repeats
+
+A message at 1 or 2 that Jadpo kept, but stopped before acknowledging, is
+sent again when it reconnects, with MQTT's mark for a repeat and the same
+packet identifier, the number the broker gave it on this session.
+
+- **With `id_at:`** the device's own id decides, kept under the
+  connection's name in `jadpo_received_events` for 30 days, as for any
+  queue.
+- **Without it,** Jadpo records each message it keeps by its packet
+  identifier and a digest of its topic and payload, in the same
+  transaction as its event, until a message without the mark takes that
+  identifier again. A marked message matching one recorded is acknowledged
+  and dropped. A device that publishes the same reading twice sends two
+  messages, and both are kept.
+- **Lost with the session.** A broker forgets what it hadn't delivered
+  when the session ends, so messages are received at least once while it
+  lasts, an hour after the connection drops.
+
+### The session
+
+Jadpo connects with a session the broker keeps, so subscriptions and
+messages sent at 1 or 2 wait for it while it is away.
+
+- **For an hour.** On MQTT 5 Jadpo asks the broker to keep the session for
+  an hour after the connection drops, long enough for a deploy or a
+  restart. A broker that keeps it for less says so, and Jadpo logs it.
+- **Subscribing.** When the broker has no session for it, Jadpo subscribes
+  to every filter. When it has one, Jadpo subscribes only to filters a new
+  build added, and unsubscribes from those it removed, so the session's
+  subscriptions always match the build. The filters last subscribed are
+  kept in the events store.
+- **At most ten at a time.** Jadpo keeps one message at a time, and on
+  MQTT 5 asks the broker to send at most ten it hasn't acknowledged, so a
+  device that publishes in a burst waits at the broker.
+- **In order.** Messages are kept in the order they came, each in its own
+  transaction, and acknowledged in that order, as MQTT requires. They are
+  then delivered to subscribers from the outbox, as any event is.
+- **When the store can't take a message,** Jadpo closes the connection
+  without acknowledging it, and reconnects after the wait below. The
+  broker sends it again, with every message after it; one at 0 is lost,
+  and the log counts it.
+- **Size.** On MQTT 5 Jadpo tells the broker it takes packets up to 1 MiB,
+  so a larger one isn't sent; on 3.1.1 it reads past one. Either is logged
+  with its topic and size, and never kept.
+
+### Retained messages
+
+A broker keeps the last message published to a topic with the retain flag,
+and sends it to each new subscription first. Devices and bridges retain
+their state, so an app subscribing for the first time gets each device's
+last state at once.
+
+- **Once for each subscription.** A message is sent as retained only when
+  the subscription is new, so a reconnect that finds its session doesn't
+  bring them again. A session the broker forgot brings each again as the
+  current state, kept as a new event, since what changed while Jadpo was
+  away is lost with the session.
+- **`retained: false`** asks the broker to send none for that filter.
+
+### MQTT 5 and 3.1.1
+
+Mosquitto, EMQX, HiveMQ and most other brokers speak both versions. Jadpo
+speaks 5, and falls back to 3.1.1 for a broker that answers that it
+doesn't speak 5, which it remembers for as long as the server runs, and
+logs which version each connection speaks. On 3.1.1:
+
+- **The session lasts** as long as the broker's own setting says.
+- **Retained messages** are told by their flag, which a broker sets only
+  on one it sends to a new subscription, so `retained: false` drops each as
+  it comes.
+- **Nothing expires at the broker.** `expires_after:` bounds when Jadpo
+  sends, but a broker holding a message for a device that is away can
+  hand it over later.
+- **A refused message isn't reported.** A broker's acknowledgement carries
+  no reason, so one its rules refuse is acknowledged and dropped, and no
+  user properties go with a message.
+
+### One server holds it
+
+Of a deployable's servers, exactly one holds each connection's session at
+a time, chosen by a lock in the events store, as for the WebSocket driver,
+since a broker holds one session for each `client_id:`. That server
+receives and publishes. When it stops, another takes the session within
+ten seconds.
+
+- **Reconnecting.** A connection that closes, or can't be opened, is opened
+  again after a wait that starts at one second and doubles to a minute, at
+  a random point within each wait, so a broker that restarts isn't met by
+  every client at once. Each closing and failed try is logged with the
+  connection's name. `/health/ready` lists the connection under
+  `integrations` as `connected` or `reconnecting`, and never fails for it.
+- **Keeping it alive.** Jadpo asks for a keep-alive of 30 seconds, or uses
+  the one an MQTT 5 broker gives, pings when it has sent nothing for that
+  long, and reconnects when 90 seconds pass with nothing from the broker.
+- **Refused.** A username, password or `client_id:` the broker refuses
+  keeps reconnecting at the longest wait, since a broker may be fixed by
+  hand, and logs each refusal as `misconfigured`. So does a session taken
+  over by another client using the same `client_id:`, so that two clients
+  with one name don't keep closing each other's connections.
+
+The MQTT driver isn't built yet ([What is built](#what-is-built)).
 
 ## Matter devices
 <!-- topic: matter-devices -->
@@ -11130,7 +11642,8 @@ before it uses it.
 The Matter controller isn't built yet, and `Driver.matter` is
 `toolchain.not_built_yet`. Until then a device with its maker's cloud API
 is reached through a provider package, and a hub on your network that
-speaks WebSocket through [the WebSocket driver](#the-websocket-driver).
+speaks WebSocket or MQTT through [the WebSocket driver](#the-websocket-driver)
+or [the MQTT driver](#the-mqtt-driver).
 
 ## Pairing Matter devices
 <!-- topic: pairing-matter-devices -->
@@ -12328,7 +12841,8 @@ package's name, as its types are.
 | A package's publisher ([Names and publishers](#names-and-publishers)): `publisher:` in the index, on its surface and in its facts, the bar's `publisher` row, `jadpo package publish` and `verify --publisher`, the verifier's request and the registry's check of a release | Built. |
 | [Starting a package](#developing-and-publishing-a-package): `jadpo package new`, and the bar's `licence` row refusing `Licence.proprietary` for `verify` and `publish` | Built. |
 | The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs | Partly built: publishing from a tag, confirming a release with a passkey, automatic release, installing and updating by name with the log's proofs, search by words and by meaning, the written account and the review of each release's diff, yanks and takedowns, urgent releases and advisories, compatibility runs against each Jadpo release, reporting a tag that moves, organisations with several members, successors and reports. Built in `jadpo`, for the registry to use: a verifier image for each pre-release, what `jadpo fix` would change in the verifier's answer, `GET log/signed-head` checked against the keys it holds, and an app's contract run sending `POST decode-failures` the shape of an answer a package can't decode, when the app opts in with `report_decode_failures: true`. Not built yet: compatibility runs against Jadpo's pre-releases, telling a publisher what `jadpo fix` would change, signed heads from jadpo.dev and the key it signs with held in `jadpo`, and keeping and showing an app's reports from its contract runs. Accounts are open to a short list of people for now; anyone can search and install. |
-| The WebSocket driver | Not built yet: `Driver.websocket` connections, natively, receiving each message as an event and publishing events as messages, with `private_network:`, `expires_after:`, one server holding each socket, and reconnecting ([The WebSocket driver](#the-websocket-driver)). |
+| The WebSocket driver | Not built yet: `Driver.websocket` connections, natively, receiving each message as an event and publishing events as messages, a package's events among them in the device's spelling, with `private_network:`, `expires_after:`, one server holding each socket, and reconnecting ([The WebSocket driver](#the-websocket-driver)). |
+| The MQTT driver | Not built yet: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, a package's events among them in the device's spelling, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
 | The Matter connection and its fabric | Not built yet: `Driver.matter` connections, natively, with `fabric:`, `label:`, `interface:` and their checks, at most one an app (`connection.matter_repeated`); `Matter.Fabric` settings made by `jadpo matter fabric new`, the root key kept apart; the device store in the events store; one server holding the fabric, a standby taking it over, and `deployable.matter_shared`; the network report, `/health/ready` and `deployable.target_unsupported` on Workers ([Matter devices](#matter-devices)). |
 | Pairing and removing a Matter device on the network | Not built yet: `home.devices.pair`, `get`, `list` and `remove`, from a device's pairing code, one pairing at a time; `Matter.DeviceAdded`, `Matter.PairingFailed`, `Matter.DeviceChanged` and `Matter.DeviceRemoved`; removal with `forget:`, a device that leaves by itself, node ids never reused, and the route check for a device behind a border router ([Pairing Matter devices](#pairing-matter-devices)). |
 | Matter device attestation | Not built yet: each device's certificate chain, its product's certification, its signature of a fresh challenge and the revocation list checked against the CSA's authorities, shipped with each release; test devices only with `test_devices: true` and `PolicyChange.matter_test_devices` ([Attestation](#attestation)). |
