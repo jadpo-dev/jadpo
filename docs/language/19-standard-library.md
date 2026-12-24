@@ -14221,7 +14221,8 @@ are built.
 
 The Matter types are the values a Matter device holds and takes, typed
 as your app's own data: a thermostat's setpoint is a `Temperature`, a
-lamp's transition a `Duration`, a system mode an enum. They are generated
+lamp's transition a `Duration`, a plug's draw a `Power`, a system mode an
+enum. They are generated
 from the Matter specification, so they say what the standard says, and
 your code never handles a raw number in hundredths of a degree.
 
@@ -14276,6 +14277,7 @@ domain or package (`type.standard_clash`).
 |---|---|
 | `Matter.<Cluster>.State` | Every attribute, as a record with a field each, in snake case |
 | `Matter.<Cluster>.Attribute` | An enum naming each attribute, for `Changed`'s `changed` |
+| `Matter.<Cluster>.Feature` | An enum naming each optional feature, as `Matter.Thermostat.Feature.presets` |
 | `Matter.<Cluster>.Changed` | The event a report of the cluster becomes |
 | `Matter.<Cluster>.<Command>` | Each command's fields, as `.requests` in a test holds them, with the `endpoint` |
 | `Matter.<Cluster>.<Enum>`, `<Bitmap>`, `<Struct>` | Each enum, bitmap and struct the cluster defines, as `Matter.Thermostat.SystemMode` |
@@ -14291,12 +14293,12 @@ The connection's call groups are the clusters' names in snake case,
 | An integer with no unit | `Int`, or a type with the attribute's bounds, such as `Matter.LevelControl.Level`, an `Int` from 0 to 254 |
 | A temperature, in hundredths of a degree Celsius | `Temperature` |
 | A temperature difference, such as a calibration or a dead band, in tenths or hundredths of a degree | `TemperatureDifference` |
-| A percentage, whole or in hundredths | `Percentage` |
+| A percentage, whole, in halves or in hundredths, as a battery's charge or a relative humidity | `Percentage` |
 | A time in tenths of a second, seconds or milliseconds | `Duration` |
 | A time since the epoch | `Instant` |
-| A pressure, an illuminance, an energy, a power, a voltage or a current | `Pressure`, `Illuminance`, `Energy`, `Power`, `Voltage`, `Current`, converted from the unit the specification gives |
+| A power in milliwatts, an energy in milliwatt-hours, a voltage in millivolts, a current in milliamperes, a frequency in millihertz, a pressure or an illuminance | `Power`, `Energy`, `Voltage`, `Current`, `Frequency`, `Pressure`, `Illuminance`, converted from the unit the specification gives |
 | A character string | `Text`, with its maximum length |
-| An octet string | `Bytes` |
+| An octet string | `Bytes`, or a type of its own when it names something, as `Matter.Thermostat.PresetHandle` |
 | An enum | An `Enum`, its values in snake case |
 | A bitmap | A `Set` of an enum of its bits |
 | A struct | A record type of its fields |
@@ -14309,14 +14311,63 @@ the device had before it lost power. Each enum also has `other: { value:
 Int }`, for a value the device sends that the specification Jadpo follows
 doesn't name, so a newer device never fails to report.
 
+### The devices
+
+Jadpo follows Matter 1.6, and knows these device types, the lights,
+plugs, sensors, thermostats and radiator valves most homes have:
+
+| Device | Device type | Its clusters |
+|---|---|---|
+| A light | `on_off_light`, `dimmable_light` | `OnOff`, and `LevelControl` for a dimmable one |
+| A plug socket | `on_off_plug_in_unit`, `dimmable_plug_in_unit` | `OnOff`, and `LevelControl` for a dimmable one |
+| A plug that meters what it powers | `electrical_sensor`, beside the plug's own | `ElectricalPowerMeasurement`, `ElectricalEnergyMeasurement` or both, and `PowerTopology` |
+| A thermostat, or a radiator valve | `thermostat` | `Thermostat`, and often `ThermostatUserInterfaceConfiguration` |
+| A temperature or humidity sensor | `temperature_sensor`, `humidity_sensor` | `TemperatureMeasurement`, `RelativeHumidityMeasurement` |
+| Anything on batteries | `power_source` | `PowerSource` |
+
+A device has a type for each thing it is, on the endpoint that does it,
+so a metering plug is both a plug and an electrical sensor, and a battery
+sensor both a sensor and a power source. A device whose other device
+types Jadpo doesn't know still pairs, and its known clusters are reached.
+
+**A radiator valve.** Matter has no device type for a thermostatic
+radiator valve, up to 1.6: a valve is a `thermostat`, usually one whose
+`Thermostat` cluster has the heating feature and no cooling, its
+`control_sequence_of_operation` `heating_only`. It usually runs on
+batteries, so it has `PowerSource` too, and on Thread. Your app tells a
+valve from a wall thermostat by its own records, or by the device's
+product. The specification gives no attribute for how far a valve is
+open: `pi_heating_demand`, the heating demand in percent that devices
+built to earlier versions report, is deprecated since 1.5.1, and is still
+read from a device that sends it ([When the specification grows](#when-the-specification-grows)).
+A valve's child lock is `ThermostatUserInterfaceConfiguration`'s
+`keypad_lockout`.
+
 ### The clusters
 
 | Cluster | Attributes | Commands and writes |
 |---|---|---|
 | `Matter.OnOff` | `on_off`, `on_time`, `off_wait_time`, `start_up_on_off` | `on`, `off`, `toggle`, `on_with_timed_off`; writes `on_time`, `off_wait_time` and `start_up_on_off` |
 | `Matter.LevelControl` | `current_level`, `min_level`, `max_level`, `remaining_time`, `on_level`, the transition times and `start_up_current_level` | `move_to_level`, `move`, `step` and `stop`, each with its `_with_on_off` form; writes `on_level` and the transition times |
+| `Matter.ElectricalPowerMeasurement` | `active_power` as a `Power`, `voltage` and `rms_voltage` as `Voltage`, `active_current` and `rms_current` as `Current`, `frequency` as a `Frequency`, `power_mode` and `accuracy` | None |
+| `Matter.ElectricalEnergyMeasurement` | `cumulative_energy_imported` and `exported`, `periodic_energy_imported` and `exported`, each an `Energy` with the times it covers, and `cumulative_energy_reset` | None |
+| `Matter.PowerTopology` | `available_endpoints`, `active_endpoints`: which endpoints a meter measures | None |
+| `Matter.Thermostat` | `local_temperature`, `outdoor_temperature`, `occupied_heating_setpoint`, `occupied_cooling_setpoint` and their limits, `local_temperature_calibration`, `system_mode`, `control_sequence_of_operation`, `thermostat_running_state`, `thermostat_running_mode`, `setpoint_hold_expiry_timestamp`; with presets, `presets`, `preset_types` and `active_preset_handle`; with schedules, `schedules`, `schedule_types` and `active_schedule_handle` | `setpoint_raise_lower`, `set_active_preset_request`, `set_active_schedule_request`; writes the setpoints, `local_temperature_calibration` and `system_mode` |
+| `Matter.ThermostatUserInterfaceConfiguration` | `temperature_display_mode`, `keypad_lockout`, `schedule_programming_visibility` | Writes each |
 | `Matter.TemperatureMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value`, `tolerance` | None |
-| `Matter.Thermostat` | `local_temperature`, `occupied_heating_setpoint`, `occupied_cooling_setpoint`, their limits, `system_mode`, `running_state`, `pi_heating_demand` and the rest the specification lists | `setpoint_raise_lower`; writes the setpoints and `system_mode` |
+| `Matter.RelativeHumidityMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value` as `Percentage`, `tolerance` | None |
+| `Matter.PowerSource` | `status`, `description`, and on batteries `bat_percent_remaining` as a `Percentage`, `bat_voltage` as a `Voltage`, `bat_charge_level`, `bat_replacement_needed`, `bat_replaceability`, `bat_replacement_description` and `bat_quantity` | None |
+
+A thermostat's presets and schedules, which Matter added in 1.4, are read,
+and one is made active with `set_active_preset_request` or
+`set_active_schedule_request`. Changing what a preset or schedule holds
+takes an atomic write of the whole list, which Jadpo doesn't send, so a
+person edits them in the device's own app. The weekly schedule commands
+of earlier versions, removed by 1.6, aren't reached, and nor are 1.6's
+thermostat suggestions and the cluster's own events, which are partly
+provisional in 1.6. Each meter reading
+is a quantity, so it goes straight into a
+[time-series entity](05-data.md#time-series-entities-on-timescaledb).
 
 Each type has a page of its own in `jadpo help`, as every standard type
 does, with its attributes' units and limits as the specification gives
@@ -14326,13 +14377,17 @@ specification isn't reached.
 ### When the specification grows
 
 The Matter types are generated from the data model of the Matter
-version the controller follows, which each release names. A release that
-follows a newer version adds clusters, attributes, commands and enum
-values; none is removed before a major release. A value newly named in
-an enum was `other` before, so a `match` that names every variant stops
-compiling until it handles the new one, as adding a variant to your own
-enum does, and the release notes list each. Clusters beyond these four
-are added the same way, a cluster at a time, each with its device types.
+version the controller follows, 1.6, which each release names. A
+release that follows a newer version adds clusters, attributes, commands
+and enum values; none is removed before a major release. An attribute
+an earlier version defined and the version Jadpo follows deprecates,
+such as `pi_heating_demand`, stays as an optional field, read from the
+devices that still send it and marked deprecated in `jadpo help`. A value
+newly named in an enum was `other` before, so a `match` that names every
+variant stops compiling until it handles the new one, as adding a
+variant to your own enum does, and the release notes list each. Other
+clusters are added the same way, a cluster at a time, each with its
+device types.
 
 The Matter types aren't built yet, with the Matter controller.
 
@@ -14363,7 +14418,7 @@ what Jadpo took from each, is in the
 | Feature | Status |
 |---|---|
 | Everything on this page not listed below | Built |
-| [Matter types](#matter-types) | Not built yet: the `Matter.` types generated from the Matter specification's data model for `OnOff`, `LevelControl`, `TemperatureMeasurement` and `Thermostat`, their values as quantities, `Duration`, `Percentage` and enums with `other`, and a `jadpo help` page for each. |
+| [Matter types](#matter-types) | Not built yet: the `Matter.` types generated from Matter 1.6's data model for the lights, plugs, metering plugs, thermostats, radiator valves, sensors and power sources it lists, and their clusters: `OnOff`, `LevelControl`, `ElectricalPowerMeasurement`, `ElectricalEnergyMeasurement`, `PowerTopology`, `Thermostat`, `ThermostatUserInterfaceConfiguration`, `TemperatureMeasurement`, `RelativeHumidityMeasurement` and `PowerSource`; their values as quantities, `Duration`, `Percentage` and enums with `other`; deprecated attributes kept; a `jadpo help` page for each. |
 | A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Built: the migration converts each one where it is and rewrites the value in place ([Swap to the standard type](#swap-to-the-standard-type)) |
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Built: each stored text is read by the standard type's own reader, with no `backfill:` to write ([Swap to the standard type](#swap-to-the-standard-type)) |
 | A backfill of a new required amount of money | Built: worked out in Jadpo, filling both its columns, with the amount `jadpo migrate new` suggests where the type fixes the currency ([Storing money](#storing-money)) |

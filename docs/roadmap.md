@@ -330,9 +330,13 @@ datasets (MT8 to MT11), a radio of Jadpo's own (MT12 to MT15), and Jadpo
 as a border router (MT16 to MT20). MT4 touches other crates and pages and
 may run beside MT2 and MT3; the rest follow the chunk before them. Each
 chunk turns the fragments of the topics it builds into checked examples,
-and designs each CLI screen it builds with the design skills first. CI
-runs rs-matter's example devices, and OpenThread's simulated radios, as
-the devices a chunk's tests pair.
+and designs each CLI screen it builds with the design skills first.
+Stage one covers the devices most homes have: lights, plug sockets with
+and without metering, thermostats, radiator valves, temperature and
+humidity sensors, and the batteries they run on. CI pairs virtual
+devices built on rs-matter's own device side, a plug, a metering plug, a
+thermostat and a radiator valve among them, and OpenThread's simulated
+radios.
 
 - [ ] **MT1 The Matter connection and its fabric** `opus · xhigh`: area
   11, "Matter devices" (the connection, making a fabric, keys and secrets,
@@ -386,28 +390,41 @@ the devices a chunk's tests pair.
   as a secret value, from its manual digits or its QR code's text; the
   `pairing` record and its clean-up once the fail-safe passes; removal,
   `forget:` and `left`; `type.matter_endpoint_made`; the route check for a
-  device behind a border router, naming the host's settings. Done when
-  rs-matter's example light, on the CI machine, pairs from its code with
-  `test_devices: true` and emits `DeviceAdded` with its endpoints, a wrong
+  device behind a border router, naming the host's settings; the test
+  rig's virtual devices, each a process on the CI machine with a test
+  certificate: a light, a plug, a metering plug, a thermostat, a radiator
+  valve (a heating-only thermostat on a battery) and a temperature and
+  humidity sensor. Done when each virtual device pairs from its code with
+  `test_devices: true` and emits `DeviceAdded` with its endpoints, device
+  types and features, a wrong
   code fails `wrong_code`, a server stopped mid-pairing leaves the device
   holding no certificate Jadpo doesn't know, and a removed device holds
   Jadpo's fabric no more, natively.
   Rows: area 11, "Pairing and removing a Matter device on the network";
   area 14, "jadpo matter and jadpo thread".
 - [ ] **MT4 Matter's types, generated** `opus · high`: area 19, "Matter
-  types"; area 11, "Devices and endpoints". A generator reading the Matter
-  data model of the version the pinned rs-matter follows, its output
+  types"; area 11, "Devices and endpoints". A generator reading Matter
+  1.6's data model, the version the pinned rs-matter follows, its output
   committed and a check that fails when the two differ; the controller's
-  types; `State`, `Attribute`, `Changed`, each command's type and each
-  enum, bitmap and struct of `OnOff`, `LevelControl`,
-  `TemperatureMeasurement` and `Thermostat`; the value table, `other`, a
-  null with a meaning as its variant; `Matter` reserved
-  (`type.standard_clash`); `make.` for a cluster's state; a `jadpo help`
-  page for each type. Done when every attribute, command and field of
-  the four clusters has its type, each unit converts as the table says
-  both ways (a thermostat's 2150 is 21.5 °C, a transition of 10 is one
-  second), a value the data model doesn't name decodes as `other`, and the
-  generator's check passes, interpreted and compiled.
+  types and the device types of "The devices"; `State`, `Attribute`,
+  `Feature`, `Changed`, each command's type and each enum, bitmap and
+  struct of `OnOff`, `LevelControl`, `ElectricalPowerMeasurement`,
+  `ElectricalEnergyMeasurement`, `PowerTopology`, `Thermostat`,
+  `ThermostatUserInterfaceConfiguration`, `TemperatureMeasurement`,
+  `RelativeHumidityMeasurement` and `PowerSource`; deprecated attributes
+  from earlier versions kept, `pi_heating_demand` read from Matter 1.3 to
+  1.5's definition; the value table, `other`, a null with a meaning as its
+  variant; `Matter` reserved (`type.standard_clash`); `make.` for a
+  cluster's state; a `jadpo help` page for each type. Check each device
+  type's clusters and features against the data model, and if it
+  disagrees with area 19's tables, correct the tables in the same pull
+  request. Done when every attribute, command and field of those clusters
+  has its type, each unit converts as the table says both ways (a
+  thermostat's 2150 is 21.5 °C, a transition of 10 is one second, a
+  plug's 1500000 mW is 1.5 kW, an energy of 1000 mWh is 3600 J, a
+  battery's 170 is 85%, a humidity of 4550 is 45.5%), a value the data
+  model doesn't name decodes as `other`, and the generator's check
+  passes, interpreted and compiled.
   Rows: area 19, "Matter types".
 - [ ] **MT5 Commands, reads and writes** `opus · xhigh` after MT3 and MT4:
   area 11, "Controlling Matter devices" (commands, reads and writes, and
@@ -423,12 +440,17 @@ the devices a chunk's tests pair.
   record its endpoint came from, the lines for `home.devices`,
   `policy.matter_devices_tenant` and the permissions report; a test's
   simulated fabric, `make.Matter.Device`, the fake and `.requests`; `jadpo
-  dev`'s simulated devices. Done when a test switches a lamp its caller
-  may update and is refused one it may not with nothing sent, a lost
-  toggle's answer parks its delivery while a lost `on` is sent again, the
-  eleventh command in a second fails `rate_limited` unsent, and every
-  command sent has its entry, against rs-matter's example light natively
-  and against the fake interpreted and compiled.
+  dev`'s simulated devices of every device type. Done when, against the
+  test rig's virtual devices natively, a test switches a virtual plug its
+  caller may update and is refused one it may not with nothing sent,
+  reads the metering plug's power and energy as a `Power` and an
+  `Energy`, writes a virtual thermostat's heating setpoint and system
+  mode and makes a preset active, writes a virtual radiator valve's
+  setpoint and child lock and reads its battery as a `Percentage`; a lost
+  toggle's answer parks its delivery while a lost `on` is sent again; the
+  eleventh command in a second fails `rate_limited` unsent; and every
+  command sent has its entry. The same tests pass against the fake,
+  interpreted and compiled.
   Rows: area 11, "Matter commands, reads and writes"; area 9, "Commands to a Matter device"; area 14,
   "jadpo matter and jadpo thread".
 - [ ] **MT6 Device reports as events** `opus · xhigh` after MT5: area 11,
@@ -440,11 +462,15 @@ the devices a chunk's tests pair.
   kept and the event written only on a change, in one transaction, its id
   from the data version; subscribing again with a new session;
   reachability, the backoff and its jitter, a fresh read when the device
-  returns, `ReachabilityChanged`; `DeviceChanged`. Done when the example
-  light, switched by another controller, emits one `Matter.OnOff.Changed`,
-  a renewed subscription emits none, and a device stopped past its
-  maximum interval emits `ReachabilityChanged` and, started again in
-  another state, emits the change, natively.
+  returns, `ReachabilityChanged`; `DeviceChanged`. Done when the virtual
+  plug, switched by another controller, emits one `Matter.OnOff.Changed`;
+  the metering plug's power and energy, the thermostat's and radiator
+  valve's local temperature, the sensor's temperature and humidity and
+  the valve's battery each arrive as their cluster's `Changed`, and a
+  power reading is kept in a time-series entity; a renewed subscription
+  emits none; and a device stopped past its maximum interval emits
+  `ReachabilityChanged` and, started again in another state, emits the
+  change, natively.
   Rows: area 11, "Matter device reports"; area 12, "Events from Matter
   devices".
 - [ ] **MT7 Security review of the Matter controller** `opus · xhigh`
@@ -458,12 +484,13 @@ the devices a chunk's tests pair.
   subscription code against malformed and hostile messages, with a fuzz
   target for the message decoder; and rs-matter's pinned version against
   its advisories. Fixes go in the same pull request. Then a maintainer
-  shares a certified device on Wi-Fi or Ethernet and one on Thread behind
-  a border router from Apple Home or Google Home, pairs both, switches
-  each, hears its reports, and removes one. Done when both reviews'
-  findings are fixed or written on the pages, and the maintainer's devices
-  pair with production attestation, answer commands, report, and stay in
-  the other app's control.
+  shares certified devices from Apple Home or Google Home: a plug socket,
+  a metering one if they have it, on Wi-Fi, and a thermostat or radiator
+  valve on Thread behind a border router. They pair each, switch the plug,
+  set the thermostat's setpoint, hear the reports, and remove one. Done
+  when both reviews' findings are fixed or written on the pages, and the
+  maintainer's devices pair with production attestation, answer commands,
+  report, and stay in the other app's control.
   Rows: area 11, "Pairing and removing a Matter device on the network",
   "Matter device attestation".
 - [ ] **MT8 Bluetooth pairing, and Wi-Fi credentials** `opus · xhigh`

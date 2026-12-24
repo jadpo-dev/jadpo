@@ -10829,9 +10829,9 @@ a webhook route, and one that can be called is a package's API.
 ## Matter devices
 <!-- topic: matter-devices -->
 
-Use a Matter connection when your app controls lights, plugs, sensors and
-thermostats itself: it switches a lamp from an action, and hears a
-thermostat's temperature as one of your events. Matter is the standard
+Use a Matter connection when your app controls lights, plug sockets,
+sensors, thermostats and radiator valves itself: it switches a lamp from
+an action, and hears a thermostat's temperature as one of your events. Matter is the standard
 most smart-home devices speak, on Wi-Fi, on Ethernet or on Thread, a
 low-power radio network ([Thread networks](#thread-networks)). Jadpo is
 the controller, built in, so no hub, bridge or other program sits between
@@ -10940,7 +10940,8 @@ device that switches on and off ([What devices report](#what-devices-report)).
 [Pairing Matter devices](#pairing-matter-devices) adds and removes
 devices, [Controlling Matter devices](#controlling-matter-devices)
 commands them and hears their reports, [Matter
-types](19-standard-library.md#matter-types) gives the values they hold,
+types](19-standard-library.md#matter-types) lists the devices Jadpo knows
+and the values they hold,
 and [Thread networks](#thread-networks) reaches the devices on Thread.
 [How the Matter controller works](#how-the-matter-controller-works) has
 the detail.
@@ -11049,8 +11050,9 @@ An **endpoint** is one part of a device: a power strip has one for each
 socket, and a lamp with a sensor in it has one for the light and one for
 the sensor. Each `Matter.DeviceEndpoint` gives its `endpoint`, a
 `Matter.Endpoint`, its `device_types`, such as
-`Matter.DeviceType.dimmable_light`, and its `clusters`, the groups of
-features it has, such as `Matter.Cluster.on_off`.
+`Matter.DeviceType.dimmable_light`, its `clusters`, the groups of
+features it has, such as `Matter.Cluster.on_off`, and its `features`, the
+optional features of each, such as `Matter.Thermostat.Feature.heating`.
 
 A `Matter.Endpoint` is the address a command goes to: the device's `id`
 and the endpoint's number. Your records keep one in a field, as `Lamp`
@@ -11106,13 +11108,17 @@ before it uses it.
   `.env.local` holds: a development fabric of its own, so a device paired
   in development is paired again in production, as a device holds several
   fabrics. With no fabric set it starts with an empty stand-in, so the app
-  runs before you make one. `jadpo matter simulate dimmable_light` adds a
-  simulated device to `jadpo dev`'s fabric, which answers as its clusters
-  say, for working without hardware.
+  runs before you make one. `jadpo matter simulate on_off_plug_in_unit`
+  adds a simulated device of any device type Jadpo knows to `jadpo dev`'s
+  fabric, which answers as its clusters say, for working without
+  hardware.
 - **In tests** the connection is a simulated fabric with no devices.
   `make.Matter.Device { device_types: [Matter.DeviceType.dimmable_light] }`
   pairs one, as a data builder makes a record, with an endpoint for each
-  device type holding the clusters it requires. Its calls answer through
+  device type holding the clusters it requires; `clusters:` and
+  `features:` add optional ones, so a radiator valve is a `thermostat` and
+  a `power_source` with `Matter.Thermostat.Feature.heating` and
+  `Matter.PowerSource.Feature.battery`. Its calls answer through
   the connection's fake: a command answers done, and a read the state a
   simulated device of that type starts with, unless `fakes:` scripts a
   failure or a state, as for any connection's operation
@@ -11505,6 +11511,34 @@ action keep_reading(report: Matter.TemperatureMeasurement.Changed) -> Unit {
     }
 }
 ```
+
+A metering plug's draw is a `Power`, kept the same way, for a chart of
+what a heater uses:
+
+```jadpo fragment
+// domains/energy/entities/power_reading.jadpo
+use energy/entities { Socket }
+
+/// What a socket was drawing when its plug reported.
+entity PowerReading {
+    id: Uuid
+    socket_id: Socket.id {
+        on_delete: OnDelete.cascade
+    }
+    taken_at: Instant
+    power: Power
+
+    time_series: {
+        time: taken_at
+        partition: 7d
+    }
+}
+```
+
+Its subscriber's action reads `report.state.active_power`, a `Power?`,
+from each `Matter.ElectricalPowerMeasurement.Changed`, and a plug's
+energy arrives the same way from `Matter.ElectricalEnergyMeasurement`, as
+an `Energy`.
 
 Commands, reads, writes and reports aren't built yet, with the rest of the
 Matter controller.
