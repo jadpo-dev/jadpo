@@ -1684,8 +1684,14 @@ impl Decls<'_> {
             // How a provider package's field is sent (area 11, "Decoding";
             // chunk 7.2c2): checked once the block is read, as a whole.
             if field.is_some()
-                && [shape::WIRE, shape::DECODE, shape::ENCODE, shape::WIRE_PARTS]
-                    .contains(&key.as_str())
+                && [
+                    shape::WIRE,
+                    shape::DECODE,
+                    shape::ENCODE,
+                    shape::WIRE_PARTS,
+                    shape::UNIT,
+                ]
+                .contains(&key.as_str())
             {
                 continue;
             }
@@ -1855,11 +1861,16 @@ impl Decls<'_> {
     /// those functions take and give the right types is checked with the
     /// package's operations (`crate::providers`).
     fn coding(&mut self, written: &BTreeMap<String, ast::Member>, field: &FieldCtx, own: &Rules) {
-        let given: Vec<(&str, &ast::Member)> =
-            [shape::WIRE, shape::DECODE, shape::ENCODE, shape::WIRE_PARTS]
-                .into_iter()
-                .filter_map(|key| written.get(key).map(|member| (key, member)))
-                .collect();
+        let given: Vec<(&str, &ast::Member)> = [
+            shape::WIRE,
+            shape::DECODE,
+            shape::ENCODE,
+            shape::WIRE_PARTS,
+            shape::UNIT,
+        ]
+        .into_iter()
+        .filter_map(|key| written.get(key).map(|member| (key, member)))
+        .collect();
         if given.is_empty() {
             return;
         }
@@ -1929,9 +1940,23 @@ impl Decls<'_> {
             );
             return;
         }
+        let unit = written.get(shape::UNIT);
         if let Some(wire) = wire {
-            self.wire_encoding(wire, &name, field, own, value_span(self, wire));
+            self.wire_encoding(wire, unit, &name, field, own, value_span(self, wire));
             return;
+        }
+        // A unit says what a bare number is in, so it goes with the
+        // encoding that sends one (chunk WR1).
+        if let Some(unit) = unit {
+            self.out.push(
+                invalid(format!("`{name}` gives `unit:` with no `wire:`"))
+                    .at(key_span(self, unit), "no bare number to be in it")
+                    .reason("`unit:` names the unit a provider's bare number is in, beside `wire: Wire.number` or `wire: Wire.text`; a quantity sent another way carries its unit, or is read by the package's own functions.")
+                    .next("Add `wire: Wire.number`, or remove `unit:`"),
+            );
+            if decode.is_none() && encode.is_none() {
+                return;
+            }
         }
         for (key, member) in [(shape::DECODE, decode), (shape::ENCODE, encode)] {
             let Some(member) = member else {
@@ -2125,6 +2150,7 @@ impl Decls<'_> {
     fn wire_encoding(
         &mut self,
         member: &ast::Member,
+        unit: Option<&ast::Member>,
         name: &str,
         field: &FieldCtx,
         own: &Rules,
@@ -2201,8 +2227,16 @@ impl Decls<'_> {
                 prim == Some(Prim::Instant)
             }
             WireEncoding::DayMonthYear => prim == Some(Prim::CalendarDate),
+            WireEncoding::HoursMinutes => {
+                self.standard_of(&field.declared).as_deref() == Some("LocalTime")
+            }
+            WireEncoding::Seconds | WireEncoding::Milliseconds => prim == Some(Prim::Duration),
+            WireEncoding::Percent | WireEncoding::DecimalFraction => prim == Some(Prim::Percentage),
             WireEncoding::Text | WireEncoding::Number => {
-                matches!(representation, Some(Prim::Int | Prim::Decimal))
+                matches!(
+                    representation,
+                    Some(Prim::Int | Prim::Decimal | Prim::Bool | Prim::Money | Prim::Quantity(_))
+                )
             }
             WireEncoding::CommaSeparated => match &declared {
                 Ty::List(item) => single(self, item),
@@ -2242,10 +2276,122 @@ impl Decls<'_> {
         if encoding == WireEncoding::MinorUnits && !currency {
             self.out.push(
                 invalid(format!("`Wire.minor_units` needs `{name}`'s one currency"))
-                    .at(span, "no currency")
+                    .at(span.clone(), "no currency")
                     .reason("An amount sent as a whole number of minor units carries no currency, so the field's type fixes the one currency it is in with `currency:`.")
                     .next(format!("Add `currency: Currency.gbp` to `{name}`, or the currency the provider uses")),
             );
+        }
+        let bare = matches!(encoding, WireEncoding::Number | WireEncoding::Text);
+        // An amount in major units has as many places as its currency, so
+        // the field's type fixes the one currency it is in (chunk WR1).
+        if bare && prim == Some(Prim::Money) && !currency {
+            self.out.push(
+                invalid(format!("`Wire.{written}` needs `{name}`'s one currency"))
+                    .at(span.clone(), "no currency")
+                    .reason("An amount sent as a number of major units carries no currency, and the places it may have depend on the currency, so the field's type fixes the one currency it is in with `currency:`.")
+                    .next(format!("Add `currency: Currency.gbp` to `{name}`, or the currency the provider uses")),
+            );
+        }
+        self.wire_unit(unit, bare, prim, name, &shown, span);
+    }
+
+    /// A provider package's field's `unit:` (area 11, "A quantity in a
+    /// named unit"; chunk WR1): required on a quantity sent as a bare
+    /// number, `bare`, one of its own kind's units, and nowhere else.
+    fn wire_unit(
+        &mut self,
+        unit: Option<&ast::Member>,
+        bare: bool,
+        prim: Option<Prim>,
+        name: &str,
+        shown: &str,
+        span: Span,
+    ) {
+        let invalid = |message: String| Diagnostic::new(&rule::PACKAGE_WIRE_INVALID, message);
+        let kind = match prim {
+            Some(Prim::Quantity(kind)) if bare => Some(kind),
+            _ => None,
+        };
+        let Some(unit) = unit else {
+            if let Some(kind) = kind {
+                let base = kind.base_unit().name;
+                let units = kind.unit_enum();
+                self.out.push(
+                    invalid(format!("`{name}` is a `{shown}` sent as a bare number, and says no `unit:`"))
+                        .at(span, "a number in no unit")
+                        .reason("A provider's bare number is always in some unit, and the number doesn't say which, so the field names it with `unit:`, a unit of its own kind.")
+                        .next(format!("Add `unit: {units}.{base}`, or the unit the provider sends it in")),
+                );
+            }
+            return;
+        };
+        let unit_span = unit
+            .value()
+            .map_or_else(|| self.span(unit.syntax()), |v| self.span(v.syntax()));
+        let Some(kind) = kind else {
+            self.out.push(
+                invalid(format!("`unit:` is for a quantity sent as a bare number, and `{name}` isn't one"))
+                    .at(unit_span, "no bare number to be in it")
+                    .reason("`unit:` names the unit a provider's bare number is in, on a quantity with `wire: Wire.number` or `wire: Wire.text`; any other field carries no unit to name.")
+                    .next("Remove `unit:`"),
+            );
+            return;
+        };
+        let value = unit.value().as_ref().map_or(Const::Other, Const::from_expr);
+        let units = kind.unit_enum();
+        let base = kind.base_unit().name;
+        match &value {
+            Const::Path(names) if names.len() == 2 && names[0] == units => {
+                if kind.unit_named(&names[1]).is_none() {
+                    let near = nearest(&names[1], kind.units().iter().map(|unit| unit.name));
+                    let mut problem = invalid(format!(
+                        "`{units}.{}` isn't one of `{units}`'s units",
+                        names[1]
+                    ))
+                    .at(unit_span.clone(), "no such unit")
+                    .reason(format!(
+                        "`unit:` names one of `{units}`'s units, the one the provider's number is in."
+                    ));
+                    problem = match near {
+                        Some(near) => problem
+                            .next(format!("Use `{units}.{near}` instead"))
+                            .edit(unit_span, format!("{units}.{near}")),
+                        None => problem.next(format!("Name one of `{units}`'s units")),
+                    };
+                    self.out.push(problem);
+                }
+            }
+            Const::Path(names)
+                if names.len() == 2
+                    && jadpo_std::QuantityKind::of_unit_enum(&names[0]).is_some() =>
+            {
+                let other = jadpo_std::QuantityKind::of_unit_enum(&names[0])
+                    .map_or("", jadpo_std::QuantityKind::name);
+                self.out.push(
+                    invalid(format!(
+                        "`{}.{}` is a unit of `{other}`, and `{name}` is a `{shown}`",
+                        names[0], names[1]
+                    ))
+                    .at(unit_span, format!("a unit of `{other}`"))
+                    .reason(format!(
+                        "A `{shown}` is a `{}`, read in one of its own units: `{units}`'s.",
+                        kind.name()
+                    ))
+                    .next(format!(
+                        "Name the unit the provider sends it in, such as `{units}.{base}`"
+                    )),
+                );
+            }
+            other => {
+                self.out.push(
+                    invalid(format!("`unit` takes one of `{units}`'s units"))
+                        .at(unit_span, format!("{} here", other.describe()))
+                        .reason(format!(
+                            "`unit:` names the unit the provider's number is in, one of `{units}`'s."
+                        ))
+                        .next(format!("Write `unit: {units}.{base}`, or the unit the provider sends it in")),
+                );
+            }
         }
     }
 

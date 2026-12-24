@@ -431,7 +431,11 @@ fn detail_json(node: &Node, name: &dyn Fn(&Key) -> String, out: &mut Value) {
             out.set_some(
                 "wire",
                 coding.as_ref().map(|coding| match coding {
-                    crate::FieldCoding::Encoding(encoding) => format!("Wire.{encoding}"),
+                    crate::FieldCoding::Encoding { name, unit: None } => format!("Wire.{name}"),
+                    crate::FieldCoding::Encoding {
+                        name,
+                        unit: Some(unit),
+                    } => format!("Wire.{name} in {unit}"),
                     crate::FieldCoding::Functions { decode, encode, .. } => {
                         format!("decode {}, encode {}", name(decode), name(encode))
                     }

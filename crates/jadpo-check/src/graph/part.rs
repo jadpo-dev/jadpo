@@ -1440,9 +1440,13 @@ impl Part<'_> {
     ) -> Option<jadpo_graph::FieldCoding> {
         self.ownership.package()?;
         match def.coding.as_ref()? {
-            crate::types::WrittenCoding::Encoding(name) => {
-                jadpo_std::provider::WireEncoding::from_name(name)
-                    .map(|_| jadpo_graph::FieldCoding::Encoding(name.clone()))
+            crate::types::WrittenCoding::Encoding { name, unit } => {
+                jadpo_std::provider::WireEncoding::from_name(name).map(|_| {
+                    jadpo_graph::FieldCoding::Encoding {
+                        name: name.clone(),
+                        unit: unit.as_ref().map(|(_, unit)| unit.clone()),
+                    }
+                })
             }
             // Its parts in the standard type's own order, once checked to
             // be all of them (chunk 7.2e).

@@ -47,11 +47,13 @@ impl Default for RetryPlan {
 }
 
 /// The built-in encodings a provider package's field names with `wire:`
-/// (area 11, "Decoding"; chunk 7.2c2): a fixed list, extended by Jadpo
-/// releases. A field without one is sent as the contract writes its type.
+/// (area 11, "Decoding"; chunks 7.2c2 and WR1): a fixed list of sixteen,
+/// extended by Jadpo releases. A field without one is sent as the
+/// contract writes its type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum WireEncoding {
-    /// An `Instant` as a whole number of seconds since 1970.
+    /// An `Instant` as a number of seconds since 1970, read with any
+    /// fraction kept to the millisecond and written whole.
     UnixSeconds,
     /// An `Instant` as a whole number of milliseconds since 1970.
     UnixMilliseconds,
@@ -60,10 +62,22 @@ pub enum WireEncoding {
     Iso8601,
     /// A `CalendarDate` as `20/10/2026`.
     DayMonthYear,
-    /// An `Int` or a `Decimal` as text: `"42"`, `"2.50"`.
+    /// A `LocalTime` to the minute as `07:30`.
+    HoursMinutes,
+    /// A `Duration` as a number of seconds, to the millisecond: `1.5`.
+    Seconds,
+    /// A `Duration` as a whole number of milliseconds: `250`.
+    Milliseconds,
+    /// An `Int`, a `Decimal`, a quantity in the unit `unit:` names,
+    /// `Money` in major units or a `Bool`, as text: `"42"`, `"2.50"`,
+    /// `"true"`.
     Text,
-    /// An `Int` or a `Decimal` as a JSON number: `2.50`.
+    /// The same as a JSON number: `2.50`, `21.5`, `1`.
     Number,
+    /// A `Percentage` as a JSON number of percent: `85` is 85%.
+    Percent,
+    /// A `Percentage` as a JSON number of its fraction: `0.85` is 85%.
+    DecimalFraction,
     /// A list of single values as one text, joined by commas: `"a,b,c"`.
     CommaSeparated,
     /// `Text` as the Base64 of its UTF-8.
@@ -80,13 +94,18 @@ pub enum WireEncoding {
 }
 
 impl WireEncoding {
-    pub const ALL: [WireEncoding; 11] = [
+    pub const ALL: [WireEncoding; 16] = [
         WireEncoding::UnixSeconds,
         WireEncoding::UnixMilliseconds,
         WireEncoding::Iso8601,
         WireEncoding::DayMonthYear,
+        WireEncoding::HoursMinutes,
+        WireEncoding::Seconds,
+        WireEncoding::Milliseconds,
         WireEncoding::Text,
         WireEncoding::Number,
+        WireEncoding::Percent,
+        WireEncoding::DecimalFraction,
         WireEncoding::CommaSeparated,
         WireEncoding::Base64,
         WireEncoding::JsonText,
@@ -101,8 +120,13 @@ impl WireEncoding {
             WireEncoding::UnixMilliseconds => "unix_milliseconds",
             WireEncoding::Iso8601 => "iso_8601",
             WireEncoding::DayMonthYear => "day_month_year",
+            WireEncoding::HoursMinutes => "hours_minutes",
+            WireEncoding::Seconds => "seconds",
+            WireEncoding::Milliseconds => "milliseconds",
             WireEncoding::Text => "text",
             WireEncoding::Number => "number",
+            WireEncoding::Percent => "percent",
+            WireEncoding::DecimalFraction => "decimal_fraction",
             WireEncoding::CommaSeparated => "comma_separated",
             WireEncoding::Base64 => "base64",
             WireEncoding::JsonText => "json_text",
@@ -125,7 +149,12 @@ impl WireEncoding {
                 "an `Instant`"
             }
             WireEncoding::DayMonthYear => "a `CalendarDate`",
-            WireEncoding::Text | WireEncoding::Number => "an `Int` or a `Decimal`",
+            WireEncoding::HoursMinutes => "a `LocalTime`",
+            WireEncoding::Seconds | WireEncoding::Milliseconds => "a `Duration`",
+            WireEncoding::Text | WireEncoding::Number => {
+                "an `Int`, a `Decimal`, a quantity, `Money` or a `Bool`"
+            }
+            WireEncoding::Percent | WireEncoding::DecimalFraction => "a `Percentage`",
             WireEncoding::CommaSeparated => {
                 "a list of text, numbers or an enum's variants without data"
             }
@@ -136,6 +165,33 @@ impl WireEncoding {
         }
     }
 }
+
+/// What a field in one of the built-in encodings holds, where the
+/// encoding alone doesn't say how its number or text is read (area 11,
+/// "Quantities and money sent as bare numbers"; chunk WR1).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum WireHeld {
+    /// The type the encoding holds on its own: an `Int` or a `Decimal`
+    /// for `Wire.number` and `Wire.text`.
+    Own,
+    /// A `Bool`: `1` and `0`, or `true` and `false` in any case.
+    Bool,
+    /// A quantity of `kind`, sent as a number in its unit named `unit`
+    /// in its kind's unit enum (`celsius`), as the field's `unit:` says.
+    Quantity {
+        kind: crate::QuantityKind,
+        unit: String,
+    },
+    /// `Money` in the one currency its type fixes, by its code (`GBP`):
+    /// in major units for `Wire.number` and `Wire.text`, and in minor
+    /// units for `Wire.minor_units`.
+    Money { currency: String },
+}
+
+/// The setting a provider package's quantity field names the unit its
+/// provider's bare number is in with (area 11, "A quantity in a named
+/// unit"; chunk WR1): `unit: TemperatureUnit.celsius`.
+pub const UNIT: &str = "unit";
 
 /// The built-in type of a provider package's input field that takes any
 /// of the app's object types and sends it as its JSON (areas 2 and 11,

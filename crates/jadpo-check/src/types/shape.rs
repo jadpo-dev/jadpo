@@ -138,6 +138,10 @@ pub const DECODE: &str = "decode";
 /// currency: "currency" }`.
 pub const WIRE_PARTS: &str = jadpo_std::provider::WIRE_PARTS;
 pub const ENCODE: &str = "encode";
+/// The unit a provider package's quantity field's bare number is in,
+/// beside `wire: Wire.number` or `wire: Wire.text` (area 11, "A quantity
+/// in a named unit"; chunk WR1): `unit: TemperatureUnit.celsius`.
+pub const UNIT: &str = jadpo_std::provider::UNIT;
 
 /// Whether `member` of a variant's block is its `wire_name:`, a setting
 /// rather than a field: the key `wire_name` with a value that isn't a
