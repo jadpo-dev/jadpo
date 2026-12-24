@@ -85,12 +85,14 @@ jobs:
       # PostgreSQL 16 with pgvector, PostGIS and TimescaleDB (preloaded), built from
       # tools/fixtures/postgres/Dockerfile (chunk 5.5v1), with durability off, as the
       # disposable servers local runs start have it (docs/compiler-runtime.md
-      # §2.7); a service container can't be built or given the settings. It
-      # builds and starts in the background while the toolchain installs.
+      # §2.7); a service container can't be built or given the settings. Its
+      # /dev/shm is 1 GB, since Docker's 64 MB default runs out under the
+      # gate's parallel tests. It builds and starts in the background while
+      # the toolchain installs.
       - name: Start PostgreSQL
         run: |
           (docker build --quiet --tag jadpo-postgres tools/fixtures/postgres &&
-            docker run --detach --name postgres --publish 5432:5432 \
+            docker run --detach --name postgres --publish 5432:5432 --shm-size=1g \
               --env POSTGRES_USER=jadpo --env POSTGRES_PASSWORD=jadpo --env POSTGRES_DB=postgres \
               jadpo-postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
               -c max_connections=300) > "$RUNNER_TEMP/postgres.log" 2>&1 &
@@ -167,7 +169,7 @@ jobs:
       - name: Start PostgreSQL
         run: |
           (docker build --quiet --tag jadpo-postgres tools/fixtures/postgres &&
-            docker run --detach --name postgres --publish 5432:5432 \
+            docker run --detach --name postgres --publish 5432:5432 --shm-size=1g \
               --env POSTGRES_USER=jadpo --env POSTGRES_PASSWORD=jadpo --env POSTGRES_DB=postgres \
               jadpo-postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
               -c max_connections=300) > "$RUNNER_TEMP/postgres.log" 2>&1 &
@@ -263,7 +265,7 @@ jobs:
       - name: Start PostgreSQL
         run: |
           (docker build --quiet --tag jadpo-postgres tools/fixtures/postgres &&
-            docker run --detach --name postgres --publish 5432:5432 \
+            docker run --detach --name postgres --publish 5432:5432 --shm-size=1g \
               --env POSTGRES_USER=jadpo --env POSTGRES_PASSWORD=jadpo --env POSTGRES_DB=postgres \
               jadpo-postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
               -c max_connections=300) > "$RUNNER_TEMP/postgres.log" 2>&1 &
@@ -338,7 +340,7 @@ jobs:
       - name: Start PostgreSQL
         run: |
           (docker build --quiet --tag jadpo-postgres tools/fixtures/postgres &&
-            docker run --detach --name postgres --publish 5432:5432 \
+            docker run --detach --name postgres --publish 5432:5432 --shm-size=1g \
               --env POSTGRES_USER=jadpo --env POSTGRES_PASSWORD=jadpo --env POSTGRES_DB=postgres \
               jadpo-postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
               -c max_connections=300) > "$RUNNER_TEMP/postgres.log" 2>&1 &
