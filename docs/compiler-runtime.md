@@ -236,7 +236,14 @@ actions and tests, given the invocation's random bytes or clock.
 **`jadpo-runtime`, `jadpo-drivers` and the hosts** are §2.6: the runtime
 owns the action boundary and the components, a driver implements one
 capability over a transport the host supplies, and a host is the only code
-that knows its platform. The PostgreSQL driver sends pgvector and PostGIS
+that knows its platform. The runtime keeps its central modules (the
+host seam, the per-invocation context, the action boundary, the runner,
+the capability seam and the effect and call entry points) at the top of
+its `src/`, and the rest in folders by concern: `program/`, `errors/`,
+`data/`, `background/`, `access/`, `llm/`, `integrations/`,
+`observability/`, `testing/` and `http/`; its `lib.rs` re-exports each
+module at the crate root, so `jadpo_runtime::outbox` names the outbox
+wherever its file is. The PostgreSQL driver sends pgvector and PostGIS
 values in their binary forms with no type number, knowing those columns by
 their type's name, and refuses to encode a geometry whose positions mix
 with and without altitude, since EWKB flags a third coordinate once for the
