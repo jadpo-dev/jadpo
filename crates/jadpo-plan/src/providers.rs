@@ -654,3 +654,18 @@ fn recording(
         .find(|record| record.path == path)
         .and_then(|record| record.text.clone().ok())
 }
+
+/// What of each provider operation a plan keeps (chunk 8.1o3): a
+/// deployable keeps a recording of nothing, and the webhooks, polls and
+/// queues only where it serves or runs them; any other plan, everything.
+pub(crate) fn parts(pruning: Option<&crate::deployable::Pruning<'_>>) -> Parts {
+    match pruning {
+        Some(pruning) => Parts {
+            recordings: false,
+            webhooks: pruning.keep.serves(jadpo_check::webhooks::DEFAULT_PREFIX),
+            polls: pruning.runs().schedules,
+            queues: pruning.runs().subscribers,
+        },
+        None => Parts::EVERY,
+    }
+}

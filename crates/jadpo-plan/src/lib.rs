@@ -31,11 +31,17 @@
 //! and its SQL text is written by `jadpo-sql` (chunk 3.12). It is shared by
 //! every thread that runs the project.
 
+mod ai;
 mod audit;
+mod backfills;
+mod batches;
 mod caches;
+mod callables;
+mod compiled;
 mod config;
 mod connections;
 mod constant;
+mod declared;
 mod deployable;
 mod documents;
 mod emails;
@@ -50,14 +56,16 @@ mod queries;
 mod redis;
 mod routes;
 mod search;
+mod serving;
 mod sites;
 mod types;
+mod uses;
 mod writes;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use jadpo_check::types::{callables_of, typed_body};
+use jadpo_check::types::typed_body;
 use jadpo_db::{Db, Project};
 use jadpo_graph::body::Body;
 use jadpo_graph::{Key, Kind, TypeRef};
@@ -968,140 +976,17 @@ impl Plan {
         pruning: Option<&deployable::Pruning<'_>>,
     ) -> Plan {
         let graph = Arc::clone(jadpo_check::graph::graph(db, project));
-        let mut files = BTreeMap::new();
-        let mut found: Vec<(Key, Kind, String, Arc<Body>)> = Vec::new();
-        // What each test's `config:` changes, by the test's key.
-        let mut overrides: HashMap<Key, Vec<(String, String)>> = HashMap::new();
-        // Where each test's `clock:` starts its clock.
-        let mut clocks: HashMap<Key, i64> = HashMap::new();
-        // What each test's `flags:` gives, by the test's key.
-        let mut test_flags: HashMap<Key, Vec<(u32, u32)>> = HashMap::new();
-        for &file in project.files(db) {
-            let path = file.path(db).clone();
-            files.insert(path.clone(), file.text(db).clone());
-            for callable in callables_of(db, file) {
-                let checked = typed_body(db, project, callable);
-                let Some(key) = checked.key.clone() else {
-                    continue;
-                };
-                let Some(kind) = key.kind() else { continue };
-                if kind == Kind::Test {
-                    let given = jadpo_check::config::test_settings(db, project, callable);
-                    if !given.overrides.is_empty() {
-                        overrides.insert(key.clone(), given.overrides.clone());
-                    }
-                    if let Some(start) = given.clock {
-                        clocks.insert(key.clone(), start);
-                    }
-                    let given_flags: Vec<(u32, u32)> = given
-                        .flags
-                        .iter()
-                        .filter_map(|(name, at)| Some((flags::number(db, project, name)?, *at)))
-                        .collect();
-                    if !given_flags.is_empty() {
-                        test_flags.insert(key.clone(), given_flags);
-                    }
-                }
-                found.push((key, kind, path.clone(), Arc::clone(&checked.body)));
-            }
-        }
-        // Each email template's callable (area 16; chunk 7.3), whose text
-        // its reports quote.
-        for (path, key) in emails::template_keys(db, project) {
-            let checked = jadpo_check::types::template_body(
-                db,
-                project,
-                jadpo_check::lookups::Name::new(db, path.clone()),
-            );
-            if let Some(text) = project
-                .records(db)
-                .iter()
-                .find(|record| record.path == path)
-                .and_then(|record| record.text.as_ref().ok())
-            {
-                files.insert(path.clone(), text.clone());
-            }
-            found.push((key, Kind::Function, path, Arc::clone(&checked.body)));
-        }
-        // Numbered in key order, so the same project always numbers its
-        // callables the same way; a key declared twice is an error the
-        // checker reports, and the first is kept.
-        found.sort_by(|a, b| a.0.cmp(&b.0));
-        found.dedup_by(|a, b| a.0 == b.0);
+        let declared::Declared {
+            files,
+            mut found,
+            overrides,
+            clocks,
+            test_flags,
+        } = declared::declared(db, project);
         // A deployable keeps only the callables it reaches (chunk 8.1o3);
         // a kept part naming one of the rest is noted.
-        let every: std::collections::HashSet<Key> = match pruning {
-            Some(pruning) => {
-                let every = found.iter().map(|(key, ..)| key.clone()).collect();
-                found.retain(|(key, ..)| pruning.keep.callables.contains(key));
-                every
-            }
-            None => std::collections::HashSet::new(),
-        };
-        // Each backfill worked out in Jadpo, numbered after every callable
-        // the project declares, keyed by its migration and field.
-        let mut backfills = Vec::new();
-        // The field each fills, by its entity's and its own name.
-        let mut backfill_fields: Vec<(String, String)> = Vec::new();
-        // The fields each reads, by their names now.
-        let mut backfill_reads: Vec<Vec<Option<String>>> = Vec::new();
-        let mut backfill_lines: HashMap<Key, (String, u32)> = HashMap::new();
-        // The rules across its entity's fields each holds records to.
-        let mut backfill_rules: Vec<Vec<jadpo_check::data::backfill::HeldTo>> = Vec::new();
-        if with_backfills {
-            for backfill in jadpo_check::data::migrations::jadpo_backfills(db, project) {
-                let key = Key::new(
-                    Kind::Function,
-                    &format!("backfill {} {}", backfill.migration, backfill.field),
-                );
-                // A swapped field's conversion runs no code of its own
-                // (chunk Q7).
-                let swap = backfill.plan.swap.clone();
-                backfills.push(BackfillPlan {
-                    migration: backfill.migration.clone(),
-                    field: backfill.field.clone(),
-                    callable: if swap.is_some() {
-                        u32::MAX
-                    } else {
-                        found.len() as u32
-                    },
-                    reads: backfill
-                        .plan
-                        .reads
-                        .iter()
-                        .flat_map(|read| read.decode.iter().cloned())
-                        .collect(),
-                    held: Vec::new(),
-                    write: backfill.plan.write.clone(),
-                    validator: ValidatorId(0),
-                    refits: backfill.plan.refits.clone(),
-                    stored: backfill.plan.stored.clone(),
-                    swap: swap.clone(),
-                    params: u32::try_from(backfill.plan.params).unwrap_or(u32::MAX),
-                    rules: Vec::new(),
-                });
-                backfill_rules.push(backfill.plan.rules.clone());
-                backfill_reads.push(
-                    backfill
-                        .plan
-                        .reads
-                        .iter()
-                        .map(|read| read.name.clone())
-                        .collect::<Vec<_>>(),
-                );
-                backfill_fields.push(backfill.plan.fills.clone());
-                if swap.is_some() {
-                    continue;
-                }
-                backfill_lines.insert(key.clone(), (backfill.field.clone(), backfill.line));
-                found.push((
-                    key,
-                    Kind::Function,
-                    backfill.file.clone(),
-                    Arc::clone(&backfill.plan.body),
-                ));
-            }
-        }
+        let every = declared::prune(&mut found, pruning);
+        let mut backfills = backfills::backfills(db, project, with_backfills, &mut found);
         let by_key: HashMap<Key, u32> = found
             .iter()
             .enumerate()
@@ -1118,95 +1003,8 @@ impl Plan {
             }
             number
         };
-        // Each rule across an object's fields, whose body the type's
-        // validator runs (area 2, "Rules across fields").
-        let mut rule_bodies = HashMap::new();
-        for &file in project.files(db) {
-            for callable in jadpo_check::types::rule_callables(db, file) {
-                let checked = typed_body(db, project, callable);
-                if let Some(key) = checked.key.clone() {
-                    rule_bodies.insert(key, Arc::clone(&checked.body));
-                }
-            }
-        }
-        // Every provider package's types read its provider's answers, a
-        // package with no connection's too, whose recordings `jadpo
-        // package check` decodes (chunk 5.5v7).
-        let mut types = Types::new(Arc::clone(&graph), rule_bodies)
-            .with_providers(
-                jadpo_check::surface::homes(db, project)
-                    .into_values()
-                    .filter(|home| jadpo_check::connections::reach(db, project, home).is_some())
-                    .map(|home| home.folder)
-                    .collect(),
-            )
-            .with_sign_in_providers(jadpo_check::sign_in_providers::declared(db, project).clone())
-            .with_hashed_failure_fields(
-                jadpo_check::policy::flow::exits::failure_fields_holding(db, project).clone(),
-            );
-        if !backfills.is_empty() {
-            let lookup = jadpo_check::lookups::Lookup::new(db, project);
-            for (((backfill, (entity, field)), reads), held) in backfills
-                .iter_mut()
-                .zip(&backfill_fields)
-                .zip(&backfill_reads)
-                .zip(&backfill_rules)
-            {
-                let key =
-                    jadpo_check::graph::field_key(&lookup, entity, std::slice::from_ref(field));
-                backfill.validator = types.validator_id(&TypeRef::Field(key));
-                // Each rule across the entity's fields it holds records to,
-                // lowered as a write's is (chunk Q18).
-                if !held.is_empty() {
-                    let across = types
-                        .named(entity)
-                        .map(|key| types.across(&TypeRef::Node(key)))
-                        .unwrap_or_default();
-                    backfill.rules = held
-                        .iter()
-                        .filter_map(|held| {
-                            Some(jadpo_std::migration::HeldRule {
-                                name: format!("{entity}.{}", held.name),
-                                rule: across.iter().find(|r| r.name == held.name)?.clone(),
-                                fields: held.fields.clone(),
-                            })
-                        })
-                        .collect();
-                }
-                // Each stored value it reads is held to its field's rules,
-                // as a query's read is (chunk 5.9d).
-                // A field kept as JSON, by its codec (chunk Q3b).
-                let json_read: Vec<bool> = {
-                    let mut out = Vec::new();
-                    for column in &backfill.reads {
-                        match column {
-                            jadpo_std::read::Column::Part => {}
-                            other => out.push(matches!(other, jadpo_std::read::Column::Json(_))),
-                        }
-                    }
-                    out
-                };
-                backfill.held = reads
-                    .iter()
-                    .zip(json_read.iter().chain(std::iter::repeat(&false)))
-                    .map(|(read, json)| {
-                        if *json {
-                            return None;
-                        }
-                        let read = read.as_ref()?;
-                        let key = jadpo_check::graph::field_key(
-                            &lookup,
-                            entity,
-                            std::slice::from_ref(read),
-                        );
-                        Some(jadpo_std::read::FieldRules {
-                            field: format!("{entity}.{read}"),
-                            validator: types.validator_id(&TypeRef::Field(key)),
-                        })
-                    })
-                    .collect();
-            }
-        }
+        let mut types = project_types(db, project, &graph);
+        backfills::hold(db, project, &mut types, &mut backfills);
         // The types the JSON table numbers: each JSON-held field's, which
         // its column reads and its writes write (chunk 5.5w2b), then each
         // `json.read` and `json.write` call's.
@@ -1234,23 +1032,9 @@ impl Plan {
                 pruning.is_none_or(|pruning| pruning.keep.callables.contains(key))
                     || used.as_ref().is_some_and(|used| used.gets.contains(key))
             });
-        // Each lookup the callables kept make (area 15, "Looking up one
-        // person by email"; chunk 10.13b), run as a query is.
-        let looked_up: std::collections::BTreeSet<(String, String)> = found
-            .iter()
-            .flat_map(|(_, _, _, body)| {
-                body.calls()
-                    .map(|(_, callee)| callee.clone())
-                    .collect::<Vec<_>>()
-            })
-            .filter_map(|callee| match callee {
-                jadpo_graph::body::Callee::Entity { entity, operation } => {
-                    jadpo_std::read::lookup_field(&operation)
-                        .map(|field| (types.name(&entity).to_string(), field.to_string()))
-                }
-                _ => None,
-            })
-            .collect();
+        // Each lookup the callables kept make, and each invitation they
+        // redeem, run as a query is.
+        let looked_up = uses::looked_up(&found, &types);
         queries.extend(queries::lookup_plans(
             db,
             project,
@@ -1258,24 +1042,7 @@ impl Plan {
             &json_types,
             &looked_up,
         ));
-        // Each invitation the callables kept redeem (area 9, "Joining by an
-        // invitation"; chunk F3), run as a query is.
-        let redeemed: std::collections::BTreeSet<String> = found
-            .iter()
-            .flat_map(|(_, _, _, body)| {
-                body.calls()
-                    .map(|(_, callee)| callee.clone())
-                    .collect::<Vec<_>>()
-            })
-            .filter_map(|callee| match callee {
-                jadpo_graph::body::Callee::Entity { entity, operation }
-                    if operation == jadpo_check::policy::invitations::REDEEM =>
-                {
-                    Some(types.name(&entity).to_string())
-                }
-                _ => None,
-            })
-            .collect();
+        let redeemed = uses::redeemed(&found, &types);
         queries.extend(queries::redeem_plans(
             db,
             project,
@@ -1283,24 +1050,7 @@ impl Plan {
             &json_types,
             &redeemed,
         ));
-        // Every query a cache keeps, whether or not this deployable serves
-        // the routes that read it, since each write it runs clears them
-        // (area 5, "Caches"; chunk Q9): planned apart for a deployable,
-        // whose own plan keeps only what it reaches.
-        let is_cached =
-            |key: &Key| jadpo_check::caches::query_cache(db, project, key.name()).is_some();
-        let cached: Vec<queries::QueryPlan> = match pruning {
-            None => queries
-                .iter()
-                .filter(|query| is_cached(&query.key))
-                .cloned()
-                .collect(),
-            Some(_) => {
-                let mut scratch = types.clone();
-                let json = std::cell::RefCell::new(json_types.borrow().clone());
-                queries::plans(db, project, &mut scratch, &json, &is_cached).0
-            }
-        };
+        let cached = caches::cached_queries(db, project, pruning, &queries, &types, &json_types);
         let query_ids: HashMap<Key, u32> = queries
             .iter()
             .enumerate()
@@ -1363,28 +1113,7 @@ impl Plan {
         } else {
             Vec::new()
         };
-        // Each audited entity's entries are emitted as `AuditEntryRecorded`
-        // to its subscribers (area 16, "Sending audit entries elsewhere").
-        let audit_subscribers = audit::subscribers(db, project);
-        let erasure_creates = erasure_tests
-            .iter_mut()
-            .flat_map(|test| test.makes.iter_mut().map(|making| &mut making.create));
-        for plan in writes
-            .iter_mut()
-            .map(|write| &mut write.plan)
-            .chain(erasure_creates)
-        {
-            if let Some(audit) = &mut plan.audit {
-                audit.subscribers = audit_subscribers.clone();
-            }
-            for reached in plan
-                .cascades
-                .iter_mut()
-                .flat_map(|cascades| &mut cascades.reached)
-            {
-                reached.plan.subscribers = audit_subscribers.clone();
-            }
-        }
+        audit::attach_subscribers(db, project, &mut writes, &mut erasure_tests);
         let histories = audit::histories(db, project, &mut types, &json_types);
         let history_ids: HashMap<Key, u32> = histories
             .iter()
@@ -1394,28 +1123,8 @@ impl Plan {
         // Each person entity's `export` (area 15, "Export").
         // A deployable keeps only those its callables call, so it reads no
         // retention setting it has no use for.
-        let exported: std::collections::HashSet<Key> = bodies
-            .iter()
-            .flat_map(|(_, body)| body.calls())
-            .filter_map(|(_, callee)| match callee {
-                jadpo_graph::body::Callee::Entity { entity, operation }
-                    if operation == "export" =>
-                {
-                    Some(entity.clone())
-                }
-                _ => None,
-            })
-            .collect();
-        // A data request's export and erasure read the person's records
-        // whether or not the application's own code ever does (area 15).
-        let requested: Option<Key> = jadpo_check::privacy::privacy(db, project)
-            .takes_requests()
-            .then(|| {
-                let identity = jadpo_check::identity::identity(db, project);
-                let user = identity.variant(jadpo_std::http::PrincipalKind::User)?;
-                types.named(&user.entity)
-            })
-            .flatten();
+        let exported = uses::exported(&bodies);
+        let requested = export::requested(db, project, &types);
         let keep_export = |key: &Key| {
             pruning.is_none() || exported.contains(key) || requested.as_ref() == Some(key)
         };
@@ -1432,19 +1141,7 @@ impl Plan {
             .enumerate()
             .map(|(i, (key, _))| (key.clone(), i as u32))
             .collect();
-        // Each `Entity.field_upload()` its bodies call (area 16,
-        // "Uploading").
-        let wanted_uploads: std::collections::BTreeSet<(Key, String)> = bodies
-            .iter()
-            .flat_map(|(_, body)| body.calls())
-            .filter_map(|(_, callee)| match callee {
-                jadpo_graph::body::Callee::Entity { entity, operation } => {
-                    jadpo_std::files::upload_field(operation)
-                        .map(|field| (entity.clone(), field.to_string()))
-                }
-                _ => None,
-            })
-            .collect();
+        let wanted_uploads = uses::uploads(&bodies);
         let uploads = policy::uploads(db, project, &mut types, &json_types, &wanted_uploads);
         let upload_ids: HashMap<(Key, String), u32> = uploads
             .iter()
@@ -1459,65 +1156,12 @@ impl Plan {
                         .any(|(key, kind, ..)| *kind == Kind::Action && key.name() == action)
                 })
         });
-        // What each action that looks a person up is checked against as it
-        // starts, when its line names roles held in a record (chunk
-        // 10.13b).
-        let mut lookup_gates: HashMap<String, jadpo_std::policy::Gate> = HashMap::new();
-        for (key, kind, _, body) in &found {
-            let looks_up = *kind == Kind::Action
-                && body.calls().any(|(_, callee)| {
-                    matches!(callee, jadpo_graph::body::Callee::Entity { operation, .. }
-                        if jadpo_std::read::lookup_field(operation).is_some())
-                });
-            if !looks_up || gates.contains_key(key.name()) {
-                continue;
-            }
-            let params: Vec<TypeRef> = body
-                .params
-                .iter()
-                .map(|param| body.local(*param).ty.clone())
-                .collect();
-            if let Some(gate) =
-                policy::lookup_gate(db, project, &mut types, &json_types, key.name(), &params)
-            {
-                lookup_gates.insert(key.name().to_string(), gate);
-            }
-        }
+        let lookup_gates =
+            policy::lookup_gates(db, project, &mut types, &json_types, &found, &gates);
         let model = jadpo_check::data::data_model(db, project);
         // An entity's purge and retentions run where schedules run.
         let mut purges: Vec<PurgePlan> = if pruning.is_none_or(|pruning| pruning.runs().schedules) {
-            // Someone who signs in goes with their sign-in state, in the
-            // tables their store holds (area 15; chunks P2 and P4).
-            let sign_in = purge::sign_in_state(db, project);
-            // A record owning OAuth grants goes with them (chunk K12c).
-            let granting = writes::granting_entities(db, project);
-            let mut purges: Vec<PurgePlan> = model
-                .entities
-                .iter()
-                .flat_map(|entity| {
-                    purge::plans(model, entity, &setting_number, (&sign_in, &granting))
-                })
-                .collect();
-            // An event's or an email's field's retention clears the value
-            // in each store keeping an outbox (area 15; chunk P13).
-            let schema = jadpo_check::data::schema(db, project);
-            let outboxes: Vec<(String, bool)> = schema
-                .stores
-                .iter()
-                .filter(|(_, store)| store.tables.contains_key(jadpo_std::system::OUTBOX.table))
-                .map(|(name, store)| {
-                    (
-                        name.clone(),
-                        store
-                            .tables
-                            .contains_key(jadpo_std::system::PARKED_MESSAGES.table),
-                    )
-                })
-                .collect();
-            for found in jadpo_check::data::event_retention::event_retentions(db, project).iter() {
-                purges.extend(purge::event_field(found, &outboxes, &setting_number));
-            }
-            purges
+            purge::project_purges(db, project, model, &setting_number)
         } else {
             Vec::new()
         };
@@ -1558,35 +1202,7 @@ impl Plan {
                 .entries
                 .retain(|entry| used.prompts.contains(&entry.key));
         }
-        let prompt_fields: HashMap<String, (u32, Vec<TypeRef>)> = prompts
-            .entries
-            .iter()
-            .enumerate()
-            .filter_map(|(at, entry)| {
-                let node = graph.get(&jadpo_check::graph::registry(db, project).key(
-                    Kind::Prompt,
-                    &entry.key,
-                    None,
-                ))?;
-                let parent = node.parent.clone()?;
-                let fields = entry
-                    .fields
-                    .iter()
-                    .map(|field| {
-                        graph
-                            .nodes()
-                            .iter()
-                            .find(|child| {
-                                child.kind == Kind::Field
-                                    && child.parent.as_ref() == Some(&parent)
-                                    && child.name.rsplit('.').next() == Some(field.name.as_str())
-                            })
-                            .map_or(TypeRef::None, |child| TypeRef::Field(child.key.clone()))
-                    })
-                    .collect();
-                Some((entry.key.clone(), (at as u32, fields)))
-            })
-            .collect();
+        let prompt_fields = ai::prompt_fields(db, project, &graph, &prompts);
         // Every connection, with its driver and the targets it runs on
         // (area 11; chunk 8.1d), and each provider operation's number, which
         // a call's site names it by (chunk 8.1d2).
@@ -1620,409 +1236,67 @@ impl Plan {
             }
             number
         };
-        let mut callables = Vec::with_capacity(found.len());
-        // The dev and test section (chunk 8.1e): each test's key, and
-        // what each test gives itself.
-        let mut testing = jadpo_std::testing::TestingPlan::default();
-        // Each callable's number by its key, but a test's.
-        let mut keyed: BTreeMap<String, u32> = BTreeMap::new();
-        // What the runtime keeps for an action with several changing calls
-        // (area 12; chunk 7.5b).
-        let record_plans = jadpo_check::types::record_plans(db, project);
-        // The stores each action and fixture writes (area 6).
-        let written = jadpo_check::types::written_stores(db, project);
-        // Each `batches.each` call, as its site decodes it (area 12).
-        let mut batch_sites: Vec<sites::BatchSite> = Vec::new();
-        for (key, kind, file, body) in found {
-            let node = graph.get(&key);
-            let name = node.map_or(key.name(), |node| node.name.as_str());
-            let backfill = backfill_lines.get(&key);
-            let label = match (kind, backfill) {
-                (_, Some((field, _))) => format!("backfill {field}"),
-                // An email's template: `email accounts.WelcomeEmail html`.
-                _ if node.is_none() && key.name().starts_with("email ") => key.name().to_string(),
-                (Kind::Test, _) => format!("test \"{name}\""),
-                (kind, _) => format!("{} {name}", kind.word()),
-            };
-            let line = node
-                .and_then(|node| node.place.as_ref())
-                .map_or(backfill.map_or(1, |(_, line)| *line), |place| place.lines.0);
-            let isolation = node.and_then(|node| node.isolation()).unwrap_or_default();
-            let text = files.get(&file).map(String::as_str).unwrap_or_default();
-            let entity = |key: &Key| entity_ids.get(key).copied();
-            let history = |key: &Key| history_ids.get(key).copied();
-            let export = |key: &Key| export_ids.get(key).copied();
-            let upload =
-                |key: &Key, field: &str| upload_ids.get(&(key.clone(), field.to_string())).copied();
-            let write = |site: u32| write_ids.get(&(key.clone(), site)).copied();
-            let sites = sites::Decoder {
-                types: &mut types,
-                constants: &mut constants,
+        let prompt = |key: &str| {
+            let fields = prompt_fields.get(key).cloned();
+            if fields.is_none()
+                && let Some(pruning) = pruning
+                && every_prompt.contains(key)
+            {
+                pruning.unkept(format!("the prompt `{key}`"));
+            }
+            fields
+        };
+        let callables::Planned {
+            callables,
+            mut testing,
+            keyed,
+            batch_sites,
+        } = callables::plans(
+            db,
+            project,
+            &graph,
+            found,
+            &callables::Numbers {
                 callable: &callable_number,
+                by_key: &by_key,
                 query: &query_number,
-                entity: &entity,
-                history: &history,
-                export: &export,
-                upload: &upload,
-                write: &write,
+                entity_ids: &entity_ids,
+                history_ids: &history_ids,
+                export_ids: &export_ids,
+                upload_ids: &upload_ids,
+                write_ids: &write_ids,
                 setting: &setting_of,
-                flag: &|key: &Key| flags::number(db, project, key.name()),
-                json: &mut json_types,
-                prompt: &|key: &str| {
-                    let fields = prompt_fields.get(key).cloned();
-                    if fields.is_none()
-                        && let Some(pruning) = pruning
-                        && every_prompt.contains(key)
-                    {
-                        pruning.unkept(format!("the prompt `{key}`"));
-                    }
-                    fields
-                },
-                schema: &|ty: &TypeRef| {
-                    jadpo_check::ai::schema(
-                        &graph,
-                        jadpo_check::locales::locales(db, project).plan.as_ref(),
-                        ty,
-                    )
-                },
-                starter: &key,
-                batches: &mut batch_sites,
-                called: &|connection: &str, operation: &str| called(&file, connection, operation),
-            }
-            .body(&body, text);
-            let gate = (kind == Kind::Action)
-                .then(|| gates.get(key.name()).cloned())
-                .flatten()
-                .or_else(|| {
-                    // An action looking a person up is checked as it starts,
-                    // in the record its line's role is held in (chunk
-                    // 10.13b).
-                    (kind == Kind::Action)
-                        .then(|| lookup_gates.get(key.name()).cloned())
-                        .flatten()
-                });
-            let caller = body
-                .params
-                .iter()
-                .position(|param| {
-                    body.locals
-                        .get(param.0 as usize)
-                        .is_some_and(|local| holds_caller(&local.ty))
-                })
-                .and_then(|at| u32::try_from(at).ok());
-            let settings: Vec<(u32, String)> = overrides
-                .get(&key)
-                .into_iter()
-                .flatten()
-                .filter_map(|(name, text)| {
-                    let at = setting_ids.get(&config::key(
-                        jadpo_check::graph::registry(db, project),
-                        name,
-                    ))?;
-                    Some((*at, text.clone()))
-                })
-                .collect();
-            let clock = clocks.get(&key).copied();
-            let given_flags = test_flags.get(&key).cloned().unwrap_or_default();
-            let number = u32::try_from(callables.len()).unwrap_or(u32::MAX);
-            if kind == Kind::Test {
-                testing.tests.insert(key.as_str().to_string(), number);
-                if !settings.is_empty() || clock.is_some() || !given_flags.is_empty() {
-                    testing.setups.insert(
-                        number,
-                        jadpo_std::testing::TestSetup {
-                            settings,
-                            clock,
-                            flags: given_flags,
-                        },
-                    );
-                }
-            } else {
-                keyed.insert(key.as_str().to_string(), number);
-            }
-            let outbox = (kind == Kind::Action)
-                .then(|| jadpo_check::events::outbox_store(db, project, key.name()))
-                .flatten();
-            let record = record_plans.get(&key).cloned();
-            // Where its transaction is (area 6, "One store per action";
-            // chunk Q5): the store it writes, else its outbox's or its
-            // record's, so a read of any other store runs outside it.
-            let store = matches!(kind, Kind::Action | Kind::Fixture)
-                .then(|| {
-                    written
-                        .get(key.name())
-                        .and_then(|stores| stores.keys().next().cloned())
-                        .or_else(|| outbox.clone())
-                        .or_else(|| record.as_ref().map(|record| record.store.clone()))
-                })
-                .flatten();
-            let paths = jadpo_graph::paths::number(&body);
-            let digest = graph
-                .get(&key)
-                .and_then(|node| node.digest.as_ref())
-                .map(jadpo_graph::Digest::short)
-                .unwrap_or_default();
-            let shape = jadpo_graph::flow::shape(
-                &body,
-                &paths,
-                &|callee: &Key| by_key.get(callee).copied(),
-                jadpo_graph::flow::identity(&key, &digest),
-            );
-            callables.push(CallablePlan {
-                outbox,
-                store,
-                record,
-                key,
-                kind,
-                file,
-                label,
-                line,
-                paths,
-                shape,
-                body,
-                sites,
-                isolation,
-                gate,
-                caller,
-            });
-        }
+                setting_ids: &setting_ids,
+                prompt: &prompt,
+                called: &called,
+            },
+            &callables::Given {
+                files: &files,
+                backfill_lines: &backfills.lines,
+                gates: &gates,
+                lookup_gates: &lookup_gates,
+                overrides: &overrides,
+                clocks: &clocks,
+                test_flags: &test_flags,
+            },
+            &mut types,
+            &mut constants,
+            &mut json_types,
+        );
         // Each batch's run: the query it walks, the store it is kept in and
         // the level its batches begin their transactions at, repeatable
         // read when an action it calls loads a record (area 12).
-        let mut batches: Vec<jadpo_std::batch::BatchPlan> = Vec::new();
-        let mut batch_numbers: Vec<Option<u32>> = Vec::new();
-        let run_stores = jadpo_check::types::file_run_stores(db, project);
-        // An action that makes outside calls runs each item, and
-        // `finished:`, as a batch of its own (area 12, chunk 7.4b).
-        let outside = jadpo_check::types::outside_calls(db, project);
-        let calling =
-            |(key, call): (Key, jadpo_std::batch::BatchCall)| jadpo_std::batch::BatchCall {
-                calls: outside
-                    .get(&key)
-                    .is_some_and(|outside| outside.calls.is_some()),
-                ..call
-            };
-        for plan in batch_sites.into_iter().map(|site| {
-            // A query's pages, kept in its store; or a file's rows, kept
-            // where the run's actions write (chunk 6.4b).
-            let (from, store) = match (&site.file, &site.listed) {
-                (_, Some(listed)) => (
-                    jadpo_std::batch::BatchFrom::Listed(listed.clone()),
-                    run_stores.get(&site.starter).cloned().flatten()?,
-                ),
-                (Some((format, row, ty)), None) => (
-                    jadpo_std::batch::BatchFrom::File(jadpo_std::batch::FileRows {
-                        format: *format,
-                        row: *row,
-                        columns: row_columns(db, project, ty),
-                        items_at: site.items_at.clone(),
-                        max_unpacked: site.max_unpacked,
-                        encoding: site.encoding,
-                    }),
-                    run_stores.get(&site.starter).cloned().flatten()?,
-                ),
-                (None, None) => {
-                    let read = queries.get(site.query? as usize)?.read.clone();
-                    let store = read.store.clone();
-                    (jadpo_std::batch::BatchFrom::Query(Box::new(read)), store)
-                }
-            };
-            // `each:` calls an action, or gives a writer's row (chunk
-            // 6.4b2).
-            let (each, to) = match &site.write {
-                Some(write) => (
-                    jadpo_std::batch::BatchEach::Row(write.each.clone()),
-                    Some(jadpo_std::batch::FileWrite {
-                        format: write.format,
-                        store: write.store.clone(),
-                        row: write.row,
-                        columns: row_columns(db, project, &write.row_ty),
-                        name: write.name,
-                        csv_format: write.csv_format,
-                    }),
-                ),
-                None => (
-                    jadpo_std::batch::BatchEach::Action(calling(site.each.clone()?)),
-                    None,
-                ),
-            };
-            let isolation = [&site.each, &site.finished]
-                .into_iter()
-                .flatten()
-                .map(|(key, _)| {
-                    graph
-                        .get(key)
-                        .and_then(|node| node.isolation())
-                        .unwrap_or_default()
-                })
-                .max()
-                .unwrap_or(Isolation::ReadCommitted);
-            // A provider's list whose `each:` action makes outside calls
-            // keeps its place by its items' `id`s rather than by its next
-            // page's cursor (chunk J6), so a deploy that makes `each:`
-            // start or stop calling out changes what a run's position
-            // means, and ends a run started the other way.
-            let shape = match (&from, &each) {
-                (
-                    jadpo_std::batch::BatchFrom::Listed(_),
-                    jadpo_std::batch::BatchEach::Action(call),
-                ) if call.calls => format!("{} item by id", site.shape),
-                _ => site.shape,
-            };
-            Some(jadpo_std::batch::BatchPlan {
-                name: site.name,
-                shape,
-                store,
-                isolation,
-                from,
-                captured: site.captured,
-                from_args: site.from_args,
-                each,
-                to,
-                finished: site.finished.map(calling),
-                key: site.key,
-                tenant: jadpo_check::batches::run_tenant(
-                    db,
-                    project,
-                    &site.saved_types,
-                    site.key_type.as_ref(),
-                ),
-            })
-        }) {
-            // A call whose query or action has no plan is refused by the
-            // checker; its site finds no batch.
-            batch_numbers.push(plan.map(|plan| {
-                batches.push(plan);
-                (batches.len() - 1) as u32
-            }));
-        }
-        // Each event type, numbered after every other so their numbers
-        // don't move: the outbox keeps its payload as the type's contract
-        // JSON, written and read by its codec (area 12; chunk 5.9b). No
-        // job takes arguments yet (a schedule's `run:` takes none); a
-        // batch's saved values were numbered with its site (chunk 6.4).
-        let events = event_types(&graph)
-            .into_iter()
-            .filter(|key| used.as_ref().is_none_or(|used| used.events.contains(key)))
-            .map(|key| {
-                let ty = TypeRef::Node(key.clone());
-                let number = match json_types.iter().position(|known| *known == ty) {
-                    Some(at) => at,
-                    None => {
-                        json_types.push(ty);
-                        json_types.len() - 1
-                    }
-                };
-                jadpo_std::http::EventJson {
-                    key: key.as_str().to_string(),
-                    number: u32::try_from(number).unwrap_or(u32::MAX),
-                }
-            })
-            .collect();
-        // Each structured field the latest migration reads or writes as
-        // JSON, by its field's type, as a query reads it (chunk 5.9c).
-        let mut migration_json = Vec::new();
-        if with_backfills {
-            for stored in jadpo_check::data::migrations::stored_json_fields(db, project) {
-                let Some(id) =
-                    graph.named(Kind::Field, &format!("{}.{}", stored.entity, stored.name))
-                else {
-                    continue;
-                };
-                let mut ty = TypeRef::Field(graph.node(id).key.clone());
-                // By the names born with, as its column stores it (area 5).
-                if let Some(field) = jadpo_check::data::data_model(db, project)
-                    .entity(&stored.entity)
-                    .and_then(|entity| entity.fields.iter().find(|f| f.name == stored.name))
-                {
-                    ty = crate::queries::stored_json(field, ty);
-                }
-                let number = match json_types.iter().position(|known| *known == ty) {
-                    Some(at) => at,
-                    None => {
-                        json_types.push(ty);
-                        json_types.len() - 1
-                    }
-                };
-                migration_json.push(MigrationJson {
-                    migration: stored.migration,
-                    field: stored.field,
-                    number: u32::try_from(number).unwrap_or(u32::MAX),
-                });
-            }
-            // A swapped type inside a value kept as JSON is written, once
-            // converted, by the standard type's own codec (chunk Q19).
-            for backfill in backfills.iter_mut() {
-                if let Some(jadpo_std::migration::Swap {
-                    standard,
-                    held: jadpo_std::migration::Held::Inside { number, .. },
-                    ..
-                }) = &mut backfill.swap
-                {
-                    let ty = TypeRef::Std(standard.clone(), Vec::new());
-                    let at = match json_types.iter().position(|known| *known == ty) {
-                        Some(at) => at,
-                        None => {
-                            json_types.push(ty);
-                            json_types.len() - 1
-                        }
-                    };
-                    *number = u32::try_from(at).unwrap_or(u32::MAX);
-                }
-            }
-            // A field kept as JSON that a backfill in Jadpo reads, by its
-            // field's type, as a query reads it (chunk Q3b).
-            let model = jadpo_check::data::data_model(db, project);
-            for ((backfill, (entity, _)), names) in backfills
-                .iter_mut()
-                .zip(&backfill_fields)
-                .zip(&backfill_reads)
-            {
-                let mut names = names.iter();
-                for column in backfill.reads.iter_mut() {
-                    if matches!(column, jadpo_std::read::Column::Part) {
-                        continue;
-                    }
-                    let name = names.next().cloned().flatten();
-                    let jadpo_std::read::Column::Json(number) = column else {
-                        continue;
-                    };
-                    let Some(name) = name else {
-                        continue;
-                    };
-                    let Some(id) = graph.named(Kind::Field, &format!("{entity}.{name}")) else {
-                        continue;
-                    };
-                    let mut ty = TypeRef::Field(graph.node(id).key.clone());
-                    if let Some(field) = model
-                        .entity(entity)
-                        .and_then(|e| e.fields.iter().find(|f| f.name == name))
-                    {
-                        ty = crate::queries::stored_json(field, ty);
-                    }
-                    let at = match json_types.iter().position(|known| *known == ty) {
-                        Some(at) => at,
-                        None => {
-                            json_types.push(ty);
-                            json_types.len() - 1
-                        }
-                    };
-                    *number = u32::try_from(at).unwrap_or(u32::MAX);
-                }
-            }
-        }
+        let (batches, batch_numbers) = batches::plans(db, project, &graph, &queries, batch_sites);
+        let events = event_jsons(&graph, used.as_ref(), &mut json_types);
+        let migration_json = backfills::migration_json(
+            db,
+            project,
+            &graph,
+            with_backfills,
+            &mut backfills,
+            &mut json_types,
+        );
         // Each provider operation's input and output (area 11, chunk 7.2c).
-        // A deployable keeps a recording of nothing, and the webhooks, polls
-        // and queues only where it serves or runs them (chunk 8.1o3).
-        let parts = match pruning {
-            Some(pruning) => providers::Parts {
-                recordings: false,
-                webhooks: pruning.keep.serves(jadpo_check::webhooks::DEFAULT_PREFIX),
-                polls: pruning.runs().schedules,
-                queues: pruning.runs().subscribers,
-            },
-            None => providers::Parts::EVERY,
-        };
         let (providers, recordings) = providers::plan(
             db,
             project,
@@ -2031,7 +1305,7 @@ impl Plan {
             &mut json_types,
             &connections,
             &numbering,
-            parts,
+            providers::parts(pruning),
         );
         // What `jadpo call` reads each query's and action's arguments and
         // writes its result with (chunk E0d), in a plan built for it.
@@ -2044,41 +1318,14 @@ impl Plan {
         json.events = events;
         let mut routes =
             routes::table(db, project, &mut types, &callable_number, &queries, pruning);
-        // A bulk email's unsubscribe checks its token against the key
-        // `bulk: { signing_key: }` reads (chunk L2e).
-        let bulk_key = jadpo_check::emails::settings(db, project)
-            .bulk
-            .as_ref()
-            .and_then(|bulk| bulk.signing_key.as_deref())
-            .and_then(setting_number);
-        for route in &mut routes.routes {
-            if let jadpo_std::http::Run::Unsubscribe { key, .. } = &mut route.run {
-                *key = bulk_key;
-            }
-        }
-        // How a route's bot check is made through its connection's package
-        // (area 16, "Bot protection"; chunk C5), where a route is checked.
-        if routes.routes.iter().any(|route| route.bot_check) {
-            routes.bot_check = jadpo_check::bot_check::model(db, project)
-                .as_ref()
-                .and_then(|model| bot_check_plan(model, &numbering, &setting_number));
-        }
-        // `GET <prefix>/flags` answers a tenant's flags only to its
-        // members (chunk B17).
-        if jadpo_check::flags::flags(db, project)
-            .flags
-            .iter()
-            .any(|flag| flag.client && flag.by_tenant)
-        {
-            // Its statement reads no JSON, so it numbers no JSON type.
-            let no_json = std::cell::RefCell::new(Vec::new());
-            let member = policy::tenant_member(db, project, &mut types, &no_json);
-            for route in &mut routes.routes {
-                if let jadpo_std::http::Run::Flags { member: held, .. } = &mut route.run {
-                    held.clone_from(&member);
-                }
-            }
-        }
+        serving::finish_routes(
+            db,
+            project,
+            &mut types,
+            &mut routes,
+            &numbering,
+            &setting_number,
+        );
         // What each committed change clears, from every cache the
         // application keeps (area 5, "Caches"; chunk Q9).
         let tables = caches::Tables::of(db, project);
@@ -2097,86 +1344,15 @@ impl Plan {
             purge.clears = caching.of_purge(purge);
         }
         routes.identity = identity;
-        // A grant's tokens are sealed with the key `grants: {
-        // encryption_key: }` reads (chunk K12).
-        if let Some(grants) = routes
-            .identity
-            .as_mut()
-            .and_then(|identity| identity.grants.as_mut())
-        {
-            grants.encryption_key = jadpo_check::grants::grants(db, project)
-                .key
-                .as_deref()
-                .and_then(setting_number);
-        }
-        // A deployable keeps a method's signing key only where an API it
-        // serves takes that method, and the browser session's origin only
-        // where one takes browser sessions, whose cookie writes it checks
-        // and whose passkey and magic-link routes it serves (chunk 8.4c):
-        // one serving none starts without them. Who signs in stays, for
-        // the credentials an action issues.
-        if pruning.is_some()
-            && let Some(identity) = routes.identity.as_mut()
-        {
-            let taken = |method: jadpo_std::AuthenticationMethod| {
-                routes.apis.iter().any(|api| api.methods.contains(&method))
-            };
-            identity.signing_keys.retain(|(method, _)| taken(*method));
-            if !taken(jadpo_std::AuthenticationMethod::ExternalToken) {
-                identity.external_token = None;
-            }
-            if !taken(jadpo_std::AuthenticationMethod::BrowserSession) {
-                // A passkey's answer is checked against the origin, so a
-                // route a person confirms with one keeps it (chunk R1).
-                if !routes.routes.iter().any(|route| route.confirm) {
-                    identity.origin = None;
-                }
-                identity.providers = None;
-            }
-        }
-        // Who may make a data request for someone else (area 15, "Made by
-        // staff"), as its line under `actions:` says.
-        if let Some(privacy) = routes
-            .identity
-            .as_mut()
-            .and_then(|identity| identity.privacy.as_mut())
-        {
-            privacy.create_request = gates.get(jadpo_std::http::PRIVACY_CREATE_REQUEST).cloned();
-        }
-        // The action `on_first_sign_in:` names, by its callable's number
-        // (area 8, "A person the app has not seen"), where a deployable
-        // keeps it: one that serves no API redeems no link and signs no
-        // external token in.
-        if let Some(identity) = routes.identity.as_mut()
-            && let Some(name) = &jadpo_check::identity::first_sign_in_action(db, project).0
-        {
-            let lookup = jadpo_check::lookups::Lookup::new(db, project);
-            let number = jadpo_check::graph::declaration_key(&lookup, name)
-                .filter(|key| {
-                    pruning.is_none_or(|pruning| {
-                        pruning.keep.callables.contains(key)
-                            || pruning
-                                .keep
-                                .serves
-                                .iter()
-                                .any(|api| api != jadpo_check::webhooks::DEFAULT_PREFIX)
-                    })
-                })
-                .and_then(|key| callable_number(&key));
-            if let Some(magic) = identity.magic_links.as_mut() {
-                magic.first_sign_in = number;
-            }
-            if let Some(first) = identity
-                .external_token
-                .as_mut()
-                .and_then(|external| external.first_sign_in.as_mut())
-            {
-                first.action = number;
-            }
-            if let Some(providers) = identity.providers.as_mut() {
-                providers.first_sign_in.action = number;
-            }
-        }
+        serving::finish_identity(
+            db,
+            project,
+            &mut routes,
+            &gates,
+            pruning,
+            &callable_number,
+            &setting_number,
+        );
         let running = pruning.is_none_or(|pruning| pruning.runs().subscribers);
         let mut events = events_plan(
             db,
@@ -2193,22 +1369,7 @@ impl Plan {
         // Each store's share of an erasure clears everything every cache
         // holds (area 15, "What erasure reaches"; chunk Q9).
         events.erasure.clears = caching.everything();
-        // Where the log is served to a backup service's own key, and the
-        // setting that key is (area 15, "What a backup service reads";
-        // chunk O5).
-        let privacy = jadpo_check::privacy::privacy(db, project);
-        events.erasure.reader = events
-            .erasure
-            .log
-            .as_ref()
-            .and(privacy.reader.as_deref())
-            .zip(privacy.reader_path())
-            .and_then(|(name, path)| {
-                Some(jadpo_std::erasure::LogReader {
-                    path,
-                    key: setting_number(name)?,
-                })
-            });
+        events.erasure.reader = erasure_reader(db, project, &events.erasure, &setting_number);
         let schedules = schedules_plan(
             db,
             project,
@@ -2228,164 +1389,9 @@ impl Plan {
         routes.client_address = jadpo_check::client_address::client_address(db, project)
             .plan
             .clone();
-        // Numbered from every limit the app writes, so a limit has one
-        // namespace in every deployable; each keeps the bindings its own
-        // routes count, and those of the default limits.
-        routes.rate_limits = jadpo_check::rate_limits::store_plan(db, project).map(|mut store| {
-            let counted: Vec<jadpo_std::http::RateLimit> = routes
-                .routes
-                .iter()
-                .filter_map(|route| route.rate_limit.as_ref()?.own().map(|own| own.limit))
-                .chain(jadpo_std::http::COUNTED_LIMITS)
-                .collect();
-            store
-                .bindings
-                .retain(|binding| counted.contains(&binding.limit));
-            store
-        });
-        // The connection `ai:` names, its address and its models (area 21;
-        // chunk 5.5v3).
-        // A deployable keeps it only when it reaches the model (chunk
-        // 8.1o3).
-        let asks_a_model = jadpo_check::ai::settings(db, project)
-            .connection
-            .as_ref()
-            .is_some_and(|name| {
-                pruning.is_none_or(|pruning| pruning.keep.connections.contains(name))
-            });
-        let ai = if !asks_a_model {
-            None
-        } else {
-            let settings = jadpo_check::ai::settings(db, project);
-            let connections = jadpo_check::ai::model_connections(db, project);
-            let number = &setting_number;
-            // What its calls may spend, and where that is counted
-            // (chunk 5.5v5).
-            let limits = settings.limits.store.as_ref().and_then(|store| {
-                Some(jadpo_std::ai::AiLimits {
-                    store: store.clone(),
-                    per_request: settings.limits.per_request,
-                    per_day: settings.limits.per_day?,
-                    cost: match &settings.limits.cost {
-                        Some(setting) => Some(number(setting)?),
-                        None => None,
-                    },
-                    per_caller_per_day: settings.limits.per_caller_per_day,
-                })
-            });
-            // The prices it sets for its models (chunk 5.5v7).
-            let prices: Vec<jadpo_std::ai::AiPriceSetting> = settings
-                .prices
-                .iter()
-                .filter_map(|price| {
-                    Some(jadpo_std::ai::AiPriceSetting {
-                        model: price.model.clone(),
-                        input: number(&price.input)?,
-                        cached: match &price.cached {
-                            Some(setting) => Some(number(setting)?),
-                            None => None,
-                        },
-                        output: number(&price.output)?,
-                    })
-                })
-                .collect();
-            // The prompts whose calls are kept, and where (chunk K6).
-            let keep = kept_in(db, project).and_then(|store| {
-                let read = settings.keep.as_ref()?;
-                Some(jadpo_std::ai::AiKeep {
-                    prompts: read.prompts.clone(),
-                    store,
-                    keep_ms: read.keep_ms?,
-                })
-            });
-            settings.connection.as_ref().and_then(|name| {
-                let models = settings
-                    .models
-                    .iter()
-                    .filter_map(|(model, setting)| Some((model.clone(), number(setting)?)))
-                    .collect();
-                if let Some(connection) = connections.list.iter().find(|found| found.name == *name)
-                {
-                    let url = match connection.url.as_ref()? {
-                        jadpo_check::ai::ModelUrl::Setting(setting) => {
-                            jadpo_std::ai::AiUrl::Setting(number(setting)?)
-                        }
-                        jadpo_check::ai::ModelUrl::Written(text) => {
-                            jadpo_std::ai::AiUrl::Written(text.clone())
-                        }
-                    };
-                    return Some(jadpo_std::ai::AiPlan {
-                        connection: name.clone(),
-                        driver: jadpo_std::ai::AiDriver::OpenAiCompatible(url),
-                        models,
-                        schema: jadpo_std::ai::SchemaMode::StrictSubset,
-                        limits,
-                        prices,
-                        keep: keep.clone(),
-                    });
-                }
-                // A package filling `ai` (chunk 5.5v3b).
-                let connection = jadpo_check::connections::package_connections(db, project)
-                    .connections
-                    .iter()
-                    .find(|found| found.name == *name)?;
-                let mapping = jadpo_check::ai_mapping::mappings(db, project)
-                    .of
-                    .get(&connection.folder)?;
-                let called =
-                    |operation: &str| numbering.number(name, operation).unwrap_or(u32::MAX);
-                let package = ai_package(mapping, connection, &number, &called)?;
-                Some(jadpo_std::ai::AiPlan {
-                    connection: name.clone(),
-                    driver: jadpo_std::ai::AiDriver::Package(Box::new(package)),
-                    models,
-                    schema: mapping.schema,
-                    limits,
-                    prices,
-                    keep: keep.clone(),
-                })
-            })
-        };
-        // Every recording of a prompt's answer (chunk 5.5v4), decoded by
-        // `jadpo test` through each type the prompt's calls ask for.
-        let prompt_recordings = {
-            let analysis = jadpo_check::prompts::analysis(db, project);
-            jadpo_check::prompt_recordings::recordings(db, project)
-                .iter()
-                .filter_map(|found| {
-                    let text = found.text.clone().ok()?;
-                    let beside =
-                        jadpo_check::prompt_recordings::beside_its_prompt(db, project, found);
-                    let mut answers: Vec<u32> = Vec::new();
-                    for callable in &callables {
-                        for site in &callable.sites {
-                            if let Decoded::Generate(generate) = &site.decoded
-                                && generate.prompt == found.prompt
-                                && !answers.contains(&generate.answer)
-                            {
-                                answers.push(generate.answer);
-                            }
-                        }
-                    }
-                    Some(jadpo_std::embed::PromptRecording {
-                        file: found.file.clone(),
-                        prompt: found.prompt.clone(),
-                        name: found.name.clone(),
-                        version: beside
-                            .then(|| analysis.prompt(&found.prompt))
-                            .flatten()
-                            .and_then(|facts| {
-                                facts
-                                    .digest
-                                    .as_ref()
-                                    .map(|digest| format!("{}@{digest}", facts.key))
-                            }),
-                        answers,
-                        text,
-                    })
-                })
-                .collect()
-        };
+        routes.rate_limits = serving::rate_limits(db, project, &routes);
+        let ai = ai::plan(db, project, pruning, &setting_number, &numbering);
+        let prompt_recordings = ai::prompt_recordings(db, project, &callables);
         testing.operation_recordings = recordings.operations;
         testing.recorded = recordings.recorded;
         testing.prompt_recordings = prompt_recordings;
@@ -2394,28 +1400,7 @@ impl Plan {
         // What a recording of a failing request keeps only as a keyed
         // hash (area 17, "Replaying a production request"; chunk E1b).
         routes.personal.types = personal_types(db, project, &shapes);
-        // What compiled code's sites name by number (chunk 8.1f): each
-        // outside call's site, numbered in callable and site order.
-        let mut calls = Vec::new();
-        let mut call_numbers = HashMap::new();
-        for (number, callable) in callables.iter().enumerate() {
-            for (at, site) in callable.sites.iter().enumerate() {
-                use jadpo_std::compiled::CallPlan;
-                let call = match &site.decoded {
-                    Decoded::Provider(call) => CallPlan::Provider(call.clone()),
-                    Decoded::Generate(generate) => CallPlan::Generate((**generate).clone()),
-                    Decoded::Stream(stream) => CallPlan::Stream((**stream).clone()),
-                    Decoded::Embed(embed) => CallPlan::Embed((**embed).clone()),
-                    _ => continue,
-                };
-                let key = (
-                    u32::try_from(number).unwrap_or(u32::MAX),
-                    u32::try_from(at).unwrap_or(u32::MAX),
-                );
-                call_numbers.insert(key, u32::try_from(calls.len()).unwrap_or(u32::MAX));
-                calls.push(call);
-            }
-        }
+        let (calls, call_numbers) = compiled::calls(&callables);
         let sites = jadpo_std::compiled::SitesPlan {
             constants: constants.clone(),
             queries: queries.iter().map(|query| query.read.clone()).collect(),
@@ -2426,25 +1411,7 @@ impl Plan {
             exports: exports.iter().map(|(_, plan)| plan.clone()).collect(),
             uploads: uploads.iter().map(|(_, plan)| plan.clone()).collect(),
         };
-        // What the boundary needs of each action and fixture.
-        let actions = callables
-            .iter()
-            .enumerate()
-            .filter(|(_, callable)| callable.is_action())
-            .map(|(number, callable)| {
-                (
-                    u32::try_from(number).unwrap_or(u32::MAX),
-                    jadpo_std::compiled::ActionPlan {
-                        key: callable.key.as_str().to_string(),
-                        isolation: callable.isolation,
-                        gate: callable.gate.clone(),
-                        outbox: callable.outbox.clone(),
-                        store: callable.store.clone(),
-                        record: callable.record.clone(),
-                    },
-                )
-            })
-            .collect();
+        let actions = compiled::actions(&callables);
         // The connection `documents:` names and its package's mapping
         // (chunk C6b), which a deployable keeps only when it reaches it.
         let documents = documents::plan(db, project, &numbering, &setting_number).filter(|plan| {
@@ -2501,7 +1468,7 @@ impl Plan {
             exports,
             uploads,
             runtime: Arc::new(runtime),
-            backfills,
+            backfills: backfills.plans,
             migration_json,
             batch_numbers,
             steps_key,
@@ -2933,6 +1900,94 @@ impl Plan {
                 }
         })
     }
+}
+
+/// The type plans of `project`: each rule across an object's fields,
+/// whose body the type's validator runs (area 2, "Rules across fields"),
+/// and every provider package's types reading its provider's answers, a
+/// package with no connection's too, whose recordings `jadpo package
+/// check` decodes (chunk 5.5v7).
+fn project_types(db: &dyn Db, project: Project, graph: &Arc<jadpo_graph::Graph>) -> Types {
+    let mut rule_bodies = HashMap::new();
+    for &file in project.files(db) {
+        for callable in jadpo_check::types::rule_callables(db, file) {
+            let checked = typed_body(db, project, callable);
+            if let Some(key) = checked.key.clone() {
+                rule_bodies.insert(key, Arc::clone(&checked.body));
+            }
+        }
+    }
+    Types::new(Arc::clone(graph), rule_bodies)
+        .with_providers(
+            jadpo_check::surface::homes(db, project)
+                .into_values()
+                .filter(|home| jadpo_check::connections::reach(db, project, home).is_some())
+                .map(|home| home.folder)
+                .collect(),
+        )
+        .with_sign_in_providers(jadpo_check::sign_in_providers::declared(db, project).clone())
+        .with_hashed_failure_fields(
+            jadpo_check::policy::flow::exits::failure_fields_holding(db, project).clone(),
+        )
+}
+
+/// The place of `ty` in the JSON table's types, added at the end when
+/// it isn't there yet.
+fn json_number(json_types: &mut Vec<TypeRef>, ty: TypeRef) -> usize {
+    match json_types.iter().position(|known| *known == ty) {
+        Some(at) => at,
+        None => {
+            json_types.push(ty);
+            json_types.len() - 1
+        }
+    }
+}
+
+/// Each event type, numbered after every other so their numbers don't
+/// move: the outbox keeps its payload as the type's contract JSON,
+/// written and read by its codec (area 12; chunk 5.9b), and a deployable
+/// numbers only those it emits and hears. No job takes arguments yet (a
+/// schedule's `run:` takes none); a batch's saved values were numbered
+/// with its site (chunk 6.4).
+fn event_jsons(
+    graph: &jadpo_graph::Graph,
+    used: Option<&deployable::Used>,
+    json_types: &mut Vec<TypeRef>,
+) -> Vec<jadpo_std::http::EventJson> {
+    event_types(graph)
+        .into_iter()
+        .filter(|key| used.is_none_or(|used| used.events.contains(key)))
+        .map(|key| {
+            let number = json_number(json_types, TypeRef::Node(key.clone()));
+            jadpo_std::http::EventJson {
+                key: key.as_str().to_string(),
+                number: u32::try_from(number).unwrap_or(u32::MAX),
+            }
+        })
+        .collect()
+}
+
+/// Where the erasure log is served to a backup service's own key, and
+/// the setting that key is (area 15, "What a backup service reads";
+/// chunk O5), when `erasure` keeps a log.
+fn erasure_reader(
+    db: &dyn Db,
+    project: Project,
+    erasure: &jadpo_std::erasure::ErasurePlan,
+    setting_number: &dyn Fn(&str) -> Option<u32>,
+) -> Option<jadpo_std::erasure::LogReader> {
+    let privacy = jadpo_check::privacy::privacy(db, project);
+    erasure
+        .log
+        .as_ref()
+        .and(privacy.reader.as_deref())
+        .zip(privacy.reader_path())
+        .and_then(|(name, path)| {
+            Some(jadpo_std::erasure::LogReader {
+                path,
+                key: setting_number(name)?,
+            })
+        })
 }
 
 /// The column each of a file row type's fields is read from, in its
