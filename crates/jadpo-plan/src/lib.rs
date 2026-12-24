@@ -722,6 +722,8 @@ fn schedules_plan(
                 Some((store, keep.keep_ms?))
             }),
         trigger: jadpo_check::schedules::schedules_settings(db, project).trigger,
+        // Worked out once the rest of the plan is, in `Plan::build_with`.
+        unhurried: false,
     }
 }
 
@@ -2451,6 +2453,21 @@ impl Plan {
             pruning.is_none_or(|pruning| pruning.keep.connections.contains(&plan.connection))
         });
         let flags = flags::plan(db, project, &mut types);
+        // Whether the tick has work that can't wait a minute, where this
+        // deployable runs it: deliveries to sweep and retry, and grants to
+        // revoke, where it runs the subscribers; batch runs to pick up
+        // again and polls, where it runs the schedules. Without any, it
+        // ticks only as often as its schedules fall due (area 12, "The
+        // tick"; jadpo-dev/jadpo#768).
+        let mut schedules = schedules;
+        let runs = pruning.map_or(jadpo_std::Runs::EVERYTHING, |pruning| pruning.runs());
+        let delivers = !events.subscribers.is_empty()
+            || routes
+                .identity
+                .as_ref()
+                .is_some_and(|identity| identity.grants.is_some());
+        let carries_on = !batches.is_empty() || !providers.polls.is_empty();
+        schedules.unhurried = !(runs.subscribers && delivers || runs.schedules && carries_on);
         let runtime = RuntimePlan {
             validators,
             shapes,

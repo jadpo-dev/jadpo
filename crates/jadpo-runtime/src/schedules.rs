@@ -657,24 +657,15 @@ async fn raise(
     watch::raise(database, &declared, tick_every_ms(Some(plan)), now).await
 }
 
-/// How often a host's own timer ticks for `plan`: once a minute, or as
-/// often as its shortest `every:` when that is shorter, at least once a
-/// second.
+/// How often a host's own timer ticks for `plan`, and the cron `jadpo
+/// build` writes for a Worker ([`SchedulesPlan::tick_every_ms`]; area 12,
+/// "The tick"): once a minute without a plan.
 pub fn tick_every_ms(plan: Option<&SchedulesPlan>) -> u64 {
-    let minute = 60_000;
-    // A queue is received on the tick, so an app that receives one ticks
-    // at least every 10 seconds (chunk 7.7c).
-    let most = if plan.is_some_and(|plan| plan.parked.is_some()) {
-        QUEUE_TICK_MS
-    } else {
-        minute
-    };
-    plan.and_then(SchedulesPlan::shortest_every)
-        .map_or(most, |shortest| shortest.clamp(1_000, most))
+    plan.map_or(jadpo_std::schedule::MINUTE_MS, SchedulesPlan::tick_every_ms)
 }
 
 /// How often at least a host ticks while its app receives a queue.
-pub const QUEUE_TICK_MS: u64 = 10_000;
+pub use jadpo_std::schedule::QUEUE_TICK_MS;
 
 /// The state of a schedule's row, as a tick reads it.
 #[derive(Clone, Copy, Debug)]
@@ -1736,6 +1727,29 @@ mod tests {
         assert_eq!(tick_every_ms(Some(&plan(&[]))), 60_000);
         assert_eq!(tick_every_ms(Some(&plan(&[3_600_000, 900_000]))), 60_000);
         assert_eq!(tick_every_ms(Some(&plan(&[30_000, 900_000]))), 30_000);
+        // With nothing that can't wait, as often as every schedule falls
+        // due on a period dividing the hour, and each hour with none
+        // (jadpo-dev/jadpo#768).
+        let unhurried = |every: &[u64]| SchedulesPlan {
+            unhurried: true,
+            ..plan(every)
+        };
+        assert_eq!(tick_every_ms(Some(&unhurried(&[]))), 3_600_000);
+        assert_eq!(tick_every_ms(Some(&unhurried(&[900_000]))), 900_000);
+        assert_eq!(
+            tick_every_ms(Some(&unhurried(&[3_600_000, 2_700_000]))),
+            900_000
+        );
+        assert_eq!(tick_every_ms(Some(&unhurried(&[86_400_000]))), 3_600_000);
+        assert_eq!(tick_every_ms(Some(&unhurried(&[7 * 60_000]))), 60_000);
+        assert_eq!(tick_every_ms(Some(&unhurried(&[90_000]))), 60_000);
+        assert_eq!(tick_every_ms(Some(&unhurried(&[30_000, 900_000]))), 30_000);
+        // A received queue keeps its 10 seconds.
+        let queue = SchedulesPlan {
+            parked: Some("main".into()),
+            ..unhurried(&[900_000])
+        };
+        assert_eq!(tick_every_ms(Some(&queue)), 10_000);
     }
 
     #[test]

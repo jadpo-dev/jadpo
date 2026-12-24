@@ -6000,10 +6000,19 @@ Workers deployable"). `jadpo check` refuses, for a Workers deployable
 that runs `Trigger.schedules`, each schedule whose `every:` is under a
 minute (`deployable.target_unsupported` at its `every:`, naming it,
 beside the other target refusals in `jadpo_check::deployables::target_problems`),
-since the minute's cron can't run it. `jadpo build` writes the cron,
-`triggers: { crons: ["* * * * *"] }`, into a Workers deployable's
-Wrangler file when its tick has a store to keep or sweep
-(`SchedulesPlan::ticks`), as every native deployable ticks; the
+since a cron can't run it. `jadpo build` writes the cron,
+`triggers: { crons: [...] }`, into a Workers deployable's Wrangler file
+when its tick has a store to keep or sweep (`SchedulesPlan::ticks`), as
+every native deployable ticks, from the period every host ticks at,
+`SchedulesPlan::tick_every_ms` (`jadpo_codegen::workers::cron`): every
+minute while the plan has work that can't wait (`SchedulesPlan::unhurried`
+false: deliveries or grants to revoke where the deployable runs the
+subscribers, batch runs or polls where it runs the schedules), otherwise
+the longest whole number of minutes dividing an hour and every `every:`,
+an hour with no schedule (jadpo-dev/jadpo#768). The CLI's readers,
+`jadpo schedules`, `jadpo why` and `jadpo deliveries`, time the
+ticks-stopped alert and a run by hand from the same period, the plan's
+of the deployable that runs the schedules; the
 generated crate exports `scheduled` beside `fetch` and the shim hands
 it the controller, `env` and `ctx`.
 `jadpo_host_workers::deployable::scheduled` starts the isolate as

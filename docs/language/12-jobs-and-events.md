@@ -197,9 +197,33 @@ hourly purge schedule from the compiler, such as `Member.purge` for
 ### The tick
 
 The tick is how background work gets started when no request is
-running. It happens once a minute, or as often as the shortest `every:`
-when that is shorter, but at most once a second. Every host calls the
-same entry point for it, `jadpo_runtime::schedules::tick`.
+running. How often it comes follows what the app gives it to do, and
+every host ticks as often, calling the same entry point,
+`jadpo_runtime::schedules::tick`:
+
+- **Every minute** while the app has work that can't wait: deliveries
+  (a subscriber, an email, an event published outward, a file to delete
+  or a record to index), whose retries and leftovers the tick's sweep
+  picks up, the first retry due within half a minute
+  ([How long between tries](#how-long-between-tries)); batch runs, which
+  the tick picks up again; polls; or grants to revoke. A shorter
+  `every:` ticks as often as it, at most once a second, and an app that
+  receives a queue ticks every 10 seconds.
+- **As often as its schedules fall due** otherwise: the longest whole
+  number of minutes that divides an hour and every `every:`. A `15m`
+  schedule ticks every 15 minutes, `45m` and `1h` together every 15
+  minutes, and `1d` every hour. An `every:` under a minute ticks as often
+  as it.
+- **Every hour** with no schedule and nothing that can't wait, for the
+  cleanup ([What the tick deletes](#what-the-tick-deletes)).
+
+So an app whose database suspends when idle, such as Neon's, isn't asked
+something every minute unless it has work that needs it. Each tick falls
+on a whole period of UTC, so a schedule's grid, counted from its first
+tick, falls on the ticks. An app that ticked more often before keeps the
+grid its schedules started on: after a build that ticks less often, a run
+waits for the first tick past its due time, so a `15m` schedule whose
+grid fell at :07 runs at :15, :30 and so on.
 
 What does the ticking depends on where the app runs. A **deployable** is
 one program you build and run: a native server, or a Cloudflare Worker
@@ -208,13 +232,15 @@ one program you build and run: a native server, or a Cloudflare Worker
 
 - **A native server** ticks on its own timer, on its first worker's
   thread, at each whole period of UTC. You don't write anything for that.
-- **A Worker** ticks on a cron trigger that runs every minute, which
-  `jadpo build` writes into the Wrangler file. While the app receives a
-  queue, each cron run ticks again at each 10-second mark of its minute,
-  so a queue is read as often as on a native server. A minute's cron
-  can't run anything more often than once a minute, so on a Worker an
-  `every:` under a minute is `deployable.target_unsupported`, naming the
-  schedule.
+- **A Worker** ticks on a cron trigger, which `jadpo build` writes into
+  the Wrangler file from the same period: `* * * * *` for a minute or
+  less, `*/15 * * * *` for 15 minutes, `0 * * * *` for an hour. While the
+  app receives a queue, each cron run ticks again at each 10-second mark
+  of its minute, so a queue is read as often as on a native server. A
+  cron can't run anything more often than once a minute, so on a Worker
+  an `every:` under a minute is `deployable.target_unsupported`, naming
+  the schedule. The app may change the cron
+  ([Changing a Worker's cron](#changing-a-workers-cron)).
 - **`jadpo dev`** ticks on its own timer, whatever `trigger:` says.
 - **A test's or a tool's host** doesn't tick.
 
@@ -252,6 +278,28 @@ decides which one runs each schedule.
 `trigger:` changes only a native deployable. Without it, the value is
 `ScheduleTrigger.native`, the server's own timer. A Worker always ticks
 on its cron, whichever is written.
+
+#### Changing a Worker's cron
+
+The cron `jadpo build` writes is the app's to change in the Wrangler
+file it deploys, for example to tick more often than its schedules need,
+or less often so that a database that suspends when idle sleeps longer.
+Ticking more often costs only each tick's work and queries. Ticking less
+often than `jadpo build` wrote slows down:
+
+- schedules, which run at the first tick past their due time;
+- deliveries left behind and retries, batch runs picked up again, polls
+  and received queues, which wait for the next tick;
+- the cleanup, which still runs at most once an hour, on the first tick
+  after the hour;
+- an operator's view of the app: `jadpo schedules` and `jadpo why` show
+  ticks stopped once twice the period `jadpo build` worked out passes
+  with no tick ([Watching schedules](#watching-schedules)), and `jadpo
+  schedules run` against the deployment gives up after the same time
+  with `schedules.no_tick`.
+
+The next `jadpo build` writes its own cron again, so make the change
+after each build, in the step that deploys.
 
 #### What each tick does
 
@@ -4571,7 +4619,8 @@ database:
   wait on its own clock, so the two machines' clocks never have to
   agree. A tick has to take the request within twice the period the app
   ticks at, which is the ticks-stopped alert's limit: 2 minutes for a
-  minute's tick. While another run holds the lease it waits longer, up
+  minute's tick, 30 for an app ticking every 15 minutes
+  ([The tick](#the-tick)). While another run holds the lease it waits longer, up
   to the longest lease, 16 minutes, and that again, since it can't know
   the deployment's budget. Otherwise it withdraws the request, unless a
   tick took it meanwhile, and fails with `schedules.no_tick`: "No tick

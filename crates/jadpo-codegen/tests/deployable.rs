@@ -328,7 +328,7 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
                 id: None,
             },
         ],
-        ticks: true,
+        tick_every_ms: Some(60_000),
         public_identity: false,
         rate_limits: &[],
         queues: &[],
@@ -407,7 +407,7 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
         required: &[],
         hyperdrive: &[],
         d1: &[],
-        ticks: false,
+        tick_every_ms: None,
         public_identity: false,
         rate_limits: &[],
         queues: &[],
@@ -428,6 +428,46 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
         "queues",
     ] {
         assert!(bare.get(absent).is_none(), "{absent} in {bare}");
+    }
+}
+
+/// The cron trigger follows how often the app ticks (area 12, "The tick";
+/// jadpo-dev/jadpo#768): every minute for one with work that can't wait,
+/// or ticking more often than that, which the Worker ticks again within
+/// each cron's minute; on the quarter hours for one whose shortest
+/// schedule is every 15 minutes and that has nothing to deliver; and each
+/// hour for one with only its cleanup to do.
+#[test]
+fn a_workers_cron_follows_how_often_its_app_ticks() {
+    for (every, cron) in [
+        (10_000, "* * * * *"),
+        (30_000, "* * * * *"),
+        (60_000, "* * * * *"),
+        (5 * 60_000, "*/5 * * * *"),
+        (15 * 60_000, "*/15 * * * *"),
+        (30 * 60_000, "*/30 * * * *"),
+        (60 * 60_000, "0 * * * *"),
+    ] {
+        assert_eq!(workers::cron(every), cron, "{every} ms");
+        let wrangler: serde_json::Value =
+            serde_json::from_str(&workers::wrangler(&workers::Wrangler {
+                app: "registry",
+                deployable: "web",
+                required: &[],
+                hyperdrive: &[],
+                d1: &[],
+                tick_every_ms: Some(every),
+                public_identity: false,
+                rate_limits: &[],
+                queues: &[],
+                producers: &[],
+            }))
+            .expect("JSON");
+        assert_eq!(
+            wrangler["triggers"],
+            serde_json::json!({ "crons": [cron] }),
+            "{every} ms"
+        );
     }
 }
 
@@ -477,7 +517,7 @@ fn a_worker_is_given_a_rate_limiting_binding_for_each_limit() {
             required: &["DATABASE_URL".to_string()],
             hyperdrive: &[],
             d1: &[],
-            ticks: true,
+            tick_every_ms: Some(60_000),
             public_identity: false,
             rate_limits: &bindings,
             queues: &[],
@@ -536,7 +576,7 @@ fn a_worker_consumes_each_cloudflare_queue_it_receives() {
         required: &[],
         hyperdrive: &[],
         d1: &[],
-        ticks: true,
+        tick_every_ms: Some(60_000),
         public_identity: false,
         rate_limits: &bindings,
         queues: &[queue("warehouse_queue", "warehouse-events")],
@@ -603,7 +643,7 @@ fn a_worker_produces_to_each_cloudflare_queue_it_publishes_to() {
         required: &[],
         hyperdrive: &[],
         d1: &[],
-        ticks: true,
+        tick_every_ms: Some(60_000),
         public_identity: false,
         rate_limits: &[],
         queues: &[],
@@ -653,7 +693,7 @@ fn external_identity_fetches_are_strictly_public_on_workers() {
         required: &[],
         hyperdrive: &[],
         d1: &[],
-        ticks: false,
+        tick_every_ms: None,
         public_identity: true,
         rate_limits: &[],
         queues: &[],
