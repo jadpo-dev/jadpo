@@ -1544,7 +1544,8 @@ places:
 - **Aggregate queries.** An aggregate query
   ([Counts, sums and groups](06-reads-and-writes.md#counts-sums-and-groups))
   is always one statement. It writes its time buckets (`temporal.year`,
-  `temporal.month` and `temporal.day` of a date) and its averages
+  `temporal.month` and `temporal.day` of a date, and `temporal.bucket`
+  of an instant) and its averages
   (`decimal.divide`) with their SQL forms.
 - **Conditions.** A query's condition may compare an operation of a field
   that has a SQL form, with its other arguments written out, through an
@@ -4545,11 +4546,14 @@ defined here.
 
 The 21 `temporal` operations of the time types still apply;
 three of them have SQL forms, so an aggregate query can group by time
-buckets. The types here add three operations:
+buckets. The types here add three operations, and `temporal.bucket`
+groups instants by spans of a fixed length
+([A time bucket of an instant](06-reads-and-writes.md#a-time-bucket-of-an-instant)):
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
 | `temporal.year(value)`, `temporal.month(value)`, `temporal.day(value)` | `Int`, of a date or a local time's date ([Zones and local times](10-configuration-and-time.md#zones-and-local-times)) | | of a date: `extract`, as `bigint`, with PostgreSQL's 1 BC counted as the year 0; none of a local time, whose zone PostgreSQL's time zone database may not see as Jadpo's does |
+| `temporal.bucket(instant, every:)` | `Instant`, the start of the span of `every:` that `instant` falls in, the spans counted from 1970-01-01 00:00 UTC; `every:` is a duration written out that divides a day exactly, `1s` to `1d` | | `date_bin(every, instant, '1970-01-01 00:00:00+00')`, and on a [time-series entity](05-data.md#time-series-entities-on-timescaledb) TimescaleDB's `time_bucket(every, instant, origin => '1970-01-01 00:00:00+00')`, each `every` in seconds |
 | `temporal.occurrences(rule, from:, count:)` | `List<ZonedTime>`, the next `count` occurrences of a `RecurrenceRule` (RFC 5545) at or after `from`, an `Instant`, in the rule's zone; from a `CalendarDate`, `List<CalendarDate>`, the days they fall on, which a rule on dates gives; `count` 1 to 1000 | | none |
 | `temporal.open_at(hours, at)` | `Bool`: an `OpeningHours` is open at the `Instant`, in its zone, across midnight and its exceptions | | none |
 | `temporal.period_between(start, end)` | `CalendarPeriod` in whole years, months and days from one `CalendarDate` to another, so adding it to `start` gives `end`; negative parts when `end` is earlier | | the months between the two months, one fewer or more by the day of the month, stepped once toward zero where adding them clamps past the end, and the days left; not `age`, which borrows days from the start's month |

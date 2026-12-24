@@ -858,6 +858,14 @@ can't be `none` is `data.retention_field_required`. Each type with one
 gets a purge schedule of its own, `VisitorArrived.purge`, run by the
 type's identity, and its field a `retention` node; a package's event's
 `retention:` is `type.unknown_setting`.
+On a time-series entity (chunk TS2), `time_series::retention_since`
+holds `since:` to the `time:` field (`data.retention_since`), and the
+plan's retention is a `PurgeKind::Partitions`: `drop_chunks` of every
+partition whose span ends by the cutoff, with `counted`, the records
+those partitions hold, which `show_chunks` names for the same cutoff;
+the runtime runs both in one transaction as one batch, and the run's
+record keeps the partitions in `jadpo_schedule_runs.partitions` beside
+`items`.
 
 **Erasure** (area 15). A field's `erase:` is read onto `FieldModel::erase`
 (an `Erasure`, with where it is written in `EntitySpans::field_erasures`),

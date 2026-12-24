@@ -2394,11 +2394,67 @@ These can't be groups:
 `temporal.bucket(F, every:)` groups an `Instant` field by spans of a fixed
 length: the start of the span each record's time falls in, an `Instant`.
 Use it for readings and other records kept by the moment, counted or
-averaged by the minute or the hour:
+averaged by the minute or the hour. Here a sensor's readings, kept in a
+[time-series entity](05-data.md#time-series-entities-on-timescaledb), are
+reported by the hour:
 
-```jadpo fragment
-// domains/sensing/queries/hourly_temperatures.jadpo
-query hourly_temperatures(sensor_id: Sensor.id, since: Instant) -> List<HourOfReadings> {
+```jadpo check project=hourly-readings file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=hourly-readings file=domains/sensing/types/sensor_name.jadpo hidden
+/// What a sensor is called.
+type SensorName = Text {
+    max_length: 80
+}
+```
+
+```jadpo check project=hourly-readings file=domains/sensing/entities/sensor.jadpo hidden
+use sensing/types { SensorName }
+
+/// A thermometer that reports readings.
+entity Sensor {
+    id: Uuid
+    name: SensorName
+}
+```
+
+```jadpo check project=hourly-readings file=domains/sensing/entities/measurement.jadpo hidden
+use sensing/entities { Sensor }
+
+/// One temperature a sensor reported.
+entity Measurement {
+    id: Uuid
+    sensor_id: Sensor.id {
+        on_delete: OnDelete.cascade
+    }
+    sampled_at: Instant
+    temperature: Temperature
+
+    time_series: {
+        time: sampled_at
+        partition: 1d
+    }
+}
+```
+
+```jadpo check project=hourly-readings file=domains/sensing/types/hour_of_readings.jadpo hidden
+/// One hour of a sensor's readings.
+type HourOfReadings = Output {
+    hour: Instant
+    readings: Int
+    warmest: Temperature
+}
+```
+
+`domains/sensing/queries/hourly_temperatures.jadpo`:
+
+```jadpo check project=hourly-readings file=domains/sensing/queries/hourly_temperatures.jadpo
+use sensing/entities { Measurement, Sensor }
+use sensing/types { HourOfReadings }
+
+/// A sensor's readings since a time, by the hour, newest first.
+query hourly_temperatures(sensor_id: Sensor.id, since: Measurement.sampled_at) -> List<HourOfReadings> {
     from: Measurement
     where: Measurement.sensor_id == sensor_id
     where: Measurement.sampled_at >= since
@@ -2419,20 +2475,82 @@ query hourly_temperatures(sensor_id: Sensor.id, since: Instant) -> List<HourOfRe
   whole multiple of it since midnight UTC, so the spans of a day line up
   with its UTC midnight, and every target gives the same starts. A
   duration that doesn't divide a day, or isn't whole seconds, is
-  `query.bucket_invalid`. A day, a week or a month in a zone is a
-  `CalendarDate` field and `temporal.year`, `temporal.month` or
-  `temporal.day`, as above.
+  [`query.bucket_invalid`](../errors/query.bucket_invalid.md). A day, a
+  week or a month in a zone is a `CalendarDate` field and `temporal.year`,
+  `temporal.month` or `temporal.day`, as above.
 - **It is an operation.** `temporal.bucket(instant, every:)` gives the same
-  start in code, so a test can work out what a report should say.
+  start in code, so a test can work out what a report should say. Its
+  `every:` is written out there too.
 - **Its SQL form** is `date_bin(every, F, '1970-01-01 00:00:00+00')`, and
-  on a [time-series entity](05-data.md#time-series-entities-on-timescaledb)
-  TimescaleDB's `time_bucket(every, F, origin => '1970-01-01
-  00:00:00+00')`. Both start the spans where the runtime does, since the
-  origin is written out, and both are one statement.
+  on a time-series entity TimescaleDB's `time_bucket(every, F, origin =>
+  '1970-01-01 00:00:00+00')`. Both start the spans where the runtime does,
+  since the origin is written out, and both are one statement.
 
-Time buckets of an instant aren't built yet, and `temporal.bucket` is
-`toolchain.not_built_yet`. Until then a report keeps the hour as a field
-of its own, set when the record is made.
+A test records three readings across two hours and checks each hour the
+report gives against `temporal.bucket` in code:
+
+```jadpo check project=hourly-readings file=domains/sensing/actions/add_sensor.jadpo hidden
+use sensing/entities { Sensor }
+
+/// Adds a sensor.
+action add_sensor(name: Sensor.name) -> Sensor {
+    return Sensor.create {
+        set: {
+            name: name
+        }
+    }
+}
+```
+
+```jadpo check project=hourly-readings file=domains/sensing/actions/record_measurement.jadpo hidden migrate=initial
+use sensing/entities { Measurement, Sensor }
+
+/// Keeps one temperature a sensor reported.
+action record_measurement(
+    sensor: Sensor,
+    sampled_at: Measurement.sampled_at,
+    temperature: Measurement.temperature
+) -> Measurement {
+    return Measurement.create {
+        set: {
+            sensor_id: sensor.id
+            sampled_at: sampled_at
+            temperature: temperature
+        }
+    }
+}
+```
+
+```jadpo check project=hourly-readings file=domains/sensing/queries/hourly_temperatures.test.jadpo
+use sensing/actions { add_sensor, record_measurement }
+use sensing/entities { Measurement, Sensor }
+use sensing/types { HourOfReadings }
+
+test "each hour of the report starts where temporal.bucket does" {
+    var sensor: Sensor = add_sensor("Kitchen")
+    var early: Measurement = record_measurement(sensor, "2026-12-24T08:05:00Z", 19.5degC)
+    var later: Measurement = record_measurement(sensor, "2026-12-24T08:40:00Z", 20degC)
+    var next: Measurement = record_measurement(sensor, "2026-12-24T09:10:00Z", 21degC)
+    var hours: List<HourOfReadings> = hourly_temperatures(sensor.id, "2026-12-24T00:00:00Z")
+    assert hours == [
+        HourOfReadings {
+            hour: temporal.bucket(next.sampled_at, every: 1h)
+            readings: 1
+            warmest: 21degC
+        },
+        HourOfReadings {
+            hour: temporal.bucket(early.sampled_at, every: 1h)
+            readings: 2
+            warmest: 20degC
+        }
+    ]
+    assert temporal.bucket(later.sampled_at, every: 1h) == temporal.bucket(early.sampled_at, every: 1h)
+}
+```
+
+`jadpo sql hourly_temperatures` prints the statement, with
+`time_bucket(INTERVAL '3600 seconds', "sampled_at", origin => TIMESTAMPTZ
+'1970-01-01 00:00:00+00')` as its group.
 
 ### The result
 
@@ -5420,7 +5538,7 @@ var owners: List<OwnerView> = identity.users_by_ids(owner_ids)
 |---|---|
 | Everything else on this page | Built. |
 | Where a read comes from | Built: a route's display read of a query with `cache:` comes from its cache, and one of a record by `id` from its entity's record cache, each skipped by a later revision ("Where a read comes from"). |
-| Time buckets of an instant | Not built yet: `temporal.bucket(F, every:)` as a group and as an operation, `query.bucket_invalid`, and its SQL forms, `date_bin` and, on a time-series entity, `time_bucket` ([A time bucket of an instant](#a-time-bucket-of-an-instant)). |
+| Time buckets of an instant | Built: `temporal.bucket(F, every:)` as a group and as an operation, `query.bucket_invalid`, and its SQL forms, `date_bin` and, on a time-series entity, `time_bucket` ([A time bucket of an instant](#a-time-bucket-of-an-instant)). |
 | Entities in Redis | Built: every read and write the table in "Reading and writing entities in Redis" allows, natively and on Workers. |
 | A record's version (`RecordVersion`, `expected_version:`) | Built: a version kept in each change's statement and in Redis as the record's revision, and a change made from an old copy refused as the conflict mapped under the version, on PostgreSQL and Redis ([A change made from an old copy](#a-change-made-from-an-old-copy)). |
 

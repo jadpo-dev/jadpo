@@ -23,6 +23,7 @@ pub mod assets;
 pub mod batches;
 pub mod born_names;
 pub mod bot_check;
+mod bucket;
 mod bulk_sends;
 pub mod caches;
 mod case;

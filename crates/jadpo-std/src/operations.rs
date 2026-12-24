@@ -154,6 +154,12 @@ pub struct Param {
     /// and `max` are, so `temporal.occurrences`' `count` is always from 1
     /// to 1000 and an unbounded rule is never expanded without a bound.
     pub within: Option<(i64, i64)>,
+    /// A duration written out at the call, never a value, that divides a
+    /// day exactly in whole seconds, from `1s` to `1d` (area 6, "A time
+    /// bucket of an instant"): `temporal.bucket`'s `every:`, so its spans
+    /// line up with UTC midnight and its SQL form is read while compiling;
+    /// anything else is `query.bucket_invalid`.
+    pub divides_day: bool,
 }
 
 /// A condition an operation fails on unless an option settles it (area
@@ -324,6 +330,7 @@ pub enum Op {
     TemporalAddMonths,
     TemporalAddYears,
     TemporalBetween,
+    TemporalBucket,
     TemporalDate,
     TemporalDay,
     TemporalDayBounds,
@@ -427,6 +434,7 @@ const fn param(name: &'static str, kind: Kind) -> Param {
         bounds_length: false,
         above_zero: false,
         within: None,
+        divides_day: false,
     }
 }
 
@@ -2521,6 +2529,22 @@ pub const OPERATIONS: &[Operation] = &[
         &[param("start", INSTANT), param("end", INSTANT)],
         Kind::Builtin(Builtin::Duration),
         "temporal::between",
+    ),
+    // The start of the span of `every:` an instant falls in, the spans
+    // counted from 1970-01-01 00:00 UTC (area 6, "A time bucket of an
+    // instant"; chunk TS2).
+    temporal(
+        Op::TemporalBucket,
+        "bucket",
+        &[
+            param("instant", INSTANT),
+            Param {
+                divides_day: true,
+                ..param("every", Kind::Builtin(Builtin::Duration))
+            },
+        ],
+        INSTANT,
+        "temporal::bucket",
     ),
     temporal(
         Op::TemporalDate,

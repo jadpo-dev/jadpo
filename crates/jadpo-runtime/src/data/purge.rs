@@ -8,11 +8,14 @@
 //! runs the same way: an entity's deletes its records once their time is
 //! up, with their sign-in state when they sign in, and a field's clears
 //! its value, each a [`PurgePlan`] of the entity's that the same run
-//! applies. A run stops at its budget of batches, so a Workers cron run
+//! applies. A time-series entity's retention (area 15, "On a time-series
+//! entity"; chunk TS2) drops the partitions wholly past its period
+//! instead, once per run, counting them and the records they held. A run
+//! stops at its budget of batches, so a Workers cron run
 //! can't overrun its limits however much is due; the next run carries on
 //! where it stopped.
 
-use jadpo_std::write::{PURGE_BATCH, PurgePlan, PurgeSource};
+use jadpo_std::write::{PURGE_BATCH, PurgeKind, PurgePlan, PurgeSource};
 use jadpo_value::Value;
 
 use crate::read::to_sql;
@@ -34,6 +37,10 @@ pub struct Purged {
     /// Whether it deleted every record due: `false` when it stopped at its
     /// budget, leaving the rest to the next run.
     pub finished: bool,
+    /// How many partitions a time-series entity's retention dropped, whose
+    /// records its one batch counts; `None` for a run that drops none by
+    /// partition.
+    pub partitions: Option<u64>,
 }
 
 impl Purged {
@@ -62,6 +69,7 @@ pub async fn purge_all(
             .unwrap_or_default(),
         batches: Vec::new(),
         finished: true,
+        partitions: None,
     };
     let mut left = batches;
     for (plan, after) in plans {
@@ -72,6 +80,9 @@ pub async fn purge_all(
         let ran = purge_after(host, plan, now, left, after.unwrap_or(0)).await?;
         left = left.saturating_sub(u32::try_from(ran.batches.len()).unwrap_or(u32::MAX));
         out.batches.extend(ran.batches);
+        if let Some(dropped) = ran.partitions {
+            out.partitions = Some(out.partitions.unwrap_or(0) + dropped);
+        }
         if !ran.finished {
             out.finished = false;
             break;
@@ -143,7 +154,11 @@ pub async fn purge_after(
         entity: plan.entity.clone(),
         batches: Vec::new(),
         finished: false,
+        partitions: None,
     };
+    if plan.kind == PurgeKind::Partitions {
+        return dropped(host, plan, &params, now, purged).await;
+    }
     for _ in 0..batches {
         let mut transaction = database.begin().await?;
         let rows = match transaction.query(&plan.sql, &params).await {
@@ -166,5 +181,65 @@ pub async fn purge_after(
             return Ok(purged);
         }
     }
+    Ok(purged)
+}
+
+/// A time-series entity's retention at `now` (area 15, "On a time-series
+/// entity"; chunk TS2): in one transaction, the records held by the
+/// partitions due counted, then those partitions dropped, as one batch of
+/// that many records. What isn't due stays whole, so the run is always
+/// finished.
+async fn dropped(
+    host: &dyn Host,
+    plan: &PurgePlan,
+    params: &[jadpo_std::SqlValue],
+    now: i64,
+    mut purged: Purged,
+) -> Result<Purged, StoreError> {
+    let Some(database) = host.database(&plan.store) else {
+        return Err(StoreError::Fault(format!(
+            "no connection to the store `{}`",
+            plan.store
+        )));
+    };
+    let Some(counted) = &plan.counted else {
+        return Err(StoreError::Fault(format!(
+            "{} counts no records",
+            plan.what()
+        )));
+    };
+    let mut transaction = database.begin().await?;
+    let found = match transaction.query(counted, params).await {
+        Ok(rows) => rows,
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            return Err(error);
+        }
+    };
+    let records = match found.first().and_then(|row| row.first()) {
+        Some(jadpo_std::SqlValue::Int8(count)) => u64::try_from(*count).unwrap_or(0),
+        other => {
+            let _ = transaction.rollback().await;
+            return Err(StoreError::Fault(format!(
+                "{} counted {other:?}, not a number of records",
+                plan.what()
+            )));
+        }
+    };
+    let rows = match transaction.query(&plan.sql, params).await {
+        Ok(rows) => rows,
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            return Err(error);
+        }
+    };
+    transaction.commit().await?;
+    // What it dropped leaves no cached copy (area 5, "Caches").
+    if (records > 0 || !rows.is_empty()) && !plan.clears.is_empty() {
+        crate::caches::clear(host, &crate::caches::merged(&plan.clears), now).await;
+    }
+    purged.batches.push(records);
+    purged.partitions = Some(rows.len() as u64);
+    purged.finished = true;
     Ok(purged)
 }

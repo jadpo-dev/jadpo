@@ -91,6 +91,15 @@ impl fmt::Display for Dur {
     }
 }
 
+/// Whether `every`, in milliseconds, is a span `temporal.bucket` takes:
+/// whole seconds that divide a day exactly, from a second to a day (area
+/// 6, "A time bucket of an instant"; chunk TS2), which the checker holds
+/// every call and group to while compiling.
+pub fn bucket_span(every: i64) -> bool {
+    const DAY: i64 = 86_400_000;
+    every >= 1_000 && every % 1_000 == 0 && DAY % every == 0
+}
+
 /// The first instant an `Instant` holds: 0000-01-01T00:00:00Z.
 pub const INSTANT_MIN: i64 = -62_167_219_200_000;
 

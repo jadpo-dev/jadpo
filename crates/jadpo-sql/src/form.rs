@@ -78,6 +78,9 @@ pub enum Arg<'a> {
     Whole(i64),
     /// One character written out (`text.pad_start`'s `fill:`).
     Character(char),
+    /// A duration written out, in milliseconds (`temporal.bucket`'s
+    /// `every:`, chunk TS2).
+    Duration(i64),
     /// How two vectors are compared, which the checker gives
     /// `ai.distance` from their type (area 21, chunk 5.5v1).
     Metric(VectorDistance),
@@ -105,6 +108,31 @@ impl Form {
     }
 }
 
+/// Where `temporal.bucket`'s spans are counted from, as the runtime
+/// counts them: 1970-01-01 00:00 UTC, written out so neither PostgreSQL's
+/// nor TimescaleDB's own origin applies.
+const BUCKET_ORIGIN: &str = "TIMESTAMPTZ '1970-01-01 00:00:00+00'";
+
+/// `every` milliseconds, whole seconds, as an interval in seconds, which
+/// no setting of the session reads otherwise.
+fn bucket_interval(every: i64) -> String {
+    format!("INTERVAL '{} seconds'", every / 1_000)
+}
+
+/// TimescaleDB's `time_bucket` for `temporal.bucket` on a time-series
+/// entity's table (area 6, "A time bucket of an instant"; chunk TS2): the
+/// same starts as its SQL form, `date_bin`, from the same origin, and
+/// what TimescaleDB plans a hypertable's buckets with. `None` for a span
+/// `temporal.bucket` doesn't take.
+pub fn time_bucket(x: &str, every: i64) -> Option<String> {
+    jadpo_std::bucket_span(every).then(|| {
+        format!(
+            "time_bucket({}, {x}, origin => {BUCKET_ORIGIN})",
+            bucket_interval(every)
+        )
+    })
+}
+
 /// Whether `op` has a SQL form for some arguments: the operations area
 /// 19's tables give one.
 pub fn has_form(op: Op) -> bool {
@@ -128,6 +156,7 @@ pub fn has_form(op: Op) -> bool {
             | Op::DecimalRound
             | Op::MoneyMinor
             | Op::MoneyCurrency
+            | Op::TemporalBucket
             | Op::TemporalPeriodBetween
             | Op::TemporalYear
             | Op::TemporalMonth
@@ -235,6 +264,16 @@ pub fn operation(op: Op, args: &[Arg<'_>]) -> Option<Form> {
             if builtin.representation() == Builtin::CalendarDate =>
         {
             one(format!("extract(day FROM {x})::bigint"))
+        }
+        // The start of an instant's span (area 6, "A time bucket of an
+        // instant"; chunk TS2), from the origin the runtime counts from.
+        (Op::TemporalBucket, [Value(x, Held::Builtin(builtin)), Arg::Duration(every)])
+            if builtin.representation() == Builtin::Instant && jadpo_std::bucket_span(*every) =>
+        {
+            one(format!(
+                "date_bin({}, {x}, {BUCKET_ORIGIN})",
+                bucket_interval(*every)
+            ))
         }
         (Op::TextLength, [Value(x, held)]) if text(held) => {
             one(format!("char_length({x})::bigint"))
@@ -370,7 +409,9 @@ pub fn operation(op: Op, args: &[Arg<'_>]) -> Option<Form> {
 /// (`crates/jadpo-cli/tests/operation_conditions.rs`).
 pub fn indexable(op: Op, first: Held) -> bool {
     match op {
-        Op::MapCount | Op::TemporalPeriodBetween => false,
+        // `temporal.bucket` is a time bucket of a report, never a
+        // condition's (chunk TS2).
+        Op::MapCount | Op::TemporalPeriodBetween | Op::TemporalBucket => false,
         Op::RangeContains | Op::RangeOverlaps | Op::RangeIntersection => false,
         Op::HashSha256 => {
             matches!(first, Held::Builtin(builtin) if builtin.representation() == Builtin::Bytes)
@@ -839,6 +880,32 @@ mod tests {
                 &[Arg::Value("x", Held::Builtin(Builtin::ZonedTime))]
             ),
             None
+        );
+        // An instant's span, from midnight UTC (chunk TS2); a span that
+        // doesn't divide a day has none.
+        value(
+            "date_bin(INTERVAL '3600 seconds', \"sampled_at\", TIMESTAMPTZ '1970-01-01 00:00:00+00')",
+            Op::TemporalBucket,
+            &[
+                Arg::Value("\"sampled_at\"", Held::Builtin(Builtin::Instant)),
+                Arg::Duration(3_600_000),
+            ],
+        );
+        assert_eq!(
+            operation(
+                Op::TemporalBucket,
+                &[
+                    Arg::Value("x", Held::Builtin(Builtin::Instant)),
+                    Arg::Duration(7 * 60_000)
+                ]
+            ),
+            None
+        );
+        assert_eq!(
+            time_bucket("\"sampled_at\"", 900_000).as_deref(),
+            Some(
+                "time_bucket(INTERVAL '900 seconds', \"sampled_at\", origin => TIMESTAMPTZ '1970-01-01 00:00:00+00')"
+            )
         );
         // A time has no form for `text.from`, nor a rounding mode that
         // isn't written out, nor an operation the page gives none.

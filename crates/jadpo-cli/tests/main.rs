@@ -256,6 +256,7 @@ mod test_command;
 mod thresholds;
 mod tick_deletes;
 mod time_series;
+mod time_series_retention;
 mod token_subjects;
 mod totals;
 mod trace_across_apps;

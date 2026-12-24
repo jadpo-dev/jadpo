@@ -2054,15 +2054,48 @@ longer ago than `after:`, with TimescaleDB's `drop_chunks`, in place of
 deleting its rows one by one. Here a sensor's readings are kept for 90
 days:
 
-```jadpo fragment
-// domains/sensing/entities/measurement.jadpo
+```jadpo check project=kept-readings file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=kept-readings file=config.jadpo hidden
+config {
+    reading_retention: Duration {
+        default: 90d
+    }
+}
+```
+
+```jadpo check project=kept-readings file=domains/sensing/types/sensor_name.jadpo hidden
+/// What a sensor is called.
+type SensorName = Text {
+    max_length: 80
+}
+```
+
+```jadpo check project=kept-readings file=domains/sensing/entities/sensor.jadpo hidden
+use sensing/types { SensorName }
+
+/// A thermometer that reports readings.
+entity Sensor {
+    id: Uuid
+    name: SensorName
+}
+```
+
+`domains/sensing/entities/measurement.jadpo`:
+
+```jadpo check project=kept-readings file=domains/sensing/entities/measurement.jadpo
+use sensing/entities { Sensor }
+
+/// One temperature a sensor reported.
 entity Measurement {
     id: Uuid
     sensor_id: Sensor.id {
         on_delete: OnDelete.cascade
     }
     sampled_at: Instant
-    temperature: Celsius
+    temperature: Temperature
 
     time_series: {
         time: sampled_at
@@ -2081,19 +2114,19 @@ entity Measurement {
   partition well inside the period when the period is a promise.
 - **`since:` is the time field.** Another field would need the rows
   deleted one by one, which is what this saves, so it is
-  `data.retention_since`.
+  [`data.retention_since`](../errors/data.retention_since.md). An entity
+  kept by a `CalendarDate` has no `Instant` to count from, so it keeps no
+  retention of its own.
 - **Nothing cascades.** No other entity refers to a time-series entity,
   so dropping a partition deletes nothing else. A record cache's copies
   and the query caches over the entity are cleared, as for any purge.
-- **The run's record** counts the partitions dropped and the records they
-  held.
+- **The run's record** counts the partitions dropped (`partitions`) and
+  the records they held (`items`), counted in the same transaction just
+  before they are dropped. A run drops every partition that is due in one
+  statement, which counts as one of its batches.
 
 A field's `retention:` on a time-series entity clears its value row by
 row, as on any entity, and erasure deletes a person's records row by row.
-
-Retention on a time-series entity isn't built yet, which comes with
-time-series entities. Until then an entity's retention deletes its
-records in batches.
 
 ### Where the periods come from
 
@@ -2750,7 +2783,7 @@ This is not legal advice. A privacy professional reviews the report.
 | `personal: PersonalData.<category>` on an entity's, an event's or an email's field, or an object's, input's or output's a package declares | Built: it is read and checked against the fourteen categories for the [AI](21-ai.md) page's check of what reaches a model and for [where personal data goes](#where-personal-data-goes), and a marked field on an entity erasure never reaches is `data.personal_unreachable`. On an app's own object, input or output it is `type.unknown_setting`. A marked field no query, output or action reads is `data.personal_unread`. |
 | `person: true` | Built: an entity marked `person: true` is a person, and every record that refers to one directly belongs to them. The build's manifest shows each person under its entity as a `person` node, listing the references its records belong through (`through`) and the fields erasure keeps of their record (`retained`). |
 | `retention:` on a field or an entity | Built: the entity's hourly purge schedule clears a nullable field's value, or deletes the record with what cascades from it and the sign-in state of everyone it deletes who signs in, cascades included, at the first run once `since:` is longer ago than `after:`, a `Duration` setting; a `File`'s bytes go once no record holds it ([Files](16-built-in-services.md#deleting-and-erasing)); each problem under [Retention](#retention) is an error where it is written. On an event's or an email's field, its own hourly purge schedule replaces the value with `none` in the outbox of every store and in the queue messages parked as the event, the rows staying, interpreted and compiled ([On an event's or an email's field](#on-an-events-or-an-emails-field)). The graph holds a `retention` node for each, under its field or entity, with its period and `since:`. |
-| Retention on a time-series entity | Not built yet: the purge schedule dropping each partition past `after:` with `drop_chunks`, `since:` held to the `time:` field, the caches cleared and the run's counts ([On a time-series entity](#on-a-time-series-entity)). |
+| Retention on a time-series entity | Built: the purge schedule dropping each partition wholly past `after:` with `drop_chunks`, `since:` held to the `time:` field, the caches cleared and the run's counts of partitions and records ([On a time-series entity](#on-a-time-series-entity)). |
 | `erase:` on a reference or the person's own field | Built: each problem under [Erasure](#erasure) and "Erasure is complete" is an error where it is written, and a reference to a person from another store, which says `erase:` and no `on_delete:` ([Records in another store](#records-in-another-store)). |
 | `include_erased:` on a query | Built: it finds the people erasure keeps a record of too, and is held to what they keep. |
 | `User.erase(id)` | Built: for a caller with `delete` on the person's record, one statement deletes the record, hidden or not, with the sign-in state of anyone it deletes who signs in, and deletes, anonymises or keeps each record of theirs as its reference says, however deep, records with a lifecycle removed outright. A record that belongs to several people keeps its marked fields until the last of them is erased, and another person's own record loses only the reference ([Records that belong to several people](#records-that-belong-to-several-people)). The person's own record stays field by field, hidden, where one of their fields says so ([The person's own record](#the-persons-own-record)). The bytes of each `File` it deletes or clears go once it commits ([Files](16-built-in-services.md#deleting-and-erasing)), and an audited record it deletes takes its history with it. Records in another store go by a generated subscriber once it commits, retried and shown ([Records in another store](#records-in-another-store)); it emits [`PersonErased`](#who-was-erased-personerased) in its transaction; and each person erased has an entry in the log, replayed at every start, on `jadpo dev`, a native deployable and a Worker ([What erasure doesn't rewrite](#what-erasure-doesnt-rewrite)). Every entry every cache holds is deleted once it commits, and again as each other store's share does. An audited record it keeps keeps its history, with `<erased>` in place of the person's values ([Erasure and the records it keeps](16-built-in-services.md#erasure-and-the-records-it-keeps)). Each provider a connection's `erasure:` names is asked to erase the person after the commit, by a generated subscriber ([Erasure at providers](#erasure-at-providers)). |

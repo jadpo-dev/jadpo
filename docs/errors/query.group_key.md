@@ -1,17 +1,19 @@
 # `query.group_key`
 
-A query's `group:` section isn't a block of fields and date buckets it can group records by.
+A query's `group:` section isn't a block of fields and time buckets it can group records by.
 
 ## Why Jadpo refuses it
 
 A group is worked out by the database, and two records fall in the same
 group exactly when their stored values are equal. That holds for a field
 built on `Bool`, `Int`, `Text`, `Uuid` or `CalendarDate`, or a plain enum,
-and for a year, month or day of a date field.
+and for a year, month or day of a date field, and the start of an
+instant's span of a fixed length.
 
 It doesn't hold for an instant, which has a day only in a time zone, or for
 a decimal, where `1.0` and `1.00` would land in one group and only one could
-be shown.
+be shown. An instant is grouped by spans of a fixed length instead, with
+`temporal.bucket`.
 
 ## What it looks like
 
@@ -53,7 +55,7 @@ error: `temporal.year` groups by a date, and `Loan.lent_at` is `Instant`
 19 |         lent_year: temporal.year(Loan.lent_at)
    |                                  ^^^^^^^^^^^^ not a date
   reason: A time bucket is worked out by the database, which gives exactly what code gives only for a date: an instant has a day only in a zone, and PostgreSQL's time zone database can differ from the one built into Jadpo.
-  next: Keep the day as a `CalendarDate` field, and group by a time bucket of it (agent)
+  next: Keep the day as a `CalendarDate` field and group by a time bucket of it, or group by spans of a fixed length with `temporal.bucket(Loan.lent_at, every: 1h)` (agent)
   rule: query.group_key
   help: https://jadpo.dev/docs/errors/query.group_key
 
@@ -148,8 +150,8 @@ error: `text.trim(Loan.title)` isn't a field or a time bucket
    |
 18 |         title: text.trim(Loan.title)
    |                ^^^^^^^^^^^^^^^^^^^^^ not a group
-  reason: A group is a field, or a time bucket: `temporal.year`, `temporal.month` or `temporal.day` of a date field.
-  next: Group by a field of `Loan`, or a time bucket of a date (agent)
+  reason: A group is a field, or a time bucket: `temporal.year`, `temporal.month` or `temporal.day` of a date field, or `temporal.bucket(F, every:)` of an instant field.
+  next: Group by a field of `Loan`, or a time bucket of a date or an instant (agent)
   rule: query.group_key
   help: https://jadpo.dev/docs/errors/query.group_key
 
