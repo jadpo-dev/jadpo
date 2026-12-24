@@ -1188,7 +1188,7 @@ how-the-matter-controller-works = [
   "11-integrations: Matter device reports",
 ]
 matter-types = ["19-standard-library: Matter types"]
-commands-for-matter-devices-and-thread = ["14-tooling: jadpo matter and jadpo thread"]
+commands-for-matter-devices-and-thread = ["14-tooling: `jadpo matter` and `jadpo thread`"]
 routes-signed-in-by-default = ["08-identity: Everything else on this page", "08-identity: A WebSocket stays signed in"]
 logging = ["04-failures: Logging"]
 entities-in-redis = ["05-data: Entities in Redis"]
