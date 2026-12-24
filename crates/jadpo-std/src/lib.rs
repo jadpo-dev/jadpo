@@ -124,7 +124,7 @@ mod time;
 pub mod translation;
 pub mod types;
 pub mod write;
-mod zones;
+use jadpo_std_data::zones;
 
 pub use builtin::{Builtin, KEY_SIZE, SIGNING_KEY_MIN};
 pub use constant::{Constant, Hidden};

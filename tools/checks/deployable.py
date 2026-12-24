@@ -28,15 +28,15 @@ def path(*names: str) -> bytes:
 
 
 ABSENT = {
-    'the fakes': path('jadpo_runtime', 'fakes'),
+    'the fakes': path('jadpo_runtime', 'testing', 'fakes'),
     'the `ai` fake': path('ai', 'fake'),
     'the host with fakes in front': path('capability', 'Faked'),
-    'the recordings': path('jadpo_runtime', 'recorded'),
-    'the prompt recordings': path('jadpo_runtime', 'prompt_recordings'),
-    'the crash points': path('jadpo_runtime', 'crashes'),
-    'the outcome-and-effect record': path('jadpo_runtime', 'record'),
-    'the delivery between a test\'s steps': path('jadpo_runtime', 'test_steps'),
-    'the test authenticator': path('jadpo_runtime', 'test_authenticator'),
+    'the recordings': path('jadpo_runtime', 'testing', 'recorded'),
+    'the prompt recordings': path('jadpo_runtime', 'testing', 'prompt_recordings'),
+    'the crash points': path('jadpo_runtime', 'testing', 'crashes'),
+    'the outcome-and-effect record': path('jadpo_runtime', 'testing', 'record'),
+    'the delivery between a test\'s steps': path('jadpo_runtime', 'testing', 'test_steps'),
+    'the test authenticator': path('jadpo_runtime', 'testing', 'test_authenticator'),
     # Tests' and `jadpo dev`'s issuer of external tokens (area 8): a
     # deployable never accepts its tokens.
     'the local issuer': path('http', 'local_issuer'),
@@ -56,7 +56,7 @@ ABSENT = {
 PRESENT = {
     'the HTTP component': path('jadpo_runtime', 'http'),
     'the driver factory': path('jadpo_drivers', 'factory'),
-    'the passkey ceremonies': path('jadpo_runtime', 'webauthn'),
+    'the passkey ceremonies': path('jadpo_runtime', 'access', 'webauthn'),
 }
 
 
