@@ -12,6 +12,8 @@ autotests = false
 [dependencies]
 jadpo-diag.workspace = true
 jadpo-syntax.workspace = true
+# The built-in `Matter` package's source (area 19; chunk MT4).
+jadpo-std-data.workspace = true
 salsa.workspace = true
 # A package's digest in the lock (area 18): SHA-256, already in the lock.
 sha2.workspace = true

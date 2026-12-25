@@ -147,7 +147,7 @@ Rust 1.88 or later).
 | Crate | Responsibility | wasm32 |
 |---|---|---|
 | `jadpo-std` | Shared leaf: built-in types, exact numbers, value rules and their validators, the standard types' data entries and storage codec, the standard library's enums Rust interprets, the typed operation table; the plans both executors run, as plain data (type and failure plans, constants, read, write and purge plans, the route, settings, JSON, translation and prompt tables), and the runtime's plan as one value with its canonical byte encoding | yes |
-| `jadpo-std-data` | The committed data tables `jadpo-std` reads and re-exports, each generated once from its source: time zones and locales, countries, subdivisions, languages and scripts, phone numbering plans, address formats, postal codes, emoji and person-name formats; a crate of its own so editing `jadpo-std` doesn't compile them again | yes |
+| `jadpo-std-data` | The committed data tables `jadpo-std` reads and re-exports, each generated once from its source: time zones and locales, countries, subdivisions, languages and scripts, phone numbering plans, address formats, postal codes, emoji and person-name formats, and Matter 1.6's clusters and device types; a crate of its own so editing `jadpo-std` doesn't compile them again | yes |
 | `jadpo-diag` | Rule catalogue, diagnostic model, edits | |
 | `jadpo-syntax` | Lexer, parser, lossless syntax tree, typed AST, `jadpo.ungram` | |
 | `jadpo-fmt` | Formatter | |
@@ -1213,6 +1213,20 @@ unchanged package costs nothing after its first check (area 11). An
 installed package's resources wait in the project's
 `lazy` input until the app writes `<connection>.<resource>`, and the cache
 holds the package files `jadpo check` found clean, which it then skips.
+
+**The built-in `Matter` package.** The Matter types (area 19) are Jadpo
+source generated from Matter 1.6's data model by
+`crates/jadpo-std-data/tests/matter_model.rs`, committed in
+`crates/jadpo-std-data/src/matter/jadpo/` with the Rust tables they come from
+(`jadpo_std_data::matter`). `jadpo-db` holds them as an installed package
+at `@jadpo/matter/`, a path no project can have: the controller's types in
+`types.jadpo` written through `Matter`, each cluster's in its own folder
+written through `Matter.<Cluster>`, as a package held in two versions is
+written through its version. They wait in the `lazy` input until the app
+writes `Matter.<Cluster>`, so an app that names no Matter type compiles
+none; they need no `use` line, lock entry or index, and are never counted,
+formatted or listed as the app's. The generator's test fails when the
+committed source differs from what it writes.
 
 ### 2.4 Incremental engine
 

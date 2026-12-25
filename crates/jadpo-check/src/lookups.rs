@@ -310,15 +310,30 @@ pub trait NameView {
         if rest.is_empty() || !self.is_package(head) {
             return None;
         }
-        let (via, at) = match self.through_version(head, rest) {
-            Some(Some(via)) => (via, 1),
-            Some(None) => return Some(None),
-            None => (head.clone(), 0),
+        // A package inside another, a built-in cluster's under `Matter`:
+        // `Matter.Thermostat.SystemMode` (area 19, "Matter types").
+        let nested = rest
+            .first()
+            .map(|next| format!("{head}.{next}"))
+            .filter(|inner| rest.len() > 1 && self.facts_package(inner));
+        let (via, at) = match nested {
+            Some(inner) => (inner, 1),
+            None => match self.through_version(head, rest) {
+                Some(Some(via)) => (via, 1),
+                Some(None) => return Some(None),
+                None => (head.clone(), 0),
+            },
         };
         Some(
             rest.get(at)
                 .map(|member| (format!("{via}.{member}"), at + 2)),
         )
+    }
+
+    /// Whether `name` is a package's, read as code outside every package
+    /// reads it: a built-in cluster's `Matter.Thermostat` (area 19).
+    fn facts_package(&self, name: &str) -> bool {
+        self.is_package(name)
     }
 
     /// The function `function` of library `library`.
@@ -530,7 +545,12 @@ impl NameView for Lookup<'_> {
             // only its own names (and the built-ins), bare.
             let own = self.domain.clone().unwrap_or_default();
             if let Some((package, rest)) = self.identified(name) {
-                return if package == own {
+                // A built-in cluster's package, `Matter.Thermostat`, also
+                // reads the `Matter` package it sits in (area 19).
+                let parent = own
+                    .strip_prefix(package)
+                    .is_some_and(|rest| rest.starts_with('.'));
+                return if package == own || parent {
                     self.in_domain(rest, package)
                 } else {
                     &[]
@@ -566,7 +586,15 @@ impl NameView for Lookup<'_> {
     }
 
     fn is_package(&self, name: &str) -> bool {
-        !self.in_package && self.facts(name).package
+        // A built-in cluster's package names the `Matter` package it sits
+        // in, `Matter.Endpoint` (area 19).
+        let parent = self.in_package
+            && self
+                .domain
+                .as_deref()
+                .and_then(|own| own.strip_prefix(name))
+                .is_some_and(|rest| rest.starts_with('.'));
+        (!self.in_package || parent) && self.facts(name).package
     }
 
     fn versions(&self, name: &str) -> Vec<String> {
