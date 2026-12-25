@@ -173,6 +173,17 @@ type HouseholdAlerts = Channel {
 }
 ```
 
+```jadpo check project=e-channel-settings-tenant file=domains/home/channels/household_alerts.jadpo hidden
+use home/entities { Household }
+use home/types { LampChanged }
+
+/// What every panel in one household shows.
+type HouseholdAlerts = Channel {
+    key: Household.id
+    message: LampChanged
+}
+```
+
 ```jadpo check project=e-channel-settings-tenant file=app.jadpo hidden
 use home/entities { Member }
 
@@ -255,7 +266,7 @@ entity Household {
 }
 ```
 
-```jadpo check project=e-channel-settings-tenant file=domains/home/entities/household_member.jadpo hidden
+```jadpo check project=e-channel-settings-tenant file=domains/home/entities/household_member.jadpo hidden migrate=initial
 use home/entities { Household, Member }
 use home/types { HouseholdRole }
 
@@ -280,17 +291,6 @@ entity HouseholdMember {
         create: [HouseholdRole.owner]
         read: [HouseholdRole.owner, member_id]
     }
-}
-```
-
-```jadpo check project=e-channel-settings-tenant file=domains/home/channels/household_alerts.jadpo hidden migrate=initial
-use home/entities { Household }
-use home/types { LampChanged }
-
-/// What every panel in one household shows.
-type HouseholdAlerts = Channel {
-    key: Household.id
-    message: LampChanged
 }
 ```
 
