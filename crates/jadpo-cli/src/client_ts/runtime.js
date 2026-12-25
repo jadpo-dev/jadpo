@@ -590,8 +590,8 @@ export function createRuntime(api, routes, options) {
         }
         if (!message || typeof message !== "object") return;
         if (message.type === "reply" || message.type === "failure") {
-          const resolve = message.id !== undefined && pending.get(message.id);
-          if (!resolve) return;
+          const resolve = message.id !== undefined ? pending.get(message.id) : undefined;
+          if (typeof resolve !== "function") return;
           pending.delete(message.id);
           if (message.type === "reply") {
             resolve({ ok: true, value: message.data });
