@@ -442,6 +442,8 @@ fn handlers(
     // Whether each device's socket is open, which every worker's
     // `/health/ready` reads (chunk WS4).
     let sockets = Arc::new(jadpo_drivers::websocket::SocketStates::default());
+    // And whether each MQTT broker's session is (chunk WS5).
+    let brokers = Arc::new(jadpo_drivers::mqtt::BrokerStates::default());
     Arc::new(move |worker: &WorkerThread| -> Box<dyn Handler> {
         // The plan decoded once for the process, which `start` has
         // already done, so this can't fail here.
@@ -453,7 +455,9 @@ fn handlers(
             Some(started) => Drivers::build(
                 &program.runtime().connections,
                 &started,
-                &deployable_supplies().with_sockets(Arc::clone(&sockets)),
+                &deployable_supplies()
+                    .with_sockets(Arc::clone(&sockets))
+                    .with_brokers(Arc::clone(&brokers)),
             ),
             None => Drivers::default(),
         };

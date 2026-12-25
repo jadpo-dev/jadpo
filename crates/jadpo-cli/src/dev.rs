@@ -2103,11 +2103,12 @@ fn start_config(
             );
         }
     }
-    // A webhook's, a Kafka connection's or a WebSocket connection's
-    // settings that nothing gives: every event it publishes is logged, and
-    // `jadpo dev` reads no topic and opens no socket, so its address is
-    // never reached. A Matter connection's fabric that nothing gives is an
-    // empty stand-in, so the app runs before a fabric is made (chunk MT1).
+    // A webhook's, a Kafka connection's, a WebSocket connection's or an
+    // MQTT connection's settings that nothing gives: every event it
+    // publishes is logged, and `jadpo dev` reads no topic, opens no socket
+    // and connects to no broker, so its address is never reached. A Matter
+    // connection's fabric that nothing gives is an empty stand-in, so the
+    // app runs before a fabric is made (chunk MT1).
     for at in prepared
         .plan()
         .connections()
@@ -2122,6 +2123,7 @@ fn start_config(
             jadpo_std::connections::ConnectionDriver::Kafka(plan) => plan.settings(),
             jadpo_std::connections::ConnectionDriver::WebSocket(plan) => plan.settings(),
             jadpo_std::connections::ConnectionDriver::Matter(plan) => vec![plan.fabric],
+            jadpo_std::connections::ConnectionDriver::Mqtt(plan) => plan.settings(),
             _ => Vec::new(),
         })
     {

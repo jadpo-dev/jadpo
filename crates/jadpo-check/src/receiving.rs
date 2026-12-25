@@ -27,6 +27,8 @@
 //! `driver: Driver.kafka` (chunk L2g, [`crate::kafka`]), read on the tick
 //! through the consumer group its `group:` names.
 
+pub(crate) mod topics;
+
 use std::collections::BTreeMap;
 
 use jadpo_db::{Db, Folder, Ownership, Place, Project};
@@ -98,6 +100,10 @@ pub struct QueueEventModel {
     pub key: Key,
     pub name: String,
     pub wire_name: Option<String>,
+    /// Its fields, each with whether a message must give it: one neither
+    /// optional nor `?`. An MQTT filter's levels and `payload_field:` are
+    /// checked against them (chunk WS5).
+    pub fields: Vec<(String, bool)>,
 }
 
 /// A mapped input's value for one connection.
@@ -139,6 +145,23 @@ pub enum SourceModel {
     Kafka,
     /// Each text frame of a socket one server holds open (chunk WS4).
     WebSocket,
+    /// The messages an MQTT broker sends for one of its connection's topic
+    /// filters (chunk WS5).
+    Mqtt(MqttFilterModel),
+}
+
+/// One topic filter an MQTT connection's `receiving:` entry maps under
+/// `topics:` (area 11, "The MQTT driver"; chunk WS5).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MqttFilterModel {
+    /// As written, each `{name}` level a field of every event it lists.
+    pub filter: String,
+    /// `qos:`, 1 when left out.
+    pub qos: u8,
+    /// `retained: false` asks the broker for no retained message.
+    pub retained: bool,
+    /// `payload_field:`, the field a bare payload is.
+    pub payload_field: Option<String>,
 }
 
 /// A connection with `driver: Driver.cloudflare_queues` (chunk 7.7c2).
@@ -429,6 +452,15 @@ pub fn receiving(db: &dyn Db, project: Project) -> Receiving {
                     continue;
                 };
                 let span = node_span(&found.path, name.syntax());
+                if let Some(broker) =
+                    crate::mqtt::broker_connections(db, project).named(&connection)
+                {
+                    // A connection that doesn't read is reported where it is.
+                    if broker.complete {
+                        out.queues.extend(reader.topics(&connection, span, &entry));
+                    }
+                    continue;
+                }
                 if let Some(queue) =
                     reader.queue(&connection, span, &entry, connections, mappings, cloudflare)
                 {
@@ -861,11 +893,24 @@ impl Reader<'_, '_> {
                     continue;
                 }
             };
+            let fields = self
+                .lookup
+                .fields(&event)
+                .unwrap_or(&[])
+                .iter()
+                .map(|field| {
+                    let required = !field.optional
+                        && field.default.is_none()
+                        && !matches!(field.declared, Ty::Nullable(_));
+                    (field.name.clone(), required)
+                })
+                .collect();
             out.push((
                 QueueEventModel {
                     key,
                     name: tree::written(expr.syntax()),
                     wire_name,
+                    fields,
                 },
                 at,
             ));

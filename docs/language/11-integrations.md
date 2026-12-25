@@ -11103,7 +11103,7 @@ plugs report it, and switches plugs:
 
 `app.jadpo`:
 
-```jadpo fragment
+```jadpo check project=mqtt-plugs file=app.jadpo
 use devices/events { PlugCommanded, PlugSwitched }
 
 application {
@@ -11153,7 +11153,7 @@ application {
 
 `config.jadpo`:
 
-```jadpo fragment
+```jadpo check project=mqtt-plugs file=config.jadpo
 config {
     /// The broker, such as `mqtts://broker.lan:8883`.
     broker_address: Url
@@ -11171,7 +11171,7 @@ config {
 
 `domains/devices/events/plug_switched.jadpo`:
 
-```jadpo fragment
+```jadpo check project=mqtt-plugs file=domains/devices/events/plug_switched.jadpo
 use devices/types { PlugState }
 
 /// A plug reported whether it is on.
@@ -11186,7 +11186,7 @@ type PlugSwitched = Event {
 
 `domains/devices/events/plug_commanded.jadpo`:
 
-```jadpo fragment
+```jadpo check project=mqtt-plugs file=domains/devices/events/plug_commanded.jadpo
 use devices/types { PlugState }
 
 /// The app asked a plug to switch.
@@ -11201,11 +11201,25 @@ public type PlugCommanded = Event {
 
 `domains/devices/types/plug_state.jadpo`:
 
-```jadpo fragment
+```jadpo check project=mqtt-plugs file=domains/devices/types/plug_state.jadpo
 /// Whether a plug's relay is closed.
 public type PlugState = Enum {
     on
     off
+}
+```
+
+```jadpo check project=mqtt-plugs file=domains/devices/entities/plug.jadpo hidden migrate=initial
+entity Plug {
+    id: Uuid
+    device: Text {
+        max_length: 64
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
 }
 ```
 
@@ -11306,11 +11320,14 @@ package nor the app needs code of its own. Zigbee2MQTT publishes each
 sensor's state to `zigbee2mqtt/<name>` as `{"temperature": 21.5,
 "humidity": 48, "battery": 85, "linkquality": 120}`:
 
-```jadpo fragment
-// shared/providers/acme_sensors/v1/events/climate_reported.jadpo
+`shared/providers/acme_sensors/v1/events/climate_reported.jadpo`:
+
+```jadpo check project=mqtt-zigbee file=shared/providers/acme_sensors/v1/events/climate_reported.jadpo
 /// What a room sensor reports through its bridge.
 public type ClimateReported = Event {
-    device: Text
+    device: Text {
+        max_length: 64
+    }
     temperature: Temperature {
         wire: Wire.number
         unit: TemperatureUnit.celsius
@@ -11322,12 +11339,85 @@ public type ClimateReported = Event {
         wire: Wire.percent
     }
 }
+```
 
-// app.jadpo, in receiving: { broker: { topics: { … } } }
-"zigbee2mqtt/{device}": {
-    events: [AcmeSensors.ClimateReported]
+`app.jadpo`:
+
+```jadpo check project=mqtt-zigbee file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        broker: {
+            driver: Driver.mqtt
+            address: config.broker_address
+            private_network: true
+            tls: false
+            client_id: "house-server"
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        broker: {
+            topics: {
+                "zigbee2mqtt/{device}": {
+                    events: [AcmeSensors.ClimateReported]
+                }
+            }
+        }
+    }
 }
 ```
+
+```jadpo check project=mqtt-zigbee file=config.jadpo hidden
+config {
+    broker_address: Url
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=mqtt-zigbee file=shared/providers/acme_sensors/v1/package.jadpo hidden
+/// Acme's sensors, through their bridge.
+package AcmeSensors.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=mqtt-zigbee file=shared/providers/acme_sensors/v1/provider.jadpo hidden
+/// Acme's bridge.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://api.acme-sensors.example"
+        sandbox: "https://sandbox.acme-sensors.example"
+    }
+    credential: CredentialScheme.bearer
+}
+```
+
+```jadpo check project=mqtt-zigbee file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+entity Lamp {
+    id: Uuid
+    name: Text {
+        max_length: 64
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
+}
+```
+
+`hall` publishing `{"temperature": 21.5, "battery": 85}` is kept as
+`ClimateReported` with `device` set to `hall`, a `Temperature` of 21.5 °C
+and a `Percentage` of 85; `linkquality`, which the event doesn't declare,
+is left out.
 
 What can't be read is parked whole in `jadpo_parked_messages`, as for
 every queue ([How queues are received](#how-queues-are-received)), and
@@ -11345,6 +11435,78 @@ gives; and two filters one topic could match, such as `tele/{device}/STATE`
 and `tele/#`, so each message belongs to exactly one filter and a broker
 never sends it twice. `$share/` isn't taken, since one server holds the
 connection ([One server holds it](#one-server-holds-it)).
+
+Two filters that could match one topic are one of them:
+
+```jadpo check project=e-mqtt-overlap file=config.jadpo hidden
+config {
+    broker_address: Url
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=e-mqtt-overlap file=domains/devices/events/plug_reported.jadpo hidden
+/// A plug reported its state.
+public type PlugReported = Event {
+    wire_name: "plug.reported"
+    device: Text {
+        max_length: 64
+    }
+    power: Text {
+        max_length: 8
+    }
+}
+```
+
+```jadpo check project=e-mqtt-overlap file=app.jadpo expect=receiving.invalid
+use devices/events { PlugReported }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        broker: {
+            driver: Driver.mqtt
+            address: config.broker_address
+            private_network: true
+            tls: false
+            client_id: "house-server"
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        broker: {
+            topics: {
+                "tele/{device}/STATE": {
+                    events: [PlugReported]
+                    payload_field: "power"
+                }
+                "tele/#": {
+                    events: [PlugReported]
+                }
+            }
+        }
+    }
+}
+```
+
+```text output
+error: `tele/#` and `tele/{device}/STATE` could both match one topic
+ --> app.jadpo:27:17
+   |
+27 |                 "tele/#": {
+   |                 ^^^^^^^^ overlaps another filter
+  reason: An MQTT connection's entry in `receiving:` gives `topics:`, mapping each topic filter Jadpo subscribes to onto the events its messages are: `/` between levels, `+` for any one level, `#` alone as the last for any number, and `{name}` for one level put in the field `name` of every event it lists. Each filter gives `events:`, `type_at:` where its messages are of several kinds, `id_at:` for a device that sends an id, `payload_field:` for a bare payload, `qos:`, 0, 1 or 2, and `retained: false` to skip the message a broker keeps on a topic. No two filters may match one topic, so each message belongs to exactly one.
+  next: Make the filters match different topics, so each message belongs to one filter and is kept once (agent)
+  rule: receiving.invalid
+  help: https://jadpo.dev/docs/errors/receiving.invalid
+
+check failed: 1 error, 3 files
+```
 
 ### Publishing
 
@@ -11399,8 +11561,9 @@ carry `wire_name:` and `wire:` as a provider's do ([Spellings:
 `wire_name:`](#spellings-wire_name)). `publishing:` lists it as
 `Package.Event`, as `receiving:` does, and your action emits it:
 
-```jadpo fragment
-// shared/providers/acme_plugs/v1/types/plug_switch.jadpo
+`shared/providers/acme_plugs/v1/types/plug_switch.jadpo`:
+
+```jadpo check project=mqtt-tasmota file=shared/providers/acme_plugs/v1/types/plug_switch.jadpo
 /// Whether a plug is to be on.
 public type PlugSwitch = Enum {
     on: {
@@ -11410,8 +11573,11 @@ public type PlugSwitch = Enum {
         wire_name: "OFF"
     }
 }
+```
 
-// shared/providers/acme_plugs/v1/events/plug_switched.jadpo
+`shared/providers/acme_plugs/v1/events/plug_switched.jadpo`:
+
+```jadpo check project=mqtt-tasmota file=shared/providers/acme_plugs/v1/events/plug_switched.jadpo
 /// A plug told to switch.
 public type PlugSwitched = Event {
     wire_name: "plug.switched"
@@ -11420,17 +11586,94 @@ public type PlugSwitched = Event {
     }
     switch_to: PlugSwitch
 }
+```
 
-// app.jadpo, in publishing: { broker: { topics: { … } } }
-"cmnd/{device}/POWER": {
-    events: [AcmePlugs.PlugSwitched]
-    payload_field: "switch_to"
+`app.jadpo`:
+
+```jadpo check project=mqtt-tasmota file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        broker: {
+            driver: Driver.mqtt
+            address: config.broker_address
+            private_network: true
+            tls: false
+            client_id: "house-server"
+        }
+    }
+    events: {
+        store: main
+    }
+    publishing: {
+        broker: {
+            topics: {
+                "cmnd/{device}/POWER": {
+                    events: [AcmePlugs.PlugSwitched]
+                    payload_field: "switch_to"
+                }
+            }
+            expires_after: 30s
+        }
+    }
 }
+```
 
-// an action of the app's, with use shared/providers/acme_plugs
-emit AcmePlugs.PlugSwitched {
-    device: "hall-lamp"
-    switch_to: AcmePlugs.PlugSwitch.off
+`domains/lighting/actions/switch_off_hall_lamp.jadpo`:
+
+```jadpo check project=mqtt-tasmota file=domains/lighting/actions/switch_off_hall_lamp.jadpo
+use shared/providers/acme_plugs
+
+/// Switches the hall lamp off.
+action switch_off_hall_lamp() -> Unit {
+    emit AcmePlugs.PlugSwitched {
+        device: "hall-lamp"
+        switch_to: AcmePlugs.PlugSwitch.off
+    }
+}
+```
+
+```jadpo check project=mqtt-tasmota file=config.jadpo hidden
+config {
+    broker_address: Url
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=mqtt-tasmota file=shared/providers/acme_plugs/v1/package.jadpo hidden
+/// Acme's plugs, through their broker.
+package AcmePlugs.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=mqtt-tasmota file=shared/providers/acme_plugs/v1/provider.jadpo hidden
+/// Acme's plugs.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://api.acme-plugs.example"
+        sandbox: "https://sandbox.acme-plugs.example"
+    }
+    credential: CredentialScheme.bearer
+}
+```
+
+```jadpo check project=mqtt-tasmota file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+entity Lamp {
+    id: Uuid
+    name: Text {
+        max_length: 64
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
 }
 ```
 
@@ -11458,10 +11701,6 @@ package's event: everywhere else, what leaves is your app's own contract
 How the session is kept, repeats told apart and a lost connection made
 good is under [How the MQTT driver holds its
 session](#how-the-mqtt-driver-holds-its-session).
-
-The MQTT driver isn't built yet, and `Driver.mqtt` is
-`toolchain.not_built_yet`. Until then a device or bridge that can call out
-posts to a webhook route.
 
 ## How the MQTT driver holds its session
 <!-- topic: how-the-mqtt-driver-holds-its-session -->
@@ -11586,8 +11825,6 @@ ten seconds.
   hand, and logs each refusal as `misconfigured`. So does a session taken
   over by another client using the same `client_id:`, so that two clients
   with one name don't keep closing each other's connections.
-
-The MQTT driver isn't built yet ([What is built](#what-is-built)).
 
 ## Matter devices
 <!-- topic: matter-devices -->
@@ -13143,7 +13380,7 @@ package's name, as its types are.
 | [Starting a package](#developing-and-publishing-a-package): `jadpo package new`, and the bar's `licence` row refusing `Licence.proprietary` for `verify` and `publish` | Built. |
 | The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs | Partly built: publishing from a tag, confirming a release with a passkey, automatic release, installing and updating by name with the log's proofs, search by words and by meaning, the written account and the review of each release's diff, yanks and takedowns, urgent releases and advisories, compatibility runs against each Jadpo release, reporting a tag that moves, organisations with several members, successors and reports. Built in `jadpo`, for the registry to use: a verifier image for each pre-release, what `jadpo fix` would change in the verifier's answer, `GET log/signed-head` checked against the keys it holds, and an app's contract run sending `POST decode-failures` the shape of an answer a package can't decode, when the app opts in with `report_decode_failures: true`. Not built yet: compatibility runs against Jadpo's pre-releases, telling a publisher what `jadpo fix` would change, signed heads from jadpo.dev and the key it signs with held in `jadpo`, and keeping and showing an app's reports from its contract runs. Accounts are open to a short list of people for now; anyone can search and install. |
 | The WebSocket driver | Built: `Driver.websocket` connections, natively, receiving each text frame as an event and publishing events as frames, a package's public events among them in the device's spelling, with `private_network:`, `authority:` and `tls: false`, a bearer or Basic credential and `protocol:`, `expires_after:`, one server holding each socket by an advisory lock, and reconnecting with pings and jittered waits ([The WebSocket driver](#the-websocket-driver)). |
-| The MQTT driver | Not built yet: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, a package's events among them in the device's spelling, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
+| The MQTT driver | Built: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, a package's events among them in the device's spelling, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
 | The Matter connection and its fabric | Partly built: `Driver.matter` connections, natively, with `fabric:`, `label:`, `interface:` and their checks, at most one an app (`connection.matter_repeated`); `Matter.Fabric` settings made by `jadpo matter fabric new`, their certificates one chain, the root key kept apart; the device store in the events store; one server holding the fabric by a lock, a standby not ready taking it over; the network report, `/health/ready`, the manifest's `one_server` and `jadpo dev`'s stand-in. Not built yet: `deployable.matter_shared`, and the refusal of a Workers deployable (`deployable.target_unsupported`) checked end to end, which come with the `home.devices` calls that reach the connection ([Matter devices](#matter-devices)). |
 | Pairing and removing a Matter device on the network | Not built yet: `home.devices.pair`, `get`, `list` and `remove`, from a device's pairing code, one pairing at a time; `Matter.DeviceAdded`, `Matter.PairingFailed`, `Matter.DeviceChanged` and `Matter.DeviceRemoved`; removal with `forget:`, a device that leaves by itself, node ids never reused, and the route check for a device behind a border router ([Pairing Matter devices](#pairing-matter-devices)). |
 | Matter device attestation | Not built yet: each device's certificate chain, its product's certification, its signature of a fresh challenge and the revocation list checked against the CSA's authorities, shipped with each release; test devices only with `test_devices: true` and `PolicyChange.matter_test_devices` ([Attestation](#attestation)). |

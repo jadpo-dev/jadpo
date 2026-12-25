@@ -7147,6 +7147,41 @@ delivery past `expires_ms` as `expired` and gives back, uncounted, one
 whose capability is `elsewhere`, held by another worker or server.
 `SocketStates`, shared by a server's workers, answers `/health/ready`.
 
+**The MQTT driver** (area 11, "The MQTT driver"). The checker reads each
+`driver: Driver.mqtt` connection in `mqtt::broker_connections` (its
+address, `private_network:`, TLS, `client_id:`, credential and
+`version:`). `receiving` reads its `topics:` (`receiving::topics`) into
+one queue for each filter, `SourceModel::Mqtt`, the filter's levels read
+by `jadpo_std::mqtt::levels` and checked for overlap with
+`mqtt::overlap`, each `{name}` and `payload_field:` checked against every
+event's fields; `published` reads its `topics:` (`published::topics`)
+into `PublishedTopic`s, a broker being a device's connection for
+`expires_after:`. Quoted keys are taken in `app.jadpo` only under a
+broker's `topics:`. The plan carries it as `ConnectionDriver::Mqtt`
+(`jadpo_std::mqtt::MqttPlan`, each publishing `TopicPlan` with the
+members its events are written with) and each filter as
+`QueueSource::Mqtt` (`FilterPlan`, with what each `{name}` level and the
+payload give, and whether the contract sends each as text,
+`jadpo_plan::mqtt::sent_as_text`). The driver is `jadpo_drivers::mqtt`
+(feature `mqtt`): `wire`'s packets for MQTT 5 and 3.1.1, `Settings`, the
+WebSocket driver's guard, connecting with a session expiry of an hour and
+falling back to 3.1.1 unless `version:` pins one, Receive Maximum 10 and
+a Maximum Packet Size of 1 MiB (3.1.1's larger packets read past), the
+keep-alive and the 90-second silence, and the `publishing` capability,
+which fills the topic and payload from the delivery's body, sends MQTT
+5's user properties and message expiry, and ends at the broker's
+acknowledgement; `mqtt::testing::Server` is the in-process broker the
+tests use, sessions, retained messages and resends included.
+`jadpo_runtime::brokers::hold`, started beside `sockets::hold` by
+`Serving::hold_sockets`, takes the same lock, subscribes only when the
+broker has no session or the filters in `jadpo_mqtt_sessions` changed,
+keeps each message through `receiving::take_claimed` with its packet's
+record in `jadpo_mqtt_packets` (`brokers::PACKET`, or `brokers::MARKED_REPEAT`
+for a DUP-marked one, which keeps it only if its digest differs), parks
+what can't be read with `receiving::park_as`, acknowledges after the
+commit, and sends what is due every second. `BrokerStates` answers
+`/health/ready`.
+
 **The Matter connection and its fabric** (area 11, "Matter devices").
 The checker reads the one `driver: Driver.matter` connection in
 `matter::matter_connections` (`fabric:`, a `Matter.Fabric` setting,
@@ -7168,7 +7203,7 @@ when dropped. A native server reads the fabric as it starts
 (`jadpo_host_native::matter::fabric`) into one `MatterFabric` its workers
 share, which is the runtime's `fabric::Controller` (`Host::matter`).
 `jadpo_runtime::fabric::hold`, which `Serving::holding` starts on the
-first worker beside each socket's hold, takes `Database::hold`'s lock on
+first worker beside `Serving::hold_sockets`, takes `Database::hold`'s lock on
 `jadpo_std::matter::lock_key`, makes and reads the fabric's row and checks
 the lock every five seconds; while another server holds it,
 `fabric::standby` answers every request but the health checks 503

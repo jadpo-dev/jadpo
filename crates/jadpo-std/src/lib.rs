@@ -90,6 +90,7 @@ mod locale;
 pub mod matter;
 pub mod migration;
 pub mod money;
+pub mod mqtt;
 pub mod names;
 mod num;
 pub mod oauth;
@@ -136,7 +137,7 @@ pub use enums::{
     ClientAddressSource, CodeForm, ComponentStyle, Confirmation, CsvFormat, DeployTarget, Driver,
     Dst, ERASED_AT, EntityChange, Erasure, FieldAccess, FieldChange, FlagKey, Generated,
     HttpMethod, Idempotency, IndexKind, InvalidDay, LOCALE, MembershipScope, MoneyDisplay,
-    MoneyPrecision, MoneySign, Month, NormalForm, OnDelete, PrivacyRequestKind,
+    MoneyPrecision, MoneySign, Month, MqttVersion, NormalForm, OnDelete, PrivacyRequestKind,
     PrivacyRequestSource, ProviderEnvironment, RateLimitKey, Rounding, RouteAuthentication,
     SaslMechanism, ScheduleTrigger, SearchLanguage, SignInMethod, SignInRefusal, SuccessStatus,
     Tenancy, TextDirection, TextEncoding, TextFormat, TotpAlgorithm, TranslationReview, Trigger,

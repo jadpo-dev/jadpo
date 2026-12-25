@@ -404,6 +404,7 @@ fn described(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Kafka => "a Kafka topic",
         ConnectionKind::Matter => "a Matter fabric",
         ConnectionKind::WebSocket => "a device's socket",
+        ConnectionKind::Mqtt => "an MQTT broker",
         ConnectionKind::SignIn => "a sign-in provider",
         ConnectionKind::Webhook => "a webhook's address",
         ConnectionKind::Package => "a package's connection",

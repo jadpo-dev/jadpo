@@ -374,6 +374,14 @@ pub(crate) fn table(
             .iter()
             .map(|matter| matter.name.clone()),
     );
+    // And each MQTT broker's session (area 11, "The MQTT driver"; chunk
+    // WS5).
+    integrations.extend(
+        jadpo_check::mqtt::broker_connections(db, project)
+            .list
+            .iter()
+            .map(|broker| broker.name.clone()),
+    );
     integrations.sort();
     integrations.dedup();
     out.integrations = integrations;

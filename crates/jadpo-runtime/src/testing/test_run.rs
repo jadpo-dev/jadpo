@@ -1424,6 +1424,10 @@ impl<H: Host> Host for AtClock<H> {
     fn socket(&self, connection: &str) -> Option<Rc<dyn crate::sockets::Socket>> {
         self.host.socket(connection)
     }
+
+    fn broker(&self, connection: &str) -> Option<Rc<dyn crate::brokers::Broker>> {
+        self.host.broker(connection)
+    }
 }
 
 #[cfg(test)]

@@ -48,6 +48,7 @@ mod emails;
 mod export;
 mod flags;
 mod identity;
+mod mqtt;
 mod outgoing;
 mod policy;
 mod providers;

@@ -51,12 +51,28 @@ pub enum QueueSource {
     /// Each text frame of a socket one server holds open, kept as it comes,
     /// in order (`Driver.websocket`, chunk WS4).
     WebSocket,
+    /// The messages an MQTT broker sends for one of its connection's topic
+    /// filters, each kept in order and acknowledged once its event commits
+    /// (`Driver.mqtt`, chunk WS5): a connection has a queue for each
+    /// filter.
+    Mqtt(Box<crate::mqtt::FilterPlan>),
 }
 
 impl QueuePlan {
     /// Where its ids are recorded as received, `queue warehouse_queue`.
     pub fn source(&self) -> String {
         format!("queue {}", self.connection)
+    }
+
+    /// What its parked messages are listed under: its connection, and for
+    /// an MQTT broker's filter the connection and the filter,
+    /// `broker zigbee2mqtt/{device}`, so a message retried is read by the
+    /// filter it came on (chunk WS5).
+    pub fn parked_as(&self) -> String {
+        match &self.source {
+            QueueSource::Mqtt(filter) => format!("{} {}", self.connection, filter.filter),
+            _ => self.connection.clone(),
+        }
     }
 }
 
@@ -172,7 +188,10 @@ pub fn wrangler_queues(queues: &[QueuePlan]) -> Option<serde_json::Value> {
                     "max_retries": DEAD_LETTER_RETRIES,
                 }),
             ],
-            QueueSource::Package { .. } | QueueSource::Kafka | QueueSource::WebSocket => Vec::new(),
+            QueueSource::Package { .. }
+            | QueueSource::Kafka
+            | QueueSource::WebSocket
+            | QueueSource::Mqtt(_) => Vec::new(),
         })
         .collect();
     (!consumers.is_empty()).then(|| serde_json::json!({ "consumers": consumers }))

@@ -795,3 +795,8 @@ sent_at
 # rs-matter's `SigningSecretKey`, the trait its signing keys sign with
 # (chunk MT1)
 signing_secret
+
+# MQTT's own vocabulary, which the MQTT driver speaks (chunk WS5)
+acknowledgement
+packet
+subscriptions

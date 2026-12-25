@@ -4,6 +4,7 @@
 
 pub mod batches;
 pub mod breaker;
+pub mod brokers;
 pub mod budget;
 pub mod deliveries;
 pub mod fabric;

@@ -61,6 +61,7 @@ pub mod lookups;
 pub mod mail;
 pub mod mail_health;
 pub mod matter;
+pub mod mqtt;
 mod naming;
 mod not_type;
 mod not_value;
@@ -603,6 +604,12 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .cloned(),
         );
         out.extend(matter::store_problems(db, project).iter().cloned());
+        out.extend(
+            mqtt::broker_connections(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(types::call_problems(db, project).iter().cloned());
         out.extend(
             deployables::deployable_problems(db, project)

@@ -149,10 +149,15 @@ async fn readiness(table: &RouteTable, host: &dyn Host) -> Response {
             ready &= controller.standing() != jadpo_std::matter::Standing::Standby;
             continue;
         }
-        match host.socket(integration) {
-            Some(socket) => {
+        // An MQTT broker's session says the same (chunk WS5).
+        let state = host
+            .socket(integration)
+            .map(|socket| socket.state())
+            .or_else(|| host.broker(integration).map(|broker| broker.state()));
+        match state {
+            Some(state) => {
                 integrations.push_str(":\"");
-                integrations.push_str(socket.state());
+                integrations.push_str(state);
                 integrations.push('"');
             }
             None => integrations.push_str(":\"unchecked\""),

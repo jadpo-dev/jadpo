@@ -22,7 +22,7 @@ jadpo-value.workspace = true
 jadpo-matter.workspace = true
 # Every driver a native deployable may reach; Redis since chunk Q8, Kafka
 # since chunk L2g.
-jadpo-drivers = { workspace = true, features = ["postgres", "package", "smtp", "redis", "d1", "kafka", "websocket"] }
+jadpo-drivers = { workspace = true, features = ["postgres", "package", "smtp", "redis", "d1", "kafka", "websocket", "mqtt"] }
 # `signal`: a server drains on SIGTERM, and on ctrl-c under `jadpo dev`
 # (chunk 6.7), which adds signal-hook-registry to the lock.
 tokio = { workspace = true, features = ["rt", "net", "sync", "time", "signal"] }
@@ -59,7 +59,7 @@ path = "tests/main.rs"
 rcgen.workspace = true
 # The Redis double a store's tests count in (chunk Q8), and the Kafka
 # double a topic's tests publish to and read (chunk L2g).
-jadpo-drivers = { workspace = true, features = ["redis-testing", "kafka-testing", "websocket-testing"] }
+jadpo-drivers = { workspace = true, features = ["redis-testing", "kafka-testing", "websocket-testing", "mqtt-testing"] }
 
 [features]
 # The runtime's fakes, recordings, crash points and the plan's dev and test
