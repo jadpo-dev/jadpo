@@ -343,6 +343,6 @@ mod tests {
     fn a_setting_that_isnt_a_fabric_is_named_never_shown() {
         let refused = MatterFabric::read("home", "jadpo-matter-fabric:1:AAAA", now_unix());
         let error = refused.unwrap_err().to_string();
-        assert!(!error.contains("AAAA"), "{error}");
+        assert!(!error.contains("AAAA"), "the error repeats the setting");
     }
 }
