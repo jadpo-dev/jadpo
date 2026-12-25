@@ -7044,9 +7044,8 @@ a `RouteModel` with `method: Get` and `socket: true`, its `input:` and
 `output:` each message's and its reply's, `None` for `Unit`, so the trie,
 the overlap check, the record (`WEBSOCKET /path` with its `input` and
 `output`), the acceptances and OpenAPI (`x-jadpo-websocket`, a `GET`
-answering 101) read it as a route; `RoutePlan::socket` carries it to the runtime, and a
-`Target.wasm` deployable serving one is `toolchain.not_built_yet`
-(`deployables::sockets_on_workers`). The protocol is
+answering 101) read it as a route; `RoutePlan::socket` carries it to the
+runtime. The protocol is
 `jadpo_runtime::socket`, free of any host: the handshake
 (`handshake`, `accept`, SHA-1 from `jadpo_value::hash`), what a message
 reads as (`read`: `{"id", "data"}` or `{"type": "ping"}`), the request a
@@ -7116,7 +7115,9 @@ action's own transaction (`channel::notify`, a `Notice`), so it goes only
 if the transaction commits, and a frame past 7,999 bytes as a
 `jadpo_channel_messages` row the notice names, which the tick deletes
 after five minutes (`sweep_channel_messages`). D1 has no `NOTIFY`, so
-there the seal writes nothing: channels on Workers aren't built. The native host's
+there the seal writes nothing. On Workers each message is also handed to
+its key's Durable Object once the action commits (`Host::channel_sent`,
+from `Ctx::note_sent`; "WebSockets on Workers" below). The native host's
 `channels::Hub` keeps, per worker, a `LISTEN` connection on each sending
 store (`Postgres::listen`, read from `Connection::poll_message`) opened
 as the worker starts and again a second after it drops, and hands each
@@ -7131,6 +7132,49 @@ open. OpenAPI's `x-jadpo-websocket.channel` and the record's `channel`
 line carry the message type, the permissions report's `## Channels`
 (`policy::report::channel_rows`) who may hear each, and `jadpo client ts`
 a `runtime.socket` per `WEBSOCKET` route.
+
+**WebSockets on Workers** (area 7, "Where it runs"; chunk WS3). A
+deployable whose plan serves a `WEBSOCKET` route
+(`workers::holds_sockets`) has a Durable Object class, `JadpoSockets`,
+which `workers::shim` exports from the Worker's shim, handing each of its
+events (`fetch`, `webSocketMessage`, `webSocketClose`, `webSocketError`,
+`alarm`) to the `socket_*` exports `deployable::worker_rs` writes, which
+call `jadpo_host_workers::deployable::sockets`; `workers::wrangler` writes
+its `durable_objects` binding, `JADPO_SOCKETS`, and the migration
+`jadpo-sockets-1` that creates it SQLite-backed. The Worker's `read`
+gives an upgrade `Socket::Room` when `env` has the binding, so
+`route_request` answers it as natively, signed in, held to policy and
+limited, with `Socketed::Opened`; `respond` then hands it over
+(`sockets::hand_over`): the `Opened` as `socket::keep` writes it (its
+route's path, the upgrade's headers, the caller with each `Value`
+tagged by its variant in `socket::kept`, its id and what it hears), in base64 in the
+`x-jadpo-socket` header, to the object `socket::object_name` names
+(`channel <channel> <key>`, or `socket <id>` for a socket that hears
+none) through `idFromName`, and the Worker answers with the object's
+101. The object accepts the server end with `acceptWebSocket` (503 with
+`Retry-After` when it throws, past 32,768), sets
+`setWebSocketAutoResponse` for `{"type":"ping"}`, keeps a `Held` with the
+socket in `serializeAttachment` (the kept `Opened`, when it last heard
+from the client, when it last looked the caller up, and whether it has
+ended; 400 when that won't fit 16 KiB, `sockets::fits`), runs `opened:`
+and answers 101 with the client end. Each event runs through the
+runtime's `Serving` on a host of its own, as an invocation does: a
+message as `socket::read` and `socket::request` make it, `closed:` from
+`webSocketClose` or `webSocketError` unless `Held::ended` says Jadpo
+already ended it. `sockets::in_turn` chains each socket's work, by its
+id, on a promise, so its `opened:`, messages, channel messages and
+`closed:` run one at a time in order although the object takes the next
+event while one waits on the network. The alarm (`sockets::due`,
+`next_alarm`) closes each socket heard from nothing for 90 seconds,
+counting `getWebSocketAutoResponseTimestamp`, with 1000 and runs
+`Serving::check` for each a minute past its last lookup (1008), then sets
+itself for the soonest that is due. `WorkersHost::channel_sent` groups
+what committed by object (`sockets::deliver`) and posts each object's
+frames to its `/send` in `waitUntil`, which sends them to each socket
+it holds that hasn't ended, in that socket's turn; a Worker without the
+binding, serving no `WEBSOCKET` route, hands them to none. The workerd tests
+(`crates/jadpo-cli/tests/workers/sockets.rs`) run WS1's and WS2's
+scenarios against the built Worker, its object on workerd's local disk.
 
 **The WebSocket driver** (area 11, "The WebSocket driver"). The checker
 reads each `driver: Driver.websocket` connection in

@@ -419,6 +419,18 @@ pub fn unavailable(host: &dyn Host) -> Response {
     unserved(host, UNAVAILABLE)
 }
 
+/// What a host that can hold no more sockets answers an upgrade the
+/// runtime let through (area 7, "Where it runs"; chunk WS3): 503
+/// `unavailable` with `Retry-After`, as an upgrade to a full server is, for
+/// a Durable Object holding as many as Cloudflare lets it.
+pub fn sockets_full(host: &dyn Host) -> Response {
+    let mut response = unserved(host, SOCKETS_FULL);
+    response
+        .headers
+        .push(("retry-after".to_string(), SOCKETS_RETRY_S.to_string()));
+    response
+}
+
 /// What a host answers itself for a request whose body it couldn't read:
 /// 400 `invalid_request` with a new request id (chunk 8.2d).
 pub fn unreadable(host: &dyn Host) -> Response {

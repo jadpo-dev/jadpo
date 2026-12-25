@@ -21,6 +21,8 @@ jadpo-std.workspace = true
 jadpo-drivers = { workspace = true, features = ["package"] }
 # JSON: a test Worker's runs, rate limits' answers, a deployable's log.
 serde_json.workspace = true
+# Base64, which a socket is handed to its Durable Object in (chunk WS3).
+jadpo-value.workspace = true
 # The byte streams a driver reads and writes (`Transport`'s `Stream`).
 tokio.workspace = true
 wasm-bindgen.workspace = true
@@ -81,9 +83,6 @@ crate-type = ["cdylib"]
 [dev-dependencies]
 # The probe's reads and writes over a transport's stream.
 tokio = { workspace = true, features = ["io-util"] }
-# The probe's base64url, which hands a passkey ceremony's steps back and
-# forth.
-jadpo-value.workspace = true
 
 # What the tests that run the probe need, natively only: the probe, an
 # example, is built for wasm32 with the crate's dev-dependencies.

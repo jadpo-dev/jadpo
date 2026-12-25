@@ -20,6 +20,8 @@
 use crate::http::{Request, Response};
 use jadpo_value::Value;
 
+mod kept;
+
 /// What a request is to sockets: set by a host or by the runtime, never
 /// read from the wire.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -604,6 +606,27 @@ fn value_end(bytes: &[u8], at: usize) -> Option<usize> {
     }
 }
 
+// --- sockets kept between a host's events --------------------------------------
+
+/// The name of the Durable Object that holds the sockets hearing `channel`
+/// at `key` on Workers, and that a message sent there is handed to (area 7,
+/// "Where it runs"; chunk WS3): one object for each channel's key.
+pub fn channel_object(channel: &str, key: &str) -> String {
+    format!("channel {channel} {key}")
+}
+
+/// The name of the Durable Object that holds `opened` on Workers: its
+/// channel's key's, or, for a socket that hears no channel, one of its own,
+/// named by its id.
+pub fn object_name(opened: &Opened) -> String {
+    match opened.hears.as_deref() {
+        Some((channel, key)) => channel_object(channel, key),
+        None => format!("socket {}", opened.id),
+    }
+}
+
+pub use kept::{keep, kept};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -792,5 +815,79 @@ mod tests {
         );
         assert_eq!(Close::for_refusal(503, "authentication_unavailable"), None);
         assert_eq!(Close::for_refusal(500, "internal_fault"), None);
+    }
+
+    /// A socket kept between a Durable Object's events comes back as it
+    /// opened: its request, its hooks, its id, its channel and the caller
+    /// its upgrade signed in, a session and scopes among them.
+    #[test]
+    fn a_kept_socket_comes_back_as_it_opened() {
+        let mut upgrade = asking(&ASKS);
+        upgrade.headers.push((
+            "Authorization".to_string(),
+            "Bearer jadpo_key_x".to_string(),
+        ));
+        upgrade.address = Some("203.0.113.7".to_string());
+        let caller = crate::Caller {
+            value: Value::record(
+                "Principal.service",
+                vec![
+                    (
+                        "id".into(),
+                        Value::uuid("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"),
+                    ),
+                    ("subject".into(), Value::text("Hallway")),
+                    (
+                        "strength".into(),
+                        Value::variant("AuthenticationStrength", 0, "primary", Vec::new()),
+                    ),
+                    (
+                        "seen".into(),
+                        Value::List(vec![Value::Int(3), Value::None, Value::Bool(true)].into()),
+                    ),
+                ],
+            ),
+            key: "service 0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b".to_string(),
+            session: Some([7; 16]),
+            sign_in: Some("magic_link".to_string()),
+            multi_factor: true,
+            scopes: Some(vec!["lamps:read".to_string()]),
+        };
+        let mut socket = opened(
+            4,
+            &upgrade,
+            (true, false),
+            (
+                "0190a1b2-0000-7000-8000-000000000001".to_string(),
+                Some(caller),
+            ),
+        );
+        socket.hears = Some(Box::new((
+            "devices.LampCommands".to_string(),
+            "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b".to_string(),
+        )));
+        let held = keep(&socket).expect("kept");
+        let text = held.to_string();
+        let back = kept(&serde_json::from_str(&text).expect("JSON")).expect("read back");
+        assert_eq!(back, socket);
+        assert_eq!(
+            back.caller.0.as_deref().map(|caller| caller.session),
+            Some(Some([7; 16]))
+        );
+        assert_eq!(
+            object_name(&back),
+            "channel devices.LampCommands 0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+        );
+        // One that hears no channel has an object of its own.
+        let alone = opened(4, &upgrade, (false, false), ("s-1".to_string(), None));
+        assert_eq!(object_name(&alone), "socket s-1");
+        assert_eq!(kept(&keep(&alone).expect("kept")), Some(alone));
+        // A caller holding what no subject is isn't kept.
+        let mut odd = socket.clone();
+        if let Some(caller) = odd.caller.0.as_deref_mut() {
+            caller.value = Value::Map(std::rc::Rc::default());
+        }
+        assert_eq!(keep(&odd), None);
+        assert_eq!(kept(&serde_json::json!({"route": 1})), None);
     }
 }
