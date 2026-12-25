@@ -365,6 +365,14 @@ base64ct = { version = "=1.8.3", default-features = false, features = ["alloc"] 
 # fabric `jadpo matter fabric new` makes is checked by code Jadpo's
 # generator doesn't share.
 matter-cert = { version = "=0.3.2", default-features = false }
+# The X.509 certificates and revocation lists of device attestation
+# (jadpo-matter only, chunk MT2): RustCrypto's `x509-cert`, Apache-2.0 or
+# MIT, over the strict DER reader `der`, already in the lock under the
+# Sigstore verifier. rs-matter-cert reads each certificate's Matter
+# profile; this reads the signed bytes, serial numbers and names its
+# checks need and a revocation list whole, so each signature is checked
+# over exactly the bytes signed. No default features: no PEM.
+x509-cert = { version = "=0.2.5", default-features = false }
 # TLS for the native host (jadpo-host-native only; chunk 8.1b): the one
 # stack every connection a deployable makes is secured with, rustls, so no
 # OpenSSL on the request path. Its cryptography is aws-lc-rs (AWS-LC, the

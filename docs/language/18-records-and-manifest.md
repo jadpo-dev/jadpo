@@ -28,7 +28,7 @@ it.
 |---|---|---|---|---|---|
 | API record | Each API's routes, fields and failure codes | `api/<api>.jadpo_record` | Yes | `jadpo api update` | `check`, reviewers, client teams |
 | Event record | Each domain's events, the fields they carry and the types those name ([The event record](12-jobs-and-events.md#the-event-record)) | `domains/<domain>/events/events.jadpo_record` | Yes | `jadpo records update` | `check`, reviewers |
-| Access record | Who can do what: each entity's and field's grants, the scopes tokens are narrowed to and each effect's, where records belong, the actions and queries listed separately, the security rules declined, the sign-in settings that have a limit and your company's own git locations ([Acceptances](#acceptances)) | `access.jadpo_record` | Yes | `jadpo records update` | `check`, reviewers |
+| Access record | Who can do what: each entity's and field's grants, the scopes tokens are narrowed to and each effect's, where records belong, the actions and queries listed separately, the security rules declined, the sign-in settings that have a limit, whether each Matter connection lets in test devices, and your company's own git locations ([Acceptances](#acceptances)) | `access.jadpo_record` | Yes | `jadpo records update` | `check`, reviewers |
 | Network record | Every outside host the app can reach, by connection ([The network report](11-integrations.md#the-network-report)) | `network.jadpo_record` | Yes | `jadpo records update` | `check`, reviewers |
 | Migrations | Each step of the database, with a snapshot of the whole schema | `database/migrations/` | Yes | `jadpo migrate new` | `migrate apply`, `check` |
 | Identity registry | What each renamed thing was born as | `database/identities.jadpo_record` | Yes | `jadpo fmt --layout`, `jadpo rename` and `jadpo domain …` | the compiler, `migrate`, `incident` |
@@ -732,6 +732,7 @@ commit holds it, it goes: from then on it is compared.
 | `PolicyChange.sign_in_loosened` | A commit holds it |
 | An entity shared by every tenant | `PolicyChange.shared_entity_added` | A commit holds it |
 | An own source in `packages:` | `PolicyChange.own_source_added` | A commit holds it |
+| A Matter connection that lets in test devices | `PolicyChange.matter_test_devices` | A commit holds it |
 | A route or an API whose rate limits are off | `PolicyChange.rate_limit_removed` | A commit holds it |
 | A third party's package from git | `PackageChange.git_source` | A commit holds it |
 | A connection reaching a host someone else runs: not the app's own database or cache, which every app has | `NetworkChange.host_added` | A commit holds it |
@@ -908,6 +909,7 @@ Each change the compiler reports, and the subject it names:
 | `PolicyChange.call_ungranted_declined` | `lending.borrow` | A new `decline policy.call_ungranted:`, on the declaration it sits above |
 | `PolicyChange.sign_in_loosened` | `magic_link.expires_after` | A setting past its limit and looser than before |
 | `PolicyChange.bot_check_loosened` | `bot_check.pass_when_unreachable` | `bot_check:` now lets requests through while its provider can't be reached, which `access.jadpo_record`'s `bot_check <connection>` entry says |
+| `PolicyChange.matter_test_devices` | `home` | A Matter connection now says `test_devices: true`, letting in devices whose certificates are the CSA's test authorities', which `access.jadpo_record`'s `matter <connection>` entry says ([Test devices](11-integrations.md#test-devices)) |
 | `PolicyChange.scopes_loosened` | `external_token`, `OAuthScope.notes_read`, `notes.Note.read` | `external_token:`'s `scopes:` removed, a declared scope reading another scope-token, or an effect naming a scope it didn't, or another ([Scopes](09-policy.md#scopes)) |
 | `PolicyChange.role_requirements_changed` | `desk.StaffRole.admin` | A role's `requires:` line changed, tighter or looser, or a role's line added or removed |
 | `PolicyChange.own_source_added` | `"github.com/acme/"` | An entry in `packages:`'s `own_sources:` that wasn't there, or one that now covers more; not one below an entry already there, which lets nothing new in |

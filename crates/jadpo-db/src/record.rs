@@ -154,6 +154,9 @@ pub const ACCESS: Kind = Kind {
         "bot_check",
         // The scopes external tokens are narrowed to (chunk N2).
         "scopes",
+        // A Matter connection, and whether it lets in test devices (chunk
+        // MT2).
+        "matter",
     ],
     facts: &[
         "create",

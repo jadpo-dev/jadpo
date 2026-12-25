@@ -267,23 +267,7 @@ thermostat and a radiator valve among them, and OpenThread's simulated
 radios.
 
 - [x] **MT1 The Matter connection and its fabric**: [Matter devices](language/11-integrations.md#matter-devices), [`jadpo matter`](language/14-tooling.md#jadpo-matter), [`connection.matter_repeated`](errors/connection.matter_repeated.md) and [`matter.unavailable`](errors/matter.unavailable.md).
-- [ ] **MT2 Device attestation and the trust store** `opus · xhigh` after
-  MT1: area 11, "Attestation", "Test devices" and "The trust store"; area
-  18, `PolicyChange.matter_test_devices`. Each device's certificate chain
-  through its maker's intermediate to an authority the CSA lists, with
-  validity, key usage and the vendor and product ids each certificate
-  carries; the product's certification, its signature by the CSA's keys
-  and its vendor and product matched; the device's signature of a fresh
-  challenge; revocation; the trust store generated from the CSA's ledger
-  as a release step, with a check that fails a release whose snapshot is
-  stale; test authorities only with `test_devices: true` and its
-  acceptance; `Matter.Attestation`. No setting skips a check. Done when
-  the development certificates the CSA publishes verify only with
-  `test_devices: true`, and a chain with a bad signature, a vendor that
-  differs between certificate and certification, an expired
-  intermediate, a revoked device certificate and a challenge signed by
-  another key are each refused with their reason.
-  Rows: area 11, "Matter device attestation".
+- [x] **MT2 Device attestation and the trust store**: [Attestation](language/11-integrations.md#attestation), [Test devices](language/11-integrations.md#test-devices), [The trust store](language/11-integrations.md#the-trust-store) and [`PolicyChange.matter_test_devices`](language/18-records-and-manifest.md#acceptances).
 - [ ] **MT3 Pairing a device on the network, and removing it** `opus ·
   xhigh` after MT2: area 11, "Pairing Matter devices" (pairing a device,
   removing a device), "Devices and endpoints" and "How the Matter

@@ -649,6 +649,10 @@ fn said(change: &str, family: &Family) -> (&'static str, &'static str) {
             "letting requests through while the bot check's provider is down weakens it",
             "While the provider can't be reached, a script's requests run as a person's would, with no check at all.",
         ),
+        compare::MATTER_TEST_DEVICES => (
+            "letting in Matter test devices lets in devices nobody certified",
+            "Anyone can sign a certificate with the CSA's test authorities, so a device that only claims to be a certified lock could join the fabric and be given its certificate.",
+        ),
         "PolicyChange.role_requirements_changed" => (
             "changing how a role must be signed in to needs a person",
             "Who keeps the role, and where their access is revoked, follows from it, whether it is tighter or looser.",

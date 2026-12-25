@@ -162,7 +162,7 @@ Rust 1.88 or later).
 | `jadpo-runtime` | Everything in §2.6, behind a `Host` trait | yes |
 | `jadpo-drivers` | Capability drivers over a host-supplied transport, a cargo feature each: PostgreSQL, the package driver (JSON over HTTP), the S3 driver over the same HTTP, SMTP, and Redis | yes |
 | `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver, the container engine's client for services run by Jadpo; the inbox with email | |
-| `jadpo-matter` | The Matter controller's own (area 11), native only, on rs-matter's crates: a fabric's keys and certificates, made and read from its setting, and the root key kept apart | |
+| `jadpo-matter` | The Matter controller's own (area 11), native only, on rs-matter's crates: a fabric's keys and certificates, made and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger | |
 | `jadpo-host-workers` | wasm-bindgen and Jadpo's own bindings to Workers: `connect()` sockets, `fetch()`, timers, `waitUntil`, bindings (§2.6, "The Workers host"); with `testing`, a test Worker's handler (§2.6, "Route tests on workerd") | yes |
 | `jadpo-term` | The [CLI design language](cli-design-language.md): rich, plain and JSON output | |
 | `jadpo-test` | Test runner, PostgreSQL harness, field-by-field value diffs; the differential comparison with compiled code, natively and inside workerd | |
@@ -7284,6 +7284,37 @@ the lock every five seconds; while another server holds it,
 `jadpo dev` runs the same, or an empty stand-in while no fabric is set;
 `jadpo matter fabric show` asks the server over a socket of its own
 (`jadpo_host_native::matter::listen`, on `control::Control::answering`).
+
+**Device attestation and the trust store** (area 11, "Attestation" and
+"The trust store"). `jadpo_matter::attestation::verify` takes what a
+device answered (its certificates, attestation elements and signature,
+with the session's challenge, the nonce sent, and its basic
+information's vendor and product ids), the `TrustStore`, the
+connection's `test_devices` and the time, and gives `Attested` or the
+first `Refusal`, whose `reason()` is the pairing failure's. Certificates
+are read twice, by rs-matter-cert's Matter profiles (`DacCert`,
+`PaiCert`, `PaaCert`) and by RustCrypto's `x509-cert` (`x509::Cert`,
+whose signed bytes must re-encode exactly), and the two must agree on
+keys and key ids; signatures are P-256 ECDSA with SHA-256 through `p256`.
+The certification declaration is rs-matter-cert's CMS reader, its
+signature checked against the store's certification keys, then matched
+by `attestation::matches` and again by rs-matter-cert's `validate`. The
+store is two JSON files compiled in, `src/trust/production.json` and
+`src/trust/test.json` (`trust_store::StoreFile`): each authority and
+certification key as DER, checked again as it is read, and the revoked
+serial numbers under each issuer's key id and name; `TrustStore::read`
+refuses a production half sharing a key with the test half.
+`jadpo_matter::dcl::make` turns a reading of the ledger (`DclRead`) into one
+half, checking every revocation list's signer chain and signature and
+keeping what an unreadable list revoked before;
+`tools/release/matter_trust_store.py` does the reading, from the CSA's
+ledger's REST API or the pinned connectedhomeip commit's test files, and
+runs the `trust_store` example, and `--check`, the gate's release-group
+step, says how old the production half is, offline, failing only on
+release-please's pull request. The connection's `test_devices:` is
+`MatterConnection::test_devices` and `MatterPlan::test_devices`, and the
+access record's `matter <connection>` entry, compared for
+`PolicyChange.matter_test_devices`.
 
 **Embeddings and recordings** (area 21). The checker reads `embedding_dimensions:` into
 `ai::AiSettings` and checks `ai.embed` and `ai.embed_all`

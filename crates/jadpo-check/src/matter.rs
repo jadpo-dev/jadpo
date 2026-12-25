@@ -2,11 +2,13 @@
 //! chunk MT1): the `Matter.Fabric` setting holding the fabric's keys
 //! (`fabric:`), the domains whose actions may call it (`domains:`), the
 //! name other apps show for this one among a device's controllers
-//! (`label:`) and the network interface devices are found on
-//! (`interface:`). An app has at most one (`connection.matter_repeated`),
-//! its devices are kept in the events store, and it runs natively only: a
-//! deployable built for Workers that reaches it is refused, and so is a
-//! second deployable reaching it ([`crate::deployables`]).
+//! (`label:`), the network interface devices are found on
+//! (`interface:`) and whether devices with the CSA's test certificates
+//! may join (`test_devices:`, chunk MT2). An app has at most one
+//! (`connection.matter_repeated`), its devices are kept in the events
+//! store, and it runs natively only: a deployable built for Workers that
+//! reaches it is refused, and so is a second deployable reaching it
+//! ([`crate::deployables`]).
 
 use jadpo_db::{Db, Project};
 use jadpo_diag::{Decider, Diagnostic, Span, nearest, rule};
@@ -17,7 +19,7 @@ use crate::data::ConnectionKind;
 use crate::emails::{application, literal_text, reads};
 use crate::lookups::Lookup;
 use crate::tree::{self, name_text, node_span};
-use crate::types::{Prim, TypeView};
+use crate::types::{Const, Prim, TypeView};
 
 /// What a connection with `driver: Driver.matter` gives: what MT1 builds,
 /// then what later chunks do.
@@ -37,8 +39,7 @@ pub const MATTER_KEYS: [&str; 11] = [
 
 /// The keys the language decides and this compiler doesn't build yet,
 /// each with what comes with it.
-const LATER: [(&str, &str); 6] = [
-    ("test_devices", "device attestation and its test devices"),
+const LATER: [(&str, &str); 5] = [
     ("timeout", "commands to devices"),
     ("rate_limit", "commands to devices"),
     ("audit", "commands to devices"),
@@ -64,6 +65,9 @@ pub struct MatterConnection {
     /// `label:`, or the application's name, at most 32 characters.
     pub label: String,
     pub interface: Option<MatterText>,
+    /// `test_devices: true`: devices whose certificates are the CSA's
+    /// test authorities' may join (area 11, "Test devices").
+    pub test_devices: bool,
     /// Where its name is written.
     pub at: Span,
     /// Whether every part it gives read, so the controller can be built.
@@ -84,7 +88,9 @@ impl MatterConnections {
     }
 }
 
-pub(crate) const REASON: &str = "A connection with `driver: Driver.matter` gives `fabric:`, the `Matter.Fabric` setting `jadpo matter fabric new` writes, and may give `domains:`, the domains whose actions call it, `label:`, the name other apps show for this one among a device's controllers, and `interface:`, the network interface devices are found on.";
+pub(crate) const REASON: &str = "A connection with `driver: Driver.matter` gives `fabric:`, the `Matter.Fabric` setting `jadpo matter fabric new` writes, and may give `domains:`, the domains whose actions call it, `label:`, the name other apps show for this one among a device's controllers, `interface:`, the network interface devices are found on, and `test_devices: true`, which lets in devices whose certificates are the CSA's test authorities'.";
+
+const TEST_DEVICES_REASON: &str = "`test_devices: true` lets in devices whose certificates are the CSA's test authorities', which anyone can sign with, so nobody certified them; their certificates are still checked in full. Left out, such a device is refused `test_device`.";
 
 const LABEL_REASON: &str = "`label:` is the name other apps show for this one among a device's controllers, such as \"Connected services\" in Apple Home: text of at most 32 characters, written out. Without it the app's name is shown.";
 
@@ -209,6 +215,7 @@ impl Reading<'_, '_> {
             domains: Vec::new(),
             label: default_label.to_string(),
             interface: None,
+            test_devices: false,
             at: head.clone(),
             complete: false,
         };
@@ -244,6 +251,9 @@ impl Reading<'_, '_> {
                     }
                 }
                 "interface" => found.interface = self.interface(&option, span),
+                "test_devices" => {
+                    found.test_devices = self.test_devices(&option, span).unwrap_or(false);
+                }
                 other => {
                     let near = nearest(other, MATTER_KEYS.iter().copied())
                         .filter(|near| *near != "driver");
@@ -308,6 +318,24 @@ impl Reading<'_, '_> {
             format!("Declare `{field}: Matter.Fabric` in `config.jadpo`"),
         );
         None
+    }
+
+    /// `test_devices:`, `true` or `false` written out.
+    fn test_devices(&mut self, option: &ast::Member, span: Span) -> Option<bool> {
+        let connection = self.connection;
+        match option.value().as_ref().map(Const::from_expr) {
+            Some(Const::Bool(flag)) => Some(flag),
+            _ => {
+                self.invalid(
+                    format!("`{connection}`'s `test_devices:` isn't `true` or `false`"),
+                    span,
+                    "not a flag",
+                    TEST_DEVICES_REASON,
+                    "Write `test_devices: true`, or remove it".to_string(),
+                );
+                None
+            }
+        }
     }
 
     /// `label:`, text of at most 32 characters, written out.

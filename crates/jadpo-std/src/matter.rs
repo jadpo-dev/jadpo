@@ -1,7 +1,8 @@
 //! A connection with `driver: Driver.matter`, as plain data (area 11,
 //! "Matter devices"; chunk MT1): the setting holding the fabric's keys,
-//! the name other apps show for the app among a device's controllers, and
-//! the network interface devices are found on. The checker reads these
+//! the name other apps show for the app among a device's controllers, the
+//! network interface devices are found on, and whether devices with the
+//! CSA's test certificates may join (chunk MT2). The checker reads these
 //! from `app.jadpo`; the native host's controller (`jadpo-matter`) is
 //! built from them.
 //!
@@ -26,6 +27,11 @@ pub struct MatterPlan {
     /// for every interface but loopback and those a container engine or
     /// VPN made.
     pub interface: Option<Said>,
+    /// `test_devices: true`: a device whose certificates are the CSA's
+    /// test authorities' may join, checked in full against them (area
+    /// 11, "Test devices"). A plan written before it reads as `false`.
+    #[serde(default)]
+    pub test_devices: bool,
 }
 
 impl MatterPlan {

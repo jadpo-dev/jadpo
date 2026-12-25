@@ -2217,11 +2217,15 @@ dependencies = [
  "matter-cert",
  "p256",
  "rand_core 0.10.1",
+ "rcgen",
  "rs-matter-cert",
  "rs-matter-crypto",
  "rs-matter-tlv",
  "rs-matter-utils",
+ "serde",
+ "serde_json",
  "sha2",
+ "x509-cert",
  "zeroize",
 ]
 

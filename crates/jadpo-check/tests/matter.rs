@@ -2,9 +2,10 @@
 //! its fabric's keys from a `Matter.Fabric` setting, which is always
 //! secret and which code can never read; it may list the domains that
 //! call it, a label of at most 32 characters and the network interface
-//! devices are found on; an app has at most one; its devices are kept in
-//! the events store; and the keys later chunks build are refused as not
-//! built yet.
+//! devices are found on, and whether test devices may join (chunk MT2),
+//! which the access record keeps so letting them in needs an acceptance;
+//! an app has at most one; its devices are kept in the events store; and
+//! the keys later chunks build are refused as not built yet.
 
 use crate::support;
 
@@ -104,9 +105,9 @@ fn a_matter_connections_settings_are_checked() {
 #[test]
 fn the_keys_later_chunks_build_are_not_built_yet() {
     for key in [
-        "test_devices: true",
         "timeout: 5s",
         "wifi: config.home_interface",
+        "thread: config.home_interface",
     ] {
         let word = key.split(':').next().unwrap_or_default();
         let home = format!("{HOME}            {key}\n");
@@ -117,6 +118,63 @@ fn the_keys_later_chunks_build_are_not_built_yet() {
             )],
             "{key}"
         );
+    }
+}
+
+/// `test_devices:` is `true` or `false`, written out (area 11, "Test
+/// devices"; chunk MT2).
+#[test]
+fn test_devices_is_a_flag() {
+    for flag in ["true", "false"] {
+        let home = format!("{HOME}            test_devices: {flag}\n");
+        assert_eq!(problems(&home), Vec::<String>::new(), "{flag}");
+    }
+    for written in ["\"yes\"", "config.home_interface", "1"] {
+        let home = format!("{HOME}            test_devices: {written}\n");
+        assert_eq!(
+            problems(&home),
+            [
+                "app.jadpo connection.value_invalid: `home`'s `test_devices:` isn't `true` or `false`"
+            ],
+            "{written}"
+        );
+    }
+}
+
+/// The access record says whether the connection lets in test devices,
+/// so `test_devices: true` is a diff a person reviews and the acceptance
+/// `home: PolicyChange.matter_test_devices` has a before side.
+#[test]
+fn the_access_record_says_whether_test_devices_are_let_in() {
+    for (written, recorded) in [
+        ("", "test_devices: false"),
+        ("            test_devices: false\n", "test_devices: false"),
+        ("            test_devices: true\n", "test_devices: true"),
+    ] {
+        let app = format!(
+            "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}{written}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n"
+        );
+        let files = [
+            ("app.jadpo", app.as_str()),
+            ("config.jadpo", CONFIG),
+            ("domains/lighting/entities/lamp.jadpo", LAMP),
+        ];
+        let db = jadpo_db::Database::default();
+        let project = support::project(&db, Layout::Project, &files);
+        let record = jadpo_check::acceptances::access::record_text(&db, project)
+            .clone()
+            .flatten()
+            .expect("a record");
+        assert!(
+            record.contains(&format!("\nmatter home\n    {recorded}\n")),
+            "{record}"
+        );
+        // And reads back, so acceptances compare it.
+        let read = jadpo_db::record::read(
+            &jadpo_db::record::normalise(&record),
+            &jadpo_db::record::ACCESS,
+        );
+        assert!(read.is_ok(), "{read:?}");
     }
 }
 

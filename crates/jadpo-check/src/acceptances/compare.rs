@@ -836,6 +836,8 @@ struct Access {
     /// The bot check's settings, `bot_check.pass_when_unreachable` (chunk
     /// C5).
     bot_check: BTreeMap<String, String>,
+    /// Each Matter connection's `test_devices:`, by name (chunk MT2).
+    matter: BTreeMap<String, String>,
     /// Each role's requirement lines (chunk A10), by `domain.Role.value`.
     roles: BTreeMap<String, BTreeSet<String>>,
     /// The scopes external tokens are narrowed to, each name's scope-token
@@ -960,6 +962,13 @@ fn access(text: &str) -> Access {
                     if let Some((name, value)) = member.line.split_once(": ") {
                         out.bot_check
                             .insert(format!("bot_check.{name}"), value.to_string());
+                    }
+                }
+            }
+            "matter" => {
+                for member in &entry.members {
+                    if let Some((TEST_DEVICES, value)) = member.line.split_once(": ") {
+                        out.matter.insert(rest.to_string(), value.to_string());
                     }
                 }
             }
@@ -1476,10 +1485,33 @@ pub fn access_needs(
             who: Vec::new(),
         });
     }
+    // A Matter connection that now lets in devices whose certificates are
+    // the CSA's test authorities' (area 11, "Test devices"; chunk MT2).
+    for (connection, value) in &now.matter {
+        if value == "true" && was.matter.get(connection).map(String::as_str) != Some("true") {
+            out.push(Need {
+                said: format!(
+                    "`{connection}` now lets in Matter devices nobody certified, whose certificates are the CSA's test authorities'"
+                ),
+                subject: connection.clone(),
+                change: MATTER_TEST_DEVICES.to_string(),
+                family: Family::Access,
+                path: path.to_string(),
+                heading: Some(format!("matter {connection}")),
+                who: Vec::new(),
+            });
+        }
+    }
 }
 
 /// The change a bot check that passes while its provider is down is.
 pub const BOT_CHECK_LOOSENED: &str = "PolicyChange.bot_check_loosened";
+
+/// The change a Matter connection that now lets in test devices is.
+pub const MATTER_TEST_DEVICES: &str = "PolicyChange.matter_test_devices";
+
+/// The setting that lets them in.
+pub const TEST_DEVICES: &str = "test_devices";
 
 /// The setting that lets it.
 pub const PASS_WHEN_UNREACHABLE: &str = "pass_when_unreachable";
@@ -2195,6 +2227,27 @@ field todo.Note.id
             .replace("\nsign_in", "\nquery catalogue.new_books\n    who Access.authenticated\n\nsign_in")
             .replace("\nfield library.Book.cost", "\nentity library.Shelf\n    read Access.authenticated\n    tenant branch_id\n\nfield library.Book.cost");
         assert_eq!(widenings(LIBRARY, &after), Vec::<(String, String)>::new());
+    }
+
+    /// A Matter connection that now lets in test devices needs a person,
+    /// named by the connection (area 11, "Test devices"; chunk MT2);
+    /// one that stops letting them in, or one that never did, needs no
+    /// one.
+    #[test]
+    fn letting_in_matter_test_devices_needs_a_person() {
+        let closed = format!("{LIBRARY}\nmatter home\n    test_devices: false\n");
+        let open = closed.replace("test_devices: false", "test_devices: true");
+        assert_eq!(
+            widenings(&closed, &open),
+            pairs(&[("home", MATTER_TEST_DEVICES)])
+        );
+        assert_eq!(
+            widenings(LIBRARY, &open),
+            pairs(&[("home", MATTER_TEST_DEVICES)])
+        );
+        assert_eq!(widenings(&open, &closed), Vec::<(String, String)>::new());
+        assert_eq!(widenings(&open, &open), Vec::<(String, String)>::new());
+        assert_eq!(widenings(LIBRARY, &closed), Vec::<(String, String)>::new());
     }
 
     /// A `when:` added to an entry already there narrows it; one removed

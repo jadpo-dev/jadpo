@@ -45,6 +45,12 @@ true
 type
 use
 var
+# Words the language itself defines: `Matter.Device`'s `product_id` (area
+# 11, "Devices and endpoints"), a Matter product's id, which device
+# attestation reads from each certificate and rs-matter's attestation types
+# name (`dac_product_id`; chunk MT2)
+product_id
+
 # Words the language itself defines: a feature flag's `owner:` (area 16,
 # "Feature flags")
 owner
