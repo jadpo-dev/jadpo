@@ -1693,7 +1693,7 @@ type LampCommand = Output {
 }
 ```
 
-```jadpo check project=e-output-field-channel file=domains/devices/channels/lamp_commands.jadpo hidden migrate=initial
+```jadpo check project=e-output-field-channel file=domains/devices/channels/lamp_commands.jadpo hidden
 use devices/entities { Lamp }
 use devices/types { LampCommand }
 
@@ -1701,6 +1701,28 @@ use devices/types { LampCommand }
 type LampCommands = Channel {
     key: Lamp.id
     message: LampCommand
+}
+```
+
+```jadpo check project=e-output-field-channel file=domains/devices/actions/switch_off.jadpo hidden migrate=initial
+use devices/entities { Lamp, LampNotFound }
+use devices/types { LampCommand }
+use devices/channels { LampCommands }
+
+/// Turns a lamp off, and tells the lamp to forget its code.
+action switch_off(lamp_id: Lamp.id) fails LampNotFound -> Unit {
+    var lamp: Lamp = attempt Lamp.update(lamp_id) {
+        set: {
+            wanted_on: false
+        }
+    }
+    LampCommands.send(
+        lamp.id,
+        LampCommand {
+            on: lamp.wanted_on
+            code: "00000000"
+        }
+    )
 }
 ```
 
@@ -1739,7 +1761,7 @@ error: `switch_on` sends `Lamp.pairing_code` to `LampCommands`, which not everyo
   rule: policy.output_field_unproved
   help: https://jadpo.dev/docs/errors/policy.output_field_unproved
 
-check failed: 1 error, 10 files
+check failed: 1 error, 11 files
 ```
 
 ## How to fix it

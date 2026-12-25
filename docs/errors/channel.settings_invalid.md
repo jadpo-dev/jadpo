@@ -1,6 +1,6 @@
 # `channel.settings_invalid`
 
-A channel's `key:`, `message:` or `wire_name:` is missing, or isn't what a channel takes, or a channel has no key in an app with a `tenant:`.
+A channel's `key:`, `message:` or `wire_name:` is missing, or isn't what a channel takes.
 
 ## Why Jadpo refuses it
 
@@ -163,18 +163,9 @@ says who may subscribe under `channels:`
 `tenant:` has no such stream.
 
 **If every member of a tenant hears every message**, in an app with
-`tenant: Household`, key the channel by the household's `id`, and name
-the household in the socket's `subscribe:`:
-
-```jadpo fragment
-type HouseholdAlerts = Channel {
-    key: Household.id
-    message: LampChanged
-}
-```
-
-Whoever may read the household, its members, then hears it, and nobody
-from another household does
+`tenant: Household`, add `key: Household.id`, and name the household in
+the socket's `subscribe:`. Whoever may read the household, its members,
+then hears it, and nobody from another household does
 ([A channel for each tenant](../language/12-jobs-and-events.md#a-channel-for-each-tenant)).
 
 ## Related

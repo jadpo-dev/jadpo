@@ -1832,9 +1832,8 @@ for that lamp gets the command. `record_report` sets `reported_at`.
 
 - **`input:`** is the type of each message from the client, an `Input`,
   checked as a request's body is, as on a `POST`. A route the client only
-  listens on, such as a panel showing a household's alerts, leaves it
-  out, and then takes no `output:` or `run:`: it holds `subscribe:`, and
-  may hold `opened:` and `closed:`
+  listens on, such as a household's panel, leaves it out, and then takes
+  no `output:` or `run:`
   ([A channel for each tenant](12-jobs-and-events.md#a-channel-for-each-tenant)).
 - **`output:`** is the type of the reply to each message, an `Output`, or
   `Unit` for none, as on a `POST`; what `run:` returns must match it
@@ -1960,8 +1959,7 @@ To the client, every message says what it is in `type`:
 
 A socket the client only listens on takes no message but
 `{"type": "ping"}`: one holding `data` is answered with a `failure`,
-`invalid_request`, and the socket stays open, so a client sending by
-mistake learns of it and keeps hearing its channel.
+`invalid_request`, and the socket stays open.
 
 Messages from one socket run one at a time, in the order they came: Jadpo
 reads the next only once the last one's action has finished. A slow
@@ -2096,13 +2094,12 @@ reconnects, from a query, so keep them as records.
 
 - **OpenAPI** lists the route as a `GET` answering 101, its schemas for
   each way in `x-jadpo-websocket` (`input:`, `output:` and `channel:`),
-  since OpenAPI 3.1 has no field for a socket's messages. A socket the
-  client only listens on has only `channel:`.
+  since OpenAPI 3.1 has no field for a socket's messages.
 - **The API record** writes the route as `WEBSOCKET /lamps/{lamp}/live`,
   with its `input`, `output` and `channel` types, so a change to any of
   them is classified as a change to a route's input or output is
-  ([Breaking changes](#breaking-changes)). A socket the client only
-  listens on has only its `channel`.
+  ([Breaking changes](#breaking-changes)). Both give a socket the client
+  only listens on its channel alone.
 - **[`jadpo client ts`](#a-typescript-client)** writes a typed socket for
   each route, which opens it, sends a message and resolves with its reply,
   calls back for each channel message, sends the pings and reconnects,
