@@ -81,7 +81,10 @@ fn every_stub_agrees_with_its_data_entry() {
         names, entries,
         "a stub for every entry, an entry for every stub"
     );
-    for entry in STANDARD_TYPES.iter().filter(|entry| !entry.name.contains('.')) {
+    for entry in STANDARD_TYPES
+        .iter()
+        .filter(|entry| !entry.name.contains('.'))
+    {
         let StandardStub {
             base,
             arguments,

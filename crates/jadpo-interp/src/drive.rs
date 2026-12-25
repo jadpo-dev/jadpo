@@ -160,6 +160,15 @@ async fn walked(
                                 .await,
                         )
                     }
+                    Target::Matter(op) => {
+                        let connection = machine.matter_connection(at).unwrap_or_default();
+                        called(
+                            jadpo_runtime::boxed(|| {
+                                calls::matter(ctx, connection, op, &args, at.0)
+                            })
+                            .await,
+                        )
+                    }
                     Target::Provider => {
                         // The operation by its number; a package action's
                         // own through the connection its action was called
@@ -390,6 +399,7 @@ fn store<'a, 'p: 'a>(
             | Target::Webhooks(_)
             | Target::Batch(..)
             | Target::Files(..)
+            | Target::Matter(..)
             | Target::Provider
             | Target::Grant
             | Target::Pdf
@@ -417,6 +427,7 @@ fn store<'a, 'p: 'a>(
                 | Target::Webhooks(_)
                 | Target::Batch(..)
                 | Target::Files(..)
+                | Target::Matter(..)
                 | Target::Provider
                 | Target::Grant
                 | Target::Pdf

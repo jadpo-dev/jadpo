@@ -40,6 +40,9 @@ pub enum Session {
     Dev(Box<crate::dev::DevArgs>),
     /// `jadpo config set`, which asks for the value at a prompt.
     ConfigSet(Box<crate::config::SetArgs>),
+    /// `jadpo matter pair`, which asks for the pairing code at a hidden
+    /// prompt, or `jadpo matter remove --forget`, which asks first.
+    Matter(Box<crate::matter_devices::MatterArgs>),
     /// `jadpo config push`, which asks for each value a Worker lacks at a
     /// prompt, then stores them on Cloudflare.
     ConfigPush(Box<crate::config_push::PushArgs>),
@@ -327,6 +330,16 @@ pub(crate) fn finish(
                 stderr: String::new(),
                 code: 0,
                 session: Some(Session::ConfigSet(args)),
+            };
+        }
+        Reply::Session(Session::Matter(mut args)) => {
+            args.choice = choice;
+            args.json = json;
+            return Output {
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 0,
+                session: Some(Session::Matter(args)),
             };
         }
         Reply::Session(Session::ConfigPush(mut args)) => {

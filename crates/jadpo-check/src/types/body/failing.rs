@@ -1096,15 +1096,16 @@ impl Body<'_> {
             }
             // A device gone from the fabric, or one that doesn't answer
             // (area 11; chunk MT3): the conditions its call recorded.
-            Some(Reach::Devices(..)) => match self.facts.constructions.get(&node_key(call.syntax()))
-            {
-                Some(Fallible::Construction(conditions)) => conditions
-                    .iter()
-                    .filter_map(|word| jadpo_std::RuleKey::from_word(word))
-                    .map(|condition| (condition.word(), condition.word().to_string()))
-                    .collect(),
-                _ => Vec::new(),
-            },
+            Some(Reach::Devices(..)) => {
+                match self.facts.constructions.get(&node_key(call.syntax())) {
+                    Some(Fallible::Construction(conditions)) => conditions
+                        .iter()
+                        .filter_map(|word| jadpo_std::RuleKey::from_word(word))
+                        .map(|condition| (condition.word(), condition.word().to_string()))
+                        .collect(),
+                    _ => Vec::new(),
+                }
+            }
             // How a model answers (area 21, chunk 5.5v3).
             Some(Reach::Generate { .. }) => super::generate::CONDITIONS
                 .iter()
@@ -1652,7 +1653,10 @@ impl Body<'_> {
                 })
                 .collect();
             let next = if attempt.member_list().is_some() {
-                format!("Add {} to the block after `{written}`", crate::and_list(&arms))
+                format!(
+                    "Add {} to the block after `{written}`",
+                    crate::and_list(&arms)
+                )
             } else {
                 format!("Add a block after `{written}`: {}", crate::and_list(&arms))
             };

@@ -120,6 +120,9 @@ pub(crate) enum Target {
     /// `store.put(bytes, type)` or `store.read(file)` through the `files`
     /// connection its site names (area 16, chunk 6.4b): an outside call.
     Files(jadpo_std::files::FilesOp),
+    /// `home.devices.<op>(...)` through the Matter connection its site
+    /// names (area 11, chunk MT3).
+    Matter(jadpo_std::matter::DevicesOp),
     /// `connection.resource.operation(input)` through the connection its
     /// site names (area 11, chunk 7.2c): an outside call.
     Provider,
@@ -605,6 +608,17 @@ impl<'p> Machine<'p> {
         match &self.site(at)?.node {
             Node::Expr(Expr::Call {
                 callee: Callee::Files { connection, .. },
+                ..
+            }) => Some(connection.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The Matter connection the call at `at` goes through (chunk MT3).
+    pub fn matter_connection(&self, at: SiteId) -> Option<&'p str> {
+        match &self.site(at)?.node {
+            Node::Expr(Expr::Call {
+                callee: Callee::Matter { connection, .. },
                 ..
             }) => Some(connection.as_str()),
             _ => None,
@@ -1448,6 +1462,7 @@ impl<'p> Machine<'p> {
                     | Target::Webhooks(_)
                     | Target::Batch(..)
                     | Target::Files(..)
+                    | Target::Matter(..)
                     | Target::Provider
                     | Target::Grant
                     | Target::Pdf
@@ -2736,6 +2751,16 @@ impl<'p> Machine<'p> {
             Callee::Files { op, .. } => {
                 self.tasks.push(Task::Invoke {
                     target: Target::Files(*op),
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
+            }
+            // A Matter connection's devices (area 11, chunk MT3).
+            Callee::Matter { op, .. } => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::Matter(*op),
                     count: args.len(),
                     at: id,
                     then: None,

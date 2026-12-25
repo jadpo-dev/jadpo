@@ -116,7 +116,7 @@ fn manual(text: &str) -> Option<SetupCodeParts> {
             _ => return None,
         }
     }
-    let digits = &digits[..count];
+    let digits = digits.get(..count)?;
     let long = match count {
         11 => false,
         21 => true,
@@ -126,25 +126,26 @@ fn manual(text: &str) -> Option<SetupCodeParts> {
         return None;
     }
     let number = |from: usize, len: usize| {
-        digits[from..from + len]
-            .iter()
-            .fold(0u32, |sum, digit| sum * 10 + u32::from(*digit))
+        digits.get(from..from + len).map(|part| {
+            part.iter()
+                .fold(0u32, |sum, digit| sum * 10 + u32::from(*digit))
+        })
     };
-    let first = number(0, 1);
+    let first = number(0, 1)?;
     // A first digit of 8 or 9 is a later version's.
     if first > 7 || ((first >> 2) == 1) != long {
         return None;
     }
-    let middle = number(1, 5);
-    let last = number(6, 4);
+    let middle = number(1, 5)?;
+    let last = number(6, 4)?;
     if middle > 0xFFFF {
         return None;
     }
     let short = ((first & 0b11) << 2) | (middle >> 14);
     let passcode = (middle & 0x3FFF) | (last << 14);
     let vendor_product = if long {
-        let vendor = u16::try_from(number(10, 5)).ok()?;
-        let product = u16::try_from(number(15, 5)).ok()?;
+        let vendor = u16::try_from(number(10, 5)?).ok()?;
+        let product = u16::try_from(number(15, 5)?).ok()?;
         Some((vendor, product))
     } else {
         None
@@ -165,16 +166,18 @@ fn qr(body: &str) -> Option<SetupCodeParts> {
     let mut bytes = Vec::with_capacity(body.len() * 3 / 5 + 2);
     let chars = body.as_bytes();
     for chunk in chars.chunks(5) {
-        let (len, out) = match chunk.len() {
-            5 => (5, 3),
-            4 => (4, 2),
-            2 => (2, 1),
+        let out = match chunk.len() {
+            5 => 3,
+            4 => 2,
+            2 => 1,
             _ => return None,
         };
         let mut value: u32 = 0;
-        for &ch in chunk[..len].iter().rev() {
+        for &ch in chunk.iter().rev() {
             let digit = BASE38.iter().position(|known| *known == ch)?;
-            value = value.checked_mul(38)?.checked_add(u32::try_from(digit).ok()?)?;
+            value = value
+                .checked_mul(38)?
+                .checked_add(u32::try_from(digit).ok()?)?;
         }
         if value >> (8 * out) != 0 {
             return None;
@@ -186,7 +189,10 @@ fn qr(body: &str) -> Option<SetupCodeParts> {
     if bytes.len() < PAYLOAD_BYTES {
         return None;
     }
-    let mut reader = Bits { bytes: &bytes, at: 0 };
+    let mut reader = Bits {
+        bytes: &bytes,
+        at: 0,
+    };
     let version = reader.take(3)?;
     let vendor = reader.take(16)? as u16;
     let product = reader.take(16)? as u16;
@@ -254,7 +260,18 @@ const VERHOEFF_P: [[u8; 10]; 8] = [
 fn verhoeff_ok(digits: &[u8]) -> bool {
     let mut check = 0u8;
     for (at, digit) in digits.iter().rev().enumerate() {
-        check = VERHOEFF_D[usize::from(check)][usize::from(VERHOEFF_P[at % 8][usize::from(*digit)])];
+        let permuted = VERHOEFF_P
+            .get(at % 8)
+            .and_then(|row| row.get(usize::from(*digit)));
+        let next = permuted.and_then(|permuted| {
+            VERHOEFF_D
+                .get(usize::from(check))
+                .and_then(|row| row.get(usize::from(*permuted)))
+        });
+        let Some(next) = next else {
+            return false;
+        };
+        check = *next;
     }
     check == 0
 }

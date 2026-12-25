@@ -111,16 +111,17 @@ pub fn matter(call: &Call) -> Reply {
     let command = call.arguments.first().map(String::as_str);
     match command {
         Some("fabric") => fabric(call),
-        Some(
-            command @ ("devices" | "pair" | "remove" | "share" | "log" | "simulate"),
-        ) => Reply::failed(
+        Some("devices") => crate::matter_devices::devices(call),
+        Some("pair") => crate::matter_devices::pair(call),
+        Some("remove") => crate::matter_devices::remove(call),
+        Some(command @ ("share" | "log" | "simulate")) => Reply::failed(
             Diagnostic::new(
                 &rule::TOOLCHAIN_NOT_BUILT_YET,
                 format!("`jadpo matter {command}` isn't built yet"),
             )
-            .reason("Pairing, commands and the command log come with the Matter controller's later chunks; this one makes a fabric and shows it.")
+            .reason("Sharing a device, the command log and simulated devices come with the Matter controller's later chunks; this one makes a fabric and pairs, lists and removes devices.")
             .next_for(
-                "Run `jadpo matter fabric new` or `jadpo matter fabric show` for now",
+                "Run `jadpo matter pair`, `jadpo matter devices` or `jadpo matter remove` for now",
                 Decider::Agent,
             ),
         ),
@@ -486,12 +487,6 @@ fn home_relative(path: &Path, home: Option<&str>) -> String {
 
 // --- fabric show -------------------------------------------------------------
 
-/// Whose fabric is asked: the project's `jadpo dev`, or a deployable.
-enum Whose {
-    Dev,
-    Deployable(String),
-}
-
 /// `jadpo matter fabric show`.
 fn show(call: &Call) -> Reply {
     if call.arguments.len() > 2 {
@@ -501,57 +496,21 @@ fn show(call: &Call) -> Reply {
             "Run `jadpo matter fabric show`".to_string(),
         ));
     }
-    let cwd = call.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
-    let Some(root) = jadpo_db::find_root(&cwd) else {
-        return project_not_found("matter");
+    let app = match crate::matter_devices::app(call, "fabric show") {
+        Ok(app) => app,
+        Err(reply) => return *reply,
     };
-    let loaded = jadpo_db::load(&root);
-    let whose = match call.value("--deployable") {
-        None => Whose::Dev,
-        Some(name) => {
-            let declared = jadpo_check::deployables::deployables(&loaded.db, loaded.project);
-            if declared.get(name).is_none() {
-                let names = declared.names();
-                let listed: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
-                return Reply::failed(arguments(
-                    format!("`{name}` isn't one of the app's deployables"),
-                    format!("The app's deployables are {}.", listed.join(", ")),
-                    match jadpo_diag::nearest(name, names.iter().copied()) {
-                        Some(near) => format!("Use `--deployable {near}`"),
-                        None => "Name one of them with `--deployable`".to_string(),
-                    },
-                ));
-            }
-            Whose::Deployable(name.to_string())
-        }
-    };
-    let connections = jadpo_check::matter::matter_connections(&loaded.db, loaded.project);
-    let Some(connection) = connections.list.first() else {
-        return Reply::failed(unavailable(
-            "The app has no Matter connection".to_string(),
-            "A fabric is a Matter connection's, `driver: Driver.matter` in `app.jadpo`, and the app declares none.".to_string(),
-            "Declare one, then make its fabric with `jadpo matter fabric new`".to_string(),
-            Decider::Agent,
-        ));
-    };
-    let folder =
-        jadpo_host_native::matter::folder(&|name| call.environment.var(name).map(str::to_string));
-    let network = match &whose {
-        Whose::Dev => crate::dev_services::network_name(&root),
-        Whose::Deployable(name) => format!(
-            "jadpo-{}",
-            jadpo_codegen::workers::worker_name(loaded.project.name(&loaded.db), name)
-        ),
-    };
-    let socket = jadpo_host_native::matter::socket(&folder, &network);
     let mut answer = Value::Null;
-    let asked =
-        jadpo_host_native::control::ask(&socket, &json!({"do": "fabric show"}), &mut |value| {
+    if let Err(problem) = crate::matter_devices::ask(
+        &app,
+        "fabric show",
+        &json!({"do": "fabric show"}),
+        &mut |value| {
             answer = value;
             false
-        });
-    if asked.is_err() || answer.is_null() {
-        return Reply::failed(unreachable(&whose));
+        },
+    ) {
+        return Reply::failed(*problem);
     }
     if let Some(code) = answer.get("refused").and_then(Value::as_str) {
         let message = answer
@@ -559,15 +518,18 @@ fn show(call: &Call) -> Reply {
             .and_then(Value::as_str)
             .unwrap_or(code);
         return Reply::failed(unavailable(
-            format!("{} couldn't show its fabric", running(&whose)),
+            format!(
+                "{} couldn't show its fabric",
+                crate::matter_devices::running(&app.whose)
+            ),
             format!("{message}."),
             "Run `jadpo matter fabric show` again once it has started".to_string(),
             Decider::Human,
         ));
     }
     let shown = answer.get("fabric").cloned().unwrap_or(Value::Null);
-    let setting = connection
-        .fabric
+    let setting = app
+        .setting
         .clone()
         .unwrap_or_else(|| "<setting>".to_string());
     Reply::screen(
@@ -639,35 +601,6 @@ fn shown_screen(shown: &Value, setting: &str) -> Screen {
                 )),
             ],
         ))
-}
-
-/// What is asked, in words.
-fn running(whose: &Whose) -> String {
-    match whose {
-        Whose::Dev => "`jadpo dev`".to_string(),
-        Whose::Deployable(name) => format!("`{name}`"),
-    }
-}
-
-/// Nothing answers where the app listens.
-fn unreachable(whose: &Whose) -> Diagnostic {
-    match whose {
-        Whose::Dev => unavailable(
-            "No `jadpo dev` is running for this project".to_string(),
-            "`jadpo matter fabric show` asks the running app, which holds the fabric, never the devices.".to_string(),
-            "Start `jadpo dev`, then run `jadpo matter fabric show` again".to_string(),
-            Decider::Agent,
-        ),
-        Whose::Deployable(name) => unavailable(
-            format!("`{name}` isn't running on this machine"),
-            format!(
-                "`jadpo matter fabric show --deployable {name}` asks the running deployable, and nothing answers where it listens. A deployable started with another `{}` listens in that folder instead.",
-                jadpo_host_native::matter::FOLDER_VARIABLE
-            ),
-            format!("Run it on the machine `{name}` runs on, with the same `{}`", jadpo_host_native::matter::FOLDER_VARIABLE),
-            Decider::Human,
-        ),
-    }
 }
 
 fn arguments(message: String, reason: String, next: String) -> Diagnostic {

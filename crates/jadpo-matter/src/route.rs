@@ -42,6 +42,8 @@ mod tests {
     #[test]
     fn the_loopback_address_is_routable() {
         assert!(routable(&Address::Udp("127.0.0.1:5540".parse().unwrap())));
-        assert!(routable(&Address::Udp("[::ffff:127.0.0.1]:5540".parse().unwrap())));
+        assert!(routable(&Address::Udp(
+            "[::ffff:127.0.0.1]:5540".parse().unwrap()
+        )));
     }
 }

@@ -43,13 +43,14 @@ use std::net::UdpSocket;
 
 use async_io::Async;
 
-use rs_matter::crypto::{default_crypto, Crypto};
+use rs_matter::basic_info::BasicInfoConfig;
+use rs_matter::crypto::{Crypto, default_crypto};
 use rs_matter::dm::clusters::app::elec_energy_meas::{
     self, ElecEnergyMeasHooks, EnergyMeasurement, Timestamp,
 };
 use rs_matter::dm::clusters::app::elec_pwr_meas::{self, ElecPwrMeasHooks, PowerModeEnum};
 use rs_matter::dm::clusters::app::level_control::{
-    self, test::TestLevelControlDeviceLogic, LevelControlHooks,
+    self, LevelControlHooks, test::TestLevelControlDeviceLogic,
 };
 use rs_matter::dm::clusters::app::measurement::{MeasurementAccuracy, MeasurementAccuracyRange};
 use rs_matter::dm::clusters::app::on_off::{self, EffectVariantEnum, NoLevelControl, OnOffHooks};
@@ -61,8 +62,7 @@ use rs_matter::dm::clusters::app::thermostat::{
 use rs_matter::dm::clusters::decl::globals::MeasurementTypeEnum;
 use rs_matter::dm::clusters::decl::on_off as on_off_cluster;
 use rs_matter::dm::clusters::decl::power_source::{
-    self as power_source_cluster, BatChargeLevelEnum, BatReplaceabilityEnum,
-    PowerSourceStatusEnum,
+    self as power_source_cluster, BatChargeLevelEnum, BatReplaceabilityEnum, PowerSourceStatusEnum,
 };
 use rs_matter::dm::clusters::decl::relative_humidity_measurement as humidity_cluster;
 use rs_matter::dm::clusters::decl::temperature_measurement as temperature_cluster;
@@ -81,20 +81,21 @@ use rs_matter::dm::{
 };
 use rs_matter::error::{Error, ErrorCode};
 use rs_matter::im::{InteractionModel, InteractionModelState};
-use rs_matter::pairing::qr::{no_optional_data, CommFlowType, QrPayload};
 use rs_matter::pairing::DiscoveryCapabilities;
+use rs_matter::pairing::qr::{CommFlowType, QrPayload, no_optional_data};
 use rs_matter::persist::DummyKvBlobStore;
 use rs_matter::respond::DefaultResponder;
-use rs_matter::sc::pase::{MAX_COMM_WINDOW_TIMEOUT_SECS, Spake2pVerifierPassword, Spake2pVerifierPasswordRef};
+use rs_matter::sc::pase::{
+    MAX_COMM_WINDOW_TIMEOUT_SECS, Spake2pVerifierPassword, Spake2pVerifierPasswordRef,
+};
 use rs_matter::tlv::{Nullable, TLVBuilderParent, Utf8StrBuilder};
-use rs_matter::transport::network::{Address, NetworkReceive};
 use rs_matter::transport::MatterBuffers;
-use rs_matter::utils::futures::{select, select4, Coalesce};
+use rs_matter::transport::network::{Address, NetworkReceive};
+use rs_matter::utils::futures::{Coalesce, select, select4};
 use rs_matter::utils::init::InitMaybeUninit;
 use rs_matter::utils::sync::blocking::Mutex;
 use rs_matter::utils::timers::{Duration, Instant, Timer};
-use rs_matter::basic_info::BasicInfoConfig;
-use rs_matter::{clusters, devices, root_endpoint, with, BasicCommData, Matter};
+use rs_matter::{BasicCommData, Matter, clusters, devices, root_endpoint, with};
 
 #[cfg(not(target_os = "macos"))]
 use socket2::{Domain, Protocol, Socket, Type};
@@ -179,12 +180,17 @@ impl Args {
                 }
                 "--port" => port = value()?.parse().map_err(|_| "--port is a number")?,
                 "--discriminator" => {
-                    discriminator = value()?.parse().map_err(|_| "--discriminator is a number")?
+                    discriminator = value()?
+                        .parse()
+                        .map_err(|_| "--discriminator is a number")?
                 }
-                "--passcode" => passcode = value()?.parse().map_err(|_| "--passcode is a number")?,
+                "--passcode" => {
+                    passcode = value()?.parse().map_err(|_| "--passcode is a number")?
+                }
                 "--deaf-after-pairing-ms" => {
-                    deaf_after_pairing_ms =
-                        value()?.parse().map_err(|_| "--deaf-after-pairing-ms is a number")?
+                    deaf_after_pairing_ms = value()?
+                        .parse()
+                        .map_err(|_| "--deaf-after-pairing-ms is a number")?
                 }
                 other => return Err(format!("unknown argument `{other}`")),
             }
@@ -238,7 +244,8 @@ fn run(mut args: Args) -> Result<(), Error> {
     )))?;
     args.port = socket.get_ref().local_addr()?.port();
     let socket: &'static Async<UdpSocket> = Box::leak(Box::new(socket));
-    let serial: &'static str = Box::leak(format!("JADPO-{:04}", args.discriminator).into_boxed_str());
+    let serial: &'static str =
+        Box::leak(format!("JADPO-{:04}", args.discriminator).into_boxed_str());
     let details: &'static BasicInfoConfig<'static> = Box::leak(Box::new(BasicInfoConfig {
         vendor_name: "Jadpo test rig",
         product_name: args.kind.product(),
@@ -254,9 +261,12 @@ fn run(mut args: Args) -> Result<(), Error> {
         )),
         discriminator: args.discriminator,
     };
-    let matter = MATTER
-        .uninit()
-        .init_with(Matter::init(details, comm.clone().into(), &TEST_DEV_ATT, args.port));
+    let matter = MATTER.uninit().init_with(Matter::init(
+        details,
+        comm.clone().into(),
+        &TEST_DEV_ATT,
+        args.port,
+    ));
     let kv = matter.kv(DummyKvBlobStore);
     matter.startup(&kv)?;
     let crypto = default_crypto(rand_core::UnwrapErr(getrandom::SysRng), DAC_PRIVKEY);
@@ -281,7 +291,13 @@ fn run(mut args: Args) -> Result<(), Error> {
         "manual_code": comm.compute_pairing_code().as_str(),
         "qr_code": qr,
     });
-    let device = Device { matter, crypto: &crypto, kv: &kv, args: &args, socket };
+    let device = Device {
+        matter,
+        crypto: &crypto,
+        kv: &kv,
+        args: &args,
+        socket,
+    };
 
     match args.kind {
         Kind::Light => {
@@ -415,7 +431,9 @@ fn run(mut args: Args) -> Result<(), Error> {
                     )
                     .chain(
                         |e, c| e == PART && c == power_topology::CLUSTER.id,
-                        AsyncHandler(PowerTopologyHandler::new(Dataver::new_rand(&mut rand)).adapt()),
+                        AsyncHandler(
+                            PowerTopologyHandler::new(Dataver::new_rand(&mut rand)).adapt(),
+                        ),
                     )
                     .chain(
                         |e, c| e == PART && c == Meter::CLUSTER.id,
@@ -476,7 +494,11 @@ fn run(mut args: Args) -> Result<(), Error> {
                     Endpoint::new(
                         PART,
                         devices!(DEV_TYPE_THERMOSTAT, DEV_TYPE_POWER_SOURCE),
-                        clusters!(desc::DescHandler::CLUSTER, Valve::CLUSTER, <Battery as power_source_cluster::ClusterHandler>::CLUSTER),
+                        clusters!(
+                            desc::DescHandler::CLUSTER,
+                            Valve::CLUSTER,
+                            <Battery as power_source_cluster::ClusterHandler>::CLUSTER
+                        ),
                     ),
                 ],
             };
@@ -494,7 +516,11 @@ fn run(mut args: Args) -> Result<(), Error> {
                         AsyncHandler(thermostat::HandlerAdaptor(&handler)),
                     )
                     .chain(
-                        |e, c| e == PART && c == <Battery as power_source_cluster::ClusterHandler>::CLUSTER.id,
+                        |e, c| {
+                            e == PART
+                                && c == <Battery as power_source_cluster::ClusterHandler>::CLUSTER
+                                    .id
+                        },
                         AsyncHandler(power_source_cluster::HandlerAdaptor(Battery {
                             dataver: Dataver::new_rand(&mut rand),
                         })),
@@ -509,12 +535,18 @@ fn run(mut args: Args) -> Result<(), Error> {
                     Endpoint::new(
                         PART,
                         devices!(DEV_TYPE_TEMPERATURE_SENSOR),
-                        clusters!(desc::DescHandler::CLUSTER, <Thermometer as temperature_cluster::ClusterHandler>::CLUSTER),
+                        clusters!(
+                            desc::DescHandler::CLUSTER,
+                            <Thermometer as temperature_cluster::ClusterHandler>::CLUSTER
+                        ),
                     ),
                     Endpoint::new(
                         SECOND_PART,
                         devices!(DEV_TYPE_HUMIDITY_SENSOR),
-                        clusters!(desc::DescHandler::CLUSTER, <Hygrometer as humidity_cluster::ClusterHandler>::CLUSTER),
+                        clusters!(
+                            desc::DescHandler::CLUSTER,
+                            <Hygrometer as humidity_cluster::ClusterHandler>::CLUSTER
+                        ),
                     ),
                 ],
             };
@@ -528,7 +560,12 @@ fn run(mut args: Args) -> Result<(), Error> {
                         AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
                     )
                     .chain(
-                        |e, c| e == PART && c == <Thermometer as temperature_cluster::ClusterHandler>::CLUSTER.id,
+                        |e, c| {
+                            e == PART
+                                && c
+                                    == <Thermometer as temperature_cluster::ClusterHandler>::CLUSTER
+                                        .id
+                        },
                         AsyncHandler(temperature_cluster::HandlerAdaptor(Thermometer {
                             dataver: Dataver::new_rand(&mut rand),
                         })),
@@ -538,7 +575,10 @@ fn run(mut args: Args) -> Result<(), Error> {
                         AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
                     )
                     .chain(
-                        |e, c| e == SECOND_PART && c == <Hygrometer as humidity_cluster::ClusterHandler>::CLUSTER.id,
+                        |e, c| {
+                            e == SECOND_PART
+                                && c == <Hygrometer as humidity_cluster::ClusterHandler>::CLUSTER.id
+                        },
                         AsyncHandler(humidity_cluster::HandlerAdaptor(Hygrometer {
                             dataver: Dataver::new_rand(&mut rand),
                         })),
@@ -567,7 +607,10 @@ impl<C: Crypto> Device<'_, C> {
         let responder = DefaultResponder::new(&im);
 
         let socket = self.socket;
-        let deaf = Deaf { socket, until: Mutex::new(Cell::new(None)) };
+        let deaf = Deaf {
+            socket,
+            until: Mutex::new(Cell::new(None)),
+        };
 
         matter.open_basic_comm_window(MAX_COMM_WINDOW_TIMEOUT_SECS, self.crypto, &())?;
         println!("{ready}");
@@ -576,7 +619,11 @@ impl<C: Crypto> Device<'_, C> {
         let mut mdns = pin!(run_mdns(matter, self.crypto, self.args.discriminator));
         let mut respond = pin!(responder.run::<4, 4>());
         let mut model = pin!(im.run());
-        let mut watch = pin!(watch_fabrics(matter, &deaf, self.args.deaf_after_pairing_ms));
+        let mut watch = pin!(watch_fabrics(
+            matter,
+            &deaf,
+            self.args.deaf_after_pairing_ms
+        ));
         futures_lite::future::block_on(
             select(
                 select4(&mut transport, &mut mdns, &mut respond, &mut model).coalesce(),
@@ -638,11 +685,12 @@ async fn watch_fabrics(matter: &Matter<'_>, deaf: &Deaf<'_>, deaf_ms: u64) -> Re
                 .collect::<Vec<_>>()
         });
         if shown.as_ref() != Some(&fabrics) {
-            let grew = shown.as_ref().is_some_and(|shown| fabrics.len() > shown.len());
+            let grew = shown
+                .as_ref()
+                .is_some_and(|shown| fabrics.len() > shown.len());
             if grew && deaf_ms > 0 {
-                deaf.until.lock(|until| {
-                    until.set(Some(Instant::now() + Duration::from_millis(deaf_ms)))
-                });
+                deaf.until
+                    .lock(|until| until.set(Some(Instant::now() + Duration::from_millis(deaf_ms))));
             }
             println!("{}", serde_json::json!({ "fabrics": fabrics }));
             shown = Some(fabrics);
@@ -655,14 +703,22 @@ async fn watch_fabrics(matter: &Matter<'_>, deaf: &Deaf<'_>, deaf_ms: u64) -> Re
 /// Linux, on the first interface with an IPv6 address (rs-matter's
 /// `tests/src/common/mdns.rs`).
 #[cfg(target_os = "macos")]
-async fn run_mdns<C: Crypto>(matter: &Matter<'_>, _crypto: C, _discriminator: u16) -> Result<(), Error> {
+async fn run_mdns<C: Crypto>(
+    matter: &Matter<'_>,
+    _crypto: C,
+    _discriminator: u16,
+) -> Result<(), Error> {
     rs_matter::transport::network::mdns::astro::AstroMdns::new()
         .run(matter)
         .await
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn run_mdns<C: Crypto>(matter: &Matter<'_>, crypto: C, discriminator: u16) -> Result<(), Error> {
+async fn run_mdns<C: Crypto>(
+    matter: &Matter<'_>,
+    crypto: C,
+    discriminator: u16,
+) -> Result<(), Error> {
     use rs_matter::transport::network::mdns::builtin::{BuiltinMdns, Host};
     use rs_matter::transport::network::mdns::{
         MDNS_IPV4_BROADCAST_ADDR, MDNS_IPV6_BROADCAST_ADDR, MDNS_SOCKET_DEFAULT_BIND_ADDR,
@@ -680,10 +736,12 @@ async fn run_mdns<C: Crypto>(matter: &Matter<'_>, crypto: C, discriminator: u16)
             _ => None,
         })
         .find_map(|(name, index)| {
-            all.iter().filter(|ia| ia.name == name).find_map(|ia| match ia.addr {
-                if_addrs::IfAddr::V4(ref v4) => Some((name.clone(), v4.ip, index)),
-                _ => None,
-            })
+            all.iter()
+                .filter(|ia| ia.name == name)
+                .find_map(|ia| match ia.addr {
+                    if_addrs::IfAddr::V4(ref v4) => Some((name.clone(), v4.ip, index)),
+                    _ => None,
+                })
         })
         .ok_or(ErrorCode::StdIoError)?;
     let ipv6: Vec<Ipv6Addr> = all
@@ -701,15 +759,23 @@ async fn run_mdns<C: Crypto>(matter: &Matter<'_>, crypto: C, discriminator: u16)
     socket.set_only_v6(false)?;
     socket.bind(&MDNS_SOCKET_DEFAULT_BIND_ADDR.into())?;
     let socket = Async::<UdpSocket>::new_nonblocking(socket.into())?;
-    socket.get_ref().join_multicast_v6(&MDNS_IPV6_BROADCAST_ADDR, index)?;
-    socket.get_ref().join_multicast_v4(&MDNS_IPV4_BROADCAST_ADDR, &ipv4)?;
+    socket
+        .get_ref()
+        .join_multicast_v6(&MDNS_IPV6_BROADCAST_ADDR, index)?;
+    socket
+        .get_ref()
+        .join_multicast_v4(&MDNS_IPV4_BROADCAST_ADDR, &ipv4)?;
 
     let hostname = format!("JADPO{discriminator:07X}");
     BuiltinMdns::new()
         .run(
             &socket,
             &socket,
-            &Host { hostname: &hostname, ip: ipv4, ipv6: &ipv6 },
+            &Host {
+                hostname: &hostname,
+                ip: ipv4,
+                ipv6: &ipv6,
+            },
             Some(ipv4),
             Some(index),
             matter,
@@ -725,7 +791,9 @@ struct Switch<const LIGHTING: bool> {
 
 impl<const LIGHTING: bool> Switch<LIGHTING> {
     const fn new() -> Self {
-        Switch { on: Mutex::new(Cell::new(false)) }
+        Switch {
+            on: Mutex::new(Cell::new(false)),
+        }
     }
 }
 
@@ -734,7 +802,9 @@ const PLUG_ON_OFF: Cluster<'static> = on_off_cluster::FULL_CLUSTER
     .with_features(0)
     .with_attrs(with!(required; on_off_cluster::AttributeId::OnOff))
     .with_cmds(with!(
-        on_off_cluster::CommandId::Off | on_off_cluster::CommandId::On | on_off_cluster::CommandId::Toggle
+        on_off_cluster::CommandId::Off
+            | on_off_cluster::CommandId::On
+            | on_off_cluster::CommandId::Toggle
     ));
 
 const LIGHT_ON_OFF: Cluster<'static> = on_off_cluster::FULL_CLUSTER
@@ -909,17 +979,25 @@ struct Room {
 
 impl Room {
     fn new() -> Self {
-        Room { temperature: Mutex::new(Cell::new(1800)), heating: Mutex::new(Cell::new(false)) }
+        Room {
+            temperature: Mutex::new(Cell::new(1800)),
+            heating: Mutex::new(Cell::new(false)),
+        }
     }
 
     fn apply(&self, mode: SystemModeEnum, heating_setpoint: i16) {
         let warm = self.temperature.lock(Cell::get);
-        let heating = matches!(mode, SystemModeEnum::Heat | SystemModeEnum::Auto) && warm < heating_setpoint;
+        let heating =
+            matches!(mode, SystemModeEnum::Heat | SystemModeEnum::Auto) && warm < heating_setpoint;
         self.heating.lock(|state| state.set(heating));
     }
 
     fn running(&self) -> RelayStateBitmap {
-        if self.heating.lock(Cell::get) { RelayStateBitmap::HEAT } else { RelayStateBitmap::empty() }
+        if self.heating.lock(Cell::get) {
+            RelayStateBitmap::HEAT
+        } else {
+            RelayStateBitmap::empty()
+        }
     }
 }
 
@@ -932,7 +1010,8 @@ impl ThermostatHooks for Climate<'_> {
     const CLUSTER: Cluster<'static> = thermostat_cluster::FULL_CLUSTER
         .with_revision(11)
         .with_features(
-            thermostat_cluster::Feature::HEATING.bits() | thermostat_cluster::Feature::COOLING.bits(),
+            thermostat_cluster::Feature::HEATING.bits()
+                | thermostat_cluster::Feature::COOLING.bits(),
         )
         .with_attrs(with!(
             required;
@@ -1101,9 +1180,13 @@ impl power_source_cluster::ClusterHandler for Battery {
         >,
     ) -> Result<P, Error> {
         match builder {
-            rs_matter::dm::ArrayAttributeRead::ReadAll(builder) => Ok(builder.push(&PART)?.end()?),
+            rs_matter::dm::ArrayAttributeRead::ReadAll(builder) => {
+                Ok(builder.push(&PART)?.end()?)
+            }
             rs_matter::dm::ArrayAttributeRead::ReadOne(0, builder) => Ok(builder.set(&PART)?),
-            rs_matter::dm::ArrayAttributeRead::ReadOne(_, _) => Err(ErrorCode::ConstraintError.into()),
+            rs_matter::dm::ArrayAttributeRead::ReadOne(_, _) => {
+                Err(ErrorCode::ConstraintError.into())
+            }
             rs_matter::dm::ArrayAttributeRead::ReadNone(builder) => Ok(builder.end()?),
         }
     }

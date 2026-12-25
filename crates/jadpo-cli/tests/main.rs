@@ -147,6 +147,7 @@ mod manifest;
 mod manifest_protocol;
 mod marked_logs;
 mod matter;
+mod matter_devices;
 mod mcp_tools;
 mod migrate;
 mod mqtt;

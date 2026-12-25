@@ -8,16 +8,30 @@
 //! - **On Linux** it is rs-matter's own responder and querier on one
 //!   interface, on port 5353 beside any other mDNS on the machine.
 
+use rs_matter::Matter;
 use rs_matter::crypto::Crypto;
 use rs_matter::error::Error;
 use rs_matter::transport::network::Address;
-use rs_matter::Matter;
 
 /// The names of interfaces a container engine or VPN makes, which Jadpo
 /// leaves out unless `interface:` names one.
 const MADE: [&str; 16] = [
-    "docker", "br-", "veth", "virbr", "cni", "flannel", "cali", "vxlan", "tun", "tap", "wg",
-    "tailscale", "zt", "utun", "ipsec", "ppp",
+    "docker",
+    "br-",
+    "veth",
+    "virbr",
+    "cni",
+    "flannel",
+    "cali",
+    "vxlan",
+    "tun",
+    "tap",
+    "wg",
+    "tailscale",
+    "zt",
+    "utun",
+    "ipsec",
+    "ppp",
 ];
 
 /// Whether the interface `name` is one Jadpo looks for devices on when
@@ -106,9 +120,9 @@ pub fn interfaces(named: Option<&str>) -> Result<Vec<Interface>, String> {
     out.sort_by_key(|interface| interface.ipv6.is_empty());
     if out.is_empty() {
         return Err(match named {
-            Some(named) => format!(
-                "the network interface `{named}` isn't on this machine, or has no address"
-            ),
+            Some(named) => {
+                format!("the network interface `{named}` isn't on this machine, or has no address")
+            }
             None => "this machine has no network interface with an address".to_string(),
         });
     }
@@ -213,7 +227,16 @@ mod tests {
 
     #[test]
     fn container_and_vpn_interfaces_are_left_out() {
-        for made in ["docker0", "br-1a2b", "veth12", "utun3", "wg0", "tailscale0", "lo", "lo0"] {
+        for made in [
+            "docker0",
+            "br-1a2b",
+            "veth12",
+            "utun3",
+            "wg0",
+            "tailscale0",
+            "lo",
+            "lo0",
+        ] {
             assert!(!eligible(made), "{made}");
         }
         for kept in ["eth0", "en0", "enp3s0", "wlan0", "wlp2s0"] {
@@ -226,7 +249,10 @@ mod tests {
         let interface = Interface {
             name: "en0".to_string(),
             index: 4,
-            ipv4: Some(("192.168.1.20".parse().unwrap(), "255.255.255.0".parse().unwrap())),
+            ipv4: Some((
+                "192.168.1.20".parse().unwrap(),
+                "255.255.255.0".parse().unwrap(),
+            )),
             ipv6: vec![(
                 "fd00:1::20".parse().unwrap(),
                 "ffff:ffff:ffff:ffff::".parse().unwrap(),

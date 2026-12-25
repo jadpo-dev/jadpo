@@ -33,12 +33,17 @@ struct Device {
 
 impl Device {
     fn start(kind: &str, extra: &[&str]) -> Device {
+        Device::start_at(kind, discriminator(), extra)
+    }
+
+    /// A device of `kind` advertising `discriminator`.
+    fn start_at(kind: &str, discriminator: u16, extra: &[&str]) -> Device {
         let path = examples_dir().join(format!("virtual_device{}", std::env::consts::EXE_SUFFIX));
         // A manual code names four bits of the discriminator, so the
         // devices of tests running beside each other differ by passcode.
         let mut child = Command::new(&path)
             .args(["--device", kind, "--port", "0", "--discriminator"])
-            .arg(discriminator().to_string())
+            .arg(discriminator.to_string())
             .arg("--passcode")
             .arg(passcode().to_string())
             .args(extra)
@@ -62,7 +67,11 @@ impl Device {
             .recv_timeout(Duration::from_secs(30))
             .expect("the device says it is ready");
         assert_eq!(ready["ready"], true, "{ready}");
-        Device { child, lines, ready }
+        Device {
+            child,
+            lines,
+            ready,
+        }
     }
 
     /// Its pairing code, read as `Matter.SetupCode` is.
@@ -79,8 +88,12 @@ impl Device {
     }
 
     fn discriminator(&self) -> u16 {
-        u16::try_from(self.ready["discriminator"].as_u64().expect("a discriminator"))
-            .expect("twelve bits")
+        u16::try_from(
+            self.ready["discriminator"]
+                .as_u64()
+                .expect("a discriminator"),
+        )
+        .expect("twelve bits")
     }
 
     /// The fabrics it holds once they settle to what `wanted` accepts.
@@ -146,8 +159,8 @@ fn examples_dir() -> std::path::PathBuf {
 }
 
 fn controller(test_devices: bool) -> Controller {
-    let (fabric, _root) = new_fabric(TEST_VENDOR, jadpo_matter::controller::now_unix())
-        .expect("a fabric");
+    let (fabric, _root) =
+        new_fabric(TEST_VENDOR, jadpo_matter::controller::now_unix()).expect("a fabric");
     Controller::start(Config {
         fabric,
         label: "Jadpo tests".to_string(),
@@ -193,7 +206,15 @@ fn ended(controller: &Controller, within: Duration) -> (Vec<Step>, Happening) {
 fn paired(controller: &Controller, device: &Device, node_id: u64) -> DeviceReport {
     assert!(controller.pair(request(node_id, device.code())));
     match ended(controller, Duration::from_secs(120)) {
-        (steps, Happening::Paired { report, node_id: joined, certificate, .. }) => {
+        (
+            steps,
+            Happening::Paired {
+                report,
+                node_id: joined,
+                certificate,
+                ..
+            },
+        ) => {
             assert_eq!(joined, node_id);
             assert_eq!(
                 steps,
@@ -242,18 +263,33 @@ fn feature(endpoint: &jadpo_matter::EndpointReport, cluster: u32) -> u32 {
 fn each_virtual_device_pairs_from_its_code_with_its_endpoints() {
     let controller = controller(true);
     let mut node_id = 0x10;
-    for kind in ["light", "plug", "metering_plug", "thermostat", "radiator_valve", "sensor"] {
+    for kind in [
+        "light",
+        "plug",
+        "metering_plug",
+        "thermostat",
+        "radiator_valve",
+        "sensor",
+    ] {
         let device = Device::start(kind, &[]);
         node_id += 1;
         let report = paired(&controller, &device, node_id);
         assert_eq!(report.vendor_id, TEST_VENDOR, "{kind}");
-        assert_eq!(report.vendor_name.as_deref(), Some("Jadpo test rig"), "{kind}");
+        assert_eq!(
+            report.vendor_name.as_deref(),
+            Some("Jadpo test rig"),
+            "{kind}"
+        );
         assert_eq!(
             report.serial_number.as_deref(),
             Some(format!("JADPO-{:04}", device.discriminator()).as_str()),
             "{kind}"
         );
-        assert_eq!(report.attestation, jadpo_matter::Attestation::Test, "{kind}");
+        assert_eq!(
+            report.attestation,
+            jadpo_matter::Attestation::Test,
+            "{kind}"
+        );
         let first = endpoint(&report, 1);
         match kind {
             "light" => {
@@ -284,16 +320,29 @@ fn each_virtual_device_pairs_from_its_code_with_its_endpoints() {
             }
             "sensor" => {
                 assert_eq!(first.device_types, [0x0302], "temperature_sensor");
-                assert_eq!(endpoint(&report, 2).device_types, [0x0307], "humidity_sensor");
+                assert_eq!(
+                    endpoint(&report, 2).device_types,
+                    [0x0307],
+                    "humidity_sensor"
+                );
             }
             _ => unreachable!(),
         }
         // Its label follows CommissioningComplete.
         let fabrics = device.fabrics_until(
-            |fabrics| has_node(node_id)(fabrics) && fabrics.iter().all(|fabric| fabric["label"] == "Jadpo tests"),
+            |fabrics| {
+                has_node(node_id)(fabrics)
+                    && fabrics
+                        .iter()
+                        .all(|fabric| fabric["label"] == "Jadpo tests")
+            },
             Duration::from_secs(10),
         );
-        assert_eq!(fabrics.len(), 1, "{kind}: Jadpo's fabric alone, {fabrics:?}");
+        assert_eq!(
+            fabrics.len(),
+            1,
+            "{kind}: Jadpo's fabric alone, {fabrics:?}"
+        );
     }
 }
 
@@ -302,16 +351,25 @@ fn a_wrong_code_fails_wrong_code_and_leaves_the_device_as_it_was() {
     let controller = controller(true);
     let device = Device::start("plug", &[]);
     let right = device.code();
-    let passcode = u32::try_from(device.ready["passcode"].as_u64().expect("its passcode"))
-        .expect("27 bits");
+    let passcode =
+        u32::try_from(device.ready["passcode"].as_u64().expect("its passcode")).expect("27 bits");
     let wrong = Code::new(passcode + 1, right.discriminator());
     assert!(controller.pair(request(2, wrong)));
     match ended(&controller, Duration::from_secs(90)) {
-        (_, Happening::Failed { refusal, detail, holds, .. }) => {
+        (
+            _,
+            Happening::Failed {
+                refusal,
+                detail,
+                holds,
+                ..
+            },
+        ) => {
             assert_eq!(refusal, Refusal::WrongCode, "{detail}");
             assert!(!holds);
             assert!(
-                !detail.contains(&passcode.to_string()) && !detail.contains(&(passcode + 1).to_string()),
+                !detail.contains(&passcode.to_string())
+                    && !detail.contains(&(passcode + 1).to_string()),
                 "{detail}"
             );
         }
@@ -348,6 +406,22 @@ fn a_device_no_one_advertises_is_not_found() {
     }
 }
 
+/// A manual code names four bits of the discriminator, so another device
+/// advertising the same ones, whose passcode the code doesn't open, is
+/// passed over for the one it does.
+#[test]
+fn a_device_sharing_its_discriminator_with_another_still_pairs() {
+    let controller = controller(true);
+    let shared = discriminator();
+    let other = Device::start_at("plug", shared, &[]);
+    let meant = Device::start_at("plug", shared, &[]);
+    paired(&controller, &meant, 11);
+    meant.fabrics_until(has_node(11), Duration::from_secs(10));
+    // The other is untouched, and pairs from its own code.
+    paired(&controller, &other, 12);
+    other.fabrics_until(has_node(12), Duration::from_secs(10));
+}
+
 #[test]
 fn a_removed_device_holds_the_fabric_no_more() {
     let controller = controller(true);
@@ -381,7 +455,10 @@ fn a_controller_stopped_mid_pairing_leaves_the_device_without_its_certificate() 
             },
         ));
         match next {
-            Some(Happening::Step { step: Step::Reading, .. }) => break,
+            Some(Happening::Step {
+                step: Step::Reading,
+                ..
+            }) => break,
             Some(Happening::Step { .. }) => {}
             other => panic!("expected the pairing to reach its reading step, got {other:?}"),
         }
@@ -393,7 +470,11 @@ fn a_controller_stopped_mid_pairing_leaves_the_device_without_its_certificate() 
     assert!(
         matches!(
             failed,
-            Ok(Happening::Failed { refusal: Refusal::Interrupted, holds: false, .. })
+            Ok(Happening::Failed {
+                refusal: Refusal::Interrupted,
+                holds: false,
+                ..
+            })
         ),
         "{failed:?}"
     );

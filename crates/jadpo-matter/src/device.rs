@@ -105,7 +105,10 @@ mod tests {
             Some("Acme[2J Lighting".to_string())
         );
         assert_eq!(cleaned("\u{7}\u{0}", NAME_MAX), None);
-        assert_eq!(cleaned(&"x".repeat(40), NAME_MAX).map(|t| t.len()), Some(32));
+        assert_eq!(
+            cleaned(&"x".repeat(40), NAME_MAX).map(|t| t.len()),
+            Some(32)
+        );
     }
 
     #[test]

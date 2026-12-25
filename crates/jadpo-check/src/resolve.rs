@@ -1105,6 +1105,12 @@ impl Names<'_> {
         let names: Vec<ast::NameRef> = std::iter::once(first.clone())
             .chain(rest.iter().cloned())
             .collect();
+        // `Matter.SetupCode(...)`: a type built into Jadpo under `Matter.`,
+        // made from a value as any standard type is (chunk MT3).
+        let joined: Vec<String> = names.iter().map(text).collect();
+        if builtin_dotted(&joined.join(".")) {
+            return;
+        }
         let Some(Through::Package(via, taken)) = self.through(&names, out) else {
             return;
         };

@@ -1092,8 +1092,11 @@ impl Decls<'_> {
                         && holds_endpoint(self.table, &declared, &mut Vec::new())
                     {
                         let span = self.span(value.syntax());
-                        self.out
-                            .push(endpoint_taken(&format!("`{host}.{name}`"), "a request", span));
+                        self.out.push(endpoint_taken(
+                            &format!("`{host}.{name}`"),
+                            "a request",
+                            span,
+                        ));
                         continue;
                     }
                     // Only the runtime builds a batch type, so no request
@@ -3574,8 +3577,12 @@ pub(crate) fn contents_taken(what: &str, held: &str, span: Span) -> Diagnostic {
 pub(crate) fn holds_endpoint(table: &dyn TypeView, ty: &Ty, seen: &mut Vec<String>) -> bool {
     match ty {
         Ty::Opaque(_, args) => args.iter().any(|arg| holds_endpoint(table, arg, seen)),
-        Ty::List(inner) | Ty::Set(inner) | Ty::Nullable(inner) => holds_endpoint(table, inner, seen),
-        Ty::Map(key, value) => holds_endpoint(table, key, seen) || holds_endpoint(table, value, seen),
+        Ty::List(inner) | Ty::Set(inner) | Ty::Nullable(inner) => {
+            holds_endpoint(table, inner, seen)
+        }
+        Ty::Map(key, value) => {
+            holds_endpoint(table, key, seen) || holds_endpoint(table, value, seen)
+        }
         Ty::Field(host, path) => {
             let at = format!("{host}.{}", path.join("."));
             if seen.contains(&at) {
@@ -3594,7 +3601,9 @@ pub(crate) fn holds_endpoint(table: &dyn TypeView, ty: &Ty, seen: &mut Vec<Strin
             }
             seen.push(name.clone());
             match table.def(name) {
-                Some(super::table::Def::Scalar { parent, .. }) => holds_endpoint(table, parent, seen),
+                Some(super::table::Def::Scalar { parent, .. }) => {
+                    holds_endpoint(table, parent, seen)
+                }
                 Some(super::table::Def::Fields { fields, .. }) => fields
                     .iter()
                     .any(|field| holds_endpoint(table, &field.declared, seen)),

@@ -47,9 +47,15 @@ pub fn project(db: &Database, layout: Layout, files: &[(&str, &str)]) -> Project
         // The built-in `Matter` package's files the app names are
         // compiled, as the loader moves them in.
         let waiting = matter(db);
-        let probe = Project::builder(inputs.clone(), Vec::new(), layout, Default::default(), Vec::new())
-            .lazy(waiting.clone())
-            .new(db);
+        let probe = Project::builder(
+            inputs.clone(),
+            Vec::new(),
+            layout,
+            Default::default(),
+            Vec::new(),
+        )
+        .lazy(waiting.clone())
+        .new(db);
         let reached = jadpo_db::lazy::reached(db, probe);
         let mut inputs = inputs;
         inputs.extend(

@@ -36,6 +36,8 @@ jadpo-interp.workspace = true
 # `jadpo matter fabric new` makes a fabric's keys and certificates (area
 # 11, "Making a fabric"; chunk MT1).
 jadpo-matter.workspace = true
+# Wipes a pairing code typed at `jadpo matter pair`'s prompt once it is sent.
+zeroize.workspace = true
 # The fakes, recordings, crash points, the test authenticator and the
 # plan's dev and test section (chunk 8.1e), which `jadpo test` and `jadpo
 # dev` run with.

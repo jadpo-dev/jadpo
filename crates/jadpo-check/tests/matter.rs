@@ -286,9 +286,15 @@ fn device_problems(extra: &[(&str, &str)]) -> Vec<String> {
         ("app.jadpo", app.as_str()),
         ("config.jadpo", CONFIG),
         ("domains/lighting/entities/lamp.jadpo", LAMP),
-        ("domains/lighting/failures/device_missing.jadpo", DEVICE_MISSING),
+        (
+            "domains/lighting/failures/device_missing.jadpo",
+            DEVICE_MISSING,
+        ),
         ("domains/lighting/failures/device_away.jadpo", DEVICE_AWAY),
-        ("domains/lighting/types/device_pairing.jadpo", DEVICE_PAIRING),
+        (
+            "domains/lighting/types/device_pairing.jadpo",
+            DEVICE_PAIRING,
+        ),
     ];
     files.extend_from_slice(extra);
     support::problems(Layout::Project, &files)
@@ -317,8 +323,14 @@ fn an_action_pairs_reads_lists_and_removes_devices() {
         ("domains/lighting/actions/add_device.jadpo", ADD_DEVICE),
         ("domains/lighting/actions/show_device.jadpo", SHOW_DEVICE),
         ("domains/lighting/actions/list_devices.jadpo", LIST_DEVICES),
-        ("domains/lighting/actions/remove_device.jadpo", REMOVE_DEVICE),
-        ("domains/lighting/actions/forget_device.jadpo", FORGET_DEVICE),
+        (
+            "domains/lighting/actions/remove_device.jadpo",
+            REMOVE_DEVICE,
+        ),
+        (
+            "domains/lighting/actions/forget_device.jadpo",
+            FORGET_DEVICE,
+        ),
     ]);
     assert_eq!(problems, Vec::<String>::new());
 }
@@ -402,9 +414,8 @@ fn code_never_makes_an_endpoint() {
         "/// Makes an endpoint.\nfunction endpoint(device_id: Matter.DeviceId) -> Matter.Endpoint {\n    return Matter.Endpoint {\n        device_id: device_id\n        number: 1\n    }\n}\n",
     )]);
     assert!(
-        problems.iter().any(|problem| problem.contains(
-            "type.matter_endpoint_made: Only Jadpo makes a `Matter.Endpoint`"
-        )),
+        problems.iter().any(|problem| problem
+            .contains("type.matter_endpoint_made: Only Jadpo makes a `Matter.Endpoint`")),
         "{problems:#?}"
     );
 }

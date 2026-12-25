@@ -196,16 +196,24 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
         .map_err(|problem| vec![problem])?;
     // `jadpo matter` asks it through a socket of its own, on this machine
     // (area 14, "`jadpo matter`"; chunk MT1); another server of it already
-    // answering there keeps it.
-    let _matter_control = fabric.as_ref().and_then(|fabric| {
+    // answering there keeps it, and this one, a standby, opens it once that
+    // one has stopped, so the server that takes the fabric answers it
+    // (chunk MT3).
+    let mut matter_control = None;
+    let mut matter_waiting = None;
+    if let Some(fabric) = fabric.as_ref() {
         let folder = crate::matter::folder(&|name| std::env::var(name).ok());
         let socket = crate::matter::socket(&folder, &format!("jadpo-{}", deployable.qualified));
-        crate::matter::listen(&socket, fabric)
-            .map_err(|message| {
+        match crate::matter::listen(&socket, fabric) {
+            Ok(control) => matter_control = Some(control),
+            Err(message) => {
                 log.event("matter.control_failed", [("message", Value::from(message))]);
-            })
-            .ok()
-    });
+                if socket.exists() {
+                    matter_waiting = Some((socket, Arc::clone(fabric)));
+                }
+            }
+        }
+    }
     let values = Arc::new(values);
     // Its services, started before it listens so its first calls find
     // them (area 11, "Services"; chunk K11b).
@@ -251,10 +259,20 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
             ("services", services.started()),
         ],
     );
+    let mut waited = 0_u32;
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(50));
+        waited += 1;
+        if waited.is_multiple_of(20)
+            && let Some((socket, fabric)) = &matter_waiting
+            && let Ok(control) = crate::matter::listen(socket, fabric)
+        {
+            matter_control = Some(control);
+            matter_waiting = None;
+        }
     }
     server.stop();
+    drop(matter_control);
     // Once nothing more calls them, the services it started are removed.
     drop(services);
     log.event("runtime.stopped", []);

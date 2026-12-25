@@ -115,11 +115,19 @@ impl Body<'_> {
         // optional.
         let (in_order, by_name): (&[Ty], &[(&str, Ty)]) = match op {
             DevicesOp::Pair => (
-                &[Ty::Named(jadpo_std::standard::security::MATTER_SETUP_CODE.to_string())],
-                &[("label", Ty::Nullable(Box::new(Ty::Named(DEVICE_LABEL.to_string()))))],
+                &[Ty::Named(
+                    jadpo_std::standard::security::MATTER_SETUP_CODE.to_string(),
+                )],
+                &[(
+                    "label",
+                    Ty::Nullable(Box::new(Ty::Named(DEVICE_LABEL.to_string()))),
+                )],
             ),
             DevicesOp::Get => (&[Ty::Named(DEVICE_ID.to_string())], &[]),
-            DevicesOp::List => (&[], &[("page", Ty::Nullable(Box::new(Ty::Prim(Prim::PageCursor))))]),
+            DevicesOp::List => (
+                &[],
+                &[("page", Ty::Nullable(Box::new(Ty::Prim(Prim::PageCursor))))],
+            ),
             DevicesOp::Remove => (
                 &[Ty::Named(DEVICE_ID.to_string())],
                 &[("forget", Ty::Prim(Prim::Bool))],
@@ -143,7 +151,9 @@ impl Body<'_> {
                 DevicesOp::Pair => "the device's `Matter.SetupCode`, then `label:` if you name it",
                 DevicesOp::Get => "the device's `Matter.DeviceId`",
                 DevicesOp::List => "nothing, or `page:` for the next page",
-                DevicesOp::Remove => "the device's `Matter.DeviceId`, then `forget:` if you give it",
+                DevicesOp::Remove => {
+                    "the device's `Matter.DeviceId`, then `forget:` if you give it"
+                }
             };
             let example = match op {
                 DevicesOp::Pair => format!("Write `{written}(pairing.code, label: pairing.label)`"),
@@ -152,10 +162,13 @@ impl Body<'_> {
                 DevicesOp::Remove => format!("Write `{written}(device_id)`"),
             };
             self.out.push(
-                Diagnostic::new(&rule::TYPE_ARGUMENT_COUNT, format!("`{written}` takes {takes}"))
-                    .at(at, format!("{} given", args.len()))
-                    .reason(format!("`{written}` takes {takes}."))
-                    .next(example),
+                Diagnostic::new(
+                    &rule::TYPE_ARGUMENT_COUNT,
+                    format!("`{written}` takes {takes}"),
+                )
+                .at(at, format!("{} given", args.len()))
+                .reason(format!("`{written}` takes {takes}."))
+                .next(example),
             );
             return failed(self);
         }

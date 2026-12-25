@@ -12,6 +12,9 @@
 
 pub mod setup_code;
 
+/// The clusters, features and device types Jadpo knows, from Matter 1.6.
+pub use jadpo_std_data::matter::model;
+
 use serde::{Deserialize, Serialize};
 
 use crate::connections::Said;
@@ -34,7 +37,40 @@ pub struct MatterPlan {
     /// 11, "Test devices"). A plan written before it reads as `false`.
     #[serde(default)]
     pub test_devices: bool,
+    /// The JSON codec a device's record, a `Matter.Device`, is read with
+    /// (chunk MT3); `None` where the app names no Matter type.
+    #[serde(default)]
+    pub device_json: Option<u32>,
+    /// The identity keys of the controller's own events, as the plan's
+    /// events name them (chunk MT3).
+    #[serde(default)]
+    pub events: MatterEvents,
 }
+
+/// The identity keys of `Matter.DeviceAdded`, `Matter.PairingFailed`,
+/// `Matter.DeviceChanged` and `Matter.DeviceRemoved`, each `None` where the
+/// app's code names none (chunk MT3).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatterEvents {
+    pub added: Option<String>,
+    pub failed: Option<String>,
+    pub changed: Option<String>,
+    pub removed: Option<String>,
+}
+
+/// Who started a pairing, as `jadpo_matter_pairings` keeps it: an
+/// action's `home.devices.pair`, whose `Matter.PairingFailed` it hears, or
+/// an operator's `jadpo matter pair`, who is told directly.
+pub const STARTED_BY_ACTION: &str = "action";
+pub const STARTED_BY_OPERATOR: &str = "operator";
+
+/// A device's states in `jadpo_matter_devices` (area 11, "What is kept").
+pub const STATE_PAIRING: &str = "pairing";
+pub const STATE_PAIRED: &str = "paired";
+pub const STATE_REMOVING: &str = "removing";
+
+/// The step a pairing waits at before the controller takes it up.
+pub const STEP_QUEUED: &str = "queued";
 
 impl MatterPlan {
     /// The settings it is built from, by number.
@@ -52,6 +88,9 @@ impl MatterPlan {
 /// The most characters `label:` holds: Matter's fabric label (Matter Core
 /// 11.18.6.11).
 pub const LABEL_MAX: usize = 32;
+
+/// The longest a `Matter.DeviceLabel` is, in characters.
+pub const DEVICE_LABEL_MAX: usize = 32;
 
 /// What every `Matter.Fabric` setting's text starts with, and the version
 /// of what follows: unpadded Base64url of the fabric's certificates and
@@ -182,6 +221,9 @@ pub const DEVICE_ID: &str = "Matter.DeviceId";
 pub const DEVICE_LABEL: &str = "Matter.DeviceLabel";
 pub const PAIRING_ID: &str = "Matter.PairingId";
 pub const REMOVAL_REASON: &str = "Matter.RemovalReason";
+
+/// `Matter.RemovalReason`'s variants, in the order the type declares them.
+pub const REMOVAL_REASONS: [&str; 3] = ["removed", "forgotten", "left"];
 pub const PAIRING_REFUSAL: &str = "Matter.PairingRefusal";
 pub const ENDPOINT: &str = "Matter.Endpoint";
 pub const DEVICE_ADDED: &str = "Matter.DeviceAdded";
@@ -194,6 +236,24 @@ pub const PAGE_SIZE: usize = 100;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_removal_reasons_are_in_the_order_the_type_declares() {
+        let (_, types) = jadpo_std_data::matter::model::SOURCES
+            .iter()
+            .find(|(path, _)| *path == "types.jadpo")
+            .unwrap();
+        let start = types.find("public type RemovalReason = Enum {").unwrap();
+        let body = &types[start..];
+        let body = &body[..body.find("\n}").unwrap()];
+        let declared: Vec<&str> = body
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("///"))
+            .collect();
+        assert_eq!(declared, super::REMOVAL_REASONS);
+    }
+
     use super::*;
 
     #[test]

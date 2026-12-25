@@ -389,7 +389,9 @@ fn fabric_new_names_a_fabric_setting_and_a_vendor() {
             &["matter", "fabric", "rotate"][..],
             "toolchain.not_built_yet",
         ),
-        (&["matter", "pair"][..], "toolchain.not_built_yet"),
+        (&["matter", "log"][..], "toolchain.not_built_yet"),
+        // A pairing code is typed at a hidden prompt, never piped in.
+        (&["matter", "pair"][..], "cli.matter_arguments"),
     ] {
         let output = jadpo(&root, args, false);
         assert_ne!(output.code, 0, "{args:?}");

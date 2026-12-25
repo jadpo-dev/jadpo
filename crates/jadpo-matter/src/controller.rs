@@ -55,8 +55,8 @@ use std::time::Duration as StdDuration;
 
 use async_io::Async;
 use rs_matter::basic_info::BasicInfoConfig;
-use rs_matter::cert::r#gen::VALID_FOREVER;
 use rs_matter::cert::MAX_CERT_TLV_AND_ASN1_LEN;
+use rs_matter::cert::r#gen::VALID_FOREVER;
 use rs_matter::crypto::{CanonAeadKeyRef, CanonPkcSecretKeyRef, Crypto, default_crypto};
 use rs_matter::dm::clusters::decl::basic_information::BasicInformationClient as _;
 use rs_matter::dm::clusters::decl::descriptor::DescriptorClient as _;
@@ -72,12 +72,12 @@ use rs_matter::onboard::noc::NocGenerator;
 use rs_matter::sc::ExchangeInitiator as _;
 use rs_matter::sc::pase::{Spake2pVerifierPassword, Spake2pVerifierPasswordRef};
 use rs_matter::tlv::{FromTLV as _, OctetStr, TLVElement};
+use rs_matter::transport::TransportPreference;
 use rs_matter::transport::exchange::Exchange;
 use rs_matter::transport::network::mdns::{CommissionableFilter, MdnsBrowseMatch, MdnsBrowseQuery};
 use rs_matter::transport::network::{Address, NoNetwork};
 use rs_matter::transport::session::SessionMode;
-use rs_matter::transport::TransportPreference;
-use rs_matter::utils::futures::{select, select3, Coalesce, Either};
+use rs_matter::utils::futures::{Coalesce, Either, select, select3};
 use rs_matter::utils::init::InitMaybeUninit;
 use rs_matter::utils::timers::{Duration, Timer};
 use rs_matter::{BasicCommData, Matter};
@@ -93,6 +93,10 @@ pub const FAIL_SAFE_SECS: u16 = 60;
 
 /// How long finding a device by its discriminator goes on.
 pub const FIND_SECS: u64 = 30;
+
+/// How long finding goes on for another device advertising the same
+/// discriminator once the passcode didn't open those found.
+const FIND_AGAIN_SECS: u64 = 5;
 
 /// How long each step waits for a device that has stopped answering,
 /// over what rs-matter's own retransmissions wait.
@@ -383,7 +387,9 @@ impl Controller {
                 };
                 run(config, lines, &ready);
             })
-            .map_err(|error| StartError(format!("the controller's thread didn't start: {error}")))?;
+            .map_err(|error| {
+                StartError(format!("the controller's thread didn't start: {error}"))
+            })?;
         match started.recv_timeout(StdDuration::from_secs(10)) {
             Ok(Ok(())) => Ok(Controller {
                 pairs,
@@ -397,18 +403,84 @@ impl Controller {
                 let _ = thread.join();
                 Err(error)
             }
-            Err(_) => Err(StartError("the controller didn't start within 10 seconds".to_string())),
+            Err(_) => Err(StartError(
+                "the controller didn't start within 10 seconds".to_string(),
+            )),
         }
     }
 
     /// Queues `request`, which runs once those before it have; `false`
     /// when the controller has stopped.
     pub fn pair(&self, request: PairRequest) -> bool {
-        self.pairs.try_send(Request::Pair(request)).is_ok()
+        self.handle().pair(request)
     }
 
     /// Takes the device with node id `node_id` off the fabric, beside any
     /// pairing under way.
+    pub async fn remove(&self, node_id: u64) -> Removal {
+        self.handle().remove(node_id).await
+    }
+
+    /// Whether this machine has a route to the device with node id
+    /// `node_id`: `None` when it can't be found by mDNS at all.
+    pub async fn route(&self, node_id: u64) -> Option<bool> {
+        self.handle().route(node_id).await
+    }
+
+    /// A handle that asks it from any thread, for as long as it runs.
+    pub fn handle(&self) -> Handle {
+        Handle {
+            pairs: self.pairs.clone(),
+            others: self.others.clone(),
+            happenings: self.happenings.clone(),
+        }
+    }
+
+    /// What happens to each pairing, for one reader.
+    pub fn happenings(&self) -> async_channel::Receiver<Happening> {
+        self.happenings.clone()
+    }
+
+    /// Stops it: a pairing under way is cancelled, its device disarmed
+    /// and reported [`Refusal::Interrupted`], and the thread ends.
+    pub fn stop(&mut self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        let _ = self.stop.try_send(());
+        self.pairs.close();
+        self.others.close();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A [`Controller`]'s requests, sent from any thread; each answers as a
+/// stopped controller would once it stops.
+#[derive(Clone)]
+pub struct Handle {
+    pairs: async_channel::Sender<Request>,
+    others: async_channel::Sender<Request>,
+    happenings: async_channel::Receiver<Happening>,
+}
+
+impl core::fmt::Debug for Handle {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Handle").finish_non_exhaustive()
+    }
+}
+
+impl Handle {
+    /// Queues `request`; `false` when the controller has stopped.
+    pub fn pair(&self, request: PairRequest) -> bool {
+        self.pairs.try_send(Request::Pair(request)).is_ok()
+    }
+
+    /// What happens to each pairing, for one reader.
+    pub fn happenings(&self) -> async_channel::Receiver<Happening> {
+        self.happenings.clone()
+    }
+
+    /// Takes the device with node id `node_id` off the fabric.
     pub async fn remove(&self, node_id: u64) -> Removal {
         let (answer, answered) = async_channel::bounded(1);
         if self
@@ -429,23 +501,6 @@ impl Controller {
             .try_send(Request::Route { node_id, answer })
             .ok()?;
         answered.recv().await.ok().flatten()
-    }
-
-    /// What happens to each pairing, for one reader.
-    pub fn happenings(&self) -> async_channel::Receiver<Happening> {
-        self.happenings.clone()
-    }
-
-    /// Stops it: a pairing under way is cancelled, its device disarmed
-    /// and reported [`Refusal::Interrupted`], and the thread ends.
-    pub fn stop(&mut self) {
-        self.stopping.store(true, Ordering::SeqCst);
-        let _ = self.stop.try_send(());
-        self.pairs.close();
-        self.others.close();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
     }
 }
 
@@ -523,11 +578,7 @@ impl rs_matter::attest::DeviceAttestation for NoAttestation {
     }
 }
 
-fn run(
-    config: Config,
-    lines: Lines,
-    ready: &std::sync::mpsc::Sender<Result<(), StartError>>,
-) {
+fn run(config: Config, lines: Lines, ready: &std::sync::mpsc::Sender<Result<(), StartError>>) {
     let socket = match socket() {
         Ok(socket) => socket,
         Err(error) => {
@@ -554,7 +605,10 @@ fn run(
         &attestation,
         port,
     ));
-    let crypto = default_crypto(rand_core::UnwrapErr(getrandom::SysRng), CanonPkcSecretKeyRef::new(&NO_KEY));
+    let crypto = default_crypto(
+        rand_core::UnwrapErr(getrandom::SysRng),
+        CanonPkcSecretKeyRef::new(&NO_KEY),
+    );
     let fabric = &config.fabric;
     let installed = matter.with_state(|state| {
         state
@@ -652,8 +706,14 @@ impl<C: Crypto> Node<'_, C> {
                 continue;
             };
             if self.lines.stopping.load(Ordering::SeqCst) {
-                self.failed(&request, Refusal::Interrupted, "the server is stopping", false, false)
-                    .await;
+                self.failed(
+                    &request,
+                    Refusal::Interrupted,
+                    "the server is stopping",
+                    false,
+                    false,
+                )
+                .await;
                 continue;
             }
             self.pair(&request).await;
@@ -799,37 +859,68 @@ impl<C: Crypto> Node<'_, C> {
     }
 
     async fn pair_steps(&self, request: &PairRequest, pase: &mut Option<u32>) -> Result<(), Ended> {
-        // 1. Finding.
+        // 1. Finding, and 2. opening: each device that answered, until one
+        // opens. A manual code's discriminator is four bits, so devices
+        // that aren't the one meant often share it: one the passcode
+        // doesn't open is left out of the next search, which goes on
+        // a few seconds more (chunk MT3).
         self.step(request, Step::Finding, None).await;
-        let candidates = self.find(request.code.discriminator).await?;
-
-        // 2. Opening: each device that answered, until one opens.
-        self.step(request, Step::Opening, None).await;
-        let session = self.open(&candidates, &request.code).await?;
+        let mut until = std::time::Instant::now() + StdDuration::from_secs(FIND_SECS);
+        let mut tried: Vec<u64> = Vec::new();
+        let mut refused: Option<Ended> = None;
+        let mut opening = false;
+        let session = loop {
+            let candidates = match self.find(request.code.discriminator, &tried, until).await {
+                Ok(candidates) => candidates,
+                Err(ended) if ended.refusal == Refusal::NotFound => {
+                    return Err(refused.unwrap_or(ended));
+                }
+                Err(ended) => return Err(ended),
+            };
+            if !opening {
+                self.step(request, Step::Opening, None).await;
+                opening = true;
+            }
+            match self.open(&candidates, &request.code).await {
+                Ok(session) => break session,
+                Err(ended) if ended.refusal == Refusal::WrongCode => {
+                    tried.extend(candidates.iter().map(|(id, _)| *id));
+                    refused = Some(ended);
+                    until = until
+                        .min(std::time::Instant::now() + StdDuration::from_secs(FIND_AGAIN_SECS));
+                }
+                Err(ended) => return Err(ended),
+            }
+        };
         *pase = Some(session);
 
         // 3. The fail-safe.
-        self.arm(session, FAIL_SAFE_SECS).await.map_err(|failure| {
-            failure.ended("arming the fail-safe", Refusal::Refused)
-        })?;
+        self.arm(session, FAIL_SAFE_SECS)
+            .await
+            .map_err(|failure| failure.ended("arming the fail-safe", Refusal::Refused))?;
         let fail_safe_until = now_unix() + u64::from(FAIL_SAFE_SECS);
 
         // 4. Attestation.
-        self.step(request, Step::Attesting, Some(fail_safe_until)).await;
+        self.step(request, Step::Attesting, Some(fail_safe_until))
+            .await;
         let attested = self.attest(session).await?;
 
         // 5. Its certificate, with Jadpo's admin entry.
-        self.step(request, Step::Issuing, Some(fail_safe_until)).await;
+        self.step(request, Step::Issuing, Some(fail_safe_until))
+            .await;
         let certificate = self.issue(session, request.node_id, &attested.dac).await?;
 
         // 6. Its record.
-        self.step(request, Step::Reading, Some(fail_safe_until)).await;
-        let report = self.read(session, &attested).await.map_err(|failure| {
-            failure.ended("reading its endpoints", Refusal::Refused)
-        })?;
+        self.step(request, Step::Reading, Some(fail_safe_until))
+            .await;
+        let report = self
+            .read(session, &attested)
+            .await
+            .map_err(|failure| failure.ended("reading its endpoints", Refusal::Refused))?;
 
         // 7. CASE and CommissioningComplete, then its label.
-        self.step(request, Step::Completing, Some(fail_safe_until)).await;
+        self.step(request, Step::Completing, Some(fail_safe_until))
+            .await;
         self.complete(request.node_id).await?;
         self.end_pase(session);
         *pase = None;
@@ -851,11 +942,16 @@ impl<C: Crypto> Node<'_, C> {
         Ok(())
     }
 
-    /// The addresses of each device advertising `discriminator`, those
-    /// this machine has no route to left out.
-    async fn find(&self, discriminator: Discriminator) -> Result<Vec<Vec<Address>>, Ended> {
+    /// Each device advertising `discriminator`, by its instance id, with
+    /// its addresses, those this machine has no route to left out, and
+    /// those in `tried` left out whole; searched for until `until`.
+    async fn find(
+        &self,
+        discriminator: Discriminator,
+        tried: &[u64],
+        until: std::time::Instant,
+    ) -> Result<Vec<(u64, Vec<Address>)>, Ended> {
         let query = MdnsBrowseQuery::Commissionable(discriminator.filter());
-        let started = std::time::Instant::now();
         let mut unroutable = false;
         loop {
             if self.lines.stopping.load(Ordering::SeqCst) {
@@ -863,13 +959,17 @@ impl<C: Crypto> Node<'_, C> {
             }
             let mut ids = Vec::new();
             let browsed = self
-                .cancellable(10, self.matter.transport().browse(&query, 1_500, |found| {
-                    if let MdnsBrowseMatch::Commissionable { id } = found
-                        && ids.len() < 8
-                    {
-                        ids.push(id);
-                    }
-                }))
+                .cancellable(
+                    10,
+                    self.matter.transport().browse(&query, 1_500, |found| {
+                        if let MdnsBrowseMatch::Commissionable { id } = found
+                            && ids.len() < 8
+                            && !tried.contains(&id)
+                        {
+                            ids.push(id);
+                        }
+                    }),
+                )
                 .await;
             if let Err(Failure::Stopped) = browsed {
                 return Err(Ended::stopped());
@@ -889,14 +989,14 @@ impl<C: Crypto> Node<'_, C> {
                         }
                     }
                     if !device.is_empty() {
-                        found.push(device);
+                        found.push((id, device));
                     }
                 }
             }
             if !found.is_empty() {
                 return Ok(found);
             }
-            if started.elapsed() >= StdDuration::from_secs(FIND_SECS) {
+            if std::time::Instant::now() >= until {
                 return Err(Ended {
                     refusal: Refusal::NotFound,
                     detail: if unroutable {
@@ -920,9 +1020,9 @@ impl<C: Crypto> Node<'_, C> {
     /// A PASE session with the first device the passcode opens. Each is
     /// tried at each of its addresses until one answers: a device that
     /// refuses the passcode isn't asked again.
-    async fn open(&self, devices: &[Vec<Address>], code: &Code) -> Result<u32, Ended> {
+    async fn open(&self, devices: &[(u64, Vec<Address>)], code: &Code) -> Result<u32, Ended> {
         let mut worst = Refusal::TimedOut;
-        for addrs in devices {
+        for (_, addrs) in devices {
             for addr in addrs {
                 match self
                     .cancellable(
@@ -951,7 +1051,9 @@ impl<C: Crypto> Node<'_, C> {
         Err(Ended {
             refusal: worst,
             detail: match worst {
-                Refusal::WrongCode => "the passcode didn't open a session with the device".to_string(),
+                Refusal::WrongCode => {
+                    "the passcode didn't open a session with the device".to_string()
+                }
                 Refusal::Refused => "the device is busy pairing with someone else".to_string(),
                 _ => "the device stopped answering as the session opened".to_string(),
             },
@@ -969,7 +1071,9 @@ impl<C: Crypto> Node<'_, C> {
             let handle = self
                 .exchange(session)?
                 .general_commissioning()
-                .arm_fail_safe(ROOT, |req| req.expiry_length_seconds(secs)?.breadcrumb(0)?.end())
+                .arm_fail_safe(ROOT, |req| {
+                    req.expiry_length_seconds(secs)?.breadcrumb(0)?.end()
+                })
                 .await?;
             let code = handle.response()?.error_code()?;
             handle.complete().await?;
@@ -989,7 +1093,9 @@ impl<C: Crypto> Node<'_, C> {
             let handle = self
                 .exchange(session)?
                 .general_commissioning()
-                .arm_fail_safe(ROOT, |req| req.expiry_length_seconds(0)?.breadcrumb(0)?.end())
+                .arm_fail_safe(ROOT, |req| {
+                    req.expiry_length_seconds(0)?.breadcrumb(0)?.end()
+                })
                 .await?;
             handle.complete().await
         };
@@ -1019,7 +1125,8 @@ impl<C: Crypto> Node<'_, C> {
             handle.complete().await?;
             Ok::<_, Error>(der)
         };
-        let reading = |failure: Failure| failure.ended("reading its attestation", Refusal::Attestation);
+        let reading =
+            |failure: Failure| failure.ended("reading its attestation", Refusal::Attestation);
         let dac = self
             .bounded(STEP_SECS, chain(CertificateChainTypeEnum::DACCertificate))
             .await
@@ -1034,7 +1141,9 @@ impl<C: Crypto> Node<'_, C> {
             let handle = self
                 .exchange(session)?
                 .operational_credentials()
-                .attestation_request(ROOT, |req| req.attestation_nonce(OctetStr::new(&nonce))?.end())
+                .attestation_request(ROOT, |req| {
+                    req.attestation_nonce(OctetStr::new(&nonce))?.end()
+                })
                 .await?;
             let (elements, signature) = {
                 let response = handle.response()?;
@@ -1049,13 +1158,19 @@ impl<C: Crypto> Node<'_, C> {
         let (elements, signature) = self.bounded(STEP_SECS, answer).await.map_err(reading)?;
         let vendor_id = self
             .bounded(STEP_SECS, async {
-                self.exchange(session)?.basic_information().vendor_id_read(ROOT).await
+                self.exchange(session)?
+                    .basic_information()
+                    .vendor_id_read(ROOT)
+                    .await
             })
             .await
             .map_err(reading)?;
         let product_id = self
             .bounded(STEP_SECS, async {
-                self.exchange(session)?.basic_information().product_id_read(ROOT).await
+                self.exchange(session)?
+                    .basic_information()
+                    .product_id_read(ROOT)
+                    .await
             })
             .await
             .map_err(reading)?;
@@ -1072,7 +1187,12 @@ impl<C: Crypto> Node<'_, C> {
             vendor_id,
             product_id,
         };
-        match attestation::verify(&evidence, &self.config.trust, self.config.test_devices, now_unix()) {
+        match attestation::verify(
+            &evidence,
+            &self.config.trust,
+            self.config.test_devices,
+            now_unix(),
+        ) {
             Ok(attested) => Ok(Attested {
                 dac,
                 challenge,
@@ -1122,7 +1242,7 @@ impl<C: Crypto> Node<'_, C> {
         let challenge = self
             .challenge(session)
             .ok_or_else(|| Ended::internal("the session has no attestation challenge"))?;
-        let dac_key = crate::x509::Cert::read(dac).map(|cert| cert.key().clone());
+        let dac_key = crate::x509::Cert::read(dac).map(|cert| *cert.key());
         let request = async {
             let handle = self
                 .exchange(session)?
@@ -1168,19 +1288,24 @@ impl<C: Crypto> Node<'_, C> {
             Err(Failure::Matter(error)) if error.code() == ErrorCode::InvalidSignature => {
                 return Err(Ended {
                     refusal: Refusal::Attestation,
-                    detail: "its certificate request isn't signed by its attested certificate's key"
-                        .to_string(),
+                    detail:
+                        "its certificate request isn't signed by its attested certificate's key"
+                            .to_string(),
                     holds: false,
                     route: false,
                 });
             }
-            Err(failure) => return Err(failure.ended("asking for its certificate request", Refusal::Refused)),
+            Err(failure) => {
+                return Err(failure.ended("asking for its certificate request", Refusal::Refused));
+            }
         };
         let root = fabric.root_certificate().to_vec();
         self.bounded(STEP_SECS, async {
             self.exchange(session)?
                 .operational_credentials()
-                .add_trusted_root_certificate(ROOT, |req| req.root_ca_certificate(OctetStr::new(&root))?.end())
+                .add_trusted_root_certificate(ROOT, |req| {
+                    req.root_ca_certificate(OctetStr::new(&root))?.end()
+                })
                 .await
         })
         .await
@@ -1235,12 +1360,19 @@ impl<C: Crypto> Node<'_, C> {
     /// Step 6: its basic information and each endpoint's device types,
     /// clusters and feature maps.
     async fn read(&self, session: u32, attested: &Attested) -> Result<DeviceReport, Failure> {
-        let text = |max: usize| move |read: Result<rs_matter::tlv::Utf8Str<'_>, Error>| {
-            read.ok().and_then(|text| device::cleaned(text, max))
+        let text = |max: usize| {
+            move |read: Result<rs_matter::tlv::Utf8Str<'_>, Error>| {
+                read.ok().and_then(|text| device::cleaned(text, max))
+            }
         };
         let basic = self.exchange(session).map_err(Failure::Matter)?;
         let vendor_name = self
-            .bounded(STEP_SECS, basic.basic_information().vendor_name_read_with(ROOT, text(device::NAME_MAX)))
+            .bounded(
+                STEP_SECS,
+                basic
+                    .basic_information()
+                    .vendor_name_read_with(ROOT, text(device::NAME_MAX)),
+            )
             .await?;
         let product_name = self
             .bounded(STEP_SECS, async {
@@ -1360,7 +1492,11 @@ impl<C: Crypto> Node<'_, C> {
             .await?;
         let clusters = dedup(clusters);
         let mut features = Vec::new();
-        for cluster in clusters.iter().copied().filter(|id| KNOWN_CLUSTERS.contains(id)) {
+        for cluster in clusters
+            .iter()
+            .copied()
+            .filter(|id| KNOWN_CLUSTERS.contains(id))
+        {
             let map = self
                 .bounded(STEP_SECS, self.feature_map(session, number, cluster))
                 .await?;
@@ -1378,7 +1514,12 @@ impl<C: Crypto> Node<'_, C> {
 
     /// The feature map of cluster `cluster` on endpoint `number`, `None`
     /// when the device doesn't give one.
-    async fn feature_map(&self, session: u32, number: u16, cluster: u32) -> Result<Option<u32>, Error> {
+    async fn feature_map(
+        &self,
+        session: u32,
+        number: u16,
+        cluster: u32,
+    ) -> Result<Option<u32>, Error> {
         use rs_matter::dm::clusters::decl::{
             electrical_energy_measurement::ElectricalEnergyMeasurementClient as _,
             electrical_power_measurement::ElectricalPowerMeasurementClient as _,
@@ -1394,8 +1535,18 @@ impl<C: Crypto> Node<'_, C> {
             0x0006 => exchange.on_off().feature_map_read(number).await,
             0x0008 => exchange.level_control().feature_map_read(number).await,
             0x002F => exchange.power_source().feature_map_read(number).await,
-            0x0090 => exchange.electrical_power_measurement().feature_map_read(number).await,
-            0x0091 => exchange.electrical_energy_measurement().feature_map_read(number).await,
+            0x0090 => {
+                exchange
+                    .electrical_power_measurement()
+                    .feature_map_read(number)
+                    .await
+            }
+            0x0091 => {
+                exchange
+                    .electrical_energy_measurement()
+                    .feature_map_read(number)
+                    .await
+            }
             0x009C => exchange.power_topology().feature_map_read(number).await,
             0x0201 => exchange.thermostat().feature_map_read(number).await,
             0x0204 => {
@@ -1404,8 +1555,18 @@ impl<C: Crypto> Node<'_, C> {
                     .feature_map_read(number)
                     .await
             }
-            0x0402 => exchange.temperature_measurement().feature_map_read(number).await,
-            0x0405 => exchange.relative_humidity_measurement().feature_map_read(number).await,
+            0x0402 => {
+                exchange
+                    .temperature_measurement()
+                    .feature_map_read(number)
+                    .await
+            }
+            0x0405 => {
+                exchange
+                    .relative_humidity_measurement()
+                    .feature_map_read(number)
+                    .await
+            }
             _ => return Ok(None),
         };
         Ok(read.ok())
@@ -1485,7 +1646,8 @@ impl<C: Crypto> Node<'_, C> {
         let label = self.config.label.clone();
         let set = self
             .bounded(STEP_SECS, async {
-                let exchange = Exchange::initiate(self.matter, self.crypto, self.fab_idx, node_id).await?;
+                let exchange =
+                    Exchange::initiate(self.matter, self.crypto, self.fab_idx, node_id).await?;
                 let handle = exchange
                     .operational_credentials()
                     .update_fabric_label(ROOT, |req| req.label(label.as_str())?.end())
@@ -1517,14 +1679,20 @@ impl<C: Crypto> Node<'_, C> {
             Err(_) => return Removal::Unreachable,
         };
         let index = self
-            .bounded(STEP_SECS, exchange.operational_credentials().current_fabric_index_read(ROOT))
+            .bounded(
+                STEP_SECS,
+                exchange
+                    .operational_credentials()
+                    .current_fabric_index_read(ROOT),
+            )
             .await;
         let Ok(index) = index else {
             return Removal::Unreachable;
         };
         let removed = self
             .bounded(STEP_SECS, async {
-                let exchange = Exchange::initiate(self.matter, self.crypto, self.fab_idx, node_id).await?;
+                let exchange =
+                    Exchange::initiate(self.matter, self.crypto, self.fab_idx, node_id).await?;
                 let handle = exchange
                     .operational_credentials()
                     .remove_fabric(ROOT, |req| req.fabric_index(index)?.end())
@@ -1555,7 +1723,12 @@ impl<C: Crypto> Node<'_, C> {
                 .map(|fabric| fabric.compressed_fabric_id())
         })?;
         let addrs = self
-            .cancellable(8, self.matter.transport().resolve_operational_addrs(cfid, node_id))
+            .cancellable(
+                8,
+                self.matter
+                    .transport()
+                    .resolve_operational_addrs(cfid, node_id),
+            )
             .await
             .ok()?;
         if addrs.is_empty() {

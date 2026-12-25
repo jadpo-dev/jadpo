@@ -916,7 +916,11 @@ fn one_deployable_reaches_the_fabric() {
 }
 
 /// The connections each deployable reaches, by name, with `more` files.
-fn reached_connections(deployables: &str, connections: &str, more: &[(&str, &str)]) -> Vec<Vec<String>> {
+fn reached_connections(
+    deployables: &str,
+    connections: &str,
+    more: &[(&str, &str)],
+) -> Vec<Vec<String>> {
     let db = Database::default();
     let application = app(deployables, connections);
     let mut files: Vec<(&str, &str)> = vec![("app.jadpo", application.as_str())];

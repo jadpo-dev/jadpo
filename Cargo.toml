@@ -353,7 +353,13 @@ rs-matter-utils = { version = "=0.5.1", default-features = false, features = ["s
 # examples use. The controller drives the commissioning one step at a
 # time, so Jadpo's own attestation check and its device record come
 # between rs-matter's steps; it runs no device side, though the crate
-# carries one.
+# carries one. Its cluster code is generated as it builds, by
+# rs-matter-codegen, whose error reports (miette) wrap text with textwrap:
+# the lock keeps textwrap at 0.16.2, whose line breaking is the
+# `unicode-linebreak` crate's, since from 0.16.3 it is ICU4X's segmenter,
+# whose data a deployable's build doesn't carry (`ICU4X_DATA_DIR`, the
+# locale data of jadpo-cldr), so a native deployable wouldn't build.
+# crates/jadpo-cli/tests/matter_devices.rs builds one.
 rs-matter = { version = "=0.5.1", default-features = false, features = ["os", "rustcrypto", "log", "async-io"] }
 # What rs-matter's std transport runs on (jadpo-matter only): async-io's
 # sockets and reactor, futures-lite's `block_on` on the controller's own
@@ -476,6 +482,32 @@ todo = "deny"
 opt-level = 3
 
 [profile.dev.package.blake2]
+opt-level = 3
+
+# A Matter pairing's PASE and CASE sessions are P-256 and SHA-256 work
+# (PBKDF2, SPAKE2+, ECDH and ECDSA), on both the controller's side and a
+# virtual device's, which unoptimised take seconds a step and, with the
+# gate's other tests running, can outlast a step's wait, so those crates
+# are optimised in test builds too (chunk MT3).
+[profile.dev.package.p256]
+opt-level = 3
+
+[profile.dev.package.primeorder]
+opt-level = 3
+
+[profile.dev.package.elliptic-curve]
+opt-level = 3
+
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
 opt-level = 3
 
 # A Workers deployable's module is bound by wasm-bindgen's library and its

@@ -401,32 +401,26 @@ pub const MATTER_SETUP_CODE_RELEASE: &str = "0.10.0";
 pub const MATTER_SETUP_CODE_ENTRY: StandardType = StandardType {
     release: MATTER_SETUP_CODE_RELEASE,
     ..secret_entry(
-    MATTER_SETUP_CODE,
-    r"MT:[0-9A-Z.\-]{19,}|[0-9][0-9 \-]{10,40}",
-    Validator::MatterSetupCode,
-    Examples {
-        // The CSA's own examples: a manual code written plain and
-        // grouped, a 21-digit one with its vendor and product, and a QR
-        // code's text.
-        valid: &[
-            ("34970112332", "<redacted Matter.SetupCode>"),
-            ("3497-011-2332", "<redacted Matter.SetupCode>"),
-            ("749701123365521327694", "<redacted Matter.SetupCode>"),
-            ("MT:Y.K9042C00KA0648G00", "<redacted Matter.SetupCode>"),
-        ],
-        format: None,
-        // A mistyped digit, too few digits, a QR code's text cut short,
-        // letters, nothing at all.
-        malformed: &[
-            "34970112333",
-            "3497011233",
-            "MT:Y.K9042C00",
-            "pairing",
-            "",
-        ],
-        of: None,
-        settings: "",
-    },
+        MATTER_SETUP_CODE,
+        r"MT:[0-9A-Z.\-]{19,}|[0-9][0-9 \-]{10,40}",
+        Validator::MatterSetupCode,
+        Examples {
+            // The CSA's own examples: a manual code written plain and
+            // grouped, a 21-digit one with its vendor and product, and a QR
+            // code's text.
+            valid: &[
+                ("34970112332", "<redacted Matter.SetupCode>"),
+                ("3497-011-2332", "<redacted Matter.SetupCode>"),
+                ("749701123365521327694", "<redacted Matter.SetupCode>"),
+                ("MT:Y.K9042C00KA0648G00", "<redacted Matter.SetupCode>"),
+            ],
+            format: None,
+            // A mistyped digit, too few digits, a QR code's text cut short,
+            // letters, nothing at all.
+            malformed: &["34970112333", "3497011233", "MT:Y.K9042C00", "pairing", ""],
+            of: None,
+            settings: "",
+        },
     )
 };
 
