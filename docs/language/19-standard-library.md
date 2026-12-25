@@ -14240,12 +14240,15 @@ type RoomTemperature = Temperature {
 }
 
 /// Whether a sensor reads colder than its room is kept.
-type Cold = Bool {}
+type Chilly = Bool {}
 
-function too_cold(state: Matter.TemperatureMeasurement.State, wanted: RoomTemperature) -> Cold {
+function reads_below(
+    state: Matter.TemperatureMeasurement.State,
+    wanted: RoomTemperature
+) -> Chilly {
     return match state.measured_value {
-        some(temperature) -> Cold(temperature < wanted)
-        none -> Cold(false)
+        some(temperature) -> Chilly(temperature < wanted)
+        none -> Chilly(false)
     }
 }
 ```
@@ -14255,12 +14258,12 @@ test "18 °C is too cold for a room kept at 20 °C" {
     var state: Matter.TemperatureMeasurement.State = make.Matter.TemperatureMeasurement.State {
         measured_value: 18degC
     }
-    assert too_cold(state, 20degC)
+    assert reads_below(state, 20degC)
 }
 
 test "a sensor with no reading isn't too cold" {
     var state: Matter.TemperatureMeasurement.State = make.Matter.TemperatureMeasurement.State {}
-    assert not too_cold(state, 20degC)
+    assert not reads_below(state, 20degC)
 }
 ```
 
@@ -14269,23 +14272,23 @@ sensor reports, its `measured_value` a `Temperature?`, `none` while the
 sensor has no reading. `make.` gives one in a test, each attribute you
 leave out at the specification's default, as a data builder fills a
 record's: `none` for one the specification gives no default and that may
-be `none`, and otherwise a value of its type. `RoomTemperature`, `Cold`
-and `too_cold` are your own.
+be `none`, and otherwise a value of its type. `RoomTemperature`, `Chilly`
+and `reads_below` are your own.
 
 A thermostat's defaults are the specification's, so a state made with
 nothing given has the heating setpoint and limits a new thermostat has:
 
 ```jadpo check project=matter-thermostat-defaults file=main.test.jadpo
 test "a thermostat starts at the specification's defaults" {
-    var thermostat: Matter.Thermostat.State = make.Matter.Thermostat.State {}
-    assert thermostat.occupied_heating_setpoint == 20degC
-    assert thermostat.abs_min_heat_setpoint_limit == 7degC
-    assert thermostat.thermostat_running_mode == Matter.Thermostat.ThermostatRunningMode.off
-    var lamp: Matter.LevelControl.State = make.Matter.LevelControl.State {
+    var heater: Matter.Thermostat.State = make.Matter.Thermostat.State {}
+    assert heater.occupied_heating_setpoint == 20degC
+    assert heater.abs_min_heat_setpoint_limit == 7degC
+    assert heater.thermostat_running_mode == Matter.Thermostat.ThermostatRunningMode.off
+    var dimmer: Matter.LevelControl.State = make.Matter.LevelControl.State {
         current_level: 128
     }
-    assert lamp.max_level == 254
-    assert lamp.on_off_transition_time == 0s
+    assert dimmer.max_level == 254
+    assert dimmer.on_off_transition_time == 0s
 }
 ```
 

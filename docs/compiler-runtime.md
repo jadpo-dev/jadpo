@@ -1217,7 +1217,7 @@ holds the package files `jadpo check` found clean, which it then skips.
 **The built-in `Matter` package.** The Matter types (area 19) are Jadpo
 source generated from Matter 1.6's data model by
 `crates/jadpo-std-data/tests/matter_model.rs`, committed in
-`crates/jadpo-std-data/matter/jadpo/` with the Rust tables they come from
+`crates/jadpo-std-data/src/matter/jadpo/` with the Rust tables they come from
 (`jadpo_std_data::matter`). `jadpo-db` holds them as an installed package
 at `@jadpo/matter/`, a path no project can have: the controller's types in
 `types.jadpo` written through `Matter`, each cluster's in its own folder

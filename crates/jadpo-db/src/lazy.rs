@@ -44,7 +44,9 @@ fn matter_reached(db: &dyn Db, project: Project, out: &mut BTreeSet<String>) {
         return;
     }
     for &file in project.files(db) {
-        if location(db, project, file).ownership.package().is_some() {
+        if !file.text(db).contains("Matter")
+            || location(db, project, file).ownership.package().is_some()
+        {
             continue;
         }
         let tokens: Vec<_> = parse(db, file)

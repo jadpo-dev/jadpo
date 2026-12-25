@@ -12,10 +12,10 @@
 //! IDL still carries, and the items Jadpo doesn't reach.
 //!
 //! It writes `src/matter/model.rs`, the tables the compiler and runtime
-//! read, and one Jadpo file per cluster in `matter/jadpo/`, plus the
+//! read, and one Jadpo file per cluster in `src/matter/jadpo/`, plus the
 //! controller's own types, which the compiler holds as the built-in
 //! `Matter` package. `JADPO_BLESS=1 cargo test -p jadpo-std-data --test
-//! matter_model` writes them; without it the test fails when either
+//! integration matter_model::` writes them; without it the test fails when either
 //! differs.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -892,12 +892,9 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
                         None if other.starts_with("enum") => Ty::Int(min, max),
                         None => Ty::Int(min, max),
                     }
-                } else if other.starts_with("bitmap") {
+                } else if let Some(width) = other.strip_prefix("bitmap") {
                     // A bitmap the IDL gives no bits: its number.
-                    Ty::Int(
-                        0,
-                        (1i128 << other["bitmap".len()..].parse::<u32>().ok()?) - 1,
-                    )
+                    Ty::Int(0, (1i128 << width.parse::<u32>().ok()?) - 1)
                 } else if enums.contains(other) || structs.contains(other) {
                     if left_out(other) {
                         return None;
@@ -1172,7 +1169,7 @@ fn rust_fields(out: &mut String, fields: &[Item], indent: &str) {
 }
 
 fn summary(text: &str) -> String {
-    text.replace('\u{2018}', "'").replace('\u{2019}', "'")
+    text.replace(['\u{2018}', '\u{2019}'], "'")
 }
 
 fn write_rust(models: &[Model]) -> String {
@@ -1182,7 +1179,7 @@ fn write_rust(models: &[Model]) -> String {
          // matter/clusters-1.6.0.0.matter (rs-matter-codegen 0.5.1's Matter 1.6\n\
          // data model, Apache-2.0) and the specification's units, defaults and\n\
          // removals it records. `JADPO_BLESS=1 cargo test -p jadpo-std-data --test\n\
-         // matter_model` writes it again.\n\n\
+         // integration matter_model::` writes it again.\n\n\
          //! The clusters and device types Jadpo knows, as Matter 1.6 defines them.\n\n\
          use super::{Attribute, Cluster, Command, DataKind, DataType, DeviceType, Feature, Field, Raw, Unit, Value};\n\n",
     );
@@ -1283,10 +1280,7 @@ fn write_rust(models: &[Model]) -> String {
         files.push(format!("{folder}/types.jadpo"));
     }
     for file in files {
-        let _ = writeln!(
-            out,
-            "    ({file:?}, include_str!(\"../../matter/jadpo/{file}\")),"
-        );
+        let _ = writeln!(out, "    ({file:?}, include_str!(\"jadpo/{file}\")),");
     }
     out.push_str("];\n");
     out
@@ -1631,22 +1625,22 @@ fn generated() -> BTreeMap<PathBuf, String> {
     let mut out = BTreeMap::new();
     out.insert(root().join("src/matter/model.rs"), write_rust(&models));
     out.insert(
-        root().join("matter/jadpo/types.jadpo"),
+        root().join("src/matter/jadpo/types.jadpo"),
         write_controller(&models),
     );
     for m in &models {
         let folder = snake(&m.name);
         out.insert(
-            root().join(format!("matter/jadpo/{folder}/types.jadpo")),
+            root().join(format!("src/matter/jadpo/{folder}/types.jadpo")),
             write_cluster(m),
         );
         out.insert(
-            root().join(format!("matter/jadpo/{folder}/events.jadpo")),
+            root().join(format!("src/matter/jadpo/{folder}/events.jadpo")),
             write_events(m),
         );
     }
     // Nothing else is in the folder.
-    for entry in walk(&root().join("matter/jadpo")) {
+    for entry in walk(&root().join("src/matter/jadpo")) {
         out.entry(entry).or_default();
     }
     out
@@ -1686,7 +1680,7 @@ fn the_committed_matter_types_are_what_the_generator_writes() {
     }
     assert!(
         differ.is_empty(),
-        "these differ from what the generator writes; run `JADPO_BLESS=1 cargo test -p jadpo-std-data --test matter_model`: {differ:?}"
+        "these differ from what the generator writes; run `JADPO_BLESS=1 cargo test -p jadpo-std-data --test integration matter_model::`: {differ:?}"
     );
 }
 

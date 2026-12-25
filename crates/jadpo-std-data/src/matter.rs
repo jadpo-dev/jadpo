@@ -6,7 +6,7 @@
 //! data model the pinned rs-matter 0.5.1 generates its own clusters from
 //! (`matter/clusters-1.6.0.0.matter`), with what the specification says and
 //! the IDL doesn't: each value's unit, the defaults, what 1.6 removed and
-//! deprecated. So is each cluster's Jadpo source in `matter/jadpo/`, which
+//! deprecated. So is each cluster's Jadpo source in `src/matter/jadpo/`, which
 //! the compiler holds as the built-in `Matter` package. That test fails
 //! when either differs from what the generator writes.
 //!
@@ -16,6 +16,8 @@
 //! 2150. A value of an enum the data model doesn't name decodes as
 //! `other`, never as a failure.
 
+// Generated: the generator's check compares it as written.
+#[rustfmt::skip]
 pub mod model;
 
 /// The version of Matter the types follow, which each release names.

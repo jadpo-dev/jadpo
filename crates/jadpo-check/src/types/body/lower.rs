@@ -2805,15 +2805,14 @@ impl Lower<'_> {
                             value: jadpo_std::Num::whole(*value),
                             decimal: false,
                         }),
-                        Written::Quantity(text) => {
-                            typed::Expr::Literal(Literal::Quantity(text.clone()))
-                        }
-                        Written::Duration(text) => {
-                            typed::Expr::Literal(Literal::Duration(text.clone()))
-                        }
-                        Written::Percentage(text) => {
-                            typed::Expr::Literal(Literal::Percentage(text.clone()))
-                        }
+                        // Written as source writes it, so it is read as a
+                        // literal in the source is.
+                        Written::Quantity(text) => literal(&Const::Quantity(text.clone()))
+                            .map_or(typed::Expr::Unchecked, typed::Expr::Literal),
+                        Written::Duration(text) => literal(&Const::Duration(text.clone()))
+                            .map_or(typed::Expr::Unchecked, typed::Expr::Literal),
+                        Written::Percentage(text) => literal(&Const::Percentage(text.clone()))
+                            .map_or(typed::Expr::Unchecked, typed::Expr::Literal),
                         Written::Variant { of, variant } => typed::Expr::Build {
                             callee: Callee::Variant(variant_key(
                                 self.names,

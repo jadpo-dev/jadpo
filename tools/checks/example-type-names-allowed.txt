@@ -21,3 +21,6 @@ Quantity
 # column the personal-data report heads its kinds with, beside area 5's
 # shop, whose products each have a `Category` (chunk Q15)
 Category
+
+# `Matter`, the namespace of the Matter types (area 19, "Matter types")
+Matter
