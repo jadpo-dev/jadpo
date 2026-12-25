@@ -481,7 +481,7 @@ impl Reader<'_, '_> {
                             at.clone(),
                             format!("`{}` doesn't give `wire_name:`", event.name),
                             "no `wire_name:`",
-                            "Add `wire_name:` to the event with the type its messages carry, such as `wire_name: \"sensor.reported\"`",
+                            "Add `wire_name:` to the event with the type its messages carry, such as `wire_name: \"device.reported\"`",
                         );
                         return false;
                     };

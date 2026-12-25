@@ -122,7 +122,7 @@ pub const PACKET: &str = "INSERT INTO \"jadpo_mqtt_packets\" (\"connection\", \"
 
 /// [`PACKET`] for a message marked as sent again: no row, and so a
 /// repeat, when the one its packet id last kept has its digest.
-pub const RESENT: &str = "INSERT INTO \"jadpo_mqtt_packets\" (\"connection\", \"packet_id\", \"digest\", \"kept_at\") VALUES ($1, $2, $3, $4) ON CONFLICT (\"connection\", \"packet_id\") DO UPDATE SET \"digest\" = EXCLUDED.\"digest\", \"kept_at\" = EXCLUDED.\"kept_at\" WHERE \"jadpo_mqtt_packets\".\"digest\" <> EXCLUDED.\"digest\" RETURNING 1";
+pub const MARKED_REPEAT: &str = "INSERT INTO \"jadpo_mqtt_packets\" (\"connection\", \"packet_id\", \"digest\", \"kept_at\") VALUES ($1, $2, $3, $4) ON CONFLICT (\"connection\", \"packet_id\") DO UPDATE SET \"digest\" = EXCLUDED.\"digest\", \"kept_at\" = EXCLUDED.\"kept_at\" WHERE \"jadpo_mqtt_packets\".\"digest\" <> EXCLUDED.\"digest\" RETURNING 1";
 
 /// The filters connection `$1`'s session was last subscribed to.
 pub const SUBSCRIBED: &str =
@@ -464,7 +464,7 @@ pub async fn taken(
             .map(|byte| format!("{byte:02x}"))
             .collect();
         (
-            if message.dup { RESENT } else { PACKET },
+            if message.dup { MARKED_REPEAT } else { PACKET },
             vec![
                 SqlValue::Text(queue.connection.clone()),
                 SqlValue::Int4(i32::from(message.packet_id)),

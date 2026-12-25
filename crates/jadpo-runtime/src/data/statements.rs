@@ -933,7 +933,7 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         ("webhooks::RECEIVE", crate::webhooks::RECEIVE.to_string()),
         ("receiving::PARK", crate::receiving::PARK.to_string()),
         ("brokers::PACKET", crate::brokers::PACKET.to_string()),
-        ("brokers::RESENT", crate::brokers::RESENT.to_string()),
+        ("brokers::MARKED_REPEAT", crate::brokers::MARKED_REPEAT.to_string()),
         (
             "brokers::SUBSCRIBED",
             crate::brokers::SUBSCRIBED.to_string(),

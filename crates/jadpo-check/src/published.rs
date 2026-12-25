@@ -923,7 +923,7 @@ impl Reader<'_, '_> {
                     at.clone(),
                     format!("`{written}` doesn't give `wire_name:`"),
                     "no `wire_name:`",
-                    "Add `wire_name:` to the package's event with the type the device reads it as, such as `wire_name: \"plug.switched\"`",
+                    "Add `wire_name:` to the package's event with the type the device reads it as, such as `wire_name: \"device.switched\"`",
                 );
                 return None;
             }

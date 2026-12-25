@@ -11400,8 +11400,8 @@ provider {
 }
 ```
 
-```jadpo check project=mqtt-zigbee file=domains/rooms/entities/room.jadpo hidden migrate=initial
-entity Room {
+```jadpo check project=mqtt-zigbee file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+entity Lamp {
     id: Uuid
     name: Text {
         max_length: 64

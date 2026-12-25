@@ -7137,7 +7137,7 @@ tests use, sessions, retained messages and resends included.
 `Serving::hold_sockets`, takes the same lock, subscribes only when the
 broker has no session or the filters in `jadpo_mqtt_sessions` changed,
 keeps each message through `receiving::take_claimed` with its packet's
-record in `jadpo_mqtt_packets` (`brokers::PACKET`, or `brokers::RESENT`
+record in `jadpo_mqtt_packets` (`brokers::PACKET`, or `brokers::MARKED_REPEAT`
 for a DUP-marked one, which keeps it only if its digest differs), parks
 what can't be read with `receiving::park_as`, acknowledges after the
 commit, and sends what is due every second. `BrokerStates` answers

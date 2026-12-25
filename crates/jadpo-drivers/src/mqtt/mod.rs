@@ -299,7 +299,7 @@ pub struct Mqtt {
     wait: Cell<u64>,
     next_try: Cell<i64>,
     heard_at: Cell<i64>,
-    sent_at: Cell<i64>,
+    last_sent: Cell<i64>,
     /// What was heard while a subscription waited for its answer.
     pending: RefCell<VecDeque<Heard>>,
     /// Each packet id waiting for the broker's answer, with where its
@@ -344,7 +344,7 @@ impl Mqtt {
             wait: Cell::new(timing.first_wait_ms),
             next_try: Cell::new(0),
             heard_at: Cell::new(0),
-            sent_at: Cell::new(0),
+            last_sent: Cell::new(0),
             pending: RefCell::new(VecDeque::new()),
             waiting: RefCell::new(HashMap::new()),
             next_id: Cell::new(0),
@@ -387,16 +387,16 @@ impl Mqtt {
         let mut writer = open.writer.lock().await;
         writer.write_all(bytes).await?;
         writer.flush().await?;
-        self.sent_at.set(self.now());
+        self.last_sent.set(self.now());
         Ok(())
     }
 
-    /// Forgets the connection, sending DISCONNECT when `farewell`, and
+    /// Forgets the connection, sending DISCONNECT when `disconnecting`, and
     /// sets when it may be opened again: after a random point within the
     /// wait, the longest when it was refused.
-    fn closed(&self, farewell: bool, misconfigured: bool) {
+    fn closed(&self, disconnecting: bool, misconfigured: bool) {
         if let Some(open) = self.open.borrow_mut().take()
-            && farewell
+            && disconnecting
         {
             let bytes = wire::packet(wire::DISCONNECT, 0, &[]);
             self.transport.spawn(Box::pin(async move {
@@ -506,7 +506,7 @@ impl Mqtt {
             stream
         };
         let (half, mut writer) = tokio::io::split(stream);
-        let hello = wire::connect(&wire::Connect {
+        let opening = wire::connect(&wire::Connect {
             level,
             client_id: &self.settings.client_id,
             username: self.settings.username.as_deref(),
@@ -516,7 +516,7 @@ impl Mqtt {
             receive_maximum: jadpo_std::mqtt::RECEIVE_MAXIMUM,
             maximum_packet: jadpo_std::mqtt::MAXIMUM_PACKET,
         });
-        if writer.write_all(&hello).await.is_err() || writer.flush().await.is_err() {
+        if writer.write_all(&opening).await.is_err() || writer.flush().await.is_err() {
             return Err(Failed::unavailable("the connection was lost"));
         }
         let mut reader = Reader {
@@ -647,7 +647,7 @@ impl Mqtt {
                     self.wait.set(self.timing.first_wait_ms);
                     let now = self.now();
                     self.heard_at.set(now);
-                    self.sent_at.set(now);
+                    self.last_sent.set(now);
                     self.states.set(&self.connection, true);
                     Heard::Opened {
                         session_present,
@@ -785,7 +785,7 @@ impl Mqtt {
             .heard_at
             .get()
             .saturating_add(keep_alive.saturating_mul(3));
-        let ping_at = self.sent_at.get().saturating_add(keep_alive);
+        let ping_at = self.last_sent.get().saturating_add(keep_alive);
         if now >= silent_at {
             self.closed(true, false);
             return Some(Heard::Closed {
