@@ -251,7 +251,8 @@ fn a_socket_subscribes_to_a_channel_at_its_key() {
 #[test]
 fn a_socket_the_client_only_listens_on_checks() {
     let listening = "        subscribe: LampCommands(lamp)\n";
-    let hooked = "        subscribe: LampCommands(lamp)\n        opened: note_open(lamp, socket_id)\n";
+    let hooked =
+        "        subscribe: LampCommands(lamp)\n        opened: note_open(lamp, socket_id)\n";
     let note_open = (
         "domains/devices/actions/note_open.jadpo",
         "use devices/entities { Lamp, LampNotFound }\n\n/// Notes that a lamp's socket opened.\naction note_open(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> Unit {\n    attempt Lamp.update(lamp_id) {\n        set: {\n            on: false\n        }\n    }\n}\n",
@@ -594,6 +595,8 @@ fn a_message_field_a_subscriber_cant_read_is_unproved() {
     assert_eq!(relaying("name"), NONE);
     assert_eq!(
         relaying("code"),
-        [format!("{RAISE_PATH} policy.output_field_unproved: `raise_alert` passes `Lamp.code` to `relay_alert`, which sends it to `HouseholdAlerts`, though not everyone who may subscribe may read it")]
+        [format!(
+            "{RAISE_PATH} policy.output_field_unproved: `raise_alert` passes `Lamp.code` to `relay_alert`, which sends it to `HouseholdAlerts`, though not everyone who may subscribe may read it"
+        )]
     );
 }

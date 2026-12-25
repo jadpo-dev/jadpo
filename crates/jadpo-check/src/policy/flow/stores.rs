@@ -191,7 +191,9 @@ impl Dest {
     /// `key` is, or, for a channel without a key, to its one stream.
     pub(super) fn channel(channel: &str, key: Option<(&str, &Prov)>) -> Dest {
         Dest {
-            entity: key.map(|(entity, _)| entity.to_string()).unwrap_or_default(),
+            entity: key
+                .map(|(entity, _)| entity.to_string())
+                .unwrap_or_default(),
             own: None,
             target: key.map(|(_, prov)| values(&prov.whole)).unwrap_or_default(),
             refs: Vec::new(),

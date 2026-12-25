@@ -1215,8 +1215,8 @@ fn route_problems(
             if run.query || run.generated.is_some() {
                 continue;
             }
-            let Some(steps) = crate::graph::declaration_key(&lookup, &run.name)
-                .and_then(|key| all.get(&key))
+            let Some(steps) =
+                crate::graph::declaration_key(&lookup, &run.name).and_then(|key| all.get(&key))
             else {
                 continue;
             };

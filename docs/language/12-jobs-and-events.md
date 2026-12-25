@@ -4400,46 +4400,46 @@ test "a member's panel hears only their own household" {
     var bea: Member = make.Member {
         handle: "bea"
     }
-    var elm: Household = make.Household {
+    var ann_home: Household = make.Household {
         name: "Elm Street"
     }
-    var flat: Household = make.Household {
+    var bea_home: Household = make.Household {
         name: "Flat 4"
     }
     var ann_lives: HouseholdMember = make.HouseholdMember {
-        household_id: elm.id
+        household_id: ann_home.id
         member_id: ann.id
         role: HouseholdRole.member
     }
     var bea_lives: HouseholdMember = make.HouseholdMember {
-        household_id: flat.id
+        household_id: bea_home.id
         member_id: bea.id
         role: HouseholdRole.member
     }
     assert ann_lives.household_id != bea_lives.household_id
     var lamp: Lamp = make.Lamp {
-        household_id: elm.id
+        household_id: ann_home.id
         name: "Hall"
         on: false
     }
     var ann_panel: TestSocket = socket {
         path: "/panels/{household}"
         params: {
-            household: elm.id
+            household: ann_home.id
         }
         as: Principal.user(ann)
     }
     var bea_panel: TestSocket = socket {
         path: "/panels/{household}"
         params: {
-            household: flat.id
+            household: bea_home.id
         }
         as: Principal.user(bea)
     }
     var bea_peeking: TestSocket = socket {
         path: "/panels/{household}"
         params: {
-            household: elm.id
+            household: ann_home.id
         }
         as: Principal.user(bea)
     }

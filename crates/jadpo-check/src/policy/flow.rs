@@ -1195,18 +1195,18 @@ pub fn cached_personal_problems(db: &dyn Db, project: Project, file: File) -> Ve
         {
             let given = if run.query {
                 crate::data::queries::query_model(db, project, Name::new(db, run.name.clone()))
-                .as_ref()
-                .map(|model| {
-                    element(
-                        &flow,
-                        &model.entity,
-                        &model.element,
-                        &model.includes,
-                        &flow.prover.read(&model.entity),
-                        None,
-                        &|reached| reached,
-                    )
-                })
+                    .as_ref()
+                    .map(|model| {
+                        element(
+                            &flow,
+                            &model.entity,
+                            &model.element,
+                            &model.includes,
+                            &flow.prover.read(&model.entity),
+                            None,
+                            &|reached| reached,
+                        )
+                    })
             } else {
                 crate::graph::declaration_key(&flow.lookup, &run.name)
                     .and_then(|key| resolve(db, project, &key))

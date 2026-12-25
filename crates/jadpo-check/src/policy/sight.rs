@@ -154,7 +154,10 @@ pub fn sights(
                 // caller.
                 let listens = route.listens();
                 if !deployable.serves(&group.api)
-                    || route.run.as_ref().is_some_and(|run| run.generated.is_some())
+                    || route
+                        .run
+                        .as_ref()
+                        .is_some_and(|run| run.generated.is_some())
                 {
                     continue;
                 }
