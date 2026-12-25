@@ -1034,7 +1034,13 @@ impl<C: Crypto> Node<'_, C> {
                 {
                     Ok(session) => return Ok(session),
                     Err(Failure::Stopped) => return Err(Ended::stopped()),
-                    Err(Failure::Late) => {}
+                    // The device took the request at this address and
+                    // never answered, as one busy pairing with someone
+                    // else may: its other addresses reach the same device,
+                    // so the next device is tried instead (chunk MT3).
+                    Err(Failure::Late) => break,
+                    // Nothing took the request: the device may answer at
+                    // its next address.
                     Err(Failure::Matter(error)) if error.is_peer_unresponsive() => {}
                     Err(Failure::Matter(error)) if error.code() == ErrorCode::Busy => {
                         if worst != Refusal::WrongCode {

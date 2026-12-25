@@ -1,6 +1,6 @@
 # `matter.remove_unreachable`
 
-`jadpo matter remove` couldn't reach the device to take it off the fabric, and wasn't told to forget it.
+A device couldn't be reached to take it off the fabric, and `jadpo matter remove` wasn't told to forget it.
 
 ## Why Jadpo refuses it
 

@@ -124,12 +124,19 @@ impl Drop for Device {
     }
 }
 
-/// A discriminator no other run on the network is likely to be using.
+/// A discriminator no other run on the network is likely to be using,
+/// and no other device this run starts shares the four bits a manual code
+/// names, so tests running at once don't find each other's devices: each
+/// takes the next of the short discriminators 1 to 14, from a place the
+/// process id picks. Below 0x100 the short discriminator 0 is everyone's
+/// default.
 fn discriminator() -> u16 {
-    let mut bytes = [0u8; 2];
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    let mut bytes = [0u8; 1];
     getrandom::fill(&mut bytes).expect("randomness");
-    // Below 0x100 the short discriminator 0 is everyone's default.
-    0x100 + u16::from_le_bytes(bytes) % 0xE00
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let short = 1 + (next.wrapping_add(std::process::id() as u16)) % 14;
+    (short << 8) | u16::from(bytes[0])
 }
 
 /// A passcode Matter allows, at random.

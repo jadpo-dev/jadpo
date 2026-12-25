@@ -838,7 +838,7 @@ rules! {
     MANIFEST_SEND_FAILED: "manifest.send_failed", area 14, Error, Human,
         "A build's manifest had nowhere to go, or the endpoint `jadpo manifest send` gives it to couldn't be reached or refused it";
     MATTER_REMOVE_UNREACHABLE: "matter.remove_unreachable", area 14, Error, Human,
-        "`jadpo matter remove` couldn't reach the device to take it off the fabric, and wasn't told to forget it";
+        "A device couldn't be reached to take it off the fabric, and `jadpo matter remove` wasn't told to forget it";
     MATTER_UNAVAILABLE: "matter.unavailable", area 14, Error, Human,
         "The running app couldn't be asked about its Matter devices, because it isn't running on this machine, has no Matter connection, or couldn't do what was asked";
     MIGRATION_APPLY_FAILED: "migration.apply_failed", area 14, Error, Human,
