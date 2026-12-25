@@ -163,6 +163,17 @@ pub fn assemble(files: &FileSet, lazily: bool) -> Assembled {
             None => {}
         }
     }
+    // The built-in `Matter` package (area 19, "Matter types"; chunk MT4)
+    // waits as a lazy package's resources do, until the app names it, in
+    // a project and among loose files alike.
+    {
+        for (path, text) in jadpo_std_data::matter::model::SOURCES {
+            assembled.lazy.push((
+                format!("{}/{path}", crate::MATTER_ROOT),
+                (*text).to_string(),
+            ));
+        }
+    }
     // The identity registry (area 18): its lines are an input of their own,
     // and its text a record, for the edits that add a line to it.
     match identities(&assembled.records) {

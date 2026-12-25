@@ -1079,6 +1079,22 @@ pub trait TypeView {
                     [host, rest @ ..] if self.field(host, rest).is_some() => {
                         Ty::Field(self.canonical(host), rest.to_vec())
                     }
+                    // A built-in cluster's type, written through the
+                    // `Matter` package and the cluster's own,
+                    // `Matter.Thermostat.SystemMode` (area 19, "Matter
+                    // types"), or one of its fields.
+                    [package, inner, name, rest @ ..]
+                        if !stub && self.def(&format!("{package}.{inner}.{name}")).is_some() =>
+                    {
+                        let joined = format!("{package}.{inner}.{name}");
+                        if rest.is_empty() {
+                            self.resolve_name(&joined, args, stub)
+                        } else if self.field(&joined, rest).is_some() {
+                            Ty::Field(joined, rest.to_vec())
+                        } else {
+                            Ty::Error
+                        }
+                    }
                     // A package held in two versions, its type written
                     // through its name and version, `Postcodes.v3.UkPostcode`
                     // (chunk 7.1c2); a version written while one is held

@@ -29,6 +29,51 @@ pub fn is_lazy(path: &str) -> bool {
             if file.ends_with(".jadpo") && !file.ends_with(".test.jadpo"))
 }
 
+/// The built-in `Matter` package's files the app's code names (area 19,
+/// "Matter types"; chunk MT4): the controller's types once it writes
+/// `Matter.` at all, and a cluster's once it writes `Matter.<Cluster>`, so
+/// an app that names no Matter type compiles none.
+fn matter_reached(db: &dyn Db, project: Project, out: &mut BTreeSet<String>) {
+    let waiting: BTreeSet<&str> = project
+        .lazy(db)
+        .iter()
+        .map(|file| file.path(db).as_str())
+        .filter(|path| crate::matter_at(path).is_some())
+        .collect();
+    if waiting.is_empty() {
+        return;
+    }
+    for &file in project.files(db) {
+        if !file.text(db).contains("Matter")
+            || location(db, project, file).ownership.package().is_some()
+        {
+            continue;
+        }
+        let tokens: Vec<_> = parse(db, file)
+            .syntax()
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| !token.kind().is_trivia())
+            .collect();
+        for window in tokens.windows(3) {
+            let [head, dot, member] = window else {
+                continue;
+            };
+            if head.text() != "Matter" || dot.kind() != SyntaxKind::DOT {
+                continue;
+            }
+            out.insert(format!("{}/types.jadpo", crate::MATTER_ROOT));
+            let cluster = crate::to_snake(member.text());
+            for file in ["types.jadpo", "events.jadpo"] {
+                let path = format!("{}/{cluster}/{file}", crate::MATTER_ROOT);
+                if waiting.contains(path.as_str()) {
+                    out.insert(path);
+                }
+            }
+        }
+    }
+}
+
 /// The resource files, by path, that the app's code calls into: each
 /// `<connection>.<resource>` it writes, for a connection whose `package:`
 /// is installed, names `resources/<resource>.jadpo` in that package's
@@ -50,6 +95,7 @@ pub fn reached(db: &dyn Db, project: Project) -> BTreeSet<String> {
         }
     }
     let mut out = BTreeSet::new();
+    matter_reached(db, project, &mut out);
     for &file in files {
         if connected.is_empty() || location(db, project, file).ownership.package().is_some() {
             continue;

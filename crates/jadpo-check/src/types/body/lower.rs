@@ -19,7 +19,7 @@ use jadpo_syntax::{SyntaxKind, SyntaxNode};
 
 use super::super::rules::Const;
 use super::super::ty::{Prim, Ty};
-use super::builders::{Filled, MakeFact};
+use super::builders::{Filled, MakeFact, StateFill, StateMake};
 use super::facts::{BuildFact, Facts, NodeKey, PatternFact, Reach, node_key};
 use super::writes::{Breach, WriteFact};
 use super::{Body, Fallible, LocalKind};
@@ -2262,6 +2262,15 @@ impl Lower<'_> {
             let set = self.fields_given(record.member_list(), &fact.entity, &[]);
             return self.builder(record.syntax(), fact, set);
         }
+        if let Some(fact) = self.facts.state_makes.get(&key).cloned() {
+            if let Some(head) = record.expr()
+                && let Some((_, rest)) = dotted(&head)
+            {
+                self.path_names(&rest);
+            }
+            let set = self.fields_given(record.member_list(), &fact.state, &[]);
+            return self.state_builder(record.syntax(), &fact, set);
+        }
         if let Some(event) = self.facts.emitted.get(&key) {
             if let Some(Expr::NameRef(head)) = record.expr() {
                 self.path_names(&[head]);
@@ -2763,6 +2772,81 @@ impl Lower<'_> {
                 failure,
                 fields,
             });
+        }
+    }
+
+    /// `make.Matter.<Cluster>.State { ... }` (area 19, "Matter types"):
+    /// the state built with the fields given, then a site at the builder's
+    /// place for each it fills, the specification's default or, as a data
+    /// builder fills a field, `none` or a value made.
+    fn state_builder(
+        &mut self,
+        node: &SyntaxNode,
+        fact: &StateMake,
+        mut fields: Vec<(Key, SiteId)>,
+    ) -> typed::Expr {
+        use jadpo_std_data::matter::Written;
+        let Some(state) = self.type_key(&fact.state) else {
+            return typed::Expr::Unchecked;
+        };
+        let cluster = fact
+            .state
+            .strip_suffix(".State")
+            .unwrap_or(&fact.state)
+            .to_string();
+        for (field, fill) in &fact.filled {
+            let key = field_key(self.names, &fact.state, std::slice::from_ref(field));
+            let (ty, expr) = match fill {
+                StateFill::Default(ty, written) => {
+                    let expr = match written {
+                        Written::None => typed::Expr::Literal(Literal::None),
+                        Written::Bool(value) => typed::Expr::Literal(Literal::Bool(*value)),
+                        Written::Number(value) => typed::Expr::Literal(Literal::Number {
+                            value: jadpo_std::Num::whole(*value),
+                            decimal: false,
+                        }),
+                        // Written as source writes it, so it is read as a
+                        // literal in the source is.
+                        Written::Quantity(text) => literal(&Const::Quantity(text.clone()))
+                            .map_or(typed::Expr::Unchecked, typed::Expr::Literal),
+                        Written::Duration(text) => literal(&Const::Duration(text.clone()))
+                            .map_or(typed::Expr::Unchecked, typed::Expr::Literal),
+                        Written::Percentage(text) => literal(&Const::Percentage(text.clone()))
+                            .map_or(typed::Expr::Unchecked, typed::Expr::Literal),
+                        Written::Variant { of, variant } => typed::Expr::Build {
+                            callee: Callee::Variant(variant_key(
+                                self.names,
+                                &format!("{cluster}.{of}"),
+                                variant,
+                            )),
+                            fields: Vec::new(),
+                            fallible: typed::Fallible::Never,
+                        },
+                        Written::Empty => typed::Expr::List { items: Vec::new() },
+                    };
+                    (ty.clone(), expr)
+                }
+                StateFill::Filled(Filled::Absent(ty)) => {
+                    (ty.clone(), typed::Expr::Literal(Literal::None))
+                }
+                StateFill::Filled(Filled::Made { ty, distinct }) => (
+                    ty.clone(),
+                    typed::Expr::Made {
+                        distinct: *distinct,
+                    },
+                ),
+                // A state's attributes are values, never references.
+                StateFill::Filled(Filled::Reference(_)) => continue,
+            };
+            let id = self.alloc();
+            let ty = self.ty(&ty);
+            self.fill(id, node, ty, typed::Node::Expr(expr));
+            fields.push((key, SiteId(id as u32)));
+        }
+        typed::Expr::Build {
+            callee: Callee::Object(state),
+            fields,
+            fallible: typed::Fallible::Never,
         }
     }
 

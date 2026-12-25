@@ -64,6 +64,7 @@ mod local;
 mod manifest;
 pub mod manifest_protocol;
 pub mod matter;
+mod matter_page;
 pub mod migrate;
 mod new;
 mod package;

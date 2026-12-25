@@ -417,6 +417,9 @@ fn declaration(
     if let Some(problem) = case(name, &item.kind, span.clone()) {
         return Some(problem);
     }
+    if name == MATTER {
+        return Some(matter_clash(item.kind.word(), span));
+    }
     if let Some(standard) = jadpo_std::standard_type(name) {
         return Some(standard_clash(
             name,
@@ -621,6 +624,49 @@ pub fn standard_clash(name: &str, word: &str, release: &str, span: Span) -> Diag
         }
     ))
     .next(next)
+}
+
+/// The name every Matter type is written under (area 19, "Matter types").
+pub const MATTER: &str = "Matter";
+
+/// `type.standard_clash` for a type, domain or package of the app's named
+/// `Matter`, which names Jadpo's Matter types (area 19, "How they are
+/// named").
+pub fn matter_clash(word: &str, span: Span) -> Diagnostic {
+    Diagnostic::new(
+        &rule::TYPE_STANDARD_CLASH,
+        format!("`{MATTER}` is the name of Jadpo's Matter types"),
+    )
+    .at(span, "the Matter types' name")
+    .reason(format!(
+        "Every Matter type is written under `{MATTER}.`, as `{MATTER}.Thermostat.State` is, so the application's own {word} can't be called `{MATTER}`, or `{MATTER}.` would mean two things."
+    ))
+    .next(format!("Give this {word} a name of its own"))
+}
+
+/// `type.standard_clash` for a domain or package of the app's named
+/// `Matter`: a `matter` domain folder, or a package written `Matter`.
+pub fn matter_names(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    if project.layout(db) == Layout::Project
+        && symbols(db, project)
+            .domains
+            .iter()
+            .any(|domain| domain == "matter")
+        && let Some(first) = first_file(db, project, "matter")
+    {
+        out.push(matter_clash("domain", crate::tree::file_span(first)));
+    }
+    for (code, homes) in &symbols(db, project).homes {
+        if code != MATTER {
+            continue;
+        }
+        for home in homes.iter().filter(|home| !home.builtin) {
+            let index = format!("{}/{}", home.folder, jadpo_db::PACKAGE_INDEX);
+            out.push(matter_clash("package", crate::tree::file_span(&index)));
+        }
+    }
+    out
 }
 
 pub fn reserved(name: &str, span: Span) -> Diagnostic {
