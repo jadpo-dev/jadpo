@@ -191,7 +191,7 @@ impl Refusal {
     /// A short name for the check that failed, for logs and tests.
     pub fn code(&self) -> &'static str {
         match self {
-            Refusal::Unreadable(_) => "certificate_unreadable",
+            Refusal::Unreadable(_) => "certificate_malformed",
             Refusal::NotIssued => "chain_broken",
             Refusal::UnknownAuthority => "authority_unknown",
             Refusal::BadSignature(_) => "certificate_signature",
@@ -416,7 +416,7 @@ fn chain<'a>(
                  profile_subject: Option<&[u8]>,
                  profile_authority: Option<&[u8]>,
                  cert: &Cert<'_>| {
-        profile_key == Some(cert.key_bytes().as_slice())
+        profile_key == Some(cert.key_point().as_slice())
             && profile_subject.is_some()
             && profile_subject.map(<[u8]>::to_vec) == cert.subject_key_id()
             && profile_authority.is_some()

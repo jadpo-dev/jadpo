@@ -136,7 +136,7 @@ impl<'a> Cert<'a> {
     }
 
     /// Its public key as the 65 bytes of an uncompressed P-256 point.
-    pub fn key_bytes(&self) -> Vec<u8> {
+    pub fn key_point(&self) -> Vec<u8> {
         self.key.to_sec1_point(false).as_bytes().to_vec()
     }
 

@@ -6,7 +6,7 @@
 //! list can't be read.
 
 use base64ct::{Base64, Encoding as _};
-use jadpo_matter::ledger::{Half, LedgerRead, Point, make};
+use jadpo_matter::dcl::{DclRead, Half, Point, make};
 use jadpo_matter::trust_store::StoreFile;
 
 const PAI: &[u8] = include_bytes!("fixtures/csa/Matter-Development-PAI-FFF1-noPID-Cert.der");
@@ -19,9 +19,9 @@ fn test_half() -> StoreFile {
 
 /// A reading with the test half's authorities and certification key and
 /// one revocation point, the CSA's test intermediate's, serving `crl`.
-fn read(crl: Option<&[u8]>, unread: Option<&str>) -> LedgerRead {
+fn read(crl: Option<&[u8]>, unread: Option<&str>) -> DclRead {
     let half = test_half();
-    LedgerRead {
+    DclRead {
         source: "test".to_string(),
         read_at: "2026-12-25T00:00:00Z".to_string(),
         authorities: half
@@ -95,7 +95,7 @@ fn a_signer_no_approved_authority_issued_is_left_out() {
     assert_eq!(serials(&made.file), Vec::<String>::new());
     assert_eq!(
         made.file.unread[0].why,
-        "its signer doesn't chain to an authority the ledger approves"
+        "its signer doesn't chain to an authority the DCL approves"
     );
 }
 

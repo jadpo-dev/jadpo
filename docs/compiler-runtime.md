@@ -7275,7 +7275,7 @@ store is two JSON files compiled in, `trust/production.json` and
 certification key as DER, checked again as it is read, and the revoked
 serial numbers under each issuer's key id and name; `TrustStore::read`
 refuses a production half sharing a key with the test half.
-`jadpo_matter::ledger::make` turns a reading (`LedgerRead`) into one
+`jadpo_matter::dcl::make` turns a reading of the ledger (`DclRead`) into one
 half, checking every revocation list's signer chain and signature and
 keeping what an unreadable list revoked before;
 `tools/release/matter_trust_store.py` does the reading, from the CSA's

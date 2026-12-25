@@ -48,7 +48,7 @@ const CRL_TYPE: u32 = 1;
 /// Base64.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LedgerRead {
+pub struct DclRead {
     pub source: String,
     /// When, as `YYYY-MM-DDTHH:MM:SSZ`.
     pub read_at: String,
@@ -106,14 +106,10 @@ pub struct Made {
 
 /// The half `read` makes, keeping what `previous` revoked under the
 /// issuer of each point whose list couldn't be read now.
-pub fn make(
-    read: &LedgerRead,
-    half: Half,
-    previous: Option<&StoreFile>,
-) -> Result<Made, StoreError> {
+pub fn make(read: &DclRead, half: Half, previous: Option<&StoreFile>) -> Result<Made, StoreError> {
     if unix_time(&read.read_at).is_none() {
         return Err(StoreError(format!(
-            "`{}` isn't a time the ledger was read at",
+            "`{}` isn't a time the DCL was read at",
             read.read_at
         )));
     }
@@ -140,7 +136,7 @@ pub fn make(
     }
     if roots.is_empty() {
         return Err(StoreError(
-            "the ledger gave no authority that reads".to_string(),
+            "the DCL gave no authority that reads".to_string(),
         ));
     }
     roots.sort_by(|a, b| (&a.name, &a.der).cmp(&(&b.name, &b.der)));
@@ -176,9 +172,8 @@ pub fn make(
         }
     }
     if half == Half::Production && keys.is_empty() {
-        let mut said =
-            "the ledger gave no certification key the CSA's certification authority issued"
-                .to_string();
+        let mut said = "the DCL gave no certification key the CSA's certification authority issued"
+            .to_string();
         for left in &left_out {
             said.push_str("; ");
             said.push_str(left);
@@ -329,7 +324,7 @@ fn revocations(
     } else {
         found(anchor.authority_key_id(), anchor.issuer())
     }
-    .ok_or_else(|| "its signer doesn't chain to an authority the ledger approves".to_string())?;
+    .ok_or_else(|| "its signer doesn't chain to an authority the DCL approves".to_string())?;
     let root_cert =
         Cert::read(&root.der).ok_or_else(|| "its authority doesn't read".to_string())?;
     let chains = |cert: &Cert<'_>| {

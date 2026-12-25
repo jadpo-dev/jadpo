@@ -14,7 +14,7 @@
 //!   to be (chunk MT2), its chain, revocation, its signature of a fresh
 //!   challenge and its product's certification, against the
 //!   [`trust_store::TrustStore`] each release carries; [`x509`] reads the
-//!   certificates and revocation lists, and [`ledger`] makes the store
+//!   certificates and revocation lists, and [`dcl`] makes the store
 //!   from a reading of the CSA's ledger, as a release does.
 //!
 //! Every private key and the group key is held in memory that is wiped
@@ -37,8 +37,8 @@
 )]
 
 pub mod attestation;
+pub mod dcl;
 pub mod fabric;
-pub mod ledger;
 pub mod trust_store;
 pub mod x509;
 

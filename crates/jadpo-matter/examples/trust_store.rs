@@ -16,7 +16,7 @@
 
 use std::process::ExitCode;
 
-use jadpo_matter::ledger::{Half, LedgerRead, make};
+use jadpo_matter::dcl::{DclRead, Half, make};
 use jadpo_matter::trust_store::{StoreFile, TrustStore};
 
 fn main() -> ExitCode {
@@ -52,7 +52,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let text = |path: &str| {
         std::fs::read_to_string(path).map_err(|error| format!("can't read {path}: {error}"))
     };
-    let read: LedgerRead =
+    let read: DclRead =
         serde_json::from_str(&text(read)?).map_err(|error| format!("{read}: {error}"))?;
     let previous: Option<StoreFile> = match previous {
         Some(path) => {

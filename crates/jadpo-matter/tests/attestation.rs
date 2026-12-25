@@ -117,7 +117,7 @@ impl Answer {
 }
 
 fn shipped() -> TrustStore {
-    TrustStore::shipped().expect("the store this release carries reads")
+    TrustStore::built_in().expect("the store this release carries reads")
 }
 
 /// The published FFF2 device, as itself.

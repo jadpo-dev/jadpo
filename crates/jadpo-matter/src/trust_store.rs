@@ -263,7 +263,7 @@ pub struct TrustStore {
 
 impl TrustStore {
     /// The store this release carries.
-    pub fn shipped() -> Result<TrustStore, StoreError> {
+    pub fn built_in() -> Result<TrustStore, StoreError> {
         TrustStore::read(PRODUCTION, TEST)
     }
 
@@ -312,7 +312,7 @@ pub(crate) fn authority(der: &[u8]) -> Option<Authority> {
     let key_id = cert.subject_key_id()?;
     if key_id.len() != KEY_ID_LEN
         || profile.subject_key_id().ok()? != key_id.as_slice()
-        || profile.public_key().ok()? != cert.key_bytes().as_slice()
+        || profile.public_key().ok()? != cert.key_point().as_slice()
         || !cert.self_signed()
     {
         return None;
