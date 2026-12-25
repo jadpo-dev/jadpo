@@ -544,7 +544,9 @@ fn a_message_field_a_subscriber_cant_read_is_unproved() {
     );
     assert_eq!(
         unused(problems(&[(CHANNEL_PATH, CHANNEL), tell, anyone])),
-        ["domains/devices/actions/tell_lamp.jadpo policy.output_field_unproved: `tell_lamp` sends `Lamp.on` to `LampCommands`, which not everyone who may subscribe may read"]
+        [
+            "domains/devices/actions/tell_lamp.jadpo policy.output_field_unproved: `tell_lamp` sends `Lamp.on` to `LampCommands`, which not everyone who may subscribe may read"
+        ]
     );
     // What decided that a message is sent is held to it too.
     let decided = (
@@ -553,7 +555,9 @@ fn a_message_field_a_subscriber_cant_read_is_unproved() {
     );
     assert_eq!(
         unused(problems(&[(CHANNEL_PATH, CHANNEL), decided, anyone])),
-        ["domains/devices/actions/tell_lamp.jadpo policy.output_field_unproved: `tell_lamp` sends a value decided by `Lamp.on` to `LampCommands`, which not everyone who may subscribe may read"]
+        [
+            "domains/devices/actions/tell_lamp.jadpo policy.output_field_unproved: `tell_lamp` sends a value decided by `Lamp.on` to `LampCommands`, which not everyone who may subscribe may read"
+        ]
     );
     // A household's members hear its alerts: a lamp's name, which they
     // read, but not its code, which only owners read, though only an
