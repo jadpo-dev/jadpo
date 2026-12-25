@@ -8,8 +8,9 @@ A connection in `publishing:` isn't one events are published through, an entity'
 emits them commits. Each entry is named after a connection with
 `driver: Driver.webhook`, the one address its events are posted to,
 signed, natively `driver: Driver.kafka`, the topic its events are written
-to, or `driver: Driver.websocket`, a device's socket its events are
-written to as frames, from a Worker `driver: Driver.cloudflare_queues`, a queue its events
+to, `driver: Driver.websocket`, a device's socket its events are
+written to as frames, or `driver: Driver.mqtt`, a broker whose topics,
+listed under `topics:`, its events are published to, from a Worker `driver: Driver.cloudflare_queues`, a queue its events
 are sent to, or a connection to a package whose
 `provides/publishing.jadpo` says how it sends each event. A database's
 connection posts nothing, a package that doesn't provide `publishing`
@@ -21,11 +22,14 @@ domain offers as `public` leaves, or the built-in `AuditEntryRecorded`
 while an entity keeps an audit trail, and each is named outside by its
 `wire_name:`, or its domain and name, no two alike through one
 connection. Jadpo never guesses which events you meant to share. A
-device's socket may also take a package's public event, a command in the
-device's own spelling, which names its type with a text `wire_name:`; and
-its entry says how long an event stays worth sending, `expires_after:`, at
-most 24 hours, since a command a device gets an hour late, to open a door
-or start a heater, can do harm.
+device's socket or broker may also take a package's public event, a
+command in the device's own spelling, which names its type with a text
+`wire_name:`; and its entry says how long an event stays worth sending,
+`expires_after:`, at most 24 hours, since a command a device gets an hour
+late, to open a door or start a heater, can do harm. A broker's topic has
+no wildcards, takes each event under one topic only, fills each `{name}`
+level from a field every event it lists has, and is never one the same
+connection receives, since the app would hear its own events back.
 
 An entity's `webhooks:` lists the events the addresses its records
 register receive, chosen the same way, and each one names the record
@@ -79,8 +83,8 @@ error: `main` isn't a connection events are published through
    |
 14 |         main: {
    |         ^^^^ not a publishing connection
-  reason: `publishing:` names each connection events leave the app through, one with `driver: Driver.webhook`, natively one with `driver: Driver.kafka` or `driver: Driver.websocket`, on Workers one with `driver: Driver.cloudflare_queues`, or one to a package that provides `publishing`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail; a device's socket may also take a package's public events, and says how long an event stays worth sending, `expires_after:`. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
-  next: Name a connection with `driver: Driver.webhook`, `driver: Driver.kafka`, `driver: Driver.websocket`, `driver: Driver.cloudflare_queues` or a `package:` that provides `publishing` (agent)
+  reason: `publishing:` names each connection events leave the app through, one with `driver: Driver.webhook`, natively one with `driver: Driver.kafka`, `driver: Driver.websocket` or `driver: Driver.mqtt`, on Workers one with `driver: Driver.cloudflare_queues`, or one to a package that provides `publishing`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail; a device's socket or broker may also take a package's public events, and says how long an event stays worth sending, `expires_after:`; a broker lists its events under the topics they are published to, `topics:`. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
+  next: Name a connection with `driver: Driver.webhook`, `driver: Driver.kafka`, `driver: Driver.websocket`, `driver: Driver.mqtt`, `driver: Driver.cloudflare_queues` or a `package:` that provides `publishing` (agent)
   rule: publishing.invalid
   help: https://jadpo.dev/docs/errors/publishing.invalid
 
@@ -143,7 +147,7 @@ error: `ParcelShipped` isn't public
    |
 20 |             events: [ParcelShipped]
    |                      ^^^^^^^^^^^^^ not public
-  reason: `publishing:` names each connection events leave the app through, one with `driver: Driver.webhook`, natively one with `driver: Driver.kafka` or `driver: Driver.websocket`, on Workers one with `driver: Driver.cloudflare_queues`, or one to a package that provides `publishing`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail; a device's socket may also take a package's public events, and says how long an event stays worth sending, `expires_after:`. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
+  reason: `publishing:` names each connection events leave the app through, one with `driver: Driver.webhook`, natively one with `driver: Driver.kafka`, `driver: Driver.websocket` or `driver: Driver.mqtt`, on Workers one with `driver: Driver.cloudflare_queues`, or one to a package that provides `publishing`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail; a device's socket or broker may also take a package's public events, and says how long an event stays worth sending, `expires_after:`; a broker lists its events under the topics they are published to, `topics:`. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
   next: Declare it `public type ParcelShipped = Event { ... }`, offering it to whatever receives it (agent)
   rule: publishing.invalid
   help: https://jadpo.dev/docs/errors/publishing.invalid
@@ -201,7 +205,7 @@ error: `hall_hub` doesn't say how long an event stays worth sending
    |
 19 |         hall_hub: {
    |         ^^^^^^^^ no `expires_after:`
-  reason: `publishing:` names each connection events leave the app through, one with `driver: Driver.webhook`, natively one with `driver: Driver.kafka` or `driver: Driver.websocket`, on Workers one with `driver: Driver.cloudflare_queues`, or one to a package that provides `publishing`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail; a device's socket may also take a package's public events, and says how long an event stays worth sending, `expires_after:`. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
+  reason: `publishing:` names each connection events leave the app through, one with `driver: Driver.webhook`, natively one with `driver: Driver.kafka`, `driver: Driver.websocket` or `driver: Driver.mqtt`, on Workers one with `driver: Driver.cloudflare_queues`, or one to a package that provides `publishing`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail; a device's socket or broker may also take a package's public events, and says how long an event stays worth sending, `expires_after:`; a broker lists its events under the topics they are published to, `topics:`. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
   next: Add `expires_after:` with how long after it is emitted an event may still reach the device, such as `expires_after: 30s` (agent)
   rule: publishing.invalid
   help: https://jadpo.dev/docs/errors/publishing.invalid

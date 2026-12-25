@@ -43,6 +43,8 @@ pub(crate) fn table(
     let hooks = &jadpo_check::published::webhook_connections(db, project).list;
     let kafka = jadpo_check::kafka::kafka_connections(db, project);
     let sockets = jadpo_check::websocket::socket_connections(db, project);
+    let brokers = jadpo_check::mqtt::broker_connections(db, project);
+    let publishing = jadpo_check::published::publishing(db, project);
     let mut table: Vec<Connection> = kinds
         .iter()
         .filter(|(name, kind)| keeps(name, kind))
@@ -245,6 +247,81 @@ pub(crate) fn table(
                             Some(protocol) => Some(said(protocol)?),
                             None => None,
                         },
+                    }))
+                }
+                ConnectionKind::Mqtt => {
+                    use jadpo_check::websocket::SocketText;
+                    let broker = brokers.named(name).filter(|broker| broker.complete)?;
+                    let said = |written: &SocketText| match written {
+                        SocketText::Setting(field) => {
+                            setting(field).map(jadpo_std::connections::Said::Setting)
+                        }
+                        SocketText::Written(text) => {
+                            Some(jadpo_std::connections::Said::Written(text.clone()))
+                        }
+                    };
+                    let credential = match &broker.credential {
+                        Some(credential) => Some(jadpo_std::mqtt::MqttCredential {
+                            username: said(&credential.username)?,
+                            password: setting(&credential.password)?,
+                        }),
+                        None => None,
+                    };
+                    // Each topic its events are published to, with the
+                    // members its levels and `payload_field:` are filled
+                    // from (chunk WS5).
+                    let published = publishing
+                        .list
+                        .iter()
+                        .find(|known| known.connection == *name);
+                    let topics = published
+                        .map(|published| {
+                            published
+                                .topics
+                                .iter()
+                                .map(|topic| {
+                                    let names = crate::mqtt::named(
+                                        &topic.topic,
+                                        topic.payload_field.as_deref(),
+                                    );
+                                    jadpo_std::mqtt::TopicPlan {
+                                        topic: topic.topic.clone(),
+                                        payload_field: topic.payload_field.clone(),
+                                        qos: topic.qos,
+                                        retain: topic.retain,
+                                        events: published
+                                            .events
+                                            .iter()
+                                            .filter(|event| topic.events.contains(&event.key))
+                                            .map(|event| jadpo_std::mqtt::TopicEvent {
+                                                type_name: event.type_name.clone(),
+                                                members: crate::mqtt::given(
+                                                    db, project, &event.key, &names,
+                                                )
+                                                .into_iter()
+                                                .map(|given| (given.field, given.member))
+                                                .collect(),
+                                            })
+                                            .collect(),
+                                    }
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    ConnectionDriver::Mqtt(Box::new(jadpo_std::mqtt::MqttPlan {
+                        address: said(broker.address.as_ref()?)?,
+                        private_network: broker.private_network,
+                        tls: match &broker.tls {
+                            jadpo_check::databases::DatabaseTls::Roots => DatabaseTls::Roots,
+                            jadpo_check::databases::DatabaseTls::Authority(field) => {
+                                DatabaseTls::Authority(setting(field)?)
+                            }
+                            jadpo_check::databases::DatabaseTls::Off => DatabaseTls::Off,
+                        },
+                        client_id: said(broker.client_id.as_ref()?)?,
+                        credential,
+                        version: broker.version,
+                        publishing: topics,
                     }))
                 }
                 // A sign-in provider is identity's, read by its settings'

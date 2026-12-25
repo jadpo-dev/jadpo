@@ -60,6 +60,7 @@ pub mod locales;
 pub mod lookups;
 pub mod mail;
 pub mod mail_health;
+pub mod mqtt;
 mod naming;
 mod not_type;
 mod not_value;
@@ -591,6 +592,12 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         );
         out.extend(
             websocket::socket_connections(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
+        out.extend(
+            mqtt::broker_connections(db, project)
                 .problems
                 .iter()
                 .cloned(),

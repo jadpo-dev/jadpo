@@ -38,6 +38,11 @@
 //!   ([`Drivers::socket`]), whose state every worker of a server shares
 //!   ([`Supplies::with_sockets`]); nothing connects until the holder first
 //!   asks what the device says.
+//! - `Driver.mqtt`: [`crate::mqtt::Mqtt`] for its broker, over the
+//!   transport, natively (chunk WS5): the `publishing` capability's
+//!   driver, and the session a host holds ([`Drivers::broker`]), whose
+//!   state every worker of a server shares ([`Supplies::with_brokers`]);
+//!   nothing connects until the holder first asks what the broker says.
 //! - `Driver.memory`: this process's memory for the connection, a cache
 //!   every worker of a server shares
 //!   ([`jadpo_runtime::caches::MemoryCache::process`]; chunk Q9).
@@ -107,6 +112,10 @@ pub struct Supplies {
     /// worker of a server shares (chunk WS4); each build's own without it.
     #[cfg(feature = "websocket")]
     pub sockets: Option<std::sync::Arc<crate::websocket::SocketStates>>,
+    /// Whether each MQTT connection's session is open, which every worker
+    /// of a server shares (chunk WS5); each build's own without it.
+    #[cfg(feature = "mqtt")]
+    pub brokers: Option<std::sync::Arc<crate::mqtt::BrokerStates>>,
 }
 
 /// How a host reaches each `Driver.d1` connection's database (chunk Q20).
@@ -153,7 +162,17 @@ impl Supplies {
             d1: None,
             #[cfg(feature = "websocket")]
             sockets: None,
+            #[cfg(feature = "mqtt")]
+            brokers: None,
         }
+    }
+
+    /// `brokers`, the state of each MQTT connection's session, shared by
+    /// every worker of a server (chunk WS5).
+    #[cfg(feature = "mqtt")]
+    pub fn with_brokers(mut self, brokers: std::sync::Arc<crate::mqtt::BrokerStates>) -> Supplies {
+        self.brokers = Some(brokers);
+        self
     }
 
     /// `sockets`, the state of each WebSocket connection's socket, shared
@@ -300,6 +319,9 @@ pub struct Drivers {
     /// Each `Driver.websocket` connection's socket (chunk WS4).
     #[cfg(feature = "websocket")]
     sockets: BTreeMap<String, Rc<crate::websocket::WebSocket>>,
+    /// Each `Driver.mqtt` connection's session (chunk WS5).
+    #[cfg(feature = "mqtt")]
+    brokers: BTreeMap<String, Rc<crate::mqtt::Mqtt>>,
     capabilities: BTreeMap<String, Rc<dyn Capability>>,
     unbuilt: Vec<Unbuilt>,
 }
@@ -345,6 +367,10 @@ enum Built {
     /// holds.
     #[cfg(feature = "websocket")]
     WebSocket(Rc<crate::websocket::WebSocket>),
+    /// An MQTT connection: publishing's driver, and the session a host
+    /// holds.
+    #[cfg(feature = "mqtt")]
+    Mqtt(Rc<crate::mqtt::Mqtt>),
     /// A driver nothing calls: a queue Cloudflare pushes.
     Nothing,
 }
@@ -413,6 +439,14 @@ impl Drivers {
                         Rc::clone(&driver) as Rc<dyn Capability>,
                     );
                     out.sockets.insert(connection.name.clone(), driver);
+                }
+                #[cfg(feature = "mqtt")]
+                Ok(Built::Mqtt(driver)) => {
+                    out.capabilities.insert(
+                        connection.name.clone(),
+                        Rc::clone(&driver) as Rc<dyn Capability>,
+                    );
+                    out.brokers.insert(connection.name.clone(), driver);
                 }
                 Ok(Built::Nothing) => {}
                 Err(why) => out.unbuilt.push(Unbuilt {
@@ -542,6 +576,21 @@ impl Drivers {
         }
     }
 
+    /// The session of MQTT connection `connection` (chunk WS5); none
+    /// without the `mqtt` feature.
+    pub fn broker(&self, connection: &str) -> Option<Rc<dyn jadpo_runtime::brokers::Broker>> {
+        #[cfg(feature = "mqtt")]
+        return self
+            .brokers
+            .get(connection)
+            .map(|driver| Rc::clone(driver) as Rc<dyn jadpo_runtime::brokers::Broker>);
+        #[cfg(not(feature = "mqtt"))]
+        {
+            let _ = connection;
+            None
+        }
+    }
+
     /// The connections whose drivers weren't built, and why.
     pub fn unbuilt(&self) -> &[Unbuilt] {
         &self.unbuilt
@@ -618,6 +667,7 @@ fn build_one(
         ConnectionDriver::Webhook(target) => webhook(target, started, supplies),
         ConnectionDriver::Kafka(plan) => kafka(plan, started, supplies),
         ConnectionDriver::WebSocket(plan) => websocket(&connection.name, plan, started, supplies),
+        ConnectionDriver::Mqtt(plan) => mqtt(&connection.name, plan, started, supplies),
     }
 }
 
@@ -742,6 +792,67 @@ fn websocket(
     _: &Started,
     _: &Supplies,
 ) -> Result<Built, Why> {
+    Err(Why::NotInThisBuild)
+}
+
+/// The MQTT driver for connection `connection`'s session, over the
+/// transport (chunk WS5).
+#[cfg(feature = "mqtt")]
+fn mqtt(
+    connection: &str,
+    plan: &jadpo_std::mqtt::MqttPlan,
+    started: &Started,
+    supplies: &Supplies,
+) -> Result<Built, Why> {
+    use crate::mqtt::{Mqtt, Security, Settings};
+    use jadpo_std::connections::{DatabaseTls, Said};
+    let transport = supplies
+        .transport
+        .as_ref()
+        .ok_or(Why::NotSupplied("a transport"))?;
+    let text = |at: u32| started.driver_setting(at).ok_or(Why::Unset(Some(at)));
+    let said = |value: &Said| -> Result<String, Why> {
+        match value {
+            Said::Written(text) => Ok(text.clone()),
+            Said::Setting(at) => text(*at).map(str::to_string),
+        }
+    };
+    let credential = match &plan.credential {
+        Some(credential) => Some((
+            said(&credential.username)?,
+            text(credential.password)?.to_string(),
+        )),
+        None => None,
+    };
+    let security = match plan.tls {
+        DatabaseTls::Roots => Security::Roots,
+        DatabaseTls::Off => Security::Plain,
+        DatabaseTls::Authority(at) => Security::Authorities(
+            jadpo_std::database_tls::certificates(text(at)?)
+                .map_err(|why| Why::Invalid(format!("its `authority:` {why}")))?,
+        ),
+    };
+    let settings = Settings::new(
+        &said(&plan.address)?,
+        plan.private_network,
+        security,
+        &said(&plan.client_id)?,
+        credential,
+        plan.version,
+        plan.publishing.clone(),
+    )
+    .map_err(Why::Invalid)?;
+    let states = supplies.brokers.clone().unwrap_or_default();
+    Ok(Built::Mqtt(Rc::new(Mqtt::new(
+        connection,
+        settings,
+        Rc::clone(transport),
+        states,
+    ))))
+}
+
+#[cfg(not(feature = "mqtt"))]
+fn mqtt(_: &str, _: &jadpo_std::mqtt::MqttPlan, _: &Started, _: &Supplies) -> Result<Built, Why> {
     Err(Why::NotInThisBuild)
 }
 

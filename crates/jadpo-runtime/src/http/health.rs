@@ -137,10 +137,15 @@ async fn readiness(table: &RouteTable, host: &dyn Host) -> Response {
         // A device's socket says whether it is open, and never fails the
         // check, since a device that is off isn't the server's fault
         // (area 11, "The WebSocket driver"; chunk WS4).
-        match host.socket(integration) {
-            Some(socket) => {
+        // An MQTT broker's session says the same (chunk WS5).
+        let state = host
+            .socket(integration)
+            .map(|socket| socket.state())
+            .or_else(|| host.broker(integration).map(|broker| broker.state()));
+        match state {
+            Some(state) => {
                 integrations.push_str(":\"");
-                integrations.push_str(socket.state());
+                integrations.push_str(state);
                 integrations.push('"');
             }
             None => integrations.push_str(":\"unchecked\""),

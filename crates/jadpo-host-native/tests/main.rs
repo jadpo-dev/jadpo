@@ -6,6 +6,7 @@ mod authority;
 mod fetch;
 mod kafka;
 mod key_exchange;
+mod mqtt;
 mod redis_caches;
 mod redis_entities;
 mod redis_limits;

@@ -8,14 +8,20 @@ A queue in `receiving:` isn't a connection a queue is read through, or doesn't s
 Each entry is named after the connection the queue is read through: one
 to a package that provides `receiving`, such as Amazon SQS, or one with
 `driver: Driver.cloudflare_queues`, `driver: Driver.kafka` or `driver:
-Driver.websocket`. A database's connection reads no queue. The entry then
+Driver.websocket`, or one with `driver: Driver.mqtt`, whose `topics:`
+map each topic filter to the events its messages are. A database's
+connection reads no queue. The entry then
 says where each message's id is, `id_at:`, so a message delivered twice
 is kept once (a device's socket may leave it out, each message then
 taking a new id), the events its
 messages may be, `events:`, and, when it lists more than one, where each
 message's type is, `type_at:`. Without any of these Jadpo can't tell which event a
 message is or whether it has seen it before, and it never guesses,
-since a message read wrongly would be dropped or kept twice.
+since a message read wrongly would be dropped or kept twice. A broker's
+filters are written as MQTT writes them, each `{name}` level a field of
+every event the filter lists, and no two may match one topic, so each
+message belongs to one filter and is kept once ([The MQTT
+driver](../language/11-integrations.md#the-mqtt-driver)).
 
 ## What it looks like
 

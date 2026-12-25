@@ -28,6 +28,7 @@ fn event(id: &str) -> Published {
         type_name: "order.shipped".into(),
         body: format!(r#"{{"type":"order.shipped","message_id":"{id}","order":"A-{id}"}}"#),
         traceparent: None,
+        expires_at: None,
     }
 }
 

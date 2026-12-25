@@ -122,6 +122,7 @@ pub use access::ratelimit;
 pub use access::webauthn;
 pub use background::batches;
 pub use background::breaker;
+pub use background::brokers;
 pub use background::budget;
 pub use background::deliveries;
 pub use background::instance;

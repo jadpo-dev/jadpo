@@ -93,6 +93,7 @@ mod mail_packages;
 mod map_literals;
 mod maths;
 mod money;
+mod mqtt;
 mod named_collections;
 mod not_values;
 mod numbers;
