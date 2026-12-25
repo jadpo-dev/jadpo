@@ -212,6 +212,7 @@ impl Body<'_> {
                 | Reach::AdvanceClock
                 | Reach::SocketSend
                 | Reach::SocketClose
+                | Reach::ChannelSend(_)
                 | Reach::Telemetry(_)
                 | Reach::FixtureFile { .. }
                 | Reach::Translation { .. }

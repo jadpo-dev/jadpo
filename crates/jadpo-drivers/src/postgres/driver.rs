@@ -319,13 +319,23 @@ impl Pool {
     /// Workers) without, since the pooler uses TLS to the database (chunk
     /// 8.2i).
     async fn connect(&self) -> Result<(Client, Written), StoreError> {
+        self.connect_hearing(None).await
+    }
+
+    /// [`Pool::connect`], the connection's notifications given to
+    /// `notified` when there are any to hear (chunk WS2).
+    async fn connect_hearing(
+        &self,
+        notified: Option<&Rc<RefCell<Notified>>>,
+    ) -> Result<(Client, Written), StoreError> {
         let mut last = StoreError::Unavailable;
         for endpoint in &self.endpoints {
             // Each attempt within the address's `connect_timeout`, or ten
             // seconds, from opening the socket to the server being ready,
             // so a server that never answers is the next one's turn
             // (chunk 8.4d).
-            match within(&*self.transport, self.connect_ms, self.connect_to(endpoint)).await {
+            let attempt = self.connect_to(endpoint, notified.cloned());
+            match within(&*self.transport, self.connect_ms, attempt).await {
                 Some(Ok(connected)) => return Ok(connected),
                 Some(Err(Attempt::Next(error))) => last = error,
                 Some(Err(Attempt::Stop(error))) => return Err(error),
@@ -336,7 +346,11 @@ impl Pool {
     }
 
     /// One attempt at `endpoint`.
-    async fn connect_to(&self, endpoint: &Endpoint) -> Result<(Client, Written), Attempt> {
+    async fn connect_to(
+        &self,
+        endpoint: &Endpoint,
+        notified: Option<Rc<RefCell<Notified>>>,
+    ) -> Result<(Client, Written), Attempt> {
         let Ok(stream) = self.transport.connect(endpoint).await else {
             return Err(Attempt::Next(StoreError::Unavailable));
         };
@@ -376,11 +390,27 @@ impl Pool {
             return Err(Attempt::Stop(failed_check(host, trust, &error)));
         }
         match connected {
-            Ok((client, connection)) => {
+            Ok((client, mut connection)) => {
                 self.transport.spawn(Box::pin(async move {
                     // The connection ends when its client is dropped or
                     // the server goes; either way its client sees it.
-                    let _ = connection.await;
+                    let Some(notified) = notified else {
+                        let _ = connection.await;
+                        return;
+                    };
+                    // A connection that listens hands on each notification
+                    // as it comes (chunk WS2).
+                    loop {
+                        let message = std::future::poll_fn(|cx| connection.poll_message(cx)).await;
+                        match message {
+                            Some(Ok(tokio_postgres::AsyncMessage::Notification(notice))) => {
+                                notified.borrow_mut().hear(notice.payload().to_string());
+                            }
+                            Some(Ok(_)) => {}
+                            Some(Err(_)) | None => break,
+                        }
+                    }
+                    notified.borrow_mut().end();
                 }));
                 Ok((client, written))
             }
@@ -613,6 +643,62 @@ pub struct Postgres {
     pool: Rc<Pool>,
 }
 
+/// What a listening connection heard and hasn't been read, and whether it
+/// has ended.
+#[derive(Default)]
+struct Notified {
+    payloads: std::collections::VecDeque<String>,
+    waker: Option<Waker>,
+    ended: bool,
+}
+
+impl Notified {
+    fn hear(&mut self, payload: String) {
+        self.payloads.push_back(payload);
+        if let Some(waker) = self.waker.take() {
+            waker.wake();
+        }
+    }
+
+    fn end(&mut self) {
+        self.ended = true;
+        if let Some(waker) = self.waker.take() {
+            waker.wake();
+        }
+    }
+}
+
+/// A connection that has run `LISTEN` ([`Postgres::listen`]).
+pub struct Listening {
+    _client: Client,
+    notified: Rc<RefCell<Notified>>,
+}
+
+impl fmt::Debug for Listening {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Listening").finish_non_exhaustive()
+    }
+}
+
+impl Listening {
+    /// The next notification's payload; `None` once the connection has
+    /// ended, when everything it heard has been read.
+    pub async fn next(&self) -> Option<String> {
+        std::future::poll_fn(|cx| {
+            let mut notified = self.notified.borrow_mut();
+            if let Some(payload) = notified.payloads.pop_front() {
+                return Poll::Ready(Some(payload));
+            }
+            if notified.ended {
+                return Poll::Ready(None);
+            }
+            notified.waker = Some(cx.waker().clone());
+            Poll::Pending
+        })
+        .await
+    }
+}
+
 impl fmt::Debug for Postgres {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Never the URL: it may hold a password.
@@ -675,6 +761,35 @@ impl Postgres {
     /// Where the store connects, in the order it tries them.
     pub fn endpoints(&self) -> &[Endpoint] {
         &self.pool.endpoints
+    }
+
+    /// A connection of its own that has run `LISTEN` for `channel`, an
+    /// identifier the runtime names (area 7, "Where it runs"; chunk WS2):
+    /// each notification's payload as it comes, until the connection ends.
+    pub fn listen<'a>(
+        &'a self,
+        channel: &'a str,
+    ) -> LocalFuture<'a, Result<Listening, StoreError>> {
+        Box::pin(async move {
+            if !channel
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+            {
+                return Err(StoreError::Fault(format!(
+                    "`{channel}` isn't a channel this driver listens on"
+                )));
+            }
+            let notified = Rc::new(RefCell::new(Notified::default()));
+            let (client, _) = self.pool.connect_hearing(Some(&notified)).await?;
+            client
+                .batch_execute(&format!("LISTEN {channel}"))
+                .await
+                .map_err(|error| store_error(&error))?;
+            Ok(Listening {
+                _client: client,
+                notified,
+            })
+        })
     }
 
     /// Runs statements without parameters outside any transaction, on a

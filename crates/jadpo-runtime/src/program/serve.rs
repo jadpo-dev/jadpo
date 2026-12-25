@@ -311,6 +311,16 @@ impl Serving {
     }
 
     /// How often the host's timer ticks for the version being served now.
+    /// The stores an action sends channel messages from, which a server
+    /// with sockets listens on (chunk WS2).
+    pub fn channel_stores(&self) -> Vec<String> {
+        self.program()
+            .plan()
+            .events
+            .map(|events| events.channels.stores.clone())
+            .unwrap_or_default()
+    }
+
     pub fn tick_every_ms(&self) -> u64 {
         schedules::tick_every_ms(self.program().plan().schedules())
     }

@@ -321,6 +321,28 @@ fn emitted_is_a_keyword_only_before_an_events_name() {
     assert!(matches!(asserts[1].expr(), Some(ast::Expr::BinExpr(_))));
 }
 
+#[test]
+fn sent_is_a_keyword_only_before_a_channels_name() {
+    // `assert sent Channel(key)` and `assert sent Channel(key) == message`
+    // (area 12, "Channels in tests"): the channel's call is the value, or
+    // the left of its comparison.
+    let source = file(
+        "test \"a lamp hears it\" {\n    assert sent LampCommands(lamp.id)\n    assert sent LampCommands(lamp.id) == command\n    assert sent == 2\n}\n",
+    );
+    let asserts: Vec<ast::AssertStmt> = source
+        .syntax()
+        .descendants()
+        .filter_map(ast::AssertStmt::cast)
+        .collect();
+    assert_eq!(asserts.len(), 3);
+    assert!(asserts[0].sent_kw_token().is_some());
+    assert!(matches!(asserts[0].expr(), Some(ast::Expr::CallExpr(_))));
+    assert!(asserts[1].sent_kw_token().is_some());
+    assert!(matches!(asserts[1].expr(), Some(ast::Expr::BinExpr(_))));
+    // A value called `sent` still reads as one.
+    assert!(asserts[2].sent_kw_token().is_none());
+}
+
 /// `_` where a value goes is a typed hole, a value the checker answers
 /// (area 2, "Typed holes"); in a pattern it stays the wildcard.
 #[test]

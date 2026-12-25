@@ -82,7 +82,11 @@ fn reaches_of(fact: &Fact) -> Vec<Reach> {
                 .collect();
         }
         Fact::Runs(op) => Reach::Runs(*op == jadpo_std::batch::BatchOp::Cancel),
-        Fact::Fixture(_) | Fact::Function(_) | Fact::Emits(_) | Fact::Uploads(_) => {
+        Fact::Fixture(_)
+        | Fact::Function(_)
+        | Fact::Emits(_)
+        | Fact::Sends(_)
+        | Fact::Uploads(_) => {
             return Vec::new();
         }
     }]

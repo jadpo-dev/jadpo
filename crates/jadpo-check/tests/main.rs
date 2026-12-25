@@ -30,6 +30,7 @@ mod call_order;
 mod caller_match;
 mod cards_documents;
 mod certificates;
+mod channels;
 mod client_address;
 mod colour_media;
 mod conditions;

@@ -924,6 +924,24 @@ pub fn emit(cx: &mut Ctx<'_>, p: &Program, key: &str, event: Value, at: u32) -> 
     effect(cx, p, Effect::Emit { event: key }, &[event], at).map(|_| ())
 }
 
+/// `<Channel>.send` at site `at` to the channel whose type's identity key
+/// is `key`, given its key, for a channel with one, then the message, kept
+/// in the running action to go once it commits (area 12; chunk WS2).
+pub fn channel_send(cx: &mut Ctx<'_>, p: &Program, key: &str, values: &[Value], at: u32) -> Ran {
+    effect(cx, p, Effect::Send { channel: key }, values, at)
+}
+
+/// `assert sent` at site `at` in a test (area 12, "Channels in tests").
+pub fn channel_sent(cx: &mut Ctx<'_>, p: &Program, key: &str, values: &[Value], at: u32) -> Ran {
+    effect(cx, p, Effect::Sent { channel: key }, values, at)
+}
+
+/// `.received` on a route test's socket at site `at` (area 7, "Sockets in
+/// a route test").
+pub fn socket_received(cx: &mut Ctx<'_>, p: &Program, values: &[Value], at: u32) -> Ran {
+    effect(cx, p, Effect::Received, values, at)
+}
+
 /// A value a data builder fills a field with at site `at` (area 13): of
 /// the type the plan's JSON table numbers `json`; `distinct` for a field a
 /// unique rule holds.

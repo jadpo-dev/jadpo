@@ -2583,6 +2583,11 @@ fn assert_stmt(p: &mut Parser<'_>) {
     if p.at_word("emitted") && p.nth(1) == IDENT && !p.nth_on_new_line(1) {
         p.bump_remap(EMITTED_KW);
     }
+    // `assert sent LampCommands(lamp.id)` (area 12, "Channels in tests"):
+    // `sent` likewise, before the channel's name on the same line.
+    if p.at_word("sent") && p.nth(1) == IDENT && !p.nth_on_new_line(1) {
+        p.bump_remap(SENT_KW);
+    }
     expr(p);
     if p.at(FAILS_KW) {
         let f = p.start();

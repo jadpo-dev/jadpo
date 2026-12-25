@@ -72,6 +72,10 @@ pub struct Opened {
     /// The caller its upgrade signed in, whom `opened:` and `closed:` run
     /// as, `closed:` even once that caller's credential has lapsed.
     pub caller: Kept,
+    /// The channel it hears and the key, empty for a channel without one
+    /// (area 7, "What a WebSocket route holds"): what its host passes it
+    /// the messages of. Boxed, so a response stays small.
+    pub hears: Option<Box<(String, String)>>,
 }
 
 /// The caller a socket's upgrade signed in, kept for its `opened:` and
@@ -324,6 +328,7 @@ pub fn opened(
         on_close,
         id,
         caller: Kept(caller.map(Box::new)),
+        hears: None,
     }
 }
 

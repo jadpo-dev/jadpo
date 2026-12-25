@@ -51,6 +51,7 @@ impl ItemKind {
             ItemKind::Type(Base::Message) => "message",
             ItemKind::Type(Base::Prompt) => "prompt",
             ItemKind::Type(Base::Document) => "document",
+            ItemKind::Type(Base::Channel) => "channel",
             ItemKind::Type(_) => "type",
             ItemKind::Function => "function",
             ItemKind::Constant => "constant",
@@ -124,6 +125,10 @@ pub enum Base {
     /// app renders for people to keep, its fields what its `.html`
     /// template reads.
     Document,
+    /// `type X = Channel { ... }` (area 12, "Channels"): the messages an
+    /// action sends to the WebSockets subscribed to it, its block its
+    /// `key:`, `message:` and `wire_name:`, never fields.
+    Channel,
     /// A built-in representation or another named type, as written.
     Named(String),
 }
@@ -145,6 +150,7 @@ impl Base {
             "Message" => Base::Message,
             "Prompt" => Base::Prompt,
             "Document" => Base::Document,
+            "Channel" => Base::Channel,
             other => Base::Named(other.to_string()),
         }
     }

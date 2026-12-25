@@ -576,7 +576,14 @@ impl Body<'_> {
         let output = route.output.clone().unwrap_or(Ty::Prim(Prim::Unit));
         if socket {
             let receives = route.input.clone().map_or(Ty::Error, Ty::Named);
-            return Ty::Opaque(TEST_SOCKET.to_string(), vec![receives, output]);
+            // What it hears of its route's channel (chunk WS2).
+            let heard = match &route.subscribe {
+                Some(channel) => crate::channels::analysis(self.db, self.project)
+                    .get(channel)
+                    .map_or(Ty::Error, crate::channels::ChannelFacts::message_ty),
+                None => Ty::Prim(Prim::Unit),
+            };
+            return Ty::Opaque(TEST_SOCKET.to_string(), vec![receives, output, heard]);
         }
         Ty::Opaque(RESPONSE.to_string(), vec![output])
     }
@@ -933,6 +940,7 @@ fn generated_magic_link(
             .map(|output| Ty::Opaque(output.to_string(), Vec::new())),
         needs_caller: false,
         socket: false,
+        subscribe: None,
     })
 }
 
@@ -969,6 +977,7 @@ fn generated_unsubscribe(
         output: None,
         needs_caller: false,
         socket: false,
+        subscribe: None,
     })
 }
 
@@ -1015,6 +1024,7 @@ fn generated_privacy(
             .map(|output| Ty::Opaque(output.to_string(), Vec::new())),
         needs_caller: step.authentication().needs_caller(),
         socket: false,
+        subscribe: None,
     })
 }
 

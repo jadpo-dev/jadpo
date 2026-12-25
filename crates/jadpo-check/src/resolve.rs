@@ -273,6 +273,18 @@ impl Names<'_> {
                     }
                 }
             }
+            // A channel's `key:` and `message:` name types (area 12,
+            // "Channels"); its `wire_name:` is text.
+            Base::Channel => {
+                for (name, member) in tree::members(list) {
+                    if matches!(tree::name_text(&name).as_deref(), Some("key" | "message"))
+                        && let Some(value) = member.value()
+                        && crate::types::looks_like_type(&value)
+                    {
+                        self.type_expr(&value, Want::Type, out);
+                    }
+                }
+            }
             base if base.has_fields() => self.fields(list, out),
             _ => {}
         }

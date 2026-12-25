@@ -1,0 +1,19 @@
+use market/entities { Stall }
+use market/types { StockChange, StockCount }
+use market/failures { StallNotFound }
+use market/channels { StockChanges }
+
+/// Keeps a stall's count, and tells everyone watching the stall.
+action count_stock(stall_id: Stall.id, input: StockCount) fails StallNotFound -> StockChange {
+    var stall: Stall = attempt Stall.get(stall_id)
+    var counted: Stall = Stall.update(stall) {
+        set: {
+            stock: input.stock
+        }
+    }
+    var change: StockChange = StockChange {
+        stock: counted.stock
+    }
+    StockChanges.send(counted.id, change)
+    return change
+}

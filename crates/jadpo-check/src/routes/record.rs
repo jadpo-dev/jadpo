@@ -148,7 +148,8 @@ pub fn record_texts(db: &dyn Db, project: Project) -> BTreeMap<String, String> {
             if !head.members.is_empty() {
                 entries.push(head);
             }
-            entries.extend(write(&wire, &lookup, routes, generated));
+            let channels = crate::channels::analysis(db, project);
+            entries.extend(write(&wire, &lookup, (routes, channels), generated));
             let text = format::write(&format::API, &from(&api), &entries);
             (api, text)
         })
@@ -754,7 +755,7 @@ pub(crate) fn sorted_fields<'g>(
 fn write(
     wire: &Wire<'_>,
     lookup: &Lookup<'_>,
-    mut routes: Vec<(&GroupModel, &RouteModel)>,
+    (mut routes, channels): (Vec<(&GroupModel, &RouteModel)>, &crate::channels::Channels),
     mut generated: Vec<Generated>,
 ) -> Vec<Entry> {
     routes.sort_by_key(|(_, route)| (route.path(), method_order(route)));
@@ -811,6 +812,19 @@ fn write(
                 |output| wire.render(&type_ref(lookup, output), &mut refs),
             );
             entry.push(format!("output {output}"));
+            // The channel it hears: its message's type, and the `type`
+            // each message carries (chunk WS2).
+            if let Some(facts) = route
+                .subscribe
+                .as_ref()
+                .and_then(|subscribe| channels.get(&subscribe.channel))
+                && let Some(message) = &facts.message
+            {
+                if let Some(key) = declaration_key(lookup, message) {
+                    refs.insert(key);
+                }
+                entry.push(format!("channel {message} ({})", facts.wire_name));
+            }
         } else if let Some(output) = &route.output {
             // A model's answer, streamed (area 7; chunk 5.5v6).
             if super::streams(output) {

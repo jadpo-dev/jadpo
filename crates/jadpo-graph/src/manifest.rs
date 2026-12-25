@@ -609,6 +609,19 @@ fn detail_json(node: &Node, name: &dyn Fn(&Key) -> String, out: &mut Value) {
             out.set("who", who.iter().map(Value::from).collect::<Vec<_>>());
         }
         Detail::Prompt { version } => out.set("version", version.as_str()),
+        Detail::Channel {
+            key,
+            message,
+            wire_name,
+            who,
+        } => {
+            out.set_some("key", key.as_ref().map(Key::as_str));
+            out.set_some("message", message.as_ref().map(Key::as_str));
+            out.set("wire_name", wire_name.as_str());
+            if let Some(who) = who {
+                out.set("who", who.iter().map(Value::from).collect::<Vec<_>>());
+            }
+        }
         Detail::Connection {
             capability,
             package,

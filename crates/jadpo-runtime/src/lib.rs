@@ -97,6 +97,7 @@ mod background;
 mod boundary;
 pub mod calls;
 pub mod capability;
+pub mod channel;
 mod ctx;
 mod data;
 pub mod effects;
