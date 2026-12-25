@@ -1280,6 +1280,19 @@ pub fn target_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     ),
                     next: format!("Reach `{name}` from a `Target.native` deployable"),
                 }),
+                (DeployTarget::Wasm, Some(ConnectionKind::Mqtt)) => Some(Refusal {
+                    message: format!(
+                        "`{}` can't reach `{name}` on Workers, which holds no session open between invocations",
+                        deployable.name
+                    ),
+                    label: "`Driver.mqtt`",
+                    reason: format!(
+                        "The MQTT driver holds a session open with a broker, often on a private network, and a Worker's isolate lives for one invocation; the driver runs natively. `{}` reaches `{name}` {}.",
+                        deployable.name,
+                        via.words()
+                    ),
+                    next: format!("Reach `{name}` from a `Target.native` deployable"),
+                }),
                 (DeployTarget::Native, Some(ConnectionKind::D1)) => Some(Refusal {
                     message: format!(
                         "`{}` can't keep records in `{name}` natively: a D1 database is only a Worker's",

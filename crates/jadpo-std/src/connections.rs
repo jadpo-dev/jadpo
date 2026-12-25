@@ -154,6 +154,11 @@ pub enum ConnectionDriver {
     /// WebSocket driver"; chunk WS4): native only, since a Worker's isolate
     /// can't hold a socket between invocations or reach a private network.
     WebSocket(Box<crate::websocket::WebSocketPlan>),
+    /// `Driver.mqtt`, an MQTT broker whose topic filters are received as
+    /// queues and whose topics events are published to (area 11, "The
+    /// MQTT driver"; chunk WS5): native only, since a Worker's isolate
+    /// can't hold a session between invocations.
+    Mqtt(Box<crate::mqtt::MqttPlan>),
 }
 
 impl ConnectionDriver {
@@ -166,7 +171,8 @@ impl ConnectionDriver {
             ConnectionDriver::Disk { .. }
             | ConnectionDriver::Memory
             | ConnectionDriver::Kafka(_)
-            | ConnectionDriver::WebSocket(_) => vec![Target::Native],
+            | ConnectionDriver::WebSocket(_)
+            | ConnectionDriver::Mqtt(_) => vec![Target::Native],
             ConnectionDriver::CloudflareQueues(_)
             | ConnectionDriver::CloudflareQueueProducer(_)
             | ConnectionDriver::CloudflareRateLimits { .. } => vec![Target::Workers],
@@ -207,6 +213,7 @@ impl ConnectionDriver {
             ConnectionDriver::Webhook(_) => "Driver.webhook",
             ConnectionDriver::Kafka(_) => "Driver.kafka",
             ConnectionDriver::WebSocket(_) => "Driver.websocket",
+            ConnectionDriver::Mqtt(_) => "Driver.mqtt",
             ConnectionDriver::Package(_) => "package",
         }
     }
@@ -255,6 +262,7 @@ impl ConnectionDriver {
                 .collect(),
             ConnectionDriver::Kafka(plan) => plan.settings(),
             ConnectionDriver::WebSocket(plan) => plan.settings(),
+            ConnectionDriver::Mqtt(plan) => plan.settings(),
             ConnectionDriver::Disk { .. }
             | ConnectionDriver::D1 { .. }
             | ConnectionDriver::Memory
@@ -370,9 +378,9 @@ pub fn packages(table: &[Connection]) -> impl Iterator<Item = (u32, &str, &Conne
 }
 
 /// The connections in `table` that may publish events outward (area 12,
-/// "Where events travel"): every `Driver.webhook`, `Driver.kafka` and
-/// `Driver.websocket` connection, and every queue on Cloudflare Queues the
-/// app publishes to (chunk J5), by name.
+/// "Where events travel"): every `Driver.webhook`, `Driver.kafka`,
+/// `Driver.websocket` and `Driver.mqtt` connection, and every queue on
+/// Cloudflare Queues the app publishes to (chunk J5), by name.
 pub fn publishers(table: &[Connection]) -> impl Iterator<Item = &str> {
     table
         .iter()
@@ -382,6 +390,7 @@ pub fn publishers(table: &[Connection]) -> impl Iterator<Item = &str> {
                 ConnectionDriver::Webhook(_)
                     | ConnectionDriver::Kafka(_)
                     | ConnectionDriver::WebSocket(_)
+                    | ConnectionDriver::Mqtt(_)
                     | ConnectionDriver::CloudflareQueueProducer(_)
             )
         })
@@ -394,6 +403,15 @@ pub fn sockets(table: &[Connection]) -> impl Iterator<Item = &str> {
     table
         .iter()
         .filter(|connection| matches!(connection.driver, ConnectionDriver::WebSocket(_)))
+        .map(|connection| connection.name.as_str())
+}
+
+/// The `Driver.mqtt` connections in `table`, by name: each a broker
+/// whose session one server of a deployable holds (chunk WS5).
+pub fn brokers(table: &[Connection]) -> impl Iterator<Item = &str> {
+    table
+        .iter()
+        .filter(|connection| matches!(connection.driver, ConnectionDriver::Mqtt(_)))
         .map(|connection| connection.name.as_str())
 }
 

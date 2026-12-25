@@ -801,6 +801,9 @@ pub struct Faked<H> {
     /// The sockets a test holds, each through the driver it gives (chunk
     /// WS4). Never the wrapped host's, as for topics.
     sockets: Vec<(String, Rc<dyn crate::sockets::Socket>)>,
+    /// The MQTT sessions a test holds, each through the driver it gives
+    /// (chunk WS5). Never the wrapped host's, as for sockets.
+    brokers: Vec<(String, Rc<dyn crate::brokers::Broker>)>,
 }
 
 #[cfg(feature = "testing")]
@@ -829,7 +832,19 @@ impl<H: Host> Faked<H> {
             records: crate::redis::MemoryStores::default(),
             consumers: Vec::new(),
             sockets: Vec::new(),
+            brokers: Vec::new(),
         }
+    }
+
+    /// Holds the MQTT connection `connection`'s session through `broker`
+    /// (chunk WS5): a test's driver, over an in-process broker.
+    pub fn with_broker(
+        mut self,
+        connection: &str,
+        broker: Rc<dyn crate::brokers::Broker>,
+    ) -> Faked<H> {
+        self.brokers.push((connection.to_string(), broker));
+        self
     }
 
     /// Holds the WebSocket connection `connection`'s socket through
@@ -1083,6 +1098,13 @@ impl<H: Host> Host for Faked<H> {
             .iter()
             .find(|(name, _)| name == connection)
             .map(|(_, socket)| Rc::clone(socket))
+    }
+
+    fn broker(&self, connection: &str) -> Option<Rc<dyn crate::brokers::Broker>> {
+        self.brokers
+            .iter()
+            .find(|(name, _)| name == connection)
+            .map(|(_, broker)| Rc::clone(broker))
     }
 }
 

@@ -3068,6 +3068,52 @@ pub fn hosts(db: &dyn Db, project: Project, domains: bool) -> Vec<Row> {
             domains: Vec::new(),
         });
     }
+    // Each broker an MQTT connection holds a session with (area 11, "The
+    // MQTT driver"; chunk WS5), listed as a socket is.
+    for broker in &crate::mqtt::broker_connections(db, project).list {
+        let (host, address, setting) = match &broker.address {
+            Some(crate::websocket::SocketText::Written(url)) => {
+                (format!("`{url}`"), Some(url.clone()), None)
+            }
+            Some(crate::websocket::SocketText::Setting(name)) => (
+                format!("the address in `config.{name}`"),
+                None,
+                Some(name.clone()),
+            ),
+            None => continue,
+        };
+        let receives = received
+            .queues
+            .iter()
+            .any(|queue| queue.connection == broker.name);
+        let publishes = publishing
+            .list
+            .iter()
+            .any(|published| published.connection == broker.name);
+        let mut reached_for = match (receives, publishes) {
+            (true, true) => "receiving and publishing",
+            (false, true) => "publishing",
+            _ => "receiving",
+        }
+        .to_string();
+        if broker.private_network {
+            reached_for.push_str(", private network");
+        }
+        if broker.tls == crate::databases::DatabaseTls::Off {
+            reached_for.push_str(", without TLS");
+        }
+        rows.push(Row {
+            connection: broker.name.clone(),
+            host,
+            address,
+            setting,
+            image: None,
+            registered: None,
+            when: None,
+            reached_for,
+            domains: Vec::new(),
+        });
+    }
     // The runtime-owned exception the addresses customers register are
     // reached through (area 16, "Outgoing webhooks"; chunk C1b), listed
     // once for each entity whose records register them (chunk C1c), by

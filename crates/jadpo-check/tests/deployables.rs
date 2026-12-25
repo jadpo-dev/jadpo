@@ -403,6 +403,31 @@ fn a_websocket_is_refused_in_a_worker_that_receives_it() {
     assert_eq!(problems_with(&application(NATIVE), &[low]), CLEAN);
 }
 
+/// An MQTT session is held natively only: a Worker that reaches the
+/// broker is refused, naming the alternative (chunk WS5).
+#[test]
+fn an_mqtt_broker_is_refused_in_a_worker_that_receives_from_it() {
+    let house = "        house: {\n            driver: Driver.mqtt\n            address: \"mqtt://localhost:1883\"\n            client_id: \"cafe\"\n        }\n";
+    let receiving = "    receiving: {\n        house: {\n            topics: {\n                \"stock/{sku}\": {\n                    events: [StockLow]\n                }\n            }\n        }\n    }\n";
+    let low = (
+        "domains/cafe/events/stock_low.jadpo",
+        "/// A product is running out.\ntype StockLow = Event {\n    sku: Text {\n        max_length: 40\n    }\n}\n",
+    );
+    let application = |kiosk: &str| {
+        app(&format!("{receiving}{}", declared(kiosk, NATIVE)), house).replace(
+            "application {",
+            "use cafe/events { StockLow }\n\napplication {",
+        )
+    };
+    assert_eq!(
+        problems_with(&application(WASM), &[low]),
+        [
+            "app.jadpo deployable.target_unsupported: `kiosk` can't reach `house` on Workers, which holds no session open between invocations"
+        ]
+    );
+    assert_eq!(problems_with(&application(NATIVE), &[low]), CLEAN);
+}
+
 #[test]
 fn a_cloudflare_queue_is_refused_in_a_native_deployable_that_publishes_to_it() {
     let queue = "        partner_queue: {\n            driver: Driver.cloudflare_queues\n            queue: \"stock-events\"\n        }\n";

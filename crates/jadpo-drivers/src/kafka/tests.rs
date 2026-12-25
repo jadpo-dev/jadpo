@@ -146,6 +146,7 @@ fn published(id: &str) -> Published {
         type_name: "topic.event".into(),
         body: format!(r#"{{"id":"{id}","type":"topic.event","data":{{}}}}"#),
         traceparent: Some("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01".into()),
+        expires_at: None,
     }
 }
 

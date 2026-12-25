@@ -262,16 +262,33 @@ impl Serving {
         })
     }
 
-    /// Holds each device's socket the program reaches until the host
-    /// begins to shut down (area 11, "The WebSocket driver"; chunk WS4):
+    /// Holds each device's socket and MQTT session the program reaches
+    /// until the host begins to shut down (area 11, "The WebSocket
+    /// driver"; chunk WS4):
     /// what a native server runs on its first worker beside its tick.
     /// `None` when it reaches none.
     pub fn hold_sockets(&self) -> Option<LocalFuture<'static, ()>> {
         let program = self.program();
-        jadpo_std::connections::sockets(program.plan().connections).next()?;
+        let connections = program.plan().connections;
+        let sockets = jadpo_std::connections::sockets(connections)
+            .next()
+            .is_some();
+        // And each MQTT broker's session (area 11, "The MQTT driver";
+        // chunk WS5).
+        let brokers = jadpo_std::connections::brokers(connections)
+            .next()
+            .is_some();
+        if !sockets && !brokers {
+            return None;
+        }
         let host = Rc::clone(&self.host);
         Some(Box::pin(async move {
-            crate::sockets::hold(program.as_ref(), host.as_ref()).await;
+            crate::program::race::join_all(vec![
+                Box::pin(crate::sockets::hold(program.as_ref(), host.as_ref()))
+                    as LocalFuture<'_, ()>,
+                Box::pin(crate::brokers::hold(program.as_ref(), host.as_ref())),
+            ])
+            .await;
         }))
     }
 

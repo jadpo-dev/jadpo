@@ -261,24 +261,43 @@ fn is_word(word: &str) -> bool {
 }
 
 /// `syntax.unexpected_token` for a quoted key anywhere but an acceptance's
-/// `changes:` (Richard, 2026-10-30): elsewhere a member's name is a name.
+/// `changes:` (Richard, 2026-10-30) and an MQTT connection's topic filters
+/// and topics, `receiving: { <connection>: { topics: { "…": } } }` and
+/// `publishing:`'s alike in `app.jadpo` (area 11, "The MQTT driver"; chunk
+/// WS5): elsewhere a member's name is a name.
 pub fn quoted_keys(db: &dyn Db, file: File) -> Vec<Diagnostic> {
     let path = file.path(db);
-    let allowed = is_acceptance(path);
+    let acceptance = is_acceptance(path);
+    let application = path == "app.jadpo";
     let root = jadpo_db::parse(db, file).syntax();
     root.descendants()
         .filter_map(ast::MemberKey::cast)
         .filter_map(|key| key.string_token())
         .filter(|token| {
+            // The keys of the members enclosing the quoted one, nearest
+            // first.
+            let around: Vec<String> = token
+                .parent_ancestors()
+                .filter(|node| node.kind() == SyntaxKind::MEMBER)
+                .skip(1)
+                .take(3)
+                .filter_map(ast::Member::cast)
+                .map(|member| {
+                    member
+                        .member_key()
+                        .map(|key| key.syntax().text().to_string())
+                        .unwrap_or_default()
+                })
+                .collect();
+            let around: Vec<&str> = around.iter().map(String::as_str).collect();
             // In an acceptance, only an entry of `changes:` may be quoted.
-            !allowed
-                || !token
-                    .parent_ancestors()
-                    .filter(|node| node.kind() == SyntaxKind::MEMBER)
-                    .nth(1)
-                    .and_then(ast::Member::cast)
-                    .and_then(|member| member.member_key())
-                    .is_some_and(|key| key.syntax().text() == "changes")
+            let change = acceptance && around.first() == Some(&"changes");
+            let topic = application
+                && matches!(
+                    around.as_slice(),
+                    ["topics", _, "receiving" | "publishing"]
+                );
+            !change && !topic
         })
         .map(|token| {
             Diagnostic::new(
@@ -286,7 +305,7 @@ pub fn quoted_keys(db: &dyn Db, file: File) -> Vec<Diagnostic> {
                 "Expected a member, found a string",
             )
             .at(token_span(path, &token), "expected `name: value`")
-            .reason("Inside braces, each line holds one member, written `name: value`; only an acceptance's `changes:` names a subject in quotes.")
+            .reason("Inside braces, each line holds one member, written `name: value`; only an acceptance's `changes:` names a subject in quotes, and an MQTT connection's `topics:` in `app.jadpo` a topic.")
             .next("Write this line as `name: value`")
         })
         .collect()

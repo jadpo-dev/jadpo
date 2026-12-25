@@ -892,6 +892,14 @@ pub trait Host {
     fn channel_sent(&self, sent: &[crate::channel::Sent]) {
         let _ = sent;
     }
+
+    /// The session of the MQTT connection `connection` (area 11, "The MQTT
+    /// driver"; chunk WS5): a native host's driver, or a test's. `None` on
+    /// a host that holds no session, as `jadpo dev`'s.
+    fn broker(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::brokers::Broker>> {
+        let _ = connection;
+        None
+    }
 }
 
 /// A host borrowed is the host: what a wrapper such as
@@ -1035,6 +1043,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn channel_sent(&self, sent: &[crate::channel::Sent]) {
         (**self).channel_sent(sent);
+    }
+
+    fn broker(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::brokers::Broker>> {
+        (**self).broker(connection)
     }
 }
 

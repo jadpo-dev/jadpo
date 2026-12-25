@@ -477,7 +477,7 @@ async fn retried(
         .query_once(
             RETRIED,
             &[
-                SqlValue::Text(queue.connection.clone()),
+                SqlValue::Text(queue.parked_as()),
                 SqlValue::Int8(RETRIED_PER_TICK),
             ],
         )
@@ -714,6 +714,21 @@ pub async fn take(
     ctx: &mut Ctx<'_>,
     body: &str,
 ) -> Taken {
+    take_claimed(executor, queue, ctx, body, None).await
+}
+
+/// [`take`], its event claimed by `claim` in place of its id when one is
+/// given: a statement in the same transaction that returns a row when the
+/// event is to be kept and none for a repeat, as an MQTT broker's message
+/// without an id of its own is told apart by its packet id and digest
+/// (chunk WS5).
+pub async fn take_claimed(
+    executor: &dyn Executor,
+    queue: &QueuePlan,
+    ctx: &mut Ctx<'_>,
+    body: &str,
+    claim: Option<(&str, Vec<SqlValue>)>,
+) -> Taken {
     let Some(events) = executor.plan().events() else {
         return Taken::Left(StoreError::Fault("a program with no events".into()));
     };
@@ -800,7 +815,13 @@ pub async fn take(
         event: &event.key,
         connection: None,
     };
-    match keep(executor, &kept, ctx, &id, value, payload).await {
+    let kept = match claim {
+        Some(claim) => {
+            crate::webhooks::keep_claimed(executor, &kept, ctx, claim, value, payload).await
+        }
+        None => keep(executor, &kept, ctx, &id, value, payload).await,
+    };
+    match kept {
         Ok(Some(deliveries)) => Taken::Kept(deliveries),
         Ok(None) => Taken::Repeat,
         // The store refused the statement itself, as it would every time
@@ -810,6 +831,26 @@ pub async fn take(
         Err(StoreError::Statement(_)) => parked.park(ctx, UNREADABLE).await,
         Err(error) => Taken::Left(error),
     }
+}
+
+/// Parks `body`, a message of `queue` that can't be read, for `reason`,
+/// as it shows as text: an MQTT payload over 64 KiB, or one that isn't
+/// the JSON object its filter reads (chunk WS5).
+pub async fn park_as(
+    queue: &QueuePlan,
+    ctx: &mut Ctx<'_>,
+    body: &str,
+    reason: &'static str,
+) -> Taken {
+    Parked {
+        queue,
+        body,
+        event: None,
+        message_id: None,
+        problems: Vec::new(),
+    }
+    .park(ctx, reason)
+    .await
 }
 
 /// Parks a binary frame a device's socket sent `queue` (chunk WS4): no
@@ -947,7 +988,7 @@ impl Parked<'_> {
                 PARK,
                 &[
                     SqlValue::Uuid(id),
-                    SqlValue::Text(self.queue.connection.clone()),
+                    SqlValue::Text(self.queue.parked_as()),
                     SqlValue::Text(digest),
                     SqlValue::Text(self.body.to_string()),
                     SqlValue::Text(reason.to_string()),

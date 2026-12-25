@@ -141,6 +141,7 @@ mod tests {
             type_name: "parcel.packed".into(),
             body: jadpo_std::publishing::body("0b9c", "parcel.packed", "{\"label\":\"a\"}"),
             traceparent: Some("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01".into()),
+            expires_at: None,
         }
     }
 

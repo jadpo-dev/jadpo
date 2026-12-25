@@ -366,6 +366,23 @@ pub(crate) fn plan(
             // Read on the tick through the consumer group (chunk L2g).
             SourceModel::Kafka => QueueSource::Kafka,
             SourceModel::WebSocket => QueueSource::WebSocket,
+            // Each topic filter a queue of its own, the fields its levels
+            // and a bare payload give each event read from the graph
+            // (chunk WS5).
+            SourceModel::Mqtt(filter) => {
+                let names = crate::mqtt::named(&filter.filter, filter.payload_field.as_deref());
+                QueueSource::Mqtt(Box::new(jadpo_std::mqtt::FilterPlan {
+                    filter: filter.filter.clone(),
+                    qos: filter.qos,
+                    retained: filter.retained,
+                    payload_field: filter.payload_field.clone(),
+                    given: queue
+                        .events
+                        .iter()
+                        .map(|event| crate::mqtt::given(db, project, &event.key, &names))
+                        .collect(),
+                }))
+            }
         };
         out.queues.push(QueuePlan {
             connection: queue.connection.clone(),
