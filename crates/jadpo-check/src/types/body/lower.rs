@@ -556,6 +556,7 @@ impl Lower<'_> {
                     | Callee::Webhooks { .. }
                     | Callee::Batch(_)
                     | Callee::Files { .. }
+                    | Callee::Matter { .. }
                     | Callee::Provider { .. }
                     | Callee::PackageAction { .. }
                     | Callee::Pdf { .. }
@@ -1692,6 +1693,10 @@ impl Lower<'_> {
                 connection: connection.clone(),
                 op: *op,
             },
+            Reach::Devices(connection, op) => Callee::Matter {
+                connection: connection.clone(),
+                op: *op,
+            },
             Reach::Provider {
                 connection,
                 action: Some(action),
@@ -2174,6 +2179,7 @@ impl Lower<'_> {
             | Reach::Webhooks { .. }
             | Reach::Batch(_)
             | Reach::Files(..)
+            | Reach::Devices(..)
             | Reach::Provider { .. }
             | Reach::GrantDisconnect(_)
             | Reach::AdvanceClock

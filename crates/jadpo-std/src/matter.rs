@@ -129,6 +129,69 @@ impl Standing {
 /// is 1.
 pub const FIRST_DEVICE_NODE_ID: i64 = 2;
 
+/// A call on a Matter connection's devices, `home.devices.<op>` (area 11,
+/// "Pairing Matter devices" and "Devices and endpoints"; chunk MT3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DevicesOp {
+    /// `pair(code, label:)`: starts pairing a device, giving its
+    /// `Matter.PairingId` straight away.
+    Pair,
+    /// `get(device_id)`: the device's record, failing `device_gone`.
+    Get,
+    /// `list()`: a page of the fabric's devices, newest first.
+    List,
+    /// `remove(device_id, forget:)`: takes the device off the fabric.
+    Remove,
+}
+
+impl DevicesOp {
+    pub const ALL: [DevicesOp; 4] = [
+        DevicesOp::Pair,
+        DevicesOp::Get,
+        DevicesOp::List,
+        DevicesOp::Remove,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            DevicesOp::Pair => "pair",
+            DevicesOp::Get => "get",
+            DevicesOp::List => "list",
+            DevicesOp::Remove => "remove",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<DevicesOp> {
+        DevicesOp::ALL.into_iter().find(|op| op.name() == name)
+    }
+
+    /// Whether it changes the fabric: an outside call that changes
+    /// something, which a `GET` route never makes.
+    pub fn changes(self) -> bool {
+        matches!(self, DevicesOp::Pair | DevicesOp::Remove)
+    }
+}
+
+/// The group of calls on the connection a device's calls are in:
+/// `home.devices`.
+pub const DEVICES: &str = "devices";
+
+/// The types and events the controller's calls give (area 11).
+pub const DEVICE: &str = "Matter.Device";
+pub const DEVICE_ID: &str = "Matter.DeviceId";
+pub const DEVICE_LABEL: &str = "Matter.DeviceLabel";
+pub const PAIRING_ID: &str = "Matter.PairingId";
+pub const REMOVAL_REASON: &str = "Matter.RemovalReason";
+pub const PAIRING_REFUSAL: &str = "Matter.PairingRefusal";
+pub const ENDPOINT: &str = "Matter.Endpoint";
+pub const DEVICE_ADDED: &str = "Matter.DeviceAdded";
+pub const PAIRING_FAILED: &str = "Matter.PairingFailed";
+pub const DEVICE_CHANGED: &str = "Matter.DeviceChanged";
+pub const DEVICE_REMOVED: &str = "Matter.DeviceRemoved";
+
+/// How many devices one page of `home.devices.list()` holds.
+pub const PAGE_SIZE: usize = 100;
+
 #[cfg(test)]
 mod tests {
     use super::*;

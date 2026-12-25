@@ -30,9 +30,10 @@ pub fn is_lazy(path: &str) -> bool {
 }
 
 /// The built-in `Matter` package's files the app's code names (area 19,
-/// "Matter types"; chunk MT4): the controller's types once it writes
-/// `Matter.` at all, and a cluster's once it writes `Matter.<Cluster>`, so
-/// an app that names no Matter type compiles none.
+/// "Matter types"; chunk MT4): the controller's types and events, and
+/// each cluster's types, whose `Feature` a `Matter.Device` lists, once it
+/// writes `Matter.` at all, and a cluster's events once it writes
+/// `Matter.<Cluster>`, so an app that names no Matter type compiles none.
 fn matter_reached(db: &dyn Db, project: Project, out: &mut BTreeSet<String>) {
     let waiting: BTreeSet<&str> = project
         .lazy(db)
@@ -62,7 +63,17 @@ fn matter_reached(db: &dyn Db, project: Project, out: &mut BTreeSet<String>) {
             if head.text() != "Matter" || dot.kind() != SyntaxKind::DOT {
                 continue;
             }
-            out.insert(format!("{}/types.jadpo", crate::MATTER_ROOT));
+            // The controller's own types and events, and each cluster's
+            // types, whose `Feature` a device's record lists (chunk MT3).
+            for file in ["types.jadpo", "events.jadpo"] {
+                out.insert(format!("{}/{file}", crate::MATTER_ROOT));
+            }
+            for known in jadpo_std_data::matter::model::CLUSTERS {
+                let path = format!("{}/{}/types.jadpo", crate::MATTER_ROOT, known.snake);
+                if waiting.contains(path.as_str()) {
+                    out.insert(path);
+                }
+            }
             let cluster = crate::to_snake(member.text());
             for file in ["types.jadpo", "events.jadpo"] {
                 let path = format!("{}/{cluster}/{file}", crate::MATTER_ROOT);

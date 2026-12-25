@@ -503,10 +503,18 @@ impl Names<'_> {
                     // `Matter.Fabric` is built in, never the `Matter`
                     // package's (area 19, "Matter types").
                     let joined: Vec<String> = names.iter().map(text).collect();
-                    let packaged = names.len() > 1
-                        && self.table.is_package(&text(first))
-                        && jadpo_std::Builtin::from_name(&joined.join(".")).is_none();
-                    if packaged {
+                    // Nor is `Matter.SetupCode`, a secret value (chunk MT3),
+                    // which names no declaration to look up.
+                    let builtin = names.len() > 1 && builtin_dotted(&joined.join("."));
+                    if builtin && want == Want::Failure {
+                        out.push(not_a_failure(
+                            &joined.join("."),
+                            "a built-in type",
+                            self.span(first),
+                        ));
+                    } else if builtin {
+                        // Nothing to look up.
+                    } else if names.len() > 1 && self.table.is_package(&text(first)) {
                         if let Some(Through::Package(via, taken)) = self.through(&names, out)
                             && let Some(member) = names.get(taken)
                         {
@@ -552,7 +560,7 @@ impl Names<'_> {
                         .collect();
                     // It is one even while the built-in `Matter` package's
                     // types are compiled, which never declare it (area 19).
-                    if jadpo_std::Builtin::from_name(&joined.join(".")).is_some() {
+                    if builtin_dotted(&joined.join(".")) {
                         if want == Want::Failure {
                             out.push(not_a_failure(
                                 &joined.join("."),
@@ -1378,6 +1386,12 @@ impl Names<'_> {
         let Some(first) = names.first() else {
             return;
         };
+        // A type built into Jadpo under `Matter.`, as `text.parse`'s `as:`
+        // names it (chunk MT3).
+        let joined: Vec<String> = names.iter().map(text).collect();
+        if names.len() > 1 && builtin_dotted(&joined.join(".")) {
+            return;
+        }
         if self.table.is_package(&text(first)) && names.len() > 1 {
             if let Some(Through::Package(via, taken)) = self.through(names, out)
                 && let Some(member) = names.get(taken)
@@ -2371,4 +2385,12 @@ fn version_unneeded(code: &str, member: Option<&str>, span: Span) -> Diagnostic 
     ))
     .next(format!("Write `{bare}`"))
     .edit(span, "")
+}
+
+/// Whether a dotted name is a type built into Jadpo under a host of its
+/// own, never the `Matter` package's: `Matter.Fabric`, and the secret
+/// value `Matter.SetupCode` (area 19, "Matter types"; chunk MT3).
+fn builtin_dotted(joined: &str) -> bool {
+    jadpo_std::Builtin::from_name(joined).is_some()
+        || jadpo_std::standard::standard_type(joined).is_some()
 }

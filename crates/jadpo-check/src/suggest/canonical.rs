@@ -386,6 +386,11 @@ impl<'a> Canon<'a> {
             }
             Callee::Batch(op) => format!("batches.{}", op.name()),
             Callee::Files { connection, op } => format!("{connection}.{}", op.name()),
+            Callee::Matter { connection, op } => format!(
+                "{connection}.{}.{}",
+                jadpo_std::matter::DEVICES,
+                op.name()
+            ),
             Callee::Pdf { .. } => "documents.pdf".into(),
             Callee::AdvanceClock => "clock.advance".into(),
             Callee::Telemetry(jadpo_std::telemetry::Recording::Note { .. }) => {

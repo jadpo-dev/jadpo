@@ -907,6 +907,9 @@ pub enum Validator {
     SecretText,
     /// Six to eight digits ([`security`], chunk 5.5r3).
     OneTimeCode,
+    /// A Matter device's pairing code, its digits or its QR code's text
+    /// ([`security`], chunk MT3).
+    MatterSetupCode,
     /// A SHA-256 digest's 32 bytes ([`security`], chunk 5.5r3).
     Hash,
     /// An HMAC-SHA-256 tag's 32 bytes ([`security`], chunk 5.5r3).
@@ -979,6 +982,7 @@ impl Validator {
             Validator::TotpSecret => security::is_totp_secret(text),
             Validator::SecretText => security::is_secret_text(text),
             Validator::OneTimeCode => security::is_one_time_code(text),
+            Validator::MatterSetupCode => crate::matter::setup_code::is_setup_code(text),
             // A type built on `Bytes`: its canonical text, its Base64,
             // holding bytes that pass (chunk 5.5r3).
             Validator::Hash | Validator::Hmac | Validator::EncryptedValue => {
@@ -2135,6 +2139,7 @@ pub const STANDARD_TYPES: &[StandardType] = &[
             ("1000 kg", "1,000 kg"),
         ],
     ),
+    security::MATTER_SETUP_CODE_ENTRY,
     records::MODEL_ID_ENTRY,
     // An amount in a currency's minor units (area 19, "Money and
     // payments"): its JSON is the amount and the code, as
@@ -3251,7 +3256,7 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(names, sorted);
-        assert_eq!(names.len(), 260, "the 260 standard types built so far");
+        assert_eq!(names.len(), 261, "the 261 standard types built so far");
     }
 
     #[test]

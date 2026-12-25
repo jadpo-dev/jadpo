@@ -70,12 +70,18 @@ fn written(part: jadpo_std::Part) -> jadpo_check::types::TypeRef {
 fn every_stub_agrees_with_its_data_entry() {
     let stubs = jadpo_check::standard_stubs();
     let names: Vec<&str> = stubs.keys().map(String::as_str).collect();
-    let entries: Vec<&str> = STANDARD_TYPES.iter().map(|entry| entry.name).collect();
+    // A type under a host of its own, `Matter.SetupCode`, has no stub: a
+    // stub declares a bare name (chunk MT3).
+    let entries: Vec<&str> = STANDARD_TYPES
+        .iter()
+        .map(|entry| entry.name)
+        .filter(|name| !name.contains('.'))
+        .collect();
     assert_eq!(
         names, entries,
         "a stub for every entry, an entry for every stub"
     );
-    for entry in STANDARD_TYPES {
+    for entry in STANDARD_TYPES.iter().filter(|entry| !entry.name.contains('.')) {
         let StandardStub {
             base,
             arguments,

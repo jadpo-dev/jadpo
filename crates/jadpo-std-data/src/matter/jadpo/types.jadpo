@@ -131,3 +131,106 @@ public type Status = Enum {
         value: Int
     }
 }
+
+/// The optional features of each cluster Jadpo knows on one endpoint, by cluster: empty for a cluster the endpoint hasn't, or has with none of them.
+public type Features = Object {
+    /// OnOff's.
+    on_off: Set<Matter.OnOff.Feature>
+    /// LevelControl's.
+    level_control: Set<Matter.LevelControl.Feature>
+    /// PowerSource's.
+    power_source: Set<Matter.PowerSource.Feature>
+    /// ElectricalPowerMeasurement's.
+    electrical_power_measurement: Set<Matter.ElectricalPowerMeasurement.Feature>
+    /// ElectricalEnergyMeasurement's.
+    electrical_energy_measurement: Set<Matter.ElectricalEnergyMeasurement.Feature>
+    /// PowerTopology's.
+    power_topology: Set<Matter.PowerTopology.Feature>
+    /// Thermostat's.
+    thermostat: Set<Matter.Thermostat.Feature>
+    /// ThermostatUserInterfaceConfiguration's.
+    thermostat_user_interface_configuration: Set<Matter.ThermostatUserInterfaceConfiguration.Feature>
+    /// TemperatureMeasurement's.
+    temperature_measurement: Set<Matter.TemperatureMeasurement.Feature>
+    /// RelativeHumidityMeasurement's.
+    relative_humidity_measurement: Set<Matter.RelativeHumidityMeasurement.Feature>
+}
+
+/// One part of a device, as its record lists it.
+public type DeviceEndpoint = Object {
+    /// The address a command to it goes to.
+    endpoint: Endpoint
+    /// What it is, as the device says.
+    device_types: List<DeviceType>
+    /// The groups of features it has.
+    clusters: List<Cluster>
+    /// The optional features of each.
+    features: Features
+}
+
+/// A device on the fabric, as Jadpo keeps its record (area 11, "Devices and endpoints").
+public type Device = Object {
+    /// Jadpo's id for it, never reused.
+    id: DeviceId
+    /// Its node id on the fabric.
+    node_id: NodeId
+    /// The name it was paired with.
+    label: DeviceLabel?
+    /// Its maker, as the device says.
+    vendor_id: VendorId
+    /// Its maker's name, as the device says.
+    vendor_name: Text?
+    /// Its product, as the device says.
+    product_id: ProductId
+    /// Its product's name, as the device says.
+    product_name: Text?
+    /// Its serial number, when it gives one.
+    serial_number: Text?
+    /// Its unique id, when it gives one.
+    unique_id: Text?
+    /// The version its software reports.
+    software_version: Text?
+    /// Its parts.
+    endpoints: List<DeviceEndpoint>
+    /// How it is reached.
+    network: Network
+    /// Whose certificate it proved it is with.
+    attestation: Attestation
+    /// When it joined the fabric.
+    paired_at: Instant
+}
+
+/// A pairing's id, given as `home.devices.pair` starts it.
+public type PairingId = Uuid {}
+
+/// Why a pairing didn't finish.
+public type PairingRefusal = Enum {
+    /// No device with the code's discriminator answered on the network.
+    not_found
+    /// A device answered, and the passcode didn't open a session.
+    wrong_code
+    /// It failed a check of its attestation.
+    attestation
+    /// Its certificates are a test authority's, and the connection doesn't allow test devices.
+    test_device
+    /// Its certificate is on the CSA's list of revoked ones.
+    revoked
+    /// It needs Wi-Fi or Thread credentials the connection doesn't have.
+    no_network
+    /// The device refused a step, as its status said.
+    refused
+    /// It stopped answering.
+    timed_out
+    /// The server stopped while pairing.
+    interrupted
+}
+
+/// Why a device left the fabric.
+public type RemovalReason = Enum {
+    /// It forgot the fabric when told to.
+    removed
+    /// It couldn't be reached, and Jadpo forgot it: it holds the fabric until it is reset.
+    forgotten
+    /// It no longer held the fabric: it was reset, or another app removed this one.
+    left
+}

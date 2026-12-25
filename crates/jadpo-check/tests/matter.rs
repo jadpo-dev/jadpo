@@ -256,3 +256,169 @@ fn the_network_report_lists_the_local_network() {
         report.markdown
     );
 }
+
+// ---------------------------------------------------------------------
+// The devices on the fabric (area 11, "Pairing Matter devices" and
+// "Devices and endpoints"; chunk MT3).
+
+const DEVICE_MISSING: &str = "/// The device isn't on the fabric.\ntype DeviceMissing = Failure {\n    kind: FailureKind.not_found\n    message: \"That device isn't paired.\"\n}\n";
+
+const DEVICE_AWAY: &str = "/// The device didn't answer.\ntype DeviceAway = Failure {\n    kind: FailureKind.unavailable\n    message: \"That device didn't answer.\"\n}\n";
+
+const DEVICE_PAIRING: &str = "/// What a person typed to pair a device.\ntype DevicePairing = Object {\n    /// The pairing code the device or its app shows.\n    code: Matter.SetupCode\n    /// What to call it.\n    label: Matter.DeviceLabel?\n}\n";
+
+const ADD_DEVICE: &str = "use app { home }\nuse lighting/types { DevicePairing }\n\n/// Starts pairing the device whose code a person typed.\naction add_device(pairing: DevicePairing) -> Matter.PairingId {\n    return home.devices.pair(pairing.code, label: pairing.label)\n}\n";
+
+const SHOW_DEVICE: &str = "use app { home }\nuse lighting/failures { DeviceMissing }\n\n/// One device on the fabric.\naction show_device(device_id: Matter.DeviceId) fails DeviceMissing -> Matter.Device {\n    return attempt home.devices.get(device_id) {\n        device_gone: DeviceMissing\n    }\n}\n";
+
+const LIST_DEVICES: &str = "use app { home }\n\n/// The devices on the fabric, newest first.\naction list_devices() -> Page<Matter.Device> {\n    return home.devices.list()\n}\n";
+
+const REMOVE_DEVICE: &str = "use app { home }\nuse lighting/failures { DeviceAway, DeviceMissing }\n\n/// Takes a device off the fabric.\naction remove_device(device_id: Matter.DeviceId) fails DeviceMissing, DeviceAway -> Matter.RemovalReason {\n    return attempt home.devices.remove(device_id) {\n        device_gone: DeviceMissing\n        unreachable: DeviceAway\n    }\n}\n";
+
+const FORGET_DEVICE: &str = "use app { home }\nuse lighting/failures { DeviceMissing }\n\n/// Takes a device off the fabric, reached or not.\naction forget_device(device_id: Matter.DeviceId) fails DeviceMissing -> Matter.RemovalReason {\n    return attempt home.devices.remove(device_id, forget: true) {\n        device_gone: DeviceMissing\n    }\n}\n";
+
+/// The app's problems with `extra` files beside the devices' actions.
+fn device_problems(extra: &[(&str, &str)]) -> Vec<String> {
+    let app = format!(
+        "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n"
+    );
+    let mut files = vec![
+        ("app.jadpo", app.as_str()),
+        ("config.jadpo", CONFIG),
+        ("domains/lighting/entities/lamp.jadpo", LAMP),
+        ("domains/lighting/failures/device_missing.jadpo", DEVICE_MISSING),
+        ("domains/lighting/failures/device_away.jadpo", DEVICE_AWAY),
+        ("domains/lighting/types/device_pairing.jadpo", DEVICE_PAIRING),
+    ];
+    files.extend_from_slice(extra);
+    support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| {
+            ![
+                "layout.unused_declaration",
+                "layout.unknown_location",
+                "import.unused",
+                "config.unused",
+                "policy.",
+                "route.",
+                "type.primitive_signature",
+            ]
+            .iter()
+            .any(|rule| problem.contains(&format!(" {rule}")))
+                && !problem.contains(" migration.")
+                && !problem.contains(" record.")
+        })
+        .collect()
+}
+
+#[test]
+fn an_action_pairs_reads_lists_and_removes_devices() {
+    let problems = device_problems(&[
+        ("domains/lighting/actions/add_device.jadpo", ADD_DEVICE),
+        ("domains/lighting/actions/show_device.jadpo", SHOW_DEVICE),
+        ("domains/lighting/actions/list_devices.jadpo", LIST_DEVICES),
+        ("domains/lighting/actions/remove_device.jadpo", REMOVE_DEVICE),
+        ("domains/lighting/actions/forget_device.jadpo", FORGET_DEVICE),
+    ]);
+    assert_eq!(problems, Vec::<String>::new());
+}
+
+#[test]
+fn a_device_call_is_checked_as_an_outside_call() {
+    let cases: [(&str, &str, &str); 6] = [
+        (
+            "domains/lighting/actions/show_device.jadpo",
+            "use app { home }\n\n/// One device.\naction show_device(device_id: Matter.DeviceId) -> Matter.Device {\n    return home.devices.get(device_id)\n}\n",
+            "failure.attempt_required: `home.devices.get(...)` can fail at runtime, and nothing handles it",
+        ),
+        (
+            "domains/lighting/actions/remove_device.jadpo",
+            "use app { home }\nuse lighting/failures { DeviceMissing }\n\n/// Takes a device off.\naction remove_device(device_id: Matter.DeviceId) fails DeviceMissing -> Matter.RemovalReason {\n    return attempt home.devices.remove(device_id) {\n        device_gone: DeviceMissing\n    }\n}\n",
+            "failure.rule_unmapped: `home.devices.remove(...)` can fail on `unreachable`",
+        ),
+        (
+            "domains/lighting/actions/add_device.jadpo",
+            "use app { home }\n\n/// Pairs from a label.\naction add_device(label: Matter.DeviceLabel) -> Matter.PairingId {\n    return home.devices.pair(label)\n}\n",
+            "type.mismatch:",
+        ),
+        (
+            "domains/lighting/functions/pairing.jadpo",
+            "use app { home }\nuse lighting/types { DevicePairing }\n\n/// Pairs from a function.\nfunction pairing(pairing: DevicePairing) -> Matter.PairingId {\n    return home.devices.pair(pairing.code)\n}\n",
+            "effect.function_persistence: A function can't call `home.devices.pair`",
+        ),
+        (
+            "domains/lighting/actions/list_devices.jadpo",
+            "use app { home }\n\n/// Lists devices.\naction list_devices() -> Page<Matter.Device> {\n    return home.devices.list(10)\n}\n",
+            "type.argument_count: `home.devices.list`",
+        ),
+        (
+            "domains/lighting/actions/scan.jadpo",
+            "use app { home }\n\n/// Scans.\naction scan() -> Page<Matter.Device> {\n    return home.devices.scan()\n}\n",
+            "semantic.unknown_callee: `home.devices` has no `scan`",
+        ),
+    ];
+    for (path, text, expected) in cases {
+        let problems = device_problems(&[(path, text)]);
+        assert!(
+            problems.iter().any(|problem| problem.contains(expected)),
+            "{expected}\n{problems:#?}"
+        );
+    }
+}
+
+#[test]
+fn only_the_listed_domains_call_the_devices() {
+    let problems = device_problems(&[(
+        "domains/billing/actions/list_devices.jadpo",
+        "use app { home }\n\n/// Lists devices.\naction list_devices() -> Page<Matter.Device> {\n    return home.devices.list()\n}\n",
+    )]);
+    assert!(
+        problems.iter().any(|problem| problem.contains(
+            "connection.domain_not_listed: `billing` calls `home`, whose `domains:` doesn't list it"
+        )),
+        "{problems:#?}"
+    );
+}
+
+#[test]
+fn a_setup_code_is_a_secret_value() {
+    // It never goes into an event, a response or a log.
+    let problems = device_problems(&[(
+        "domains/lighting/events/code_typed.jadpo",
+        "/// A pairing code was typed.\ntype CodeTyped = Event {\n    code: Matter.SetupCode\n}\n",
+    )]);
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains(" type.secret_exposed:")),
+        "{problems:#?}"
+    );
+}
+
+#[test]
+fn code_never_makes_an_endpoint() {
+    let problems = device_problems(&[(
+        "domains/lighting/functions/endpoint.jadpo",
+        "/// Makes an endpoint.\nfunction endpoint(device_id: Matter.DeviceId) -> Matter.Endpoint {\n    return Matter.Endpoint {\n        device_id: device_id\n        number: 1\n    }\n}\n",
+    )]);
+    assert!(
+        problems.iter().any(|problem| problem.contains(
+            "type.matter_endpoint_made: Only Jadpo makes a `Matter.Endpoint`"
+        )),
+        "{problems:#?}"
+    );
+}
+
+#[test]
+fn a_request_never_carries_an_endpoint() {
+    let problems = device_problems(&[(
+        "domains/lighting/types/aim.jadpo",
+        "/// Where to aim a light.\ntype Aim = Input {\n    /// The light's part.\n    endpoint: Matter.Endpoint\n}\n",
+    )]);
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains(" type.matter_endpoint_made:")),
+        "{problems:#?}"
+    );
+}

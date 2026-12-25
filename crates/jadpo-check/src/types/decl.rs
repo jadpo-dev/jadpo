@@ -1086,6 +1086,16 @@ impl Decls<'_> {
                         self.password_hash_field(base, host, name, &value);
                         continue;
                     }
+                    // Only Jadpo makes a `Matter.Endpoint`, so no request
+                    // carries one (area 11; chunk MT3).
+                    if base == FieldsBase::Input
+                        && holds_endpoint(self.table, &declared, &mut Vec::new())
+                    {
+                        let span = self.span(value.syntax());
+                        self.out
+                            .push(endpoint_taken(&format!("`{host}.{name}`"), "a request", span));
+                        continue;
+                    }
                     // Only the runtime builds a batch type, so no request
                     // carries one (area 12; chunk 6.6b).
                     if base == FieldsBase::Input
@@ -3557,6 +3567,60 @@ pub(crate) fn contents_taken(what: &str, held: &str, span: Span) -> Diagnostic {
     .at(span, "a `FileContents`")
     .reason("Only `store.read` builds a `FileContents`, from the bytes a store kept, so no answer or message can be read as one, and reading it would always fail.")
     .next("Declare the bytes as `Bytes`, and keep them with `put`")
+}
+
+/// Whether a value of `ty` holds a `Matter.Endpoint`, however deep, where
+/// a request, a setting or a constant would carry it (area 11).
+pub(crate) fn holds_endpoint(table: &dyn TypeView, ty: &Ty, seen: &mut Vec<String>) -> bool {
+    match ty {
+        Ty::Opaque(_, args) => args.iter().any(|arg| holds_endpoint(table, arg, seen)),
+        Ty::List(inner) | Ty::Set(inner) | Ty::Nullable(inner) => holds_endpoint(table, inner, seen),
+        Ty::Map(key, value) => holds_endpoint(table, key, seen) || holds_endpoint(table, value, seen),
+        Ty::Field(host, path) => {
+            let at = format!("{host}.{}", path.join("."));
+            if seen.contains(&at) {
+                return false;
+            }
+            seen.push(at);
+            table
+                .field(host, path)
+                .map(|field| field.declared.clone())
+                .is_some_and(|declared| holds_endpoint(table, &declared, seen))
+        }
+        Ty::Named(name) if name == jadpo_std::matter::ENDPOINT => true,
+        Ty::Named(name) => {
+            if seen.contains(name) {
+                return false;
+            }
+            seen.push(name.clone());
+            match table.def(name) {
+                Some(super::table::Def::Scalar { parent, .. }) => holds_endpoint(table, parent, seen),
+                Some(super::table::Def::Fields { fields, .. }) => fields
+                    .iter()
+                    .any(|field| holds_endpoint(table, &field.declared, seen)),
+                Some(super::table::Def::Enum { variants }) => variants
+                    .iter()
+                    .flat_map(|variant| variant.fields.iter().flatten())
+                    .any(|field| holds_endpoint(table, &field.declared, seen)),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// `type.matter_endpoint_made`: `what`, read from `from` (a request, a
+/// setting or a constant), at `span`, holds a `Matter.Endpoint`.
+pub(crate) fn endpoint_taken(what: &str, from: &str, span: Span) -> Diagnostic {
+    Diagnostic::new(
+        &rule::TYPE_MATTER_ENDPOINT_MADE,
+        format!("{what} holds a `Matter.Endpoint`, which {from} never carries"),
+    )
+    .at(span, "a `Matter.Endpoint`")
+    .reason(format!(
+        "Only Jadpo makes a `Matter.Endpoint`, for each part of a device it paired, so a command can only reach a device the app's records name; one {from} gave could point a command at any device on the fabric."
+    ))
+    .next("Take the id of the record that keeps the endpoint, or the device's `Matter.DeviceId`, and read the endpoint from it")
 }
 
 /// `type.batch_input`: `what`, an `Input`'s field or a route's

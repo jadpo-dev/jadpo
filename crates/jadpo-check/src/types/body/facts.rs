@@ -71,6 +71,9 @@ pub(crate) enum Reach {
     /// `store.put(bytes, type)` or `store.read(file)` through the `files`
     /// connection it names (area 16; chunk 6.4b).
     Files(String, jadpo_std::files::FilesOp),
+    /// `home.devices.pair`, `get`, `list` or `remove` on the Matter
+    /// connection it names (area 11; chunk MT3).
+    Devices(String, jadpo_std::matter::DevicesOp),
     /// `connection.resource.operation(input)` (area 11, "Calling"; chunk
     /// 7.2c): the connection, the operation (`bookings.create`) and the
     /// package failures it answers with.

@@ -311,6 +311,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "Certificate",
             "TotpSecret",
             "OneTimeCode",
+            "Matter.SetupCode",
             "ApiKey",
             "SecretText",
             "BearerToken",

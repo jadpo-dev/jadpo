@@ -209,6 +209,7 @@ impl Body<'_> {
                 | Reach::Webhooks { .. }
                 | Reach::Batch(_)
                 | Reach::Files(..)
+                | Reach::Devices(..)
                 | Reach::AdvanceClock
                 | Reach::SocketSend
                 | Reach::SocketClose
@@ -411,6 +412,42 @@ impl Body<'_> {
                 .next(format!(
                     "Write `attempt {written}(...) {{ {first}: SomeFailure }}`, mapping each condition to an `invalid_value` failure, or `invalid:` for all of them{}",
                     settle_by(breakable)
+                ))
+            }
+            // A device's call (area 11; chunk MT3): whether the device is
+            // still on the fabric, and answers, shows only when it runs.
+            Fallible::Construction(breakable)
+                if matches!(
+                    self.facts.reaches.get(&node_key(call.syntax())),
+                    Some(Reach::Devices(..))
+                ) =>
+            {
+                let arms: Vec<String> = breakable
+                    .iter()
+                    .map(|key| format!("{key}: SomeFailure"))
+                    .collect();
+                let kinds: Vec<String> = breakable
+                    .iter()
+                    .map(|key| {
+                        format!(
+                            "`{key}:` a `{}` failure",
+                            super::devices::condition_kind(key).unwrap_or("unavailable")
+                        )
+                    })
+                    .collect();
+                Diagnostic::new(
+                    &rule::FAILURE_ATTEMPT_REQUIRED,
+                    format!("`{written}(...)` can fail at runtime, and nothing handles it"),
+                )
+                .at(span, "reaches a device")
+                .reason(format!(
+                    "{}, which only shows when the program runs, so the call can fail.",
+                    super::devices::conditions_clause(breakable)
+                ))
+                .next(format!(
+                    "Write `attempt {written}(...) {{ {} }}`, naming {}",
+                    arms.join("  "),
+                    crate::and_list(&kinds)
                 ))
             }
             // A model asked (area 21; chunk 5.5v3): how it answers is only
@@ -1057,6 +1094,17 @@ impl Body<'_> {
                 let word = jadpo_std::RuleKey::StorageFull.word();
                 vec![(word, word.to_string())]
             }
+            // A device gone from the fabric, or one that doesn't answer
+            // (area 11; chunk MT3): the conditions its call recorded.
+            Some(Reach::Devices(..)) => match self.facts.constructions.get(&node_key(call.syntax()))
+            {
+                Some(Fallible::Construction(conditions)) => conditions
+                    .iter()
+                    .filter_map(|word| jadpo_std::RuleKey::from_word(word))
+                    .map(|condition| (condition.word(), condition.word().to_string()))
+                    .collect(),
+                _ => Vec::new(),
+            },
             // How a model answers (area 21, chunk 5.5v3).
             Some(Reach::Generate { .. }) => super::generate::CONDITIONS
                 .iter()
@@ -1376,7 +1424,9 @@ impl Body<'_> {
                 self.leave(failure, span.clone(), "mapped here");
                 // A store with no room for a file isn't the value's fault
                 // (area 16, chunk 6.4b).
-                let kind = if arm.key == jadpo_std::RuleKey::StorageFull.word() || generates {
+                let kind = if let Some(kind) = super::devices::condition_kind(&arm.key) {
+                    kind
+                } else if arm.key == jadpo_std::RuleKey::StorageFull.word() || generates {
                     "unavailable"
                 } else {
                     "invalid_value"
@@ -1439,6 +1489,16 @@ impl Body<'_> {
         let full = jadpo_std::RuleKey::StorageFull.word();
         if invalid.is_some() && uncovered.iter().any(|key| key == full) {
             self.rule_unmapped(attempt, &[full.to_string()], rules, written, span);
+            return mapped;
+        }
+        // Nor is a device gone, or one that doesn't answer (chunk MT3).
+        let devices: Vec<String> = uncovered
+            .iter()
+            .filter(|key| super::devices::condition_kind(key).is_some())
+            .cloned()
+            .collect();
+        if !devices.is_empty() {
+            self.rule_unmapped(attempt, &devices, rules, written, span);
             return mapped;
         }
         if generates && let Some(arm) = invalid {
@@ -1573,6 +1633,47 @@ impl Body<'_> {
         span: Span,
     ) {
         self.flow.open = true;
+        // A device's call (area 11; chunk MT3): each condition a failure
+        // of the app's of its own kind.
+        if let Some(Expr::CallExpr(call)) = attempt.expr()
+            && matches!(
+                self.facts.reaches.get(&node_key(call.syntax())),
+                Some(Reach::Devices(..))
+            )
+        {
+            let listed: Vec<String> = uncovered.iter().map(|key| format!("`{key}`")).collect();
+            let arms: Vec<String> = uncovered
+                .iter()
+                .map(|key| {
+                    format!(
+                        "`{key}: SomeFailure`, naming a `{}` failure",
+                        super::devices::condition_kind(key).unwrap_or("unavailable")
+                    )
+                })
+                .collect();
+            let next = if attempt.member_list().is_some() {
+                format!("Add {} to the block after `{written}`", crate::and_list(&arms))
+            } else {
+                format!("Add a block after `{written}`: {}", crate::and_list(&arms))
+            };
+            self.out.push(
+                Diagnostic::new(
+                    &rule::FAILURE_RULE_UNMAPPED,
+                    format!(
+                        "`{written}` can fail on {}, and nothing maps {}",
+                        crate::and_list(&listed),
+                        if listed.len() == 1 { "it" } else { "them" }
+                    ),
+                )
+                .at(span, "can fail at runtime")
+                .reason(format!(
+                    "{}, which only shows when the program runs; each needs an arm naming the failure the caller gets, and `invalid:`, which covers a value's broken rules, covers none of them.",
+                    super::devices::conditions_clause(uncovered)
+                ))
+                .next(next),
+            );
+            return;
+        }
         // How a model answers (area 21, "The `ai` capability"; chunk
         // 5.5v3): each condition an `unavailable` failure of the app's.
         if let Some(Expr::CallExpr(call)) = attempt.expr()
@@ -1872,7 +1973,13 @@ impl Body<'_> {
                 "an update by `id` the stored value refuses"
             }
             "conflict" => "a write the store refuses because of the records already there",
+            "not_found" if condition == jadpo_std::RuleKey::DeviceGone.word() => {
+                "a device no longer on the fabric"
+            }
             "not_found" => "a read that finds nothing",
+            "unavailable" if condition == jadpo_std::RuleKey::Unreachable.word() => {
+                "a device that doesn't answer"
+            }
             "unavailable" if condition == jadpo_std::RuleKey::StorageFull.word() => {
                 "a store with no room for what is put in it"
             }

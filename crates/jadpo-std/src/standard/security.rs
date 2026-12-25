@@ -81,13 +81,16 @@ pub const ONE_TIME_CODE: &str = "OneTimeCode";
 pub const PASSWORD_POLICY: &str = "PasswordPolicy";
 /// `WebAuthnCredential` (area 19, chunk 5.5r3).
 pub const WEB_AUTHN_CREDENTIAL: &str = "WebAuthnCredential";
+/// `Matter.SetupCode` (area 11, "Pairing a device"; chunk MT3).
+pub const MATTER_SETUP_CODE: &str = "Matter.SetupCode";
 
 /// The secret values (area 19, "Secret values", chunk 5.5r2): never in a
 /// response, an `Output`, a failure, an event, an email, a message,
 /// `json.write` or a log, compared in constant time, and redacted
 /// wherever a value is shown to a person.
-/// `OneTimeCode` joined them in chunk 5.5r3.
-pub const SECRET_VALUES: [&str; 7] = [
+/// `OneTimeCode` joined them in chunk 5.5r3, and a Matter device's
+/// pairing code, `Matter.SetupCode`, in chunk MT3.
+pub const SECRET_VALUES: [&str; 8] = [
     PASSWORD,
     API_KEY,
     BEARER_TOKEN,
@@ -95,6 +98,7 @@ pub const SECRET_VALUES: [&str; 7] = [
     SECRET_TEXT,
     JWT,
     ONE_TIME_CODE,
+    MATTER_SETUP_CODE,
 ];
 
 /// The secret value standard type named `name`, as the static name the
@@ -385,6 +389,46 @@ pub const ONE_TIME_CODE_ENTRY: StandardType = secret_entry(
         settings: "",
     },
 );
+
+/// A Matter device's pairing code (area 11, "Pairing a device"; chunk
+/// MT3): its 11 or 21 digits, as a device or an app shows them, with any
+/// spaces and dashes, or its QR code's text, `MT:` and Base-38, checked
+/// as Matter's setup payload is ([`crate::matter::setup_code`]). A secret
+/// value: it goes no further than the pairing it starts.
+/// The release `Matter.SetupCode` ships in: the first after 0.9.0.
+pub const MATTER_SETUP_CODE_RELEASE: &str = "0.10.0";
+
+pub const MATTER_SETUP_CODE_ENTRY: StandardType = StandardType {
+    release: MATTER_SETUP_CODE_RELEASE,
+    ..secret_entry(
+    MATTER_SETUP_CODE,
+    r"MT:[0-9A-Z.\-]{19,}|[0-9][0-9 \-]{10,40}",
+    Validator::MatterSetupCode,
+    Examples {
+        // The CSA's own examples: a manual code written plain and
+        // grouped, a 21-digit one with its vendor and product, and a QR
+        // code's text.
+        valid: &[
+            ("34970112332", "<redacted Matter.SetupCode>"),
+            ("3497-011-2332", "<redacted Matter.SetupCode>"),
+            ("749701123365521327694", "<redacted Matter.SetupCode>"),
+            ("MT:Y.K9042C00KA0648G00", "<redacted Matter.SetupCode>"),
+        ],
+        format: None,
+        // A mistyped digit, too few digits, a QR code's text cut short,
+        // letters, nothing at all.
+        malformed: &[
+            "34970112333",
+            "3497011233",
+            "MT:Y.K9042C00",
+            "pairing",
+            "",
+        ],
+        of: None,
+        settings: "",
+    },
+    )
+};
 
 /// The longest a `Jwt` is, in characters, so reading and checking one
 /// never works through an unbounded token: 8 KiB, twice the 4 KiB a
@@ -1664,6 +1708,7 @@ mod tests {
             SECRET_TEXT_ENTRY,
             JWT_ENTRY,
             ONE_TIME_CODE_ENTRY,
+            MATTER_SETUP_CODE_ENTRY,
         ] {
             assert_eq!(secret_value(entry.name), Some(entry.name));
             for (valid, _) in entry.examples.valid {
