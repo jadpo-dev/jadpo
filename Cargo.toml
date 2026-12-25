@@ -26,6 +26,7 @@ runtime = [
     "jadpo-drivers",
     "jadpo-host-native",
     "jadpo-host-workers",
+    "jadpo-matter",
 ]
 tooling = [
     "jadpo-term",
@@ -43,7 +44,7 @@ tooling = [
 # jadpo-host-workers is built for wasm32 there, and natively too, where
 # its bindings to Workers' JavaScript compile but are never called.
 [workspace.metadata.targets]
-native_only = ["jadpo-host-native"]
+native_only = ["jadpo-host-native", "jadpo-matter"]
 
 [workspace.package]
 version = "0.9.0"
@@ -77,6 +78,7 @@ jadpo-codegen = { path = "crates/jadpo-codegen" }
 jadpo-cldr = { path = "crates/jadpo-cldr" }
 jadpo-registry = { path = "crates/jadpo-registry" }
 jadpo-verifier = { path = "crates/jadpo-verifier" }
+jadpo-matter = { path = "crates/jadpo-matter" }
 rowan = "=0.16.1"
 ungrammar = "=1.16.1"
 serde_json = "1"
@@ -330,6 +332,39 @@ sigstore-trust-root = { version = "=0.15.1", default-features = false }
 sigstore-crypto = { version = "=0.15.1", default-features = false }
 sigstore-types = { version = "=0.15.1", default-features = false }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+# The Matter controller (area 11, "Matter devices"; jadpo-matter only,
+# chunk MT1 on): the CSA's own Rust stack, project-chip/rs-matter,
+# Apache-2.0, every crate of it pinned to one release, 0.5.1, which
+# follows Matter 1.6. It is wrapped behind Jadpo's own types in a
+# native-only crate so it can be replaced. MT1 takes its certificate
+# encoding (`rs-matter-cert`: the Matter TLV form of the fabric's root,
+# intermediate and operational certificates, signed over their X.509
+# form) and its RustCrypto back end (`rs-matter-crypto`, over the `p256`
+# and `sha2` above); no OpenSSL or mbedTLS. Default features off, so no
+# Bluetooth (BlueZ) or D-Bus is linked.
+rs-matter-cert = { version = "=0.5.1", default-features = false, features = ["std", "log"] }
+rs-matter-crypto = { version = "=0.5.1", default-features = false, features = ["std", "rustcrypto", "log"] }
+rs-matter-tlv = { version = "=0.5.1", default-features = false, features = ["std", "log"] }
+rs-matter-utils = { version = "=0.5.1", default-features = false, features = ["std", "log"] }
+# The generator rs-matter-crypto's back end draws from (jadpo-matter only):
+# rand_core 0.10's traits, which `getrandom`'s `sys_rng` gives the
+# operating system's generator through.
+rand_core = { version = "=0.10.1", default-features = false }
+# Wipes each copy of a fabric's private keys and group key when it is
+# dropped (jadpo-matter only): RustCrypto's, already in the lock under the
+# ciphers above.
+zeroize = { version = "=1.9.1", default-features = false, features = ["alloc"] }
+# The fabric setting's text (jadpo-matter only): RustCrypto's
+# constant-time Base64url, already in the lock under the PEM readers, so
+# decoding the keys a setting holds takes the same time whatever they are.
+base64ct = { version = "=1.8.3", default-features = false, features = ["alloc"] }
+# An independent reader of Matter's certificate format (jadpo-matter's
+# tests only, a dev-dependency): phunapps/matter-rust's `matter-cert`,
+# Apache-2.0, a second implementation that parses Matter TLV
+# certificates and validates a chain, written without rs-matter, so the
+# fabric `jadpo matter fabric new` makes is checked by code Jadpo's
+# generator doesn't share.
+matter-cert = { version = "=0.3.2", default-features = false }
 # TLS for the native host (jadpo-host-native only; chunk 8.1b): the one
 # stack every connection a deployable makes is secured with, rustls, so no
 # OpenSSL on the request path. Its cryptography is aws-lc-rs (AWS-LC, the
