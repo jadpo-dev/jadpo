@@ -76,6 +76,7 @@ mod js;
 pub mod opening;
 mod queues;
 mod ratelimit;
+pub mod sockets;
 mod streamed;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -319,6 +320,11 @@ impl WorkersHost {
     /// The invocation's places for connections being opened.
     pub fn opening(&self) -> &Rc<Opening> {
         &self.opening
+    }
+
+    /// The Worker's bindings.
+    pub(crate) fn env(&self) -> &JsValue {
+        &self.env
     }
 
     /// Counts rate limits in `store`, the one `rate_limits:` names: in
@@ -632,6 +638,23 @@ impl Host for WorkersHost {
             }
             isolate_limits().allow(key, limit, now)
         })
+    }
+
+    /// Each message an action sent, once it committed, handed to the
+    /// Durable Object holding its channel's key, those to one object
+    /// together, in the invocation's `waitUntil` (area 7, "Where it runs";
+    /// chunk WS3): a Worker serving no `WEBSOCKET` route has no binding to
+    /// them, and sends nothing.
+    fn channel_sent(&self, sent: &[jadpo_runtime::channel::Sent]) {
+        let Some(ctx) = &self.ctx else {
+            return;
+        };
+        let Some(namespace) = sockets::namespace(&self.env) else {
+            return;
+        };
+        for delivered in sockets::deliver(&namespace, sent) {
+            let _ = ctx.wait_until(&delivered);
+        }
     }
 
     /// The isolate's looking set ([`isolate_slots`]), which every

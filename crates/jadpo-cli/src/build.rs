@@ -352,6 +352,7 @@ pub fn build(call: &Call) -> Reply {
                     jadpo_std::connections::queue_producers(plan.connections())
                         .cloned()
                         .collect();
+                let sockets = workers::holds_sockets(&plan);
                 let module = format!("{out}/{name}.wasm");
                 let wrangler = format!("{out}/{}", workers::WRANGLER);
                 let (bytes, gzip) = (bound.wasm.len(), gzipped(&bound.wasm));
@@ -360,7 +361,7 @@ pub fn build(call: &Call) -> Reply {
                     (format!("{out}/{name}.js"), bound.js.into_bytes()),
                     (
                         format!("{out}/{}", workers::SHIM),
-                        workers::shim(name).into_bytes(),
+                        workers::shim(name, sockets).into_bytes(),
                     ),
                     (
                         wrangler.clone(),
@@ -406,6 +407,9 @@ pub fn build(call: &Call) -> Reply {
                             // And the queues it publishes to, where its
                             // deliveries run (chunk J5).
                             producers: &producers,
+                            // Its sockets' Durable Objects, for a Worker
+                            // serving a `WEBSOCKET` route (chunk WS3).
+                            sockets,
                         })
                         .into_bytes(),
                     ),

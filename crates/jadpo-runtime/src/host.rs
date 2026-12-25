@@ -893,6 +893,15 @@ pub trait Host {
         None
     }
 
+    /// Hands on what an action sent to channels, once it has committed
+    /// (area 7, "Where it runs"; chunk WS3): on Workers, each message to
+    /// the Durable Object holding its channel's key, in `waitUntil`. A host
+    /// whose sockets hear the events store's `NOTIFY`, as a native
+    /// server's do, does nothing here.
+    fn channel_sent(&self, sent: &[crate::channel::Sent]) {
+        let _ = sent;
+    }
+
     /// The session of the MQTT connection `connection` (area 11, "The MQTT
     /// driver"; chunk WS5): a native host's driver, or a test's. `None` on
     /// a host that holds no session, as `jadpo dev`'s.
@@ -1043,6 +1052,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn socket(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::sockets::Socket>> {
         (**self).socket(connection)
+    }
+
+    fn channel_sent(&self, sent: &[crate::channel::Sent]) {
+        (**self).channel_sent(sent);
     }
 
     fn broker(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::brokers::Broker>> {

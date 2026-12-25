@@ -1915,7 +1915,7 @@ as `run:` does: with the caller signed in at the upgrade as
 
 `closed:` is best effort. A server that crashes, is killed or loses its
 machine runs no `closed:` for its sockets, and nor does a Durable Object
-that is lost. A field it sets can then say a client is connected when it
+that is lost, or that a deploy restarts while it is awake. A field it sets can then say a client is connected when it
 isn't, until the client comes back:
 
 - **The next `opened:` corrects it.** When the device reconnects, its new
@@ -1987,7 +1987,12 @@ The client keeps the socket alive. It sends a message, a WebSocket ping
 or `{"type": "ping"}` at least every 60 seconds, and Jadpo closes a socket
 it has heard nothing from for 90 seconds. Jadpo sends no pings of its own,
 so a socket held on Workers costs nothing while it is quiet. A browser
-can't send a WebSocket ping, so a page sends `{"type": "ping"}`.
+can't send a WebSocket ping, so a page sends `{"type": "ping"}`, as the
+generated TypeScript client does every 30 seconds.
+
+On Workers, Cloudflare answers a WebSocket ping itself and doesn't tell
+Jadpo, so there a ping doesn't count: a client served on Workers sends
+`{"type": "ping"}` or a message.
 
 ### Closing
 
@@ -2013,16 +2018,29 @@ finishes, and its reply isn't sent.
 Jadpo queues each socket's outgoing messages. When a client reads so
 slowly that its queue holds more than 1 MiB, Jadpo closes the socket with
 1013 rather than drop a message quietly or hold the server's memory. The
-client reconnects and reads what it missed from the app's records.
+client reconnects and reads what it missed from the app's records. On
+Workers, Cloudflare queues what is sent and doesn't say how much is
+waiting, so there Jadpo closes no socket with 1013.
 
 ### Deploys and restarts
 
 Natively, a server told to stop accepts no new socket, lets each running
 message's action finish, and closes every socket with 1001 within its
 10-second drain, running each one's `closed:`; one not finished when the
-drain ends is lost, as on a crash. On Workers a deploy closes the sockets too. Either way
-the client reconnects, waiting longer after each failed try, and a
-channel's messages sent while it was away aren't sent again. A device
+drain ends is lost, as on a crash.
+
+On Workers, a deploy leaves a socket open while its Durable Object is
+hibernating, and the object runs the new version from the next time it
+wakes. An object that is awake when the deploy comes keeps running the
+old version until it hibernates or Cloudflare's wait for it ends, after
+5 minutes by default, and then Cloudflare restarts it on the new
+version, dropping its sockets with no close frame (the client sees
+1006). Their `closed:` doesn't run, as on a crash. (Cloudflare's
+documentation, checked 2026-12-25.)
+
+When a socket is closed or dropped, the client reconnects, waiting longer
+after each failed try, and a channel's messages sent while it was away
+aren't sent again. A device
 that must not miss a command reads the commands it missed when it
 reconnects, from a query, so keep them as records.
 
@@ -2035,23 +2053,34 @@ reconnects, from a query, so keep them as records.
   PostgreSQL's `NOTIFY` in the action's own transaction, so it is sent
   only if the action commits, and each server passes it to its own
   sockets. The server holding a socket runs its `opened:` and `closed:`.
-- **On Workers**, each channel's key is a Durable Object that holds its
-  sockets with Cloudflare's WebSocket hibernation, so a quiet socket costs
-  no running time. The upgrade is handed to the object for the key the
-  route subscribes to, and a channel's message is handed to it once the
-  action commits. Its `{"type": "ping"}` is answered by Cloudflare without
-  waking the object, and the once-a-minute check is the object's alarm.
-  `jadpo build` exports the object's class from the Worker's shim, and
-  writes its `durable_objects` binding and the `migrations` entry that
-  creates it, a SQLite-backed class, into the Wrangler file. The object
-  runs each socket's `opened:` as it accepts the socket, and its
-  `closed:` from its close handler, or from its alarm for a socket closed
-  for silence, waking from hibernation to do so. Whether a deploy lets
-  the old object run its close handler is Cloudflare's to say (to check
-  against its documentation when this is built); where it doesn't, no
-  `closed:` runs, as on a crash.
-  How many sockets one object holds is Cloudflare's limit (to check
-  against its documentation when this is built).
+- **On Workers**, each channel's key has a SQLite-backed Durable Object,
+  named after the channel and the key, that holds its sockets with
+  Cloudflare's WebSocket hibernation, so a quiet socket costs no running
+  time. A socket whose route subscribes to nothing has an object of its
+  own. The Worker checks the upgrade as it checks any request, then hands
+  it to the object, which accepts the socket and answers 101. The object
+  runs each socket's `opened:` before it answers, and runs its messages,
+  its checks and its `closed:` as each wakes it. Once an action commits,
+  each message it sent to a channel is handed to that key's object in
+  `waitUntil`. A Worker hands messages only to its own objects, so a
+  socket it holds hears what its own actions send and not what another
+  deployable's do. On PostgreSQL the message is also sent with `NOTIFY`,
+  as natively, for any native server of the app. Cloudflare answers
+  `{"type":"ping"}`, written exactly so, without waking the object, and
+  the object's alarm runs each minute's checks and closes a socket after
+  90 seconds of silence.
+
+  One object holds at most 32,768 sockets, Cloudflare's limit for
+  hibernation, and fewer if their messages use up its CPU or memory.
+  Past that limit an upgrade answers 503 `unavailable` with
+  `Retry-After`. The object keeps each socket's upgrade with the socket,
+  in what Cloudflare keeps for it through hibernation, 16 KiB at most: an
+  upgrade whose headers don't fit answers 400 `invalid_request`. (Both
+  limits are from Cloudflare's documentation, checked 2026-12-25.)
+  `jadpo build` exports the object's class, `JadpoSockets`, from the
+  Worker's shim, and writes the class's `durable_objects` binding and the
+  `migrations` entry that creates it into the Wrangler file ([The Wrangler
+  file](14-tooling.md#the-wrangler-file)).
 - **In `jadpo dev`**, sockets are served beside the routes, and the
   request timeline shows each message as a request of its own.
 
@@ -2375,9 +2404,8 @@ test "a lamp's socket hears its own commands" {
 }
 ```
 
-Not built yet: sockets on Workers, which are `toolchain.not_built_yet`
-where they are written, and a route the client only listens on, with
-`subscribe:` and no `input:`, which is `toolchain.not_built_yet` too.
+Not built yet: a route the client only listens on, with `subscribe:`
+and no `input:`, which is `toolchain.not_built_yet` where it is written.
 
 ## Health
 <!-- topic: health -->
@@ -3752,7 +3780,7 @@ where an app uses it.
 | A TypeScript client | Built: `jadpo client ts` writes a client from an API's document, and `jadpo check` finds one in the same repository out of date or edited ([A TypeScript client](#a-typescript-client)). Ids aren't typed per entity: every id is a `string`. |
 | WebSocket routes | Built: `WEBSOCKET` entries, their checks (`route.websocket_invalid`), the upgrade signed in and held to policy, each message's action and its reply or failure, the `opened:` and `closed:` actions, repeats by `id`, the checks each minute, the limits and close codes, the drain, OpenAPI's `x-jadpo-websocket`, the record and `socket { }` in tests, natively, interpreted and compiled, and in `jadpo dev` ([WebSockets](#websockets)). A socket's channel, `subscribe:`, `.received` and a refusal to hear it are [Channels](12-jobs-and-events.md#channels)' row. |
 | Sockets the client only listens on | Not built yet: a `WEBSOCKET` route with `subscribe:` and no `input:`, `toolchain.not_built_yet` ([What a WebSocket route holds](#what-a-websocket-route-holds)). |
-| WebSockets on Workers | Not built yet: a Durable Object for each channel's key, holding its sockets with hibernation, running their `opened:` and `closed:`, its alarm and the Wrangler file's binding ([Where it runs](#where-it-runs)). |
+| WebSockets on Workers | Built: a SQLite-backed Durable Object for each channel's key, by name, holding its sockets with hibernation, the upgrade handed to it, `{"type":"ping"}` answered by its auto-response, the minute's checks and the silence closing from its alarm, `opened:` and `closed:` run in it, a channel's messages handed to it in `waitUntil` once the action commits, and the Wrangler file's `durable_objects` binding and `migrations` entry ([Where it runs](#where-it-runs)). |
 | Typed sockets in the TypeScript client | Built: `jadpo client ts` writes a socket for each `WEBSOCKET` route, typed by its input, its reply and its channel's message, which sends each message with an `id` and resolves with its reply or failure, calls back for each channel message, pings every 30 seconds and opens again after a drop, but not after 1008 ([OpenAPI, the record and the client](#openapi-the-record-and-the-client)). |
 | Actions as tools for agents | Built: a `tools` declaration serves actions and queries as MCP tools at `<prefix>/mcp`, signed in by OAuth tokens issued for the endpoint, with protected-resource metadata, self-registering clients and clients named by a metadata document, per-client limits and the `mcp.tool_called` log, interpreted and compiled ([Actions as tools for agents](#actions-as-tools-for-agents)). |
 
