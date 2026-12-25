@@ -649,7 +649,10 @@ pub fn matter_clash(word: &str, span: Span) -> Diagnostic {
 pub fn matter_names(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if project.layout(db) == Layout::Project
-        && symbols(db, project).domains.iter().any(|domain| domain == "matter")
+        && symbols(db, project)
+            .domains
+            .iter()
+            .any(|domain| domain == "matter")
         && let Some(first) = first_file(db, project, "matter")
     {
         out.push(matter_clash("domain", crate::tree::file_span(first)));

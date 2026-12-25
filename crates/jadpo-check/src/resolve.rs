@@ -500,7 +500,12 @@ impl Names<'_> {
                     return;
                 }
                 if let Some(first) = names.first() {
-                    let packaged = names.len() > 1 && self.table.is_package(&text(first));
+                    // `Matter.Fabric` is built in, never the `Matter`
+                    // package's (area 19, "Matter types").
+                    let joined: Vec<String> = names.iter().map(text).collect();
+                    let packaged = names.len() > 1
+                        && self.table.is_package(&text(first))
+                        && jadpo_std::Builtin::from_name(&joined.join(".")).is_none();
                     if packaged {
                         if let Some(Through::Package(via, taken)) = self.through(&names, out)
                             && let Some(member) = names.get(taken)
@@ -545,9 +550,9 @@ impl Names<'_> {
                         .chain(rest.iter())
                         .map(text)
                         .collect();
-                    if !self.table.is_package(&text(&first))
-                        && jadpo_std::Builtin::from_name(&joined.join(".")).is_some()
-                    {
+                    // It is one even while the built-in `Matter` package's
+                    // types are compiled, which never declare it (area 19).
+                    if jadpo_std::Builtin::from_name(&joined.join(".")).is_some() {
                         if want == Want::Failure {
                             out.push(not_a_failure(
                                 &joined.join("."),

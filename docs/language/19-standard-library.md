@@ -14305,13 +14305,6 @@ type Matter = Text {
 ```
 
 ```text output
-error: Package `Matter`'s name is already taken
- --> @jadpo/matter/types.jadpo
-  reason: A package's name joins the names of the app's domains and libraries, which are unique among themselves, and two packages never share a name in code, so `Matter.` means one thing; it is already type `Matter` in `main.jadpo`.
-  next: Rename the app's own declaration with `jadpo rename` first, then install the package (human)
-  rule: package.name_taken
-  help: https://jadpo.dev/docs/errors/package.name_taken
-
 error: `Matter` is the name of Jadpo's Matter types
  --> main.jadpo:2:6
   |
@@ -14322,7 +14315,7 @@ error: `Matter` is the name of Jadpo's Matter types
   rule: type.standard_clash
   help: https://jadpo.dev/docs/errors/type.standard_clash
 
-check failed: 2 errors, 1 file
+check failed: 1 error, 1 file
 ```
 
 - **The controller's own types** are under `Matter.` directly:
@@ -14486,7 +14479,7 @@ what Jadpo took from each, is in the
 | Feature | Status |
 |---|---|
 | Everything on this page not listed below | Built |
-| [Matter types](#matter-types) | Built: the `Matter.` types generated from Matter 1.6's data model for the clusters and device types it lists, their values as quantities, `Duration`, `Percentage` and enums with `other`, `make.` for a cluster's state and a `jadpo help` page for each. `Matter.Device`, `Matter.SetupCode` and the device events come with the controller ([What is built: Integrations](11-integrations.md#what-is-built)) |
+| [Matter types](#matter-types) | Built: the `Matter.` types generated from Matter 1.6's data model for the clusters and device types it lists, their values as quantities, `Duration`, `Percentage` and enums with `other`, `make.` for a cluster's state and a `jadpo help` page for each. |
 | A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Built: the migration converts each one where it is and rewrites the value in place ([Swap to the standard type](#swap-to-the-standard-type)) |
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Built: each stored text is read by the standard type's own reader, with no `backfill:` to write ([Swap to the standard type](#swap-to-the-standard-type)) |
 | A backfill of a new required amount of money | Built: worked out in Jadpo, filling both its columns, with the amount `jadpo migrate new` suggests where the type fixes the currency ([Storing money](#storing-money)) |

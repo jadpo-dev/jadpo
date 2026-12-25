@@ -266,13 +266,7 @@ pub fn help(name: &str) -> Reply {
             Json::array(declared.members.iter().map(|member| {
                 Json::object([
                     ("name", Json::from(member.name.as_str())),
-                    (
-                        "type",
-                        member
-                            .ty
-                            .as_deref()
-                            .map_or(Json::Null, Json::from),
-                    ),
+                    ("type", member.ty.as_deref().map_or(Json::Null, Json::from)),
                     ("meaning", Json::from(member.doc.as_str())),
                     (
                         "notes",
@@ -298,7 +292,10 @@ mod tests {
         let all = declared();
         assert!(all.len() > 100, "{} types", all.len());
         for declared in &all {
-            assert_eq!(find(&declared.name).as_deref(), Some(declared.name.as_str()));
+            assert_eq!(
+                find(&declared.name).as_deref(),
+                Some(declared.name.as_str())
+            );
             assert!(!declared.doc.is_empty(), "{} has no meaning", declared.name);
         }
         assert_eq!(

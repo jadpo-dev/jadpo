@@ -168,9 +168,10 @@ pub fn assemble(files: &FileSet, lazily: bool) -> Assembled {
     // a project and among loose files alike.
     {
         for (path, text) in jadpo_std_data::matter::model::SOURCES {
-            assembled
-                .lazy
-                .push((format!("{}/{path}", crate::MATTER_ROOT), (*text).to_string()));
+            assembled.lazy.push((
+                format!("{}/{path}", crate::MATTER_ROOT),
+                (*text).to_string(),
+            ));
         }
     }
     // The identity registry (area 18): its lines are an input of their own,

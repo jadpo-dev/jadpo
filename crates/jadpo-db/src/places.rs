@@ -193,7 +193,11 @@ pub fn matter_at(path: &str) -> Option<(PackageHome, Folder)> {
             format!("Matter.{}", to_upper_camel(cluster)),
             format!("{MATTER_ROOT}/{cluster}"),
         ),
-        None => ("matter".to_string(), "Matter".to_string(), MATTER_ROOT.to_string()),
+        None => (
+            "matter".to_string(),
+            "Matter".to_string(),
+            MATTER_ROOT.to_string(),
+        ),
     };
     Some((
         PackageHome {

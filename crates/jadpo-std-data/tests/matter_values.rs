@@ -88,10 +88,22 @@ fn a_value_between_steps_doesnt_encode() {
 fn an_unnamed_value_decodes_as_other() {
     let thermostat = matter::cluster("Thermostat").expect("the thermostat");
     let mode = thermostat.data_type("SystemMode").expect("its system mode");
-    assert_eq!(mode.kind.decode_enum(Raw::Int(4)), Some(Variant::Named("heat")));
-    assert_eq!(mode.kind.decode_enum(Raw::Int(200)), Some(Variant::Other(200)));
-    assert_eq!(mode.kind.encode_enum(Variant::Other(200)), Some(Raw::Int(200)));
-    assert_eq!(mode.kind.encode_enum(Variant::Named("heat")), Some(Raw::Int(4)));
+    assert_eq!(
+        mode.kind.decode_enum(Raw::Int(4)),
+        Some(Variant::Named("heat"))
+    );
+    assert_eq!(
+        mode.kind.decode_enum(Raw::Int(200)),
+        Some(Variant::Other(200))
+    );
+    assert_eq!(
+        mode.kind.encode_enum(Variant::Other(200)),
+        Some(Raw::Int(200))
+    );
+    assert_eq!(
+        mode.kind.encode_enum(Variant::Named("heat")),
+        Some(Raw::Int(4))
+    );
 }
 
 #[test]

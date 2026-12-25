@@ -39,10 +39,22 @@ mod spec {
         ("LevelControl", "onOffTransitionTime", Unit::Deciseconds),
         ("LevelControl", "onTransitionTime", Unit::Deciseconds),
         ("LevelControl", "offTransitionTime", Unit::Deciseconds),
-        ("LevelControl", "MoveToLevel.transitionTime", Unit::Deciseconds),
-        ("LevelControl", "MoveToLevelWithOnOff.transitionTime", Unit::Deciseconds),
+        (
+            "LevelControl",
+            "MoveToLevel.transitionTime",
+            Unit::Deciseconds,
+        ),
+        (
+            "LevelControl",
+            "MoveToLevelWithOnOff.transitionTime",
+            Unit::Deciseconds,
+        ),
         ("LevelControl", "Step.transitionTime", Unit::Deciseconds),
-        ("LevelControl", "StepWithOnOff.transitionTime", Unit::Deciseconds),
+        (
+            "LevelControl",
+            "StepWithOnOff.transitionTime",
+            Unit::Deciseconds,
+        ),
         ("PowerSource", "wiredAssessedInputVoltage", Unit::Millivolts),
         ("PowerSource", "wiredAssessedInputFrequency", Unit::Hertz),
         ("PowerSource", "wiredAssessedCurrent", Unit::Milliamperes),
@@ -56,9 +68,17 @@ mod spec {
         ("ElectricalPowerMeasurement", "frequency", Unit::Millihertz),
         ("Thermostat", "PICoolingDemand", Unit::Percent),
         ("Thermostat", "PIHeatingDemand", Unit::Percent),
-        ("Thermostat", "localTemperatureCalibration", Unit::DeciKelvin),
+        (
+            "Thermostat",
+            "localTemperatureCalibration",
+            Unit::DeciKelvin,
+        ),
         ("Thermostat", "minSetpointDeadBand", Unit::DeciKelvin),
-        ("Thermostat", "temperatureSetpointHoldDuration", Unit::Minutes),
+        (
+            "Thermostat",
+            "temperatureSetpointHoldDuration",
+            Unit::Minutes,
+        ),
         ("Thermostat", "setpointChangeAmount", Unit::CentiKelvin),
         ("Thermostat", "occupiedSetback", Unit::DeciKelvin),
         ("Thermostat", "occupiedSetbackMin", Unit::DeciKelvin),
@@ -68,12 +88,32 @@ mod spec {
         ("Thermostat", "unoccupiedSetbackMax", Unit::DeciKelvin),
         ("Thermostat", "emergencyHeatDelta", Unit::DeciKelvin),
         ("Thermostat", "SetpointRaiseLower.amount", Unit::DeciKelvin),
-        ("Thermostat", "ScheduleTransitionStruct.transitionTime", Unit::Minutes),
+        (
+            "Thermostat",
+            "ScheduleTransitionStruct.transitionTime",
+            Unit::Minutes,
+        ),
         ("TemperatureMeasurement", "tolerance", Unit::CentiKelvin),
-        ("RelativeHumidityMeasurement", "measuredValue", Unit::CentiPercent),
-        ("RelativeHumidityMeasurement", "minMeasuredValue", Unit::CentiPercent),
-        ("RelativeHumidityMeasurement", "maxMeasuredValue", Unit::CentiPercent),
-        ("RelativeHumidityMeasurement", "tolerance", Unit::CentiPercent),
+        (
+            "RelativeHumidityMeasurement",
+            "measuredValue",
+            Unit::CentiPercent,
+        ),
+        (
+            "RelativeHumidityMeasurement",
+            "minMeasuredValue",
+            Unit::CentiPercent,
+        ),
+        (
+            "RelativeHumidityMeasurement",
+            "maxMeasuredValue",
+            Unit::CentiPercent,
+        ),
+        (
+            "RelativeHumidityMeasurement",
+            "tolerance",
+            Unit::CentiPercent,
+        ),
     ];
 
     /// Items the IDL carries that Matter 1.6 removed, and items Jadpo
@@ -188,12 +228,28 @@ mod spec {
         ("LevelControl", "MoveToLevelWithOnOff.level", "Level"),
         ("Thermostat", "activePresetHandle", "PresetHandle"),
         ("Thermostat", "activeScheduleHandle", "ScheduleHandle"),
-        ("Thermostat", "ScheduleTransitionStruct.presetHandle", "PresetHandle"),
-        ("Thermostat", "ScheduleStruct.scheduleHandle", "ScheduleHandle"),
+        (
+            "Thermostat",
+            "ScheduleTransitionStruct.presetHandle",
+            "PresetHandle",
+        ),
+        (
+            "Thermostat",
+            "ScheduleStruct.scheduleHandle",
+            "ScheduleHandle",
+        ),
         ("Thermostat", "ScheduleStruct.presetHandle", "PresetHandle"),
         ("Thermostat", "PresetStruct.presetHandle", "PresetHandle"),
-        ("Thermostat", "SetActiveScheduleRequest.scheduleHandle", "ScheduleHandle"),
-        ("Thermostat", "SetActivePresetRequest.presetHandle", "PresetHandle"),
+        (
+            "Thermostat",
+            "SetActiveScheduleRequest.scheduleHandle",
+            "ScheduleHandle",
+        ),
+        (
+            "Thermostat",
+            "SetActivePresetRequest.presetHandle",
+            "PresetHandle",
+        ),
     ];
 
     /// The bounds the specification gives a named whole number.
@@ -268,7 +324,11 @@ mod spec {
             0x0101,
             3,
             &[("OnOff", true), ("LevelControl", true)],
-            &["OnOff.lighting", "LevelControl.on_off", "LevelControl.lighting"],
+            &[
+                "OnOff.lighting",
+                "LevelControl.on_off",
+                "LevelControl.lighting",
+            ],
         ),
         (
             "on_off_plug_in_unit",
@@ -282,7 +342,11 @@ mod spec {
             0x010B,
             5,
             &[("OnOff", true), ("LevelControl", true)],
-            &["OnOff.lighting", "LevelControl.on_off", "LevelControl.lighting"],
+            &[
+                "OnOff.lighting",
+                "LevelControl.on_off",
+                "LevelControl.lighting",
+            ],
         ),
         (
             "electrical_sensor",
@@ -299,17 +363,29 @@ mod spec {
             "thermostat",
             0x0301,
             6,
-            &[("Thermostat", true), ("ThermostatUserInterfaceConfiguration", false)],
+            &[
+                ("Thermostat", true),
+                ("ThermostatUserInterfaceConfiguration", false),
+            ],
             &[],
         ),
         (
             "temperature_sensor",
             0x0302,
             3,
-            &[("TemperatureMeasurement", true), ("ThermostatUserInterfaceConfiguration", false)],
+            &[
+                ("TemperatureMeasurement", true),
+                ("ThermostatUserInterfaceConfiguration", false),
+            ],
             &[],
         ),
-        ("humidity_sensor", 0x0307, 3, &[("RelativeHumidityMeasurement", true)], &[]),
+        (
+            "humidity_sensor",
+            0x0307,
+            3,
+            &[("RelativeHumidityMeasurement", true)],
+            &[],
+        ),
         ("power_source", 0x0011, 1, &[("PowerSource", true)], &[]),
     ];
 }
@@ -422,7 +498,10 @@ fn read_idl(text: &str) -> Vec<IdlCluster> {
             continue;
         }
         if let Some(rest) = line.strip_prefix("cluster ") {
-            let (name, id) = rest.trim_end_matches(" {").split_once(" = ").expect("cluster line");
+            let (name, id) = rest
+                .trim_end_matches(" {")
+                .split_once(" = ")
+                .expect("cluster line");
             cluster = Some(IdlCluster {
                 name: name.to_string(),
                 id: id.parse().expect("cluster id"),
@@ -488,10 +567,18 @@ fn read_idl(text: &str) -> Vec<IdlCluster> {
         if opens {
             let at = |word: &str| words.iter().position(|w| *w == word);
             if let Some(i) = at("enum").or(at("bitmap")) {
-                block = Some((words[i].to_string(), words[i + 1].to_string(), String::new()));
+                block = Some((
+                    words[i].to_string(),
+                    words[i + 1].to_string(),
+                    String::new(),
+                ));
             } else if let Some(i) = at("struct") {
                 let role = if i > 0 { words[i - 1] } else { "" };
-                let role = if role == "request" || role == "response" { role } else { "" };
+                let role = if role == "request" || role == "response" {
+                    role
+                } else {
+                    ""
+                };
                 block = Some(("struct".into(), words[i + 1].to_string(), role.to_string()));
             } else if at("event").is_some() {
                 block = Some(("event".into(), String::new(), String::new()));
@@ -514,7 +601,11 @@ fn read_idl(text: &str) -> Vec<IdlCluster> {
             };
             let (name, rest) = body.split_once('(').expect("command (");
             let (request, rest) = rest.split_once(')').expect("command )");
-            let id = rest.rsplit_once(" = ").expect("command id").1.trim_end_matches(';');
+            let id = rest
+                .rsplit_once(" = ")
+                .expect("command id")
+                .1
+                .trim_end_matches(';');
             current.commands.push(IdlCommand {
                 name: name.to_string(),
                 request: (!request.is_empty()).then(|| request.to_string()),
@@ -760,7 +851,10 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
         .map(|s| s.name.as_str())
         .collect();
     let mut named: Vec<(String, Ty, String)> = Vec::new();
-    let ty_of = |field: &IdlField, path: &str, named: &mut Vec<(String, Ty, String)>| -> Option<Ty> {
+    let ty_of = |field: &IdlField,
+                 path: &str,
+                 named: &mut Vec<(String, Ty, String)>|
+     -> Option<Ty> {
         let unit = spec::UNITS
             .iter()
             .find(|(cl, item, _)| *cl == c && *item == path)
@@ -781,9 +875,7 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
                 Ty::Unit(Unit::MilliwattHours, i64::MIN.into(), i64::MAX.into())
             }
             ("voltage_mv", None) => Ty::Unit(Unit::Millivolts, i64::MIN.into(), i64::MAX.into()),
-            ("amperage_ma", None) => {
-                Ty::Unit(Unit::Milliamperes, i64::MIN.into(), i64::MAX.into())
-            }
+            ("amperage_ma", None) => Ty::Unit(Unit::Milliamperes, i64::MIN.into(), i64::MAX.into()),
             ("epoch_s", None) => Ty::Unit(Unit::EpochSeconds, 0, (1i128 << 32) - 1),
             ("systime_ms", None) => Ty::Unit(Unit::Milliseconds, 0, (1i128 << 64) - 1),
             // A reactive or apparent power or energy has no Jadpo quantity:
@@ -802,7 +894,10 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
                     }
                 } else if other.starts_with("bitmap") {
                     // A bitmap the IDL gives no bits: its number.
-                    Ty::Int(0, (1i128 << other["bitmap".len()..].parse::<u32>().ok()?) - 1)
+                    Ty::Int(
+                        0,
+                        (1i128 << other["bitmap".len()..].parse::<u32>().ok()?) - 1,
+                    )
                 } else if enums.contains(other) || structs.contains(other) {
                     if left_out(other) {
                         return None;
@@ -818,10 +913,16 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
                 }
             }
         };
-        let base = match spec::NAMED.iter().find(|(cl, item, _)| *cl == c && *item == path) {
+        let base = match spec::NAMED
+            .iter()
+            .find(|(cl, item, _)| *cl == c && *item == path)
+        {
             Some((_, _, name)) => {
                 used.mark(format!("named {c} {path}"));
-                let held = match spec::NAMED_BOUNDS.iter().find(|(cl, n, ..)| *cl == c && n == name) {
+                let held = match spec::NAMED_BOUNDS
+                    .iter()
+                    .find(|(cl, n, ..)| *cl == c && n == name)
+                {
                     Some((_, _, min, max, _)) => Ty::Int(*min, *max),
                     None => base,
                 };
@@ -843,29 +944,36 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
             }
             None => base,
         };
-        Some(if field.list { Ty::List(Box::new(base)) } else { base })
-    };
-    let item = |field: &IdlField, path: &str, named: &mut Vec<(String, Ty, String)>| -> Option<Item> {
-        if field.provisional || left_out(&field.name) {
-            return None;
-        }
-        let ty = ty_of(field, path, named)?;
-        let renamed = spec::RENAMES.iter().find(|(cl, idl, _)| *cl == c && *idl == field.name);
-        if renamed.is_some() {
-            used.mark(format!("rename {c} {}", field.name));
-        }
-        let name = renamed.map_or_else(|| word(snake(&field.name)), |(.., to)| to.to_string());
-        Some(Item {
-            name,
-            id: field.id,
-            ty,
-            nullable: field.nullable,
-            optional: field.optional,
-            writable: field.writable,
-            deprecated: deprecated(&field.name),
-            default: None,
+        Some(if field.list {
+            Ty::List(Box::new(base))
+        } else {
+            base
         })
     };
+    let item =
+        |field: &IdlField, path: &str, named: &mut Vec<(String, Ty, String)>| -> Option<Item> {
+            if field.provisional || left_out(&field.name) {
+                return None;
+            }
+            let ty = ty_of(field, path, named)?;
+            let renamed = spec::RENAMES
+                .iter()
+                .find(|(cl, idl, _)| *cl == c && *idl == field.name);
+            if renamed.is_some() {
+                used.mark(format!("rename {c} {}", field.name));
+            }
+            let name = renamed.map_or_else(|| word(snake(&field.name)), |(.., to)| to.to_string());
+            Some(Item {
+                name,
+                id: field.id,
+                ty,
+                nullable: field.nullable,
+                optional: field.optional,
+                writable: field.writable,
+                deprecated: deprecated(&field.name),
+                default: None,
+            })
+        };
     let mut attributes = Vec::new();
     for attribute in &cluster.attributes {
         if attribute.id >= 0xFFF8 {
@@ -907,7 +1015,13 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
         if stepping {
             used.mark(format!("stepping {c} {}", command.name));
         }
-        commands.push((command.id, command.name.clone(), fields, !stepping, command.doc.clone()));
+        commands.push((
+            command.id,
+            command.name.clone(),
+            fields,
+            !stepping,
+            command.doc.clone(),
+        ));
     }
     let mut types: Vec<(String, Data)> = Vec::new();
     let value_name = |data: &str, name: &str| -> String {
@@ -937,7 +1051,11 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
         types.push((
             type_name(&e.name),
             Data::Enum {
-                values: e.items.iter().map(|(n, v)| (*v, value_name(&e.name, n))).collect(),
+                values: e
+                    .items
+                    .iter()
+                    .map(|(n, v)| (*v, value_name(&e.name, n)))
+                    .collect(),
                 null,
             },
         ));
@@ -958,7 +1076,12 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
         }
         types.push((
             type_name(&b.name),
-            Data::Bitmap(b.items.iter().map(|(n, v)| (*v, value_name(&b.name, n))).collect()),
+            Data::Bitmap(
+                b.items
+                    .iter()
+                    .map(|(n, v)| (*v, value_name(&b.name, n)))
+                    .collect(),
+            ),
         ));
     }
     for s in cluster.structs.iter().filter(|s| s.role.is_empty()) {
@@ -976,15 +1099,20 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
     }
     types.sort_by(|a, b| a.0.cmp(&b.0));
     // Every name the cluster declares is its own.
-    let mut names: BTreeSet<String> =
-        ["State", "Attribute", "Feature", "Changed"].iter().map(|s| s.to_string()).collect();
+    let mut names: BTreeSet<String> = ["State", "Attribute", "Feature", "Changed"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     for name in types
         .iter()
         .map(|(n, _)| n.clone())
         .chain(commands.iter().map(|(_, n, ..)| n.clone()))
         .chain(named.iter().map(|(n, ..)| n.clone()))
     {
-        assert!(names.insert(name.clone()), "{c}: `{name}` is declared twice");
+        assert!(
+            names.insert(name.clone()),
+            "{c}: `{name}` is declared twice"
+        );
     }
     Model {
         name: c.to_string(),
@@ -1011,7 +1139,9 @@ fn rust_value(ty: &Ty) -> String {
         }
         Ty::Text(max) => format!("Value::Text {{ max: {max} }}"),
         Ty::Bytes(max) => format!("Value::Bytes {{ max: {max} }}"),
-        Ty::Named(name, of) => format!("Value::Named {{ name: {name:?}, of: &{} }}", rust_value(of)),
+        Ty::Named(name, of) => {
+            format!("Value::Named {{ name: {name:?}, of: &{} }}", rust_value(of))
+        }
         Ty::Data(name) => format!("Value::Data({name:?})"),
         Ty::Bits(name) => format!("Value::Bits({name:?})"),
         Ty::EndpointNumber => "Value::EndpointNumber".into(),
@@ -1066,7 +1196,10 @@ fn write_rust(models: &[Model]) -> String {
         let _ = writeln!(out, "        summary: {:?},", summary(&m.doc));
         out.push_str("        features: &[\n");
         for (bit, name, deprecated) in &m.features {
-            let _ = writeln!(out, "            Feature {{ bit: {bit}, name: {name:?}, deprecated: {deprecated} }},");
+            let _ = writeln!(
+                out,
+                "            Feature {{ bit: {bit}, name: {name:?}, deprecated: {deprecated} }},"
+            );
         }
         out.push_str("        ],\n        attributes: &[\n");
         for a in &m.attributes {
@@ -1103,18 +1236,23 @@ fn write_rust(models: &[Model]) -> String {
             let _ = writeln!(out, "                name: {name:?},");
             match data {
                 Data::Enum { values, null } => {
-                    out.push_str("                kind: DataKind::Enum {\n                    values: &[");
+                    out.push_str(
+                        "                kind: DataKind::Enum {\n                    values: &[",
+                    );
                     for (value, name) in values {
                         let _ = write!(out, "({value}, {name:?}), ");
                     }
                     let _ = writeln!(
                         out,
                         "],\n                    null: {},\n                }},",
-                        null.as_ref().map_or("None".into(), |(v, _)| format!("Some({v:?})"))
+                        null.as_ref()
+                            .map_or("None".into(), |(v, _)| format!("Some({v:?})"))
                     );
                 }
                 Data::Bitmap(bits) => {
-                    out.push_str("                kind: DataKind::Bitmap {\n                    bits: &[");
+                    out.push_str(
+                        "                kind: DataKind::Bitmap {\n                    bits: &[",
+                    );
                     for (mask, name) in bits {
                         let _ = write!(out, "({mask}, {name:?}), ");
                     }
@@ -1192,13 +1330,18 @@ fn unit_note(ty: &Ty) -> Option<String> {
 fn sentence(name: &str) -> String {
     let words = name.replace('_', " ");
     let mut chars = words.chars();
-    chars
-        .next()
-        .map_or(String::new(), |first| first.to_ascii_uppercase().to_string() + chars.as_str())
+    chars.next().map_or(String::new(), |first| {
+        first.to_ascii_uppercase().to_string() + chars.as_str()
+    })
 }
 
 fn attribute_summary(m: &Model, a: &Item) -> String {
-    let mut text = format!("{}, attribute 0x{:04X} of {}.", sentence(&a.name), a.id, m.name);
+    let mut text = format!(
+        "{}, attribute 0x{:04X} of {}.",
+        sentence(&a.name),
+        a.id,
+        m.name
+    );
     if let Some(note) = unit_note(&a.ty) {
         text.push(' ');
         text.push_str(&note);
@@ -1243,7 +1386,11 @@ fn write_cluster(m: &Model) -> String {
     } else {
         summary(&m.doc).trim_end_matches('.').to_string()
     };
-    let _ = writeln!(out, "/// Every attribute of the {} cluster, as a device reports it. {doc}.", m.name);
+    let _ = writeln!(
+        out,
+        "/// Every attribute of the {} cluster, as a device reports it. {doc}.",
+        m.name
+    );
     out.push_str("public type State = Object {\n");
     for a in &m.attributes {
         let mut doc = attribute_summary(m, a);
@@ -1256,13 +1403,21 @@ fn write_cluster(m: &Model) -> String {
         jadpo_field(&mut out, &doc, &a.name, &a.ty, a.nullable || a.optional);
     }
     out.push_str("}\n\n");
-    let _ = writeln!(out, "/// Each attribute of the {} cluster, as `Changed` names those a report changed.", m.name);
+    let _ = writeln!(
+        out,
+        "/// Each attribute of the {} cluster, as `Changed` names those a report changed.",
+        m.name
+    );
     out.push_str("public type Attribute = Enum {\n");
     for a in &m.attributes {
         let _ = writeln!(out, "    {}", a.name);
     }
     out.push_str("}\n\n");
-    let _ = writeln!(out, "/// The {} cluster's optional features, as an endpoint's record lists them.", m.name);
+    let _ = writeln!(
+        out,
+        "/// The {} cluster's optional features, as an endpoint's record lists them.",
+        m.name
+    );
     out.push_str("public type Feature = Enum {\n");
     for (_, name, _) in &m.features {
         let _ = writeln!(out, "    {name}");
@@ -1274,7 +1429,11 @@ fn write_cluster(m: &Model) -> String {
         } else {
             summary(doc).trim_end_matches('.').to_string()
         };
-        let _ = writeln!(out, "/// {}'s command 0x{id:02X}, as it is sent. {doc}.", m.name);
+        let _ = writeln!(
+            out,
+            "/// {}'s command 0x{id:02X}, as it is sent. {doc}.",
+            m.name
+        );
         let _ = writeln!(out, "public type {name} = Object {{");
         out.push_str("    /// The endpoint it is sent to.\n    endpoint: Matter.Endpoint\n");
         for field in fields {
@@ -1283,25 +1442,42 @@ fn write_cluster(m: &Model) -> String {
                 doc.push(' ');
                 doc.push_str(&note);
             }
-            jadpo_field(&mut out, &doc, &field.name, &field.ty, field.nullable || field.optional);
+            jadpo_field(
+                &mut out,
+                &doc,
+                &field.name,
+                &field.ty,
+                field.nullable || field.optional,
+            );
         }
         out.push_str("}\n\n");
     }
     for (name, data) in &m.types {
         match data {
             Data::Enum { values, null } => {
-                let _ = writeln!(out, "/// {}'s `{name}`: one of the values Matter 1.6 names, or `other`.", m.name);
+                let _ = writeln!(
+                    out,
+                    "/// {}'s `{name}`: one of the values Matter 1.6 names, or `other`.",
+                    m.name
+                );
                 let _ = writeln!(out, "public type {name} = Enum {{");
                 for (_, value) in values {
                     let _ = writeln!(out, "    {value}");
                 }
                 if let Some((variant, summary)) = null {
-                    let _ = writeln!(out, "    /// {summary} The device sends null for it.\n    {variant}");
+                    let _ = writeln!(
+                        out,
+                        "    /// {summary} The device sends null for it.\n    {variant}"
+                    );
                 }
                 out.push_str("    /// A value Matter 1.6 doesn't name, as a newer device may send.\n    other: {\n        value: Int\n    }\n}\n\n");
             }
             Data::Bitmap(bits) => {
-                let _ = writeln!(out, "/// A bit of {}'s `{name}`: a `Set` of them is the bitmap.", m.name);
+                let _ = writeln!(
+                    out,
+                    "/// A bit of {}'s `{name}`: a `Set` of them is the bitmap.",
+                    m.name
+                );
                 let _ = writeln!(out, "public type {name} = Enum {{");
                 for (_, value) in bits {
                     let _ = writeln!(out, "    {value}");
@@ -1317,7 +1493,13 @@ fn write_cluster(m: &Model) -> String {
                         doc.push(' ');
                         doc.push_str(&note);
                     }
-                    jadpo_field(&mut out, &doc, &field.name, &field.ty, field.nullable || field.optional);
+                    jadpo_field(
+                        &mut out,
+                        &doc,
+                        &field.name,
+                        &field.ty,
+                        field.nullable || field.optional,
+                    );
                 }
                 out.push_str("}\n\n");
             }
@@ -1328,7 +1510,11 @@ fn write_cluster(m: &Model) -> String {
         match jadpo_rules(held) {
             Some(rules) => {
                 let rules = rules.replace("\n        ", "\n    ");
-                let _ = writeln!(out, "public type {name} = {} {{\n    {rules}\n}}\n", jadpo_type(held));
+                let _ = writeln!(
+                    out,
+                    "public type {name} = {} {{\n    {rules}\n}}\n",
+                    jadpo_type(held)
+                );
             }
             None => {
                 let _ = writeln!(out, "public type {name} = {} {{}}\n", jadpo_type(held));
@@ -1347,7 +1533,11 @@ fn write_events(m: &Model) -> String {
          // data model: the {} cluster's report.\n",
         m.name
     );
-    let _ = writeln!(out, "/// A report of the {} cluster: what an endpoint's attributes now are.", m.name);
+    let _ = writeln!(
+        out,
+        "/// A report of the {} cluster: what an endpoint's attributes now are.",
+        m.name
+    );
     out.push_str(
         "public type Changed = Event {\n    /// The endpoint that reported.\n    endpoint: Matter.Endpoint\n    /// Every attribute of the cluster, as it now is.\n    state: State\n    /// Which of them this report changed.\n    changed: Set<Attribute>\n    /// When Jadpo had the report.\n    received_at: Instant\n}\n",
     );
@@ -1396,7 +1586,8 @@ fn root() -> PathBuf {
 }
 
 fn generated() -> BTreeMap<PathBuf, String> {
-    let idl = std::fs::read_to_string(root().join("matter/clusters-1.6.0.0.matter")).expect("the IDL");
+    let idl =
+        std::fs::read_to_string(root().join("matter/clusters-1.6.0.0.matter")).expect("the IDL");
     let used = Used::default();
     let mut models: Vec<Model> = read_idl(&idl).iter().map(|c| build(c, &used)).collect();
     models.sort_by_key(|m| m.id);
@@ -1433,14 +1624,26 @@ fn generated() -> BTreeMap<PathBuf, String> {
             stale.push(format!("stepping {c}.{item}"));
         }
     }
-    assert!(stale.is_empty(), "lines of `spec` that name nothing: {stale:?}");
+    assert!(
+        stale.is_empty(),
+        "lines of `spec` that name nothing: {stale:?}"
+    );
     let mut out = BTreeMap::new();
     out.insert(root().join("src/matter/model.rs"), write_rust(&models));
-    out.insert(root().join("matter/jadpo/types.jadpo"), write_controller(&models));
+    out.insert(
+        root().join("matter/jadpo/types.jadpo"),
+        write_controller(&models),
+    );
     for m in &models {
         let folder = snake(&m.name);
-        out.insert(root().join(format!("matter/jadpo/{folder}/types.jadpo")), write_cluster(m));
-        out.insert(root().join(format!("matter/jadpo/{folder}/events.jadpo")), write_events(m));
+        out.insert(
+            root().join(format!("matter/jadpo/{folder}/types.jadpo")),
+            write_cluster(m),
+        );
+        out.insert(
+            root().join(format!("matter/jadpo/{folder}/events.jadpo")),
+            write_events(m),
+        );
     }
     // Nothing else is in the folder.
     for entry in walk(&root().join("matter/jadpo")) {
@@ -1489,7 +1692,10 @@ fn the_committed_matter_types_are_what_the_generator_writes() {
 
 #[test]
 fn names_are_snake_case_as_the_specification_spells_them() {
-    assert_eq!(snake("HVACSystemTypeConfiguration"), "hvac_system_type_configuration");
+    assert_eq!(
+        snake("HVACSystemTypeConfiguration"),
+        "hvac_system_type_configuration"
+    );
     assert_eq!(snake("PIHeatingDemand"), "pi_heating_demand");
     assert_eq!(snake("RMSVoltage"), "rms_voltage");
     assert_eq!(snake("batANSIDesignation"), "bat_ansi_designation");

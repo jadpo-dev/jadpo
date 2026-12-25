@@ -114,8 +114,12 @@ pub enum DataKind {
         null: Option<&'static str>,
     },
     /// Each bit's mask and its variant's name: a bitmap is a `Set` of them.
-    Bitmap { bits: &'static [(u64, &'static str)] },
-    Struct { fields: &'static [Field] },
+    Bitmap {
+        bits: &'static [(u64, &'static str)],
+    },
+    Struct {
+        fields: &'static [Field],
+    },
 }
 
 /// What a value is, in the specification and so in Jadpo.
@@ -123,14 +127,28 @@ pub enum DataKind {
 pub enum Value {
     Bool,
     /// A whole number with no unit, from `min` to `max`.
-    Int { min: i128, max: i128 },
+    Int {
+        min: i128,
+        max: i128,
+    },
     /// A whole number in a unit, which becomes a Jadpo value of its own.
-    Unit { unit: Unit, min: i128, max: i128 },
-    Text { max: u32 },
-    Bytes { max: u32 },
+    Unit {
+        unit: Unit,
+        min: i128,
+        max: i128,
+    },
+    Text {
+        max: u32,
+    },
+    Bytes {
+        max: u32,
+    },
     /// A type of its own the generated source declares, `Level` or
     /// `PresetHandle`, over the value it holds.
-    Named { name: &'static str, of: &'static Value },
+    Named {
+        name: &'static str,
+        of: &'static Value,
+    },
     /// An enum or struct of the cluster, by its Jadpo name.
     Data(&'static str),
     /// A bitmap of the cluster, by its Jadpo name: a `Set` of its bits.
@@ -261,7 +279,10 @@ impl Unit {
             })
         };
         let percentage = |mantissa, scale| Some(Typed::Percentage { mantissa, scale });
-        let millis = |times: i128| raw.checked_mul(times).map(|millis| Typed::Duration { millis });
+        let millis = |times: i128| {
+            raw.checked_mul(times)
+                .map(|millis| Typed::Duration { millis })
+        };
         match self {
             // 1 hundredth of a degree is 10 millikelvin.
             Unit::CentiCelsius => quantity(
@@ -308,17 +329,32 @@ impl Unit {
             }
         };
         match (self, typed) {
-            (Unit::CentiCelsius, Typed::Quantity { kind: "Temperature", mantissa, scale }) => {
+            (
+                Unit::CentiCelsius,
+                Typed::Quantity {
+                    kind: "Temperature",
+                    mantissa,
+                    scale,
+                },
+            ) => {
                 let millikelvin = at(mantissa, scale, 3)?;
                 exact(millikelvin.checked_sub(ZERO_CELSIUS_MILLIKELVIN)?, 10)
             }
             (
                 Unit::CentiKelvin,
-                Typed::Quantity { kind: "TemperatureDifference", mantissa, scale },
+                Typed::Quantity {
+                    kind: "TemperatureDifference",
+                    mantissa,
+                    scale,
+                },
             ) => exact(at(mantissa, scale, 3)?, 10),
             (
                 Unit::DeciKelvin,
-                Typed::Quantity { kind: "TemperatureDifference", mantissa, scale },
+                Typed::Quantity {
+                    kind: "TemperatureDifference",
+                    mantissa,
+                    scale,
+                },
             ) => exact(at(mantissa, scale, 3)?, 100),
             (Unit::Percent, Typed::Percentage { mantissa, scale }) => at(mantissa, scale, 2),
             (Unit::HalfPercent, Typed::Percentage { mantissa, scale }) => {
@@ -332,24 +368,54 @@ impl Unit {
             (Unit::EpochSeconds, Typed::Instant { millis }) => {
                 exact(millis.checked_sub(MATTER_EPOCH_MILLIS)?, 1_000)
             }
-            (Unit::Milliwatts, Typed::Quantity { kind: "Power", mantissa, scale }) => {
-                at(mantissa, scale, 3)
-            }
-            (Unit::MilliwattHours, Typed::Quantity { kind: "Energy", mantissa, scale }) => {
-                exact(at(mantissa, scale, 3)?, 3_600)
-            }
-            (Unit::Millivolts, Typed::Quantity { kind: "Voltage", mantissa, scale }) => {
-                exact(at(mantissa, scale, 6)?, 1_000)
-            }
-            (Unit::Milliamperes, Typed::Quantity { kind: "Current", mantissa, scale }) => {
-                exact(at(mantissa, scale, 6)?, 1_000)
-            }
-            (Unit::Millihertz, Typed::Quantity { kind: "Frequency", mantissa, scale }) => {
-                at(mantissa, scale, 3)
-            }
-            (Unit::Hertz, Typed::Quantity { kind: "Frequency", mantissa, scale }) => {
-                exact(at(mantissa, scale, 3)?, 1_000)
-            }
+            (
+                Unit::Milliwatts,
+                Typed::Quantity {
+                    kind: "Power",
+                    mantissa,
+                    scale,
+                },
+            ) => at(mantissa, scale, 3),
+            (
+                Unit::MilliwattHours,
+                Typed::Quantity {
+                    kind: "Energy",
+                    mantissa,
+                    scale,
+                },
+            ) => exact(at(mantissa, scale, 3)?, 3_600),
+            (
+                Unit::Millivolts,
+                Typed::Quantity {
+                    kind: "Voltage",
+                    mantissa,
+                    scale,
+                },
+            ) => exact(at(mantissa, scale, 6)?, 1_000),
+            (
+                Unit::Milliamperes,
+                Typed::Quantity {
+                    kind: "Current",
+                    mantissa,
+                    scale,
+                },
+            ) => exact(at(mantissa, scale, 6)?, 1_000),
+            (
+                Unit::Millihertz,
+                Typed::Quantity {
+                    kind: "Frequency",
+                    mantissa,
+                    scale,
+                },
+            ) => at(mantissa, scale, 3),
+            (
+                Unit::Hertz,
+                Typed::Quantity {
+                    kind: "Frequency",
+                    mantissa,
+                    scale,
+                },
+            ) => exact(at(mantissa, scale, 3)?, 1_000),
             _ => None,
         }
     }
@@ -432,7 +498,9 @@ pub fn cluster(name: &str) -> Option<&'static Cluster> {
 
 impl Cluster {
     pub fn attribute(&self, name: &str) -> Option<&'static Attribute> {
-        self.attributes.iter().find(|attribute| attribute.name == name)
+        self.attributes
+            .iter()
+            .find(|attribute| attribute.name == name)
     }
 
     pub fn command(&self, name: &str) -> Option<&'static Command> {
@@ -552,5 +620,7 @@ pub struct DeviceType {
 
 /// The device type called `name`, in snake case.
 pub fn device_type(name: &str) -> Option<&'static DeviceType> {
-    model::DEVICE_TYPES.iter().find(|device| device.name == name)
+    model::DEVICE_TYPES
+        .iter()
+        .find(|device| device.name == name)
 }
