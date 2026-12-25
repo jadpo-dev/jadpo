@@ -128,7 +128,7 @@ fn the_three_certificates_form_one_chain_an_independent_parser_accepts() {
 fn the_root_certificates_x509_form_is_the_one_the_independent_parser_writes() {
     let (fabric, _) = made();
     let root = parsed(fabric.root_certificate());
-    let der = fabric.root_certificate_der().expect("its DER");
+    let der = fabric.root_x509().expect("its DER");
     let tbs = root.to_x509_tbs_der().expect("the parser's TBS");
     // The whole certificate is SEQUENCE { tbs, algorithm, signature }:
     // its to-be-signed part, as both implementations write it, comes

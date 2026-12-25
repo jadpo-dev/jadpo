@@ -73,7 +73,7 @@ pub const MATTER_EPOCH_UNIX: u64 = 946_684_800;
 
 /// How long before it is made a certificate is valid from: a day, for a
 /// device whose clock is behind.
-const VALID_FROM_BEFORE: u64 = 24 * 60 * 60;
+const BACKDATED_BY: u64 = 24 * 60 * 60;
 
 const KEY_LEN: usize = 32;
 const IPK_LEN: usize = 16;
@@ -282,7 +282,7 @@ pub fn new_fabric(vendor_id: u16, now_unix: u64) -> Result<(Fabric, RootKey), Fa
     let matter_now = now_unix.saturating_sub(MATTER_EPOCH_UNIX);
     let validity = Validity {
         // Never 0, which Matter's X.509 form reads as no date at all.
-        not_before: u32::try_from(matter_now.saturating_sub(VALID_FROM_BEFORE))
+        not_before: u32::try_from(matter_now.saturating_sub(BACKDATED_BY))
             .unwrap_or(u32::MAX)
             .max(1),
         not_after: 0,
@@ -406,14 +406,14 @@ impl Fabric {
 
     /// The root certificate's X.509 form, DER: what its fingerprint is
     /// taken over.
-    pub fn root_certificate_der(&self) -> Result<Vec<u8>, FabricError> {
+    pub fn root_x509(&self) -> Result<Vec<u8>, FabricError> {
         x509_der(&self.root_cert)
     }
 
     /// What `jadpo matter fabric show` and `/health/ready` may say of it.
     pub fn summary(&self) -> FabricSummary {
         let fingerprint = self
-            .root_certificate_der()
+            .root_x509()
             .map(|der| {
                 sha2::Sha256::digest(&der)
                     .iter()
@@ -680,7 +680,9 @@ fn x509_der(tlv: &[u8]) -> Result<Vec<u8>, FabricError> {
     let length = cert
         .as_asn1(&mut buf)
         .map_err(|_| FabricError::Certificate("root certificate"))?;
-    let tbs = &buf[..length];
+    let tbs = buf
+        .get(..length)
+        .ok_or(FabricError::Certificate("root certificate"))?;
     let raw = TLVElement::new(tlv)
         .structure()
         .and_then(|fields| fields.find_ctx(11))
@@ -709,9 +711,13 @@ fn der(tag: u8, content: &[u8]) -> Vec<u8> {
         out.push(u8::try_from(length).unwrap_or(0));
     } else {
         let bytes = length.to_be_bytes();
-        let first = bytes.iter().position(|byte| *byte != 0).unwrap_or(7);
-        out.push(0x80 | u8::try_from(bytes.len() - first).unwrap_or(0));
-        out.extend_from_slice(&bytes[first..]);
+        let significant: Vec<u8> = bytes
+            .iter()
+            .copied()
+            .skip_while(|byte| *byte == 0)
+            .collect();
+        out.push(0x80 | u8::try_from(significant.len()).unwrap_or(0));
+        out.extend_from_slice(&significant);
     }
     out.extend_from_slice(content);
     out

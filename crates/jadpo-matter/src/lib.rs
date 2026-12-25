@@ -15,6 +15,21 @@
 //! when it is dropped, none of them is shown by `Debug`, and none appears
 //! in an error.
 
+// A panic would take the server, and its hold on the fabric, down with
+// it, so faults are values (docs/compiler-runtime.md §2.6); tests may
+// still unwrap.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unreachable,
+        clippy::unimplemented
+    )
+)]
+
 pub mod fabric;
 
 pub use fabric::{Fabric, FabricError, FabricSummary, RootKey, RootKeyError, new_fabric};

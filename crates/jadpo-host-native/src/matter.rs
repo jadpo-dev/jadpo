@@ -144,7 +144,7 @@ impl Controller for Shared {
             .store(code(Standing::Held), Ordering::SeqCst);
     }
 
-    fn let_go(&self) {
+    fn lost(&self) {
         if self.0.fabric.is_none() {
             return;
         }
@@ -335,7 +335,7 @@ mod tests {
             first.fabric_id(),
             Some(format!("{:016X}", made.fabric_id()))
         );
-        first.let_go();
+        first.lost();
         assert_eq!(second.standing(), Standing::Standby);
     }
 

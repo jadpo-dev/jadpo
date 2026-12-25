@@ -22,10 +22,10 @@ use crate::{Executor, Host, SqlValue};
 
 /// Makes the fabric's row, the first time a server holds it: its id and
 /// the node id the first device is given, which only grows.
-pub const MAKE: &str = "INSERT INTO jadpo_matter_fabric (fabric_id, next_node_id, made_at) VALUES ($1, $2, $3) ON CONFLICT (fabric_id) DO NOTHING";
+pub const MAKE: &str = "INSERT INTO \"jadpo_matter_fabric\" (\"fabric_id\", \"next_node_id\", \"made_at\") VALUES ($1, $2, $3) ON CONFLICT (\"fabric_id\") DO NOTHING";
 
 /// The fabric's next node id, and how many devices it has.
-pub const READ: &str = "SELECT f.next_node_id, (SELECT count(*) FROM jadpo_matter_devices d WHERE d.fabric_id = f.fabric_id) FROM jadpo_matter_fabric f WHERE f.fabric_id = $1";
+pub const READ: &str = "SELECT \"f\".\"next_node_id\", (SELECT count(*) FROM \"jadpo_matter_devices\" AS \"d\" WHERE \"d\".\"fabric_id\" = \"f\".\"fabric_id\") FROM \"jadpo_matter_fabric\" AS \"f\" WHERE \"f\".\"fabric_id\" = $1";
 
 /// What the events store says of a fabric as a server takes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ pub trait Controller {
     fn took(&self, kept: Kept);
 
     /// This server holds it no more: it is stopping, or lost its lock.
-    fn let_go(&self);
+    fn lost(&self);
 
     /// How many of the fabric's devices answer now, and how many it has:
     /// what `/health/ready` lists, never failing for a device that is off.
@@ -130,10 +130,10 @@ pub async fn hold(executor: &dyn Executor, host: &dyn Host) {
             .await
             {
                 First::Left(()) => {
-                    controller.let_go();
+                    controller.lost();
                     return;
                 }
-                First::Right(()) => controller.let_go(),
+                First::Right(()) => controller.lost(),
             }
         }
         if let First::Left(()) = race(

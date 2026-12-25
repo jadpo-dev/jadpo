@@ -11601,6 +11601,48 @@ the controller, built in, so no hub, bridge or other program sits between
 your app and the device. A device already set up in Apple Home or Google
 Home joins your app as well, and stays in theirs.
 
+The connection is one entry in `app.jadpo`, naming the setting that holds
+the fabric's keys and the domains that may use it:
+
+```jadpo check project=matter-connection file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+        }
+    }
+    events: {
+        store: main
+    }
+}
+```
+
+```jadpo check project=matter-connection file=config.jadpo
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=matter-connection file=domains/lighting/entities/lamp.jadpo migrate=initial
+/// A lamp.
+entity Lamp {
+    id: Uuid
+    on: Bool
+
+    policy: {
+        read: [Access.authenticated]
+    }
+}
+```
+
 Here an app keeps a record of each lamp, switches it, and keeps whether it
 is on from what the lamp reports:
 
