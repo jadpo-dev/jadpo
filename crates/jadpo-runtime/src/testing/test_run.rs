@@ -1420,6 +1420,10 @@ impl<H: Host> Host for AtClock<H> {
     fn consumer(&self, connection: &str) -> Option<Rc<dyn crate::receiving::Consumer>> {
         self.host.consumer(connection)
     }
+
+    fn socket(&self, connection: &str) -> Option<Rc<dyn crate::sockets::Socket>> {
+        self.host.socket(connection)
+    }
 }
 
 #[cfg(test)]

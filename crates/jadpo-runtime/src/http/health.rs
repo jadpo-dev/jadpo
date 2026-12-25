@@ -7,7 +7,7 @@
 //! - `/health/ready` asks each store the application's entities live in to
 //!   run `SELECT 1`, all within two seconds, and answers 200 when every one
 //!   did, 503 otherwise; integrations are reported as unchecked, by name,
-//!   when area 11 builds them. A worker reuses its last answer for a
+//!   but for a device's socket, `connected` or `reconnecting` (chunk WS4). A worker reuses its last answer for a
 //!   second ([`Readiness`]), so probes, which no rate limit counts, cost
 //!   each store at most one statement a second on each worker.
 //!
@@ -134,7 +134,17 @@ async fn readiness(table: &RouteTable, host: &dyn Host) -> Response {
             integrations.push(',');
         }
         write_string(integration, &mut integrations);
-        integrations.push_str(":\"unchecked\"");
+        // A device's socket says whether it is open, and never fails the
+        // check, since a device that is off isn't the server's fault
+        // (area 11, "The WebSocket driver"; chunk WS4).
+        match host.socket(integration) {
+            Some(socket) => {
+                integrations.push_str(":\"");
+                integrations.push_str(socket.state());
+                integrations.push('"');
+            }
+            None => integrations.push_str(":\"unchecked\""),
+        }
     }
     integrations.push('}');
     let status = if ready { "ready" } else { "not_ready" };

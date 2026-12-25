@@ -280,6 +280,19 @@ impl Serving {
         }))
     }
 
+    /// Holds each device's socket the program reaches until the host
+    /// begins to shut down (area 11, "The WebSocket driver"; chunk WS4):
+    /// what a native server runs on its first worker beside its tick.
+    /// `None` when it reaches none.
+    pub fn hold_sockets(&self) -> Option<LocalFuture<'static, ()>> {
+        let program = self.program();
+        jadpo_std::connections::sockets(program.plan().connections).next()?;
+        let host = Rc::clone(&self.host);
+        Some(Box::pin(async move {
+            crate::sockets::hold(program.as_ref(), host.as_ref()).await;
+        }))
+    }
+
     /// How often the host's timer ticks for the version being served now.
     pub fn tick_every_ms(&self) -> u64 {
         schedules::tick_every_ms(self.program().plan().schedules())

@@ -112,6 +112,10 @@ pub enum ConnectionKind {
     /// controls as one fabric's controller, natively (area 11, "Matter
     /// devices"; chunk MT1).
     Matter,
+    /// A socket the app holds open to a device or another server,
+    /// `Driver.websocket`, which `receiving:` reads and `publishing:`
+    /// sends to, natively (area 11, "The WebSocket driver"; chunk WS4).
+    WebSocket,
     /// A provider package (area 11).
     Package,
     /// Neither a built-in driver nor a package: area 11 reports it.
@@ -312,6 +316,7 @@ pub(crate) fn connection_kind(list: Option<ast::MemberList>) -> ConnectionKind {
                         Some(Driver::Webhook) => ConnectionKind::Webhook,
                         Some(Driver::Kafka) => ConnectionKind::Kafka,
                         Some(Driver::Matter) => ConnectionKind::Matter,
+                        Some(Driver::Websocket) => ConnectionKind::WebSocket,
                         None => ConnectionKind::Other,
                     },
                     _ => ConnectionKind::Other,

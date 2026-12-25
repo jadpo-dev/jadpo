@@ -420,6 +420,9 @@ fn handlers(
     unsent: Option<Arc<dyn Unsent + Send + Sync>>,
     services: crate::services::Addresses,
 ) -> MakeHandler {
+    // Whether each device's socket is open, which every worker's
+    // `/health/ready` reads (chunk WS4).
+    let sockets = Arc::new(jadpo_drivers::websocket::SocketStates::default());
     Arc::new(move |worker: &WorkerThread| -> Box<dyn Handler> {
         // The plan decoded once for the process, which `start` has
         // already done, so this can't fail here.
@@ -431,7 +434,7 @@ fn handlers(
             Some(started) => Drivers::build(
                 &program.runtime().connections,
                 &started,
-                &deployable_supplies(),
+                &deployable_supplies().with_sockets(Arc::clone(&sockets)),
             ),
             None => Drivers::default(),
         };

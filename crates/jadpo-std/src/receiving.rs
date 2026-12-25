@@ -18,7 +18,9 @@ pub struct QueuePlan {
     /// event.
     pub type_at: Option<String>,
     /// Where each message's id is in its body, dotted: a repeat of an id
-    /// already received is dropped.
+    /// already received is dropped. Empty for a device's socket whose
+    /// messages carry no id (`Driver.websocket` without `id_at:`; chunk
+    /// WS4): each message then takes a new id, so a repeat can't be told.
     pub id_at: String,
     /// The events its messages may be, each by the type it is named by.
     pub events: Vec<QueueEvent>,
@@ -46,6 +48,9 @@ pub enum QueueSource {
     /// consumer group, each partition's offset committed once its
     /// messages are kept (`Driver.kafka`, chunk L2g).
     Kafka,
+    /// Each text frame of a socket one server holds open, kept as it comes,
+    /// in order (`Driver.websocket`, chunk WS4).
+    WebSocket,
 }
 
 impl QueuePlan {
@@ -167,7 +172,7 @@ pub fn wrangler_queues(queues: &[QueuePlan]) -> Option<serde_json::Value> {
                     "max_retries": DEAD_LETTER_RETRIES,
                 }),
             ],
-            QueueSource::Package { .. } | QueueSource::Kafka => Vec::new(),
+            QueueSource::Package { .. } | QueueSource::Kafka | QueueSource::WebSocket => Vec::new(),
         })
         .collect();
     (!consumers.is_empty()).then(|| serde_json::json!({ "consumers": consumers }))

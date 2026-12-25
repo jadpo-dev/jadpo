@@ -10843,7 +10843,7 @@ and sends it commands:
 
 `app.jadpo`:
 
-```jadpo fragment
+```jadpo check project=websocket-hub file=app.jadpo
 use devices/events { ButtonPressed, LightCommanded }
 
 application {
@@ -10883,7 +10883,7 @@ application {
 
 `config.jadpo`:
 
-```jadpo fragment
+```jadpo check project=websocket-hub file=config.jadpo
 config {
     /// The hub's socket, such as `wss://hall-hub.lan:8443/events`.
     hall_hub_address: Url
@@ -10893,6 +10893,42 @@ config {
         secret: true
     }
     main_url: PostgresUrl
+}
+```
+
+```jadpo check project=websocket-hub file=domains/devices/events/button_pressed.jadpo hidden
+/// A button on the hub was pressed.
+public type ButtonPressed = Event {
+    wire_name: "button.pressed"
+    button: Text {
+        max_length: 40
+    }
+}
+```
+
+```jadpo check project=websocket-hub file=domains/devices/events/light_commanded.jadpo hidden
+/// A light is to be switched.
+public type LightCommanded = Event {
+    wire_name: "light.commanded"
+    lamp: Text {
+        max_length: 40
+    }
+    on: Bool
+}
+```
+
+```jadpo check project=websocket-hub file=domains/devices/entities/lamp.jadpo hidden migrate=initial
+entity Lamp {
+    id: Uuid
+    name: Text {
+        max_length: 40
+    }
+    on: Bool
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
 }
 ```
 
@@ -10934,7 +10970,40 @@ its `wire_name:`, as for any queue ([Queues, through
 
 The driver's settings are checked as other connections' are
 (`connection.key_missing`, `connection.key_invalid` and
-`connection.value_invalid`).
+`connection.value_invalid`). A connection without TLS off a private
+network is one of them:
+
+```jadpo check project=e-websocket-plain file=config.jadpo hidden
+config {
+    hall_hub_address: Url
+}
+```
+
+```jadpo check project=e-websocket-plain file=app.jadpo expect=connection.key_invalid
+application {
+    connections: {
+        hall_hub: {
+            driver: Driver.websocket
+            address: config.hall_hub_address
+            tls: false
+        }
+    }
+}
+```
+
+```text output
+error: `hall_hub` goes without TLS off a private network
+ --> app.jadpo:6:13
+  |
+6 |             tls: false
+  |             ^^^ `tls: false` without `private_network: true`
+  reason: `tls: false` is for a device on a private network that offers no TLS: what the socket carries, its credential included, then crosses the network as it is, so it is never sent that way across the Internet.
+  next: Add `private_network: true` if the device is on a private network, or remove `tls: false` (human)
+  rule: connection.key_invalid
+  help: https://jadpo.dev/docs/errors/connection.key_invalid
+
+check failed: 1 error, 2 files
+```
 
 ### Receiving
 
@@ -11019,10 +11088,6 @@ webhook posts: `{"id": "…", "type": "light.commanded", "data": {…}}`
   publishing connection. A test of what a device sends emits the event,
   with its fixture's `wire_name:`, as a received message is kept. The
   driver's own tests run against an in-process WebSocket server.
-
-The WebSocket driver isn't built yet, and `Driver.websocket` is
-`toolchain.not_built_yet`. Until then a device that can call out posts to
-a webhook route, and one that can be called is a package's API.
 
 ## The MQTT driver
 <!-- topic: the-mqtt-driver -->
@@ -13027,7 +13092,7 @@ package's name, as its types are.
 | A package's publisher ([Names and publishers](#names-and-publishers)): `publisher:` in the index, on its surface and in its facts, the bar's `publisher` row, `jadpo package publish` and `verify --publisher`, the verifier's request and the registry's check of a release | Built. |
 | [Starting a package](#developing-and-publishing-a-package): `jadpo package new`, and the bar's `licence` row refusing `Licence.proprietary` for `verify` and `publish` | Built. |
 | The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs | Partly built: publishing from a tag, confirming a release with a passkey, automatic release, installing and updating by name with the log's proofs, search by words and by meaning, the written account and the review of each release's diff, yanks and takedowns, urgent releases and advisories, compatibility runs against each Jadpo release, reporting a tag that moves, organisations with several members, successors and reports. Built in `jadpo`, for the registry to use: a verifier image for each pre-release, what `jadpo fix` would change in the verifier's answer, `GET log/signed-head` checked against the keys it holds, and an app's contract run sending `POST decode-failures` the shape of an answer a package can't decode, when the app opts in with `report_decode_failures: true`. Not built yet: compatibility runs against Jadpo's pre-releases, telling a publisher what `jadpo fix` would change, signed heads from jadpo.dev and the key it signs with held in `jadpo`, and keeping and showing an app's reports from its contract runs. Accounts are open to a short list of people for now; anyone can search and install. |
-| The WebSocket driver | Not built yet: `Driver.websocket` connections, natively, receiving each message as an event and publishing events as messages, a package's events among them in the device's spelling, with `private_network:`, `expires_after:`, one server holding each socket, and reconnecting ([The WebSocket driver](#the-websocket-driver)). |
+| The WebSocket driver | Built: `Driver.websocket` connections, natively, receiving each text frame as an event and publishing events as frames, a package's public events among them in the device's spelling, with `private_network:`, `authority:` and `tls: false`, a bearer or Basic credential and `protocol:`, `expires_after:`, one server holding each socket by an advisory lock, and reconnecting with pings and jittered waits ([The WebSocket driver](#the-websocket-driver)). |
 | The MQTT driver | Not built yet: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, a package's events among them in the device's spelling, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
 | The Matter connection and its fabric | Not built yet: `Driver.matter` connections, natively, with `fabric:`, `label:`, `interface:` and their checks, at most one an app (`connection.matter_repeated`); `Matter.Fabric` settings made by `jadpo matter fabric new`, the root key kept apart; the device store in the events store; one server holding the fabric, a standby taking it over, and `deployable.matter_shared`; the network report, `/health/ready` and `deployable.target_unsupported` on Workers ([Matter devices](#matter-devices)). |
 | Pairing and removing a Matter device on the network | Not built yet: `home.devices.pair`, `get`, `list` and `remove`, from a device's pairing code, one pairing at a time; `Matter.DeviceAdded`, `Matter.PairingFailed`, `Matter.DeviceChanged` and `Matter.DeviceRemoved`; removal with `forget:`, a device that leaves by itself, node ids never reused, and the route check for a device behind a border router ([Pairing Matter devices](#pairing-matter-devices)). |

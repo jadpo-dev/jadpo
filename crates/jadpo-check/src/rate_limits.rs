@@ -403,6 +403,7 @@ fn described(kind: ConnectionKind) -> &'static str {
         ConnectionKind::CloudflareQueue => "a Cloudflare queue",
         ConnectionKind::Kafka => "a Kafka topic",
         ConnectionKind::Matter => "a Matter fabric",
+        ConnectionKind::WebSocket => "a device's socket",
         ConnectionKind::SignIn => "a sign-in provider",
         ConnectionKind::Webhook => "a webhook's address",
         ConnectionKind::Package => "a package's connection",

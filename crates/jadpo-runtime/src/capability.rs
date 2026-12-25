@@ -309,6 +309,14 @@ pub trait Capability {
         false
     }
 
+    /// Whether what it would send now goes through a socket another server,
+    /// or another of this server's workers, holds (area 11, "The WebSocket
+    /// driver"; chunk WS4): a delivery through it is given back without
+    /// counting an attempt, for the holder to send.
+    fn elsewhere(&self) -> bool {
+        false
+    }
+
     /// Whether it stands for a search engine whose place PostgreSQL's own
     /// search takes, as in `jadpo dev` and tests (area 16, "An engine
     /// instead of PostgreSQL"; chunk C4): the engine is asked nothing and
@@ -790,6 +798,9 @@ pub struct Faked<H> {
     /// L2g). Never the wrapped host's: `jadpo dev` and a test read no
     /// topic otherwise.
     consumers: Vec<(String, Rc<dyn crate::receiving::Consumer>)>,
+    /// The sockets a test holds, each through the driver it gives (chunk
+    /// WS4). Never the wrapped host's, as for topics.
+    sockets: Vec<(String, Rc<dyn crate::sockets::Socket>)>,
 }
 
 #[cfg(feature = "testing")]
@@ -817,7 +828,19 @@ impl<H: Host> Faked<H> {
             stores: Vec::new(),
             records: crate::redis::MemoryStores::default(),
             consumers: Vec::new(),
+            sockets: Vec::new(),
         }
+    }
+
+    /// Holds the WebSocket connection `connection`'s socket through
+    /// `socket` (chunk WS4): a test's driver, over an in-process server.
+    pub fn with_socket(
+        mut self,
+        connection: &str,
+        socket: Rc<dyn crate::sockets::Socket>,
+    ) -> Faked<H> {
+        self.sockets.push((connection.to_string(), socket));
+        self
     }
 
     /// Reads the Kafka connection `connection`'s topic through `consumer`
@@ -1053,6 +1076,13 @@ impl<H: Host> Host for Faked<H> {
             .iter()
             .find(|(name, _)| name == connection)
             .map(|(_, consumer)| Rc::clone(consumer))
+    }
+
+    fn socket(&self, connection: &str) -> Option<Rc<dyn crate::sockets::Socket>> {
+        self.sockets
+            .iter()
+            .find(|(name, _)| name == connection)
+            .map(|(_, socket)| Rc::clone(socket))
     }
 }
 

@@ -378,6 +378,31 @@ fn a_kafka_topic_is_refused_in_a_worker_that_receives_it() {
     assert_eq!(problems_with(&application(NATIVE), &[low]), CLEAN);
 }
 
+/// A device's socket is held natively only: a Worker that reaches it is
+/// refused, naming the alternative (chunk WS4).
+#[test]
+fn a_websocket_is_refused_in_a_worker_that_receives_it() {
+    let hub = "        hub: {\n            driver: Driver.websocket\n            address: \"ws://localhost:9000/events\"\n        }\n";
+    let receiving = "    receiving: {\n        hub: {\n            type_at: \"type\"\n            events: [StockLow]\n        }\n    }\n";
+    let low = (
+        "domains/cafe/events/stock_low.jadpo",
+        "/// A product is running out.\ntype StockLow = Event {\n    wire_name: \"stock.low\"\n    sku: Text {\n        max_length: 40\n    }\n}\n",
+    );
+    let application = |kiosk: &str| {
+        app(&format!("{receiving}{}", declared(kiosk, NATIVE)), hub).replace(
+            "application {",
+            "use cafe/events { StockLow }\n\napplication {",
+        )
+    };
+    assert_eq!(
+        problems_with(&application(WASM), &[low]),
+        [
+            "app.jadpo deployable.target_unsupported: `kiosk` can't reach `hub` on Workers, which holds no socket open between invocations"
+        ]
+    );
+    assert_eq!(problems_with(&application(NATIVE), &[low]), CLEAN);
+}
+
 #[test]
 fn a_cloudflare_queue_is_refused_in_a_native_deployable_that_publishes_to_it() {
     let queue = "        partner_queue: {\n            driver: Driver.cloudflare_queues\n            queue: \"stock-events\"\n        }\n";

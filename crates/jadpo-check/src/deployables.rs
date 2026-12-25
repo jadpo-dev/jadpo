@@ -1271,6 +1271,19 @@ pub fn target_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 (DeployTarget::Wasm, Some(ConnectionKind::Matter)) => {
                     Some(matter_refusal(&deployable.name, name, via))
                 }
+                (DeployTarget::Wasm, Some(ConnectionKind::WebSocket)) => Some(Refusal {
+                    message: format!(
+                        "`{}` can't reach `{name}` on Workers, which holds no socket open between invocations",
+                        deployable.name
+                    ),
+                    label: "`Driver.websocket`",
+                    reason: format!(
+                        "The WebSocket driver holds a socket open to a device or another server, often on a private network, and a Worker's isolate lives for one invocation and can't reach a private network; the driver runs natively. `{}` reaches `{name}` {}.",
+                        deployable.name,
+                        via.words()
+                    ),
+                    next: format!("Reach `{name}` from a `Target.native` deployable"),
+                }),
                 (DeployTarget::Native, Some(ConnectionKind::D1)) => Some(Refusal {
                     message: format!(
                         "`{}` can't keep records in `{name}` natively: a D1 database is only a Worker's",

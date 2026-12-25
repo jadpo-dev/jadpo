@@ -32,6 +32,12 @@
 //!   group, over the transport, natively (chunk L2g): the `publishing`
 //!   capability's driver, and the consumer a host reads its topic through
 //!   ([`Drivers::consumer`]); nothing connects until it is first asked.
+//! - `Driver.websocket`: [`crate::websocket::WebSocket`] for its address,
+//!   over the transport, natively (chunk WS4): the `publishing`
+//!   capability's driver, and the socket a host holds open
+//!   ([`Drivers::socket`]), whose state every worker of a server shares
+//!   ([`Supplies::with_sockets`]); nothing connects until the holder first
+//!   asks what the device says.
 //! - `Driver.memory`: this process's memory for the connection, a cache
 //!   every worker of a server shares
 //!   ([`jadpo_runtime::caches::MemoryCache::process`]; chunk Q9).
@@ -97,6 +103,10 @@ pub struct Supplies {
     /// binding on Workers, workerd's local D1 in development and tests.
     #[cfg(feature = "d1")]
     pub d1: Option<Rc<dyn D1Databases>>,
+    /// Whether each WebSocket connection's socket is open, which every
+    /// worker of a server shares (chunk WS4); each build's own without it.
+    #[cfg(feature = "websocket")]
+    pub sockets: Option<std::sync::Arc<crate::websocket::SocketStates>>,
 }
 
 /// How a host reaches each `Driver.d1` connection's database (chunk Q20).
@@ -141,7 +151,20 @@ impl Supplies {
             queues: None,
             #[cfg(feature = "d1")]
             d1: None,
+            #[cfg(feature = "websocket")]
+            sockets: None,
         }
+    }
+
+    /// `sockets`, the state of each WebSocket connection's socket, shared
+    /// by every worker of a server (chunk WS4).
+    #[cfg(feature = "websocket")]
+    pub fn with_sockets(
+        mut self,
+        sockets: std::sync::Arc<crate::websocket::SocketStates>,
+    ) -> Supplies {
+        self.sockets = Some(sockets);
+        self
     }
 
     /// `d1`, how each D1 connection's database is reached (chunk Q20).
@@ -274,6 +297,9 @@ pub struct Drivers {
     /// member (chunk L2g).
     #[cfg(feature = "kafka")]
     kafka: BTreeMap<String, Rc<crate::kafka::Kafka>>,
+    /// Each `Driver.websocket` connection's socket (chunk WS4).
+    #[cfg(feature = "websocket")]
+    sockets: BTreeMap<String, Rc<crate::websocket::WebSocket>>,
     capabilities: BTreeMap<String, Rc<dyn Capability>>,
     unbuilt: Vec<Unbuilt>,
 }
@@ -315,6 +341,10 @@ enum Built {
     /// names a group.
     #[cfg(feature = "kafka")]
     Kafka(Rc<crate::kafka::Kafka>),
+    /// A WebSocket connection: publishing's driver, and the socket a host
+    /// holds.
+    #[cfg(feature = "websocket")]
+    WebSocket(Rc<crate::websocket::WebSocket>),
     /// A driver nothing calls: a queue Cloudflare pushes.
     Nothing,
 }
@@ -375,6 +405,14 @@ impl Drivers {
                     if driver.consumes() {
                         out.kafka.insert(connection.name.clone(), driver);
                     }
+                }
+                #[cfg(feature = "websocket")]
+                Ok(Built::WebSocket(driver)) => {
+                    out.capabilities.insert(
+                        connection.name.clone(),
+                        Rc::clone(&driver) as Rc<dyn Capability>,
+                    );
+                    out.sockets.insert(connection.name.clone(), driver);
                 }
                 Ok(Built::Nothing) => {}
                 Err(why) => out.unbuilt.push(Unbuilt {
@@ -489,6 +527,21 @@ impl Drivers {
         }
     }
 
+    /// The socket of WebSocket connection `connection` (chunk WS4); none
+    /// without the `websocket` feature.
+    pub fn socket(&self, connection: &str) -> Option<Rc<dyn jadpo_runtime::sockets::Socket>> {
+        #[cfg(feature = "websocket")]
+        return self
+            .sockets
+            .get(connection)
+            .map(|driver| Rc::clone(driver) as Rc<dyn jadpo_runtime::sockets::Socket>);
+        #[cfg(not(feature = "websocket"))]
+        {
+            let _ = connection;
+            None
+        }
+    }
+
     /// The connections whose drivers weren't built, and why.
     pub fn unbuilt(&self) -> &[Unbuilt] {
         &self.unbuilt
@@ -567,6 +620,7 @@ fn build_one(
         // The fabric is held by the native host's controller, which reads
         // its setting itself (chunk MT1): no driver here.
         ConnectionDriver::Matter(_) => Ok(Built::Nothing),
+        ConnectionDriver::WebSocket(plan) => websocket(&connection.name, plan, started, supplies),
     }
 }
 
@@ -624,6 +678,73 @@ fn kafka(
 
 #[cfg(not(feature = "kafka"))]
 fn kafka(_: &jadpo_std::kafka::KafkaPlan, _: &Started, _: &Supplies) -> Result<Built, Why> {
+    Err(Why::NotInThisBuild)
+}
+
+/// The WebSocket driver for connection `connection`'s socket, over the
+/// transport (chunk WS4).
+#[cfg(feature = "websocket")]
+fn websocket(
+    connection: &str,
+    plan: &jadpo_std::websocket::WebSocketPlan,
+    started: &Started,
+    supplies: &Supplies,
+) -> Result<Built, Why> {
+    use crate::websocket::{Credential, Security, Settings, WebSocket};
+    use jadpo_std::connections::{DatabaseTls, Said};
+    use jadpo_std::websocket::WebSocketCredential;
+    let transport = supplies
+        .transport
+        .as_ref()
+        .ok_or(Why::NotSupplied("a transport"))?;
+    let text = |at: u32| started.driver_setting(at).ok_or(Why::Unset(Some(at)));
+    let said = |value: &Said| -> Result<String, Why> {
+        match value {
+            Said::Written(text) => Ok(text.clone()),
+            Said::Setting(at) => text(*at).map(str::to_string),
+        }
+    };
+    let credential = match &plan.credential {
+        Some(WebSocketCredential::Bearer(at)) => Some(Credential::Bearer(text(*at)?.to_string())),
+        Some(WebSocketCredential::Basic { username, password }) => Some(Credential::Basic {
+            username: said(username)?,
+            password: text(*password)?.to_string(),
+        }),
+        None => None,
+    };
+    let security = match plan.tls {
+        DatabaseTls::Roots => Security::Roots,
+        DatabaseTls::Off => Security::Plain,
+        DatabaseTls::Authority(at) => Security::Authorities(
+            jadpo_std::database_tls::certificates(text(at)?)
+                .map_err(|why| Why::Invalid(format!("its `authority:` {why}")))?,
+        ),
+    };
+    let protocol = plan.protocol.as_ref().map(said).transpose()?;
+    let settings = Settings::new(
+        &said(&plan.address)?,
+        plan.private_network,
+        security,
+        credential,
+        protocol,
+    )
+    .map_err(Why::Invalid)?;
+    let states = supplies.sockets.clone().unwrap_or_default();
+    Ok(Built::WebSocket(Rc::new(WebSocket::new(
+        connection,
+        settings,
+        Rc::clone(transport),
+        states,
+    ))))
+}
+
+#[cfg(not(feature = "websocket"))]
+fn websocket(
+    _: &str,
+    _: &jadpo_std::websocket::WebSocketPlan,
+    _: &Started,
+    _: &Supplies,
+) -> Result<Built, Why> {
     Err(Why::NotInThisBuild)
 }
 
