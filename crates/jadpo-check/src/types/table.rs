@@ -1118,6 +1118,15 @@ pub trait TypeView {
                             Ty::Error
                         }
                     }
+                    // A type built into Jadpo under a host of its own,
+                    // `Matter.Fabric` (area 11, "Making a fabric"; chunk
+                    // MT1).
+                    [host, name]
+                        if args.is_empty()
+                            && Prim::from_name(&format!("{host}.{name}")).is_some() =>
+                    {
+                        Prim::from_name(&format!("{host}.{name}")).map_or(Ty::Error, Ty::Prim)
+                    }
                     // A kind of caller (area 8): `Principal.user`.
                     [host, kind]
                         if host == crate::identity::PRINCIPAL

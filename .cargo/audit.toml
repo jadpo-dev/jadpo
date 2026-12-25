@@ -7,4 +7,8 @@
 # timing of operations with it. Jadpo only verifies RSA signatures with
 # public keys (jadpo-value: external JWTs, passkeys, certificates) and
 # holds no RSA private key; no fixed release exists.
-ignore = ["RUSTSEC-2023-0071"]
+# paste (RUSTSEC-2024-0436) is unmaintained, with no vulnerability: a
+# proc macro that runs only while compiling, taken by pinned-init, which
+# rs-matter (jadpo-matter, the Matter controller) requires and can't be
+# built without. It puts no code of its own into Jadpo.
+ignore = ["RUSTSEC-2023-0071", "RUSTSEC-2024-0436"]

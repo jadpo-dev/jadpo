@@ -1267,6 +1267,9 @@ pub fn target_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                         "Reach `{name}` from a `Target.native` deployable, or bring the topic to Workers through a Cloudflare queue"
                     ),
                 }),
+                (DeployTarget::Wasm, Some(ConnectionKind::Matter)) => {
+                    Some(matter_refusal(&deployable.name, name, via))
+                }
                 (DeployTarget::Wasm, Some(ConnectionKind::WebSocket)) => Some(Refusal {
                     message: format!(
                         "`{}` can't reach `{name}` on Workers, which holds no socket open between invocations",
@@ -1460,6 +1463,23 @@ fn too_often(db: &dyn Db, project: Project, deployable: &Deployable, at: &Span) 
     out
 }
 
+/// What [`target_problems`] says of a deployable built for Workers that
+/// reaches the Matter connection `name` (area 11, "Where it runs"; chunk
+/// MT1).
+fn matter_refusal(deployable: &str, name: &str, via: &Via) -> Refusal {
+    Refusal {
+        message: format!(
+            "`{deployable}` can't reach `{name}` on Workers, which can't reach the devices' network"
+        ),
+        label: "`Driver.matter`",
+        reason: format!(
+            "A Matter connection finds each device by mDNS on the local network and keeps a session with it, and a Worker's isolate lives for one invocation and can't reach a house's network; the controller runs natively. `{deployable}` reaches `{name}` {}.",
+            via.words()
+        ),
+        next: format!("Reach `{name}` from a `Target.native` deployable on the devices' network"),
+    }
+}
+
 /// What [`target_problems`] says of one connection.
 struct Refusal {
     message: String,
@@ -1527,4 +1547,32 @@ pub fn per_instance(db: &dyn Db, project: Project) -> Vec<PerInstance> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod matter_tests {
+    use super::*;
+
+    /// A deployable built for Workers that reaches a Matter connection is
+    /// refused, naming a native one on the devices' network (chunk MT1).
+    /// Its refusal is read here, since the calls and `receiving:` that
+    /// reach the connection come with later chunks.
+    #[test]
+    fn a_worker_reaching_the_fabric_is_refused_with_the_alternative() {
+        let refusal = matter_refusal("kiosk", "home", &Via::Receiving);
+        assert_eq!(
+            refusal.message,
+            "`kiosk` can't reach `home` on Workers, which can't reach the devices' network"
+        );
+        assert_eq!(refusal.label, "`Driver.matter`");
+        assert!(
+            refusal.reason.contains("by receiving its queue"),
+            "{}",
+            refusal.reason
+        );
+        assert_eq!(
+            refusal.next,
+            "Reach `home` from a `Target.native` deployable on the devices' network"
+        );
+    }
 }

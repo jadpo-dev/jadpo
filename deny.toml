@@ -22,6 +22,7 @@ all-features = true
 yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "rsa's Marvin attack recovers a private key from timing of operations with it; Jadpo only verifies RSA signatures with public keys (jadpo-value: JWT, passkeys, certificates) and holds no RSA private key. No fixed release exists." },
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, with no vulnerability: a proc macro that runs only while compiling, taken by pinned-init, which rs-matter (jadpo-matter, the Matter controller) requires and can't be built without. It puts no code of its own into Jadpo." },
 ]
 
 [licenses]

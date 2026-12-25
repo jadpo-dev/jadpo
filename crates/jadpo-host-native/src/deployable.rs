@@ -189,6 +189,23 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
         log.event("runtime.stopped", []);
         return Ok(());
     }
+    // The Matter fabric its setting holds, read once for every worker; a
+    // setting that isn't one stops the start (area 11, "Where it runs";
+    // chunk MT1).
+    let fabric = crate::matter::fabric(program.runtime(), &values, crate::matter::now_unix())
+        .map_err(|problem| vec![problem])?;
+    // `jadpo matter` asks it through a socket of its own, on this machine
+    // (area 14, "`jadpo matter`"; chunk MT1); another server of it already
+    // answering there keeps it.
+    let _matter_control = fabric.as_ref().and_then(|fabric| {
+        let folder = crate::matter::folder(&|name| std::env::var(name).ok());
+        let socket = crate::matter::socket(&folder, &format!("jadpo-{}", deployable.qualified));
+        crate::matter::listen(&socket, fabric)
+            .map_err(|message| {
+                log.event("matter.control_failed", [("message", Value::from(message))]);
+            })
+            .ok()
+    });
     let values = Arc::new(values);
     // Its services, started before it listens so its first calls find
     // them (area 11, "Services"; chunk K11b).
@@ -211,6 +228,7 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
             trigger == ScheduleTrigger::Native,
             unsent,
             services.addresses(),
+            fabric,
         ),
     )
     .map_err(|error| {
@@ -419,6 +437,7 @@ fn handlers(
     timed: bool,
     unsent: Option<Arc<dyn Unsent + Send + Sync>>,
     services: crate::services::Addresses,
+    fabric: Option<Arc<crate::matter::MatterFabric>>,
 ) -> MakeHandler {
     // Whether each device's socket is open, which every worker's
     // `/health/ready` reads (chunk WS4).
@@ -471,6 +490,9 @@ fn handlers(
             .counting_in(store.as_deref());
         if let Some(telemetry) = telemetry {
             host = host.with_telemetry(Rc::new(telemetry));
+        }
+        if let Some(fabric) = &fabric {
+            host = host.with_matter(fabric);
         }
         let handler = AppHandler::new(host, move || Rc::clone(&program)).observed_by(logged);
         Box::new(if timed { handler } else { handler.untimed() })

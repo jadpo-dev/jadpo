@@ -243,6 +243,7 @@ pub(crate) fn run_steps(steps: &[Step], call: &Call) -> Reply {
             values: Vec::new(),
             cwd: call.cwd.clone(),
             environment: environment.clone(),
+            json: false,
         });
         let done = finished(reply, began.elapsed());
         let passed = done.passed;
@@ -429,6 +430,7 @@ mod tests {
             values: Vec::new(),
             cwd: None,
             environment: Environment::empty(),
+            json: false,
         }
     }
 

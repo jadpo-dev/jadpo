@@ -70,6 +70,10 @@ pub fn socket(folder: &Path, network: &str) -> PathBuf {
     folder.join(format!("{}.sock", &digest.as_str()[..16]))
 }
 
+/// What answers one connection to a control socket, told when to stop.
+#[cfg(unix)]
+pub type Answer = Arc<dyn Fn(std::os::unix::net::UnixStream, &AtomicBool) + Send + Sync>;
+
 /// A listening control socket; closed and removed when dropped.
 pub struct Control {
     path: PathBuf,
@@ -91,16 +95,29 @@ impl Control {
     /// one an ended process left, and replaced.
     #[cfg(unix)]
     pub fn open(path: &Path, controlled: Arc<dyn Controlled>) -> Result<Control, String> {
+        Control::answering(
+            path,
+            FOLDER_VARIABLE,
+            Arc::new(move |stream, stop: &AtomicBool| answer(stream, &*controlled, stop)),
+        )
+    }
+
+    /// Listens at `path`, in the folder `variable` names, answering each
+    /// connection with `answer`, on a thread of its own: what `jadpo
+    /// matter` asks a running app through too (chunk MT1). A socket
+    /// another process of the same app answers at is left to it.
+    #[cfg(unix)]
+    pub fn answering(path: &Path, variable: &str, answer: Answer) -> Result<Control, String> {
         use std::os::unix::fs::PermissionsExt as _;
         use std::os::unix::net::{UnixListener, UnixStream};
         if path.as_os_str().len() > LONGEST_PATH {
             return Err(format!(
-                "its control socket's path, `{}`, is longer than a socket's may be; set `{FOLDER_VARIABLE}` to a shorter folder",
+                "its control socket's path, `{}`, is longer than a socket's may be; set `{variable}` to a shorter folder",
                 path.display()
             ));
         }
         let folder = path.parent().unwrap_or_else(|| Path::new("."));
-        private_folder(folder)?;
+        private_folder(folder, variable)?;
         if path.exists() {
             if UnixStream::connect(path).is_ok() {
                 return Err(format!(
@@ -125,11 +142,11 @@ impl Control {
                             break;
                         }
                         let Ok(stream) = stream else { continue };
-                        let controlled = Arc::clone(&controlled);
+                        let answer = Arc::clone(&answer);
                         let stop = Arc::clone(&stop);
                         let _ = std::thread::Builder::new()
                             .name("jadpo-control-request".to_string())
-                            .spawn(move || answer(stream, &*controlled, &stop));
+                            .spawn(move || answer(stream, &stop));
                     }
                 })
                 .map_err(|error| format!("its control thread couldn't start: {error}"))?
@@ -166,7 +183,7 @@ impl Drop for Control {
 /// Makes `folder` when it is missing, the app's user's alone, and refuses
 /// one other users can change.
 #[cfg(unix)]
-fn private_folder(folder: &Path) -> Result<(), String> {
+fn private_folder(folder: &Path, variable: &str) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true).mode(0o700);
@@ -179,7 +196,7 @@ fn private_folder(folder: &Path) -> Result<(), String> {
         .mode();
     if mode & 0o022 != 0 {
         return Err(format!(
-            "`{}` can be changed by other users, so its control socket isn't put there; set `{FOLDER_VARIABLE}` to a folder only the app's user can change",
+            "`{}` can be changed by other users, so its control socket isn't put there; set `{variable}` to a folder only the app's user can change",
             folder.display()
         ));
     }

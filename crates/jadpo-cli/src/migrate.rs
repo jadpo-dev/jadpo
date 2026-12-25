@@ -734,6 +734,7 @@ pub fn written(args: &NewArgs, purpose: &str, env: &Environment) -> crate::Outpu
             .collect(),
         cwd: Some(args.cwd.clone()),
         environment: env.clone(),
+        json: false,
     };
     crate::run::finish(
         Some("migrate"),

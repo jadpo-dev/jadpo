@@ -32,6 +32,7 @@ use crate::help::{self, VERSION};
 pub use crate::incident::incident;
 pub use crate::inspect::{impact, inspect};
 pub use crate::manifest::manifest;
+pub use crate::matter::matter;
 pub use crate::migrate::migrate;
 pub use crate::new::new;
 pub use crate::package::package;

@@ -455,6 +455,10 @@ std_enum! {
         /// group and the `publishing` capability, natively (area 11, "The
         /// Kafka driver"; chunk L2g).
         Kafka: "kafka",
+        /// Matter devices on the local network, which Jadpo controls as
+        /// one fabric's controller, natively (area 11, "Matter devices";
+        /// chunk MT1).
+        Matter: "matter",
         /// A WebSocket the app holds open to a device or another server,
         /// the `receiving` capability for the frames it sends and the
         /// `publishing` capability for the events it is sent, natively
