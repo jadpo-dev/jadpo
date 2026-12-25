@@ -1,0 +1,39 @@
+[package]
+name = "jadpo-matter"
+description = "The built-in Matter controller: a fabric's keys and certificates, over rs-matter behind Jadpo's own types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+autotests = false
+
+# A runtime crate (docs/compiler-runtime.md §2.1) that never builds for
+# wasm32: it is listed in [workspace.metadata.targets] native_only, since a
+# Worker can't reach a house's network (area 11, "Where it runs"). Every
+# rs-matter crate it takes is pinned to one release in the root manifest.
+[dependencies]
+rs-matter-cert.workspace = true
+rs-matter-crypto.workspace = true
+rs-matter-tlv.workspace = true
+rs-matter-utils.workspace = true
+rand_core.workspace = true
+# The operating system's generator, as rand_core 0.10's `TryRng`
+# (`sys_rng`): every key and id a fabric holds is drawn from it.
+getrandom = { workspace = true, features = ["sys_rng"] }
+# The root key's file: PKCS #8 in PEM (RFC 5958, RFC 7468), which OpenSSL
+# and every key tool reads.
+p256 = { workspace = true, features = ["pkcs8", "pem"] }
+sha2.workspace = true
+zeroize.workspace = true
+base64ct.workspace = true
+
+[dev-dependencies]
+matter-cert.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
+
+[lints]
+workspace = true

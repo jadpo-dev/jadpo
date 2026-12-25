@@ -92,6 +92,7 @@ mod magic_links;
 mod mail_packages;
 mod map_literals;
 mod maths;
+mod matter;
 mod money;
 mod mqtt;
 mod named_collections;

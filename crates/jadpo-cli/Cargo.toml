@@ -33,6 +33,9 @@ jadpo-graph.workspace = true
 # `jadpo dev` serves its fakes in front of the drivers (chunk 8.1e).
 jadpo-host-native = { workspace = true, features = ["testing"] }
 jadpo-interp.workspace = true
+# `jadpo matter fabric new` makes a fabric's keys and certificates (area
+# 11, "Making a fabric"; chunk MT1).
+jadpo-matter.workspace = true
 # The fakes, recordings, crash points, the test authenticator and the
 # plan's dev and test section (chunk 8.1e), which `jadpo test` and `jadpo
 # dev` run with.
@@ -96,6 +99,11 @@ jadpo-host-native = { workspace = true, features = ["test-outbound"] }
 jadpo-drivers = { workspace = true, features = ["redis-testing", "kafka-testing", "websocket-testing", "mqtt-testing"] }
 regex.workspace = true
 tokio = { workspace = true, features = ["net"] }
+# A parser of Matter's certificates written apart from rs-matter, which
+# checks the chain `jadpo matter fabric new` writes (chunk MT1), and the
+# Base64url its setting is read with.
+matter-cert.workspace = true
+base64ct.workspace = true
 
 [lints]
 workspace = true

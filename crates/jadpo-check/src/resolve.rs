@@ -539,6 +539,24 @@ impl Names<'_> {
             Expr::NameRef(name) => self.type_name(name, want, out),
             Expr::FieldExpr(_) => {
                 if let Some((first, rest)) = dotted(expr) {
+                    // A type built into Jadpo under a host of its own,
+                    // `Matter.Fabric` (area 11; chunk MT1).
+                    let joined: Vec<String> = std::iter::once(&first)
+                        .chain(rest.iter())
+                        .map(text)
+                        .collect();
+                    if !self.table.is_package(&text(&first))
+                        && jadpo_std::Builtin::from_name(&joined.join(".")).is_some()
+                    {
+                        if want == Want::Failure {
+                            out.push(not_a_failure(
+                                &joined.join("."),
+                                "a built-in type",
+                                self.span(&first),
+                            ));
+                        }
+                        return;
+                    }
                     if !self.table.is_package(&text(&first)) {
                         self.type_name(&first, want, out);
                     } else {

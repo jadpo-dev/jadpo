@@ -108,6 +108,10 @@ pub enum ConnectionKind {
     /// consumer group and `publishing:` publishes to, natively (area 11,
     /// "The Kafka driver"; chunk L2g).
     Kafka,
+    /// Matter devices on the local network, `Driver.matter`, which Jadpo
+    /// controls as one fabric's controller, natively (area 11, "Matter
+    /// devices"; chunk MT1).
+    Matter,
     /// A socket the app holds open to a device or another server,
     /// `Driver.websocket`, which `receiving:` reads and `publishing:`
     /// sends to, natively (area 11, "The WebSocket driver"; chunk WS4).
@@ -315,6 +319,7 @@ pub(crate) fn connection_kind(list: Option<ast::MemberList>) -> ConnectionKind {
                         }
                         Some(Driver::Webhook) => ConnectionKind::Webhook,
                         Some(Driver::Kafka) => ConnectionKind::Kafka,
+                        Some(Driver::Matter) => ConnectionKind::Matter,
                         Some(Driver::Websocket) => ConnectionKind::WebSocket,
                         Some(Driver::Mqtt) => ConnectionKind::Mqtt,
                         None => ConnectionKind::Other,
@@ -4112,6 +4117,21 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
                     .tables
                     .insert(system.table.to_string(), columns::system_table(system));
             }
+        }
+    }
+    // A Matter connection's fabric, its devices and what they reported are
+    // kept in the events store, beside the outbox the devices' events are
+    // written to (area 11, "How the Matter controller works"; chunk MT1).
+    if !crate::matter::matter_connections(db, project)
+        .list
+        .is_empty()
+        && let Some(store) = crate::webhooks::store(db, project)
+        && let Some(found) = schema.stores.get_mut(&store)
+    {
+        for system in system::MATTER {
+            found
+                .tables
+                .insert(system.table.to_string(), columns::system_table(system));
         }
     }
     // What each poll last saw is kept beside the outbox its changes are

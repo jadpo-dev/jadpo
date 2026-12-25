@@ -1042,6 +1042,7 @@ commands = ["services"]
 [[group.page.section]]
 id = "commands-for-matter-devices-and-thread"
 title = "Commands for Matter devices and Thread"
+commands = ["matter"]
 
 [[group.page.section]]
 id = "commands-for-debugging-editors-and-help"

@@ -876,6 +876,15 @@ pub trait Host {
         None
     }
 
+    /// The controller of the Matter connection `connection` (area 11,
+    /// "Where it runs"; chunk MT1): a native host's, which holds the
+    /// fabric when this server has its lock. `None` on a host that runs
+    /// none, as a test's, whose fabric is simulated, or a Worker's.
+    fn matter(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::fabric::Controller>> {
+        let _ = connection;
+        None
+    }
+
     /// The socket of the WebSocket connection `connection` (area 11, "The
     /// WebSocket driver"; chunk WS4): a native host's driver, or a test's.
     /// `None` on a host that holds no socket, as `jadpo dev`'s.
@@ -1026,6 +1035,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn consumer(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::receiving::Consumer>> {
         (**self).consumer(connection)
+    }
+
+    fn matter(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::fabric::Controller>> {
+        (**self).matter(connection)
     }
 
     fn socket(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::sockets::Socket>> {

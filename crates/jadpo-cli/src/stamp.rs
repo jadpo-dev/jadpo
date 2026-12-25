@@ -124,7 +124,8 @@ pub fn program(
 /// Each of the project's deployables as the manifest lists it: the
 /// target `jadpo build` builds it for, its build id, which a project with
 /// errors, which builds nothing, has none of, and the stores on the
-/// server's own disk it reaches, which keep it on one server.
+/// server's own disk and the Matter connection it reaches, which keep it
+/// on one server.
 pub fn deployables(
     db: &dyn jadpo_db::Db,
     project: jadpo_db::Project,
@@ -146,12 +147,15 @@ pub fn deployables(
                 .connections
                 .keys()
                 .filter(|name| {
-                    kinds.kind(name) == Some(jadpo_check::data::ConnectionKind::Files)
-                        && jadpo_check::data::files_connections(db, project)
-                            .iter()
-                            .any(|store| {
-                                store.name == **name && store.driver == jadpo_std::Driver::Disk
-                            })
+                    // A Matter connection's fabric, which one server holds
+                    // (area 11, "Where it runs"; chunk MT1).
+                    kinds.kind(name) == Some(jadpo_check::data::ConnectionKind::Matter)
+                        || (kinds.kind(name) == Some(jadpo_check::data::ConnectionKind::Files)
+                            && jadpo_check::data::files_connections(db, project)
+                                .iter()
+                                .any(|store| {
+                                    store.name == **name && store.driver == jadpo_std::Driver::Disk
+                                }))
                 })
                 .cloned()
                 .collect(),

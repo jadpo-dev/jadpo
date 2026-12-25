@@ -784,6 +784,18 @@ online
 # which a time bucket of an instant also names (area 6, chunk TS2)
 hour
 
+# Words the language itself defines: a Matter connection's `devices`
+# (`home.devices.list()`), and the times the fabric's tables keep, when a
+# device changed, reported and was sent a command (area 11, chunk MT1)
+devices
+changed_at
+reported_at
+sent_at
+
+# rs-matter's `SigningSecretKey`, the trait its signing keys sign with
+# (chunk MT1)
+signing_secret
+
 # MQTT's own vocabulary, which the MQTT driver speaks (chunk WS5)
 acknowledgement
 packet

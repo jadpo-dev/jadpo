@@ -42,6 +42,7 @@ pub(crate) fn table(
     let packages = &jadpo_check::connections::package_connections(db, project).connections;
     let hooks = &jadpo_check::published::webhook_connections(db, project).list;
     let kafka = jadpo_check::kafka::kafka_connections(db, project);
+    let matter = jadpo_check::matter::matter_connections(db, project);
     let sockets = jadpo_check::websocket::socket_connections(db, project);
     let brokers = jadpo_check::mqtt::broker_connections(db, project);
     let publishing = jadpo_check::published::publishing(db, project);
@@ -206,6 +207,24 @@ pub(crate) fn table(
                                 DatabaseTls::Authority(setting(field)?)
                             }
                             jadpo_check::databases::DatabaseTls::Off => DatabaseTls::Off,
+                        },
+                    }))
+                }
+                // The fabric's setting, the name other apps show and the
+                // interface devices are found on (chunk MT1).
+                ConnectionKind::Matter => {
+                    let found = matter.named(name).filter(|found| found.complete)?;
+                    ConnectionDriver::Matter(Box::new(jadpo_std::matter::MatterPlan {
+                        fabric: setting(found.fabric.as_ref()?)?,
+                        label: found.label.clone(),
+                        interface: match &found.interface {
+                            Some(jadpo_check::matter::MatterText::Setting(field)) => {
+                                Some(jadpo_std::connections::Said::Setting(setting(field)?))
+                            }
+                            Some(jadpo_check::matter::MatterText::Written(text)) => {
+                                Some(jadpo_std::connections::Said::Written(text.clone()))
+                            }
+                            None => None,
                         },
                     }))
                 }

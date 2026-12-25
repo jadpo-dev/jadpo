@@ -149,6 +149,10 @@ pub enum ConnectionDriver {
     /// to (area 11, "The Kafka driver"; chunk L2g): native only, since a
     /// Worker's isolate can't stay in a group between invocations.
     Kafka(Box<crate::kafka::KafkaPlan>),
+    /// `Driver.matter`, the fabric of Matter devices the app controls
+    /// (area 11, "Matter devices"; chunk MT1): native only, since a Worker
+    /// can't reach the devices' network or keep a session with one.
+    Matter(Box<crate::matter::MatterPlan>),
     /// `Driver.websocket`, a socket the app holds open to a device or
     /// another server, received as a queue and published to (area 11, "The
     /// WebSocket driver"; chunk WS4): native only, since a Worker's isolate
@@ -172,7 +176,8 @@ impl ConnectionDriver {
             | ConnectionDriver::Memory
             | ConnectionDriver::Kafka(_)
             | ConnectionDriver::WebSocket(_)
-            | ConnectionDriver::Mqtt(_) => vec![Target::Native],
+            | ConnectionDriver::Mqtt(_)
+            | ConnectionDriver::Matter(_) => vec![Target::Native],
             ConnectionDriver::CloudflareQueues(_)
             | ConnectionDriver::CloudflareQueueProducer(_)
             | ConnectionDriver::CloudflareRateLimits { .. } => vec![Target::Workers],
@@ -212,6 +217,7 @@ impl ConnectionDriver {
             ConnectionDriver::CloudflareRateLimits { .. } => "Driver.cloudflare_rate_limits",
             ConnectionDriver::Webhook(_) => "Driver.webhook",
             ConnectionDriver::Kafka(_) => "Driver.kafka",
+            ConnectionDriver::Matter(_) => "Driver.matter",
             ConnectionDriver::WebSocket(_) => "Driver.websocket",
             ConnectionDriver::Mqtt(_) => "Driver.mqtt",
             ConnectionDriver::Package(_) => "package",
@@ -261,6 +267,7 @@ impl ConnectionDriver {
                 .chain([target.secret])
                 .collect(),
             ConnectionDriver::Kafka(plan) => plan.settings(),
+            ConnectionDriver::Matter(plan) => plan.settings(),
             ConnectionDriver::WebSocket(plan) => plan.settings(),
             ConnectionDriver::Mqtt(plan) => plan.settings(),
             ConnectionDriver::Disk { .. }
@@ -426,6 +433,22 @@ pub fn queue_producers(
             ConnectionDriver::CloudflareQueueProducer(producer) => Some(producer),
             _ => None,
         })
+}
+
+/// The Matter connection in `table`, by name, and its plan (area 11,
+/// "Matter devices"; chunk MT1): an app has at most one.
+pub fn matter_plan(table: &[Connection]) -> Option<(&str, &crate::matter::MatterPlan)> {
+    table
+        .iter()
+        .find_map(|connection| match &connection.driver {
+            ConnectionDriver::Matter(plan) => Some((connection.name.as_str(), plan.as_ref())),
+            _ => None,
+        })
+}
+
+/// The Matter connection in `table`, by name.
+pub fn matter(table: &[Connection]) -> Option<&str> {
+    matter_plan(table).map(|(name, _)| name)
 }
 
 /// The Redis connections in `table`, by name: what a test's host and

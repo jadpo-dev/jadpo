@@ -1005,6 +1005,7 @@ mod tests {
             values: Vec::new(),
             cwd: None,
             environment,
+            json: false,
         }
     }
 

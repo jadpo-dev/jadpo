@@ -1628,6 +1628,120 @@ pub const UNSUBSCRIBES: SystemTable = SystemTable {
     indexes: &[],
 };
 
+/// A Matter connection's fabric (area 11, "How the Matter controller
+/// works"; chunk MT1), in the events store: its id, as 16 hexadecimal
+/// digits in capitals, and the node id the next device paired is given,
+/// which only grows, so no two devices are ever given one.
+pub const MATTER_FABRIC: SystemTable = SystemTable {
+    table: "jadpo_matter_fabric",
+    columns: &[
+        column("fabric_id", SqlType::Text, false),
+        column("next_node_id", SqlType::Int8, false),
+        column("made_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["fabric_id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// Each device on a fabric (area 11, "What is kept"): its node id, the
+/// operational certificate Jadpo issued it, which is public, its record
+/// once it is read, and its state, `pairing`, `paired` or `removing`. No
+/// private key is kept here.
+pub const MATTER_DEVICES: SystemTable = SystemTable {
+    table: "jadpo_matter_devices",
+    columns: &[
+        column("fabric_id", SqlType::Text, false),
+        column("node_id", SqlType::Int8, false),
+        column("state", SqlType::Text, false),
+        column("certificate", SqlType::Bytes, true),
+        column("record", SqlType::Json, true),
+        column("changed_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["fabric_id", "node_id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// Each subscribed endpoint's last state, by cluster, with the device's
+/// data version (area 11, "What is kept"): what a report is compared
+/// with.
+pub const MATTER_STATE: SystemTable = SystemTable {
+    table: "jadpo_matter_state",
+    columns: &[
+        column("fabric_id", SqlType::Text, false),
+        column("node_id", SqlType::Int8, false),
+        column("endpoint", SqlType::Int4, false),
+        column("cluster", SqlType::Int8, false),
+        column("state", SqlType::Json, false),
+        column("data_version", SqlType::Int8, true),
+        column("reported_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["fabric_id", "node_id", "endpoint", "cluster"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// The command log (area 11, "Commands, reads and writes"): each command,
+/// read and write sent to a device, with what it carried and how it
+/// ended.
+pub const MATTER_LOG: SystemTable = SystemTable {
+    table: "jadpo_matter_log",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("fabric_id", SqlType::Text, false),
+        column("node_id", SqlType::Int8, false),
+        column("endpoint", SqlType::Int4, false),
+        column("command", SqlType::Text, false),
+        column("fields", SqlType::Json, true),
+        column("outcome", SqlType::Text, true),
+        column("sent_at", SqlType::Timestamp, false),
+        column("answered_at", SqlType::Timestamp, true),
+    ],
+    primary_key: &["id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["fabric_id", "node_id", "sent_at"],
+        reason: "system matter log",
+    }],
+};
+
+/// Each pairing under way (area 11, "Pairing a device"): its id, the node
+/// id it gives the device, the step it is at and when its fail-safe
+/// passes. Never its code.
+pub const MATTER_PAIRINGS: SystemTable = SystemTable {
+    table: "jadpo_matter_pairings",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("fabric_id", SqlType::Text, false),
+        column("node_id", SqlType::Int8, false),
+        column("step", SqlType::Text, false),
+        column("started_at", SqlType::Timestamp, false),
+        column("fail_safe_until", SqlType::Timestamp, true),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["fabric_id", "node_id"],
+        rule: "system matter pairings",
+    }],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// A Matter connection's tables, in the events store (chunk MT1), in the
+/// order they are made: the fabric before the devices that name it.
+pub const MATTER: [&SystemTable; 5] = [
+    &MATTER_FABRIC,
+    &MATTER_DEVICES,
+    &MATTER_STATE,
+    &MATTER_LOG,
+    &MATTER_PAIRINGS,
+];
+
 /// What must commit with an action's own writes, in every store that
 /// holds an entity, since any of them can be written: the outbox, its
 /// deliveries, handled records and idempotency keys; the log of what
@@ -1654,7 +1768,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 49] = [
+pub const ALL: [&SystemTable; 54] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1704,6 +1818,11 @@ pub const ALL: [&SystemTable; 49] = [
     &WEBHOOK_SENDS,
     &UNSUBSCRIBES,
     &CHANNEL_MESSAGES,
+    &MATTER_FABRIC,
+    &MATTER_DEVICES,
+    &MATTER_STATE,
+    &MATTER_LOG,
+    &MATTER_PAIRINGS,
 ];
 
 /// The system table called `name`, without its prefix; `None` for a name
