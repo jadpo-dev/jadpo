@@ -48,10 +48,17 @@ confidence-threshold = 0.93
 # its number formatter, which the HTML sanitiser brings and Jadpo uses
 # unmodified (Cargo.toml, `ammonia`). Dev-dependencies, such as the MPL-2.0
 # `webauthn-rs` the passkey tests hold the runtime to, are not shipped and
-# not checked.
+# not checked. The Matter controller's cluster clients are generated at
+# build time from the Matter IDL by rs-matter-codegen, whose parser brings
+# three MPL-2.0 crates (nom-supreme and its helpers brownstone and
+# indent_write): they run in the build script and none of their code is in
+# what Jadpo ships.
 exceptions = [
     { allow = ["MPL-2.0"], crate = "cssparser" },
     { allow = ["MPL-2.0"], crate = "dtoa-short" },
+    { allow = ["MPL-2.0"], crate = "nom-supreme" },
+    { allow = ["MPL-2.0"], crate = "brownstone" },
+    { allow = ["MPL-2.0"], crate = "indent_write" },
 ]
 
 [licenses.private]

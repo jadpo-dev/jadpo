@@ -1,0 +1,1179 @@
+//! A virtual Matter device for the test rig: one process, one device on the
+//! machine's network, answering on its own port with the CSA's development
+//! attestation (vendor 0xFFF1, product 0x8001), so it pairs only with
+//! `test_devices: true`.
+//!
+//! ```text
+//! cargo run -p jadpo-matter --example virtual_device -- \
+//!     --device plug --port 5541 --discriminator 3001 --passcode 20202021
+//! ```
+//!
+//! `--device` picks what it is: `light` (a dimmable light), `plug` (an
+//! on/off plug-in unit), `metering_plug` (a plug that is also an electrical
+//! sensor, its power and energy measured), `thermostat` (heating and
+//! cooling, on mains), `radiator_valve` (a heating-only thermostat on a
+//! battery) or `sensor` (a temperature sensor and a humidity sensor, an
+//! endpoint each).
+//!
+//! It prints one JSON line on stdout as it starts, with its port and its
+//! codes, and one each time its fabric table changes, so a test can see
+//! which fabrics it holds:
+//!
+//! ```text
+//! {"ready":true,"port":5541,"discriminator":3001,"passcode":20202021,"manual_code":"…","qr_code":"MT:…"}
+//! {"fabrics":[{"index":1,"fabric_id":"5A3C9E01D2F4B687","node_id":"0000000000000002","vendor_id":65521,"label":"…"}]}
+//! ```
+//!
+//! `--deaf-after-pairing-ms <ms>` makes it ignore every message for that
+//! long once a new fabric's certificate is installed, as a device that
+//! drops off the network mid-pairing does, so a test can stop a server
+//! between the certificate and `CommissioningComplete`.
+//!
+//! Built on rs-matter 0.5.1's own device side (Apache-2.0): the wiring of
+//! its `tests/src/bin/thermostat_tests.rs` (a `Matter`, an
+//! `InteractionModel` and a `DefaultResponder` over one UDP socket), its
+//! `examples/src/bin/dimmable_light.rs` and its cluster handlers; the mDNS
+//! responder is its `tests/src/common/mdns.rs`, Bonjour on a Mac and
+//! rs-matter's own on Linux.
+
+use core::cell::Cell;
+use core::pin::pin;
+
+use std::net::UdpSocket;
+
+use async_io::Async;
+
+use rs_matter::crypto::{default_crypto, Crypto};
+use rs_matter::dm::clusters::app::elec_energy_meas::{
+    self, ElecEnergyMeasHooks, EnergyMeasurement, Timestamp,
+};
+use rs_matter::dm::clusters::app::elec_pwr_meas::{self, ElecPwrMeasHooks, PowerModeEnum};
+use rs_matter::dm::clusters::app::level_control::{
+    self, test::TestLevelControlDeviceLogic, LevelControlHooks,
+};
+use rs_matter::dm::clusters::app::measurement::{MeasurementAccuracy, MeasurementAccuracyRange};
+use rs_matter::dm::clusters::app::on_off::{self, EffectVariantEnum, NoLevelControl, OnOffHooks};
+use rs_matter::dm::clusters::app::power_topology::{self, PowerTopologyHandler};
+use rs_matter::dm::clusters::app::thermostat::{
+    self, ControlSequenceOfOperationEnum, OutOfBandMessage, RelayStateBitmap, SystemModeEnum,
+    ThermostatHooks,
+};
+use rs_matter::dm::clusters::decl::globals::MeasurementTypeEnum;
+use rs_matter::dm::clusters::decl::on_off as on_off_cluster;
+use rs_matter::dm::clusters::decl::power_source::{
+    self as power_source_cluster, BatChargeLevelEnum, BatReplaceabilityEnum,
+    PowerSourceStatusEnum,
+};
+use rs_matter::dm::clusters::decl::relative_humidity_measurement as humidity_cluster;
+use rs_matter::dm::clusters::decl::temperature_measurement as temperature_cluster;
+use rs_matter::dm::clusters::decl::thermostat as thermostat_cluster;
+use rs_matter::dm::clusters::desc::{self, ClusterHandler as _};
+use rs_matter::dm::devices::test::{DAC_PRIVKEY, TEST_DEV_ATT, TEST_DEV_DET};
+use rs_matter::dm::devices::{
+    DEV_TYPE_DIMMABLE_LIGHT, DEV_TYPE_ELECTRICAL_SENSOR, DEV_TYPE_HUMIDITY_SENSOR,
+    DEV_TYPE_ON_OFF_PLUG_IN_UNIT, DEV_TYPE_POWER_SOURCE, DEV_TYPE_TEMPERATURE_SENSOR,
+    DEV_TYPE_THERMOSTAT,
+};
+use rs_matter::dm::endpoints;
+use rs_matter::dm::networks::SysNetifs;
+use rs_matter::dm::{
+    Async as AsyncHandler, Cluster, DataModel, Dataver, Endpoint, Node, ReadContext,
+};
+use rs_matter::error::{Error, ErrorCode};
+use rs_matter::im::{InteractionModel, InteractionModelState};
+use rs_matter::pairing::qr::{no_optional_data, CommFlowType, QrPayload};
+use rs_matter::pairing::DiscoveryCapabilities;
+use rs_matter::persist::DummyKvBlobStore;
+use rs_matter::respond::DefaultResponder;
+use rs_matter::sc::pase::{MAX_COMM_WINDOW_TIMEOUT_SECS, Spake2pVerifierPassword, Spake2pVerifierPasswordRef};
+use rs_matter::tlv::{Nullable, TLVBuilderParent, Utf8StrBuilder};
+use rs_matter::transport::network::{Address, NetworkReceive};
+use rs_matter::transport::MatterBuffers;
+use rs_matter::utils::futures::{select, select4, Coalesce};
+use rs_matter::utils::init::InitMaybeUninit;
+use rs_matter::utils::sync::blocking::Mutex;
+use rs_matter::utils::timers::{Duration, Instant, Timer};
+use rs_matter::basic_info::BasicInfoConfig;
+use rs_matter::{clusters, devices, root_endpoint, with, BasicCommData, Matter};
+
+#[cfg(not(target_os = "macos"))]
+use socket2::{Domain, Protocol, Socket, Type};
+use static_cell::StaticCell;
+
+static MATTER: StaticCell<Matter> = StaticCell::new();
+static BUFFERS: StaticCell<MatterBuffers> = StaticCell::new();
+static STATE: StaticCell<InteractionModelState> = StaticCell::new();
+
+/// The endpoint each device's first part is on; the sensor's humidity is on
+/// the next.
+const PART: u16 = 1;
+const SECOND_PART: u16 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Light,
+    Plug,
+    MeteringPlug,
+    Thermostat,
+    RadiatorValve,
+    Sensor,
+}
+
+impl Kind {
+    fn parse(text: &str) -> Option<Kind> {
+        Some(match text {
+            "light" => Kind::Light,
+            "plug" => Kind::Plug,
+            "metering_plug" => Kind::MeteringPlug,
+            "thermostat" => Kind::Thermostat,
+            "radiator_valve" => Kind::RadiatorValve,
+            "sensor" => Kind::Sensor,
+            _ => return None,
+        })
+    }
+
+    fn product(self) -> &'static str {
+        match self {
+            Kind::Light => "Virtual light",
+            Kind::Plug => "Virtual plug",
+            Kind::MeteringPlug => "Virtual metering plug",
+            Kind::Thermostat => "Virtual thermostat",
+            Kind::RadiatorValve => "Virtual radiator valve",
+            Kind::Sensor => "Virtual sensor",
+        }
+    }
+
+    /// The device type its commissionable advertisement names.
+    fn advertised(self) -> u16 {
+        match self {
+            Kind::Light => DEV_TYPE_DIMMABLE_LIGHT.dtype,
+            Kind::Plug | Kind::MeteringPlug => DEV_TYPE_ON_OFF_PLUG_IN_UNIT.dtype,
+            Kind::Thermostat | Kind::RadiatorValve => DEV_TYPE_THERMOSTAT.dtype,
+            Kind::Sensor => DEV_TYPE_TEMPERATURE_SENSOR.dtype,
+        }
+    }
+}
+
+struct Args {
+    kind: Kind,
+    port: u16,
+    discriminator: u16,
+    passcode: u32,
+    deaf_after_pairing_ms: u64,
+}
+
+impl Args {
+    fn parse() -> Result<Args, String> {
+        let mut kind = None;
+        let mut port = 5540;
+        let mut discriminator = 3840;
+        let mut passcode = 20202021;
+        let mut deaf_after_pairing_ms = 0;
+        let mut words = std::env::args().skip(1);
+        while let Some(word) = words.next() {
+            let mut value = || words.next().ok_or(format!("{word} needs a value"));
+            match word.as_str() {
+                "--device" => {
+                    let text = value()?;
+                    kind = Some(Kind::parse(&text).ok_or(format!("no device `{text}`"))?);
+                }
+                "--port" => port = value()?.parse().map_err(|_| "--port is a number")?,
+                "--discriminator" => {
+                    discriminator = value()?.parse().map_err(|_| "--discriminator is a number")?
+                }
+                "--passcode" => passcode = value()?.parse().map_err(|_| "--passcode is a number")?,
+                "--deaf-after-pairing-ms" => {
+                    deaf_after_pairing_ms =
+                        value()?.parse().map_err(|_| "--deaf-after-pairing-ms is a number")?
+                }
+                other => return Err(format!("unknown argument `{other}`")),
+            }
+        }
+        if discriminator > 0xFFF {
+            return Err("--discriminator is at most 4095".into());
+        }
+        Ok(Args {
+            kind: kind.ok_or("--device is required")?,
+            port,
+            discriminator,
+            passcode,
+            deaf_after_pairing_ms,
+        })
+    }
+}
+
+fn main() {
+    let args = match Args::parse() {
+        Ok(args) => args,
+        Err(problem) => {
+            eprintln!("virtual_device: {problem}");
+            std::process::exit(2);
+        }
+    };
+    // rs-matter's futures are large, unoptimised especially.
+    let device = std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(move || run(args))
+        .expect("the device's thread starts");
+    match device.join() {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            eprintln!("virtual_device: {error:?}");
+            std::process::exit(1);
+        }
+        Err(_) => std::process::exit(1),
+    }
+}
+
+type Rng = rand_core::UnwrapErr<getrandom::SysRng>;
+
+fn run(mut args: Args) -> Result<(), Error> {
+    // The socket first, so a device asked for port 0 advertises the one
+    // the system gave it.
+    let socket = Async::<UdpSocket>::bind(std::net::SocketAddr::V6(std::net::SocketAddrV6::new(
+        std::net::Ipv6Addr::UNSPECIFIED,
+        args.port,
+        0,
+        0,
+    )))?;
+    args.port = socket.get_ref().local_addr()?.port();
+    let socket: &'static Async<UdpSocket> = Box::leak(Box::new(socket));
+    let serial: &'static str = Box::leak(format!("JADPO-{:04}", args.discriminator).into_boxed_str());
+    let details: &'static BasicInfoConfig<'static> = Box::leak(Box::new(BasicInfoConfig {
+        vendor_name: "Jadpo test rig",
+        product_name: args.kind.product(),
+        serial_no: serial,
+        unique_id: serial,
+        device_name: args.kind.product(),
+        device_type: Some(args.kind.advertised()),
+        ..TEST_DEV_DET
+    }));
+    let comm = BasicCommData {
+        password: Spake2pVerifierPassword::new_from_ref(Spake2pVerifierPasswordRef::new(
+            &args.passcode.to_le_bytes(),
+        )),
+        discriminator: args.discriminator,
+    };
+    let matter = MATTER
+        .uninit()
+        .init_with(Matter::init(details, comm.clone().into(), &TEST_DEV_ATT, args.port));
+    let kv = matter.kv(DummyKvBlobStore);
+    matter.startup(&kv)?;
+    let crypto = default_crypto(rand_core::UnwrapErr(getrandom::SysRng), DAC_PRIVKEY);
+    let mut rand = crypto.rand()?;
+
+    let mut qr = [0u8; 128];
+    let (qr, _) = QrPayload::new(
+        DiscoveryCapabilities::IP,
+        CommFlowType::Standard,
+        comm.clone(),
+        details.vid,
+        details.pid,
+        "",
+        no_optional_data,
+    )
+    .as_str(&mut qr)?;
+    let ready = serde_json::json!({
+        "ready": true,
+        "port": args.port,
+        "discriminator": args.discriminator,
+        "passcode": args.passcode,
+        "manual_code": comm.compute_pairing_code().as_str(),
+        "qr_code": qr,
+    });
+    let device = Device { matter, crypto: &crypto, kv: &kv, args: &args, socket };
+
+    match args.kind {
+        Kind::Light => {
+            let on_off = on_off::OnOffHandler::new(
+                Dataver::new_rand(&mut rand),
+                PART,
+                rs_matter::persist::VENDOR_KEYS_START,
+                Switch::<true>::new(),
+            );
+            let level = level_control::LevelControlHandler::new(
+                Dataver::new_rand(&mut rand),
+                PART,
+                rs_matter::persist::VENDOR_KEYS_START + 1,
+                TestLevelControlDeviceLogic::new(),
+            );
+            on_off.init(Some(&level));
+            level.init(Some(&on_off));
+            let node = Node {
+                endpoints: &[
+                    root_endpoint!(eth),
+                    Endpoint::new(
+                        PART,
+                        devices!(DEV_TYPE_DIMMABLE_LIGHT),
+                        clusters!(
+                            desc::DescHandler::CLUSTER,
+                            Switch::<true>::CLUSTER,
+                            TestLevelControlDeviceLogic::CLUSTER
+                        ),
+                    ),
+                ],
+            };
+            let model = (
+                node,
+                endpoints::EthSysHandlerBuilder::new()
+                    .netif_diag(&SysNetifs)
+                    .build(matter, rand)
+                    .chain(
+                        |e, c| e == PART && c == desc::DescHandler::CLUSTER.id,
+                        AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == Switch::<true>::CLUSTER.id,
+                        AsyncHandler(on_off::HandlerAdaptor(&on_off)),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == TestLevelControlDeviceLogic::CLUSTER.id,
+                        AsyncHandler(level_control::HandlerAdaptor(&level)),
+                    ),
+            );
+            device.serve(model, &ready)
+        }
+        Kind::Plug => {
+            let on_off = on_off::OnOffHandler::<_, NoLevelControl>::new_standalone(
+                Dataver::new_rand(&mut rand),
+                PART,
+                rs_matter::persist::VENDOR_KEYS_START,
+                Switch::<false>::new(),
+            );
+            let node = Node {
+                endpoints: &[
+                    root_endpoint!(eth),
+                    Endpoint::new(
+                        PART,
+                        devices!(DEV_TYPE_ON_OFF_PLUG_IN_UNIT),
+                        clusters!(desc::DescHandler::CLUSTER, Switch::<false>::CLUSTER),
+                    ),
+                ],
+            };
+            let model = (
+                node,
+                endpoints::EthSysHandlerBuilder::new()
+                    .netif_diag(&SysNetifs)
+                    .build(matter, rand)
+                    .chain(
+                        |e, c| e == PART && c == desc::DescHandler::CLUSTER.id,
+                        AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == Switch::<false>::CLUSTER.id,
+                        AsyncHandler(on_off::HandlerAdaptor(&on_off)),
+                    ),
+            );
+            device.serve(model, &ready)
+        }
+        Kind::MeteringPlug => {
+            let load = Load::new();
+            let on_off = on_off::OnOffHandler::<_, NoLevelControl>::new_standalone(
+                Dataver::new_rand(&mut rand),
+                PART,
+                rs_matter::persist::VENDOR_KEYS_START,
+                MeteredSwitch { load: &load },
+            );
+            let power = elec_pwr_meas::ElecPwrMeasHandler::new(
+                Dataver::new_rand(&mut rand),
+                PART,
+                Meter { load: &load },
+            );
+            let energy = elec_energy_meas::ElecEnergyMeasHandler::new(
+                Dataver::new_rand(&mut rand),
+                PART,
+                EnergyMeter { load: &load },
+            );
+            let node = Node {
+                endpoints: &[
+                    root_endpoint!(eth),
+                    Endpoint::new(
+                        PART,
+                        devices!(DEV_TYPE_ON_OFF_PLUG_IN_UNIT, DEV_TYPE_ELECTRICAL_SENSOR),
+                        clusters!(
+                            desc::DescHandler::CLUSTER,
+                            MeteredSwitch::CLUSTER,
+                            power_topology::CLUSTER,
+                            Meter::CLUSTER,
+                            EnergyMeter::CLUSTER
+                        ),
+                    ),
+                ],
+            };
+            let model = (
+                node,
+                endpoints::EthSysHandlerBuilder::new()
+                    .netif_diag(&SysNetifs)
+                    .build(matter, rand)
+                    .chain(
+                        |e, c| e == PART && c == desc::DescHandler::CLUSTER.id,
+                        AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == MeteredSwitch::CLUSTER.id,
+                        AsyncHandler(on_off::HandlerAdaptor(&on_off)),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == power_topology::CLUSTER.id,
+                        AsyncHandler(PowerTopologyHandler::new(Dataver::new_rand(&mut rand)).adapt()),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == Meter::CLUSTER.id,
+                        AsyncHandler(elec_pwr_meas::HandlerAdaptor(&power)),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == EnergyMeter::CLUSTER.id,
+                        AsyncHandler(elec_energy_meas::HandlerAdaptor(&energy)),
+                    ),
+            );
+            device.serve(model, &ready)
+        }
+        Kind::Thermostat => {
+            let room = Room::new();
+            let handler = thermostat::ThermostatHandler::new(
+                Dataver::new_rand(&mut rand),
+                PART,
+                rs_matter::persist::VENDOR_KEYS_START,
+                Climate { room: &room },
+            );
+            let node = Node {
+                endpoints: &[
+                    root_endpoint!(eth),
+                    Endpoint::new(
+                        PART,
+                        devices!(DEV_TYPE_THERMOSTAT),
+                        clusters!(desc::DescHandler::CLUSTER, Climate::CLUSTER),
+                    ),
+                ],
+            };
+            let model = (
+                node,
+                endpoints::EthSysHandlerBuilder::new()
+                    .netif_diag(&SysNetifs)
+                    .build(matter, rand)
+                    .chain(
+                        |e, c| e == PART && c == desc::DescHandler::CLUSTER.id,
+                        AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == Climate::CLUSTER.id,
+                        AsyncHandler(thermostat::HandlerAdaptor(&handler)),
+                    ),
+            );
+            device.serve(model, &ready)
+        }
+        Kind::RadiatorValve => {
+            let room = Room::new();
+            let handler = thermostat::ThermostatHandler::new(
+                Dataver::new_rand(&mut rand),
+                PART,
+                rs_matter::persist::VENDOR_KEYS_START,
+                Valve { room: &room },
+            );
+            let node = Node {
+                endpoints: &[
+                    root_endpoint!(eth),
+                    Endpoint::new(
+                        PART,
+                        devices!(DEV_TYPE_THERMOSTAT, DEV_TYPE_POWER_SOURCE),
+                        clusters!(desc::DescHandler::CLUSTER, Valve::CLUSTER, <Battery as power_source_cluster::ClusterHandler>::CLUSTER),
+                    ),
+                ],
+            };
+            let model = (
+                node,
+                endpoints::EthSysHandlerBuilder::new()
+                    .netif_diag(&SysNetifs)
+                    .build(matter, rand)
+                    .chain(
+                        |e, c| e == PART && c == desc::DescHandler::CLUSTER.id,
+                        AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == Valve::CLUSTER.id,
+                        AsyncHandler(thermostat::HandlerAdaptor(&handler)),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == <Battery as power_source_cluster::ClusterHandler>::CLUSTER.id,
+                        AsyncHandler(power_source_cluster::HandlerAdaptor(Battery {
+                            dataver: Dataver::new_rand(&mut rand),
+                        })),
+                    ),
+            );
+            device.serve(model, &ready)
+        }
+        Kind::Sensor => {
+            let node = Node {
+                endpoints: &[
+                    root_endpoint!(eth),
+                    Endpoint::new(
+                        PART,
+                        devices!(DEV_TYPE_TEMPERATURE_SENSOR),
+                        clusters!(desc::DescHandler::CLUSTER, <Thermometer as temperature_cluster::ClusterHandler>::CLUSTER),
+                    ),
+                    Endpoint::new(
+                        SECOND_PART,
+                        devices!(DEV_TYPE_HUMIDITY_SENSOR),
+                        clusters!(desc::DescHandler::CLUSTER, <Hygrometer as humidity_cluster::ClusterHandler>::CLUSTER),
+                    ),
+                ],
+            };
+            let model = (
+                node,
+                endpoints::EthSysHandlerBuilder::new()
+                    .netif_diag(&SysNetifs)
+                    .build(matter, rand)
+                    .chain(
+                        |e, c| e == PART && c == desc::DescHandler::CLUSTER.id,
+                        AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == <Thermometer as temperature_cluster::ClusterHandler>::CLUSTER.id,
+                        AsyncHandler(temperature_cluster::HandlerAdaptor(Thermometer {
+                            dataver: Dataver::new_rand(&mut rand),
+                        })),
+                    )
+                    .chain(
+                        |e, c| e == SECOND_PART && c == desc::DescHandler::CLUSTER.id,
+                        AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
+                    )
+                    .chain(
+                        |e, c| e == SECOND_PART && c == <Hygrometer as humidity_cluster::ClusterHandler>::CLUSTER.id,
+                        AsyncHandler(humidity_cluster::HandlerAdaptor(Hygrometer {
+                            dataver: Dataver::new_rand(&mut rand),
+                        })),
+                    ),
+            );
+            device.serve(model, &ready)
+        }
+    }
+}
+
+struct Device<'a, C: Crypto> {
+    matter: &'a Matter<'a>,
+    crypto: &'a C,
+    kv: &'a rs_matter::persist::MatterKvBlobStoreAccess<'a, DummyKvBlobStore>,
+    args: &'a Args,
+    socket: &'a Async<UdpSocket>,
+}
+
+impl<C: Crypto> Device<'_, C> {
+    fn serve<D: DataModel>(self, model: D, ready: &serde_json::Value) -> Result<(), Error> {
+        let matter = self.matter;
+        let buffers = BUFFERS.uninit().init_with(MatterBuffers::init());
+        let state = STATE.init(InteractionModelState::new());
+        let im = InteractionModel::new(matter, self.crypto, buffers, model, self.kv, state);
+        futures_lite::future::block_on(im.startup())?;
+        let responder = DefaultResponder::new(&im);
+
+        let socket = self.socket;
+        let deaf = Deaf { socket, until: Mutex::new(Cell::new(None)) };
+
+        matter.open_basic_comm_window(MAX_COMM_WINDOW_TIMEOUT_SECS, self.crypto, &())?;
+        println!("{ready}");
+
+        let mut transport = pin!(matter.run(self.crypto, socket, &deaf, socket));
+        let mut mdns = pin!(run_mdns(matter, self.crypto, self.args.discriminator));
+        let mut respond = pin!(responder.run::<4, 4>());
+        let mut model = pin!(im.run());
+        let mut watch = pin!(watch_fabrics(matter, &deaf, self.args.deaf_after_pairing_ms));
+        futures_lite::future::block_on(
+            select(
+                select4(&mut transport, &mut mdns, &mut respond, &mut model).coalesce(),
+                &mut watch,
+            )
+            .coalesce(),
+        )
+    }
+}
+
+/// The device's socket, deaf for a while after a pairing installs a
+/// fabric's certificate when the test asks for that.
+struct Deaf<'a> {
+    socket: &'a Async<UdpSocket>,
+    until: Mutex<Cell<Option<Instant>>>,
+}
+
+impl Deaf<'_> {
+    fn deaf(&self) -> bool {
+        self.until
+            .lock(|until| until.get().is_some_and(|until| Instant::now() < until))
+    }
+}
+
+impl NetworkReceive for &Deaf<'_> {
+    async fn wait_available(&mut self) -> Result<(), Error> {
+        self.socket.readable().await?;
+        Ok(())
+    }
+
+    async fn recv_from(&mut self, buffer: &mut [u8]) -> Result<(usize, Address), Error> {
+        loop {
+            let (len, from) = self.socket.recv_from(buffer).await?;
+            if !self.deaf() {
+                return Ok((len, Address::Udp(from)));
+            }
+        }
+    }
+}
+
+/// Prints the fabric table each time it changes, and starts the deaf spell
+/// when a fabric is added.
+async fn watch_fabrics(matter: &Matter<'_>, deaf: &Deaf<'_>, deaf_ms: u64) -> Result<(), Error> {
+    let mut shown: Option<Vec<serde_json::Value>> = None;
+    loop {
+        let fabrics = matter.with_state(|state| {
+            state
+                .fabrics
+                .iter()
+                .map(|fabric| {
+                    serde_json::json!({
+                        "index": fabric.fab_idx().get(),
+                        "fabric_id": format!("{:016X}", fabric.fabric_id()),
+                        "node_id": format!("{:016X}", fabric.node_id()),
+                        "vendor_id": fabric.vendor_id(),
+                        "label": fabric.label(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        if shown.as_ref() != Some(&fabrics) {
+            let grew = shown.as_ref().is_some_and(|shown| fabrics.len() > shown.len());
+            if grew && deaf_ms > 0 {
+                deaf.until.lock(|until| {
+                    until.set(Some(Instant::now() + Duration::from_millis(deaf_ms)))
+                });
+            }
+            println!("{}", serde_json::json!({ "fabrics": fabrics }));
+            shown = Some(fabrics);
+        }
+        Timer::after(Duration::from_millis(50)).await;
+    }
+}
+
+/// The mDNS responder: the system's Bonjour on a Mac, rs-matter's own on
+/// Linux, on the first interface with an IPv6 address (rs-matter's
+/// `tests/src/common/mdns.rs`).
+#[cfg(target_os = "macos")]
+async fn run_mdns<C: Crypto>(matter: &Matter<'_>, _crypto: C, _discriminator: u16) -> Result<(), Error> {
+    rs_matter::transport::network::mdns::astro::AstroMdns::new()
+        .run(matter)
+        .await
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn run_mdns<C: Crypto>(matter: &Matter<'_>, crypto: C, discriminator: u16) -> Result<(), Error> {
+    use rs_matter::transport::network::mdns::builtin::{BuiltinMdns, Host};
+    use rs_matter::transport::network::mdns::{
+        MDNS_IPV4_BROADCAST_ADDR, MDNS_IPV6_BROADCAST_ADDR, MDNS_SOCKET_DEFAULT_BIND_ADDR,
+    };
+    use rs_matter::transport::network::{Ipv4Addr, Ipv6Addr};
+
+    let all = if_addrs::get_if_addrs().map_err(|_| ErrorCode::StdIoError)?;
+    let (name, ipv4, index) = all
+        .iter()
+        .filter(|ia| !ia.is_loopback())
+        .filter_map(|ia| match ia.addr {
+            if_addrs::IfAddr::V6(ref v6) if v6.ip.is_unicast_link_local() => {
+                Some((ia.name.clone(), ia.index.unwrap_or(0)))
+            }
+            _ => None,
+        })
+        .find_map(|(name, index)| {
+            all.iter().filter(|ia| ia.name == name).find_map(|ia| match ia.addr {
+                if_addrs::IfAddr::V4(ref v4) => Some((name.clone(), v4.ip, index)),
+                _ => None,
+            })
+        })
+        .ok_or(ErrorCode::StdIoError)?;
+    let ipv6: Vec<Ipv6Addr> = all
+        .iter()
+        .filter(|ia| ia.name == name)
+        .filter_map(|ia| match ia.addr {
+            if_addrs::IfAddr::V6(ref v6) if !v6.ip.is_loopback() => Some(v6.ip.octets().into()),
+            _ => None,
+        })
+        .collect();
+    let ipv4: Ipv4Addr = ipv4.octets().into();
+
+    let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.set_reuse_address(true)?;
+    socket.set_only_v6(false)?;
+    socket.bind(&MDNS_SOCKET_DEFAULT_BIND_ADDR.into())?;
+    let socket = Async::<UdpSocket>::new_nonblocking(socket.into())?;
+    socket.get_ref().join_multicast_v6(&MDNS_IPV6_BROADCAST_ADDR, index)?;
+    socket.get_ref().join_multicast_v4(&MDNS_IPV4_BROADCAST_ADDR, &ipv4)?;
+
+    let hostname = format!("JADPO{discriminator:07X}");
+    BuiltinMdns::new()
+        .run(
+            &socket,
+            &socket,
+            &Host { hostname: &hostname, ip: ipv4, ipv6: &ipv6 },
+            Some(ipv4),
+            Some(index),
+            matter,
+            crypto,
+        )
+        .await
+}
+
+/// An on/off switch: a light's, with the lighting feature, or a plug's.
+struct Switch<const LIGHTING: bool> {
+    on: Mutex<Cell<bool>>,
+}
+
+impl<const LIGHTING: bool> Switch<LIGHTING> {
+    const fn new() -> Self {
+        Switch { on: Mutex::new(Cell::new(false)) }
+    }
+}
+
+const PLUG_ON_OFF: Cluster<'static> = on_off_cluster::FULL_CLUSTER
+    .with_revision(6)
+    .with_features(0)
+    .with_attrs(with!(required; on_off_cluster::AttributeId::OnOff))
+    .with_cmds(with!(
+        on_off_cluster::CommandId::Off | on_off_cluster::CommandId::On | on_off_cluster::CommandId::Toggle
+    ));
+
+const LIGHT_ON_OFF: Cluster<'static> = on_off_cluster::FULL_CLUSTER
+    .with_revision(6)
+    .with_features(on_off_cluster::Feature::LIGHTING.bits())
+    .with_attrs(with!(
+        required;
+        on_off_cluster::AttributeId::OnOff
+            | on_off_cluster::AttributeId::GlobalSceneControl
+            | on_off_cluster::AttributeId::OnTime
+            | on_off_cluster::AttributeId::OffWaitTime
+            | on_off_cluster::AttributeId::StartUpOnOff
+    ))
+    .with_cmds(with!(
+        on_off_cluster::CommandId::Off
+            | on_off_cluster::CommandId::On
+            | on_off_cluster::CommandId::Toggle
+            | on_off_cluster::CommandId::OffWithEffect
+            | on_off_cluster::CommandId::OnWithRecallGlobalScene
+            | on_off_cluster::CommandId::OnWithTimedOff
+    ));
+
+impl<const LIGHTING: bool> OnOffHooks for Switch<LIGHTING> {
+    const CLUSTER: Cluster<'static> = if LIGHTING { LIGHT_ON_OFF } else { PLUG_ON_OFF };
+    const PERSIST_DELAY_MS: u32 = 0;
+
+    fn set_on_off(&self, on: bool) {
+        self.on.lock(|state| state.set(on));
+    }
+
+    async fn handle_off_with_effect(&self, _effect: EffectVariantEnum) {}
+}
+
+/// What a metering plug switches: a 1 kW heater, its energy counted from
+/// when the device started.
+struct Load {
+    on: Mutex<Cell<bool>>,
+    since: Mutex<Cell<(u64, i64)>>,
+}
+
+const LOAD_MW: i64 = 1_000_000;
+const MAINS_MV: i64 = 230_000;
+
+impl Load {
+    fn new() -> Self {
+        Load {
+            on: Mutex::new(Cell::new(false)),
+            since: Mutex::new(Cell::new((Instant::now().as_millis(), 0))),
+        }
+    }
+
+    fn power_mw(&self) -> i64 {
+        if self.on.lock(Cell::get) { LOAD_MW } else { 0 }
+    }
+
+    /// The energy drawn so far, in milliwatt-hours.
+    fn energy_mwh(&self) -> i64 {
+        let power = self.power_mw();
+        self.since.lock(|since| {
+            let (at, mws) = since.get();
+            let now = Instant::now().as_millis();
+            let mws = mws + power * (now.saturating_sub(at) as i64) / 1000;
+            since.set((now, mws));
+            mws / 3600
+        })
+    }
+
+    fn switch(&self, on: bool) {
+        self.energy_mwh();
+        self.on.lock(|state| state.set(on));
+    }
+}
+
+struct MeteredSwitch<'a> {
+    load: &'a Load,
+}
+
+impl OnOffHooks for MeteredSwitch<'_> {
+    const CLUSTER: Cluster<'static> = PLUG_ON_OFF;
+    const PERSIST_DELAY_MS: u32 = 0;
+
+    fn set_on_off(&self, on: bool) {
+        self.load.switch(on);
+    }
+
+    async fn handle_off_with_effect(&self, _effect: EffectVariantEnum) {}
+}
+
+macro_rules! accuracy {
+    ($type:ident, $max:expr) => {
+        MeasurementAccuracy::new(
+            MeasurementTypeEnum::$type,
+            0,
+            $max,
+            &[MeasurementAccuracyRange::percent(0, $max, 100)],
+        )
+    };
+}
+
+struct Meter<'a> {
+    load: &'a Load,
+}
+
+impl ElecPwrMeasHooks for Meter<'_> {
+    const CLUSTER: Cluster<'static> = elec_pwr_meas::FULL_CLUSTER
+        .with_revision(3)
+        .with_features(elec_pwr_meas::Feature::ALTERNATING_CURRENT.bits())
+        .with_attrs(with!(
+            required;
+            elec_pwr_meas::AttributeId::Voltage | elec_pwr_meas::AttributeId::ActiveCurrent
+        ))
+        .with_cmds(with!())
+        .with_events(with!());
+    const POWER_MODE: PowerModeEnum = PowerModeEnum::AC;
+    const ACCURACY: &'static [MeasurementAccuracy] = &[
+        accuracy!(Voltage, 260_000),
+        accuracy!(ActiveCurrent, 16_000),
+        accuracy!(ActivePower, 3_680_000),
+    ];
+
+    fn active_power(&self) -> Option<i64> {
+        Some(self.load.power_mw())
+    }
+
+    fn voltage(&self) -> Option<i64> {
+        Some(MAINS_MV)
+    }
+
+    fn active_current(&self) -> Option<i64> {
+        Some(self.load.power_mw() * 1000 / MAINS_MV)
+    }
+
+    async fn run<F: Fn(elec_pwr_meas::OutOfBandMessage)>(&self, _notify: F) {
+        core::future::pending::<()>().await
+    }
+}
+
+struct EnergyMeter<'a> {
+    load: &'a Load,
+}
+
+impl ElecEnergyMeasHooks for EnergyMeter<'_> {
+    const CLUSTER: Cluster<'static> = elec_energy_meas::FULL_CLUSTER
+        .with_revision(2)
+        .with_features(
+            elec_energy_meas::Feature::IMPORTED_ENERGY.bits()
+                | elec_energy_meas::Feature::CUMULATIVE_ENERGY.bits(),
+        )
+        .with_attrs(with!(required; elec_energy_meas::AttributeId::CumulativeEnergyImported))
+        .with_cmds(with!())
+        .with_events(with!(elec_energy_meas::EventId::CumulativeEnergyMeasured));
+    const ACCURACY: MeasurementAccuracy = accuracy!(ElectricalEnergy, 1_000_000_000);
+
+    fn cumulative_energy_imported(&self) -> Option<EnergyMeasurement> {
+        Some(EnergyMeasurement::cumulative(
+            self.load.energy_mwh(),
+            Timestamp::systime(Instant::now().as_millis()),
+        ))
+    }
+
+    async fn run<F: Fn(elec_energy_meas::OutOfBandMessage)>(&self, _notify: F) {
+        core::future::pending::<()>().await
+    }
+}
+
+/// The room a thermostat or a valve is in: 18 °C, and warming while it
+/// heats.
+struct Room {
+    temperature: Mutex<Cell<i16>>,
+    heating: Mutex<Cell<bool>>,
+}
+
+impl Room {
+    fn new() -> Self {
+        Room { temperature: Mutex::new(Cell::new(1800)), heating: Mutex::new(Cell::new(false)) }
+    }
+
+    fn apply(&self, mode: SystemModeEnum, heating_setpoint: i16) {
+        let warm = self.temperature.lock(Cell::get);
+        let heating = matches!(mode, SystemModeEnum::Heat | SystemModeEnum::Auto) && warm < heating_setpoint;
+        self.heating.lock(|state| state.set(heating));
+    }
+
+    fn running(&self) -> RelayStateBitmap {
+        if self.heating.lock(Cell::get) { RelayStateBitmap::HEAT } else { RelayStateBitmap::empty() }
+    }
+}
+
+/// A thermostat that heats and cools, on mains.
+struct Climate<'a> {
+    room: &'a Room,
+}
+
+impl ThermostatHooks for Climate<'_> {
+    const CLUSTER: Cluster<'static> = thermostat_cluster::FULL_CLUSTER
+        .with_revision(11)
+        .with_features(
+            thermostat_cluster::Feature::HEATING.bits() | thermostat_cluster::Feature::COOLING.bits(),
+        )
+        .with_attrs(with!(
+            required;
+            thermostat_cluster::AttributeId::AbsMinHeatSetpointLimit
+                | thermostat_cluster::AttributeId::AbsMaxHeatSetpointLimit
+                | thermostat_cluster::AttributeId::AbsMinCoolSetpointLimit
+                | thermostat_cluster::AttributeId::AbsMaxCoolSetpointLimit
+                | thermostat_cluster::AttributeId::OccupiedHeatingSetpoint
+                | thermostat_cluster::AttributeId::OccupiedCoolingSetpoint
+                | thermostat_cluster::AttributeId::MinHeatSetpointLimit
+                | thermostat_cluster::AttributeId::MaxHeatSetpointLimit
+                | thermostat_cluster::AttributeId::MinCoolSetpointLimit
+                | thermostat_cluster::AttributeId::MaxCoolSetpointLimit
+                | thermostat_cluster::AttributeId::ThermostatRunningState
+        ))
+        .with_cmds(with!(thermostat_cluster::CommandId::SetpointRaiseLower))
+        .with_events(with!());
+    const CONTROL_SEQUENCE_OF_OPERATION: ControlSequenceOfOperationEnum =
+        ControlSequenceOfOperationEnum::CoolingAndHeating;
+    const OCCUPIED_HEATING_SETPOINT: i16 = 2000;
+    const OCCUPIED_COOLING_SETPOINT: i16 = 2600;
+    const PERSIST_DELAY_MS: u32 = 0;
+
+    fn local_temperature(&self) -> Option<i16> {
+        Some(self.room.temperature.lock(Cell::get))
+    }
+
+    fn running_state(&self) -> RelayStateBitmap {
+        self.room.running()
+    }
+
+    fn apply(&self, system_mode: SystemModeEnum, heating_setpoint: i16, _cooling_setpoint: i16) {
+        self.room.apply(system_mode, heating_setpoint);
+    }
+
+    async fn run<F: Fn(OutOfBandMessage)>(&self, _notify: F) {
+        core::future::pending::<()>().await
+    }
+}
+
+/// A radiator valve: a thermostat that only heats.
+struct Valve<'a> {
+    room: &'a Room,
+}
+
+impl ThermostatHooks for Valve<'_> {
+    const CLUSTER: Cluster<'static> = thermostat_cluster::FULL_CLUSTER
+        .with_revision(11)
+        .with_features(thermostat_cluster::Feature::HEATING.bits())
+        .with_attrs(with!(
+            required;
+            thermostat_cluster::AttributeId::AbsMinHeatSetpointLimit
+                | thermostat_cluster::AttributeId::AbsMaxHeatSetpointLimit
+                | thermostat_cluster::AttributeId::OccupiedHeatingSetpoint
+                | thermostat_cluster::AttributeId::MinHeatSetpointLimit
+                | thermostat_cluster::AttributeId::MaxHeatSetpointLimit
+                | thermostat_cluster::AttributeId::ThermostatRunningState
+        ))
+        .with_cmds(with!(thermostat_cluster::CommandId::SetpointRaiseLower))
+        .with_events(with!());
+    const CONTROL_SEQUENCE_OF_OPERATION: ControlSequenceOfOperationEnum =
+        ControlSequenceOfOperationEnum::HeatingOnly;
+    const OCCUPIED_HEATING_SETPOINT: i16 = 2000;
+    const PERSIST_DELAY_MS: u32 = 0;
+
+    fn local_temperature(&self) -> Option<i16> {
+        Some(self.room.temperature.lock(Cell::get))
+    }
+
+    fn running_state(&self) -> RelayStateBitmap {
+        self.room.running()
+    }
+
+    fn apply(&self, system_mode: SystemModeEnum, heating_setpoint: i16, _cooling_setpoint: i16) {
+        self.room.apply(system_mode, heating_setpoint);
+    }
+
+    async fn run<F: Fn(OutOfBandMessage)>(&self, _notify: F) {
+        core::future::pending::<()>().await
+    }
+}
+
+/// The valve's battery: two AA cells, 80% full.
+struct Battery {
+    dataver: Dataver,
+}
+
+impl power_source_cluster::ClusterHandler for Battery {
+    const CLUSTER: Cluster<'static> = power_source_cluster::FULL_CLUSTER
+        .with_revision(3)
+        .with_features(
+            power_source_cluster::Feature::BATTERY.bits()
+                | power_source_cluster::Feature::REPLACEABLE.bits(),
+        )
+        .with_attrs(with!(
+            required;
+            power_source_cluster::AttributeId::BatPercentRemaining
+                | power_source_cluster::AttributeId::BatChargeLevel
+                | power_source_cluster::AttributeId::BatReplacementNeeded
+                | power_source_cluster::AttributeId::BatReplaceability
+                | power_source_cluster::AttributeId::BatReplacementDescription
+                | power_source_cluster::AttributeId::BatQuantity
+        ))
+        .with_cmds(with!())
+        .with_events(with!());
+
+    fn dataver(&self) -> u32 {
+        self.dataver.get()
+    }
+
+    fn dataver_changed(&self) {
+        self.dataver.changed();
+    }
+
+    fn status(&self, _ctx: impl ReadContext) -> Result<PowerSourceStatusEnum, Error> {
+        Ok(PowerSourceStatusEnum::Active)
+    }
+
+    fn order(&self, _ctx: impl ReadContext) -> Result<u8, Error> {
+        Ok(0)
+    }
+
+    fn description<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl ReadContext,
+        out: Utf8StrBuilder<P>,
+    ) -> Result<P, Error> {
+        Ok(out.set("Battery")?)
+    }
+
+    fn bat_percent_remaining(&self, _ctx: impl ReadContext) -> Result<Nullable<u8>, Error> {
+        // In half percents.
+        Ok(Nullable::some(160))
+    }
+
+    fn bat_charge_level(&self, _ctx: impl ReadContext) -> Result<BatChargeLevelEnum, Error> {
+        Ok(BatChargeLevelEnum::OK)
+    }
+
+    fn bat_replacement_needed(&self, _ctx: impl ReadContext) -> Result<bool, Error> {
+        Ok(false)
+    }
+
+    fn bat_replaceability(&self, _ctx: impl ReadContext) -> Result<BatReplaceabilityEnum, Error> {
+        Ok(BatReplaceabilityEnum::UserReplaceable)
+    }
+
+    fn bat_replacement_description<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl ReadContext,
+        out: Utf8StrBuilder<P>,
+    ) -> Result<P, Error> {
+        Ok(out.set("2 x AA")?)
+    }
+
+    fn bat_quantity(&self, _ctx: impl ReadContext) -> Result<u8, Error> {
+        Ok(2)
+    }
+
+    fn endpoint_list<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl ReadContext,
+        builder: rs_matter::dm::ArrayAttributeRead<
+            rs_matter::tlv::ToTLVArrayBuilder<P, rs_matter::im::EndptId>,
+            rs_matter::tlv::ToTLVBuilder<P, rs_matter::im::EndptId>,
+        >,
+    ) -> Result<P, Error> {
+        match builder {
+            rs_matter::dm::ArrayAttributeRead::ReadAll(builder) => Ok(builder.push(&PART)?.end()?),
+            rs_matter::dm::ArrayAttributeRead::ReadOne(0, builder) => Ok(builder.set(&PART)?),
+            rs_matter::dm::ArrayAttributeRead::ReadOne(_, _) => Err(ErrorCode::ConstraintError.into()),
+            rs_matter::dm::ArrayAttributeRead::ReadNone(builder) => Ok(builder.end()?),
+        }
+    }
+}
+
+/// A sensor's thermometer: 21.5 °C.
+struct Thermometer {
+    dataver: Dataver,
+}
+
+impl temperature_cluster::ClusterHandler for Thermometer {
+    const CLUSTER: Cluster<'static> = temperature_cluster::FULL_CLUSTER
+        .with_revision(4)
+        .with_attrs(with!(required))
+        .with_cmds(with!())
+        .with_events(with!());
+
+    fn dataver(&self) -> u32 {
+        self.dataver.get()
+    }
+
+    fn dataver_changed(&self) {
+        self.dataver.changed();
+    }
+
+    fn measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<i16>, Error> {
+        Ok(Nullable::some(2150))
+    }
+
+    fn min_measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<i16>, Error> {
+        Ok(Nullable::some(-2000))
+    }
+
+    fn max_measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<i16>, Error> {
+        Ok(Nullable::some(6000))
+    }
+}
+
+/// A sensor's hygrometer: 45% relative humidity.
+struct Hygrometer {
+    dataver: Dataver,
+}
+
+impl humidity_cluster::ClusterHandler for Hygrometer {
+    const CLUSTER: Cluster<'static> = humidity_cluster::FULL_CLUSTER
+        .with_revision(3)
+        .with_attrs(with!(required))
+        .with_cmds(with!())
+        .with_events(with!());
+
+    fn dataver(&self) -> u32 {
+        self.dataver.get()
+    }
+
+    fn dataver_changed(&self) {
+        self.dataver.changed();
+    }
+
+    fn measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<u16>, Error> {
+        Ok(Nullable::some(4500))
+    }
+
+    fn min_measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<u16>, Error> {
+        Ok(Nullable::some(0))
+    }
+
+    fn max_measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<u16>, Error> {
+        Ok(Nullable::some(10000))
+    }
+}
+
+#[allow(dead_code)]
+fn _rng(_: Rng) {}

@@ -404,6 +404,21 @@ impl Fabric {
         &self.noc_cert
     }
 
+    /// Jadpo's own operational key, for the controller's node alone.
+    pub(crate) fn noc_key(&self) -> &[u8; KEY_LEN] {
+        &self.noc_key
+    }
+
+    /// The intermediate's key, which signs each device's certificate.
+    pub(crate) fn icac_key(&self) -> &[u8; KEY_LEN] {
+        &self.icac_key
+    }
+
+    /// The fabric's group key, as each device is given it.
+    pub(crate) fn ipk(&self) -> &[u8; IPK_LEN] {
+        &self.ipk
+    }
+
     /// The root certificate's X.509 form, DER: what its fingerprint is
     /// taken over.
     pub fn root_x509(&self) -> Result<Vec<u8>, FabricError> {

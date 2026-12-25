@@ -10,6 +10,8 @@
 //! store ([`lock_key`]); the others wait as standbys, not ready and
 //! serving nothing, and take it within ten seconds of its holder stopping.
 
+pub mod setup_code;
+
 use serde::{Deserialize, Serialize};
 
 use crate::connections::Said;

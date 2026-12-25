@@ -33,12 +33,37 @@ base64ct.workspace = true
 x509-cert.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+# The controller (chunk MT3): rs-matter whole (see the root manifest), run
+# on a thread of its own over async-io, with embassy-time's std clock and
+# a timer queue, its requests and what it reports over channels.
+rs-matter.workspace = true
+async-io.workspace = true
+futures-lite.workspace = true
+embassy-time.workspace = true
+embassy-time-queue-utils.workspace = true
+async-channel.workspace = true
+socket2.workspace = true
+if-addrs.workspace = true
+log.workspace = true
+
+# On a Mac devices are found through the system's own mDNS responder,
+# Bonjour (rs-matter's `astro-dnssd`, over the dns_sd API in libSystem),
+# which holds port 5353; on Linux rs-matter's own mDNS runs beside any
+# other on the port.
+[target.'cfg(target_os = "macos")'.dependencies]
+rs-matter = { workspace = true, features = ["astro-dnssd"] }
 
 [dev-dependencies]
+# The controller's tests read each virtual device's pairing code as the
+# runtime does.
+jadpo-std.workspace = true
 matter-cert.workspace = true
 # Chains of the attestation tests' own, an expired intermediate's among
 # them: rcgen, already the other crates' certificate maker in tests.
 rcgen.workspace = true
+# The test rig's virtual devices (examples/virtual_device.rs) keep their
+# state in statics, as rs-matter's own examples do.
+static_cell.workspace = true
 
 [[test]]
 name = "integration"
