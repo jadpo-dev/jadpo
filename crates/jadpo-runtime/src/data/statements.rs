@@ -20,6 +20,8 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::schedules::housekeeping::RELEASE.to_string(),
         ),
         ("ai_budget::DEBIT", crate::ai_budget::DEBIT.to_string()),
+        ("fabric::MAKE", crate::fabric::MAKE.to_string()),
+        ("fabric::READ", crate::fabric::READ.to_string()),
         ("ai_keep::KEEP", crate::ai_keep::KEEP.to_string()),
         (
             "ai_keep::OLD_CONTENT",

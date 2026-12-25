@@ -7,6 +7,7 @@ pub mod breaker;
 pub mod brokers;
 pub mod budget;
 pub mod deliveries;
+pub mod fabric;
 pub mod instance;
 pub mod lease;
 pub mod outbox;

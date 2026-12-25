@@ -983,6 +983,10 @@ impl<H: Host> Host for Faked<H> {
         self.host.telemetry()
     }
 
+    fn matter(&self, connection: &str) -> Option<Rc<dyn crate::fabric::Controller>> {
+        self.host.matter(connection)
+    }
+
     /// Into the test's record it keeps, when it keeps one; otherwise the
     /// host's own log, which a deployable's log, `jadpo dev`'s and their
     /// telemetry hear (chunk O1).

@@ -666,6 +666,9 @@ fn build_one(
         ConnectionDriver::CloudflareQueueProducer(producer) => queue_producer(producer, supplies),
         ConnectionDriver::Webhook(target) => webhook(target, started, supplies),
         ConnectionDriver::Kafka(plan) => kafka(plan, started, supplies),
+        // The fabric is held by the native host's controller, which reads
+        // its setting itself (chunk MT1): no driver here.
+        ConnectionDriver::Matter(_) => Ok(Built::Nothing),
         ConnectionDriver::WebSocket(plan) => websocket(&connection.name, plan, started, supplies),
         ConnectionDriver::Mqtt(plan) => mqtt(&connection.name, plan, started, supplies),
     }

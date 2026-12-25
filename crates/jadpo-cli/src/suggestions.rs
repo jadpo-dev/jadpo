@@ -477,6 +477,7 @@ fn scan(call: &Call, cwd: &Path, root: &Path) -> Reply {
         values: Vec::new(),
         cwd: Some(root.to_path_buf()),
         environment: call.environment.clone(),
+        json: false,
     });
     let loaded = jadpo_db::load(root);
     let syntax: Vec<Diagnostic> = jadpo_check::check(&loaded.db, loaded.project)

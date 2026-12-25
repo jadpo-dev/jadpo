@@ -148,6 +148,7 @@ fn bash_completes_commands_and_values() {
             "files",
             "flags",
             "services",
+            "matter",
             "deliveries",
             "batches",
             "privacy",

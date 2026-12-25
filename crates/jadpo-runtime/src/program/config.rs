@@ -548,6 +548,17 @@ fn generate(kind: TestSecret, random: &dyn Fn(&mut [u8]) -> bool) -> Option<Stri
             }
             Some(jadpo_value::encoding::to_base64url(&bytes))
         }
+        TestSecret::MatterFabric => {
+            let mut bytes = [0u8; jadpo_std::KEY_SIZE];
+            if !random(&mut bytes) {
+                return None;
+            }
+            Some(format!(
+                "{}{}",
+                jadpo_std::matter::FABRIC_PREFIX,
+                jadpo_value::encoding::to_base64url(&bytes)
+            ))
+        }
     }
 }
 

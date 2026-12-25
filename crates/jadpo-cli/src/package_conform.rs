@@ -662,6 +662,7 @@ pub(crate) fn release_runs(app: &Path, package: &str, folder: &Path) -> Vec<Conf
                 values: Vec::new(),
                 cwd: Some(app.to_path_buf()),
                 environment: Environment::empty(),
+                json: false,
             };
             match conform(&call) {
                 Reply::Report { data, .. } => conformed_from(capability, &data),

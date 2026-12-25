@@ -238,6 +238,11 @@ impl Serving {
         let observer = self.observer.clone();
         Box::pin(async move {
             let now = host.now_ms()?;
+            // A standby runs no background work while another server holds
+            // the app's Matter fabric (area 11, "Where it runs"; chunk MT1).
+            if crate::fabric::standby(program.as_ref(), host.as_ref()) {
+                return None;
+            }
             let began = host.monotonic_ms();
             crate::flags::refresh(program.as_ref(), host.as_ref(), now).await;
             let ticked = schedules::tick(program.as_ref(), host.as_ref(), now).await;
@@ -260,6 +265,36 @@ impl Serving {
             }
             Some(ticked)
         })
+    }
+
+    /// Holds the app's Matter fabric whenever this server has its lock,
+    /// until the host begins to shut down (area 11, "Where it runs"; chunk
+    /// MT1): what a native server runs on its first worker beside its
+    /// tick. `None` when the program keeps no Matter connection.
+    pub fn hold_fabric(&self) -> Option<LocalFuture<'static, ()>> {
+        let program = self.program();
+        crate::fabric::connection(program.as_ref())?;
+        let host = Rc::clone(&self.host);
+        Some(Box::pin(async move {
+            crate::fabric::hold(program.as_ref(), host.as_ref()).await;
+        }))
+    }
+
+    /// Everything a native server holds on its first worker until the host
+    /// begins to shut down: each device's socket and MQTT session ([`Serving::hold_sockets`])
+    /// and the Matter fabric ([`Serving::hold_fabric`]). `None` when it
+    /// holds neither.
+    pub fn holding(&self) -> Option<LocalFuture<'static, ()>> {
+        let held: Vec<LocalFuture<'static, ()>> = [self.hold_sockets(), self.hold_fabric()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if held.is_empty() {
+            return None;
+        }
+        Some(Box::pin(async move {
+            crate::program::race::join_all(held).await;
+        }))
     }
 
     /// Holds each device's socket and MQTT session the program reaches

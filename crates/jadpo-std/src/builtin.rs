@@ -114,6 +114,12 @@ pub enum Builtin {
     /// `opened:` and `closed:` pass as `socket_id`, and an entity keeps in
     /// a `uuid` column.
     SocketId,
+    /// A Matter fabric's certificates and keys (area 11, "Making a
+    /// fabric"; chunk MT1): its root certificate, an intermediate key and
+    /// certificate, Jadpo's own key and certificate on it and its group
+    /// key, never its root key, as `jadpo matter fabric new` writes them.
+    /// Always secret, and only a Matter connection's `fabric:` reads it.
+    MatterFabric,
 }
 
 /// `RecordVersion`'s own rules: from 1 to 2^53 - 1, so it is a JSON
@@ -186,7 +192,7 @@ static PAGE_SIZE_RULES: crate::Rules = crate::Rules {
 };
 
 impl Builtin {
-    pub const ALL: [Builtin; 53] = [
+    pub const ALL: [Builtin; 54] = [
         Builtin::Bool,
         Builtin::Int,
         Builtin::Decimal,
@@ -240,6 +246,7 @@ impl Builtin {
         Builtin::PluralCount,
         Builtin::RecordVersion,
         Builtin::SocketId,
+        Builtin::MatterFabric,
     ];
 
     pub fn name(self) -> &'static str {
@@ -279,6 +286,7 @@ impl Builtin {
             Builtin::PluralCount => "PluralCount",
             Builtin::RecordVersion => "RecordVersion",
             Builtin::SocketId => "SocketId",
+            Builtin::MatterFabric => "Matter.Fabric",
         }
     }
 
@@ -306,7 +314,8 @@ impl Builtin {
             | Builtin::RedisUrl
             | Builtin::SigningKey
             | Builtin::EncryptionKey
-            | Builtin::PrivateKey => Builtin::Text,
+            | Builtin::PrivateKey
+            | Builtin::MatterFabric => Builtin::Text,
             Builtin::PageSize | Builtin::PluralCount | Builtin::RecordVersion => Builtin::Int,
             Builtin::SocketId => Builtin::Uuid,
             other => other,
@@ -341,6 +350,7 @@ impl Builtin {
                 | Builtin::PluralCount
                 | Builtin::RecordVersion
                 | Builtin::SocketId
+                | Builtin::MatterFabric
         )
     }
 
@@ -355,6 +365,7 @@ impl Builtin {
                 | Builtin::SigningKey
                 | Builtin::EncryptionKey
                 | Builtin::PrivateKey
+                | Builtin::MatterFabric
         )
     }
 
