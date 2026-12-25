@@ -330,27 +330,7 @@ devices built on rs-matter's own device side, a plug, a metering plug, a
 thermostat and a radiator valve among them, and OpenThread's simulated
 radios.
 
-- [ ] **MT1 The Matter connection and its fabric** `opus · xhigh`: area
-  11, "Matter devices" (the connection, making a fabric, keys and secrets,
-  where it runs) and "Targets"; area 14, `jadpo matter fabric new` and
-  `show`, and "Its target, checked". A native-only crate wrapping
-  rs-matter at a pinned version, held to `deny.toml` (crates.io only and
-  its licences; stop and ask if something it needs isn't there);
-  `Driver.matter` and its settings' checks, `connection.matter_repeated`;
-  `Matter.Fabric`, its root, intermediate and operational certificates and
-  group key, the root key written apart and never into the setting; the
-  `jadpo_matter_*` tables in the events store; one server holding the
-  fabric by a lock, the standby not ready and its takeover;
-  `deployable.matter_shared`; `deployable.target_unsupported` on Workers;
-  the network report's `the local network`; `/health/ready`; `jadpo dev`
-  with no fabric set. Done when `jadpo matter fabric new` writes a setting
-  whose root, intermediate and operational certificates an independent
-  parser of Matter's certificate format accepts as one chain, with no root
-  key in it, a second server waits not ready and takes the fabric within
-  ten seconds of the first stopping, and a Workers deployable reaching the
-  connection is refused, interpreted and compiled natively.
-  Rows: area 11, "The Matter connection and its fabric"; area 14, "jadpo
-  matter and jadpo thread".
+- [x] **MT1 The Matter connection and its fabric**: [Matter devices](language/11-integrations.md#matter-devices), [`jadpo matter`](language/14-tooling.md#jadpo-matter), [`connection.matter_repeated`](errors/connection.matter_repeated.md) and [`matter.unavailable`](errors/matter.unavailable.md).
 - [ ] **MT2 Device attestation and the trust store** `opus · xhigh` after
   MT1: area 11, "Attestation", "Test devices" and "The trust store"; area
   18, `PolicyChange.matter_test_devices`. Each device's certificate chain
@@ -386,14 +366,20 @@ radios.
   rig's virtual devices, each a process on the CI machine with a test
   certificate: a light, a plug, a metering plug, a thermostat, a radiator
   valve (a heating-only thermostat on a battery) and a temperature and
-  humidity sensor. Done when each virtual device pairs from its code with
+  humidity sensor; with the calls that reach the connection,
+  `deployable.matter_shared`, a deployable's plan keeping the connection,
+  and a Workers deployable reaching it refused. Done when each virtual device pairs from its code with
   `test_devices: true` and emits `DeviceAdded` with its endpoints, device
   types and features, a wrong
   code fails `wrong_code`, a server stopped mid-pairing leaves the device
-  holding no certificate Jadpo doesn't know, and a removed device holds
-  Jadpo's fabric no more, natively.
-  Rows: area 11, "Pairing and removing a Matter device on the network";
-  area 14, "jadpo matter and jadpo thread".
+  holding no certificate Jadpo doesn't know, a removed device holds
+  Jadpo's fabric no more, natively, a built native deployable holds the
+  fabric, its second server taking it over within ten seconds of the
+  first stopping, and a Workers deployable calling `home.devices` is
+  refused, interpreted and compiled natively.
+  Rows: area 11, "Pairing and removing a Matter device on the network"
+  and "The Matter connection and its fabric"; area 14, "jadpo matter and
+  jadpo thread".
 - [ ] **MT4 Matter's types, generated** `opus · high`: area 19, "Matter
   types"; area 11, "Devices and endpoints". A generator reading Matter
   1.6's data model, the version the pinned rs-matter follows, its output

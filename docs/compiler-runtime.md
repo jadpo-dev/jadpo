@@ -162,6 +162,7 @@ Rust 1.88 or later).
 | `jadpo-runtime` | Everything in §2.6, behind a `Host` trait | yes |
 | `jadpo-drivers` | Capability drivers over a host-supplied transport, a cargo feature each: PostgreSQL, the package driver (JSON over HTTP), the S3 driver over the same HTTP, SMTP, and Redis | yes |
 | `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver, the container engine's client for services run by Jadpo; the inbox with email | |
+| `jadpo-matter` | The Matter controller's own (area 11), native only, on rs-matter's crates: a fabric's keys and certificates, made and read from its setting, and the root key kept apart | |
 | `jadpo-host-workers` | wasm-bindgen and Jadpo's own bindings to Workers: `connect()` sockets, `fetch()`, timers, `waitUntil`, bindings (§2.6, "The Workers host"); with `testing`, a test Worker's handler (§2.6, "Route tests on workerd") | yes |
 | `jadpo-term` | The [CLI design language](cli-design-language.md): rich, plain and JSON output | |
 | `jadpo-test` | Test runner, PostgreSQL harness, field-by-field value diffs; the differential comparison with compiled code, natively and inside workerd | |
@@ -7107,6 +7108,36 @@ every second while open runs the deliveries due through the connection
 delivery past `expires_ms` as `expired` and gives back, uncounted, one
 whose capability is `elsewhere`, held by another worker or server.
 `SocketStates`, shared by a server's workers, answers `/health/ready`.
+
+**The Matter connection and its fabric** (area 11, "Matter devices").
+The checker reads the one `driver: Driver.matter` connection in
+`matter::matter_connections` (`fabric:`, a `Matter.Fabric` setting,
+`domains:`, `label:` and `interface:`; the keys later chunks build are
+`toolchain.not_built_yet`), refuses a second
+(`connection.matter_repeated`) and one with no events store, puts the
+`jadpo_matter_*` tables (`jadpo_std::system::MATTER`) in that store, lists
+the connection in the network report as reaching `the local network`, and
+refuses it on Workers in `deployables::target_problems`. The plan carries
+it as `ConnectionDriver::Matter` (`jadpo_std::matter::MatterPlan`), native
+only, among the readiness check's integrations. `jadpo-matter`, native
+only, makes and reads a fabric on rs-matter's certificate, crypto and TLV
+crates: `new_fabric` makes the root, intermediate and operational keys and
+certificates and the group key, and `Fabric::from_setting` reads a setting
+and checks it whole (roles, fabric ids, the chain's signatures, each key
+against its certificate); the root key is a `RootKey`, written once as a
+`0600` PKCS #8 file and never into the setting, and every key is zeroed
+when dropped. A native server reads the fabric as it starts
+(`jadpo_host_native::matter::fabric`) into one `MatterFabric` its workers
+share, which is the runtime's `fabric::Controller` (`Host::matter`).
+`jadpo_runtime::fabric::hold`, which `Serving::holding` starts on the
+first worker beside each socket's hold, takes `Database::hold`'s lock on
+`jadpo_std::matter::lock_key`, makes and reads the fabric's row and checks
+the lock every five seconds; while another server holds it,
+`fabric::standby` answers every request but the health checks 503
+`unavailable` and skips the tick, and `/health/ready` is `not_ready`.
+`jadpo dev` runs the same, or an empty stand-in while no fabric is set;
+`jadpo matter fabric show` asks the server over a socket of its own
+(`jadpo_host_native::matter::listen`, on `control::Control::answering`).
 
 **Embeddings and recordings** (area 21). The checker reads `embedding_dimensions:` into
 `ai::AiSettings` and checks `ai.embed` and `ai.embed_all`

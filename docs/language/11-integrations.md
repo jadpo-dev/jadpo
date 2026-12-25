@@ -11759,6 +11759,7 @@ $ jadpo matter fabric new home_fabric --root-key ~/keys/home-fabric-root.pem
   root key  ~/keys/home-fabric-root.pem, readable by you only
 
 ✓ made  fabric home_fabric
+
 → jadpo matter pair  pairs its first device
 ```
 
@@ -11862,8 +11863,12 @@ before it uses it.
   network, and reaches them over IPv6. In a container that needs the
   host's network, such as `network_mode: host`.
 - **Linux and macOS.** Bluetooth pairing needs Linux.
-- **`/health/ready`** lists the connection under `integrations`, with how
-  many devices are reachable, and never fails for a device that is off.
+- **`/health/ready`** lists the connection under `integrations`, as
+  `{"fabric": "held", "reachable": 2, "devices": 3}`: whether this server
+  holds the fabric (`held`), waits for it (`standby`, and not ready) or
+  runs `jadpo dev`'s stand-in (`no_fabric`), and how many devices are
+  reachable of those on the fabric. It never fails for a device that is
+  off.
 
 ### Matter in development and tests
 
@@ -11890,9 +11895,12 @@ before it uses it.
   endpoint and fields. A test of a subscriber emits the event the device
   would send, such as a `Matter.OnOff.Changed`.
 
-The Matter controller isn't built yet, and `Driver.matter` is
-`toolchain.not_built_yet`. Until then a device with its maker's cloud API
-is reached through a provider package, and a hub on your network that
+The Matter controller is built as far as the connection and its fabric:
+`jadpo matter fabric new` makes one, and `jadpo dev` and a native server
+hold it, a standby taking over. Pairing, commands, reports, `jadpo matter
+simulate` and a test's simulated devices aren't built yet, so a fabric
+has no devices. Until then a device with its maker's cloud API is
+reached through a provider package, and a hub on your network that
 speaks WebSocket or MQTT through [the WebSocket driver](#the-websocket-driver)
 or [the MQTT driver](#the-mqtt-driver).
 
@@ -13094,7 +13102,7 @@ package's name, as its types are.
 | The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs | Partly built: publishing from a tag, confirming a release with a passkey, automatic release, installing and updating by name with the log's proofs, search by words and by meaning, the written account and the review of each release's diff, yanks and takedowns, urgent releases and advisories, compatibility runs against each Jadpo release, reporting a tag that moves, organisations with several members, successors and reports. Built in `jadpo`, for the registry to use: a verifier image for each pre-release, what `jadpo fix` would change in the verifier's answer, `GET log/signed-head` checked against the keys it holds, and an app's contract run sending `POST decode-failures` the shape of an answer a package can't decode, when the app opts in with `report_decode_failures: true`. Not built yet: compatibility runs against Jadpo's pre-releases, telling a publisher what `jadpo fix` would change, signed heads from jadpo.dev and the key it signs with held in `jadpo`, and keeping and showing an app's reports from its contract runs. Accounts are open to a short list of people for now; anyone can search and install. |
 | The WebSocket driver | Built: `Driver.websocket` connections, natively, receiving each text frame as an event and publishing events as frames, a package's public events among them in the device's spelling, with `private_network:`, `authority:` and `tls: false`, a bearer or Basic credential and `protocol:`, `expires_after:`, one server holding each socket by an advisory lock, and reconnecting with pings and jittered waits ([The WebSocket driver](#the-websocket-driver)). |
 | The MQTT driver | Not built yet: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, a package's events among them in the device's spelling, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
-| The Matter connection and its fabric | Not built yet: `Driver.matter` connections, natively, with `fabric:`, `label:`, `interface:` and their checks, at most one an app (`connection.matter_repeated`); `Matter.Fabric` settings made by `jadpo matter fabric new`, the root key kept apart; the device store in the events store; one server holding the fabric, a standby taking it over, and `deployable.matter_shared`; the network report, `/health/ready` and `deployable.target_unsupported` on Workers ([Matter devices](#matter-devices)). |
+| The Matter connection and its fabric | Partly built: `Driver.matter` connections, natively, with `fabric:`, `label:`, `interface:` and their checks, at most one an app (`connection.matter_repeated`); `Matter.Fabric` settings made by `jadpo matter fabric new`, their certificates one chain, the root key kept apart; the device store in the events store; one server holding the fabric by a lock, a standby not ready taking it over; the network report, `/health/ready`, the manifest's `one_server` and `jadpo dev`'s stand-in. Not built yet: `deployable.matter_shared`, and the refusal of a Workers deployable (`deployable.target_unsupported`) checked end to end, which come with the `home.devices` calls that reach the connection ([Matter devices](#matter-devices)). |
 | Pairing and removing a Matter device on the network | Not built yet: `home.devices.pair`, `get`, `list` and `remove`, from a device's pairing code, one pairing at a time; `Matter.DeviceAdded`, `Matter.PairingFailed`, `Matter.DeviceChanged` and `Matter.DeviceRemoved`; removal with `forget:`, a device that leaves by itself, node ids never reused, and the route check for a device behind a border router ([Pairing Matter devices](#pairing-matter-devices)). |
 | Matter device attestation | Not built yet: each device's certificate chain, its product's certification, its signature of a fresh challenge and the revocation list checked against the CSA's authorities, shipped with each release; test devices only with `test_devices: true` and `PolicyChange.matter_test_devices` ([Attestation](#attestation)). |
 | Pairing a new Matter device over Bluetooth | Not built yet: `wifi:`, finding a device out of its box over Bluetooth through BlueZ on Linux, and giving it the network's credentials before it pairs ([Pairing a new device](#pairing-a-new-device)). |
