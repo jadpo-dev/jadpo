@@ -472,6 +472,7 @@ impl Outgoing {
                 type_name: text("type")?,
                 body: text("body")?,
                 traceparent: text("traceparent"),
+                expires_at: None,
             },
             timestamp,
             signature: text("signature")?,
@@ -713,6 +714,7 @@ mod tests {
             type_name: "orders.OrderPlaced".into(),
             body: "{}".into(),
             traceparent: None,
+            expires_at: None,
         };
         let bytes: Vec<u8> = (0u8..32).map(|at| at.wrapping_mul(31) ^ 7).collect();
         let secret = format!("whsec_{}", jadpo_value::encoding::to_base64(&bytes));

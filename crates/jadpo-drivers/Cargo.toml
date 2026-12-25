@@ -59,6 +59,13 @@ websocket = ["dep:jadpo-value", "tokio/io-util", "tokio/sync"]
 # The in-process WebSocket server, on a port of this machine: what tests
 # reach the driver through. Only tests turn it on.
 websocket-testing = ["websocket"]
+# The MQTT driver (area 11, "The MQTT driver"; chunk WS5): a client's
+# session with a broker over the host's `Transport`, MQTT 5 falling back to
+# 3.1.1, each half of the connection behind a lock of its own.
+mqtt = ["dep:jadpo-value", "dep:serde_json", "tokio/io-util", "tokio/sync"]
+# The in-process MQTT broker, on a port of this machine, speaking both
+# versions: what tests reach the driver through. Only tests turn it on.
+mqtt-testing = ["mqtt"]
 
 [dependencies]
 jadpo-runtime.workspace = true

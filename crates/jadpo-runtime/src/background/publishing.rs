@@ -31,6 +31,10 @@ pub struct Published {
     pub body: String,
     /// The `traceparent` of the work delivering it.
     pub traceparent: Option<String>,
+    /// When it stops being worth sending, in milliseconds since 1970: for
+    /// a connection whose entry gives `expires_after:` (chunks WS4 and
+    /// WS5), which an MQTT 5 broker is told as the message's expiry.
+    pub expires_at: Option<i64>,
 }
 
 impl Published {
@@ -45,6 +49,10 @@ impl Published {
                 (
                     Rc::from("traceparent"),
                     self.traceparent.as_deref().map_or(Value::None, Value::text),
+                ),
+                (
+                    Rc::from("expires_at"),
+                    self.expires_at.map_or(Value::None, Value::Int),
                 ),
             ],
         )
@@ -68,6 +76,10 @@ impl Published {
             type_name: text("type")?,
             body: text("body")?,
             traceparent: text("traceparent"),
+            expires_at: match record.get("expires_at") {
+                Some(Value::Int(at)) => Some(*at),
+                _ => None,
+            },
         })
     }
 
@@ -115,6 +127,7 @@ pub fn published(
         type_name: type_name.to_string(),
         body,
         traceparent,
+        expires_at: None,
     })
 }
 
@@ -316,6 +329,7 @@ mod tests {
             type_name: "planning.TodoCompleted".into(),
             body: "{}".into(),
             traceparent: None,
+            expires_at: Some(1_700_000_030_000),
         };
         assert_eq!(Published::from_value(&published.value()), Some(published));
         assert_eq!(Published::from_value(&Value::Unit), None);

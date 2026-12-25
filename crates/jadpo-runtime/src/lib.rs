@@ -130,6 +130,7 @@ pub use background::polls;
 pub use background::publishing;
 pub use background::receiving;
 pub use background::schedules;
+pub use background::brokers;
 pub use background::sockets;
 pub use background::steps;
 pub use background::unfinished;

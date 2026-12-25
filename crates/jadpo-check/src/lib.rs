@@ -106,6 +106,7 @@ pub mod tools;
 pub mod translations;
 mod tree;
 pub mod types;
+pub mod mqtt;
 mod usage;
 mod visibility;
 pub mod webhooks;
@@ -593,6 +594,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .iter()
                 .cloned(),
         );
+        out.extend(mqtt::broker_connections(db, project).problems.iter().cloned());
         out.extend(types::call_problems(db, project).iter().cloned());
         out.extend(
             deployables::deployable_problems(db, project)

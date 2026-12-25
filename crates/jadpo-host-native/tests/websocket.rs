@@ -111,6 +111,7 @@ fn a_delivery_is_written_as_one_text_frame_by_the_worker_holding_the_socket() {
         type_name: "light.commanded".into(),
         body: r#"{"id":"0190e1a6-0000-7000-8000-000000000001","type":"light.commanded","data":{"on":true}}"#.into(),
         traceparent: None,
+        expires_at: None,
     };
     let call = published.call("hall_hub");
     Runtime::new().expect("runtime").block_on(async {

@@ -779,6 +779,15 @@ impl Host for NativeHost {
         }
         self.drivers.socket(connection)
     }
+
+    /// The MQTT connection's session, as the factory built it (chunk
+    /// WS5); none under `jadpo dev`, which connects to no broker.
+    fn broker(&self, connection: &str) -> Option<Rc<dyn jadpo_runtime::brokers::Broker>> {
+        if self.caches_in_memory {
+            return None;
+        }
+        self.drivers.broker(connection)
+    }
 }
 
 #[cfg(test)]

@@ -112,6 +112,10 @@ pub enum ConnectionKind {
     /// `Driver.websocket`, which `receiving:` reads and `publishing:`
     /// sends to, natively (area 11, "The WebSocket driver"; chunk WS4).
     WebSocket,
+    /// An MQTT broker, `Driver.mqtt`, whose topic filters `receiving:`
+    /// reads and whose topics `publishing:` sends to, natively (area 11,
+    /// "The MQTT driver"; chunk WS5).
+    Mqtt,
     /// A provider package (area 11).
     Package,
     /// Neither a built-in driver nor a package: area 11 reports it.
@@ -312,6 +316,7 @@ pub(crate) fn connection_kind(list: Option<ast::MemberList>) -> ConnectionKind {
                         Some(Driver::Webhook) => ConnectionKind::Webhook,
                         Some(Driver::Kafka) => ConnectionKind::Kafka,
                         Some(Driver::Websocket) => ConnectionKind::WebSocket,
+                        Some(Driver::Mqtt) => ConnectionKind::Mqtt,
                         None => ConnectionKind::Other,
                     },
                     _ => ConnectionKind::Other,
@@ -4083,6 +4088,20 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             found
                 .tables
                 .insert(system.table.to_string(), columns::system_table(system));
+        }
+        // An MQTT broker's messages carry no id of their own, so the
+        // packets kept are told apart by their packet ids and digests, and
+        // the filters a session holds are kept with it (chunk WS5).
+        let brokered = crate::receiving::receiving(db, project)
+            .queues
+            .iter()
+            .any(|queue| matches!(queue.source, crate::receiving::SourceModel::Mqtt(_)));
+        if brokered {
+            for system in [&system::MQTT_PACKETS, &system::MQTT_SESSIONS] {
+                found
+                    .tables
+                    .insert(system.table.to_string(), columns::system_table(system));
+            }
         }
     }
     // What each poll last saw is kept beside the outbox its changes are

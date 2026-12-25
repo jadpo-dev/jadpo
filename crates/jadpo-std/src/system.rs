@@ -272,6 +272,44 @@ pub const PARKED_MESSAGES: SystemTable = SystemTable {
     }],
 };
 
+/// The messages each MQTT connection kept without an id of their own
+/// (area 11, "Repeats"; chunk WS5): by the packet identifier the broker
+/// gave each on its session, with a digest of its topic and payload, in
+/// the same transaction as its event, until a message without MQTT's mark
+/// for a repeat takes that identifier again. A marked message matching
+/// one recorded is acknowledged and dropped.
+pub const MQTT_PACKETS: SystemTable = SystemTable {
+    table: "jadpo_mqtt_packets",
+    columns: &[
+        column("connection", SqlType::Text, false),
+        column("packet_id", SqlType::Int4, false),
+        column("digest", SqlType::Text, false),
+        column("kept_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["connection", "packet_id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// The topic filters each MQTT connection's session was last subscribed
+/// to (area 11, "The session"; chunk WS5), so a session the broker kept
+/// is subscribed only to filters a new build added, and unsubscribed from
+/// those it removed: each filter on a line of its own, with its quality
+/// of service and whether it asked for retained messages.
+pub const MQTT_SESSIONS: SystemTable = SystemTable {
+    table: "jadpo_mqtt_sessions",
+    columns: &[
+        column("connection", SqlType::Text, false),
+        column("filters", SqlType::Text, false),
+        column("subscribed_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["connection"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
 /// What each poll last saw (area 11, "Polls"; chunk 7.6c), by its name,
 /// `poll <connection>.<poll>`, in the store its events are kept in: when
 /// it is next due, and the digest of the event its last answer made, so an
@@ -1595,7 +1633,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 46] = [
+pub const ALL: [&SystemTable; 48] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1630,6 +1668,8 @@ pub const ALL: [&SystemTable; 46] = [
     &RECEIVED_EVENTS,
     &PARKED_MESSAGES,
     &POLLS,
+    &MQTT_PACKETS,
+    &MQTT_SESSIONS,
     &AI_USAGE,
     &AI_CONTENT,
     &AUDIT,

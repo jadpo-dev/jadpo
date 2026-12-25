@@ -123,6 +123,7 @@ pub mod thresholds;
 mod time;
 pub mod translation;
 pub mod types;
+pub mod mqtt;
 pub mod websocket;
 pub mod write;
 use jadpo_std_data::zones;
@@ -134,7 +135,7 @@ pub use enums::{
     ClientAddressSource, CodeForm, ComponentStyle, Confirmation, CsvFormat, DeployTarget, Driver,
     Dst, ERASED_AT, EntityChange, Erasure, FieldAccess, FieldChange, FlagKey, Generated,
     HttpMethod, Idempotency, IndexKind, InvalidDay, LOCALE, MembershipScope, MoneyDisplay,
-    MoneyPrecision, MoneySign, Month, NormalForm, OnDelete, PrivacyRequestKind,
+    MoneyPrecision, MoneySign, Month, MqttVersion, NormalForm, OnDelete, PrivacyRequestKind,
     PrivacyRequestSource, ProviderEnvironment, RateLimitKey, Rounding, RouteAuthentication,
     SaslMechanism, ScheduleTrigger, SearchLanguage, SignInMethod, SignInRefusal, SuccessStatus,
     Tenancy, TextDirection, TextEncoding, TextFormat, TotpAlgorithm, TranslationReview, Trigger,
