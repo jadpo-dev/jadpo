@@ -518,8 +518,8 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
                 {
                     continue;
                 }
-                reader.device = reader.broker
-                    || kinds.kind(&connection) == Some(ConnectionKind::WebSocket);
+                reader.device =
+                    reader.broker || kinds.kind(&connection) == Some(ConnectionKind::WebSocket);
                 if let Some(mut published) = reader.connection(&connection, span, &entry) {
                     published.package = through;
                     out.list.push(published);

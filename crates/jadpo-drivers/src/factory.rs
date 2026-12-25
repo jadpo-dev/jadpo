@@ -852,12 +852,7 @@ fn mqtt(
 }
 
 #[cfg(not(feature = "mqtt"))]
-fn mqtt(
-    _: &str,
-    _: &jadpo_std::mqtt::MqttPlan,
-    _: &Started,
-    _: &Supplies,
-) -> Result<Built, Why> {
+fn mqtt(_: &str, _: &jadpo_std::mqtt::MqttPlan, _: &Started, _: &Supplies) -> Result<Built, Why> {
     Err(Why::NotInThisBuild)
 }
 

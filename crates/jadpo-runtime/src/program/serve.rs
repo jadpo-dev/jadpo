@@ -270,10 +270,14 @@ impl Serving {
     pub fn hold_sockets(&self) -> Option<LocalFuture<'static, ()>> {
         let program = self.program();
         let connections = program.plan().connections;
-        let sockets = jadpo_std::connections::sockets(connections).next().is_some();
+        let sockets = jadpo_std::connections::sockets(connections)
+            .next()
+            .is_some();
         // And each MQTT broker's session (area 11, "The MQTT driver";
         // chunk WS5).
-        let brokers = jadpo_std::connections::brokers(connections).next().is_some();
+        let brokers = jadpo_std::connections::brokers(connections)
+            .next()
+            .is_some();
         if !sockets && !brokers {
             return None;
         }

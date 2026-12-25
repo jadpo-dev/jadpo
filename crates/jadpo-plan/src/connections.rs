@@ -270,7 +270,10 @@ pub(crate) fn table(
                     // Each topic its events are published to, with the
                     // members its levels and `payload_field:` are filled
                     // from (chunk WS5).
-                    let published = publishing.list.iter().find(|known| known.connection == *name);
+                    let published = publishing
+                        .list
+                        .iter()
+                        .find(|known| known.connection == *name);
                     let topics = published
                         .map(|published| {
                             published

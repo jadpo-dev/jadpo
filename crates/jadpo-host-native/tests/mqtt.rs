@@ -6,7 +6,9 @@
 //! as a repeat, what it hadn't acknowledged, publishes a delivery to the
 //! topic its event fills with its id and type on MQTT 5, is refused as
 //! `misconfigured` for a credential the broker refuses and for a session
-//! another client takes over, and reads past a message over 1 MiB.
+//! another client takes over, and reads past a message over 1 MiB; and,
+//! when the run names a real broker in `JADPO_TEST_MQTT_URL`, publishes
+//! to it and hears what it published.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -23,6 +25,15 @@ use jadpo_std::MqttVersion;
 use jadpo_std::mqtt::{TopicEvent, TopicPlan};
 
 fn driver(address: &str, version: Option<MqttVersion>, credential: Option<(&str, &str)>) -> Mqtt {
+    named(address, "house-server", version, credential)
+}
+
+fn named(
+    address: &str,
+    client_id: &str,
+    version: Option<MqttVersion>,
+    credential: Option<(&str, &str)>,
+) -> Mqtt {
     let publishing = vec![TopicPlan {
         topic: "cmnd/{device}/POWER".into(),
         payload_field: Some("state".into()),
@@ -40,7 +51,7 @@ fn driver(address: &str, version: Option<MqttVersion>, credential: Option<(&str,
         address,
         false,
         Security::Roots,
-        "house-server",
+        client_id,
         credential.map(|(username, password)| (username.to_string(), password.to_string())),
         version,
         publishing,
@@ -133,8 +144,14 @@ fn messages_are_heard_acknowledged_and_sent_again_after_a_reconnect() {
                     version
                 }
             );
-            broker.subscribe(&subscriptions(), &[]).await.expect("subscribed");
-            assert_eq!(server.with(|state| state.subscribes.clone()), [["zigbee2mqtt/+"]]);
+            broker
+                .subscribe(&subscriptions(), &[])
+                .await
+                .expect("subscribed");
+            assert_eq!(
+                server.with(|state| state.subscribes.clone()),
+                [["zigbee2mqtt/+"]]
+            );
             server.publish("zigbee2mqtt/hall", br#"{"temperature":21.5}"#, 1, false);
             let first = message(&broker).await;
             assert_eq!(
@@ -144,14 +161,9 @@ fn messages_are_heard_acknowledged_and_sent_again_after_a_reconnect() {
             // Not acknowledged: the broker sends it again, marked, once the
             // session is found again.
             server.drop_connection();
-            loop {
-                match next(&broker).await {
-                    Heard::Closed { misconfigured, .. } => {
-                        assert!(!misconfigured);
-                        break;
-                    }
-                    other => panic!("{other:?}"),
-                }
+            match next(&broker).await {
+                Heard::Closed { misconfigured, .. } => assert!(!misconfigured),
+                other => panic!("{other:?}"),
             }
             assert_eq!(
                 next(&broker).await,
@@ -206,7 +218,10 @@ fn a_delivery_is_published_to_the_topic_its_event_fills() {
                 assert_eq!(
                     received[0].user,
                     [
-                        ("id".to_string(), "0190e1a6-0000-7000-8000-000000000001".to_string()),
+                        (
+                            "id".to_string(),
+                            "0190e1a6-0000-7000-8000-000000000001".to_string()
+                        ),
                         ("type".to_string(), "plug.switched".to_string())
                     ]
                 );
@@ -236,15 +251,12 @@ fn a_refused_credential_and_a_session_taken_over_are_misconfigured() {
         server.with(|state| state.refuse = None);
         assert!(matches!(next(&broker).await, Heard::Opened { .. }));
         server.disconnect(0x8E);
-        loop {
-            match next(&broker).await {
-                Heard::Closed { why, misconfigured } => {
-                    assert!(misconfigured, "{why}");
-                    assert!(why.contains("took the session over"), "{why}");
-                    break;
-                }
-                other => panic!("{other:?}"),
+        match next(&broker).await {
+            Heard::Closed { why, misconfigured } => {
+                assert!(misconfigured, "{why}");
+                assert!(why.contains("took the session over"), "{why}");
             }
+            other => panic!("{other:?}"),
         }
         broker.release();
     });
@@ -270,7 +282,10 @@ fn a_message_over_a_mebibyte_is_read_past_and_never_kept() {
     let broker = driver(&server.address(), None, None);
     Runtime::new().expect("runtime").block_on(async {
         assert!(matches!(next(&broker).await, Heard::Opened { .. }));
-        broker.subscribe(&subscriptions(), &[]).await.expect("subscribed");
+        broker
+            .subscribe(&subscriptions(), &[])
+            .await
+            .expect("subscribed");
         let large = vec![b'x'; 1024 * 1024 + 10];
         server.publish("zigbee2mqtt/hall", &large, 1, false);
         server.publish("zigbee2mqtt/porch", b"{}", 1, false);
@@ -287,5 +302,41 @@ fn a_message_over_a_mebibyte_is_read_past_and_never_kept() {
         }
         assert_eq!(message(&broker).await.topic, "zigbee2mqtt/porch");
         broker.release();
+    });
+}
+
+#[test]
+fn a_real_broker_hears_what_is_published_to_it() {
+    let Some(address) = jadpo_drivers::mqtt::testing::real() else {
+        return;
+    };
+    let device = format!("jadpo-test-{}", std::process::id());
+    let publisher = named(&address, &format!("{device}-out"), None, None);
+    let listener = named(&address, &format!("{device}-in"), None, None);
+    Runtime::new().expect("runtime").block_on(async {
+        assert!(matches!(next(&listener).await, Heard::Opened { .. }));
+        let filter = Subscription {
+            filter: format!("cmnd/{device}/POWER"),
+            qos: 1,
+            retained: false,
+        };
+        listener
+            .subscribe(std::slice::from_ref(&filter), &[])
+            .await
+            .expect("subscribed");
+        assert!(matches!(next(&publisher).await, Heard::Opened { .. }));
+        let answer =
+            while_hearing(&publisher, publisher.call(&switched(&device).call("house"))).await;
+        assert!(matches!(answer, Answer::Value(_)), "{answer:?}");
+        let heard = message(&listener).await;
+        assert_eq!(heard.topic, format!("cmnd/{device}/POWER"));
+        assert_eq!(heard.payload, b"ON");
+        listener.acknowledge(&heard).await;
+        listener
+            .subscribe(&[], &[filter.filter])
+            .await
+            .expect("unsubscribed");
+        listener.release();
+        publisher.release();
     });
 }

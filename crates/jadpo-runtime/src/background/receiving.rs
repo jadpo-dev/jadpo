@@ -836,7 +836,12 @@ pub async fn take_claimed(
 /// Parks `body`, a message of `queue` that can't be read, for `reason`,
 /// as it shows as text: an MQTT payload over 64 KiB, or one that isn't
 /// the JSON object its filter reads (chunk WS5).
-pub async fn park_as(queue: &QueuePlan, ctx: &mut Ctx<'_>, body: &str, reason: &'static str) -> Taken {
+pub async fn park_as(
+    queue: &QueuePlan,
+    ctx: &mut Ctx<'_>,
+    body: &str,
+    reason: &'static str,
+) -> Taken {
     Parked {
         queue,
         body,

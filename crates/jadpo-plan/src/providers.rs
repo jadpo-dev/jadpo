@@ -370,8 +370,7 @@ pub(crate) fn plan(
             // and a bare payload give each event read from the graph
             // (chunk WS5).
             SourceModel::Mqtt(filter) => {
-                let names =
-                    crate::mqtt::named(&filter.filter, filter.payload_field.as_deref());
+                let names = crate::mqtt::named(&filter.filter, filter.payload_field.as_deref());
                 QueueSource::Mqtt(Box::new(jadpo_std::mqtt::FilterPlan {
                     filter: filter.filter.clone(),
                     qos: filter.qos,

@@ -400,7 +400,11 @@ pub fn fields(filter: &[Level]) -> Vec<&str> {
 /// matches a topic that starts with `$`.
 pub fn matches(filter: &[Level], topic: &str) -> Option<Vec<(String, String)>> {
     let parts: Vec<&str> = topic.split('/').collect();
-    if topic.starts_with('$') && matches!(filter.first(), Some(Level::One | Level::Rest | Level::Field(_)))
+    if topic.starts_with('$')
+        && matches!(
+            filter.first(),
+            Some(Level::One | Level::Rest | Level::Field(_))
+        )
     {
         return None;
     }
@@ -424,19 +428,21 @@ pub fn matches(filter: &[Level], topic: &str) -> Option<Vec<(String, String)>> {
 
 /// Whether some topic matches both `a` and `b`.
 pub fn overlap(a: &[Level], b: &[Level]) -> bool {
-    let wild = |level: Option<&Level>| matches!(level, Some(Level::One | Level::Rest | Level::Field(_)));
-    let dollar = |level: Option<&Level>| matches!(level, Some(Level::Text(text)) if text.starts_with('$'));
+    let wild =
+        |level: Option<&Level>| matches!(level, Some(Level::One | Level::Rest | Level::Field(_)));
+    let dollar =
+        |level: Option<&Level>| matches!(level, Some(Level::Text(text)) if text.starts_with('$'));
     // A filter starting with a wildcard never matches a `$` topic.
     if (wild(a.first()) && dollar(b.first())) || (wild(b.first()) && dollar(a.first())) {
         return false;
     }
     fn walk(a: &[Level], b: &[Level]) -> bool {
-        match (a.first(), b.first()) {
-            (Some(Level::Rest), _) | (_, Some(Level::Rest)) => true,
+        match (a.split_first(), b.split_first()) {
+            (Some((Level::Rest, _)), _) | (_, Some((Level::Rest, _))) => true,
             (None, None) => true,
             (None, Some(_)) | (Some(_), None) => false,
-            (Some(Level::Text(x)), Some(Level::Text(y))) if x != y => false,
-            _ => walk(&a[1..], &b[1..]),
+            (Some((Level::Text(x), _)), Some((Level::Text(y), _))) if x != y => false,
+            (Some((_, a)), Some((_, b))) => walk(a, b),
         }
     }
     walk(a, b)
@@ -479,9 +485,15 @@ mod tests {
     fn a_filter_reads_as_levels_and_wildcards_stand_alone() {
         assert_eq!(
             read("zigbee2mqtt/{device}"),
-            [Level::Text("zigbee2mqtt".into()), Level::Field("device".into())]
+            [
+                Level::Text("zigbee2mqtt".into()),
+                Level::Field("device".into())
+            ]
         );
-        assert_eq!(read("tele/+/#"), [Level::Text("tele".into()), Level::One, Level::Rest]);
+        assert_eq!(
+            read("tele/+/#"),
+            [Level::Text("tele".into()), Level::One, Level::Rest]
+        );
         assert_eq!(levels("a/#/b"), Err(LevelProblem::Rest));
         assert_eq!(levels("a/b#"), Err(LevelProblem::Rest));
         assert_eq!(levels("a/x+"), Err(LevelProblem::Shared("x+".into())));
@@ -492,7 +504,10 @@ mod tests {
         assert_eq!(levels(""), Err(LevelProblem::Empty));
         assert_eq!(topic("cmnd/+/POWER"), Err(LevelProblem::Wildcard));
         assert!(topic("cmnd/{device}/POWER").is_ok());
-        assert_eq!(subscribed("shellies/{device}/relay/0"), "shellies/+/relay/0");
+        assert_eq!(
+            subscribed("shellies/{device}/relay/0"),
+            "shellies/+/relay/0"
+        );
     }
 
     #[test]
@@ -521,7 +536,10 @@ mod tests {
         assert!(!overlaps("a/b", "a/c"));
         assert!(!overlaps("a/+", "a/b/c"));
         assert!(!overlaps("#", "$SYS/#"));
-        assert!(!overlaps("zigbee2mqtt/{device}", "shellies/{device}/relay/0"));
+        assert!(!overlaps(
+            "zigbee2mqtt/{device}",
+            "shellies/{device}/relay/0"
+        ));
     }
 
     #[test]

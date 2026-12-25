@@ -934,7 +934,10 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         ("receiving::PARK", crate::receiving::PARK.to_string()),
         ("brokers::PACKET", crate::brokers::PACKET.to_string()),
         ("brokers::RESENT", crate::brokers::RESENT.to_string()),
-        ("brokers::SUBSCRIBED", crate::brokers::SUBSCRIBED.to_string()),
+        (
+            "brokers::SUBSCRIBED",
+            crate::brokers::SUBSCRIBED.to_string(),
+        ),
         ("brokers::SUBSCRIBE", crate::brokers::SUBSCRIBE.to_string()),
         ("polls::CLAIM", crate::polls::CLAIM.to_string()),
         ("polls::AGAIN", crate::polls::AGAIN.to_string()),

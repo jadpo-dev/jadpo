@@ -954,15 +954,17 @@ async fn attempt(
                 .host()
                 .capability(connection)
                 .is_some_and(|driver| driver.catches_published());
-            let published = crate::publishing::published(&events, &delivery, type_name, traceparent)
-                .map(|mut published| {
-                    published.expires_at = expires_ms.map(|expires_ms| {
-                        delivery
-                            .emitted_at
-                            .saturating_add(i64::try_from(expires_ms).unwrap_or(i64::MAX))
-                    });
-                    published
-                });
+            let published =
+                crate::publishing::published(&events, &delivery, type_name, traceparent).map(
+                    |mut published| {
+                        published.expires_at = expires_ms.map(|expires_ms| {
+                            delivery
+                                .emitted_at
+                                .saturating_add(i64::try_from(expires_ms).unwrap_or(i64::MAX))
+                        });
+                        published
+                    },
+                );
             match published {
                 Ok(published) => match package.as_ref().filter(|_| !caught) {
                     Some(package) => {

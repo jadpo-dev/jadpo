@@ -147,6 +147,7 @@ mod manifest_protocol;
 mod marked_logs;
 mod mcp_tools;
 mod migrate;
+mod mqtt;
 mod new;
 mod oauth_grants;
 mod oauth_provider;

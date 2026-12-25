@@ -145,9 +145,15 @@ impl Reading<'_, '_> {
             written => {
                 let default = written == Some(Const::Bool(!wanted));
                 let (reason, write) = if wanted {
-                    ("A broker is reached only at public addresses unless its connection says `private_network: true`, for a broker on a private network; it is decided in `app.jadpo`, where a review sees it, never by a setting.", "true")
+                    (
+                        "A broker is reached only at public addresses unless its connection says `private_network: true`, for a broker on a private network; it is decided in `app.jadpo`, where a review sees it, never by a setting.",
+                        "true",
+                    )
                 } else {
-                    ("A broker is reached over TLS unless its connection says `tls: false`, for a broker on a private network that offers none; it is decided in `app.jadpo`, where a review sees it, never by a setting.", "false")
+                    (
+                        "A broker is reached over TLS unless its connection says `tls: false`, for a broker on a private network that offers none; it is decided in `app.jadpo`, where a review sees it, never by a setting.",
+                        "false",
+                    )
                 };
                 self.problems.push(
                     Diagnostic::new(
@@ -232,8 +238,8 @@ impl Reading<'_, '_> {
                 "credential" => found.credential = self.credential(&option, span),
                 "version" => found.version = self.version(&option, span),
                 other => {
-                    let near = nearest(other, MQTT_KEYS.iter().copied())
-                        .filter(|near| *near != "driver");
+                    let near =
+                        nearest(other, MQTT_KEYS.iter().copied()).filter(|near| *near != "driver");
                     let at = node_span(self.path, setting.syntax());
                     let problem = Diagnostic::new(
                         &rule::CONNECTION_KEY_INVALID,

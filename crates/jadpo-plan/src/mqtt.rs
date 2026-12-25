@@ -41,17 +41,24 @@ fn sent_as_text(wire: &Wire<'_>, field: &Node) -> bool {
 fn shaped_as_text(wire: &Wire<'_>, ty: &jadpo_graph::TypeRef) -> bool {
     match wire.shape(ty) {
         Shape::Enum(_) | Shape::StdEnum(_) => true,
-        Shape::Scalar(builtin, rules) => scalar_schema(builtin, &rules)
-            .get("type")
-            .and_then(|kind| kind.as_str())
-            == Some("string"),
+        Shape::Scalar(builtin, rules) => {
+            scalar_schema(builtin, &rules)
+                .get("type")
+                .and_then(|kind| kind.as_str())
+                == Some("string")
+        }
         _ => false,
     }
 }
 
 /// Each of `names`, a field of the event `event`, with the member its data
 /// spells it as and whether it is sent as text.
-pub(crate) fn given(db: &dyn Db, project: Project, event: &Key, names: &[String]) -> Vec<GivenField> {
+pub(crate) fn given(
+    db: &dyn Db,
+    project: Project,
+    event: &Key,
+    names: &[String],
+) -> Vec<GivenField> {
     let graph = jadpo_check::graph::graph(db, project);
     let wire = Wire {
         graph,

@@ -61,7 +61,9 @@ pub(crate) fn described(written: &str, problem: &LevelProblem) -> (String, &'sta
             "`#` out of place",
         ),
         LevelProblem::Shared(level) => (
-            format!("`{written}`'s level `{level}` mixes a wildcard or `{{name}}` with other characters"),
+            format!(
+                "`{written}`'s level `{level}` mixes a wildcard or `{{name}}` with other characters"
+            ),
             "a level of its own",
         ),
         LevelProblem::Name(level) => (
@@ -76,10 +78,7 @@ pub(crate) fn described(written: &str, problem: &LevelProblem) -> (String, &'sta
             format!("`{written}` holds a wildcard, and a message is published to one topic"),
             "a wildcard",
         ),
-        LevelProblem::ShareGroup => (
-            format!("`{written}` is a shared subscription"),
-            "`$share/`",
-        ),
+        LevelProblem::ShareGroup => (format!("`{written}` is a shared subscription"), "`$share/`"),
         LevelProblem::Null => (
             format!("`{written}` holds the null character, which no topic may"),
             "the null character",
@@ -93,7 +92,9 @@ pub(crate) fn quality(value: &ast::Expr) -> Option<u8> {
         Const::Number {
             value,
             decimal: false,
-        } if value.scale == 0 && (0..=2).contains(&value.mantissa) => u8::try_from(value.mantissa).ok(),
+        } if value.scale == 0 && (0..=2).contains(&value.mantissa) => {
+            u8::try_from(value.mantissa).ok()
+        }
         _ => None,
     }
 }
@@ -110,7 +111,12 @@ impl Reader<'_, '_> {
 
     /// `<connection>: { topics: { "<filter>": { … } } }`: a queue for
     /// each filter.
-    pub(super) fn topics(&mut self, name: &str, span: Span, entry: &ast::Member) -> Vec<QueueModel> {
+    pub(super) fn topics(
+        &mut self,
+        name: &str,
+        span: Span,
+        entry: &ast::Member,
+    ) -> Vec<QueueModel> {
         let Some(block) = entry.block() else {
             self.topic_invalid(
                 self.span(entry),
@@ -148,22 +154,11 @@ impl Reader<'_, '_> {
             );
             return Vec::new();
         };
-        let Some(store) = crate::webhooks::store(self.db, self.project) else {
-            let databases = crate::data::connections(self.db, self.project).databases();
-            let store = databases.first().cloned().unwrap_or_else(|| "main".into());
-            self.out.push(
-                Diagnostic::new(
-                    &rule::EVENT_STORE_REQUIRED,
-                    format!("`{name}` receives a broker's messages but has no store to keep their events in"),
-                )
-                .at(span, "no outbox")
-                .reason("Each message's event is kept in the outbox until the app's subscribers have it, with what tells a repeat: in the store `events: { store: }` names, or the only store that holds the app's records.")
-                .next(format!(
-                    "Add `events: {{ store: {store} }}` to `application {{ }}` in `app.jadpo`, naming a database that holds the app's records"
-                )),
-            );
-            return Vec::new();
-        };
+        // The filters are read first, so a filter's own problem is
+        // reported whatever the store; the store's is reported only when
+        // they have none.
+        let store = crate::webhooks::store(self.db, self.project);
+        let found = self.out.len();
         let mut out = Vec::new();
         let mut read: Vec<(String, Vec<Level>)> = Vec::new();
         for (filter, key, member) in keyed(topics.block()) {
@@ -173,9 +168,15 @@ impl Reader<'_, '_> {
                 Err(problem) => {
                     let (message, label) = described(&filter, &problem);
                     let next = match problem {
-                        LevelProblem::ShareGroup => "Subscribe to the topic itself: one server holds the connection, so its session needs no shared subscription",
-                        LevelProblem::Name(_) | LevelProblem::Twice(_) => "Write `{name}` with the name of a field each listed event has, once in the filter",
-                        _ => "Write `+` or `{name}` as a whole level, and `#` only alone as the last level",
+                        LevelProblem::ShareGroup => {
+                            "Subscribe to the topic itself: one server holds the connection, so its session needs no shared subscription"
+                        }
+                        LevelProblem::Name(_) | LevelProblem::Twice(_) => {
+                            "Write `{name}` with the name of a field each listed event has, once in the filter"
+                        }
+                        _ => {
+                            "Write `+` or `{name}` as a whole level, and `#` only alone as the last level"
+                        }
                     };
                     self.topic_invalid(at, message, label, next);
                     continue;
@@ -195,9 +196,34 @@ impl Reader<'_, '_> {
                 continue;
             }
             read.push((filter.clone(), levels.clone()));
-            if let Some(queue) = self.filter(name, &filter, &levels, at, &member, &store) {
+            if let Some(queue) = self.filter(
+                name,
+                &filter,
+                &levels,
+                at,
+                &member,
+                store.as_deref().unwrap_or_default(),
+            ) {
                 out.push(queue);
             }
+        }
+        if store.is_none() {
+            if self.out.len() == found {
+                let databases = crate::data::connections(self.db, self.project).databases();
+                let store = databases.first().cloned().unwrap_or_else(|| "main".into());
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::EVENT_STORE_REQUIRED,
+                        format!("`{name}` receives a broker's messages but has no store to keep their events in"),
+                    )
+                    .at(span, "no outbox")
+                    .reason("Each message's event is kept in the outbox until the app's subscribers have it, with what tells a repeat: in the store `events: { store: }` names, or the only store that holds the app's records.")
+                    .next(format!(
+                        "Add `events: {{ store: {store} }}` to `application {{ }}` in `app.jadpo`, naming a database that holds the app's records"
+                    )),
+                );
+            }
+            return Vec::new();
         }
         out
     }
@@ -289,7 +315,14 @@ impl Reader<'_, '_> {
                                 &rule::RECEIVING_INVALID,
                                 "`retained:` is written only as `false`".to_string(),
                             )
-                            .at(at, if default { "the default already" } else { "not `false`" })
+                            .at(
+                                at,
+                                if default {
+                                    "the default already"
+                                } else {
+                                    "not `false`"
+                                },
+                            )
                             .reason(REASON)
                             .next_for(
                                 if default {
@@ -297,7 +330,11 @@ impl Reader<'_, '_> {
                                 } else {
                                     "Write `retained: false`, or remove `retained:`"
                                 },
-                                if default { Decider::Agent } else { Decider::Human },
+                                if default {
+                                    Decider::Agent
+                                } else {
+                                    Decider::Human
+                                },
                             ),
                         );
                     }
@@ -342,7 +379,9 @@ impl Reader<'_, '_> {
                 at.clone(),
                 format!("`{filter}` reads a bare payload, which holds no `{written}:`"),
                 "beside `payload_field:`",
-                &format!("Remove `{written}:`: with `payload_field:` the whole payload is one field"),
+                &format!(
+                    "Remove `{written}:`: with `payload_field:` the whole payload is one field"
+                ),
             );
             return None;
         }
@@ -358,9 +397,15 @@ impl Reader<'_, '_> {
             if let Some(missing) = given.iter().find(|field| !has(field)) {
                 self.topic_invalid(
                     head,
-                    format!("`{filter}` puts a level in `{missing}`, which isn't a field of `{}`", event.name),
+                    format!(
+                        "`{filter}` puts a level in `{missing}`, which isn't a field of `{}`",
+                        event.name
+                    ),
                     &format!("no `{missing}` field"),
-                    &format!("Name a field `{}` has, or add `{missing}` to it", event.name),
+                    &format!(
+                        "Name a field `{}` has, or add `{missing}` to it",
+                        event.name
+                    ),
                 );
                 return None;
             }
@@ -368,7 +413,10 @@ impl Reader<'_, '_> {
                 if !has(field) {
                     self.topic_invalid(
                         span.clone(),
-                        format!("`payload_field:` names `{field}`, which isn't a field of `{}`", event.name),
+                        format!(
+                            "`payload_field:` names `{field}`, which isn't a field of `{}`",
+                            event.name
+                        ),
                         &format!("no `{field}` field"),
                         &format!("Name the field of `{}` the whole payload is", event.name),
                     );

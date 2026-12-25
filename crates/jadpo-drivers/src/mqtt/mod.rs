@@ -142,7 +142,7 @@ impl Settings {
                 if !jadpo_std::kafka::this_machine(&address.host) =>
             {
                 return Err(
-                    "an `mqtt://` address to another machine needs `tls: false`".to_string(),
+                    "an `mqtt://` address to another machine needs `tls: false`".to_string()
                 );
             }
             _ => {}
@@ -263,7 +263,11 @@ struct Reader {
 
 /// One packet read.
 enum Packet {
-    Whole { kind: u8, flags: u8, body: Vec<u8> },
+    Whole {
+        kind: u8,
+        flags: u8,
+        body: Vec<u8>,
+    },
     /// A PUBLISH over the most a packet may be: its topic, size, quality
     /// of service and packet id, read past.
     Skipped {
@@ -525,8 +529,9 @@ impl Mqtt {
                 kind: wire::CONNACK,
                 body,
                 ..
-            }) => wire::connack(&body, level)
-                .map_err(|broken| Failed::unavailable(format!("its CONNACK doesn't read: {}", broken.0)))?,
+            }) => wire::connack(&body, level).map_err(|broken| {
+                Failed::unavailable(format!("its CONNACK doesn't read: {}", broken.0))
+            })?,
             Ok(_) => return Err(Failed::unavailable("it didn't answer with a CONNACK")),
             // A 3.1.1 broker may close a connection that asked for MQTT 5.
             Err(_) if level == wire::V5 && self.settings.version.is_none() => {
@@ -539,7 +544,8 @@ impl Mqtt {
             Err(_) => return Err(Failed::unavailable("the connection was lost")),
         };
         if answer.code != 0 {
-            let older = level == wire::V5 && (answer.short && answer.code == 1 || answer.code == 0x84);
+            let older =
+                level == wire::V5 && (answer.short && answer.code == 1 || answer.code == 0x84);
             if older {
                 if self.settings.version == Some(MqttVersion::V5) {
                     return Err(Failed::misconfigured(
@@ -582,15 +588,14 @@ impl Mqtt {
                         let whole = header.took + header.length;
                         if header.length > jadpo_std::mqtt::MAXIMUM_PACKET as usize {
                             // Enough to read its topic and packet id.
-                            let topic = reader
-                                .buffer
-                                .get(header.took..)
-                                .and_then(wire::topic_of);
+                            let topic = reader.buffer.get(header.took..).and_then(wire::topic_of);
                             if let Some(topic) = topic {
                                 let qos = (header.flags >> 1) & 0x03;
                                 let at = header.took + 2 + topic.len();
                                 let packet_id = match reader.buffer.get(at..at + 2) {
-                                    Some([high, low]) if qos > 0 => u16::from_be_bytes([*high, *low]),
+                                    Some([high, low]) if qos > 0 => {
+                                        u16::from_be_bytes([*high, *low])
+                                    }
                                     None if qos > 0 => 0,
                                     _ => 0,
                                 };
@@ -604,8 +609,8 @@ impl Mqtt {
                                     });
                                 }
                             }
-                        } else if reader.buffer.len() >= whole {
-                            let body = reader.buffer[header.took..whole].to_vec();
+                        } else if let Some(body) = reader.buffer.get(header.took..whole) {
+                            let body = body.to_vec();
                             reader.buffer.drain(..whole);
                             return Ok(Packet::Whole {
                                 kind: header.kind,
@@ -742,7 +747,11 @@ impl Mqtt {
             }
             wire::SUBACK | wire::UNSUBACK => {
                 if let Ok((id, codes)) = wire::suback(&body, open.level) {
-                    let worst = codes.iter().copied().find(|code| *code >= 0x80).unwrap_or(0);
+                    let worst = codes
+                        .iter()
+                        .copied()
+                        .find(|code| *code >= 0x80)
+                        .unwrap_or(0);
                     answered(id, worst);
                 }
                 None
@@ -772,7 +781,10 @@ impl Mqtt {
     async fn read_one(&self, open: &Rc<Open>) -> Option<Heard> {
         let now = self.now();
         let keep_alive = i64::try_from(open.keep_alive_ms).unwrap_or(i64::MAX);
-        let silent_at = self.heard_at.get().saturating_add(keep_alive.saturating_mul(3));
+        let silent_at = self
+            .heard_at
+            .get()
+            .saturating_add(keep_alive.saturating_mul(3));
         let ping_at = self.sent_at.get().saturating_add(keep_alive);
         if now >= silent_at {
             self.closed(true, false);
@@ -1091,13 +1103,10 @@ impl Capability for Mqtt {
                 return Answer::Unavailable;
             };
             let packet_id = if plan.qos > 0 { self.packet_id() } else { 0 };
-            let expiry = published
-                .expires_at
-                .filter(|_| !plan.retain)
-                .map(|at| {
-                    let left = at.saturating_sub(self.now()).max(1);
-                    u32::try_from((left + 999) / 1000).unwrap_or(u32::MAX)
-                });
+            let expiry = published.expires_at.filter(|_| !plan.retain).map(|at| {
+                let left = at.saturating_sub(self.now()).max(1);
+                u32::try_from((left + 999) / 1000).unwrap_or(u32::MAX)
+            });
             let bytes = wire::publish_packet(
                 &wire::Publish {
                     topic,
@@ -1151,7 +1160,15 @@ mod tests {
     #[test]
     fn settings_refuse_plain_text_off_a_private_network() {
         let made = |address: &str, private_network: bool, security: Security| {
-            Settings::new(address, private_network, security, "house", None, None, Vec::new())
+            Settings::new(
+                address,
+                private_network,
+                security,
+                "house",
+                None,
+                None,
+                Vec::new(),
+            )
         };
         assert!(made("mqtt://10.0.0.5", true, Security::Plain).is_ok());
         assert!(made("mqtt://10.0.0.5", false, Security::Plain).is_err());
@@ -1159,8 +1176,16 @@ mod tests {
         assert!(made("mqtt://broker.example", false, Security::Roots).is_err());
         assert!(made("mqtt://localhost", false, Security::Roots).is_ok());
         assert!(
-            Settings::new("mqtt://localhost", false, Security::Roots, "a b", None, None, Vec::new())
-                .is_err()
+            Settings::new(
+                "mqtt://localhost",
+                false,
+                Security::Roots,
+                "a b",
+                None,
+                None,
+                Vec::new()
+            )
+            .is_err()
         );
     }
 
@@ -1202,7 +1227,11 @@ mod tests {
             expires_at: None,
         };
         assert_eq!(
-            Mqtt::built(&plan, &plan.events[0], &published(r#"{"device":"plug-1","state":"ON"}"#)),
+            Mqtt::built(
+                &plan,
+                &plan.events[0],
+                &published(r#"{"device":"plug-1","state":"ON"}"#)
+            ),
             Some(("cmnd/plug-1/POWER".to_string(), b"ON".to_vec()))
         );
         for device in ["", "a/b", "a+", "#"] {

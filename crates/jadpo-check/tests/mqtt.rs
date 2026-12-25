@@ -77,7 +77,9 @@ fn problems(house: &str, uses: &str) -> Vec<String> {
 
 /// `RECEIVING`'s filters replaced by `filters`.
 fn receiving(filters: &str) -> String {
-    format!("    receiving: {{\n        house: {{\n            topics: {{\n{filters}            }}\n        }}\n    }}\n")
+    format!(
+        "    receiving: {{\n        house: {{\n            topics: {{\n{filters}            }}\n        }}\n    }}\n"
+    )
 }
 
 #[test]
@@ -176,7 +178,11 @@ fn a_topic_filter_is_refused_as_receiving_invalid() {
         ),
     ];
     for (filters, problem) in cases {
-        assert_eq!(problems(BROKER, &receiving(filters)), [problem], "{filters}");
+        assert_eq!(
+            problems(BROKER, &receiving(filters)),
+            [problem],
+            "{filters}"
+        );
     }
     // Filters that match different topics, one without retained
     // messages at QoS 2.
@@ -187,7 +193,9 @@ fn a_topic_filter_is_refused_as_receiving_invalid() {
 #[test]
 fn a_topic_is_refused_as_publishing_invalid() {
     let topic = |topics: &str| {
-        format!("    publishing: {{\n        house: {{\n            topics: {{\n{topics}            }}\n            expires_after: 30s\n        }}\n    }}\n")
+        format!(
+            "    publishing: {{\n        house: {{\n            topics: {{\n{topics}            }}\n            expires_after: 30s\n        }}\n    }}\n"
+        )
     };
     let cases: Vec<(String, &str)> = vec![
         (
@@ -224,7 +232,9 @@ fn a_topic_is_refused_as_publishing_invalid() {
         assert_eq!(problems(BROKER, &uses), [problem], "{publishing}");
     }
     // A retained topic at QoS 0.
-    let retained = topic("                \"cmnd/{device}/POWER\": {\n                    events: [AcmeHouse.PlugSwitched]\n                    payload_field: \"state\"\n                    qos: 0\n                    retain: true\n                }\n");
+    let retained = topic(
+        "                \"cmnd/{device}/POWER\": {\n                    events: [AcmeHouse.PlugSwitched]\n                    payload_field: \"state\"\n                    qos: 0\n                    retain: true\n                }\n",
+    );
     assert_eq!(
         problems(BROKER, &format!("{RECEIVING}{retained}")),
         Vec::<String>::new()

@@ -15,8 +15,8 @@ use jadpo_std::mqtt::Level;
 use jadpo_syntax::ast::{self, AstNode};
 
 use super::{PublishedEvent, PublishedTopic, Reader};
-use crate::receiving::topics::{described, keyed, quality};
 use crate::receiving::SourceModel;
+use crate::receiving::topics::{described, keyed, quality};
 use crate::tree::{self, name_text, node_span};
 use crate::types::Const;
 
@@ -242,9 +242,15 @@ impl Reader<'_, '_> {
             if let Some(missing) = given.iter().find(|field| !has(field)) {
                 self.topic_invalid(
                     head,
-                    format!("`{topic}` fills a level from `{missing}`, which isn't a field of `{}`", event.name),
+                    format!(
+                        "`{topic}` fills a level from `{missing}`, which isn't a field of `{}`",
+                        event.name
+                    ),
                     &format!("no `{missing}` field"),
-                    &format!("Name a field `{}` has, or add `{missing}` to it", event.name),
+                    &format!(
+                        "Name a field `{}` has, or add `{missing}` to it",
+                        event.name
+                    ),
                 );
                 return None;
             }
@@ -252,7 +258,10 @@ impl Reader<'_, '_> {
                 if !has(field) {
                     self.topic_invalid(
                         span.clone(),
-                        format!("`payload_field:` names `{field}`, which isn't a field of `{}`", event.name),
+                        format!(
+                            "`payload_field:` names `{field}`, which isn't a field of `{}`",
+                            event.name
+                        ),
                         &format!("no `{field}` field"),
                         &format!("Name the field of `{}` the whole payload is", event.name),
                     );

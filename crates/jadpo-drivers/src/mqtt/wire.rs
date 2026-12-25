@@ -168,7 +168,10 @@ impl<'b> Fields<'b> {
     }
 
     fn take(&mut self, n: usize) -> Result<&'b [u8], Broken> {
-        let end = self.at.checked_add(n).ok_or_else(|| Broken("too long".into()))?;
+        let end = self
+            .at
+            .checked_add(n)
+            .ok_or_else(|| Broken("too long".into()))?;
         let taken = self
             .bytes
             .get(self.at..end)
@@ -205,7 +208,9 @@ impl<'b> Fields<'b> {
                 return Ok(n);
             }
         }
-        Err(Broken("a variable byte integer longer than four bytes".into()))
+        Err(Broken(
+            "a variable byte integer longer than four bytes".into(),
+        ))
     }
 
     pub fn string(&mut self) -> Result<String, Broken> {

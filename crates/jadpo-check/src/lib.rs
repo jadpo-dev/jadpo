@@ -59,6 +59,7 @@ pub mod locales;
 pub mod lookups;
 pub mod mail;
 pub mod mail_health;
+pub mod mqtt;
 mod naming;
 mod not_type;
 mod not_value;
@@ -106,7 +107,6 @@ pub mod tools;
 pub mod translations;
 mod tree;
 pub mod types;
-pub mod mqtt;
 mod usage;
 mod visibility;
 pub mod webhooks;
@@ -594,7 +594,12 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .iter()
                 .cloned(),
         );
-        out.extend(mqtt::broker_connections(db, project).problems.iter().cloned());
+        out.extend(
+            mqtt::broker_connections(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(types::call_problems(db, project).iter().cloned());
         out.extend(
             deployables::deployable_problems(db, project)

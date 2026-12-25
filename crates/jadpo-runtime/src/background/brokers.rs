@@ -60,10 +60,16 @@ pub enum Heard {
     /// secret, and whether the broker refused the credential, the client
     /// id, the certificate or a subscription, or took the session over,
     /// which is logged as `misconfigured`.
-    Closed { why: String, misconfigured: bool },
+    Closed {
+        why: String,
+        misconfigured: bool,
+    },
     /// A message larger than the most a packet may be, 1 MiB, read past
     /// and never kept: its topic and size, for the log.
-    Skipped { topic: String, size: usize },
+    Skipped {
+        topic: String,
+        size: usize,
+    },
 }
 
 /// One filter a session is subscribed to.
@@ -201,11 +207,8 @@ async fn one(
                 return;
             }
         }
-        if let First::Left(()) = race(
-            host.stopping(),
-            host.sleep(jadpo_std::mqtt::LOCK_CHECK_MS),
-        )
-        .await
+        if let First::Left(()) =
+            race(host.stopping(), host.sleep(jadpo_std::mqtt::LOCK_CHECK_MS)).await
         {
             return;
         }
@@ -339,7 +342,10 @@ impl Session<'_> {
                     .collect(),
             ),
             None => (
-                wanted.iter().map(|(subscription, _)| subscription.clone()).collect(),
+                wanted
+                    .iter()
+                    .map(|(subscription, _)| subscription.clone())
+                    .collect(),
                 Vec::new(),
             ),
         };
@@ -578,7 +584,11 @@ mod tests {
     use super::*;
     use jadpo_std::mqtt::GivenField;
 
-    fn filter(written: &str, payload_field: Option<&str>, given: &[(&str, &str, bool)]) -> FilterPlan {
+    fn filter(
+        written: &str,
+        payload_field: Option<&str>,
+        given: &[(&str, &str, bool)],
+    ) -> FilterPlan {
         FilterPlan {
             filter: written.to_string(),
             qos: 1,
@@ -627,7 +637,11 @@ mod tests {
         let level = filter(
             "power/{device}/{watts}",
             Some("on"),
-            &[("device", "device", true), ("watts", "watts", false), ("on", "on", false)],
+            &[
+                ("device", "device", true),
+                ("watts", "watts", false),
+                ("on", "on", false),
+            ],
         );
         assert_eq!(
             body(&level, "power/plug-1/12.5", b"true").as_deref(),

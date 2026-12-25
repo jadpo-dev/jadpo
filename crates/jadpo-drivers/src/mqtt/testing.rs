@@ -6,7 +6,8 @@
 //! retained message and sends it to a new subscription as the client's
 //! retain handling asks; and keeps what the client published. A test
 //! publishes to it, drops the connection, loses acknowledgements, refuses
-//! a connection or a publish, and reads what it kept.
+//! a connection or a publish, and reads what it kept. A run may also name
+//! a real broker in [`MQTT_URL_VARIABLE`], which [`real`] reads.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -18,6 +19,24 @@ use std::thread;
 use std::time::Duration;
 
 use super::wire;
+
+/// The variable naming a real broker the tests also run against, an
+/// `mqtt://host:port` address with no credential.
+pub const MQTT_URL_VARIABLE: &str = "JADPO_TEST_MQTT_URL";
+
+/// The real broker [`MQTT_URL_VARIABLE`] names; `None`, after a
+/// `skipped:` line, when the run names none.
+pub fn real() -> Option<String> {
+    match std::env::var(MQTT_URL_VARIABLE) {
+        Ok(url) if !url.trim().is_empty() => Some(url.trim().to_string()),
+        _ => {
+            println!(
+                "skipped: no real MQTT broker: {MQTT_URL_VARIABLE} is unset; the in-process broker ran instead"
+            );
+            None
+        }
+    }
+}
 
 /// A message the client published to the broker.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,7 +220,9 @@ pub fn matches(filter: &str, topic: &str) -> bool {
     let filter: Vec<&str> = filter.split('/').collect();
     let topic: Vec<&str> = topic.split('/').collect();
     if topic.first().is_some_and(|level| level.starts_with('$'))
-        && filter.first().is_some_and(|level| *level == "+" || *level == "#")
+        && filter
+            .first()
+            .is_some_and(|level| *level == "+" || *level == "#")
     {
         return false;
     }
@@ -352,7 +373,10 @@ fn serve(mut stream: TcpStream, state: &Arc<Mutex<State>>) {
     } else {
         vec![u8::from(present), 0x00]
     };
-    if stream.write_all(&wire::packet(wire::CONNACK, 0, &connack)).is_err() {
+    if stream
+        .write_all(&wire::packet(wire::CONNACK, 0, &connack))
+        .is_err()
+    {
         return;
     }
     for bytes in resend {
@@ -473,9 +497,16 @@ fn serve(mut stream: TcpStream, state: &Arc<Mutex<State>>) {
                             let filter = fields.string().expect("a filter");
                             let options = fields.byte().expect("options");
                             let qos = options & 0x03;
-                            let handling = if level == wire::V5 { (options >> 4) & 0x03 } else { 0 };
+                            let handling = if level == wire::V5 {
+                                (options >> 4) & 0x03
+                            } else {
+                                0
+                            };
                             let session = state.sessions.entry(client.clone()).or_default();
-                            let existed = session.subscriptions.iter().any(|(known, _)| *known == filter);
+                            let existed = session
+                                .subscriptions
+                                .iter()
+                                .any(|(known, _)| *known == filter);
                             session.subscriptions.retain(|(known, _)| *known != filter);
                             session.subscriptions.push((filter.clone(), qos));
                             let send = match handling {
@@ -502,7 +533,9 @@ fn serve(mut stream: TcpStream, state: &Arc<Mutex<State>>) {
                             .map(|(topic, payload)| (topic.clone(), payload.clone()))
                             .collect();
                         for (filter, qos) in retained {
-                            for (topic, payload) in kept.iter().filter(|(topic, _)| matches(&filter, topic)) {
+                            for (topic, payload) in
+                                kept.iter().filter(|(topic, _)| matches(&filter, topic))
+                            {
                                 let session = state.sessions.entry(client.clone()).or_default();
                                 let id = if qos > 0 { next_id(session) } else { 0 };
                                 let message = Unacked {
