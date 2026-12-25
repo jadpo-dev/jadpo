@@ -410,10 +410,13 @@ app started with for the setting `after:` reads. The run emits nothing.
 A store that can't be reached makes a failed run with `unavailable`, as
 for an action. Anything else the store refuses is `internal_fault`, and
 the batches deleted before it stay deleted. The run records count the
-records deleted, and those a retention cleared a value of (`items`). The
+records deleted, and those a retention cleared a value of (`items`), and
+the partitions a time-series entity's retention dropped (`partitions`,
+[On a time-series entity](15-personal-data.md#on-a-time-series-entity)). The
 screens show `2 records purged` where an
 action's run shows its events, and `jadpo dev`'s `--json` line carries
-`items` and `batches`, how many each batch deleted. No test runs the
+`items` and `batches`, how many each batch deleted, and `partitions` for
+a time-series entity's retention. No test runs the
 purge schedule ([Testing](13-testing.md)).
 
 ## Batch work keeps its progress
@@ -4693,7 +4696,8 @@ records and checks every part of a schedule's life, so you find out.
 - **Every run is recorded** in a system table, `jadpo_schedule_runs`:
   its due time, start and end; its outcome (`running`, `succeeded`,
   `failed`, or `skipped` with `paused` or `lease_held`) with its
-  failure's code and kind, never a value; the records a purge deleted;
+  failure's code and kind, never a value; the records a purge deleted,
+  and the partitions it dropped;
   the events the run kept once it committed; and its `traceparent`, so a
   run opens as one trace. Records are kept 30 days.
 - **Every tick is recorded too,** skipped ones included, with why (lease

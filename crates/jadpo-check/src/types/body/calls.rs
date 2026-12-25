@@ -1942,6 +1942,32 @@ impl Body<'_> {
                 self.written_out_argument(&value, written, &name);
                 continue;
             }
+            // `temporal.bucket`'s `every:`: a duration written out that
+            // divides a day (area 6, "A time bucket of an instant"; chunk
+            // TS2).
+            if table
+                .and_then(|op| op.params.get(*slot))
+                .is_some_and(|p| p.divides_day)
+            {
+                let literal = ty.is_none();
+                if literal
+                    && !matches!(
+                        crate::types::Const::from_expr(&value),
+                        crate::types::Const::Duration(_)
+                    )
+                {
+                    self.check(&value, &Ty::Prim(Prim::Duration));
+                } else {
+                    if literal {
+                        self.check(&value, &Ty::Prim(Prim::Duration));
+                    }
+                    let at = self.span(&value);
+                    if let Err(problem) = crate::bucket::every(&value, at) {
+                        self.out.push(*problem);
+                    }
+                }
+                continue;
+            }
             if table
                 .and_then(|op| op.params.get(*slot))
                 .is_some_and(|p| p.character)

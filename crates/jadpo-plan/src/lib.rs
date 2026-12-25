@@ -1923,7 +1923,7 @@ impl Plan {
         self.runtime.purges.iter().find(|plan| {
             plan.entity == entity
                 && match (&plan.kind, field) {
-                    (PurgeKind::Retention, None) => true,
+                    (PurgeKind::Retention | PurgeKind::Partitions, None) => true,
                     (PurgeKind::FieldRetention(found), Some(field)) => found == field,
                     _ => false,
                 }

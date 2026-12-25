@@ -395,6 +395,9 @@ pub const SCHEDULE_RUNS: SystemTable = SystemTable {
         // The items a run processed, for a run that counts them: the
         // records a purge deleted (area 5; chunk 6.2c).
         column("items", SqlType::Int4, true),
+        // The partitions a time-series entity's retention dropped, whose
+        // records `items` counts (area 15; chunk TS2).
+        column("partitions", SqlType::Int4, true),
     ],
     primary_key: &["id"],
     unique: &[],

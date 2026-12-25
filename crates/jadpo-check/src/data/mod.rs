@@ -1473,6 +1473,15 @@ impl Reader<'_> {
                     .map(|(key, _)| node_span(path, key.syntax()));
             }
         }
+        // Where `retention:` names its `since:`, which on a time-series
+        // entity is the time field (area 15, "On a time-series entity").
+        let retention_since = retention.as_ref().and_then(|(member, _)| {
+            tree::members(member.block())
+                .into_iter()
+                .find(|(key, _)| tree::name_text(key).as_deref() == Some("since"))
+                .and_then(|(_, found)| found.value())
+                .map(|value| node_span(path, value.syntax()))
+        });
         self.retentions(path, &mut entity, retention, lifecycle_span.as_ref());
         if let Some((member, key_span)) = audited {
             let lookup = self.lookup;
@@ -1505,6 +1514,18 @@ impl Reader<'_> {
                 &member,
                 &mut self.out,
             );
+            if let (Some(series), Some(retention), Some(at)) =
+                (&entity.time_series, &entity.retention, retention_since)
+            {
+                time_series::retention_since(
+                    self.lookup,
+                    &entity,
+                    series,
+                    retention,
+                    at,
+                    &mut self.out,
+                );
+            }
         }
         if let Some((member, key_span)) = with_matches {
             entity.search_written = true;

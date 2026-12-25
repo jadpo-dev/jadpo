@@ -167,9 +167,9 @@ pub use standard::{
     RANGE, RANGE_FIELDS, RANGE_ITEMS, STANDARD_TYPES, StandardType, range_type, standard_type,
 };
 pub use time::{
-    DATE_MAX, DATE_MIN, Dur, INSTANT_MAX, INSTANT_MIN, UnitSuffix, check_calendar_date,
-    check_instant, civil_date, clock_millis, date_number, days_in_month, epoch_day,
-    format_clock_time, format_date, format_instant, instant_millis, iso_duration, iso_weeks_in,
-    unit_suffixes,
+    DATE_MAX, DATE_MIN, Dur, INSTANT_MAX, INSTANT_MIN, UnitSuffix, bucket_span,
+    check_calendar_date, check_instant, civil_date, clock_millis, date_number, days_in_month,
+    epoch_day, format_clock_time, format_date, format_instant, instant_millis, iso_duration,
+    iso_weeks_in, unit_suffixes,
 };
 pub use zones::{LOCALES, ZONES};

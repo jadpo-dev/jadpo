@@ -184,9 +184,10 @@ pub const RELEASE: &str = "UPDATE \"jadpo_schedules\" SET \"lease_until\" = NULL
 pub const RECORD: &str = "INSERT INTO \"jadpo_schedule_runs\" (\"id\", \"schedule\", \"due_slot\", \"started_at\", \"ended_at\", \"outcome\", \"reason\", \"failure\", \"events\", \"traceparent\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
 
 /// How run `$1` ended at `$2`: its outcome `$3`, failure `$4`, events
-/// `$5` and the items it processed `$6` (a purge's deleted records), while
-/// it is still recorded as running.
-pub const ENDED: &str = "UPDATE \"jadpo_schedule_runs\" SET \"ended_at\" = $2, \"outcome\" = $3, \"failure\" = $4, \"events\" = $5, \"items\" = $6 WHERE \"id\" = $1 AND \"outcome\" = 'running' RETURNING \"id\"";
+/// `$5`, the items it processed `$6` (a purge's deleted records) and the
+/// partitions it dropped `$7` (a time-series entity's retention, chunk
+/// TS2), while it is still recorded as running.
+pub const ENDED: &str = "UPDATE \"jadpo_schedule_runs\" SET \"ended_at\" = $2, \"outcome\" = $3, \"failure\" = $4, \"events\" = $5, \"items\" = $6, \"partitions\" = $7 WHERE \"id\" = $1 AND \"outcome\" = 'running' RETURNING \"id\"";
 
 /// Expired idempotency keys (area 7, "Expired idempotency keys"): a batch
 /// of those past their `kept_until` at `$1`, at most `$2`.
@@ -309,6 +310,10 @@ pub struct Due {
     /// How many records each of a purge's batches deleted, in order, which
     /// its log line carries (area 5); empty for any other run.
     pub batches: Vec<u64>,
+    /// How many partitions a time-series entity's retention dropped (area
+    /// 15, "On a time-series entity"; chunk TS2), whose records `items`
+    /// counts; none for any other run.
+    pub partitions: Option<u64>,
     /// Whether an operator started it (`jadpo schedules run`), rather than
     /// its due time: its record's reason is `by_hand` (chunk 6.2d).
     pub by_hand: bool,
@@ -924,6 +929,7 @@ async fn take_due(
                 trace: None,
                 items: None,
                 batches: Vec::new(),
+                partitions: None,
                 by_hand: false,
             },
             Vec::new(),
@@ -1084,6 +1090,7 @@ pub(crate) async fn run_claimed(
                     failure_json("lease_expired", None),
                     SqlValue::Null(SqlType::Int4),
                     SqlValue::Null(SqlType::Int4),
+                    SqlValue::Null(SqlType::Int4),
                 ],
             )
             .await;
@@ -1126,6 +1133,7 @@ pub(crate) async fn run_claimed(
                     entity: String::new(),
                     batches: vec![moved.rows],
                     finished: moved.finished,
+                    partitions: None,
                 }),
             )
         }
@@ -1140,6 +1148,7 @@ pub(crate) async fn run_claimed(
         _ => host.now_ms().unwrap_or(now).max(now),
     };
     let items = purged.as_ref().map(crate::purge::Purged::removed);
+    let partitions = purged.as_ref().and_then(|purged| purged.partitions);
     let (status, failure, events) = match &ran {
         Ran::Succeeded { events } => (
             SUCCEEDED,
@@ -1164,6 +1173,9 @@ pub(crate) async fn run_claimed(
                 events,
                 items.map_or(SqlValue::Null(SqlType::Int4), |items| {
                     SqlValue::Int4(i32::try_from(items).unwrap_or(i32::MAX))
+                }),
+                partitions.map_or(SqlValue::Null(SqlType::Int4), |dropped| {
+                    SqlValue::Int4(i32::try_from(dropped).unwrap_or(i32::MAX))
                 }),
             ],
         )
@@ -1232,6 +1244,7 @@ pub(crate) async fn run_claimed(
             trace: Some(trace.header()),
             items,
             batches: purged.map(|purged| purged.batches).unwrap_or_default(),
+            partitions,
             by_hand: reason == Some(BY_HAND),
         },
         ctx.take_deferred(),

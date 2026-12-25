@@ -412,6 +412,7 @@ fn every_query_shape_matches_its_golden_sql() {
         let name = match &plan.kind {
             PurgeKind::Hidden => format!("{entity}_purge"),
             PurgeKind::Retention => format!("{entity}_retention"),
+            PurgeKind::Partitions => format!("{entity}_partitions_retention"),
             PurgeKind::FieldRetention(field) => format!("{entity}_{field}_retention"),
             PurgeKind::Audit => format!("{entity}_audit_retention"),
             PurgeKind::AuditField(field) => format!("{entity}_{field}_audit_retention"),

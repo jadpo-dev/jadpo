@@ -180,6 +180,7 @@ fn audited(entity: &EntityModel, setting: &dyn Fn(&str) -> Option<u32>) -> Optio
     );
     let cutoff = purging.param(PurgeSource::Cutoff, SqlType::Timestamp);
     Some(PurgePlan {
+        counted: None,
         clears: Vec::new(),
         entity: entity.name.clone(),
         kind: PurgeKind::Audit,
@@ -210,6 +211,7 @@ fn audited_field(
     );
     let cutoff = purging.param(PurgeSource::Cutoff, SqlType::Timestamp);
     Some(PurgePlan {
+        counted: None,
         clears: Vec::new(),
         entity: entity.name.clone(),
         kind: PurgeKind::AuditField(field_model.name.clone()),
@@ -221,9 +223,10 @@ fn audited_field(
     })
 }
 
-/// `entity`'s retention: the oldest records, hidden or not, whose `since:`
-/// field is older than the cutoff, deleted with what cascades from them,
-/// and with the sign-in state of every record deleted, or reached
+/// `entity`'s retention: on a time-series entity, its partitions wholly
+/// older than the cutoff, dropped (chunk TS2); on any other, the oldest
+/// records, hidden or not, whose `since:` field is older than the cutoff,
+/// deleted with what cascades from them, and with the sign-in state of every record deleted, or reached
 /// through a cascade (chunk P4), of an entity someone signs in as. The
 /// check refuses a retention a `restricted` reference could hold, so none
 /// is left out here; one that did would make its batch fail on its
@@ -239,6 +242,30 @@ fn expired(
     let since = field(entity, &retention.since)?;
     let mut purging = Purging::default();
     let cutoff = purging.param(PurgeSource::Cutoff, column_type(since)?.param());
+    // A time-series entity's records go a partition at a time (chunk
+    // TS2): nothing refers to them, so nothing cascades and nobody signs
+    // in as one.
+    if entity
+        .time_series
+        .as_ref()
+        .is_some_and(|series| series.time == retention.since)
+    {
+        return Some(PurgePlan {
+            counted: Some(text::partition_records(
+                &entity.table,
+                &since.column,
+                &cutoff,
+            )),
+            clears: Vec::new(),
+            entity: entity.name.clone(),
+            kind: PurgeKind::Partitions,
+            store,
+            sql: text::drop_partitions(&entity.table, &cutoff),
+            params: purging.params,
+            after: 0,
+            after_setting: Some(setting(&retention.setting)?),
+        });
+    }
     let conditions = vec![text::less_than(&since.column, &cutoff)];
     let sql = text::purge(&entity.table, &conditions, &since.column, PURGE_BATCH);
     let now = grants_reached(model, entity, granting)
@@ -253,6 +280,7 @@ fn expired(
     )
     .unwrap_or(sql);
     Some(PurgePlan {
+        counted: None,
         clears: Vec::new(),
         entity: entity.name.clone(),
         kind: PurgeKind::Retention,
@@ -460,6 +488,7 @@ fn cleared(
         sql = text::with_history_copies_blanked(&sql, &born, &field_model.name);
     }
     Some(PurgePlan {
+        counted: None,
         clears: Vec::new(),
         entity: entity.name.clone(),
         kind: PurgeKind::FieldRetention(field_model.name.clone()),
@@ -530,6 +559,7 @@ pub(crate) fn event_field(
                 ),
             };
             out.push(PurgePlan {
+                counted: None,
                 clears: Vec::new(),
                 entity: found.target().to_string(),
                 kind,
@@ -590,6 +620,7 @@ pub(crate) fn plan(
         false => sql,
     };
     Some(PurgePlan {
+        counted: None,
         clears: Vec::new(),
         entity: entity.name.clone(),
         kind: PurgeKind::Hidden,

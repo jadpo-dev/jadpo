@@ -1707,6 +1707,7 @@ fn due_of(record: &RunRecord) -> Due {
         trace: record.trace.clone(),
         items: record.items.map(|items| u64::try_from(items).unwrap_or(0)),
         batches: Vec::new(),
+        partitions: None,
         by_hand: record.by_hand_run(),
     }
 }
@@ -2203,6 +2204,10 @@ pub(crate) fn dev_line(name: &str, due: &Due) -> (String, Json) {
                 "batches".to_string(),
                 Json::Array(due.batches.iter().copied().map(count_json).collect()),
             ));
+            // A time-series entity's retention drops partitions (chunk TS2).
+            if let Some(partitions) = due.partitions {
+                fields.push(("partitions".to_string(), count_json(partitions)));
+            }
             Json::Object(fields)
         }
         (json, _) => json,
@@ -2334,6 +2339,7 @@ mod tests {
             trace: Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".into()),
             items: None,
             batches: Vec::new(),
+            partitions: None,
             by_hand: false,
         };
         let (detail, json) = dev_line("census", &due);

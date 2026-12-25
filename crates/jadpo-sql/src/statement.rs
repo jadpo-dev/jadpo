@@ -762,6 +762,30 @@ pub fn purge(table: &str, conditions: &[String], since: &str, batch: u32) -> Str
     )
 }
 
+/// A time-series entity's retention (area 15, "On a time-series entity";
+/// chunk TS2): TimescaleDB's `drop_chunks` of each partition of `table`'s
+/// hypertable whose span ends at or before `cutoff`, a row for each it
+/// drops.
+pub fn drop_partitions(table: &str, cutoff: &str) -> String {
+    format!(
+        "SELECT drop_chunks({}::regclass, older_than => ({cutoff})::timestamptz)",
+        crate::text_literal(&ident(table))
+    )
+}
+
+/// The records the partitions [`drop_partitions`] would drop at `cutoff`
+/// hold: those whose partition is one `show_chunks` names for the same
+/// cutoff. `time` before the cutoff lets the database read only the
+/// partitions that may be among them.
+pub fn partition_records(table: &str, time: &str, cutoff: &str) -> String {
+    let relation = crate::text_literal(&ident(table));
+    format!(
+        "SELECT count(*)\nFROM {}\nWHERE {} < ({cutoff})::timestamptz\n  AND tableoid = ANY (ARRAY(SELECT show_chunks({relation}::regclass, older_than => ({cutoff})::timestamptz)::oid))",
+        ident(table),
+        ident(time)
+    )
+}
+
 /// One retention batch's clearing (area 15, "Retention"): an `UPDATE` of
 /// `table` setting each of `cleared` to `NULL` and each of `set`, a
 /// column, to the SQL beside it, on at most `batch` rows meeting

@@ -1033,6 +1033,8 @@ rules! {
         "An aggregate in a query is worked out over a field it can't add up, compare or average";
     QUERY_AGGREGATE_UNKNOWN: "query.aggregate_unknown", area 6, Error, Agent,
         "An `aggregate:` section isn't a block of `count`, `sum`, `min`, `max` or `average` entries";
+    QUERY_BUCKET_INVALID: "query.bucket_invalid", area 6, Error, Agent,
+        "A `temporal.bucket`'s `every:` isn't a duration written out that divides a day exactly in whole seconds, from `1s` to `1d`";
     QUERY_CACHE_INVALID: "query.cache_invalid", area 5, Error, Agent,
         "A query's `cache:` names no cache, keeps its entries too long or too briefly, or caches what a cache may not hold";
     QUERY_CONDITION_UNSUPPORTED: "query.condition_unsupported", area 6, Error, Agent,
@@ -1044,7 +1046,7 @@ rules! {
     QUERY_GEOMETRY_FIELD: "query.geometry_field", area 6, Error, Agent,
         "A map-layer query's `geometry:` names a field whose type isn't the shape the layer's result type says each feature holds";
     QUERY_GROUP_KEY: "query.group_key", area 6, Error, Agent,
-        "A query's `group:` section isn't a block of fields and date buckets it can group records by";
+        "A query's `group:` section isn't a block of fields and time buckets it can group records by";
     QUERY_INCLUDE_DEPTH: "query.include_depth", area 6, Error, Human,
         "A query's includes nest more than two levels deep: records inside records inside records";
     QUERY_INCLUDE_ERASED_READS: "query.include_erased_reads", area 15, Error, Human,
