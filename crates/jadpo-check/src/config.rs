@@ -40,8 +40,9 @@ const OPTIONS: [&str; 4] = ["secret", "default", "binding", "test"];
 /// "Secrets"). A connection's address, an integration's credential (and a
 /// webhook's `secret:`), a signing key, and the key encrypted fields are
 /// sealed with (area 15), and the erasure log's reader key (area 15, "What
-/// a backup service reads"; chunk O5).
-pub const SECRET_SINKS: [&str; 7] = [
+/// a backup service reads"; chunk O5), and a Matter connection's fabric
+/// (area 11, "Making a fabric"; chunk MT1).
+pub const SECRET_SINKS: [&str; 8] = [
     "url",
     "credential",
     "signing_key",
@@ -49,6 +50,7 @@ pub const SECRET_SINKS: [&str; 7] = [
     "encryption_key",
     "field_encryption_key",
     "reader",
+    "fabric",
 ];
 
 /// How a setting's value is read from its variable.
@@ -884,6 +886,7 @@ impl Reader<'_> {
             Prim::PostgresUrl => Some(TestSecret::PostgresUrl),
             Prim::RedisUrl => Some(TestSecret::RedisUrl),
             Prim::EncryptionKey | Prim::PrivateKey => Some(TestSecret::Key),
+            Prim::MatterFabric => Some(TestSecret::MatterFabric),
             _ => {
                 let mut min = jadpo_std::SIGNING_KEY_MIN as u64;
                 let mut max: Option<u64> = None;

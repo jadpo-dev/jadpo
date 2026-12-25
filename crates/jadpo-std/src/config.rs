@@ -83,6 +83,10 @@ pub enum TestSecret {
     /// A key's 32 random bytes as unpadded Base64url: an `EncryptionKey`
     /// or a `PrivateKey` (area 19).
     Key,
+    /// A `Matter.Fabric`'s text around random bytes (area 11, "Matter in
+    /// development and tests"; chunk MT1): a test's Matter connection is a
+    /// simulated fabric, so no certificate is made or read from it.
+    MatterFabric,
 }
 
 /// One setting.

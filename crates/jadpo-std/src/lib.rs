@@ -86,6 +86,7 @@ pub mod jadpo_text;
 pub mod kafka;
 mod literal;
 mod locale;
+pub mod matter;
 pub mod migration;
 pub mod money;
 pub mod names;

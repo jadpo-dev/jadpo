@@ -222,6 +222,7 @@ pub fn deployable_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(unserved(db, project, deployables));
         out.extend(settle_problems(db, project, deployables));
         out.extend(target_problems(db, project));
+        out.extend(matter_problems(db, project).iter().cloned());
     }
     out
 }
@@ -1267,6 +1268,9 @@ pub fn target_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                         "Reach `{name}` from a `Target.native` deployable, or bring the topic to Workers through a Cloudflare queue"
                     ),
                 }),
+                (DeployTarget::Wasm, Some(ConnectionKind::Matter)) => {
+                    Some(matter_refusal(&deployable.name, name, via))
+                }
                 (DeployTarget::Native, Some(ConnectionKind::D1)) => Some(Refusal {
                     message: format!(
                         "`{}` can't keep records in `{name}` natively: a D1 database is only a Worker's",
@@ -1479,6 +1483,85 @@ fn too_often(db: &dyn Db, project: Project, deployable: &Deployable, at: &Span) 
     out
 }
 
+/// What [`target_problems`] says of a deployable built for Workers that
+/// reaches the Matter connection `name` (area 11, "Where it runs"; chunk
+/// MT1).
+fn matter_refusal(deployable: &str, name: &str, via: &Via) -> Refusal {
+    Refusal {
+        message: format!(
+            "`{deployable}` can't reach `{name}` on Workers, which can't reach the devices' network"
+        ),
+        label: "`Driver.matter`",
+        reason: format!(
+            "A Matter connection finds each device by mDNS on the local network and keeps a session with it, and a Worker's isolate lives for one invocation and can't reach a house's network; the controller runs natively. `{deployable}` reaches `{name}` {}.",
+            via.words()
+        ),
+        next: format!("Reach `{name}` from a `Target.native` deployable on the devices' network"),
+    }
+}
+
+/// `deployable.matter_shared` for each declared deployable after the
+/// first that reaches the app's Matter connection (area 11, "Where it
+/// runs"; chunk MT1): one server holds a fabric, so one deployable runs
+/// its controller.
+#[salsa::tracked(returns(ref))]
+pub fn matter_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let Some(matter) = crate::matter::matter_connections(db, project).list.first() else {
+        return Vec::new();
+    };
+    let deployables = deployables(db, project);
+    let reaching: Vec<(&Deployable, &Via)> = deployables
+        .list
+        .iter()
+        .zip(reaches(db, project))
+        .filter_map(|(deployable, reached)| {
+            reached
+                .connections
+                .get(&matter.name)
+                .map(|via| (deployable, via))
+        })
+        .collect();
+    matter_shared(&matter.name, &matter.at, &reaching)
+}
+
+/// The problems of `reaching`, the deployables that reach the Matter
+/// connection `name`, written at `at`, in their order, each with how.
+fn matter_shared(name: &str, at: &Span, reaching: &[(&Deployable, &Via)]) -> Vec<Diagnostic> {
+    let Some(((first, first_via), rest)) = reaching.split_first() else {
+        return Vec::new();
+    };
+    rest.iter()
+        .filter_map(|(deployable, via)| {
+            let written = deployable.at.clone()?;
+            Some(
+                Diagnostic::new(
+                    &rule::DEPLOYABLE_MATTER_SHARED,
+                    format!(
+                        "`{}` reaches `{name}`, which `{}` reaches already",
+                        deployable.name, first.name
+                    ),
+                )
+                .at(written, "a second deployable")
+                .also(at.clone(), "one fabric")
+                .reason(format!(
+                    "One server holds a Matter fabric, by a lock in the events store, so one deployable runs its controller: it serves the routes that command devices and runs the subscribers that hear them. `{}` reaches `{name}` {}, and `{}` {}.",
+                    first.name,
+                    first_via.words(),
+                    deployable.name,
+                    via.words()
+                ))
+                .next_for(
+                    format!(
+                        "Reach `{name}` from `{}` alone: serve the API that commands devices and run the subscribers that hear them there",
+                        first.name
+                    ),
+                    jadpo_diag::Decider::Human,
+                ),
+            )
+        })
+        .collect()
+}
+
 /// What [`target_problems`] says of one connection.
 struct Refusal {
     message: String,
@@ -1546,4 +1629,59 @@ pub fn per_instance(db: &dyn Db, project: Project) -> Vec<PerInstance> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod matter_tests {
+    use super::*;
+
+    fn span(at: u32) -> Span {
+        Span::new("app.jadpo", at, at + 4)
+    }
+
+    fn deployable(name: &str, at: u32) -> Deployable {
+        Deployable {
+            name: name.to_string(),
+            at: Some(span(at)),
+            serves: Vec::new(),
+            runs: Runs::EVERYTHING,
+            target: Some((DeployTarget::Native, span(at + 10))),
+        }
+    }
+
+    /// One deployable reaching the Matter connection is its controller;
+    /// each after it is refused (chunk MT1). The reach is made here, since
+    /// the calls and `receiving:` that reach a Matter connection come with
+    /// later chunks.
+    #[test]
+    fn a_second_deployable_reaching_the_fabric_is_refused() {
+        let kiosk = deployable("kiosk", 100);
+        let office = deployable("office", 200);
+        let via = Via::Receiving;
+        assert!(matter_shared("home", &span(10), &[(&kiosk, &via)]).is_empty());
+        let shared = matter_shared("home", &span(10), &[(&kiosk, &via), (&office, &via)]);
+        let [problem] = shared.as_slice() else {
+            panic!("{shared:#?}");
+        };
+        assert_eq!(problem.rule, &rule::DEPLOYABLE_MATTER_SHARED);
+        assert_eq!(
+            problem.message,
+            "`office` reaches `home`, which `kiosk` reaches already"
+        );
+    }
+
+    #[test]
+    fn a_worker_reaching_the_fabric_is_refused_with_the_alternative() {
+        let refusal = matter_refusal("kiosk", "home", &Via::Receiving);
+        assert_eq!(
+            refusal.message,
+            "`kiosk` can't reach `home` on Workers, which can't reach the devices' network"
+        );
+        assert_eq!(refusal.label, "`Driver.matter`");
+        assert!(refusal.reason.contains("by receiving its queue"), "{}", refusal.reason);
+        assert_eq!(
+            refusal.next,
+            "Reach `home` from a `Target.native` deployable on the devices' network"
+        );
+    }
 }

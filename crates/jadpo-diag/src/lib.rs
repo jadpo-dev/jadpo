@@ -269,6 +269,8 @@ rules! {
         "A `jadpo lsp` command is given an argument, which it doesn't take";
     CLI_MANIFEST_ARGUMENTS: "cli.manifest_arguments", area 14, Error, Agent,
         "A `jadpo manifest` command names no action, one it doesn't have, a deployable the app doesn't declare, or no address to check";
+    CLI_MATTER_ARGUMENTS: "cli.matter_arguments", area 14, Error, Agent,
+        "A `jadpo matter` command names an action it doesn't have, or an option its action doesn't take";
     CLI_METRICS_ARGUMENTS: "cli.metrics_arguments", area 14, Error, Agent,
         "A `jadpo metrics` command is given something it doesn't take, or a filter it can't read";
     CLI_MIGRATE_ARGUMENTS: "cli.migrate_arguments", area 14, Error, Agent,
@@ -421,6 +423,8 @@ rules! {
         "A connection gives a key its package or driver doesn't take";
     CONNECTION_KEY_MISSING: "connection.key_missing", area 11, Error, Agent,
         "A connection leaves out a key its package or driver needs";
+    CONNECTION_MATTER_REPEATED: "connection.matter_repeated", area 11, Error, Human,
+        "An app declares more than one Matter connection, when it runs one fabric";
     CONNECTION_MEMORY_CACHE: "connection.memory_cache", area 16, Declinable, Human,
         "A cache connection keeps its cache in each server's own memory";
     CONNECTION_ON_BEHALF_OF_MISSING: "connection.on_behalf_of_missing", area 11, Error, Agent,
@@ -633,6 +637,8 @@ rules! {
         "A deployable serves nothing and runs nothing";
     DEPLOYABLE_INVALID: "deployable.invalid", area 14, Error, Agent,
         "A deployable is written in a form `deployables:` doesn't take";
+    DEPLOYABLE_MATTER_SHARED: "deployable.matter_shared", area 11, Error, Human,
+        "More than one deployable reaches the Matter connection, whose fabric one server holds";
     DEPLOYABLE_SETTLE_UNRUN: "deployable.settle_unrun", area 14, Error, Agent,
         "A route waits for follow-on work its deployable doesn't run";
     DEPLOYABLE_TARGET_UNKNOWN: "deployable.target_unknown", area 14, Error, Agent,
@@ -827,6 +833,8 @@ rules! {
         "A monitoring product's endpoint answers the manifest protocol's requests differently from the protocol";
     MANIFEST_SEND_FAILED: "manifest.send_failed", area 14, Error, Human,
         "A build's manifest had nowhere to go, or the endpoint `jadpo manifest send` gives it to couldn't be reached or refused it";
+    MATTER_UNAVAILABLE: "matter.unavailable", area 14, Error, Human,
+        "The running app couldn't be asked about its Matter devices, because it isn't running on this machine, has no Matter connection, or couldn't do what was asked";
     MIGRATION_APPLY_FAILED: "migration.apply_failed", area 14, Error, Human,
         "Applying the project's migrations to a database stopped at a step that failed";
     MIGRATION_BACKFILL_CAN_FAIL: "migration.backfill_can_fail", area 5, Error, Agent,

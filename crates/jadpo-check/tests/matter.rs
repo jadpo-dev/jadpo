@@ -1,0 +1,171 @@
+//! A Matter connection (area 11, "Matter devices"; chunk MT1): it reads
+//! its fabric's keys from a `Matter.Fabric` setting, which is always
+//! secret and which code can never read; it may list the domains that
+//! call it, a label of at most 32 characters and the network interface
+//! devices are found on; an app has at most one; its devices are kept in
+//! the events store; and the keys later chunks build are refused as not
+//! built yet.
+
+use crate::support;
+
+use jadpo_db::Layout;
+
+const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n    other_fabric: Matter.Fabric\n    home_interface: Text\n    home_url: Url\n}\n";
+
+const LAMP: &str = "/// A lamp.\nentity Lamp {\n    id: Uuid\n    on: Bool\n\n    policy: {\n        read: [Access.authenticated]\n    }\n}\n";
+
+const HOME: &str = "            driver: Driver.matter\n            fabric: config.home_fabric\n            domains: [lighting]\n";
+
+/// Each problem of an app whose connection `home` holds `home`, with
+/// `more` connections after it and `events` as its events section.
+fn problems_with(home: &str, more: &str, events: &str) -> Vec<String> {
+    let app = format!(
+        "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{home}        }}\n{more}    }}\n{events}}}\n"
+    );
+    let files = [
+        ("app.jadpo", app.as_str()),
+        ("config.jadpo", CONFIG),
+        ("domains/lighting/entities/lamp.jadpo", LAMP),
+    ];
+    support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| {
+            !["layout.unused_declaration", "config.unused"]
+                .iter()
+                .any(|rule| problem.contains(&format!(" {rule}:")))
+                && !problem.contains(" migration.")
+                && !problem.contains(" record.")
+        })
+        .collect()
+}
+
+fn problems(home: &str) -> Vec<String> {
+    problems_with(home, "", "    events: {\n        store: main\n    }\n")
+}
+
+#[test]
+fn a_matter_connection_reads_its_fabric_from_a_setting() {
+    assert_eq!(problems(HOME), Vec::<String>::new());
+    let labelled = format!(
+        "{HOME}            label: \"Willow Lane house\"\n            interface: \"eth0\"\n"
+    );
+    assert_eq!(problems(&labelled), Vec::<String>::new());
+    let from_setting = format!("{HOME}            interface: config.home_interface\n");
+    assert_eq!(problems(&from_setting), Vec::<String>::new());
+}
+
+#[test]
+fn a_matter_connections_settings_are_checked() {
+    let cases: Vec<(String, &str)> = vec![
+        (
+            HOME.replace("            fabric: config.home_fabric\n", ""),
+            "app.jadpo connection.key_missing: `home` doesn't say which fabric it runs",
+        ),
+        (
+            HOME.replace("config.home_fabric", "config.home_url"),
+            "app.jadpo connection.value_invalid: `home`'s `fabric:` must be a `Matter.Fabric` setting",
+        ),
+        (
+            HOME.replace("config.home_fabric", "\"jadpo-matter-fabric:1:AQID\""),
+            "app.jadpo connection.value_invalid: `home`'s `fabric:` must be a `Matter.Fabric` setting",
+        ),
+        (
+            format!(
+                "{HOME}            label: \"A label much longer than thirty-two characters\"\n"
+            ),
+            "app.jadpo connection.value_invalid: `home`'s `label:` is longer than 32 characters",
+        ),
+        (
+            format!("{HOME}            label: config.home_interface\n"),
+            "app.jadpo connection.value_invalid: `home`'s `label:` must be a name, written out",
+        ),
+        (
+            format!("{HOME}            interface: \"eth 0\"\n"),
+            "app.jadpo connection.value_invalid: `home`'s `interface:` isn't an interface's name",
+        ),
+        (
+            format!("{HOME}            interface: config.home_url\n"),
+            "app.jadpo connection.value_invalid: `home`'s `interface:` must be text",
+        ),
+        (
+            HOME.replace("[lighting]", "[lightning]"),
+            "app.jadpo connection.value_invalid: `home` lists `lightning`, which isn't a domain",
+        ),
+        (
+            format!("{HOME}            fabrik: config.home_interface\n"),
+            "app.jadpo connection.key_invalid: A connection with `driver: Driver.matter` takes no `fabrik:`",
+        ),
+    ];
+    for (home, expected) in cases {
+        assert_eq!(problems(&home), [expected], "{home}");
+    }
+}
+
+#[test]
+fn the_keys_later_chunks_build_are_not_built_yet() {
+    for key in [
+        "test_devices: true",
+        "timeout: 5s",
+        "wifi: config.home_interface",
+    ] {
+        let word = key.split(':').next().unwrap_or_default();
+        let home = format!("{HOME}            {key}\n");
+        assert_eq!(
+            problems(&home),
+            [format!(
+                "app.jadpo toolchain.not_built_yet: A Matter connection's `{word}:` isn't built yet"
+            )],
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn an_app_has_one_matter_connection() {
+    let office = "        office: {\n            driver: Driver.matter\n            fabric: config.other_fabric\n        }\n";
+    assert_eq!(
+        problems_with(HOME, office, "    events: {\n        store: main\n    }\n"),
+        [
+            "app.jadpo connection.matter_repeated: `office` is a second Matter connection, beside `home`"
+        ]
+    );
+}
+
+#[test]
+fn its_devices_need_the_events_store() {
+    // No store holds the app's records, so none can keep its devices.
+    let app = format!(
+        "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n}}\n"
+    )
+    .replace("            domains: [lighting]\n", "");
+    let problems = support::problems(
+        Layout::Project,
+        &[("app.jadpo", app.as_str()), ("config.jadpo", CONFIG)],
+    );
+    assert!(
+        problems.iter().any(|problem| problem
+            == "app.jadpo event.store_required: `home` runs a fabric but has no store to keep its devices in"),
+        "{problems:#?}"
+    );
+}
+
+#[test]
+fn code_never_reads_the_fabric() {
+    let app = format!(
+        "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n"
+    );
+    let leak = "/// Shows the fabric.\nfunction fabric_text() -> Text {\n    return text.from(config.home_fabric)\n}\n";
+    let files = [
+        ("app.jadpo", app.as_str()),
+        ("config.jadpo", CONFIG),
+        ("domains/lighting/entities/lamp.jadpo", LAMP),
+        ("domains/lighting/functions/fabric_text.jadpo", leak),
+    ];
+    let problems = support::problems(Layout::Project, &files);
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains(" configuration.secret_flow:")),
+        "{problems:#?}"
+    );
+}

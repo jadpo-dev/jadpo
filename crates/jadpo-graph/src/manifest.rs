@@ -62,7 +62,9 @@ pub struct DeployableStamp {
     /// The stores of files on the server's own disk it reaches
     /// (`Driver.disk`), in name order, which keep it on one server, since
     /// a second wouldn't see their files (area 16, "The disk driver";
-    /// chunk B2); written as `one_server` when there are any.
+    /// chunk B2), and the Matter connection, whose fabric one server holds
+    /// (area 11, "Where it runs"; chunk MT1); written as `one_server` when
+    /// there are any.
     pub one_server: Vec<String>,
 }
 

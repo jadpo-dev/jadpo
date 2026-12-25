@@ -59,6 +59,7 @@ pub mod locales;
 pub mod lookups;
 pub mod mail;
 pub mod mail_health;
+pub mod matter;
 mod naming;
 mod not_type;
 mod not_value;
@@ -586,6 +587,13 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .iter()
                 .cloned(),
         );
+        out.extend(
+            matter::matter_connections(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
+        out.extend(matter::store_problems(db, project).iter().cloned());
         out.extend(types::call_problems(db, project).iter().cloned());
         out.extend(
             deployables::deployable_problems(db, project)

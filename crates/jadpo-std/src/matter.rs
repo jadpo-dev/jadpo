@@ -1,0 +1,156 @@
+//! A connection with `driver: Driver.matter`, as plain data (area 11,
+//! "Matter devices"; chunk MT1): the setting holding the fabric's keys,
+//! the name other apps show for the app among a device's controllers, and
+//! the network interface devices are found on. The checker reads these
+//! from `app.jadpo`; the native host's controller (`jadpo-matter`) is
+//! built from them.
+//!
+//! Of a deployable's servers one holds the fabric, by a lock in the events
+//! store ([`lock_key`]); the others wait as standbys, not ready and
+//! serving nothing, and take it within ten seconds of its holder stopping.
+
+use serde::{Deserialize, Serialize};
+
+use crate::connections::Said;
+
+/// One connection with `driver: Driver.matter`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatterPlan {
+    /// `fabric:`, the `Matter.Fabric` setting's number: secret, read only
+    /// by the controller.
+    pub fabric: u32,
+    /// `label:`, or the application's name: what other apps show for this
+    /// one among a device's controllers, at most [`LABEL_MAX`] characters.
+    pub label: String,
+    /// `interface:`, the network interface devices are found on; `None`
+    /// for every interface but loopback and those a container engine or
+    /// VPN made.
+    pub interface: Option<Said>,
+}
+
+impl MatterPlan {
+    /// The settings it is built from, by number.
+    pub fn settings(&self) -> Vec<u32> {
+        [Some(self.fabric), self.interface.as_ref().and_then(Said::setting)]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+}
+
+/// The most characters `label:` holds: Matter's fabric label (Matter Core
+/// 11.18.6.11).
+pub const LABEL_MAX: usize = 32;
+
+/// What every `Matter.Fabric` setting's text starts with, and the version
+/// of what follows: unpadded Base64url of the fabric's certificates and
+/// keys, as `jadpo matter fabric new` writes them.
+pub const FABRIC_PREFIX: &str = "jadpo-matter-fabric:1:";
+
+/// Whether `text` reads as a `Matter.Fabric` setting's: [`FABRIC_PREFIX`]
+/// and then unpadded Base64url. The controller reads the rest, and checks
+/// its certificates and keys, as the server starts.
+pub fn fabric_text_ok(text: &str) -> bool {
+    text.strip_prefix(FABRIC_PREFIX).is_some_and(|encoded| {
+        !encoded.is_empty()
+            && encoded
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    })
+}
+
+/// Whether `name` is a network interface's name as Jadpo takes one: 1 to
+/// 15 characters, as Linux allows (`IFNAMSIZ`), of letters, digits, `.`,
+/// `_`, `-` and `:`, and never `.` or `..`.
+pub fn interface_ok(name: &str) -> bool {
+    (1..=15).contains(&name.len())
+        && name != "."
+        && name != ".."
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':')
+        })
+}
+
+/// How often the server holding a fabric checks it still holds its lock,
+/// and a standby tries to take it: within ten seconds of the holder
+/// stopping, a standby holds it.
+pub const LOCK_CHECK_MS: u64 = 5_000;
+
+/// The identity of the lock in the events store whose holder holds the
+/// fabric of connection `connection`: the first eight bytes of a hash of
+/// its name, as PostgreSQL's `pg_try_advisory_lock` takes a key.
+pub fn lock_key(connection: &str) -> i64 {
+    // FNV-1a, fixed here, so every server and release names the same lock.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in b"jadpo matter ".iter().chain(connection.as_bytes()) {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    i64::from_ne_bytes(hash.to_ne_bytes())
+}
+
+/// Where a server stands with its app's fabric, as `/health/ready` lists
+/// the connection under `integrations`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Standing {
+    /// This server holds the fabric: it is the controller.
+    Held,
+    /// Another server holds it, or none has yet: this one waits, not
+    /// ready and serving nothing, and takes it when that one stops.
+    Standby,
+    /// `jadpo dev` with no fabric set: an empty stand-in, so the app runs
+    /// before one is made.
+    NoFabric,
+}
+
+impl Standing {
+    /// How `/health/ready` names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Standing::Held => "held",
+            Standing::Standby => "standby",
+            Standing::NoFabric => "no_fabric",
+        }
+    }
+}
+
+/// The node id the first device paired on a fabric is given: Jadpo's own
+/// is 1.
+pub const FIRST_DEVICE_NODE_ID: i64 = 2;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fabrics_text_is_its_prefix_and_base64url() {
+        assert!(fabric_text_ok("jadpo-matter-fabric:1:AQIDBA-_"));
+        assert!(!fabric_text_ok("jadpo-matter-fabric:1:"));
+        assert!(!fabric_text_ok("jadpo-matter-fabric:1:AQ=="));
+        assert!(!fabric_text_ok("jadpo-matter-fabric:2:AQID"));
+        assert!(!fabric_text_ok("AQIDBA"));
+    }
+
+    #[test]
+    fn an_interface_is_named_as_linux_names_one() {
+        for name in ["eth0", "en0", "wlp2s0", "br-lan", "eth0.100", "eth0:1"] {
+            assert!(interface_ok(name), "{name}");
+        }
+        for name in ["", ".", "..", "eth 0", "a-name-too-long-0", "eth0/1"] {
+            assert!(!interface_ok(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn each_connection_has_a_lock_of_its_own() {
+        assert_eq!(lock_key("home"), lock_key("home"));
+        assert_ne!(lock_key("home"), lock_key("office"));
+        // Never a WebSocket connection's of the same name.
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in b"jadpo websocket home" {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        assert_ne!(lock_key("home"), i64::from_ne_bytes(hash.to_ne_bytes()));
+    }
+}

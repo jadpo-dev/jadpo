@@ -127,6 +127,7 @@ pub use background::instance;
 pub use background::lease;
 pub use background::outbox;
 pub use background::polls;
+pub use background::fabric;
 pub use background::publishing;
 pub use background::receiving;
 pub use background::schedules;

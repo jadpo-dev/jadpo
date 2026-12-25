@@ -148,6 +148,7 @@ fn capability(kind: ConnectionKind) -> &'static str {
         ConnectionKind::CloudflareRateLimits => "rate_limits",
         ConnectionKind::SignIn => "sign_in",
         ConnectionKind::Webhook => "publishing",
+        ConnectionKind::Matter => "devices",
         ConnectionKind::Package => "package",
         ConnectionKind::Other => "other",
     }

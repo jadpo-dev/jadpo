@@ -844,6 +844,16 @@ async fn respond(
     request_id: &str,
     ready: Option<&health::Readiness>,
 ) -> Response {
+    // A standby serves nothing but its health checks while another server
+    // holds the app's Matter fabric (area 11, "Where it runs"; chunk MT1).
+    if crate::fabric::standby(executor, ctx.host())
+        && !matches!(
+            app.routes.find(&request.method, &request.path),
+            Found::Health { .. }
+        )
+    {
+        return runtime_failure(UNAVAILABLE, request_id, None);
+    }
     // A file's signed link (area 16, "Downloading"), or an upload's
     // address ("Uploading"), when the path's store is one that keeps
     // files; `/files/...` is any other route's otherwise.
