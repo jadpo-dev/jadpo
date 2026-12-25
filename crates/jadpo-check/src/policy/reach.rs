@@ -651,7 +651,7 @@ pub fn reach_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
                     .into_iter()
                     .flatten()
                     .map(|run| crate::routes::RouteModel {
-                        run,
+                        run: Some(run),
                         opened: None,
                         closed: None,
                         subscribe: None,
@@ -661,6 +661,11 @@ pub fn reach_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
             })
             .collect();
         for route in model.routes.iter().chain(&answers) {
+            // A socket the client only listens on runs nothing for a
+            // message; who may hear it is its channel's (chunk WS2b).
+            let Some(run) = &route.run else {
+                continue;
+            };
             let label = route.label();
             let Some(span) = read
                 .spans
@@ -676,7 +681,7 @@ pub fn reach_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
                 (access, &lookup),
                 &model.api,
                 (&label, span),
-                &route.run,
+                run,
                 !route.authentication.needs_caller(),
                 &mut out,
             );

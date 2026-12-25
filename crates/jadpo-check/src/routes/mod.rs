@@ -267,7 +267,10 @@ pub struct RouteModel {
     /// The limit it writes with `rate_limit:` (area 16, "Rate limits"), or
     /// `rate_limit: none`; its API's, or the defaults, when `None`.
     pub rate_limit: Option<limit::Written>,
-    pub run: Run,
+    /// What each request runs; `None` only for a `WEBSOCKET` route the
+    /// client only listens on (area 7, "What a WebSocket route holds";
+    /// chunk WS2b), which takes no message.
+    pub run: Option<Run>,
     /// A `WEBSOCKET` route's `opened:` and `closed:` (area 7,
     /// "WebSockets"): the action run once the socket opens, before any
     /// message, and the one run once it ends, each with the path's
@@ -327,7 +330,16 @@ impl RouteModel {
 
     /// What it runs: its `run:`, then a socket's `opened:` and `closed:`.
     pub fn runs(&self) -> impl Iterator<Item = &Run> {
-        std::iter::once(&self.run).chain(self.opened.iter().chain(self.closed.iter()))
+        self.run
+            .iter()
+            .chain(self.opened.iter().chain(self.closed.iter()))
+    }
+
+    /// Whether it is a `WEBSOCKET` route the client only listens on
+    /// (area 7, "What a WebSocket route holds"; chunk WS2b): it hears its
+    /// channel and takes no message.
+    pub fn listens(&self) -> bool {
+        self.socket && self.run.is_none()
     }
 
     /// Its placeholders, in path order.
@@ -551,9 +563,16 @@ pub struct RouteShape {
     /// The channel a socket hears, by its name in the type table (chunk
     /// WS2).
     pub subscribe: Option<String>,
+    /// A socket the client only listens on (chunk WS2b).
+    pub listens: bool,
 }
 
 impl RouteShape {
+    /// A `WEBSOCKET` route the client only listens on (chunk WS2b).
+    pub fn listens(&self) -> bool {
+        self.listens
+    }
+
     /// `POST /todos`, or `WEBSOCKET /lamps/{lamp}/live`.
     pub fn label(&self) -> String {
         let word = if self.socket {
@@ -587,6 +606,7 @@ pub fn route_at<'db>(db: &'db dyn Db, project: Project, label: Name<'db>) -> Opt
                 .subscribe
                 .as_ref()
                 .map(|subscribe| subscribe.channel.clone()),
+            listens: route.listens(),
         })
 }
 
@@ -654,7 +674,7 @@ pub fn flag_arguments(db: &dyn Db, project: Project) -> Vec<(Key, String, Span)>
                 .iter()
                 .find(|start| **start > span.start)
                 .map_or(text.len(), |start| *start as usize);
-            for arg in &route.run.args {
+            for arg in route.run.iter().flat_map(|run| &run.args) {
                 let ArgRoot::Flag(flag) = &arg.root else {
                     continue;
                 };
@@ -2247,7 +2267,7 @@ impl Reader<'_> {
             confirm,
             bot_check,
             rate_limit,
-            run,
+            run: Some(run),
             opened: None,
             closed: None,
             subscribe: None,

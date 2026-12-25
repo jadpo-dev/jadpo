@@ -458,14 +458,24 @@ pub fn explain(call: &Call) -> Reply {
                 text.push_str(&format!(" {status}"));
             }
         }
-        text.push_str(&format!(
-            "  {} {}",
-            if route.run.query { "query" } else { "runs" },
-            route.run.name
-        ));
-        // A route giving records a lifecycle hides says so (chunk 10.11d).
-        if route.run.query && all_hidden_readers(db, project).contains(&route.run.name) {
-            text.push_str("  includes hidden records");
+        match (&route.run, &route.subscribe) {
+            (Some(run), _) => {
+                text.push_str(&format!(
+                    "  {} {}",
+                    if run.query { "query" } else { "runs" },
+                    run.name
+                ));
+                // A route giving records a lifecycle hides says so (chunk
+                // 10.11d).
+                if run.query && all_hidden_readers(db, project).contains(&run.name) {
+                    text.push_str("  includes hidden records");
+                }
+            }
+            // A socket the client only listens on (chunk WS2b).
+            (None, Some(subscribe)) => {
+                text.push_str(&format!("  hears {}", subscribe.channel));
+            }
+            (None, None) => {}
         }
         match route.authentication {
             jadpo_std::http::Authentication::Public => text.push_str("  no sign-in"),

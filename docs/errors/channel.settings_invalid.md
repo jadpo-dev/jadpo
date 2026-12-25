@@ -1,6 +1,6 @@
 # `channel.settings_invalid`
 
-A channel's `key:`, `message:` or `wire_name:` is missing, or isn't what a channel takes.
+A channel's `key:`, `message:` or `wire_name:` is missing, or isn't what a channel takes, or a channel has no key in an app with a `tenant:`.
 
 ## Why Jadpo refuses it
 
@@ -9,8 +9,11 @@ part, and who may hear a key is who may read the record it names, so a
 key is an entity's `id`, never another field. Its `message:` is the
 `Output` every subscriber is sent, and its `wire_name:` the `type` each
 message carries to the client, which mustn't be one of the frames Jadpo
-sends itself, `reply`, `failure` or `pong`. Jadpo won't guess which
-record a key names or what a message holds.
+sends itself, `reply`, `failure` or `pong`. In an app with a `tenant:`,
+every channel has a key: a request has no tenant of its own, and a caller
+may belong to several, so a socket names the tenant it hears, and a
+channel for a whole tenant is keyed by the tenant's `id`. Jadpo won't
+guess which record a key names or what a message holds.
 
 ## What it looks like
 
@@ -51,7 +54,7 @@ error: `LampCommands` is keyed by `Lamp.wanted_on`, which isn't an entity's `id`
   |
 6 |     key: Lamp.wanted_on
   |          ^^^^^^^^^^^^^^ not an entity's `id`
-  reason: A channel's key is the `id` of an entity, so the right to hear a key is the right to read that record. A channel's block holds `message:`, the `Output` each message is; `key:`, the `id` of the entity whose record each socket hears the messages of, `<Entity>.id`, or nothing for one stream every subscriber hears; and `wire_name:`, the `type` its messages carry to the client.
+  reason: A channel's key is the `id` of an entity, so the right to hear a key is the right to read that record. A channel's block holds `message:`, the `Output` each message is; `key:`, the `id` of the entity whose record each socket hears the messages of, `<Entity>.id`, or, in an app without a `tenant:`, nothing for one stream every subscriber hears; and `wire_name:`, the `type` its messages carry to the client.
   next: Key it by an entity's `id`, `key: <Entity>.id`, or leave `key:` out for one stream (agent)
   rule: channel.settings_invalid
   help: https://jadpo.dev/docs/errors/channel.settings_invalid
@@ -156,7 +159,23 @@ type LampCommand = Output {
 
 Every socket subscribed to it then hears every command, so `policy.jadpo`
 says who may subscribe under `channels:`
-([`policy.channel_ungranted`](policy.channel_ungranted.md)).
+([`policy.channel_ungranted`](policy.channel_ungranted.md)). An app with a
+`tenant:` has no such stream.
+
+**If every member of a tenant hears every message**, in an app with
+`tenant: Household`, key the channel by the household's `id`, and name
+the household in the socket's `subscribe:`:
+
+```jadpo fragment
+type HouseholdAlerts = Channel {
+    key: Household.id
+    message: LampChanged
+}
+```
+
+Whoever may read the household, its members, then hears it, and nobody
+from another household does
+([A channel for each tenant](../language/12-jobs-and-events.md#a-channel-for-each-tenant)).
 
 ## Related
 

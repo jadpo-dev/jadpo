@@ -2449,13 +2449,23 @@ fn facts(db: &dyn Db, project: Project, lookup: &Lookup<'_>, route: &RouteModel)
     let oauth_services = crate::identity::identity(db, project)
         .oauth_service()
         .is_some();
-    if route.run.query || route.run.generated.is_some() {
+    // A socket the client only listens on runs nothing for a message
+    // (chunk WS2b): its refusals are its channel's.
+    let Some(run) = route.run.as_ref() else {
+        return Facts {
+            refuses: false,
+            store: false,
+            keys: Keys::Nothing,
+            oauth_services,
+        };
+    };
+    if run.query || run.generated.is_some() {
         // A listed query refuses a caller its line doesn't let in (area
         // 9, "Listing a query").
-        let listed = route.run.query
-            && route.run.generated.is_none()
+        let listed = run.query
+            && run.generated.is_none()
             && crate::policy::root_policy(db, project)
-                .query(&route.run.name)
+                .query(&run.name)
                 .is_some();
         return Facts {
             refuses: listed,
@@ -2464,7 +2474,7 @@ fn facts(db: &dyn Db, project: Project, lookup: &Lookup<'_>, route: &RouteModel)
             oauth_services,
         };
     }
-    let Some(key) = crate::graph::declaration_key(lookup, &route.run.name) else {
+    let Some(key) = crate::graph::declaration_key(lookup, &run.name) else {
         return Facts {
             refuses: false,
             store: false,
@@ -3314,7 +3324,9 @@ fn socket_operation(
     responses.set(
         "101",
         response(
-            if hears {
+            if route.listens() {
+                "Switching Protocols: the socket is open, and its client only listens: it sends no message but `{\"type\": \"ping\"}`, and one holding `data` is answered with `{\"type\": \"failure\", \"id\", \"error\"}`, `invalid_request`. Each message of its channel comes as `{\"type\", \"id\", \"data\"}`, `type` and `data` what `x-jadpo-websocket` gives as its `channel`."
+            } else if hears {
                 "Switching Protocols: the socket is open. Each message from the client is one JSON text frame `{\"id\", \"data\"}`, `data` what `x-jadpo-websocket` gives as its `input`; each is answered with `{\"type\": \"reply\", \"id\", \"data\"}`, `data` its reply, or `{\"type\": \"failure\", \"id\", \"error\"}`. Each message of its channel comes as `{\"type\", \"id\", \"data\"}`, `type` and `data` what `x-jadpo-websocket` gives as its `channel`."
             } else {
                 "Switching Protocols: the socket is open. Each message from the client is one JSON text frame `{\"id\", \"data\"}`, `data` what `x-jadpo-websocket` gives as its `input`; each is answered with `{\"type\": \"reply\", \"id\", \"data\"}`, `data` its reply, or `{\"type\": \"failure\", \"id\", \"error\"}`."

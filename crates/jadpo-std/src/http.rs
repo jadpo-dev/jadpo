@@ -277,6 +277,12 @@ pub enum Run {
     /// endpoint's protected-resource metadata (RFC 9728), by its number in
     /// [`RouteTable::mcp`].
     McpMetadata(u32),
+    /// A `WEBSOCKET` route the client only listens on (area 7, "What a
+    /// WebSocket route holds"; chunk WS2b): it hears its channel and runs
+    /// nothing for a message, so the runtime answers a message holding
+    /// `data` with a `failure`, `invalid_request`, and the socket stays
+    /// open.
+    Listens,
 }
 
 /// An API's MCP server (area 7, "Actions as tools for agents"): what its

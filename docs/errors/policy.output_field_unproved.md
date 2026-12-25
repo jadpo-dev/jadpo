@@ -1592,6 +1592,143 @@ action summarise_from(note_id: Note.id) fails NoteNotFound -> Unit {
 }
 ```
 
+A [channel](../language/12-jobs-and-events.md#channels)'s message
+reaches everyone who may subscribe at its key. Here anyone signed in may
+hear a lamp's commands, and only the lamp's hub may read its pairing
+code:
+
+```jadpo check project=e-output-field-channel file=app.jadpo hidden
+use devices/entities { Hub }
+
+application {}
+
+principal {
+    service: {
+        subject: Hub.name
+    }
+}
+```
+
+```jadpo check project=e-output-field-channel file=authentication.jadpo hidden
+authentication {
+    service_key: {}
+}
+```
+
+```jadpo check project=e-output-field-channel file=policy.jadpo hidden
+use devices
+
+policy {
+    channels: {
+        devices.LampCommands: [Access.authenticated]
+    }
+}
+```
+
+```jadpo check project=e-output-field-channel file=domains/devices/types/hub_name.jadpo hidden
+/// What a hub is called.
+type HubName = Text {
+    min_length: 1
+    max_length: 60
+}
+```
+
+```jadpo check project=e-output-field-channel file=domains/devices/types/pairing_code.jadpo hidden
+/// The code a lamp pairs with.
+type PairingCode = Text {
+    min_length: 8
+    max_length: 8
+}
+```
+
+```jadpo check project=e-output-field-channel file=domains/devices/entities/hub.jadpo hidden
+use devices/types { HubName }
+
+/// A home's hub, which signs in with its key.
+entity Hub {
+    id: Uuid
+    name: HubName {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+    }
+}
+```
+
+```jadpo check project=e-output-field-channel file=domains/devices/entities/lamp.jadpo hidden
+use devices/entities { Hub }
+use devices/types { PairingCode }
+
+/// A lamp, whether it should be on, and the code only its hub may read.
+entity Lamp {
+    id: Uuid
+    hub_id: Hub.id {
+        on_delete: OnDelete.cascade
+    }
+    wanted_on: Bool
+    pairing_code: PairingCode {
+        policy: {
+            read: [hub_id]
+        }
+    }
+
+    policy: {
+        create: [hub_id]
+        read: [Access.authenticated]
+        update: [hub_id]
+    }
+}
+```
+
+```jadpo check project=e-output-field-channel file=domains/devices/types/lamp_command.jadpo hidden
+use devices/types { PairingCode }
+
+/// What a lamp is told to do.
+type LampCommand = Output {
+    on: Bool
+    code: PairingCode
+}
+```
+
+```jadpo check project=e-output-field-channel file=domains/devices/channels/lamp_commands.jadpo hidden migrate=initial
+use devices/entities { Lamp }
+use devices/types { LampCommand }
+
+/// The commands sent to one lamp.
+type LampCommands = Channel {
+    key: Lamp.id
+    message: LampCommand
+}
+```
+
+domains/devices/actions/switch_lamp.jadpo:
+
+```jadpo check project=e-output-field-channel file=domains/devices/actions/switch_lamp.jadpo expect=policy.output_field_unproved
+use devices/entities { Lamp, LampNotFound }
+use devices/types { LampCommand }
+use devices/channels { LampCommands }
+
+/// Turns a lamp on or off, and tells the lamp with its code.
+action switch_lamp(lamp_id: Lamp.id, on: Bool) fails LampNotFound -> Unit {
+    var lamp: Lamp = attempt Lamp.update(lamp_id) {
+        set: {
+            wanted_on: on
+        }
+    }
+    LampCommands.send(lamp.id, LampCommand {
+        on: lamp.wanted_on
+        code: lamp.pairing_code
+    })
+}
+```
+
+```text output
+PLACEHOLDER
+```
+
 ## How to fix it
 
 The question is whether everyone who may run `find_note` should see the

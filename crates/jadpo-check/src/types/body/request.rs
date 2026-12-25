@@ -575,7 +575,13 @@ impl Body<'_> {
         );
         let output = route.output.clone().unwrap_or(Ty::Prim(Prim::Unit));
         if socket {
-            let receives = route.input.clone().map_or(Ty::Error, Ty::Named);
+            // A socket the client only listens on takes no message (chunk
+            // WS2b): `Unit` stands for none.
+            let receives = match &route.input {
+                Some(input) => Ty::Named(input.clone()),
+                None if route.listens() => Ty::Prim(Prim::Unit),
+                None => Ty::Error,
+            };
             // What it hears of its route's channel (chunk WS2).
             let heard = match &route.subscribe {
                 Some(channel) => crate::channels::analysis(self.db, self.project)
@@ -941,6 +947,7 @@ fn generated_magic_link(
         needs_caller: false,
         socket: false,
         subscribe: None,
+        listens: false,
     })
 }
 
@@ -978,6 +985,7 @@ fn generated_unsubscribe(
         needs_caller: false,
         socket: false,
         subscribe: None,
+        listens: false,
     })
 }
 
@@ -1025,6 +1033,7 @@ fn generated_privacy(
         needs_caller: step.authentication().needs_caller(),
         socket: false,
         subscribe: None,
+        listens: false,
     })
 }
 

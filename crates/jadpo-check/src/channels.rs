@@ -7,16 +7,18 @@
 //!   output;
 //! - `key:`, the `id` of an entity, `Lamp.id`, which splits the channel so
 //!   each socket hears only its own part; without it the channel is one
-//!   stream for every subscriber;
+//!   stream for every subscriber, which only an app without a `tenant:`
+//!   has;
 //! - `wire_name:`, the `type` a message carries to the client, or its
 //!   domain and name, `devices.LampCommands`.
 //!
 //! [`analysis`] reads every channel once, with what is wrong with each:
-//! `channel.settings_invalid`. A channel without a key in an app with a
-//! `tenant:` is `toolchain.not_built_yet`: a request has no tenant of its
-//! own, so which tenant's stream a socket hears is a choice the pages
-//! leave open. The body check reads a channel's key and message types to
-//! type its `send`, a route's `subscribe:` and `assert sent`.
+//! `channel.settings_invalid`. In an app with a `tenant:` every channel has
+//! a key, and one for a whole tenant is keyed by the tenant's `id`, `key:
+//! Household.id` (chunk WS2b, decided by Richard on 2026-12-24): a request
+//! has no tenant of its own, so a socket names the tenant it hears. The
+//! body check reads a channel's key and message types to type its `send`,
+//! a route's `subscribe:` and `assert sent`.
 
 use jadpo_db::{Base, Db, ItemKind, Ownership, Project, Symbol, symbols};
 use jadpo_diag::{Diagnostic, Span, rule};
@@ -34,7 +36,7 @@ pub const SETTINGS: [&str; 3] = ["key", "message", "wire_name"];
 pub const RESERVED_WIRE_NAMES: [&str; 4] = ["reply", "failure", "ping", "pong"];
 
 /// Why a channel's settings are what they are.
-const HOLDS: &str = "A channel's block holds `message:`, the `Output` each message is; `key:`, the `id` of the entity whose record each socket hears the messages of, `<Entity>.id`, or nothing for one stream every subscriber hears; and `wire_name:`, the `type` its messages carry to the client.";
+const HOLDS: &str = "A channel's block holds `message:`, the `Output` each message is; `key:`, the `id` of the entity whose record each socket hears the messages of, `<Entity>.id`, or, in an app without a `tenant:`, nothing for one stream every subscriber hears; and `wire_name:`, the `type` its messages carry to the client.";
 
 /// One channel, read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,21 +218,24 @@ pub fn analysis(db: &dyn Db, project: Project) -> Channels {
                 .next("Add `message: <Output>`, the type of each message sent to it"),
             );
         }
+        // In an app with a `tenant:`, a channel for a whole tenant is keyed
+        // by the tenant's `id` (chunk WS2b): a request has no tenant of its
+        // own to say which tenant's stream a socket hears.
         if key.is_none()
             && sound_key
             && let Some(tenant) = &tenant
         {
             out.problems.push(
                 Diagnostic::new(
-                    &rule::TOOLCHAIN_NOT_BUILT_YET,
+                    &rule::CHANNEL_SETTINGS_INVALID,
                     format!("`{}` has no key, in an app with a `tenant:`", symbol.name),
                 )
-                .at(name_span.clone(), "one stream for each tenant: not built")
+                .at(name_span.clone(), "no `key:`")
                 .reason(format!(
-                    "A channel without a key is one stream for each tenant, but a request has no tenant of its own, so which `{tenant}`'s stream a socket hears isn't decided yet."
+                    "In an app with a `tenant:`, every channel has a key. A request has no tenant of its own, and a caller may belong to several `{tenant}` records, so a socket names the one it hears: a channel for a whole `{tenant}` is keyed by its `id`, and who may hear a key is who may read that `{tenant}`. {HOLDS}"
                 ))
                 .next(format!(
-                    "Key the channel by a record, such as `key: {tenant}.id`, so a socket names the one it hears"
+                    "Add `key: {tenant}.id`, and name the `{tenant}` in the socket's `subscribe:`"
                 )),
             );
         }

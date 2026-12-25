@@ -1837,6 +1837,11 @@ async fn run_route(
             )));
             response
         }
+        // A message on a socket the client only listens on, holding
+        // `data`, is answered with a failure, and the socket stays open
+        // (area 7, "The messages"; chunk WS2b, Richard's decision of
+        // 2026-12-24). A `{"type": "ping"}` never reaches a route.
+        (None, Run::Listens) => runtime_failure(LISTENS_ONLY, request_id, None),
         (None, _) => {
             crate::boxed(|| {
                 run_with_caller(
@@ -1932,6 +1937,15 @@ const NOT_HEARD: (u16, &str, &str) = (
     403,
     "not_permitted",
     "You may not hear this socket's channel.",
+);
+
+/// A message holding `data` on a socket the client only listens on (area
+/// 7, "The messages"; chunk WS2b): answered as a `failure`, the socket
+/// kept open.
+const LISTENS_ONLY: (u16, &str, &str) = (
+    400,
+    "invalid_request",
+    "This socket only listens: it takes no message but {\"type\": \"ping\"}.",
 );
 
 /// An upgrade whose caller couldn't be asked about its channel, a store
@@ -2666,6 +2680,7 @@ async fn run_with_caller(
                     | Run::Confirmation(_)
                     | Run::Mcp(_)
                     | Run::McpMetadata(_)
+                    | Run::Listens
                     | Run::Flags { .. } => Outcome::Fault(ctx.fault(
                         crate::FaultKind::Defect("an exchange with no key to trade".into()),
                         Frame::ENTRY,

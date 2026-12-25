@@ -4159,13 +4159,19 @@ type Announcements = Channel {
 Anyone may read a lamp, but `Lamp.hub_id` lets in only the service
 a lamp names as its hub, and only for that lamp's key.
 `Access.authenticated` lets anyone signed in hear the announcements. In
-an app with a `tenant:`, a line such as `devices.HouseholdAlerts:
-[HouseholdRole.member]` lets in every member of the household, and a
-channel without a key is
-one stream for each tenant: a send reaches the sockets of the sending
-action's tenant only, and a keyed channel's record is in a tenant already,
-so a member never hears another household's messages. A line that lets nobody in, or a channel without a key and
+an app with a `tenant:`, every channel has a key, and one for a whole
+household is keyed by the household's `id`, `key: Household.id`
+([A channel for each tenant](12-jobs-and-events.md#a-channel-for-each-tenant)):
+its record is the tenant, so whoever may read the household, its
+members, hears it, and a line such as `home.HouseholdAlerts:
+[HouseholdRole.owner]` lets in only its owners. A keyed channel's record
+is in a tenant already, so a member never hears another household's
+messages. A line that lets nobody in, or a channel without a key and
 without a line, is `policy.channel_ungranted`.
+
+Everyone a channel lets in hears each message sent to it, so a message
+carries only what every one of them may read
+([What else shows a field](#what-else-shows-a-field)).
 
 Policy is asked when the socket opens, and again at each message from it
 and once a minute, so a caller who loses the right stops hearing the
@@ -4420,6 +4426,16 @@ compiler checks each like an output:
   before or after. A value read through a query's `Output` is still the field
   it picks, so storing it is checked as storing one read from the record
   is.
+- **What a channel sends.** A message sent to a
+  [channel](12-jobs-and-events.md#channels) reaches everyone who may
+  subscribe at its key, at once, so what it carries, and what decided
+  that it is sent, is proved for every one of them as an output is.
+  Otherwise `policy.output_field_unproved` names the value in the send.
+  A value read from the record the key names, or from a record whose
+  reference is the key, such as a lamp's name sent to its household,
+  is proved as a copy into that record is. A value an action is given
+  and sends is checked where it is called, and, as for an output, no
+  acceptance lets a message carry more.
 - **A lookup isn't a copy.** A restricted field used only to choose
   which existing record's `id` a write stores shows the field's readers
   nothing it holds: they learn which record was chosen, and they read
@@ -6102,7 +6118,7 @@ Everything on this page is built except the features below. Each is
 | [Readers chosen per record](#readers-chosen-per-record): a grant's `when:`, another record's grant through a reference or a link, and a membership scoped to a record | Built. |
 | [Scopes](#scopes): `scopes:`, with the tokens `external_token` narrows | Built. |
 | Scopes on `oauth_token` tokens | Built: an OAuth access token is narrowed to the scopes its person approved, or a client credentials token to those its client asked for ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)). |
-| [Who may subscribe to a channel](#who-may-subscribe-to-a-channel) | Built: a key's record's `read:` grants and tenant, `channels:` lines in place of them, and `policy.channel_ungranted`, asked as a socket opens, at each message and once a minute, and the permissions report's channels. A channel without a key in an app with a `tenant:` is a row of [Channels](12-jobs-and-events.md#channels)' own. |
+| [Who may subscribe to a channel](#who-may-subscribe-to-a-channel) | Built: a key's record's `read:` grants and tenant, `channels:` lines in place of them, and `policy.channel_ungranted`, asked as a socket opens, at each message and once a minute, the permissions report's channels, and a message held to what everyone who may subscribe may read. |
 | [Commands to a Matter device](#commands-to-a-matter-device) | Not built yet: a command or write to an endpoint read from a record checked as an update of that record, or by the action's line; lines for actions that reach `home.devices`, and `policy.matter_devices_tenant`; the permissions report's commands for each entity with an endpoint. |
 | An acceptance for a change that widens access, with `access.jadpo_record` ([Acceptances](18-records-and-manifest.md#acceptances)) | Built. |
 | A field copy a person approves, `PolicyChange.field_copied` ([What else shows a field](#what-else-shows-a-field)) | Built. |
