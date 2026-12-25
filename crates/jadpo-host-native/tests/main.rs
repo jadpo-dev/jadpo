@@ -11,3 +11,4 @@ mod redis_entities;
 mod redis_limits;
 mod slow_clients;
 mod smtp_tls;
+mod websocket;

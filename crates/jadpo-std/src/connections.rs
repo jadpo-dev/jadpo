@@ -149,6 +149,11 @@ pub enum ConnectionDriver {
     /// to (area 11, "The Kafka driver"; chunk L2g): native only, since a
     /// Worker's isolate can't stay in a group between invocations.
     Kafka(Box<crate::kafka::KafkaPlan>),
+    /// `Driver.websocket`, a socket the app holds open to a device or
+    /// another server, received as a queue and published to (area 11, "The
+    /// WebSocket driver"; chunk WS4): native only, since a Worker's isolate
+    /// can't hold a socket between invocations or reach a private network.
+    WebSocket(Box<crate::websocket::WebSocketPlan>),
 }
 
 impl ConnectionDriver {
@@ -160,7 +165,8 @@ impl ConnectionDriver {
         match self {
             ConnectionDriver::Disk { .. }
             | ConnectionDriver::Memory
-            | ConnectionDriver::Kafka(_) => vec![Target::Native],
+            | ConnectionDriver::Kafka(_)
+            | ConnectionDriver::WebSocket(_) => vec![Target::Native],
             ConnectionDriver::CloudflareQueues(_)
             | ConnectionDriver::CloudflareQueueProducer(_)
             | ConnectionDriver::CloudflareRateLimits { .. } => vec![Target::Workers],
@@ -200,6 +206,7 @@ impl ConnectionDriver {
             ConnectionDriver::CloudflareRateLimits { .. } => "Driver.cloudflare_rate_limits",
             ConnectionDriver::Webhook(_) => "Driver.webhook",
             ConnectionDriver::Kafka(_) => "Driver.kafka",
+            ConnectionDriver::WebSocket(_) => "Driver.websocket",
             ConnectionDriver::Package(_) => "package",
         }
     }
@@ -247,6 +254,7 @@ impl ConnectionDriver {
                 .chain([target.secret])
                 .collect(),
             ConnectionDriver::Kafka(plan) => plan.settings(),
+            ConnectionDriver::WebSocket(plan) => plan.settings(),
             ConnectionDriver::Disk { .. }
             | ConnectionDriver::D1 { .. }
             | ConnectionDriver::Memory
@@ -362,9 +370,9 @@ pub fn packages(table: &[Connection]) -> impl Iterator<Item = (u32, &str, &Conne
 }
 
 /// The connections in `table` that may publish events outward (area 12,
-/// "Where events travel"): every `Driver.webhook` and `Driver.kafka`
-/// connection, and every queue on Cloudflare Queues the app publishes to
-/// (chunk J5), by name.
+/// "Where events travel"): every `Driver.webhook`, `Driver.kafka` and
+/// `Driver.websocket` connection, and every queue on Cloudflare Queues the
+/// app publishes to (chunk J5), by name.
 pub fn publishers(table: &[Connection]) -> impl Iterator<Item = &str> {
     table
         .iter()
@@ -373,9 +381,19 @@ pub fn publishers(table: &[Connection]) -> impl Iterator<Item = &str> {
                 connection.driver,
                 ConnectionDriver::Webhook(_)
                     | ConnectionDriver::Kafka(_)
+                    | ConnectionDriver::WebSocket(_)
                     | ConnectionDriver::CloudflareQueueProducer(_)
             )
         })
+        .map(|connection| connection.name.as_str())
+}
+
+/// The `Driver.websocket` connections in `table`, by name: each a socket
+/// one server of a deployable holds open (chunk WS4).
+pub fn sockets(table: &[Connection]) -> impl Iterator<Item = &str> {
+    table
+        .iter()
+        .filter(|connection| matches!(connection.driver, ConnectionDriver::WebSocket(_)))
         .map(|connection| connection.name.as_str())
 }
 

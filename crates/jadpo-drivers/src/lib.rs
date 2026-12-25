@@ -70,5 +70,7 @@ pub mod smtp;
 mod transport;
 #[cfg(feature = "package")]
 pub mod webhook;
+#[cfg(feature = "websocket")]
+pub mod websocket;
 
 pub use transport::{Endpoint, Stream, Transport, Trust, within};

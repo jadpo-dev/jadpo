@@ -3020,6 +3020,54 @@ pub fn hosts(db: &dyn Db, project: Project, domains: bool) -> Vec<Row> {
             domains: Vec::new(),
         });
     }
+    // Each socket a WebSocket connection holds open (area 11, "The
+    // WebSocket driver"; chunk WS4), reached for what it receives,
+    // publishes or both, beside whether it is on a private network and
+    // goes without TLS.
+    for socket in &crate::websocket::socket_connections(db, project).list {
+        let (host, address, setting) = match &socket.address {
+            Some(crate::websocket::SocketText::Written(url)) => {
+                (format!("`{url}`"), Some(url.clone()), None)
+            }
+            Some(crate::websocket::SocketText::Setting(name)) => (
+                format!("the address in `config.{name}`"),
+                None,
+                Some(name.clone()),
+            ),
+            None => continue,
+        };
+        let receives = received
+            .queues
+            .iter()
+            .any(|queue| queue.connection == socket.name);
+        let publishes = publishing
+            .list
+            .iter()
+            .any(|published| published.connection == socket.name);
+        let mut reached_for = match (receives, publishes) {
+            (true, true) => "receiving and publishing",
+            (false, true) => "publishing",
+            _ => "receiving",
+        }
+        .to_string();
+        if socket.private_network {
+            reached_for.push_str(", private network");
+        }
+        if socket.tls == crate::databases::DatabaseTls::Off {
+            reached_for.push_str(", without TLS");
+        }
+        rows.push(Row {
+            connection: socket.name.clone(),
+            host,
+            address,
+            setting,
+            image: None,
+            registered: None,
+            when: None,
+            reached_for,
+            domains: Vec::new(),
+        });
+    }
     // The runtime-owned exception the addresses customers register are
     // reached through (area 16, "Outgoing webhooks"; chunk C1b), listed
     // once for each entity whose records register them (chunk C1c), by

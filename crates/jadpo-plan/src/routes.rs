@@ -319,6 +319,14 @@ pub(crate) fn table(
         .iter()
         .map(|connection| connection.name.clone())
         .collect();
+    // Each device's socket, listed as `connected` or `reconnecting`
+    // (area 11, "The WebSocket driver"; chunk WS4).
+    integrations.extend(
+        jadpo_check::websocket::socket_connections(db, project)
+            .list
+            .iter()
+            .map(|socket| socket.name.clone()),
+    );
     integrations.sort();
     integrations.dedup();
     out.integrations = integrations;

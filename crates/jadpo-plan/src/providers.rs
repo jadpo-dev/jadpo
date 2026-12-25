@@ -365,6 +365,7 @@ pub(crate) fn plan(
             }),
             // Read on the tick through the consumer group (chunk L2g).
             SourceModel::Kafka => QueueSource::Kafka,
+            SourceModel::WebSocket => QueueSource::WebSocket,
         };
         out.queues.push(QueuePlan {
             connection: queue.connection.clone(),

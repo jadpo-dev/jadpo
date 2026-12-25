@@ -184,3 +184,4 @@ mod unbuilt;
 mod units_as_numbers;
 mod web_network;
 mod webhook_replies;
+mod websocket;

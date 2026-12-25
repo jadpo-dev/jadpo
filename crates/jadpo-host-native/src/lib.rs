@@ -200,6 +200,18 @@ impl Transport for NativeTransport {
         })
     }
 
+    /// The system's resolver, within the time a connection has.
+    fn resolve<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+    ) -> LocalFuture<'a, io::Result<Vec<std::net::IpAddr>>> {
+        Box::pin(async move {
+            let found = opened(CONNECT_TIMEOUT, tokio::net::lookup_host((host, port))).await?;
+            Ok(found.map(|address| address.ip()).collect())
+        })
+    }
+
     fn spawn(&self, task: LocalFuture<'static, ()>) {
         tokio::task::spawn_local(task);
     }
@@ -757,6 +769,15 @@ impl Host for NativeHost {
             return None;
         }
         self.drivers.consumer(connection)
+    }
+
+    /// The WebSocket connection's socket, as the factory built it (chunk
+    /// WS4); none under `jadpo dev`, which opens no socket.
+    fn socket(&self, connection: &str) -> Option<Rc<dyn jadpo_runtime::sockets::Socket>> {
+        if self.caches_in_memory {
+            return None;
+        }
+        self.drivers.socket(connection)
     }
 }
 
