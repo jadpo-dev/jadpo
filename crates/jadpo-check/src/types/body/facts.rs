@@ -296,6 +296,9 @@ pub(crate) struct Facts {
     pub writes: BTreeMap<NodeKey, super::writes::WriteFact>,
     /// Each data builder, `make.Entity { ... }`, by its record (area 13).
     pub makes: BTreeMap<NodeKey, super::builders::MakeFact>,
+    /// Each `make.Matter.<Cluster>.State { ... }`, by its record (area 19,
+    /// "Matter types"; chunk MT4).
+    pub state_makes: BTreeMap<NodeKey, super::builders::StateMake>,
     /// Each `assert emitted Event { ... }`'s record, with the event's type
     /// (area 13).
     pub emitted: BTreeMap<NodeKey, String>,

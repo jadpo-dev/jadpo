@@ -325,7 +325,11 @@ pub(crate) fn reported(
     if !full {
         jadpo_diag::shorten_repeats(&mut diagnostics);
     }
-    let paths: Vec<&String> = files.iter().map(|file| file.path(db)).collect();
+    let paths: Vec<&String> = files
+        .iter()
+        .map(|file| file.path(db))
+        .filter(|path| !jadpo_db::is_builtin(path))
+        .collect();
     let root = jadpo_db::shown_root(cwd, &loaded.root);
     // The scoped review and the unconfirmed calls (chunk 7.2e2), for a
     // project only.

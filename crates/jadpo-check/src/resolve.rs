@@ -1381,6 +1381,20 @@ impl Names<'_> {
         let start = self.span(first).start;
         let second = names.get(1).map(text);
         let member = |at: usize| names.get(at).map(text);
+        // A package inside another, a built-in cluster's under `Matter`:
+        // `Matter.Thermostat.SystemMode` (area 19, "Matter types").
+        if let Some(inner) = &second
+            && names.len() > 2
+            && self.table.is_package(&format!("{code}.{inner}"))
+        {
+            return Some(Through::Package(
+                Via {
+                    package: format!("{code}.{inner}"),
+                    start,
+                },
+                2,
+            ));
+        }
         let versions = self.table.versions(&code);
         if !versions.is_empty() {
             if let Some(version) = &second {

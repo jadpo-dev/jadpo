@@ -38,6 +38,8 @@ jadpo-interp.workspace = true
 # dev` run with.
 jadpo-runtime = { workspace = true, features = ["testing"] }
 jadpo-std.workspace = true
+# Matter's types, for `jadpo help Matter.<Type>` (area 19; chunk MT4).
+jadpo-std-data.workspace = true
 jadpo-lsp.workspace = true
 jadpo-plan.workspace = true
 # The registry's protocol, log and archives, for the registry commands

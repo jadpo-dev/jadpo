@@ -21,6 +21,8 @@ pub mod addresses;
 pub mod emoji;
 /// Person-name formats by locale, from CLDR (area 19).
 pub mod person_names;
+/// Matter 1.6's clusters and device types, as Jadpo types them (area 19).
+pub mod matter;
 /// Every region's numbering plan, from libphonenumber (area 19).
 pub mod phones;
 /// Countries, subdivisions, languages and scripts, from CLDR, ISO 639-2

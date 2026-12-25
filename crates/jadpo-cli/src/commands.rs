@@ -72,6 +72,10 @@ pub fn help(call: &Call) -> Reply {
             (Some(command), _) => help::command(command),
             (None, Some(rule)) => help::rule(rule),
             (None, None) if word == "types" => crate::type_page::index_help(),
+            // A Matter type, `Matter.Thermostat.State` (area 19).
+            (None, None) if let Some(name) = crate::matter_page::find(word) => {
+                crate::matter_page::help(&name)
+            }
             (None, None) => match crate::type_page::find(word) {
                 Some(name) => crate::type_page::type_help(name),
                 None => match help::find_topic(word) {

@@ -112,6 +112,7 @@ mod toolchain;
 mod toolchains;
 pub mod trace;
 mod translations;
+mod matter_page;
 mod type_page;
 mod type_reference;
 pub mod verifier;
