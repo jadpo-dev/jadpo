@@ -2275,7 +2275,7 @@ pub static COMMANDS: &[Command] = &[
             },
             Example {
                 description: "Pair a device on the network, typing the code it shows",
-                command: "jadpo matter pair --label \"Desk lamp\"",
+                command: "jadpo matter pair --label \"Hall light\"",
             },
             Example {
                 description: "List the fabric's devices",

@@ -12,7 +12,7 @@
 //! A pairing runs the steps area 11 lists, rs-matter's own requests made
 //! one at a time so Jadpo's checks come between them:
 //!
-//! 1. **Finding.** `_matterc._udp` is browsed for the code's
+//! 1. **Finding.** `_matterc._udp` is searched for the code's
 //!    discriminator, and each device that answers is tried in turn.
 //! 2. **Opening.** The code's passcode opens a PASE session. A device
 //!    that doesn't know it can't complete the exchange, so a device
@@ -465,7 +465,8 @@ pub struct Handle {
 
 impl core::fmt::Debug for Handle {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Handle").finish_non_exhaustive()
+        f.debug_struct(core::any::type_name::<Self>())
+            .finish_non_exhaustive()
     }
 }
 
@@ -958,7 +959,7 @@ impl<C: Crypto> Node<'_, C> {
                 return Err(Ended::stopped());
             }
             let mut ids = Vec::new();
-            let browsed = self
+            let searched = self
                 .cancellable(
                     10,
                     self.matter.transport().browse(&query, 1_500, |found| {
@@ -971,7 +972,7 @@ impl<C: Crypto> Node<'_, C> {
                     }),
                 )
                 .await;
-            if let Err(Failure::Stopped) = browsed {
+            if let Err(Failure::Stopped) = searched {
                 return Err(Ended::stopped());
             }
             let mut found = Vec::new();

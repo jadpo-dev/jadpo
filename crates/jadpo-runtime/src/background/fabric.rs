@@ -351,7 +351,7 @@ async fn holding(
         devices,
     });
     let mut work = crate::devices::Work::new(executor, host, store, fabric_id, controller);
-    work.tidy().await;
+    work.clean_up().await;
     let check = jadpo_std::matter::LOCK_CHECK_MS;
     let mut due = host.now_ms().unwrap_or_default() + i64::try_from(check).unwrap_or(5000);
     loop {

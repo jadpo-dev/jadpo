@@ -136,13 +136,13 @@ fn manual(text: &str) -> Option<SetupCodeParts> {
     if first > 7 || ((first >> 2) == 1) != long {
         return None;
     }
-    let middle = number(1, 5)?;
+    let second = number(1, 5)?;
     let last = number(6, 4)?;
-    if middle > 0xFFFF {
+    if second > 0xFFFF {
         return None;
     }
-    let short = ((first & 0b11) << 2) | (middle >> 14);
-    let passcode = (middle & 0x3FFF) | (last << 14);
+    let short = ((first & 0b11) << 2) | (second >> 14);
+    let passcode = (second & 0x3FFF) | (last << 14);
     let vendor_product = if long {
         let vendor = u16::try_from(number(10, 5)?).ok()?;
         let product = u16::try_from(number(15, 5)?).ok()?;

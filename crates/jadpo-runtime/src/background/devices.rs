@@ -56,7 +56,7 @@ const DROP_NODE: &str =
 const HELD_ANYWAY: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'removing', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
 
 /// The pairings a stopped server left.
-const LEFT_OVER: &str = "SELECT \"id\", \"node_id\", \"step\", \"started_by\", \"fail_safe_until\" FROM \"jadpo_matter_pairings\" WHERE \"fabric_id\" = $1 ORDER BY \"node_id\"";
+const STOPPED_PAIRINGS: &str = "SELECT \"id\", \"node_id\", \"step\", \"started_by\", \"fail_safe_until\" FROM \"jadpo_matter_pairings\" WHERE \"fabric_id\" = $1 ORDER BY \"node_id\"";
 
 /// The devices being removed that a pairing left, which no one is told
 /// of and so are told again.
@@ -87,7 +87,7 @@ const DROP_STATE: &str =
 const COUNT: &str = "SELECT count(*) FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1";
 
 /// The tag of a page cursor `home.devices.list` gives.
-const PAGE_TAG: u64 = 0x6d61_7474_6572_6476;
+const CURSOR_TAG: u64 = 0x6d61_7474_6572_6476;
 
 /// How a device call ended, for [`crate::calls::matter`].
 #[derive(Debug)]
@@ -210,7 +210,7 @@ pub(crate) async fn call(
             let after = match after {
                 Value::None => None,
                 Value::Text(text) => {
-                    match crate::cursor::decode(text, PAGE_TAG, &[(0, SqlType::Int8)])
+                    match crate::cursor::decode(text, CURSOR_TAG, &[(0, SqlType::Int8)])
                         .and_then(|values| values.into_iter().next())
                     {
                         Some(SqlValue::Int8(node)) => Some(node),
@@ -463,7 +463,7 @@ async fn listed(
         last = Some(node);
     }
     let next = match (more, last) {
-        (true, Some(node)) => crate::cursor::encode(PAGE_TAG, &[SqlValue::Int8(node)]),
+        (true, Some(node)) => crate::cursor::encode(CURSOR_TAG, &[SqlValue::Int8(node)]),
         _ => None,
     };
     Ok(page(items, next))
@@ -803,7 +803,7 @@ impl<'p> Work<'p> {
     /// kept as `removing` and the device told to forget it. Each fails as
     /// `interrupted`, as an action's subscriber hears. A pairing whose
     /// fail-safe is still running waits until it passes.
-    pub(crate) async fn tidy(&mut self) {
+    pub(crate) async fn clean_up(&mut self) {
         let Some(held) = self.held() else {
             return;
         };
@@ -811,7 +811,7 @@ impl<'p> Work<'p> {
             return;
         };
         let Ok(rows) = database
-            .query_once(LEFT_OVER, &[SqlValue::Text(self.fabric_id.clone())])
+            .query_once(STOPPED_PAIRINGS, &[SqlValue::Text(self.fabric_id.clone())])
             .await
         else {
             return;
