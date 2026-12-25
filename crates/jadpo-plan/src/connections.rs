@@ -210,8 +210,9 @@ pub(crate) fn table(
                         },
                     }))
                 }
-                // The fabric's setting, the name other apps show and the
-                // interface devices are found on (chunk MT1).
+                // The fabric's setting, the name other apps show, the
+                // interface devices are found on (chunk MT1) and whether
+                // test devices may join (chunk MT2).
                 ConnectionKind::Matter => {
                     let found = matter.named(name).filter(|found| found.complete)?;
                     ConnectionDriver::Matter(Box::new(jadpo_std::matter::MatterPlan {
@@ -226,6 +227,7 @@ pub(crate) fn table(
                             }
                             None => None,
                         },
+                        test_devices: found.test_devices,
                     }))
                 }
                 ConnectionKind::WebSocket => {

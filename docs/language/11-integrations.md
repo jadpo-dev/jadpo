@@ -12257,7 +12257,7 @@ action add_device(pairing: DevicePairing) -> Matter.PairingId {
 |---|---|
 | `not_found` | No device with the code's discriminator answered on the network |
 | `wrong_code` | A device answered, and the passcode didn't open a session |
-| `attestation` | Its certificates didn't verify against any authority Jadpo trusts |
+| `attestation` | It failed a check of [Attestation](#attestation): its certificates didn't verify against an authority Jadpo trusts, or its signature or its product's certification didn't |
 | `test_device` | Its certificates are a test authority's, and the connection doesn't allow test devices |
 | `revoked` | Its certificate is on the CSA's list of revoked ones |
 | `no_network` | It needs Wi-Fi or Thread credentials the connection doesn't have |
@@ -12332,16 +12332,20 @@ device that only claims to be a certified lock never gets a certificate
 of yours. It checks:
 
 - that the device's certificate chains through its maker's intermediate
-  certificate to an authority the CSA lists;
-- that the CSA's certification of the product is signed by the CSA, and
-  names the vendor and product the device's certificate names;
+  certificate to an authority the CSA lists, each certificate valid when
+  it pairs and in the form Matter gives its place in the chain, and the
+  vendor and product ids each carries agreeing;
+- that neither certificate is on the CSA's list of revoked ones;
 - that the device signed Jadpo's fresh challenge with that certificate's
   key, so the certificate is its own;
-- that neither certificate is on the CSA's list of revoked ones.
+- that the CSA's certification of the product is signed by the CSA's
+  keys, and names the vendor and product the device and its certificate
+  name.
 
-The authorities and the revocation list come with each Jadpo release, from
-the CSA's ledger. A device that fails any check is refused, whatever the
-connection says.
+The authorities, the CSA's keys and the revocation list come with each
+Jadpo release, from the CSA's ledger ([The trust
+store](#the-trust-store)). A device that fails any check is refused,
+whatever the connection says, and nothing turns a check off.
 
 #### Test devices
 
@@ -12741,9 +12745,10 @@ held. A reader adding a device doesn't need it.
 3. **Arming the fail-safe.** Jadpo asks the device to undo everything the
    pairing does unless it finishes within 60 seconds.
 4. **Attestation.** Jadpo reads the device's certificate chain and its
-   product's certification, sends a random challenge, and checks the
-   signature, the chain, the certification and the revocation list
-   ([Attestation](#attestation)).
+   product's certification, sends a random nonce, and checks the chain,
+   the revocation list, the device's signature over its answer and the
+   session's challenge, and the certification, in that order
+   ([Attestation](#attestation), [The trust store](#the-trust-store)).
 5. **Its certificate.** The device makes a key pair and sends a request
    for a certificate; Jadpo checks the request, issues the certificate
    with the intermediate key, the next node id and no end date, since
@@ -12806,13 +12811,52 @@ deleted once the device answers, or forgotten.
 
 ### The trust store
 
-Each release carries the CSA's production authorities and the list of
-revoked certificates, read from the CSA's ledger when the release is
-made, and the test authorities, used only for a connection with
-`test_devices: true`. The certifications are checked against the CSA's
-signing keys in the same store.
+Each release carries the store [Attestation](#attestation) checks
+against, in two halves kept apart:
 
-None of this is built yet, with the rest of the Matter controller.
+- **Production**: every authority the CSA's ledger, its Distributed
+  Compliance Ledger, approves for device attestation, the keys the CSA's
+  certification authority issued for signing certifications, and every
+  certificate revoked under them, from the revocation list each maker
+  publishes at the address the ledger names.
+- **Test**: the CSA's published development and test authorities, its
+  test certification key, and the certificates their published lists
+  revoke. A device whose chain ends at a test authority, whose
+  certification is signed with the test key, or whose certification is
+  for development and test, is a test device, let in only with
+  `test_devices: true` ([Test devices](#test-devices)).
+
+The production half is read from the ledger as a step of making a
+release, never while a device pairs, so pairing doesn't depend on the
+CSA's service. Before it is written, everything read is checked again:
+each authority signed itself, each certification key was signed by the
+CSA's certification authority, and each revocation list was signed by
+its maker's key, which chains to an authority the ledger approves. A list
+that can't be read or fails a check is named in the store with the
+reason, and the certificates it revoked before stay revoked. The release
+is refused while the store is more than 30 days old, so a release lets
+in neither a certificate revoked since nor too few new makers.
+
+The checks run in order, and the first that fails refuses the device:
+
+1. **The chain**: each certificate in the form Matter gives its place,
+   each issued by the next by name, key id and signature, ending at an
+   authority in the store, a production one before a test one; each
+   valid at the time of pairing, the authority's included; their vendor
+   and product ids agreeing.
+2. **Revocation**: neither the device's certificate nor its
+   intermediate on the store's lists, which fails `revoked`.
+3. **The challenge**: the device's key signed its answer followed by
+   the session's own attestation challenge, and the answer carries the
+   random nonce Jadpo sent.
+4. **The certification**: signed by a key in the store, and naming the
+   vendor and product the device's basic information and certificates
+   name, and its authority when it lists the ones it allows.
+5. **A test device**: refused `test_device` unless the connection says
+   `test_devices: true`, once every check above has passed.
+
+Every other failure is `attestation`. The refusal names the check that
+failed, such as `the intermediate certificate has expired`.
 
 ## How queues are received
 <!-- topic: how-queues-are-received -->
@@ -13382,8 +13426,8 @@ package's name, as its types are.
 | The WebSocket driver | Built: `Driver.websocket` connections, natively, receiving each text frame as an event and publishing events as frames, a package's public events among them in the device's spelling, with `private_network:`, `authority:` and `tls: false`, a bearer or Basic credential and `protocol:`, `expires_after:`, one server holding each socket by an advisory lock, and reconnecting with pings and jittered waits ([The WebSocket driver](#the-websocket-driver)). |
 | The MQTT driver | Built: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, a package's events among them in the device's spelling, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
 | The Matter connection and its fabric | Partly built: `Driver.matter` connections, natively, with `fabric:`, `label:`, `interface:` and their checks, at most one an app (`connection.matter_repeated`); `Matter.Fabric` settings made by `jadpo matter fabric new`, their certificates one chain, the root key kept apart; the device store in the events store; one server holding the fabric by a lock, a standby not ready taking it over; the network report, `/health/ready`, the manifest's `one_server` and `jadpo dev`'s stand-in. Not built yet: `deployable.matter_shared`, and the refusal of a Workers deployable (`deployable.target_unsupported`) checked end to end, which come with the `home.devices` calls that reach the connection ([Matter devices](#matter-devices)). |
-| Pairing and removing a Matter device on the network | Not built yet: `home.devices.pair`, `get`, `list` and `remove`, from a device's pairing code, one pairing at a time; `Matter.DeviceAdded`, `Matter.PairingFailed`, `Matter.DeviceChanged` and `Matter.DeviceRemoved`; removal with `forget:`, a device that leaves by itself, node ids never reused, and the route check for a device behind a border router ([Pairing Matter devices](#pairing-matter-devices)). |
-| Matter device attestation | Not built yet: each device's certificate chain, its product's certification, its signature of a fresh challenge and the revocation list checked against the CSA's authorities, shipped with each release; test devices only with `test_devices: true` and `PolicyChange.matter_test_devices` ([Attestation](#attestation)). |
+| Pairing and removing a Matter device on the network | Not built yet: `home.devices.pair`, `get`, `list` and `remove`, from a device's pairing code, one pairing at a time, each device's attestation checked as it pairs and kept as its `attestation`; `Matter.DeviceAdded`, `Matter.PairingFailed`, `Matter.DeviceChanged` and `Matter.DeviceRemoved`; removal with `forget:`, a device that leaves by itself, node ids never reused, and the route check for a device behind a border router ([Pairing Matter devices](#pairing-matter-devices)). |
+| Matter device attestation | Partly built: the controller's check of a device's certificate chain, its revocation, its signature of a fresh challenge and its product's certification against the trust store each release carries, each failure refused with its reason; the store's production half read from the CSA's ledger as a release step and its test half from the CSA's published test credentials, with the check that fails a release whose store is stale; test devices only with `test_devices: true`, and `PolicyChange.matter_test_devices` ([Attestation](#attestation), [The trust store](#the-trust-store)). Not built yet: the check run as each device pairs, keeping its `attestation`, which comes with pairing, and a certified device's attestation checked against the production half with the device in hand. |
 | Pairing a new Matter device over Bluetooth | Not built yet: `wifi:`, finding a device out of its box over Bluetooth through BlueZ on Linux, and giving it the network's credentials before it pairs ([Pairing a new device](#pairing-a-new-device)). |
 | Sharing a Matter device, and a fabric's new intermediate key | Not built yet: `jadpo matter share`, opening a device's pairing window for another app, and `jadpo matter fabric rotate` ([Sharing a device, and its access](#sharing-a-device-and-its-access)). |
 | Matter commands, reads and writes | Not built yet: each cluster's calls on the connection; the Matter failures; commands that set a value marked safe to repeat, and those that step one unkeyed; `timeout:` and `rate_limit:`; the command log, `audit:` and `Matter.CommandRecorded` ([Controlling Matter devices](#controlling-matter-devices)); `jadpo dev`'s development fabric and `jadpo matter simulate`, and a test's simulated fabric, `make.Matter.Device`, the connection's fake and `.requests` ([Matter in development and tests](#matter-in-development-and-tests)). |

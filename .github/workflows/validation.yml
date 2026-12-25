@@ -374,7 +374,9 @@ jobs:
   # checkout at the next minor version, its lock files brought into step
   # as release-please.yml does it, builds `jadpo` with --locked and passes
   # the docs check and the teaching examples, without PostgreSQL. So a
-  # change that would leave the release pull request red fails here.
+  # change that would leave the release pull request red fails here. On
+  # the release pull request itself, a Matter trust store read from the
+  # CSA's ledger more than 30 days ago fails too.
   release:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -394,6 +396,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       - name: The next release rehearsed
+        env:
+          # release-please's own pull request, on which a stale Matter
+          # trust store fails (tools/release/matter_trust_store.py).
+          JADPO_RELEASE_PULL_REQUEST: ${{ startsWith(github.head_ref, 'release-please--') }}
         run: python3 tools/verify.py --group release
       # The copy holds folders called `tests`, which the cache action takes
       # for cargo's own and fails to clean; nothing needs them again.

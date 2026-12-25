@@ -520,6 +520,15 @@ needs, or use a local clone with a file-reading coding agent.
   break the release pull request fails on its own. No page names the
   release line, so moving it breaks none ([docs/writing.md](writing.md),
   "The release line").
+- A release carries the Matter trust store (area 11, "The trust store"),
+  whose production half is read from the CSA's ledger by
+  `python3 tools/release/matter_trust_store.py`, run and merged in a
+  pull request of its own before the release pull request merges;
+  `--test` reads the test half from connectedhomeip's
+  commit the script pins. The gate never reads the ledger: its release
+  step (`--check`) says how old the store is, and fails on
+  release-please's pull request (`JADPO_RELEASE_PULL_REQUEST`, set by
+  CI's `release` job) once it was read more than 30 days ago.
 - The release then gets the docs bundle as `docs-bundle.tar.gz`, and
   dist's workflow (`.github/workflows/release.yml`) builds the installers,
   attaches them, publishes the release, then the Homebrew formula and the

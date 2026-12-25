@@ -1,6 +1,6 @@
 [package]
 name = "jadpo-matter"
-description = "The built-in Matter controller: a fabric's keys and certificates, over rs-matter behind Jadpo's own types"
+description = "The built-in Matter controller: a fabric's keys and certificates and device attestation, over rs-matter behind Jadpo's own types"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -27,9 +27,18 @@ p256 = { workspace = true, features = ["pkcs8", "pem"] }
 sha2.workspace = true
 zeroize.workspace = true
 base64ct.workspace = true
+# Device attestation (chunk MT2): the X.509 certificates and revocation
+# lists, each signature checked over exactly the bytes signed, and the
+# trust store's file, JSON.
+x509-cert.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
 
 [dev-dependencies]
 matter-cert.workspace = true
+# Chains of the attestation tests' own, an expired intermediate's among
+# them: rcgen, already the other crates' certificate maker in tests.
+rcgen.workspace = true
 
 [[test]]
 name = "integration"
