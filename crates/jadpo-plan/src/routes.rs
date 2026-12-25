@@ -449,7 +449,9 @@ pub(crate) fn table(
         // Where a display read of a query with `cache:` keeps its answers
         // (area 5, "Caches"; chunk Q9).
         let mut cache = None;
-        let (run, keys) = if let Some(op) = route.run.generated {
+        let (run, keys) = if let Some(route_run) = &route.run
+            && let Some(op) = route_run.generated
+        {
             (
                 Run::Listing {
                     keys: op.on_service(),
@@ -457,14 +459,14 @@ pub(crate) fn table(
                 },
                 None,
             )
-        } else if route.run.query {
-            let Some(query) = query_named(&route.run.name) else {
+        } else if let Some(route_run) = route.run.as_ref().filter(|run| run.query) {
+            let Some(query) = query_named(&route_run.name) else {
                 continue;
             };
             cache = crate::caches::route_cache(db, project, &tables, query);
             (Run::Query(Box::new(query.read.clone())), None)
-        } else {
-            let Some(key) = jadpo_check::graph::declaration_key(&lookup, &route.run.name) else {
+        } else if let Some(route_run) = &route.run {
+            let Some(key) = jadpo_check::graph::declaration_key(&lookup, &route_run.name) else {
                 continue;
             };
             let Some(id) = callable(&key) else {
@@ -477,6 +479,10 @@ pub(crate) fn table(
             // running it again changes nothing.
             let keys = jadpo_check::routes::keys_store(db, project, &key);
             (Run::Action(id), keys)
+        } else {
+            // A socket the client only listens on runs nothing for a
+            // message (chunk WS2b).
+            (Run::Listens, None)
         };
         let lowered = |args: &[jadpo_check::routes::Arg]| -> Vec<Arg> {
             args.iter()
@@ -499,7 +505,11 @@ pub(crate) fn table(
                 })
                 .collect()
         };
-        let args = lowered(&route.run.args);
+        let args = route
+            .run
+            .as_ref()
+            .map(|run| lowered(&run.args))
+            .unwrap_or_default();
         // A socket's `opened:` and `closed:` (area 7, "WebSockets").
         let hook = |run: &Option<jadpo_check::routes::Run>| {
             let run = run.as_ref()?;

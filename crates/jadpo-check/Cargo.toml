@@ -12,6 +12,8 @@ autotests = false
 [dependencies]
 blake3.workspace = true
 jadpo-db.workspace = true
+# Matter's data model, for `make.` on a cluster's state (area 19; chunk MT4).
+jadpo-std-data.workspace = true
 jadpo-diag.workspace = true
 jadpo-fmt.workspace = true
 jadpo-graph.workspace = true

@@ -1736,6 +1736,16 @@ impl Body<'_> {
         {
             return self.socket(record);
         }
+        // `make.Matter.Thermostat.State { ... }`, a cluster's state (area
+        // 19, "Matter types").
+        if let Some(head) = record.expr()
+            && let Some((first, rest)) = dotted(&head)
+            && text(&first) == super::builders::MAKE
+            && self.find(super::builders::MAKE).is_none()
+            && rest.len() > 1
+        {
+            return self.make_state(record, &rest);
+        }
         // `make.Todo { ... }`, a data builder (area 13).
         if let Some(head) = record.expr()
             && let Some((first, rest)) = dotted(&head)

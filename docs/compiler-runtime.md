@@ -147,7 +147,7 @@ Rust 1.88 or later).
 | Crate | Responsibility | wasm32 |
 |---|---|---|
 | `jadpo-std` | Shared leaf: built-in types, exact numbers, value rules and their validators, the standard types' data entries and storage codec, the standard library's enums Rust interprets, the typed operation table; the plans both executors run, as plain data (type and failure plans, constants, read, write and purge plans, the route, settings, JSON, translation and prompt tables), and the runtime's plan as one value with its canonical byte encoding | yes |
-| `jadpo-std-data` | The committed data tables `jadpo-std` reads and re-exports, each generated once from its source: time zones and locales, countries, subdivisions, languages and scripts, phone numbering plans, address formats, postal codes, emoji and person-name formats; a crate of its own so editing `jadpo-std` doesn't compile them again | yes |
+| `jadpo-std-data` | The committed data tables `jadpo-std` reads and re-exports, each generated once from its source: time zones and locales, countries, subdivisions, languages and scripts, phone numbering plans, address formats, postal codes, emoji and person-name formats, and Matter 1.6's clusters and device types; a crate of its own so editing `jadpo-std` doesn't compile them again | yes |
 | `jadpo-diag` | Rule catalogue, diagnostic model, edits | |
 | `jadpo-syntax` | Lexer, parser, lossless syntax tree, typed AST, `jadpo.ungram` | |
 | `jadpo-fmt` | Formatter | |
@@ -1213,6 +1213,20 @@ unchanged package costs nothing after its first check (area 11). An
 installed package's resources wait in the project's
 `lazy` input until the app writes `<connection>.<resource>`, and the cache
 holds the package files `jadpo check` found clean, which it then skips.
+
+**The built-in `Matter` package.** The Matter types (area 19) are Jadpo
+source generated from Matter 1.6's data model by
+`crates/jadpo-std-data/tests/matter_model.rs`, committed in
+`crates/jadpo-std-data/src/matter/jadpo/` with the Rust tables they come from
+(`jadpo_std_data::matter`). `jadpo-db` holds them as an installed package
+at `@jadpo/matter/`, a path no project can have: the controller's types in
+`types.jadpo` written through `Matter`, each cluster's in its own folder
+written through `Matter.<Cluster>`, as a package held in two versions is
+written through its version. They wait in the `lazy` input until the app
+writes `Matter.<Cluster>`, so an app that names no Matter type compiles
+none; they need no `use` line, lock entry or index, and are never counted,
+formatted or listed as the app's. The generator's test fails when the
+committed source differs from what it writes.
 
 ### 2.4 Incremental engine
 
@@ -7077,14 +7091,29 @@ caller (`Serving::hook`, `Ctx::admit`), so `closed:` runs for a credential
 that has lapsed; `run_route` runs the hook's action through a route of
 its own (`hook_route`). A route test's `socket { }` runs `opened:` as it
 opens, and `.close()` (`Callee::SocketClose`, `http::socket_close`) runs
-`closed:` with 1000.
+`closed:` with 1000. A socket the client only listens on, `subscribe:`
+with no `input:`, `output:` or `run:`, is read by
+`routes::socket::listening_route` into a `RouteModel` whose `run` is
+`None` (`RouteModel::listens`), so every pass that reads a route's
+action skips it, and lowered to `Run::Listens`, which `route_request`
+answers with a 400 `invalid_request` failure frame for each message
+holding `data`, the socket staying open; its `TestSocket` takes `Unit`
+for its message, so `.send` is `semantic.request_invalid`.
 
 **Channels** (area 12, "Channels"; area 9, "Who may subscribe to a
 channel"). `type X = Channel { }` is `Base::Channel` in `channels/`;
 `jadpo_check::channels` reads its `key:`, `message:` and `wire_name:`
-(`ChannelFacts`, `channel.settings_invalid`) and who may hear it
+(`ChannelFacts`, `channel.settings_invalid`, which a channel without a
+key is in an app with a `tenant:`) and who may hear it
 (`hearers`: a key's record's `read:` grants, or its line under the root
-policy's `channels:`, `policy.channel_ungranted`). `<Channel>.send` is
+policy's `channels:`, `policy.channel_ungranted`). The flow analysis
+walks a send as a store (`Walk::sent`): `Dest::channel`, its key's
+entity and the record its key names, whose readers are who may subscribe
+(`stores::channel_readers`), so the message and what decided the send
+are held to them by `Walk::store` (`policy.output_field_unproved`,
+`Walk::unsent`), a value read from a record whose reference is the key
+moved to it by `Rel::Down`, and a parameter's part checked at each call
+as a stored one is. `<Channel>.send` is
 checked in `types::body::calls` (`channel.send_invalid`, actions only),
 lowered to `Callee::ChannelSend`, an `EdgeKind::Sends` edge to the
 channel's `Kind::Channel` node, and counted as a write: a `GET` that

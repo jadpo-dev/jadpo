@@ -14233,25 +14233,37 @@ your code never handles a raw number in hundredths of a degree.
 Here a sensor's report is compared with the temperature a room is kept
 at, as any two temperatures are:
 
-```jadpo fragment
+```jadpo check project=matter-room-temperature
 type RoomTemperature = Temperature {
     min: 5degC
     max: 30degC
 }
 
 /// Whether a sensor reads colder than its room is kept.
-function too_cold(state: Matter.TemperatureMeasurement.State, wanted: RoomTemperature) -> Bool {
+type Chilly = Bool {}
+
+function reads_below(
+    state: Matter.TemperatureMeasurement.State,
+    wanted: RoomTemperature
+) -> Chilly {
     return match state.measured_value {
-        some(temperature) -> temperature < wanted
-        none -> false
+        some(temperature) -> Chilly(temperature < wanted)
+        none -> Chilly(false)
     }
 }
+```
 
+```jadpo check project=matter-room-temperature file=main.test.jadpo
 test "18 °C is too cold for a room kept at 20 °C" {
     var state: Matter.TemperatureMeasurement.State = make.Matter.TemperatureMeasurement.State {
         measured_value: 18degC
     }
-    assert too_cold(state, 20degC)
+    assert reads_below(state, 20degC)
+}
+
+test "a sensor with no reading isn't too cold" {
+    var state: Matter.TemperatureMeasurement.State = make.Matter.TemperatureMeasurement.State {}
+    assert not reads_below(state, 20degC)
 }
 ```
 
@@ -14259,7 +14271,26 @@ test "18 °C is too cold for a room kept at 20 °C" {
 sensor reports, its `measured_value` a `Temperature?`, `none` while the
 sensor has no reading. `make.` gives one in a test, each attribute you
 leave out at the specification's default, as a data builder fills a
-record's. `RoomTemperature` and `too_cold` are your own.
+record's: `none` for one the specification gives no default and that may
+be `none`, and otherwise a value of its type. `RoomTemperature`, `Chilly`
+and `reads_below` are your own.
+
+A thermostat's defaults are the specification's, so a state made with
+nothing given has the heating setpoint and limits a new thermostat has:
+
+```jadpo check project=matter-thermostat-defaults file=main.test.jadpo
+test "a thermostat starts at the specification's defaults" {
+    var heater: Matter.Thermostat.State = make.Matter.Thermostat.State {}
+    assert heater.occupied_heating_setpoint == 20degC
+    assert heater.abs_min_heat_setpoint_limit == 7degC
+    assert heater.thermostat_running_mode == Matter.Thermostat.ThermostatRunningMode.off
+    var dimmer: Matter.LevelControl.State = make.Matter.LevelControl.State {
+        current_level: 128
+    }
+    assert dimmer.max_level == 254
+    assert dimmer.on_off_transition_time == 0s
+}
+```
 
 ### How they are named
 
@@ -14267,7 +14298,28 @@ Every Matter type is under `Matter.`, as a package's types are under the
 package's name, since the specification's names, `Thermostat`, `Device`,
 `OnOff`, are names your app may use for its own. So adding a cluster never
 clashes with your code, and `Matter` is a name your app can't give a type,
-domain or package (`type.standard_clash`).
+domain or package (`type.standard_clash`):
+
+```jadpo check project=matter-name-taken expect=type.standard_clash
+/// What a household calls its devices.
+type Matter = Text {
+    max_length: 40
+}
+```
+
+```text output
+error: `Matter` is the name of Jadpo's Matter types
+ --> main.jadpo:2:6
+  |
+2 | type Matter = Text {
+  |      ^^^^^^ the Matter types' name
+  reason: Every Matter type is written under `Matter.`, as `Matter.Thermostat.State` is, so the application's own type can't be called `Matter`, or `Matter.` would mean two things.
+  next: Give this type a name of its own (agent)
+  rule: type.standard_clash
+  help: https://jadpo.dev/docs/errors/type.standard_clash
+
+check failed: 1 error, 1 file
+```
 
 - **The controller's own types** are under `Matter.` directly:
   `Matter.Device`, `Matter.Endpoint`, `Matter.DeviceType`,
@@ -14298,9 +14350,11 @@ The connection's call groups are the clusters' names in snake case,
 | A temperature, in hundredths of a degree Celsius | `Temperature` |
 | A temperature difference, such as a calibration or a dead band, in tenths or hundredths of a degree | `TemperatureDifference` |
 | A percentage, whole, in halves or in hundredths, as a battery's charge or a relative humidity | `Percentage` |
-| A time in tenths of a second, seconds or milliseconds | `Duration` |
+| A time in tenths of a second, seconds, minutes or milliseconds | `Duration` |
 | A time since the epoch | `Instant` |
-| A power in milliwatts, an energy in milliwatt-hours, a voltage in millivolts, a current in milliamperes, a frequency in millihertz, a pressure or an illuminance | `Power`, `Energy`, `Voltage`, `Current`, `Frequency`, `Pressure`, `Illuminance`, converted from the unit the specification gives |
+| A power in milliwatts, an energy in milliwatt-hours, a voltage in millivolts, a current in milliamperes, a frequency in hertz or millihertz, a pressure or an illuminance | `Power`, `Energy`, `Voltage`, `Current`, `Frequency`, `Pressure`, `Illuminance`, converted from the unit the specification gives |
+| A reactive or apparent power or energy, in millivolt-amperes (reactive) or their hours | `Int`, in the specification's unit, which Jadpo has no quantity for |
+| An endpoint's number | `Matter.EndpointNumber`, an `Int` from 0 to 65534 |
 | A character string | `Text`, with its maximum length |
 | An octet string | `Bytes`, or a type of its own when it names something, as `Matter.Thermostat.PresetHandle` |
 | An enum | An `Enum`, its values in snake case |
@@ -14351,16 +14405,16 @@ A valve's child lock is `ThermostatUserInterfaceConfiguration`'s
 
 | Cluster | Attributes | Commands and writes |
 |---|---|---|
-| `Matter.OnOff` | `on_off`, `on_time`, `off_wait_time`, `start_up_on_off` | `on`, `off`, `toggle`, `on_with_timed_off`; writes `on_time`, `off_wait_time` and `start_up_on_off` |
-| `Matter.LevelControl` | `current_level`, `min_level`, `max_level`, `remaining_time`, `on_level`, the transition times and `start_up_current_level` | `move_to_level`, `move`, `step` and `stop`, each with its `_with_on_off` form; writes `on_level` and the transition times |
-| `Matter.ElectricalPowerMeasurement` | `active_power` as a `Power`, `voltage` and `rms_voltage` as `Voltage`, `active_current` and `rms_current` as `Current`, `frequency` as a `Frequency`, `power_mode` and `accuracy` | None |
-| `Matter.ElectricalEnergyMeasurement` | `cumulative_energy_imported` and `exported`, `periodic_energy_imported` and `exported`, each an `Energy` with the times it covers, and `cumulative_energy_reset` | None |
+| `Matter.OnOff` | `on_off`, `global_scene_control`, `on_time`, `off_wait_time`, `start_up_on_off` | `off`, `on`, `toggle`, `off_with_effect`, `on_with_recall_global_scene`, `on_with_timed_off`; writes `on_time`, `off_wait_time` and `start_up_on_off` |
+| `Matter.LevelControl` | `current_level`, `remaining_time`, `min_level`, `max_level`, `options`, `on_off_transition_time`, `on_level`, `on_transition_time`, `off_transition_time`, `default_move_rate`, `start_up_current_level` | `move_to_level`, `move`, `step` and `stop`, each with its `_with_on_off` form; writes `options`, `on_level`, the transition times, `default_move_rate` and `start_up_current_level` |
+| `Matter.ElectricalPowerMeasurement` | `power_mode`, `number_of_measurement_types`, `accuracy`, `ranges`; `active_power` and `rms_power` as a `Power`, `voltage` and `rms_voltage` as a `Voltage`, `active_current`, `reactive_current`, `apparent_current`, `rms_current` and `neutral_current` as a `Current`, `frequency` as a `Frequency`; `reactive_power` and `apparent_power` as an `Int`; `harmonic_currents`, `harmonic_phases`, `power_factor` | None |
+| `Matter.ElectricalEnergyMeasurement` | `accuracy`; `cumulative_energy_imported` and `exported`, `periodic_energy_imported` and `exported`, each an `Energy` with the times it covers; `cumulative_energy_reset` | None |
 | `Matter.PowerTopology` | `available_endpoints`, `active_endpoints`: which endpoints a meter measures | None |
-| `Matter.Thermostat` | `local_temperature`, `outdoor_temperature`, `occupied_heating_setpoint`, `occupied_cooling_setpoint` and their limits, `local_temperature_calibration`, `system_mode`, `control_sequence_of_operation`, `thermostat_running_state`, `thermostat_running_mode`, `setpoint_hold_expiry_timestamp`; with presets, `presets`, `preset_types` and `active_preset_handle`; with schedules, `schedules`, `schedule_types` and `active_schedule_handle` | `setpoint_raise_lower`, `set_active_preset_request`, `set_active_schedule_request`; writes the setpoints, `local_temperature_calibration` and `system_mode` |
+| `Matter.Thermostat` | `local_temperature`, `outdoor_temperature`, `occupancy`; the heating and cooling setpoints, occupied and unoccupied, their limits and `min_setpoint_dead_band`; `local_temperature_calibration`, `remote_sensing`, `control_sequence_of_operation`, `system_mode`, `thermostat_running_mode`, `thermostat_running_state`; `temperature_setpoint_hold` and its duration; `setpoint_change_source`, `setpoint_change_amount` and its timestamp; `emergency_heat_delta`; the `ac_` attributes of an air conditioner; with presets, `presets`, `preset_types`, `number_of_presets` and `active_preset_handle`; with schedules, `schedules`, `schedule_types`, their counts and `active_schedule_handle`; `setpoint_hold_expiry_timestamp`; and, deprecated, `pi_cooling_demand`, `pi_heating_demand`, `hvac_system_type_configuration`, `thermostat_programming_operation_mode` and the setbacks | `setpoint_raise_lower`, `set_active_schedule_request`, `set_active_preset_request`; writes the setpoints and their limits, `min_setpoint_dead_band`, `local_temperature_calibration`, `remote_sensing`, `control_sequence_of_operation`, `system_mode`, the hold and its duration, `emergency_heat_delta` and the `ac_` settings |
 | `Matter.ThermostatUserInterfaceConfiguration` | `temperature_display_mode`, `keypad_lockout`, `schedule_programming_visibility` | Writes each |
-| `Matter.TemperatureMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value`, `tolerance` | None |
-| `Matter.RelativeHumidityMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value` as `Percentage`, `tolerance` | None |
-| `Matter.PowerSource` | `status`, `description`, and on batteries `bat_percent_remaining` as a `Percentage`, `bat_voltage` as a `Voltage`, `bat_charge_level`, `bat_replacement_needed`, `bat_replaceability`, `bat_replacement_description` and `bat_quantity` | None |
+| `Matter.TemperatureMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value` as a `Temperature`, `tolerance` as a `TemperatureDifference` | None |
+| `Matter.RelativeHumidityMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value` and `tolerance` as a `Percentage` | None |
+| `Matter.PowerSource` | `status`, `order`, `description`, `endpoint_list`; when wired, `wired_present`, the `wired_` voltages, frequency and currents, `wired_current_type` and `active_wired_faults`; on batteries, `bat_percent_remaining` as a `Percentage`, `bat_voltage` as a `Voltage`, `bat_time_remaining`, `bat_charge_level`, `bat_present`, the replacement attributes, the designations and chemistry, `bat_capacity`, `bat_quantity`, the charging attributes and the faults | None |
 
 A thermostat's presets and schedules, which Matter added in 1.4, are read,
 and one is made active with `set_active_preset_request` or
@@ -14374,8 +14428,10 @@ is a quantity, so it goes straight into a
 [time-series entity](05-data.md#time-series-entities-on-timescaledb).
 
 Each type has a page of its own in `jadpo help`, as every standard type
-does, with its attributes' units and limits as the specification gives
-them. A device's attribute that its maker defines outside the
+does, with its attributes' units, limits and defaults as the specification
+gives them: `jadpo help Matter.Thermostat.State` lists every attribute
+above, and `jadpo help Matter.Thermostat.SystemMode` each mode with its
+number. A device's attribute that its maker defines outside the
 specification isn't reached.
 
 ### When the specification grows
@@ -14393,7 +14449,11 @@ variant to your own enum does, and the release notes list each. Other
 clusters are added the same way, a cluster at a time, each with its
 device types.
 
-The Matter types aren't built yet, with the Matter controller.
+The Matter types are generated by `crates/jadpo-std-data/tests/matter_model.rs`
+from the Matter 1.6 data model the pinned rs-matter generates its own
+clusters from, with what the specification adds: each value's unit, the
+defaults, and what 1.6 deprecated and removed. Its check fails when the
+types differ from what it writes.
 
 ## Coming from TypeScript
 <!-- topic: coming-from-typescript (was how-the-five-languages-compare) -->
@@ -14422,7 +14482,7 @@ what Jadpo took from each, is in the
 | Feature | Status |
 |---|---|
 | Everything on this page not listed below | Built |
-| [Matter types](#matter-types) | Not built yet: the `Matter.` types generated from Matter 1.6's data model for the lights, plugs, metering plugs, thermostats, radiator valves, sensors and power sources it lists, and their clusters: `OnOff`, `LevelControl`, `ElectricalPowerMeasurement`, `ElectricalEnergyMeasurement`, `PowerTopology`, `Thermostat`, `ThermostatUserInterfaceConfiguration`, `TemperatureMeasurement`, `RelativeHumidityMeasurement` and `PowerSource`; their values as quantities, `Duration`, `Percentage` and enums with `other`; deprecated attributes kept; a `jadpo help` page for each. |
+| [Matter types](#matter-types) | Built: the `Matter.` types generated from Matter 1.6's data model for the clusters and device types it lists, their values as quantities, `Duration`, `Percentage` and enums with `other`, `make.` for a cluster's state and a `jadpo help` page for each. |
 | A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Built: the migration converts each one where it is and rewrites the value in place ([Swap to the standard type](#swap-to-the-standard-type)) |
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Built: each stored text is read by the standard type's own reader, with no `backfill:` to write ([Swap to the standard type](#swap-to-the-standard-type)) |
 | A backfill of a new required amount of money | Built: worked out in Jadpo, filling both its columns, with the amount `jadpo migrate new` suggests where the type fixes the currency ([Storing money](#storing-money)) |

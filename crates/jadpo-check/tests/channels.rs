@@ -242,12 +242,70 @@ fn a_socket_subscribes_to_a_channel_at_its_key() {
             "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` doesn't say which `LampCommands` key its client hears"
         )]
     );
-    // A socket the client only listens on isn't built yet.
+}
+
+/// A socket the client only listens on holds `subscribe:` and no
+/// `input:`, `output:` or `run:` (chunk WS2b); a test's `.send` on one is
+/// `semantic.request_invalid`, since it takes no message, and its
+/// `.received` lists what it heard.
+#[test]
+fn a_socket_the_client_only_listens_on_checks() {
     let listening = "        subscribe: LampCommands(lamp)\n";
+    let hooked =
+        "        subscribe: LampCommands(lamp)\n        opened: note_open(lamp, socket_id)\n";
+    let note_open = (
+        "domains/devices/actions/note_open.jadpo",
+        "use devices/entities { Lamp, LampNotFound }\n\n/// Notes that a lamp's socket opened.\naction note_open(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> Unit {\n    attempt Lamp.update(lamp_id) {\n        set: {\n            on: false\n        }\n    }\n}\n",
+    );
+    let unused = |found: Vec<String>| -> Vec<String> {
+        found
+            .into_iter()
+            .filter(|p| !p.contains("layout.unused_declaration"))
+            .collect()
+    };
     assert_eq!(
-        problems(&[(CHANNEL_PATH, CHANNEL), (ROUTE_PATH, &route(listening))]),
+        unused(problems(&[
+            (CHANNEL_PATH, CHANNEL),
+            (SWITCH_PATH, SWITCH),
+            (ROUTE_PATH, &route(listening)),
+            (TEST_PATH, TEST),
+        ])),
+        NONE
+    );
+    let hooked_route = route(hooked).replace(
+        "use devices/actions { record_report }",
+        "use devices/actions { note_open, record_report }",
+    );
+    assert_eq!(
+        unused(problems(&[
+            (CHANNEL_PATH, CHANNEL),
+            note_open,
+            (ROUTE_PATH, &hooked_route),
+        ])),
+        NONE
+    );
+    // `output:` or `run:` without `input:` takes no message, as before.
+    let replies = "        subscribe: LampCommands(lamp)\n        output: Unit\n";
+    assert_eq!(
+        problems(&[(CHANNEL_PATH, CHANNEL), (ROUTE_PATH, &route(replies))]),
         [format!(
-            "{ROUTE_PATH} toolchain.not_built_yet: `WEBSOCKET /lamps/{{lamp}}/live` only listens, which isn't built yet"
+            "{ROUTE_PATH} route.websocket_invalid: `WEBSOCKET /lamps/{{lamp}}/live` names a reply but takes no message"
+        )]
+    );
+    // A test sends nothing on a socket that takes no message.
+    let sends = TEST.replace(
+        "    assert sent LampCommands(lamp.id)\n",
+        "    var refused: Response = live.send(LampCommand {\n        on: true\n    })\n    assert refused.status == 400\n    assert sent LampCommands(lamp.id)\n",
+    );
+    assert_eq!(
+        unused(problems(&[
+            (CHANNEL_PATH, CHANNEL),
+            (SWITCH_PATH, SWITCH),
+            (ROUTE_PATH, &route(listening)),
+            (TEST_PATH, &sends),
+        ])),
+        [format!(
+            "{TEST_PATH} semantic.request_invalid: `live.send` sends a message, and this socket's route takes none: its client only listens"
         )]
     );
 }
@@ -324,6 +382,221 @@ fn assert_sent_and_received_are_checked() {
         found,
         [format!(
             "{TEST_PATH} channel.send_invalid: `assert sent` is given something other than a channel and its key"
+        )]
+    );
+}
+
+/// A household app (chunk WS2b): `tenant: Household`, its members and
+/// lamps, and a channel each household's panels hear.
+const HOME_APP: (&str, &str) = (
+    "app.jadpo",
+    "use home/entities { Member }\n\napplication {}\n\nprincipal {\n    user: {\n        subject: Member.handle\n    }\n}\n",
+);
+
+const HOME_FILES: [(&str, &str); 9] = [
+    (
+        "authentication.jadpo",
+        "authentication {\n    browser_session: {\n        cookie: \"home_session\"\n    }\n}\n",
+    ),
+    (
+        "domains/home/types/handle.jadpo",
+        "type Handle = Text {\n    min_length: 3\n    max_length: 40\n}\n",
+    ),
+    (
+        "domains/home/types/label.jadpo",
+        "type Label = Text {\n    min_length: 1\n    max_length: 80\n}\n",
+    ),
+    (
+        "domains/home/types/household_role.jadpo",
+        "/// What someone may do in a household.\ntype HouseholdRole = Enum {\n    owner\n    member\n}\n",
+    ),
+    (
+        "domains/home/types/alert.jadpo",
+        "use home/types { Label }\n\n/// What a household's panels show.\ntype Alert = Output {\n    text: Label\n}\n",
+    ),
+    (
+        "domains/home/entities/member.jadpo",
+        "use home/types { Handle }\n\n/// Someone who signs in.\nentity Member {\n    id: Uuid\n    handle: Handle {\n        unique: true\n    }\n\n    policy: {\n        create: [Access.public]\n        read: [id]\n        tenant: Tenancy.shared\n    }\n}\n",
+    ),
+    (
+        "domains/home/entities/household.jadpo",
+        "use home/types { HouseholdRole, Label }\n\n/// A home: the tenant.\nentity Household {\n    id: Uuid\n    name: Label\n\n    policy: {\n        read: [HouseholdRole.owner, HouseholdRole.member]\n    }\n}\n",
+    ),
+    (
+        "domains/home/entities/household_member.jadpo",
+        "use home/entities { Household, Member }\nuse home/types { HouseholdRole }\n\n/// Someone who lives in a household.\nentity HouseholdMember {\n    id: Uuid\n    household_id: Household.id {\n        on_delete: OnDelete.cascade\n    }\n    member_id: Member.id {\n        on_delete: OnDelete.cascade\n    }\n    role: HouseholdRole\n\n    membership: {\n        scope: household_id\n        member: member_id\n        role: role\n    }\n\n    policy: {\n        create: [HouseholdRole.owner]\n        read: [HouseholdRole.owner, member_id]\n    }\n}\n",
+    ),
+    (
+        "domains/home/entities/lamp.jadpo",
+        "use home/entities { Household }\nuse home/types { HouseholdRole, Label }\n\n/// A household's lamp, and the code only its owners may read.\nentity Lamp {\n    id: Uuid\n    household_id: Household.id {\n        on_delete: OnDelete.cascade\n    }\n    name: Label\n    on: Bool\n    code: Label {\n        policy: {\n            read: [HouseholdRole.owner]\n        }\n    }\n\n    policy: {\n        create: [HouseholdRole.owner]\n        read: [HouseholdRole.owner, HouseholdRole.member]\n        update: [HouseholdRole.owner]\n    }\n}\n",
+    ),
+];
+
+const HOME_POLICY: (&str, &str) = (
+    "policy.jadpo",
+    "use home/entities { Household }\n\npolicy {\n    tenant: Household\n}\n",
+);
+
+const ALERTS_PATH: &str = "domains/home/channels/household_alerts.jadpo";
+const ALERTS: &str = "use home/entities { Household }\nuse home/types { Alert }\n\n/// What every panel of one household shows.\ntype HouseholdAlerts = Channel {\n    key: Household.id\n    message: Alert\n}\n";
+
+const PANELS_PATH: &str = "domains/home/routes/panels.jadpo";
+const PANELS: &str = "use home/entities { Household }\nuse home/channels { HouseholdAlerts }\n\n/// Each household's panels.\nroutes Panels {\n    prefix: /panels\n\n    /// A panel hears its household's alerts, and sends nothing.\n    WEBSOCKET /{household: Household.id} {\n        subscribe: HouseholdAlerts(household)\n    }\n}\n";
+
+const RAISE_PATH: &str = "domains/home/actions/raise_alert.jadpo";
+
+/// `raise_alert`, sending `text` to the lamp's household.
+fn raise(text: &str) -> String {
+    format!(
+        "use home/entities {{ Lamp, LampNotFound }}\nuse home/types {{ Alert }}\nuse home/channels {{ HouseholdAlerts }}\n\n/// Turns a lamp on, and tells its household.\naction raise_alert(lamp_id: Lamp.id) fails LampNotFound -> Unit {{\n    var lamp: Lamp = attempt Lamp.update(lamp_id) {{\n        set: {{\n            on: true\n        }}\n    }}\n    HouseholdAlerts.send(lamp.household_id, Alert {{\n        text: {text}\n    }})\n}}\n"
+    )
+}
+
+fn home_problems(files: &[(&str, &str)]) -> Vec<String> {
+    let db = Database::default();
+    let mut all: Vec<(&str, &str)> = vec![HOME_APP];
+    all.extend_from_slice(&HOME_FILES);
+    all.extend_from_slice(files);
+    let project = support::project_with_migrated_records(&db, Layout::Project, &all, &[]);
+    jadpo_check::check(&db, project)
+        .iter()
+        .filter(|d| {
+            !matches!(
+                d.rule.id,
+                "record.out_of_date" | "import.unused" | "layout.unused_declaration"
+            )
+        })
+        .map(|d| {
+            let path = d
+                .primary
+                .as_ref()
+                .map_or("", |label| label.span.path.as_str());
+            format!("{path} {}: {}", d.rule.id, d.message)
+        })
+        .collect()
+}
+
+/// In an app with a `tenant:`, a channel for a whole household is keyed
+/// by the household's `id`, and one without a key is
+/// `channel.settings_invalid` (chunk WS2b, Richard's decision of
+/// 2026-12-24): a request has no tenant of its own.
+#[test]
+fn a_channel_in_a_tenant_app_is_keyed_by_the_tenant() {
+    let raise = raise("lamp.name");
+    assert_eq!(
+        home_problems(&[
+            HOME_POLICY,
+            (ALERTS_PATH, ALERTS),
+            (RAISE_PATH, &raise),
+            (PANELS_PATH, PANELS),
+        ]),
+        NONE
+    );
+    let keyless = ALERTS.replace("    key: Household.id\n", "");
+    let line = (
+        "policy.jadpo",
+        "use home\nuse home/entities { Household }\n\npolicy {\n    tenant: Household\n    channels: {\n        home.HouseholdAlerts: [Access.authenticated]\n    }\n}\n",
+    );
+    assert_eq!(
+        home_problems(&[line, (ALERTS_PATH, &keyless)]),
+        [format!(
+            "{ALERTS_PATH} channel.settings_invalid: `HouseholdAlerts` has no key, in an app with a `tenant:`"
+        )]
+    );
+    // A line naming the household's roles lets in its members.
+    let members = (
+        "policy.jadpo",
+        "use home\nuse home/entities { Household }\nuse home/types { HouseholdRole }\n\npolicy {\n    tenant: Household\n    channels: {\n        home.HouseholdAlerts: [HouseholdRole.member]\n    }\n}\n",
+    );
+    assert_eq!(
+        home_problems(&[
+            members,
+            (ALERTS_PATH, ALERTS),
+            (RAISE_PATH, &raise),
+            (PANELS_PATH, PANELS),
+        ]),
+        NONE
+    );
+}
+
+/// A channel's message is held to what everyone who may subscribe may
+/// read (area 12, "Channels"; chunk WS2b): a field one subscriber can't
+/// read is `policy.output_field_unproved`.
+#[test]
+fn a_message_field_a_subscriber_cant_read_is_unproved() {
+    // A lamp's own commands, heard by whoever may read the lamp: its
+    // fields go to them.
+    let tell = (
+        "domains/devices/actions/tell_lamp.jadpo",
+        "use devices/entities { Lamp, LampNotFound }\nuse devices/types { LampCommand }\nuse devices/channels { LampCommands }\n\n/// Turns a lamp over, and tells the lamp what it was.\naction tell_lamp(lamp_id: Lamp.id) fails LampNotFound -> Unit {\n    var lamp: Lamp = attempt Lamp.get(lamp_id)\n    var turned: Lamp = Lamp.update(lamp) {\n        set: {\n            on: not lamp.on\n        }\n    }\n    LampCommands.send(turned.id, LampCommand {\n        on: turned.on\n    })\n}\n",
+    );
+    let unused = |found: Vec<String>| -> Vec<String> {
+        found
+            .into_iter()
+            .filter(|p| !p.contains("layout.unused_declaration"))
+            .collect()
+    };
+    assert_eq!(unused(problems(&[(CHANNEL_PATH, CHANNEL), tell])), NONE);
+    // Anyone signed in may subscribe, and only the lamp's hub may read it.
+    let anyone = (
+        "policy.jadpo",
+        "use devices\n\npolicy {\n    channels: {\n        devices.LampCommands: [Access.authenticated]\n    }\n}\n",
+    );
+    assert_eq!(
+        unused(problems(&[(CHANNEL_PATH, CHANNEL), tell, anyone])),
+        [
+            "domains/devices/actions/tell_lamp.jadpo policy.output_field_unproved: `tell_lamp` sends `Lamp.on` to `LampCommands`, which not everyone who may subscribe may read"
+        ]
+    );
+    // What decided that a message is sent is held to it too.
+    let decided = (
+        "domains/devices/actions/tell_lamp.jadpo",
+        "use devices/entities { Lamp, LampNotFound }\nuse devices/types { LampCommand }\nuse devices/channels { LampCommands }\n\n/// Turns a lamp off, if it is on, and tells the lamp.\naction tell_lamp(lamp_id: Lamp.id) fails LampNotFound -> Unit {\n    var lamp: Lamp = attempt Lamp.get(lamp_id)\n    if (lamp.on) {\n        Lamp.update(lamp) {\n            set: {\n                on: false\n            }\n        }\n        LampCommands.send(lamp_id, LampCommand {\n            on: false\n        })\n    }\n}\n",
+    );
+    assert_eq!(
+        unused(problems(&[(CHANNEL_PATH, CHANNEL), decided, anyone])),
+        [
+            "domains/devices/actions/tell_lamp.jadpo policy.output_field_unproved: `tell_lamp` sends a value decided by `Lamp.on` to `LampCommands`, which not everyone who may subscribe may read"
+        ]
+    );
+    // A household's members hear its alerts: a lamp's name, which they
+    // read, but not its code, which only owners read, though only an
+    // owner turns a lamp on.
+    assert_eq!(
+        home_problems(&[
+            HOME_POLICY,
+            (ALERTS_PATH, ALERTS),
+            (RAISE_PATH, &raise("lamp.code")),
+            (PANELS_PATH, PANELS),
+        ]),
+        [format!(
+            "{RAISE_PATH} policy.output_field_unproved: `raise_alert` sends `Lamp.code` to `HouseholdAlerts`, which not everyone who may subscribe may read"
+        )]
+    );
+    // An action passed what it sends is checked where it is called.
+    let relay = (
+        "domains/home/actions/relay_alert.jadpo",
+        "use home/entities { Household, Lamp, LampNotFound }\nuse home/types { Alert, Label }\nuse home/channels { HouseholdAlerts }\n\n/// Turns a lamp on, and sends its household some words.\naction relay_alert(lamp_id: Lamp.id, household_id: Household.id, words: Label) fails LampNotFound -> Unit {\n    attempt Lamp.update(lamp_id) {\n        set: {\n            on: true\n        }\n    }\n    HouseholdAlerts.send(household_id, Alert {\n        text: words\n    })\n}\n",
+    );
+    let raising = |field: &str| {
+        format!(
+            "use home/entities {{ Lamp, LampNotFound }}\nuse home/actions {{ relay_alert }}\n\n/// Turns a lamp off, and tells its household about it.\naction raise_alert(lamp_id: Lamp.id) fails LampNotFound -> Unit {{\n    var lamp: Lamp = attempt Lamp.update(lamp_id) {{\n        set: {{\n            on: false\n        }}\n    }}\n    attempt relay_alert(lamp.id, lamp.household_id, lamp.{field})\n}}\n"
+        )
+    };
+    let relaying = |field: &str| {
+        home_problems(&[
+            HOME_POLICY,
+            (ALERTS_PATH, ALERTS),
+            relay,
+            (RAISE_PATH, &raising(field)),
+            (PANELS_PATH, PANELS),
+        ])
+    };
+    assert_eq!(relaying("name"), NONE);
+    assert_eq!(
+        relaying("code"),
+        [format!(
+            "{RAISE_PATH} policy.output_field_unproved: `raise_alert` passes `Lamp.code` to `relay_alert`, which sends it to `HouseholdAlerts`, though not everyone who may subscribe may read it"
         )]
     );
 }

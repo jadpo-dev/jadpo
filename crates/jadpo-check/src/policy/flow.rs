@@ -1187,27 +1187,28 @@ pub fn cached_personal_problems(db: &dyn Db, project: Project, file: File) -> Ve
         let Some(model) = read.model.as_ref().filter(|_| read.path == *file.path(db)) else {
             continue;
         };
-        for route in model.routes.iter().filter(|route| route.immutable) {
-            let given = if route.run.query {
-                crate::data::queries::query_model(
-                    db,
-                    project,
-                    Name::new(db, route.run.name.clone()),
-                )
-                .as_ref()
-                .map(|model| {
-                    element(
-                        &flow,
-                        &model.entity,
-                        &model.element,
-                        &model.includes,
-                        &flow.prover.read(&model.entity),
-                        None,
-                        &|reached| reached,
-                    )
-                })
+        for (route, run) in model
+            .routes
+            .iter()
+            .filter(|route| route.immutable)
+            .filter_map(|route| Some((route, route.run.as_ref()?)))
+        {
+            let given = if run.query {
+                crate::data::queries::query_model(db, project, Name::new(db, run.name.clone()))
+                    .as_ref()
+                    .map(|model| {
+                        element(
+                            &flow,
+                            &model.entity,
+                            &model.element,
+                            &model.includes,
+                            &flow.prover.read(&model.entity),
+                            None,
+                            &|reached| reached,
+                        )
+                    })
             } else {
-                crate::graph::declaration_key(&flow.lookup, &route.run.name)
+                crate::graph::declaration_key(&flow.lookup, &run.name)
                     .and_then(|key| resolve(db, project, &key))
                     .map(|callable| model_summary(db, project, callable).returns.clone())
             };
@@ -1225,7 +1226,7 @@ pub fn cached_personal_problems(db: &dyn Db, project: Project, file: File) -> Ve
                     &rule::ROUTE_CACHE_INVALID,
                     format!(
                         "`{label}` says `cache: immutable`, but `{}` gives {}",
-                        route.run.name,
+                        run.name,
                         personal.said()
                     ),
                 )
@@ -3097,6 +3098,13 @@ impl Walk<'_> {
                 out
             }
             Callee::Batch(BatchOp::Status) => self.status(flow),
+            // A send reaches everyone who may subscribe to its channel at
+            // its key, so its message is held to what each of them may
+            // read (area 12, "Channels"; chunk WS2b).
+            Callee::ChannelSend { channel } => {
+                self.sent(flow, channel, args, &provs);
+                Prov::default()
+            }
             Callee::Session(_)
             | Callee::Webhooks { .. }
             | Callee::Batch(_)
@@ -3124,6 +3132,44 @@ impl Walk<'_> {
                 out
             }
             _ => all(),
+        }
+    }
+
+    /// `<Channel>.send(key, message)`, `args` and their `provs` (area
+    /// 12, "Channels"; chunk WS2b): what the message carries, and what
+    /// decided that it is sent, may be read by everyone who may
+    /// subscribe to the channel at that key, checked as what a write
+    /// stores is, the record the key names standing for the one a write
+    /// stores in. A part of a parameter is checked where the action is
+    /// called.
+    fn sent(&mut self, flow: &Flow<'_>, channel: &Key, args: &[Option<SiteId>], provs: &[Prov]) {
+        let channels = crate::channels::analysis(flow.db, flow.project);
+        let Some(facts) = channels.channels.iter().find(|facts| {
+            crate::graph::declaration_key(&flow.lookup, &facts.name).as_ref() == Some(channel)
+        }) else {
+            return;
+        };
+        let (key, at, message) = match (&facts.key, args, provs) {
+            (Some(entity), [_, Some(at)], [key, message]) => {
+                (Some((entity.as_str(), key)), *at, message)
+            }
+            (None, [Some(at)], [message]) => (None, *at, message),
+            _ => return,
+        };
+        let dest = Dest::channel(&facts.born, key);
+        // A message built here is checked field by field, each where its
+        // value is written; any other is checked whole.
+        let built = match &self.body.site(at).node {
+            Node::Expr(Expr::Build { fields, .. }) if !fields.is_empty() => fields.clone(),
+            _ => Vec::new(),
+        };
+        if built.is_empty() {
+            let message = self.with_pc(message.clone());
+            self.store(flow, &dest, "", stores::At::Site(at), &message, None);
+        }
+        for (key, value) in &built {
+            let field = self.with_pc(message.field(&field_name(key)));
+            self.store(flow, &dest, "", stores::At::Site(*value), &field, None);
         }
     }
 

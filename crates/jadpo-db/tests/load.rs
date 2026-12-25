@@ -270,7 +270,14 @@ fn a_project_loads_from_files_in_memory_as_from_disk() {
             "packages/postcodes/v1/package.jadpo",
         ]
     );
-    assert_eq!(in_memory.project.lazy(db).len(), 1);
+    // The package's resource, beside the built-in `Matter` package's files.
+    let waiting = in_memory.project.lazy(db).iter();
+    assert_eq!(
+        waiting
+            .filter(|file| !jadpo_db::is_builtin(file.path(db)))
+            .count(),
+        1
+    );
     assert_eq!(
         in_memory.project.other_files(db),
         &["domains/planning/images/logo.svg"]

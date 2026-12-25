@@ -806,3 +806,7 @@ signing_secret
 acknowledgement
 packet
 subscriptions
+
+# Words the language itself defines: `Matter`, the namespace every Matter type
+# is under and a name an app can't take (area 19, "Matter types")
+matter

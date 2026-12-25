@@ -1158,6 +1158,26 @@ impl Body<'_> {
             [only] if only.name().is_none() => only.expr(),
             _ => None,
         };
+        // A socket the client only listens on takes no message (area 7,
+        // "Sockets in a route test"; chunk WS2b).
+        if receives == Ty::Prim(Prim::Unit) {
+            self.args_only(call);
+            let at = self.span(call);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_REQUEST_INVALID,
+                    format!("`{written}` sends a message, and this socket's route takes none: its client only listens"),
+                )
+                .at(at, "no message to send")
+                .reason("A `WEBSOCKET` route with `subscribe:` and no `input:` is one its client only listens on: it hears its channel, and a message sent to it is answered with a `failure`, `invalid_request`. A route test reads what such a socket heard from `.received`.")
+                .next(format!("Remove `{written}(...)`, and assert on `.received` instead")),
+            );
+            return (
+                Ty::Error,
+                CallKind::Effect(written.to_string()),
+                Reach::Unknown,
+            );
+        }
         let Some(message) = message else {
             self.args_only(call);
             let at = self.arg_list_span(call);

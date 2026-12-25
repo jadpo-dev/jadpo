@@ -235,24 +235,7 @@ examples.
 - [x] **WS1 WebSocket routes, natively**: [WebSockets](language/07-http.md#websockets), [Sockets in a route test](language/07-http.md#sockets-in-a-route-test), [A WebSocket stays signed in](language/08-identity.md#a-websocket-stays-signed-in), and "WebSocket routes" in [compiler-runtime](compiler-runtime.md).
 - [x] **WS2 Channels**: [Channels](language/12-jobs-and-events.md#channels), [Who may subscribe to a channel](language/09-policy.md#who-may-subscribe-to-a-channel), [WebSockets](language/07-http.md#websockets), and "Channels" in [compiler-runtime](compiler-runtime.md).
 - [x] **WS3 WebSockets on Workers**: [Where it runs](language/07-http.md#where-it-runs), [The Wrangler file](language/14-tooling.md#the-wrangler-file), and "WebSockets on Workers" in [compiler-runtime](compiler-runtime.md).
-- [ ] **WS2b The rest of channels** `opus · xhigh` **needs a maintainer**
-  after WS3, to decide what a channel without a key hears in an app with a
-  `tenant:`, since a request has no tenant of its own, and what a client's
-  message gets on a socket with no `input:`. Recommended: such a channel is
-  keyed by the tenant entity's `id` (`key: Household.id`), keyless channels
-  kept for apps without a `tenant:`; and a message holding `data` on a
-  socket that only listens is answered with a `failure`,
-  `invalid_request`, the socket kept open. Area 12, "Channels"; area 9,
-  "Who may subscribe to a channel"; area 7, "What a WebSocket route
-  holds". The tenant's channel as decided, sockets the client only listens
-  on, and `policy.output_field_unproved` for a field of a channel's
-  message that someone who may subscribe can't read. Done when a member
-  hears only their own household's messages, a panel's socket that only
-  listens hears its channel, and a message field one subscriber can't read
-  fails the check, interpreted and compiled.
-  Rows: area 12, "A channel without a key in an app with a tenant:", "A
-  channel's message held to every subscriber's reads"; area 7, "Sockets
-  the client only listens on".
+- [x] **WS2b The rest of channels**: [A channel for each tenant](language/12-jobs-and-events.md#a-channel-for-each-tenant), [What a message carries](language/12-jobs-and-events.md#what-a-message-carries), [What a WebSocket route holds](language/07-http.md#what-a-websocket-route-holds), and "WebSocket routes" and "Channels" in [compiler-runtime](compiler-runtime.md).
 - [x] **WR1 Wire encodings for quantities and decimal money**: [The built-in encodings: `wire:`](language/11-integrations.md#the-built-in-encodings-wire), [Quantities and money sent as bare numbers](language/11-integrations.md#quantities-and-money-sent-as-bare-numbers), and "Quantities and money sent as bare numbers" in [compiler-runtime](compiler-runtime.md).
 - [x] **WS4 The WebSocket driver**: [The WebSocket driver](language/11-integrations.md#the-websocket-driver), and "The WebSocket driver" in [compiler-runtime](compiler-runtime.md).
 - [x] **WS5 The MQTT driver**: [The MQTT driver](language/11-integrations.md#the-mqtt-driver), and "The MQTT driver" in [compiler-runtime](compiler-runtime.md).
@@ -317,30 +300,7 @@ radios.
   Rows: area 11, "Pairing and removing a Matter device on the network"
   and "The Matter connection and its fabric"; area 14, "jadpo matter and
   jadpo thread".
-- [ ] **MT4 Matter's types, generated** `opus · high`: area 19, "Matter
-  types"; area 11, "Devices and endpoints". A generator reading Matter
-  1.6's data model, the version the pinned rs-matter follows, its output
-  committed and a check that fails when the two differ; the controller's
-  types and the device types of "The devices"; `State`, `Attribute`,
-  `Feature`, `Changed`, each command's type and each enum, bitmap and
-  struct of `OnOff`, `LevelControl`, `ElectricalPowerMeasurement`,
-  `ElectricalEnergyMeasurement`, `PowerTopology`, `Thermostat`,
-  `ThermostatUserInterfaceConfiguration`, `TemperatureMeasurement`,
-  `RelativeHumidityMeasurement` and `PowerSource`; deprecated attributes
-  from earlier versions kept, `pi_heating_demand` read from Matter 1.3 to
-  1.5's definition; the value table, `other`, a null with a meaning as its
-  variant; `Matter` reserved (`type.standard_clash`); `make.` for a
-  cluster's state; a `jadpo help` page for each type. Check each device
-  type's clusters and features against the data model, and if it
-  disagrees with area 19's tables, correct the tables in the same pull
-  request. Done when every attribute, command and field of those clusters
-  has its type, each unit converts as the table says both ways (a
-  thermostat's 2150 is 21.5 °C, a transition of 10 is one second, a
-  plug's 1500000 mW is 1.5 kW, an energy of 1000 mWh is 3600 J, a
-  battery's 170 is 85%, a humidity of 4550 is 45.5%), a value the data
-  model doesn't name decodes as `other`, and the generator's check
-  passes, interpreted and compiled.
-  Rows: area 19, "Matter types".
+- [x] **MT4 Matter's types, generated**: [Matter types](language/19-standard-library.md#matter-types), generated by `crates/jadpo-std-data/tests/matter_model.rs`.
 - [ ] **MT5 Commands, reads and writes** `opus · xhigh` after MT3 and MT4:
   area 11, "Controlling Matter devices" (commands, reads and writes, and
   everything under it) and "Matter in development and tests"; area 9,

@@ -1965,6 +1965,7 @@ dependencies = [
  "jadpo-graph",
  "jadpo-sql",
  "jadpo-std",
+ "jadpo-std-data",
  "jadpo-syntax",
  "salsa",
  "sha2",
@@ -2033,6 +2034,7 @@ dependencies = [
  "jadpo-runtime",
  "jadpo-sql",
  "jadpo-std",
+ "jadpo-std-data",
  "jadpo-syntax",
  "jadpo-term",
  "jadpo-test",
@@ -2078,6 +2080,7 @@ name = "jadpo-db"
 version = "0.9.0"
 dependencies = [
  "jadpo-diag",
+ "jadpo-std-data",
  "jadpo-syntax",
  "salsa",
  "sha2",

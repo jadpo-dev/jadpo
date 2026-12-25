@@ -72,6 +72,9 @@ pub struct PackageHome {
     /// side (area 11, "Where packages live"; chunk 7.1c2). The path alone
     /// gives `code`; [`crate::location`] knows the other versions.
     pub through: String,
+    /// Built into Jadpo, as the `Matter` types are ([`matter_at`]): not
+    /// installed from anywhere, so no lock, index or `use` line names it.
+    pub builtin: bool,
 }
 
 impl PackageHome {
@@ -146,8 +149,67 @@ pub fn package_at(path: &str) -> Option<(PackageHome, Vec<&str>)> {
             code: to_upper_camel(name),
             installed,
             through: to_upper_camel(name),
+            builtin: false,
         },
         rest.to_vec(),
+    ))
+}
+
+/// Where the built-in `Matter` package's files sit (area 19, "Matter
+/// types"; chunk MT4): a folder no project can hold, so its paths never
+/// meet an app's.
+pub const MATTER_ROOT: &str = "@jadpo/matter";
+
+/// Whether `path` is one of the files built into Jadpo rather than the
+/// app's own: never counted, formatted or listed as the app's.
+pub fn is_builtin(path: &str) -> bool {
+    path.strip_prefix(MATTER_ROOT)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The built-in `Matter` package a path is in, and the folder its file
+/// takes: `@jadpo/matter/types.jadpo` holds the controller's own types,
+/// `Matter.Device`, and `@jadpo/matter/<cluster>/types.jadpo` and
+/// `events.jadpo` one cluster's, written through `Matter.<Cluster>`, as a
+/// package held in two versions is written through its version, so
+/// `Matter.Thermostat.SystemMode` names a type of the `Thermostat`
+/// cluster's.
+pub fn matter_at(path: &str) -> Option<(PackageHome, Folder)> {
+    let rest = path.strip_prefix(MATTER_ROOT)?.strip_prefix('/')?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    let (cluster, file) = match parts.as_slice() {
+        [file] => (None, *file),
+        [cluster, file] if is_package_folder(cluster) => (Some(*cluster), *file),
+        _ => return None,
+    };
+    let folder = match file {
+        "types.jadpo" => Folder::Types,
+        "events.jadpo" => Folder::Events,
+        _ => return None,
+    };
+    let (name, through, home) = match cluster {
+        Some(cluster) => (
+            cluster.to_string(),
+            format!("Matter.{}", to_upper_camel(cluster)),
+            format!("{MATTER_ROOT}/{cluster}"),
+        ),
+        None => (
+            "matter".to_string(),
+            "Matter".to_string(),
+            MATTER_ROOT.to_string(),
+        ),
+    };
+    Some((
+        PackageHome {
+            folder: home,
+            name,
+            version: "v1_6".to_string(),
+            code: through.clone(),
+            installed: true,
+            through,
+            builtin: true,
+        },
+        folder,
     ))
 }
 
@@ -505,6 +567,9 @@ pub fn locate(path: &str, layout: Layout) -> Location {
         stem: stem.clone(),
         test,
     };
+    if let Some((home, folder)) = matter_at(path) {
+        return at(Ownership::Package(home), Place::Folder(folder));
+    }
     if layout == Layout::Loose {
         return at(Ownership::Loose, Place::Loose);
     }

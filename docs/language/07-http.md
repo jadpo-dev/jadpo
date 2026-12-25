@@ -1832,7 +1832,9 @@ for that lamp gets the command. `record_report` sets `reported_at`.
 
 - **`input:`** is the type of each message from the client, an `Input`,
   checked as a request's body is, as on a `POST`. A route the client only
-  listens on leaves it out, and then takes no `output:` or `run:`.
+  listens on, such as a household's panel, leaves it out, and then takes
+  no `output:` or `run:`
+  ([A channel for each tenant](12-jobs-and-events.md#a-channel-for-each-tenant)).
 - **`output:`** is the type of the reply to each message, an `Output`, or
   `Unit` for none, as on a `POST`; what `run:` returns must match it
   (`route.output_mismatch`).
@@ -1954,6 +1956,10 @@ To the client, every message says what it is in `type`:
   name is the channel's `wire_name:`, or its domain and name,
   `devices.LampCommands`.
 - `{"type": "pong"}`, the answer to the client's `{"type": "ping"}`.
+
+A socket the client only listens on takes no message but
+`{"type": "ping"}`: one holding `data` is answered with a `failure`,
+`invalid_request`, and the socket stays open.
 
 Messages from one socket run one at a time, in the order they came: Jadpo
 reads the next only once the last one's action has finished. A slow
@@ -2092,7 +2098,8 @@ reconnects, from a query, so keep them as records.
 - **The API record** writes the route as `WEBSOCKET /lamps/{lamp}/live`,
   with its `input`, `output` and `channel` types, so a change to any of
   them is classified as a change to a route's input or output is
-  ([Breaking changes](#breaking-changes)).
+  ([Breaking changes](#breaking-changes)). Both give a socket the client
+  only listens on its channel alone.
 - **[`jadpo client ts`](#a-typescript-client)** writes a typed socket for
   each route, which opens it, sends a message and resolves with its reply,
   calls back for each channel message, sends the pings and reconnects,
@@ -2111,8 +2118,10 @@ reconnects, from a query, so keep them as records.
 `strength:` and `scopes:` as `request { }` does
 ([Route tests](13-testing.md#route-tests)), and nothing a socket has no
 use for, such as `method:` or `input:` (`semantic.request_invalid`).
-`.send(message)` sends one message, of the route's `input:` type, and
-gives what came back for it, its reply or its failure, as a `Response`:
+`.send(message)` sends one message, of the route's `input:` type
+(`semantic.request_invalid` on a route the client only listens on, which
+takes none), and gives what came back for it, its reply or its failure,
+as a `Response`:
 `status` 200 and the reply as `output`, or the failure's status and
 `code`. Each message gets an `id` of its own from the test's seed. An
 upgrade that was refused, or a message refused at sign-in, which closes
@@ -2404,8 +2413,9 @@ test "a lamp's socket hears its own commands" {
 }
 ```
 
-Not built yet: a route the client only listens on, with `subscribe:`
-and no `input:`, which is `toolchain.not_built_yet` where it is written.
+A socket the client only listens on is tested the same way, by what it
+heard: [A channel for each tenant](12-jobs-and-events.md#a-channel-for-each-tenant)
+opens a household's panels and reads their `.received`.
 
 ## Health
 <!-- topic: health -->
@@ -3779,7 +3789,7 @@ where an app uses it.
 | Calls from another origin | Built: an API's `allowed_origins:` lists `Url` settings and fixed origins of other schemes; the runtime answers a listed origin's requests and preflights with CORS headers, never `*`, sends `Vary: Origin` on every response of such an API, accepts a listed origin's cookie writes and sends it the session's CSRF token, natively and on Workers ([Calls from another origin](#calls-from-another-origin)). |
 | A TypeScript client | Built: `jadpo client ts` writes a client from an API's document, and `jadpo check` finds one in the same repository out of date or edited ([A TypeScript client](#a-typescript-client)). Ids aren't typed per entity: every id is a `string`. |
 | WebSocket routes | Built: `WEBSOCKET` entries, their checks (`route.websocket_invalid`), the upgrade signed in and held to policy, each message's action and its reply or failure, the `opened:` and `closed:` actions, repeats by `id`, the checks each minute, the limits and close codes, the drain, OpenAPI's `x-jadpo-websocket`, the record and `socket { }` in tests, natively, interpreted and compiled, and in `jadpo dev` ([WebSockets](#websockets)). A socket's channel, `subscribe:`, `.received` and a refusal to hear it are [Channels](12-jobs-and-events.md#channels)' row. |
-| Sockets the client only listens on | Not built yet: a `WEBSOCKET` route with `subscribe:` and no `input:`, `toolchain.not_built_yet` ([What a WebSocket route holds](#what-a-websocket-route-holds)). |
+| Sockets the client only listens on | Built: a `WEBSOCKET` route with `subscribe:` and no `input:`, its `opened:` and `closed:`, a message holding `data` answered with a `failure`, `invalid_request`, OpenAPI's and the record's `channel` alone, and `.send` in a route test `semantic.request_invalid`; interpreted, compiled, in `jadpo dev` and on Workers ([What a WebSocket route holds](#what-a-websocket-route-holds)). |
 | WebSockets on Workers | Built: a SQLite-backed Durable Object for each channel's key, by name, holding its sockets with hibernation, the upgrade handed to it, `{"type":"ping"}` answered by its auto-response, the minute's checks and the silence closing from its alarm, `opened:` and `closed:` run in it, a channel's messages handed to it in `waitUntil` once the action commits, and the Wrangler file's `durable_objects` binding and `migrations` entry ([Where it runs](#where-it-runs)). |
 | Typed sockets in the TypeScript client | Built: `jadpo client ts` writes a socket for each `WEBSOCKET` route, typed by its input, its reply and its channel's message, which sends each message with an `id` and resolves with its reply or failure, calls back for each channel message, pings every 30 seconds and opens again after a drop, but not after 1008 ([OpenAPI, the record and the client](#openapi-the-record-and-the-client)). |
 | Actions as tools for agents | Built: a `tools` declaration serves actions and queries as MCP tools at `<prefix>/mcp`, signed in by OAuth tokens issued for the endpoint, with protected-resource metadata, self-registering clients and clients named by a metadata document, per-client limits and the `mcp.tool_called` log, interpreted and compiled ([Actions as tools for agents](#actions-as-tools-for-agents)). |

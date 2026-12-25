@@ -4089,12 +4089,15 @@ type LampCommand = Output {
 
 - **`message:`** is the type of each message, an `Output`, sent as a route
   sends its output, so field policy holds it to what every subscriber may
-  read ([Field restrictions](09-policy.md#field-restrictions)).
+  read ([What a message carries](#what-a-message-carries)).
 - **`key:`** splits the channel, so each socket hears only its own part:
   the commands for one lamp, not every lamp's. It is the `id` of an entity,
   `Lamp.id`, and then the right to hear a key is the right to read that
-  record. A channel without `key:` is one stream for every subscriber, or
-  in an app with a `tenant:`, one for each tenant.
+  record. A channel without `key:` is one stream for every subscriber.
+  In an app with a `tenant:`, every channel has a key, and one for a whole
+  tenant is keyed by the tenant's `id`, `key: Household.id`
+  ([A channel for each tenant](#a-channel-for-each-tenant)); one without a
+  key there is `channel.settings_invalid`.
 - **`wire_name:`** is the `type` a message carries to the client, as an
   event's is outside the app; without it, the domain and name,
   `devices.LampCommands`.
@@ -4161,6 +4164,335 @@ with who may subscribe, in the same kinds of entry as an action's line
 ([Who may subscribe to a channel](09-policy.md#who-may-subscribe-to-a-channel)).
 A channel that lets nobody in is `policy.channel_ungranted`.
 
+### A channel for each tenant
+
+In an app with a `tenant:`, a channel for a whole tenant is keyed by the
+tenant's `id`. A request has no tenant of its own, and someone may belong
+to several households, so a socket names the household it hears, and
+who may hear it is who may read that household: its members. A
+household's alerts:
+
+`domains/home/channels/household_alerts.jadpo`:
+
+```jadpo check project=household-alerts file=domains/home/channels/household_alerts.jadpo
+use home/entities { Household }
+use home/types { LampChanged }
+
+/// What every panel in one household shows.
+type HouseholdAlerts = Channel {
+    key: Household.id
+    message: LampChanged
+}
+```
+
+A panel on the wall only listens, so its route holds `subscribe:` and no
+`input:` ([What a WebSocket route holds](07-http.md#what-a-websocket-route-holds)):
+
+`domains/home/routes/panels.jadpo`:
+
+```jadpo check project=household-alerts file=domains/home/routes/panels.jadpo
+use home/entities { Household }
+use home/channels { HouseholdAlerts }
+
+/// Each household's panels.
+routes Panels {
+    prefix: /panels
+
+    /// A panel hears its household's alerts, and sends nothing.
+    WEBSOCKET /{household: Household.id} {
+        subscribe: HouseholdAlerts(household)
+    }
+}
+```
+
+`switch_lamp` sends to the household the lamp is in, by the lamp's own
+`household_id`:
+
+`domains/home/actions/switch_lamp.jadpo`:
+
+```jadpo check project=household-alerts file=domains/home/actions/switch_lamp.jadpo
+use home/entities { Lamp, LampNotFound }
+use home/types { LampChanged, LampSwitch }
+use home/channels { HouseholdAlerts }
+
+/// Turns a lamp on or off, and tells every panel in its household.
+action switch_lamp(lamp_id: Lamp.id, next_state: LampSwitch) fails LampNotFound -> Unit {
+    var lamp: Lamp = attempt Lamp.update(lamp_id) {
+        set: {
+            on: next_state.on
+        }
+    }
+    HouseholdAlerts.send(
+        lamp.household_id,
+        LampChanged {
+            name: lamp.name
+            on: lamp.on
+        }
+    )
+}
+```
+
+```jadpo check project=household-alerts file=app.jadpo hidden
+use home/entities { Member }
+
+application {}
+
+principal {
+    user: {
+        subject: Member.handle
+    }
+}
+```
+
+```jadpo check project=household-alerts file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "home_session"
+    }
+}
+```
+
+```jadpo check project=household-alerts file=policy.jadpo hidden
+use home/entities { Household }
+
+policy {
+    tenant: Household
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/types/handle.jadpo hidden
+/// What someone signs in as.
+type Handle = Text {
+    min_length: 3
+    max_length: 40
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/types/label.jadpo hidden
+/// A name a person gives something.
+type Label = Text {
+    min_length: 1
+    max_length: 80
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/types/household_role.jadpo hidden
+/// What someone may do in a household.
+type HouseholdRole = Enum {
+    owner
+    member
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/types/lamp_switch.jadpo hidden
+/// Whether a lamp should be on.
+type LampSwitch = Input {
+    on: Bool
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/types/lamp_changed.jadpo hidden
+use home/types { Label }
+
+/// A lamp turned on or off, as a panel shows it.
+type LampChanged = Output {
+    name: Label
+    on: Bool
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/entities/member.jadpo hidden
+use home/types { Handle }
+
+/// Someone who signs in.
+entity Member {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+        tenant: Tenancy.shared
+    }
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/entities/household.jadpo hidden
+use home/types { HouseholdRole, Label }
+
+/// A home: the tenant.
+entity Household {
+    id: Uuid
+    name: Label
+
+    policy: {
+        read: [HouseholdRole.owner, HouseholdRole.member]
+    }
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/entities/household_member.jadpo hidden
+use home/entities { Household, Member }
+use home/types { HouseholdRole }
+
+/// Someone who lives in a household.
+entity HouseholdMember {
+    id: Uuid
+    household_id: Household.id {
+        on_delete: OnDelete.cascade
+    }
+    member_id: Member.id {
+        on_delete: OnDelete.cascade
+    }
+    role: HouseholdRole
+
+    membership: {
+        scope: household_id
+        member: member_id
+        role: role
+    }
+
+    policy: {
+        create: [HouseholdRole.owner]
+        read: [HouseholdRole.owner, member_id]
+    }
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/entities/lamp.jadpo hidden migrate=initial
+use home/entities { Household }
+use home/types { HouseholdRole, Label }
+
+/// A household's lamp.
+entity Lamp {
+    id: Uuid
+    household_id: Household.id {
+        on_delete: OnDelete.cascade
+    }
+    name: Label
+    on: Bool
+
+    policy: {
+        create: [HouseholdRole.owner]
+        read: [HouseholdRole.owner, HouseholdRole.member]
+        update: [HouseholdRole.owner, HouseholdRole.member]
+    }
+}
+```
+
+A member's panel hears their own household's alerts, and nothing of
+another household's: a panel opened on a household its caller isn't a
+member of is refused, and hears nothing.
+
+`domains/home/routes/panels.test.jadpo`:
+
+```jadpo check project=household-alerts file=domains/home/routes/panels.test.jadpo
+use home/entities { Household, HouseholdMember, Lamp, Member }
+use home/types { HouseholdRole, LampChanged, LampSwitch }
+use home/actions { switch_lamp }
+
+test "a member's panel hears only their own household" {
+    var ann: Member = make.Member {
+        handle: "ann"
+    }
+    var bea: Member = make.Member {
+        handle: "bea"
+    }
+    var ann_home: Household = make.Household {
+        name: "Elm Street"
+    }
+    var bea_home: Household = make.Household {
+        name: "Flat 4"
+    }
+    var ann_lives: HouseholdMember = make.HouseholdMember {
+        household_id: ann_home.id
+        member_id: ann.id
+        role: HouseholdRole.member
+    }
+    var bea_lives: HouseholdMember = make.HouseholdMember {
+        household_id: bea_home.id
+        member_id: bea.id
+        role: HouseholdRole.member
+    }
+    assert ann_lives.household_id != bea_lives.household_id
+    var lamp: Lamp = make.Lamp {
+        household_id: ann_home.id
+        name: "Hall"
+        on: false
+    }
+    var ann_panel: TestSocket = socket {
+        path: "/panels/{household}"
+        params: {
+            household: ann_home.id
+        }
+        as: Principal.user(ann)
+    }
+    var bea_panel: TestSocket = socket {
+        path: "/panels/{household}"
+        params: {
+            household: bea_home.id
+        }
+        as: Principal.user(bea)
+    }
+    var bea_peeking: TestSocket = socket {
+        path: "/panels/{household}"
+        params: {
+            household: ann_home.id
+        }
+        as: Principal.user(bea)
+    }
+    attempt switch_lamp(
+        lamp.id,
+        LampSwitch {
+            on: true
+        }
+    )
+    assert ann_panel.received == [
+        LampChanged {
+            name: "Hall"
+            on: true
+        }
+    ]
+    assert bea_panel.received == []
+    assert bea_peeking.received == []
+}
+```
+
+A channel without a key in an app with a `tenant:` is
+`channel.settings_invalid`. A line under `channels:` narrows who hears a
+household's channel, such as `home.HouseholdAlerts:
+[HouseholdRole.owner]` for its owners alone, and still lets them hear
+only the household its key names ([Who may subscribe to a
+channel](09-policy.md#who-may-subscribe-to-a-channel)).
+
+### What a message carries
+
+A channel's message has one shape for every subscriber, as an output
+has for every caller, so what it carries, and what decided that it is
+sent, is held to what everyone who may subscribe at its key may read
+([What else shows a field](09-policy.md#what-else-shows-a-field)). A
+lamp's name goes to its household's panels, since every member may read
+it. A field only the household's owners may read, such as a lamp's
+pairing code, is `policy.output_field_unproved` where it is sent:
+
+```jadpo fragment
+// domains/home/actions/switch_lamp.jadpo
+HouseholdAlerts.send(
+    lamp.household_id,
+    LampChanged {
+        name: lamp.pairing_code
+        on: lamp.on
+    }
+)
+```
+
+A value given to an action that sends it is checked where the action is
+called, as one it stores is. Unlike a field copy, no acceptance lets a
+message carry more: send what only some may read on a channel only they
+may subscribe to.
+
 ### Channels in tests
 
 A route test opens a socket with `socket { path: }` and reads what it got
@@ -4192,14 +4524,6 @@ test "switching a lamp tells the lamp" {
 `assert sent` given anything but a channel and its key is
 `channel.send_invalid`, and so is a test socket's `.received` on a route
 that subscribes to nothing.
-
-Not built yet: a channel without a key in an app with a `tenant:`, which
-is `toolchain.not_built_yet` where it is declared, since a request has
-no tenant of its own to say which tenant's stream it hears; key it by
-the tenant's `id` instead, as `key: Household.id`. And holding a
-message's fields to what every subscriber may read: until then no check
-refuses a message field that someone who may subscribe can't read, so keep a
-message to what everyone who may hear it may read.
 
 ## Events from outside
 <!-- topic: events-from-outside -->
@@ -4874,9 +5198,7 @@ These limits may change once they have been measured on real runs.
 | `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Items that make outside calls](#items-that-make-outside-calls)). |
 | Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
 | Sending the metrics and the alerts' log events to a monitoring tool | Built: each schedule run and delivery a span of its own with its duration, lateness and failure, the tick's skipped ticks and queue, and each alert raised as a log event, sent by the `telemetry:` section once the tick or invocation has ended, natively and from a Worker's cron ([What is sent](16-built-in-services.md#what-is-sent)). |
-| Channels | Built: `type X = Channel { }` in `channels/` (`channel.settings_invalid`), `<Channel>.send` from an action (`channel.send_invalid`), kept in its boundary and sent once it commits, natively with PostgreSQL's `NOTIFY` in the action's transaction to every server of the deployable, a message past 8,000 bytes as a row the tick deletes after five minutes; `subscribe:`, who may hear by the key's record or `channels:`, asked as a socket opens, at each message and once a minute; `assert sent` and a test socket's `.received`; a `GET` that sends is `route.run_kind`; OpenAPI's and the record's `channel`, the permissions report's channels and the manifest's channel nodes; interpreted, compiled and in `jadpo dev` ([Channels](#channels)). Channels on Workers are [WebSockets](07-http.md#websockets)' row "WebSockets on Workers". |
-| A channel without a key in an app with a `tenant:` | Not built yet: one stream for each tenant, `toolchain.not_built_yet` where the channel is declared ([Channels](#channels)). |
-| A channel's message held to every subscriber's reads | Not built yet: `policy.output_field_unproved` for a field of a channel's message that someone who may subscribe can't read ([Channels](#channels)). |
+| Channels | Built: `type X = Channel { }` in `channels/` (`channel.settings_invalid`, which a channel without a key is in an app with a `tenant:`), `<Channel>.send` from an action (`channel.send_invalid`), kept in its boundary and sent once it commits, natively with PostgreSQL's `NOTIFY` in the action's transaction to every server of the deployable, a message past 8,000 bytes as a row the tick deletes after five minutes; `subscribe:`, who may hear by the key's record or `channels:`, asked as a socket opens, at each message and once a minute; a message held to what everyone who may subscribe may read (`policy.output_field_unproved`); `assert sent` and a test socket's `.received`; a `GET` that sends is `route.run_kind`; OpenAPI's and the record's `channel`, the permissions report's channels and the manifest's channel nodes; interpreted, compiled and in `jadpo dev` ([Channels](#channels)). Channels on Workers are [WebSockets](07-http.md#websockets)' row "WebSockets on Workers". |
 | Events from Matter devices | Not built yet: `receiving:` for a Matter connection, each report that changes an endpoint's state kept with its event in one transaction, its id from the device's data version, and the device events ([Matter devices](#matter-devices)). |
 | The console's timeline | Not built yet ([Debugging](17-debugging-and-review.md)). |
 

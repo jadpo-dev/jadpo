@@ -6,6 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
+autotests = false
 
 # A shared crate (docs/compiler-runtime.md §2.1): the tables jadpo-std
 # reads, each generated once from its source and committed, kept apart so
@@ -14,3 +15,7 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
