@@ -234,21 +234,7 @@ examples.
 
 - [x] **WS1 WebSocket routes, natively**: [WebSockets](language/07-http.md#websockets), [Sockets in a route test](language/07-http.md#sockets-in-a-route-test), [A WebSocket stays signed in](language/08-identity.md#a-websocket-stays-signed-in), and "WebSocket routes" in [compiler-runtime](compiler-runtime.md).
 - [x] **WS2 Channels**: [Channels](language/12-jobs-and-events.md#channels), [Who may subscribe to a channel](language/09-policy.md#who-may-subscribe-to-a-channel), [WebSockets](language/07-http.md#websockets), and "Channels" in [compiler-runtime](compiler-runtime.md).
-- [ ] **WS3 WebSockets on Workers** `opus · xhigh` after WS2: area 7,
-  "Where it runs"; area 14, "The Wrangler file". A SQLite-backed Durable
-  Object class exported from `worker.mjs` for a deployable serving a
-  `WEBSOCKET` route, one object for each channel's key, by name; the
-  upgrade handed to it and its sockets accepted with hibernation;
-  `{"type": "ping"}` answered by its auto-response; the minute's checks
-  and the silence closing from its alarm; `opened:` and `closed:` run in
-  the object; a send handed to the key's
-  object in `waitUntil` once the action commits; the `durable_objects`
-  binding and `migrations` entry, accepted by `wrangler deploy --dry-run`;
-  route tests under workerd. Check Cloudflare's documentation for how many
-  sockets one object holds and what a deploy does to them, and write both
-  on area 7's page. Done when WS1's and WS2's socket tests pass under
-  workerd.
-  Rows: area 7, "WebSockets on Workers".
+- [x] **WS3 WebSockets on Workers**: [Where it runs](language/07-http.md#where-it-runs), [The Wrangler file](language/14-tooling.md#the-wrangler-file), and "WebSockets on Workers" in [compiler-runtime](compiler-runtime.md).
 - [ ] **WS2b The rest of channels** `opus · xhigh` **needs a maintainer**
   after WS3, to decide what a channel without a key hears in an app with a
   `tenant:`, since a request has no tenant of its own, and what a client's

@@ -636,6 +636,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "writes a failing request's clock as its recording's `at`, as `jadpo dev` writes a kept request's, which `jadpo replay` reads back as the test's `clock:` (chunk E1b)",
     ),
     (
+        "crates/jadpo-runtime/src/socket/kept.rs",
+        "keeps a socket's caller with it through a Durable Object's hibernation, each value tagged with its variant as the runtime holds it, and reads it back only into the runtime, never sending, storing or showing it as its type (chunk WS3)",
+    ),
+    (
         "crates/jadpo-cli/src/trace.rs",
         "writes when a request was answered into its timeline, a report read by people and never read back as data (chunk E0)",
     ),

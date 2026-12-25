@@ -428,9 +428,10 @@ fn a_test_socket_is_opened_on_a_socket_and_sent_what_it_receives() {
     );
 }
 
-/// A Worker holds a socket in a Durable Object, which is WS3's.
+/// A Worker holds each socket in a Durable Object (chunk WS3): a socket
+/// route served on Workers checks as natively.
 #[test]
-fn a_socket_on_workers_isnt_built_yet() {
+fn a_socket_on_workers_checks() {
     let app = APP.1.replace(
         "application {}",
         "application {\n    deployables: {\n        edge: {\n            serves: [main]\n            target: Target.wasm\n        }\n    }\n}",
@@ -439,10 +440,5 @@ fn a_socket_on_workers_isnt_built_yet() {
         .into_iter()
         .filter(|problem| problem.contains("toolchain.not_built_yet"))
         .collect();
-    assert_eq!(
-        found,
-        [format!(
-            "{ROUTE_PATH} toolchain.not_built_yet: `WEBSOCKET /lamps/{{lamp}}/live` isn't built yet on Workers"
-        )]
-    );
+    assert_eq!(found, Vec::<String>::new());
 }

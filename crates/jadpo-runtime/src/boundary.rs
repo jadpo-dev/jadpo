@@ -1156,8 +1156,10 @@ pub(crate) async fn seal(ctx: &mut Ctx<'_>, outbox: Option<&str>) -> Result<(), 
     }
     // What it sent to channels goes with `NOTIFY` in the same transaction,
     // so it goes only if the action commits (area 7, "Where it runs";
-    // chunk WS2). A store that speaks SQLite has no `NOTIFY`: there a
-    // channel's sockets are Workers' (chunk WS3).
+    // chunk WS2), to every native server of the app on the store. A store
+    // that speaks SQLite has no `NOTIFY`. A Worker also hands each message
+    // to its key's Durable Object once the action commits
+    // (`Host::channel_sent`, chunk WS3).
     let sends = ctx
         .boundary()
         .map(|boundary| boundary.sends.clone())

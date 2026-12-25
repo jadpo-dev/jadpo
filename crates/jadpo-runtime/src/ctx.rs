@@ -2413,8 +2413,13 @@ impl<'p> Ctx<'p> {
         }
     }
 
-    /// Keeps, in a test, what a step that committed sent (chunk WS2).
+    /// What a step that committed sent: handed to the host, which on
+    /// Workers takes each message to its channel's key's Durable Object
+    /// (chunk WS3), and kept in a test (chunk WS2).
     pub(crate) fn note_sent(&mut self, sent: Vec<crate::channel::Sent>) {
+        if !sent.is_empty() {
+            self.host().channel_sent(&sent);
+        }
         if cfg!(feature = "testing") {
             self.sent.extend(sent);
         }

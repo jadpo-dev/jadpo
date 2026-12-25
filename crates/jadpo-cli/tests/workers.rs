@@ -62,6 +62,8 @@ mod s3;
 /// A sealed field and its key's rotation (chunk P9).
 mod sealed;
 mod sends;
+/// WebSockets held in Durable Objects (chunk WS3).
+mod sockets;
 /// Telemetry, and while the collector is down (chunks O1 and O6).
 mod telemetry;
 
@@ -403,6 +405,51 @@ impl Workerd {
                 producer["binding"].as_str().expect("a producer's binding"),
             ));
         }
+        // A Worker serving a `WEBSOCKET` route holds its sockets in the
+        // Durable Object class its shim exports, SQLite-backed (chunk
+        // WS3): workerd keeps each object's storage on this machine's
+        // disk, in the test's folder.
+        let mut objects = String::new();
+        for object in wrangler["durable_objects"]["bindings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let class = object["class_name"].as_str().expect("a class");
+            let sqlite = wrangler["migrations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|migration| {
+                    migration["new_sqlite_classes"]
+                        .as_array()
+                        .is_some_and(|classes| classes.iter().any(|named| named == class))
+                });
+            assert!(sqlite, "{class} isn't created SQLite-backed: {wrangler}");
+            if objects.is_empty() {
+                let disk = dir.join("objects");
+                fs::create_dir_all(&disk).expect("the objects' disk");
+                services.push(format!(
+                    "(name = \"objects\", disk = (path = \"{}\", writable = true)),",
+                    disk.display()
+                ));
+            }
+            objects.push_str(&format!(
+                "(className = \"{class}\", uniqueKey = \"jadpo-test-{class}\", enableSql = true), "
+            ));
+            bindings.push(format!(
+                "(name = \"{}\", durableObjectNamespace = \"{class}\")",
+                object["name"].as_str().expect("a binding's name"),
+            ));
+        }
+        let objects = if objects.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\x20 durableObjectNamespaces = [{}],\n\x20 durableObjectStorage = (localDisk = \"objects\"),\n",
+                objects.trim_end_matches(", ")
+            )
+        };
         let date = wrangler["compatibility_date"].as_str().expect("a date");
         fs::write(dir.join("cron.mjs"), CRON).expect("the cron");
         fs::write(
@@ -426,6 +473,7 @@ impl Workerd {
                  \x20 modules = [{}],\n\
                  \x20 compatibilityDate = \"{date}\",\n\
                  \x20 bindings = [{}],\n\
+                 {objects}\
                  \x20 globalOutbound = \"machine\",\n\
                  );\n\n\
                  const cron :Workerd.Worker = (\n\
