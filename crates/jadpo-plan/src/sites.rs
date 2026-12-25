@@ -1161,6 +1161,9 @@ impl Decoder<'_> {
                 | Callee::AdvanceClock
                 | Callee::SocketSend
                 | Callee::SocketClose
+                | Callee::SocketReceived
+                | Callee::ChannelSend { .. }
+                | Callee::ChannelSent { .. }
                 | Callee::Translation(_)
                 | Callee::Escape
                 | Callee::Telemetry(_)

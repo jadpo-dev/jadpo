@@ -1364,6 +1364,31 @@ impl Emitter<'_> {
                     #ran
                 })
             }
+            // A channel's send, a test's `assert sent` and a test socket's
+            // `.received` (area 12, "Channels"; chunk WS2).
+            Callee::ChannelSend { channel } | Callee::ChannelSent { channel } => {
+                let (lets, names) = self.arguments(args, id);
+                let key = text(channel.as_str());
+                let at = number(id.0);
+                let ran = if matches!(callee, Callee::ChannelSend { .. }) {
+                    self.tri(quote!(rt::channel_send(cx, p, #key, &[#(#names),*], #at)))
+                } else {
+                    self.tri(quote!(rt::channel_sent(cx, p, #key, &[#(#names),*], #at)))
+                };
+                quote!({
+                    #(#lets)*
+                    #ran
+                })
+            }
+            Callee::SocketReceived => {
+                let (lets, names) = self.arguments(args, id);
+                let at = number(id.0);
+                let ran = self.tri(quote!(rt::socket_received(cx, p, &[#(#names),*], #at)));
+                quote!({
+                    #(#lets)*
+                    #ran
+                })
+            }
             Callee::Escape => {
                 let [Some(arg)] = args else {
                     let defect = self.defect("an escape of nothing", id);

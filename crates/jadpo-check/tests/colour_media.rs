@@ -155,25 +155,25 @@ fn literals_are_checked_by_their_standards() {
 fn an_application_s_own_colour_is_the_standard_one() {
     let declared = |fields: &str| {
         rules(&format!(
-            "type Channel = Int {{\n    min: 0\n    max: 255\n}}\n\ntype BrandColour = Object {{\n{fields}}}\n"
+            "type Level = Int {{\n    min: 0\n    max: 255\n}}\n\ntype BrandColour = Object {{\n{fields}}}\n"
         ))
     };
     assert_eq!(
-        declared("    red: Channel\n    green: Channel\n    blue: Channel\n    alpha: Channel\n"),
+        declared("    red: Level\n    green: Level\n    blue: Level\n    alpha: Level\n"),
         ["type.standard_exists"]
     );
     assert_eq!(
-        declared("    r: Channel\n    g: Channel\n    b: Channel\n"),
+        declared("    r: Level\n    g: Level\n    b: Level\n"),
         ["type.standard_exists"],
         "the alpha is optional, the initials common names"
     );
     assert_eq!(
-        declared("    red: Channel\n    green: Channel\n"),
+        declared("    red: Level\n    green: Level\n"),
         NONE,
         "two channels aren't a colour"
     );
     assert_eq!(
-        declared("    red: Channel\n    green: Channel\n    blue: Channel\n    name: Wire\n"),
+        declared("    red: Level\n    green: Level\n    blue: Level\n    name: Wire\n"),
         NONE,
         "another field makes it something else"
     );

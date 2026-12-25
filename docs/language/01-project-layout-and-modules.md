@@ -545,6 +545,7 @@ to be revisited if a folder in a real application passes about 60 files.
 | `schedules/` | Time triggers: when to run which action | |
 | `events/` | Event definitions | |
 | `subscribers/` | Event triggers, including long-running coordination | |
+| `channels/` | One `type X = Channel { }` per file: the messages sent to the clients holding a WebSocket open | [Channels](12-jobs-and-events.md#channels) |
 | (none) | Outside APIs are provider packages: connections in `app.jadpo`, installed packages in the root `packages/`, pinned in `jadpo.lock`, and the app's own in `shared/providers/` | [External services](11-integrations.md); there is no `integrations/` folder and no `integration` keyword |
 | `emails/` | Email types and their templates, one email per name (`welcome_email.jadpo`, `welcome_email.html`, `welcome_email.txt`), and the domain's own email partials, laid out the same way | [Email](16-built-in-services.md#email) |
 | `translations/` | One `type X = Message` per file; one `translations { }` language file per locale, named after it (`de_de.jadpo`), wording the domain's messages, failures, enums and email subjects; and the generated, committed `sources.jadpo_record` ([Review and records](18-records-and-manifest.md)) | [Translations as messages](10-configuration-and-time.md#translations-as-messages); a message a second domain uses goes in `shared/translations/`. A language file is named after its locale, not after its `translations { }` |

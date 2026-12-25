@@ -81,6 +81,7 @@ pub enum SyntaxKind {
     RESOURCE_KW,
     RULE_KW,
     SEED_KW,
+    SENT_KW,
     TEST_KW,
     TOOLS_KW,
     USE_KW,
@@ -201,7 +202,7 @@ pub enum SyntaxKind {
 
 use self::SyntaxKind::*;
 
-const ALL: [SyntaxKind; 191] = [
+const ALL: [SyntaxKind; 192] = [
     EOF,
     L_BRACE,
     R_BRACE,
@@ -277,6 +278,7 @@ const ALL: [SyntaxKind; 191] = [
     RESOURCE_KW,
     RULE_KW,
     SEED_KW,
+    SENT_KW,
     TEST_KW,
     TOOLS_KW,
     USE_KW,
@@ -536,6 +538,7 @@ impl SyntaxKind {
             "resource" => RESOURCE_KW,
             "rule" => RULE_KW,
             "seed" => SEED_KW,
+            "sent" => SENT_KW,
             "test" => TEST_KW,
             "tools" => TOOLS_KW,
             "use" => USE_KW,
@@ -621,6 +624,7 @@ impl SyntaxKind {
             RESOURCE_KW => "resource",
             RULE_KW => "rule",
             SEED_KW => "seed",
+            SENT_KW => "sent",
             TEST_KW => "test",
             TOOLS_KW => "tools",
             USE_KW => "use",
@@ -707,6 +711,7 @@ macro_rules! T {
     [resource] => { $crate::SyntaxKind::RESOURCE_KW };
     [rule] => { $crate::SyntaxKind::RULE_KW };
     [seed] => { $crate::SyntaxKind::SEED_KW };
+    [sent] => { $crate::SyntaxKind::SENT_KW };
     [test] => { $crate::SyntaxKind::TEST_KW };
     [tools] => { $crate::SyntaxKind::TOOLS_KW };
     [use] => { $crate::SyntaxKind::USE_KW };

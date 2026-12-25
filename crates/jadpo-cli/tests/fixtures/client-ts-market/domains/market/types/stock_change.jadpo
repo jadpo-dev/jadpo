@@ -1,0 +1,6 @@
+use market/types { Stock }
+
+/// A stall's stock, counted again.
+type StockChange = Output {
+    stock: Stock
+}

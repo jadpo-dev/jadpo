@@ -3997,6 +3997,16 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
                 .insert(system.table.to_string(), columns::system_table(system));
         }
     }
+    // A channel's message too long for `NOTIFY` is kept beside the store
+    // its action sends it from (area 7, "Where it runs"; chunk WS2).
+    for store in crate::channels::sending_stores(db, project) {
+        if let Some(found) = schema.stores.get_mut(store) {
+            found.tables.insert(
+                system::CHANNEL_MESSAGES.table.to_string(),
+                columns::system_table(&system::CHANNEL_MESSAGES),
+            );
+        }
+    }
     // The record of which files a store's records hold, beside the
     // records whose `File` fields hold them (area 16, "Deleting and
     // erasing"; chunk B3).

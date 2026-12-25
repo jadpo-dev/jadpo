@@ -494,7 +494,10 @@ fn directions(entries: &[Entry]) -> Directions<'_> {
                 let line = member.line.as_str();
                 if let Some(input) = line.strip_prefix("input ") {
                     sent.extend(names_in(input, &types));
-                } else if let Some(output) = line.strip_prefix("output ") {
+                } else if let Some(output) = line
+                    .strip_prefix("output ")
+                    .or_else(|| line.strip_prefix("channel "))
+                {
                     read.extend(names_in(output, &types));
                 }
             }

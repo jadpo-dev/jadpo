@@ -181,14 +181,16 @@ fn serve(mut stream: TcpStream, state: &Arc<Mutex<State>>) {
         answer.push_str(&format!("Sec-WebSocket-Protocol: {protocol}\r\n"));
     }
     answer.push_str("\r\n");
-    if stream.write_all(answer.as_bytes()).is_err() {
-        return;
-    }
+    // Counted before the 101 goes out, so a client that has heard the
+    // socket open always sees it counted.
     {
         let mut state = state.lock().expect("state");
         state.connections += 1;
         state.outgoing.clear();
         state.drop_now = false;
+    }
+    if stream.write_all(answer.as_bytes()).is_err() {
+        return;
     }
     stream
         .set_read_timeout(Some(Duration::from_millis(10)))

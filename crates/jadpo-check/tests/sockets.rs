@@ -340,21 +340,6 @@ fn opened_and_closed_are_actions_that_take_no_message() {
     }
 }
 
-/// `subscribe:` is WS2's.
-#[test]
-fn a_channel_isnt_built_yet() {
-    let found = problems(&[(
-        ROUTE_PATH,
-        &route(&format!("        subscribe: lamp_changes\n{SOCKET}")),
-    )]);
-    assert_eq!(
-        found,
-        [format!(
-            "{ROUTE_PATH} toolchain.not_built_yet: `WEBSOCKET /lamps/{{lamp}}/live`'s `subscribe:` isn't built yet"
-        )]
-    );
-}
-
 /// A socket's upgrade is a `GET`, so a `GET` of the same path overlaps it.
 #[test]
 fn a_get_of_a_sockets_path_overlaps_it() {

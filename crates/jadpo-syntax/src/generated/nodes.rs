@@ -2724,6 +2724,9 @@ impl AssertStmt {
     pub fn emitted_kw_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, EMITTED_KW)
     }
+    pub fn sent_kw_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SENT_KW)
+    }
     pub fn expr(&self) -> Option<Expr> {
         support::child(&self.syntax)
     }

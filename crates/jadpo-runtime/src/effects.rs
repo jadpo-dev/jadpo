@@ -55,6 +55,18 @@ pub enum Effect<'s> {
     /// `emit` of an event of the type whose identity key is `event`
     /// (area 12), given the event's value.
     Emit { event: &'s str },
+    /// `<Channel>.send` to the channel whose type's identity key is
+    /// `channel` (area 12, "Sending to a channel"; chunk WS2), given its
+    /// key, for a channel with one, then the message.
+    Send { channel: &'s str },
+    /// `assert sent <Channel>(key)` in a test (area 12, "Channels in
+    /// tests"; chunk WS2): whether a committed step sent to the channel
+    /// whose type's identity key is `channel` at that key, given the key,
+    /// for a channel with one, then the message compared, when it is.
+    Sent { channel: &'s str },
+    /// `.received` on a route test's socket (area 7, "Sockets in a route
+    /// test"): every message of its channel it heard, given the socket.
+    Received,
     /// `email.sent` in a test (area 16; chunk 7.3c): every email the test
     /// sent, as the email connection's fake caught it.
     SentEmails,
@@ -235,6 +247,34 @@ pub fn run(
             };
             emit(ctx, effects, event, value.clone()).map(|()| Value::Unit)
         }
+        Effect::Send { channel } => send(ctx, effects, channel, values).map(|()| Value::Unit),
+        Effect::Sent { channel } => {
+            let Some(plan) = effects.events.channels.keyed(channel) else {
+                return Err(defect("a channel the plan didn't number"));
+            };
+            let (key, compared) = match (plan.keyed, values) {
+                (true, [key]) => (crate::channel::key_text(key), None),
+                (true, [key, compared]) => (crate::channel::key_text(key), Some(compared)),
+                (false, []) => (Some(String::new()), None),
+                (false, [compared]) => (Some(String::new()), Some(compared)),
+                _ => return Err(defect("an `assert sent` without its key")),
+            };
+            Ok(Value::Bool(ctx.sent().iter().any(|sent| {
+                sent.key == plan.key
+                    && key.as_deref() == Some(sent.to.as_str())
+                    && compared.is_none_or(|compared| *compared == sent.value)
+            })))
+        }
+        Effect::Received => {
+            let id = match values {
+                [Value::Record(socket)] => match socket.get("id") {
+                    Some(Value::Text(id)) => id.to_string(),
+                    _ => String::new(),
+                },
+                _ => String::new(),
+            };
+            Ok(Value::list(ctx.test_heard(&id)))
+        }
         // JSON in memory runs with the codec the plan numbers for its call
         // (area 19, "Data formats").
         Effect::Std {
@@ -408,6 +448,53 @@ fn emit(
         EmitRefused::OutsideAction => defect("an `emit` outside an action"),
         EmitRefused::TooMany => defect("more than 1,000 events emitted by one action"),
         EmitRefused::TooLarge => defect("an event past 64 KB"),
+    })
+}
+
+/// `<Channel>.send(key, message)` (area 12, "Sending to a channel"; chunk
+/// WS2): the message written as its type's JSON, in its frame with an id
+/// of its own, kept in the running action's boundary to go once it
+/// commits; refused outside an action, and past one action's limits.
+fn send(
+    ctx: &mut Ctx<'_>,
+    effects: &Effects<'_>,
+    channel: &str,
+    values: &[Value],
+) -> Result<(), Refused> {
+    let Some(plan) = effects.events.channels.keyed(channel) else {
+        return Err(defect("a channel the plan didn't number"));
+    };
+    let (to, message) = match (plan.keyed, values) {
+        (true, [key, message]) => match crate::channel::key_text(key) {
+            Some(to) => (to, message),
+            None => return Err(defect("a channel's key that isn't an `id`")),
+        },
+        (false, [message]) => (String::new(), message),
+        _ => return Err(defect("a send without its key or its message")),
+    };
+    let data = match effects.json.write(plan.message, message) {
+        Ok(SqlValue::Json(text)) => text,
+        Ok(_) => return Err(defect("a channel's message with no JSON")),
+        Err(why) => return Err(Refused::Defect(why)),
+    };
+    let Some(id) = ctx.new_id() else {
+        return Err(defect("no random bytes for a channel message's id"));
+    };
+    let frame = crate::channel::frame(plan, &crate::uuid_text(&id), &data);
+    if frame.len() > crate::channel::MAX_FRAME_BYTES {
+        return Err(defect("a channel's message past 64 KiB"));
+    }
+    let sent = crate::channel::Sent {
+        key: plan.key.clone(),
+        channel: plan.name.clone(),
+        to,
+        frame,
+        value: message.clone(),
+    };
+    ctx.send(sent).map_err(|refused| match refused {
+        EmitRefused::OutsideAction => defect("a channel's send outside an action"),
+        EmitRefused::TooMany => defect("more than 1,000 messages sent by one action"),
+        EmitRefused::TooLarge => defect("a channel's message past 64 KiB"),
     })
 }
 

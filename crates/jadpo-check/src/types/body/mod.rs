@@ -1620,6 +1620,10 @@ impl Body<'_> {
                     if let Some(expr) = assert.expr() {
                         self.assert_emitted(&expr);
                     }
+                } else if assert.sent_kw_token().is_some() {
+                    if let Some(expr) = assert.expr() {
+                        self.assert_sent(&expr);
+                    }
                 } else if let Some(expr) = assert.expr() {
                     self.infer(&expr);
                 }

@@ -283,6 +283,13 @@ impl Decls<'_> {
                         .push(super::formats::not_a_value(first, span, true));
                     return false;
                 }
+                if names.len() == 1
+                    && let Some(Def::Channel) = self.table.def(first)
+                {
+                    let span = self.span(&head);
+                    self.out.push(crate::channels::not_a_type(first, span));
+                    return false;
+                }
                 if names.len() == 1 {
                     let arity = match container_arity(first) {
                         Some(arity) => Some(arity),
@@ -521,6 +528,8 @@ impl Decls<'_> {
                 }
             }
             ShapeKind::Format { .. } => self.format_decl(decl, &shape.name),
+            // Read and checked with the other channels (`crate::channels`).
+            ShapeKind::Channel { .. } => {}
             ShapeKind::Enum { variants } => {
                 if variants.is_empty() {
                     let span = decl

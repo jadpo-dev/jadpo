@@ -1482,6 +1482,63 @@ fn a_deployable_counts_a_routes_own_limit_as_dev_does() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// Channels on a native deployable (area 12, "Channels"; chunk WS2): two
+/// servers of one compiled deployable on one database, a lamp's socket
+/// held by one and its commands switched on the other, do what `jadpo dev`
+/// does in `channels.rs`: the command reaches that lamp's socket only, a
+/// switch that rolled back sends nothing, a command too long for `NOTIFY`
+/// comes from its row, another hub is refused the socket and a hub that
+/// gives its lamp away has the socket closed with 1008 within a minute.
+#[test]
+fn two_servers_on_one_database_send_a_lamp_its_commands() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/channels");
+    let mut files = super::channels::files(super::channels::NATIVE_APPLICATION);
+    files.push(("config.jadpo", super::sockets::NATIVE_CONFIG.to_string()));
+    super::sockets::write_at(&root, &files);
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let binary = root.join("build/target/app/app");
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("channels").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let mut servers = Vec::new();
+    for _ in 0..2 {
+        let (child, lines) = start(
+            &binary,
+            &[
+                ("DATABASE_URL", url.as_str()),
+                ("HOST", "127.0.0.1"),
+                ("PORT", "0"),
+            ],
+        );
+        let started = next(&lines, 60);
+        assert_eq!(started["event"], "runtime.started", "{started}");
+        let address = started["address"]
+            .as_str()
+            .expect("its address")
+            .to_string();
+        servers.push((child, address));
+    }
+    super::channels::lamps_hear_their_commands(&servers[0].1, &servers[1].1);
+    for (mut child, _) in servers {
+        let stopped = Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status()
+            .expect("kill runs");
+        assert!(stopped.success());
+        assert_eq!(ended(&mut child, 30), Some(0));
+    }
+}
+
 /// WebSocket routes on a native deployable (area 7, "WebSockets"; chunk
 /// WS1): compiled, the hubs of `sockets.rs` do what they do on `jadpo
 /// dev`, a device signing in with its key, its report answered, its

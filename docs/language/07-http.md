@@ -1639,7 +1639,7 @@ online while the socket is open.
 
 `domains/devices/routes/lamps.jadpo`:
 
-```jadpo fragment
+```jadpo check project=lamp-commands file=domains/devices/routes/lamps.jadpo
 use devices/entities { Lamp }
 use devices/types { LampReport }
 use devices/actions { mark_offline, mark_online, record_report }
@@ -1663,7 +1663,7 @@ routes Lamps {
 
 `domains/devices/channels/lamp_commands.jadpo`:
 
-```jadpo fragment
+```jadpo check project=lamp-commands file=domains/devices/channels/lamp_commands.jadpo
 use devices/entities { Lamp }
 use devices/types { LampCommand }
 
@@ -1676,34 +1676,34 @@ type LampCommands = Channel {
 
 `domains/devices/actions/switch_lamp.jadpo`:
 
-```jadpo fragment
-use devices/entities { Lamp }
+```jadpo check project=lamp-commands file=domains/devices/actions/switch_lamp.jadpo
+use devices/entities { Lamp, LampNotFound }
 use devices/types { LampCommand }
 use devices/channels { LampCommands }
 
 /// Turns a lamp on or off, and tells the lamp.
-action switch_lamp(lamp_id: Lamp.id, on: Bool) -> Unit {
-    var lamp: Lamp = Lamp.update(lamp_id) {
+action switch_lamp(lamp_id: Lamp.id, next_state: LampCommand) fails LampNotFound -> Unit {
+    var lamp: Lamp = attempt Lamp.update(lamp_id) {
         set: {
-            wanted_on: on
+            wanted_on: next_state.on
         }
     }
-    LampCommands.send(lamp.id, LampCommand { on: on })
+    LampCommands.send(lamp.id, next_state)
 }
 ```
 
 `domains/devices/actions/mark_online.jadpo`:
 
-```jadpo fragment
-use devices/entities { Lamp }
+```jadpo check project=lamp-commands file=domains/devices/actions/mark_online.jadpo
+use devices/entities { Lamp, LampNotFound }
 
 /// Marks a lamp connected, through the socket it just opened.
-action mark_online(lamp_id: Lamp.id, socket_id: SocketId) -> Unit {
-    var lamp: Lamp = Lamp.update(lamp_id) {
+action mark_online(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> Unit {
+    attempt Lamp.update(lamp_id) {
         set: {
             online: true
             socket_id: socket_id
-            last_seen: clock.now
+            reported_at: clock.now
         }
     }
 }
@@ -1711,14 +1711,14 @@ action mark_online(lamp_id: Lamp.id, socket_id: SocketId) -> Unit {
 
 `domains/devices/actions/mark_offline.jadpo`:
 
-```jadpo fragment
-use devices/entities { Lamp }
+```jadpo check project=lamp-commands file=domains/devices/actions/mark_offline.jadpo
+use devices/entities { Lamp, LampNotFound }
 
 /// Marks a lamp gone, unless it has opened a newer socket since.
 action mark_offline(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound -> Unit {
     var lamp: Lamp = attempt Lamp.get(lamp_id)
     if (lamp.socket_id == socket_id) {
-        Lamp.update(lamp) {
+        attempt Lamp.update(lamp.id) {
             set: {
                 online: false
             }
@@ -1727,12 +1727,106 @@ action mark_offline(lamp_id: Lamp.id, socket_id: SocketId) fails LampNotFound ->
 }
 ```
 
-`Lamp` is an entity, with `online: Bool`, `socket_id: SocketId?` and
-`last_seen: Instant`; `LampReport` is an `Input` and `LampCommand` an
-`Output`, all your app's own; `Channel` is built in. `switch_lamp` runs
-from any route, schedule or subscriber, and once its change commits,
-every lamp socket subscribed to `LampCommands` for that lamp gets the
-command. `record_report` sets `last_seen` too.
+```jadpo check project=lamp-commands file=app.jadpo hidden
+use devices/entities { Hub }
+
+application {}
+
+principal {
+    service: {
+        subject: Hub.name
+    }
+}
+```
+
+```jadpo check project=lamp-commands file=authentication.jadpo hidden
+authentication {
+    service_key: {}
+}
+```
+
+```jadpo check project=lamp-commands file=domains/devices/types/hub_name.jadpo hidden
+/// What a hub is called.
+type HubName = Text {
+    min_length: 1
+    max_length: 60
+}
+```
+
+```jadpo check project=lamp-commands file=domains/devices/entities/hub.jadpo hidden
+use devices/types { HubName }
+
+/// A home's hub, which signs in with its key.
+entity Hub {
+    id: Uuid
+    name: HubName {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+    }
+}
+```
+
+```jadpo check project=lamp-commands file=domains/devices/entities/lamp.jadpo hidden
+use devices/entities { Hub }
+
+/// A lamp: whether it should be on, and whether it is connected.
+entity Lamp {
+    id: Uuid
+    hub_id: Hub.id {
+        on_delete: OnDelete.cascade
+    }
+    wanted_on: Bool
+    online: Bool
+    socket_id: SocketId?
+    reported_at: Instant
+
+    policy: {
+        create: [hub_id]
+        read: [hub_id]
+        update: [hub_id]
+    }
+}
+```
+
+```jadpo check project=lamp-commands file=domains/devices/types/lamp_report.jadpo hidden
+/// What a lamp reports.
+type LampReport = Input {
+    on: Bool
+}
+```
+
+```jadpo check project=lamp-commands file=domains/devices/types/lamp_command.jadpo hidden
+/// What a lamp is told to do.
+type LampCommand = Output {
+    on: Bool
+}
+```
+
+```jadpo check project=lamp-commands file=domains/devices/actions/record_report.jadpo hidden migrate=initial
+use devices/entities { Lamp, LampNotFound }
+use devices/types { LampReport }
+
+/// Keeps when a lamp last reported.
+action record_report(lamp_id: Lamp.id, input: LampReport) fails LampNotFound -> Unit {
+    attempt Lamp.update(lamp_id) {
+        set: {
+            online: true
+            reported_at: clock.now
+        }
+    }
+}
+```
+
+`Lamp` is an entity, with `wanted_on: Bool`, `online: Bool`,
+`socket_id: SocketId?` and `reported_at: Instant`; `LampReport` is an
+`Input` and `LampCommand` an `Output`, all your app's own; `Channel` is
+built in. `switch_lamp` runs from any route, schedule or subscriber, and
+once its change commits, every lamp socket subscribed to `LampCommands`
+for that lamp gets the command. `record_report` sets `reported_at`.
 
 ### What a WebSocket route holds
 
@@ -1831,7 +1925,7 @@ isn't, until the client comes back:
   silence, up to 90 seconds later. Keep the socket's id in `opened:`, and
   have `closed:` change the record only while it still holds that id, as
   `mark_offline` does.
-- **Where it must be certain, check `last_seen`.** An app that must know a
+- **Where it must be certain, check `reported_at`.** An app that must know a
   device is there, before it shows it as reachable or relies on a command
   arriving, also asks when it last heard from it: a lamp that reports
   every minute and hasn't for two is gone, whatever `online` says.
@@ -1972,7 +2066,12 @@ reconnects, from a query, so keep them as records.
   ([Breaking changes](#breaking-changes)).
 - **[`jadpo client ts`](#a-typescript-client)** writes a typed socket for
   each route, which opens it, sends a message and resolves with its reply,
-  calls back for each channel message, sends the pings and reconnects.
+  calls back for each channel message, sends the pings and reconnects,
+  waiting longer after each failed try. A browser's WebSocket sends no
+  `Authorization`, so there it signs in with the session's cookie;
+  elsewhere a token goes as a header, which Bun's and Node's WebSocket
+  send. A socket closed with 1008 isn't opened again, since its caller
+  may no longer hold it.
 
 ## Sockets in a route test
 <!-- topic: websocket-route-tests -->
@@ -2229,11 +2328,56 @@ test "a socket nobody signed in to is refused" {
 }
 ```
 
-Not built yet: channels, so `subscribe:`, `.received` and `assert sent`,
-and sockets on Workers, which are `toolchain.not_built_yet` where they are
-written, and the typed sockets of `jadpo client ts`, which leaves a
-`WEBSOCKET` route out of the client it writes. Until then a device polls a
-`GET` route for its commands.
+A socket whose route subscribes to a channel lists what it heard in
+`.received`. In the lamps of [WebSockets](#websockets), a lamp's socket
+hears the command `switch_lamp` sends it, and another lamp's socket
+hears nothing:
+
+```jadpo check project=lamp-commands file=domains/devices/routes/lamps.test.jadpo
+use devices/entities { Hub, Lamp }
+use devices/types { LampCommand }
+use devices/actions { switch_lamp }
+
+test "a lamp's socket hears its own commands" {
+    var hub: Hub = make.Hub {
+        name: "Hallway"
+    }
+    var lamp: Lamp = make.Lamp {
+        hub_id: hub.id
+        wanted_on: false
+        online: false
+    }
+    var other: Lamp = make.Lamp {
+        hub_id: hub.id
+        wanted_on: false
+        online: false
+    }
+    var live: TestSocket = socket {
+        path: "/lamps/{lamp}/live"
+        params: {
+            lamp: lamp.id
+        }
+        as: Principal.service(hub)
+    }
+    var next_door: TestSocket = socket {
+        path: "/lamps/{lamp}/live"
+        params: {
+            lamp: other.id
+        }
+        as: Principal.service(hub)
+    }
+    var next_state: LampCommand = LampCommand {
+        on: true
+    }
+    attempt switch_lamp(lamp.id, next_state)
+    assert live.received == [next_state]
+    assert next_door.received == []
+}
+```
+
+Not built yet: sockets on Workers, which are `toolchain.not_built_yet`
+where they are written, and a route the client only listens on, with
+`subscribe:` and no `input:`, which is `toolchain.not_built_yet` too.
 
 ## Health
 <!-- topic: health -->
@@ -3606,9 +3750,10 @@ where an app uses it.
 | The `Jadpo-Revision` header | Built: each successful write of an app with a cache answers with its revision as a header and a cookie, which a later read sends back to skip what a cache kept before it ([Write revisions](#write-revisions)). |
 | Calls from another origin | Built: an API's `allowed_origins:` lists `Url` settings and fixed origins of other schemes; the runtime answers a listed origin's requests and preflights with CORS headers, never `*`, sends `Vary: Origin` on every response of such an API, accepts a listed origin's cookie writes and sends it the session's CSRF token, natively and on Workers ([Calls from another origin](#calls-from-another-origin)). |
 | A TypeScript client | Built: `jadpo client ts` writes a client from an API's document, and `jadpo check` finds one in the same repository out of date or edited ([A TypeScript client](#a-typescript-client)). Ids aren't typed per entity: every id is a `string`. |
-| WebSocket routes | Built: `WEBSOCKET` entries, their checks (`route.websocket_invalid`), the upgrade signed in and held to policy, each message's action and its reply or failure, the `opened:` and `closed:` actions, repeats by `id`, the checks each minute, the limits and close codes, the drain, OpenAPI's `x-jadpo-websocket`, the record and `socket { }` in tests, natively, interpreted and compiled, and in `jadpo dev` ([WebSockets](#websockets)). A socket's channel, `subscribe:`, is [Channels](12-jobs-and-events.md#channels)' row. |
+| WebSocket routes | Built: `WEBSOCKET` entries, their checks (`route.websocket_invalid`), the upgrade signed in and held to policy, each message's action and its reply or failure, the `opened:` and `closed:` actions, repeats by `id`, the checks each minute, the limits and close codes, the drain, OpenAPI's `x-jadpo-websocket`, the record and `socket { }` in tests, natively, interpreted and compiled, and in `jadpo dev` ([WebSockets](#websockets)). A socket's channel, `subscribe:`, `.received` and a refusal to hear it are [Channels](12-jobs-and-events.md#channels)' row. |
+| Sockets the client only listens on | Not built yet: a `WEBSOCKET` route with `subscribe:` and no `input:`, `toolchain.not_built_yet` ([What a WebSocket route holds](#what-a-websocket-route-holds)). |
 | WebSockets on Workers | Not built yet: a Durable Object for each channel's key, holding its sockets with hibernation, running their `opened:` and `closed:`, its alarm and the Wrangler file's binding ([Where it runs](#where-it-runs)). |
-| Typed sockets in the TypeScript client | Not built yet: `jadpo client ts` writing a socket for each `WEBSOCKET` route ([OpenAPI, the record and the client](#openapi-the-record-and-the-client)). |
+| Typed sockets in the TypeScript client | Built: `jadpo client ts` writes a socket for each `WEBSOCKET` route, typed by its input, its reply and its channel's message, which sends each message with an `id` and resolves with its reply or failure, calls back for each channel message, pings every 30 seconds and opens again after a drop, but not after 1008 ([OpenAPI, the record and the client](#openapi-the-record-and-the-client)). |
 | Actions as tools for agents | Built: a `tools` declaration serves actions and queries as MCP tools at `<prefix>/mcp`, signed in by OAuth tokens issued for the endpoint, with protected-resource metadata, self-registering clients and clients named by a metadata document, per-client limits and the `mcp.tool_called` log, interpreted and compiled ([Actions as tools for agents](#actions-as-tools-for-agents)). |
 
 ## Errors

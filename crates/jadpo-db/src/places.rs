@@ -260,6 +260,9 @@ pub enum Folder {
     /// beside it (area 16, "Documents"); in `shared/`, only the document
     /// layout.
     Documents,
+    /// `type X = Channel` files, one channel per file (area 12,
+    /// "Channels").
+    Channels,
     Fixtures,
     /// A provider package's operations, one `resource` per file (area 11).
     Resources,
@@ -269,7 +272,7 @@ pub enum Folder {
 }
 
 impl Folder {
-    pub const ALL: [Folder; 18] = [
+    pub const ALL: [Folder; 19] = [
         Folder::Entities,
         Folder::Types,
         Folder::Failures,
@@ -285,13 +288,14 @@ impl Folder {
         Folder::Translations,
         Folder::Prompts,
         Folder::Documents,
+        Folder::Channels,
         Folder::Fixtures,
         Folder::Resources,
         Folder::Provides,
     ];
 
     /// The folders a domain may hold.
-    pub const DOMAIN: [Folder; 16] = [
+    pub const DOMAIN: [Folder; 17] = [
         Folder::Entities,
         Folder::Types,
         Folder::Failures,
@@ -307,6 +311,7 @@ impl Folder {
         Folder::Translations,
         Folder::Prompts,
         Folder::Documents,
+        Folder::Channels,
         Folder::Fixtures,
     ];
 
@@ -356,6 +361,7 @@ impl Folder {
             Folder::Translations => "translations",
             Folder::Prompts => "prompts",
             Folder::Documents => "documents",
+            Folder::Channels => "channels",
             Folder::Fixtures => "fixtures",
             Folder::Resources => "resources",
             Folder::Provides => "provides",
@@ -373,7 +379,7 @@ impl Folder {
             Folder::Entities => *kind == ItemKind::Entity,
             Folder::Types => matches!(
                 kind,
-                ItemKind::Type(base) if !matches!(base, Base::Failure | Base::Event | Base::EmailMessage | Base::EmailPartial | Base::Message | Base::Prompt | Base::Document)
+                ItemKind::Type(base) if !matches!(base, Base::Failure | Base::Event | Base::EmailMessage | Base::EmailPartial | Base::Message | Base::Prompt | Base::Document | Base::Channel)
             ),
             Folder::Failures => *kind == ItemKind::Type(Base::Failure),
             Folder::Actions => *kind == ItemKind::Action,
@@ -394,6 +400,7 @@ impl Folder {
             }
             Folder::Prompts => *kind == ItemKind::Type(Base::Prompt),
             Folder::Documents => *kind == ItemKind::Type(Base::Document),
+            Folder::Channels => *kind == ItemKind::Type(Base::Channel),
             Folder::Fixtures => *kind == ItemKind::Fixture,
             Folder::Resources => *kind == ItemKind::Resource,
             Folder::Provides => *kind == ItemKind::Provide,
