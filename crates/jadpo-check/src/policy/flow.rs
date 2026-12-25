@@ -3157,8 +3157,20 @@ impl Walk<'_> {
             _ => return,
         };
         let dest = Dest::channel(&facts.born, key);
-        let message = self.with_pc(message.clone());
-        self.store(flow, &dest, "", stores::At::Site(at), &message, None);
+        // A message built here is checked field by field, each where its
+        // value is written; any other is checked whole.
+        let built = match &self.body.site(at).node {
+            Node::Expr(Expr::Build { fields, .. }) if !fields.is_empty() => fields.clone(),
+            _ => Vec::new(),
+        };
+        if built.is_empty() {
+            let message = self.with_pc(message.clone());
+            self.store(flow, &dest, "", stores::At::Site(at), &message, None);
+        }
+        for (key, value) in &built {
+            let field = self.with_pc(message.field(&field_name(key)));
+            self.store(flow, &dest, "", stores::At::Site(*value), &field, None);
+        }
     }
 
     /// `batches.each(from:, each:, finished:, key:)` (area 12; chunk

@@ -1704,29 +1704,42 @@ type LampCommands = Channel {
 }
 ```
 
-domains/devices/actions/switch_lamp.jadpo:
+domains/devices/actions/switch_on.jadpo:
 
-```jadpo check project=e-output-field-channel file=domains/devices/actions/switch_lamp.jadpo expect=policy.output_field_unproved
+```jadpo check project=e-output-field-channel file=domains/devices/actions/switch_on.jadpo expect=policy.output_field_unproved
 use devices/entities { Lamp, LampNotFound }
 use devices/types { LampCommand }
 use devices/channels { LampCommands }
 
-/// Turns a lamp on or off, and tells the lamp with its code.
-action switch_lamp(lamp_id: Lamp.id, on: Bool) fails LampNotFound -> Unit {
+/// Turns a lamp on, and tells the lamp with its code.
+action switch_on(lamp_id: Lamp.id) fails LampNotFound -> Unit {
     var lamp: Lamp = attempt Lamp.update(lamp_id) {
         set: {
-            wanted_on: on
+            wanted_on: true
         }
     }
-    LampCommands.send(lamp.id, LampCommand {
-        on: lamp.wanted_on
-        code: lamp.pairing_code
-    })
+    LampCommands.send(
+        lamp.id,
+        LampCommand {
+            on: lamp.wanted_on
+            code: lamp.pairing_code
+        }
+    )
 }
 ```
 
 ```text output
-PLACEHOLDER
+error: `switch_on` sends `Lamp.pairing_code` to `LampCommands`, which not everyone who may subscribe may read
+ --> domains/devices/actions/switch_on.jadpo:16:19
+   |
+16 |             code: lamp.pairing_code
+   |                   ^^^^^^^^^^^^^^^^^ from `Lamp.pairing_code`
+  reason: Anyone signed in may subscribe to `LampCommands` at a `Lamp` but not read `Lamp.pairing_code`, which only the service `hub_id` points at may read. No `Lamp` lets anyone signed in read its `pairing_code`, whatever the record or its tenant. A channel's message has one shape for every subscriber, as an output has for every caller, so it carries only what each of them may read.
+  next: Leave `Lamp.pairing_code` out of the `LampCommand` sent to `LampCommands`, or send it on a channel only those who may read it may subscribe to (agent)
+  rule: policy.output_field_unproved
+  help: https://jadpo.dev/docs/errors/policy.output_field_unproved
+
+check failed: 1 error, 10 files
 ```
 
 ## How to fix it

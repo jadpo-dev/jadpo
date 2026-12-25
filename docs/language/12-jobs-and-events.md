@@ -4212,20 +4212,23 @@ routes Panels {
 
 ```jadpo check project=household-alerts file=domains/home/actions/switch_lamp.jadpo
 use home/entities { Lamp, LampNotFound }
-use home/types { LampChanged }
+use home/types { LampChanged, LampSwitch }
 use home/channels { HouseholdAlerts }
 
 /// Turns a lamp on or off, and tells every panel in its household.
-action switch_lamp(lamp_id: Lamp.id, on: Bool) fails LampNotFound -> Unit {
+action switch_lamp(lamp_id: Lamp.id, next_state: LampSwitch) fails LampNotFound -> Unit {
     var lamp: Lamp = attempt Lamp.update(lamp_id) {
         set: {
-            on: on
+            on: next_state.on
         }
     }
-    HouseholdAlerts.send(lamp.household_id, LampChanged {
-        name: lamp.name
-        on: lamp.on
-    })
+    HouseholdAlerts.send(
+        lamp.household_id,
+        LampChanged {
+            name: lamp.name
+            on: lamp.on
+        }
+    )
 }
 ```
 
@@ -4278,6 +4281,13 @@ type Label = Text {
 type HouseholdRole = Enum {
     owner
     member
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/types/lamp_switch.jadpo hidden
+/// Whether a lamp should be on.
+type LampSwitch = Input {
+    on: Bool
 }
 ```
 
@@ -4380,73 +4390,81 @@ member of is refused, and hears nothing.
 
 ```jadpo check project=household-alerts file=domains/home/routes/panels.test.jadpo
 use home/entities { Household, HouseholdMember, Lamp, Member }
-use home/types { HouseholdRole, LampChanged }
+use home/types { HouseholdRole, LampChanged, LampSwitch }
 use home/actions { switch_lamp }
 
 test "a member's panel hears only their own household" {
     var ann: Member = make.Member {
         handle: "ann"
     }
-    var bo: Member = make.Member {
-        handle: "bo"
+    var bea: Member = make.Member {
+        handle: "bea"
     }
-    var home: Household = make.Household {
+    var elm: Household = make.Household {
         name: "Elm Street"
     }
     var flat: Household = make.Household {
         name: "Flat 4"
     }
     var ann_lives: HouseholdMember = make.HouseholdMember {
-        household_id: home.id
+        household_id: elm.id
         member_id: ann.id
         role: HouseholdRole.member
     }
-    var bo_lives: HouseholdMember = make.HouseholdMember {
+    var bea_lives: HouseholdMember = make.HouseholdMember {
         household_id: flat.id
-        member_id: bo.id
+        member_id: bea.id
         role: HouseholdRole.member
     }
+    assert ann_lives.household_id != bea_lives.household_id
     var lamp: Lamp = make.Lamp {
-        household_id: home.id
+        household_id: elm.id
         name: "Hall"
         on: false
     }
     var ann_panel: TestSocket = socket {
         path: "/panels/{household}"
         params: {
-            household: home.id
+            household: elm.id
         }
         as: Principal.user(ann)
     }
-    var bo_panel: TestSocket = socket {
+    var bea_panel: TestSocket = socket {
         path: "/panels/{household}"
         params: {
             household: flat.id
         }
-        as: Principal.user(bo)
+        as: Principal.user(bea)
     }
-    var bo_peeking: TestSocket = socket {
+    var bea_peeking: TestSocket = socket {
         path: "/panels/{household}"
         params: {
-            household: home.id
+            household: elm.id
         }
-        as: Principal.user(bo)
+        as: Principal.user(bea)
     }
-    attempt switch_lamp(lamp.id, true)
-    assert ann_panel.received == [LampChanged {
-        name: "Hall"
-        on: true
-    }]
-    assert bo_panel.received == []
-    assert bo_peeking.received == []
+    attempt switch_lamp(
+        lamp.id,
+        LampSwitch {
+            on: true
+        }
+    )
+    assert ann_panel.received == [
+        LampChanged {
+            name: "Hall"
+            on: true
+        }
+    ]
+    assert bea_panel.received == []
+    assert bea_peeking.received == []
 }
 ```
 
 A channel without a key in an app with a `tenant:` is
-`channel.settings_invalid`. A line under `channels:` in its place still
-holds the household's roles, `home.HouseholdAlerts:
-[HouseholdRole.owner]`, and still only within the household its key
-names ([Who may subscribe to a
+`channel.settings_invalid`. A line under `channels:` narrows who hears a
+household's channel, such as `home.HouseholdAlerts:
+[HouseholdRole.owner]` for its owners alone, and still lets them hear
+only the household its key names ([Who may subscribe to a
 channel](09-policy.md#who-may-subscribe-to-a-channel)).
 
 ### What a message carries
@@ -4461,10 +4479,13 @@ pairing code, is `policy.output_field_unproved` where it is sent:
 
 ```jadpo fragment
 // domains/home/actions/switch_lamp.jadpo
-HouseholdAlerts.send(lamp.household_id, LampChanged {
-    name: lamp.pairing_code
-    on: lamp.on
-})
+HouseholdAlerts.send(
+    lamp.household_id,
+    LampChanged {
+        name: lamp.pairing_code
+        on: lamp.on
+    }
+)
 ```
 
 A value given to an action that sends it is checked where the action is

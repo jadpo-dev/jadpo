@@ -436,8 +436,15 @@ pub fn explain(call: &Call) -> Reply {
         used.insert(Construct::Route);
         let path = route.path();
         let method = route.word().to_string();
-        let mut text = format!("{method} {path} ");
-        if let Some(node) = graph.get(&route.key)
+        // A socket the client only listens on takes and answers nothing
+        // (chunk WS2b): it shows only what it hears.
+        let mut text = if route.listens() {
+            format!("{method} {path}")
+        } else {
+            format!("{method} {path} ")
+        };
+        if !route.listens()
+            && let Some(node) = graph.get(&route.key)
             && let Detail::Route {
                 input,
                 output,
