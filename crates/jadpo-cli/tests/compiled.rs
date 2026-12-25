@@ -1772,7 +1772,9 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
             (4, 4),
             (1, 1),
             (9, 8),
-            (21, 21)
+            (21, 21),
+            (3, 3),
+            (1, 1)
         ]
     );
     // Its run inside workerd kept its trace for `jadpo trace` (chunk E5).
