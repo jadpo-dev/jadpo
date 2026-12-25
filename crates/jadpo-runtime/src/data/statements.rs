@@ -22,6 +22,45 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         ("ai_budget::DEBIT", crate::ai_budget::DEBIT.to_string()),
         ("fabric::MAKE", crate::fabric::MAKE.to_string()),
         ("fabric::READ", crate::fabric::READ.to_string()),
+        ("devices::NEXT_NODE", crate::devices::NEXT_NODE.to_string()),
+        ("devices::START", crate::devices::START.to_string()),
+        (
+            "devices::KEEP_PAIRING",
+            crate::devices::KEEP_PAIRING.to_string(),
+        ),
+        ("devices::STEP", crate::devices::STEP.to_string()),
+        ("devices::PAIRING", crate::devices::PAIRING.to_string()),
+        ("devices::PAIRED", crate::devices::PAIRED.to_string()),
+        ("devices::ENDED", crate::devices::ENDED.to_string()),
+        ("devices::DROP_NODE", crate::devices::DROP_NODE.to_string()),
+        (
+            "devices::HELD_ANYWAY",
+            crate::devices::HELD_ANYWAY.to_string(),
+        ),
+        (
+            "devices::STOPPED_PAIRINGS",
+            crate::devices::STOPPED_PAIRINGS.to_string(),
+        ),
+        (
+            "devices::UNFINISHED",
+            crate::devices::UNFINISHED.to_string(),
+        ),
+        ("devices::DEVICE", crate::devices::DEVICE.to_string()),
+        ("devices::DEVICES", crate::devices::DEVICES.to_string()),
+        (
+            "devices::EVERY_DEVICE",
+            crate::devices::EVERY_DEVICE.to_string(),
+        ),
+        (
+            "devices::MARK_REMOVING",
+            crate::devices::MARK_REMOVING.to_string(),
+        ),
+        ("devices::UNMARK", crate::devices::UNMARK.to_string()),
+        (
+            "devices::DROP_STATE",
+            crate::devices::DROP_STATE.to_string(),
+        ),
+        ("devices::COUNT", crate::devices::COUNT.to_string()),
         ("ai_keep::KEEP", crate::ai_keep::KEEP.to_string()),
         (
             "ai_keep::OLD_CONTENT",

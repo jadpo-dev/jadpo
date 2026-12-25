@@ -27,64 +27,65 @@ use crate::runner::Deferred;
 use crate::{Ctx, Executor, Host, SqlType, SqlValue, StoreError, Transaction};
 
 /// Takes the fabric's next node id, which only grows.
-const NEXT_NODE: &str = "UPDATE \"jadpo_matter_fabric\" SET \"next_node_id\" = \"next_node_id\" + 1 WHERE \"fabric_id\" = $1 RETURNING \"next_node_id\" - 1";
+pub(crate) const NEXT_NODE: &str = "UPDATE \"jadpo_matter_fabric\" SET \"next_node_id\" = \"next_node_id\" + 1 WHERE \"fabric_id\" = $1 RETURNING \"next_node_id\" - 1";
 
 /// A pairing, queued for the controller.
-const START: &str = "INSERT INTO \"jadpo_matter_pairings\" (\"id\", \"fabric_id\", \"node_id\", \"device_id\", \"step\", \"started_by\", \"label\", \"started_at\", \"fail_safe_until\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL)";
+pub(crate) const START: &str = "INSERT INTO \"jadpo_matter_pairings\" (\"id\", \"fabric_id\", \"node_id\", \"device_id\", \"step\", \"started_by\", \"label\", \"started_at\", \"fail_safe_until\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL)";
 
 /// The device's row, written as `pairing` before its certificate is.
-const KEEP_PAIRING: &str = "INSERT INTO \"jadpo_matter_devices\" (\"fabric_id\", \"node_id\", \"device_id\", \"state\", \"certificate\", \"record\", \"changed_at\") VALUES ($1, $2, $3, 'pairing', NULL, NULL, $4)";
+pub(crate) const KEEP_PAIRING: &str = "INSERT INTO \"jadpo_matter_devices\" (\"fabric_id\", \"node_id\", \"device_id\", \"state\", \"certificate\", \"record\", \"changed_at\") VALUES ($1, $2, $3, 'pairing', NULL, NULL, $4)";
 
 /// A pairing's step, and when the device's fail-safe passes once armed.
-const STEP: &str = "UPDATE \"jadpo_matter_pairings\" SET \"step\" = $2, \"fail_safe_until\" = COALESCE($3, \"fail_safe_until\") WHERE \"id\" = $1";
+pub(crate) const STEP: &str = "UPDATE \"jadpo_matter_pairings\" SET \"step\" = $2, \"fail_safe_until\" = COALESCE($3, \"fail_safe_until\") WHERE \"id\" = $1";
 
 /// What a pairing keeps of itself: the device id, who started it and the
 /// label it gives.
-const PAIRING: &str = "SELECT \"device_id\", \"started_by\", \"label\" FROM \"jadpo_matter_pairings\" WHERE \"id\" = $1";
+pub(crate) const PAIRING: &str = "SELECT \"device_id\", \"started_by\", \"label\" FROM \"jadpo_matter_pairings\" WHERE \"id\" = $1";
 
 /// The device joined: its record and its certificate.
-const PAIRED: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'paired', \"certificate\" = $3, \"record\" = $4, \"changed_at\" = $5 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
+pub(crate) const PAIRED: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'paired', \"certificate\" = $3, \"record\" = $4, \"changed_at\" = $5 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
 
 /// A pairing done with.
-const ENDED: &str = "DELETE FROM \"jadpo_matter_pairings\" WHERE \"id\" = $1";
+pub(crate) const ENDED: &str = "DELETE FROM \"jadpo_matter_pairings\" WHERE \"id\" = $1";
 
 /// A device's row, by node id.
-const DROP_NODE: &str =
+pub(crate) const DROP_NODE: &str =
     "DELETE FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
 
 /// A device that may hold the fabric's certificate, to be removed.
-const HELD_ANYWAY: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'removing', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
+pub(crate) const HELD_ANYWAY: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'removing', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
 
 /// The pairings a stopped server left.
-const STOPPED_PAIRINGS: &str = "SELECT \"id\", \"node_id\", \"step\", \"started_by\", \"fail_safe_until\" FROM \"jadpo_matter_pairings\" WHERE \"fabric_id\" = $1 ORDER BY \"node_id\"";
+pub(crate) const STOPPED_PAIRINGS: &str = "SELECT \"id\", \"node_id\", \"step\", \"started_by\", \"fail_safe_until\" FROM \"jadpo_matter_pairings\" WHERE \"fabric_id\" = $1 ORDER BY \"node_id\"";
 
 /// The devices being removed that a pairing left, which no one is told
 /// of and so are told again.
-const UNFINISHED: &str = "SELECT \"d\".\"node_id\" FROM \"jadpo_matter_devices\" AS \"d\" WHERE \"d\".\"fabric_id\" = $1 AND \"d\".\"state\" = 'removing' AND \"d\".\"record\" IS NULL AND NOT EXISTS (SELECT 1 FROM \"jadpo_matter_pairings\" AS \"p\" WHERE \"p\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"p\".\"node_id\" = \"d\".\"node_id\")";
+pub(crate) const UNFINISHED: &str = "SELECT \"d\".\"node_id\" FROM \"jadpo_matter_devices\" AS \"d\" WHERE \"d\".\"fabric_id\" = $1 AND \"d\".\"state\" = 'removing' AND \"d\".\"record\" IS NULL AND NOT EXISTS (SELECT 1 FROM \"jadpo_matter_pairings\" AS \"p\" WHERE \"p\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"p\".\"node_id\" = \"d\".\"node_id\")";
 
 /// One paired device's record.
-const DEVICE: &str = "SELECT \"node_id\", \"record\" FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired'";
+pub(crate) const DEVICE: &str = "SELECT \"node_id\", \"record\" FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired'";
 
 /// A page of paired devices, newest first: a node id only grows, so the
 /// newest device has the largest.
-const DEVICES: &str = "SELECT \"node_id\", \"record\" FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"state\" = 'paired' AND ($2::bigint IS NULL OR \"node_id\" < $2) ORDER BY \"node_id\" DESC LIMIT $3";
+pub(crate) const DEVICES: &str = "SELECT \"node_id\", \"record\" FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"state\" = 'paired' AND ($2::bigint IS NULL OR \"node_id\" < $2) ORDER BY \"node_id\" DESC LIMIT $3";
 
 /// Every device, whatever its state, with the label a pairing gives, for
 /// `jadpo matter devices`.
-const EVERY_DEVICE: &str = "SELECT \"d\".\"node_id\", \"d\".\"device_id\", \"d\".\"state\", \"d\".\"record\", \"p\".\"label\", \"d\".\"changed_at\" FROM \"jadpo_matter_devices\" AS \"d\" LEFT JOIN \"jadpo_matter_pairings\" AS \"p\" ON \"p\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"p\".\"node_id\" = \"d\".\"node_id\" WHERE \"d\".\"fabric_id\" = $1 ORDER BY \"d\".\"node_id\" DESC LIMIT $2";
+pub(crate) const EVERY_DEVICE: &str = "SELECT \"d\".\"node_id\", \"d\".\"device_id\", \"d\".\"state\", \"d\".\"record\", \"p\".\"label\", \"d\".\"changed_at\" FROM \"jadpo_matter_devices\" AS \"d\" LEFT JOIN \"jadpo_matter_pairings\" AS \"p\" ON \"p\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"p\".\"node_id\" = \"d\".\"node_id\" WHERE \"d\".\"fabric_id\" = $1 ORDER BY \"d\".\"node_id\" DESC LIMIT $2";
 
 /// A paired device marked `removing` before it is told.
-const MARK_REMOVING: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'removing', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired' RETURNING \"node_id\"";
+pub(crate) const MARK_REMOVING: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'removing', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired' RETURNING \"node_id\"";
 
 /// A removal the device didn't answer, put back.
-const UNMARK: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'paired', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'removing'";
+pub(crate) const UNMARK: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'paired', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'removing'";
 
 /// What is kept of one device's endpoints' state.
-const DROP_STATE: &str =
+pub(crate) const DROP_STATE: &str =
     "DELETE FROM \"jadpo_matter_state\" WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
 
 /// How many devices the fabric has.
-const COUNT: &str = "SELECT count(*) FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1";
+pub(crate) const COUNT: &str =
+    "SELECT count(*) FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1";
 
 /// The tag of a page cursor `home.devices.list` gives.
 const CURSOR_TAG: u64 = 0x6d61_7474_6572_6476;

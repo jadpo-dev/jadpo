@@ -2186,7 +2186,7 @@ pub static COMMANDS: &[Command] = &[
         name: "matter",
         synonyms: &[],
         group: "Production",
-        summary: "Make the Matter fabric, and pair and remove its devices",
+        summary: "Make the Matter fabric and pair devices",
         description: "Makes and shows the fabric of the app's Matter connection, and pairs, lists and \
                       removes its devices (External services, \"Matter devices\"). `fabric new \
                       <setting> --root-key <file>` makes its keys on this machine, with no network: \
@@ -2248,13 +2248,13 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--label",
                 value: Some("label"),
-                description: "For pair: what to call the device, at most 32 characters",
+                description: "For pair: a label of up to 32 characters",
                 values: &[],
             },
             Flag {
                 name: "--forget",
                 value: None,
-                description: "For remove: delete the record of a device that can't be reached",
+                description: "For remove: forget an unreachable device",
                 values: &[],
             },
             Flag {

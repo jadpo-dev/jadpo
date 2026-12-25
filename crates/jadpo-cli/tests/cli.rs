@@ -107,7 +107,7 @@ Production
   files         Read and copy stored files    ls, show, get, put, copy
   flags         Change and remove flags       list, set, reset, remove
   services      Show and manage the app's services
-  matter        Make and show the Matter fabric
+  matter        Make the Matter fabric and pair devices
   deliveries    Retry, dismiss or cancel deliveries
   batches       Watch and stop batch runs     list, show, cancel
   privacy       List data requests            requests
@@ -212,7 +212,7 @@ Production
   files         Read and copy stored files    ls · show · get · put · copy
   flags         Change and remove flags       list · set · reset · remove
   services      Show and manage the app's services
-  matter        Make and show the Matter fabric
+  matter        Make the Matter fabric and pair devices
   deliveries    Retry, dismiss or cancel deliveries
   batches       Watch and stop batch runs     list · show · cancel
   privacy       List data requests            requests
@@ -918,7 +918,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "files\tRead and copy stored files",
             "flags\tChange and remove flags",
             "services\tShow and manage the app's services",
-            "matter\tMake and show the Matter fabric",
+            "matter\tMake the Matter fabric and pair devices",
             "deliveries\tRetry, dismiss or cancel deliveries",
             "batches\tWatch and stop batch runs",
             "privacy\tList data requests",
