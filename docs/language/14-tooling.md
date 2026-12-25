@@ -4920,6 +4920,12 @@ for another. Its fields:
   "migrations": [{ "tag": "jadpo-sockets-1", "new_sqlite_classes": ["JadpoSockets"] }]
   ```
 
+  Cloudflare deletes a class, and its objects, only through a migration
+  that names it, so a deployable that stops serving every `WEBSOCKET`
+  route needs one deleting `JadpoSockets`, which `jadpo build` doesn't
+  write: add a `deleted_classes` entry to the file by hand for that
+  deploy.
+
 No binding names the Worker itself. What one invocation's 30 seconds
 didn't reach is handed on to a fresh one through the loopback binding
 `ctx.exports` gives its `JadpoHandOn` entrypoint ([Running background

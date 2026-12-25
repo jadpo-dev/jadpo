@@ -7131,8 +7131,8 @@ gives an upgrade `Socket::Room` when `env` has the binding, so
 `route_request` answers it as natively, signed in, held to policy and
 limited, with `Socketed::Opened`; `respond` then hands it over
 (`sockets::hand_over`): the `Opened` as `socket::keep` writes it (its
-route's path, the upgrade's headers, the caller as `socket::kept_value`
-tags each `Value`, its id and what it hears), in base64 in the
+route's path, the upgrade's headers, the caller with each `Value`
+tagged by its variant in `socket::kept`, its id and what it hears), in base64 in the
 `x-jadpo-socket` header, to the object `socket::object_name` names
 (`channel <channel> <key>`, or `socket <id>` for a socket that hears
 none) through `idFromName`, and the Worker answers with the object's
