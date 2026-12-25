@@ -2080,9 +2080,10 @@ fn start_config(
             );
         }
     }
-    // A webhook's or a Kafka connection's settings that nothing gives:
-    // every event it publishes is logged, and `jadpo dev` reads no topic,
-    // so its address is never reached.
+    // A webhook's, a Kafka connection's or a WebSocket connection's
+    // settings that nothing gives: every event it publishes is logged, and
+    // `jadpo dev` reads no topic and opens no socket, so its address is
+    // never reached.
     for at in prepared
         .plan()
         .connections()
@@ -2095,6 +2096,7 @@ fn start_config(
                 .chain([target.secret])
                 .collect(),
             jadpo_std::connections::ConnectionDriver::Kafka(plan) => plan.settings(),
+            jadpo_std::connections::ConnectionDriver::WebSocket(plan) => plan.settings(),
             _ => Vec::new(),
         })
     {

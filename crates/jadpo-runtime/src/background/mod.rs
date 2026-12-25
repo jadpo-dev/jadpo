@@ -13,5 +13,6 @@ pub mod polls;
 pub mod publishing;
 pub mod receiving;
 pub mod schedules;
+pub mod sockets;
 pub mod steps;
 pub mod unfinished;

@@ -137,6 +137,8 @@ pub enum SourceModel {
     Cloudflare(CloudflareQueueModel),
     /// Read from a Kafka topic through the connection's consumer group.
     Kafka,
+    /// Each text frame of a socket one server holds open (chunk WS4).
+    WebSocket,
 }
 
 /// A connection with `driver: Driver.cloudflare_queues` (chunk 7.7c2).
@@ -452,6 +454,7 @@ enum Via<'c> {
     Package(&'c PackageConnection, &'c Mapping),
     Cloudflare(&'c CloudflareQueueModel),
     Kafka,
+    WebSocket,
 }
 
 struct Reader<'r, 'db> {
@@ -462,7 +465,7 @@ struct Reader<'r, 'db> {
     out: &'r mut Vec<Diagnostic>,
 }
 
-const REASON: &str = "A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues` or `driver: Driver.kafka`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.";
+const REASON: &str = "A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues`, `driver: Driver.kafka` or `driver: Driver.websocket`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.";
 
 impl Reader<'_, '_> {
     fn invalid(&mut self, span: Span, message: String, label: &str, next: &str) {
@@ -511,6 +514,14 @@ impl Reader<'_, '_> {
                 return None;
             }
             Via::Kafka
+        } else if let Some(socket) =
+            crate::websocket::socket_connections(self.db, self.project).named(name)
+        {
+            if !socket.complete {
+                // A connection that doesn't read is reported where it is.
+                return None;
+            }
+            Via::WebSocket
         } else if cloudflare.broken.iter().any(|broken| broken == name) {
             // A connection that doesn't read is reported where it is.
             return None;
@@ -529,7 +540,7 @@ impl Reader<'_, '_> {
                     span,
                     format!("`{name}` isn't a connection a queue is read through"),
                     "not a queue's connection",
-                    &format!("Add `{name}` to `connections:` with the `package:` its queue is read through, `driver: Driver.cloudflare_queues` or `driver: Driver.kafka`, or name one that is"),
+                    &format!("Add `{name}` to `connections:` with the `package:` its queue is read through, `driver: Driver.cloudflare_queues`, `driver: Driver.kafka` or `driver: Driver.websocket`, or name one that is"),
                 );
                 return None;
             };
@@ -602,6 +613,12 @@ impl Reader<'_, '_> {
             }
         }
         let head = span.clone();
+        // A device's socket may carry no id: each message then takes a new
+        // one, and a repeat can't be told apart (chunk WS4).
+        let id_at = match (id_at, &via) {
+            (None, Via::WebSocket) => Some(String::new()),
+            (id_at, _) => id_at,
+        };
         let Some(id_at) = id_at else {
             if ok {
                 self.invalid(
@@ -681,6 +698,7 @@ impl Reader<'_, '_> {
         let source = match via {
             Via::Cloudflare(queue) => SourceModel::Cloudflare(queue.clone()),
             Via::Kafka => SourceModel::Kafka,
+            Via::WebSocket => SourceModel::WebSocket,
             Via::Package(connection, mapping) => {
                 let inputs = |call: &MappedCall| -> Option<(String, Vec<(String, Input)>)> {
                     let mut out = Vec::new();

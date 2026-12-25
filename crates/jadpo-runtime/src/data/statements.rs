@@ -733,6 +733,10 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         ),
         ("outbox::DUE", crate::outbox::DUE.to_string()),
         (
+            "outbox::DUE_THROUGH",
+            crate::outbox::DUE_THROUGH.to_string(),
+        ),
+        (
             "outbox::FIND_HANDLED",
             crate::outbox::FIND_HANDLED.to_string(),
         ),

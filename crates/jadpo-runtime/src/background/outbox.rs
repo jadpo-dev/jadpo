@@ -132,6 +132,11 @@ pub const PARK_LOST: &str = "UPDATE \"jadpo_deliveries\" SET \"status\" = 'outco
 /// D1 has no form of (chunk Q20c).
 pub const DUE: &str = "SELECT \"d\".\"id\", \"d\".\"outbox_id\", \"d\".\"subscriber\", \"o\".\"event\", \"o\".\"payload\"::text, COALESCE(\"d\".\"retried_at\", \"o\".\"emitted_at\"), \"o\".\"traceparent\", \"o\".\"depth\", \"o\".\"encoding\", COALESCE(\"d\".\"held_ms\", 0) FROM \"jadpo_deliveries\" AS \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" WHERE \"d\".\"status\" IN ('pending', 'running') AND \"d\".\"next_attempt_at\" <= $1 ORDER BY \"d\".\"next_attempt_at\", \"d\".\"id\" LIMIT $2";
 
+/// The deliveries due at `$1` to the subscribers `$3`, at most `$2`,
+/// read as [`DUE`] reads them: what the holder of a device's socket sends
+/// through it (chunk WS4).
+pub const DUE_THROUGH: &str = "SELECT \"d\".\"id\", \"d\".\"outbox_id\", \"d\".\"subscriber\", \"o\".\"event\", \"o\".\"payload\"::text, COALESCE(\"d\".\"retried_at\", \"o\".\"emitted_at\"), \"o\".\"traceparent\", \"o\".\"depth\", \"o\".\"encoding\", COALESCE(\"d\".\"held_ms\", 0) FROM \"jadpo_deliveries\" AS \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" WHERE \"d\".\"status\" IN ('pending', 'running') AND \"d\".\"next_attempt_at\" <= $1 AND \"d\".\"subscriber\" = ANY($3::text[]) ORDER BY \"d\".\"next_attempt_at\", \"d\".\"id\" LIMIT $2";
+
 /// The deliveries among `$1` still to run, with what their outbox row
 /// keeps, read as [`DUE`] reads them: the deliveries an invocation handed
 /// on to a fresh one by their records (chunk 8.2h,

@@ -3857,7 +3857,7 @@ routes Parcels {
   Driver.kafka` is the topic each event is written to, as one record,
   natively ([The Kafka driver](11-integrations.md#the-kafka-driver)).
   One with `driver: Driver.websocket` is a socket the app holds open to a
-  device or another server, each event sent as one message, natively, and
+  device or another server, each event sent as one text frame, natively, and
   its entry says how long an event stays worth sending, `expires_after:`
   ([The WebSocket driver](11-integrations.md#the-websocket-driver)).
   One with `driver: Driver.mqtt` is a broker, each event published to the

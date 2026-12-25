@@ -251,6 +251,33 @@ pub trait Database {
             }
         })
     }
+
+    /// Takes the lock `key` for as long as what it gives is kept: on
+    /// PostgreSQL an advisory lock on a session of its own, released when
+    /// that session ends, so a server that is lost lets go of it (area 11,
+    /// "The WebSocket driver"; chunk WS4). `None` while another session
+    /// holds it. A store that keeps no such locks, a test's, holds each at
+    /// once.
+    fn hold(&self, key: i64) -> LocalFuture<'_, Result<Option<Box<dyn HeldLock>>, StoreError>> {
+        let _ = key;
+        Box::pin(async { Ok(Some(Box::new(HeldHere) as Box<dyn HeldLock>)) })
+    }
+}
+
+/// A lock [`Database::hold`] took, let go of when it is dropped.
+pub trait HeldLock {
+    /// Whether it is still held: on PostgreSQL, whether its session is
+    /// still open, since the lock ends with it.
+    fn still_held(&self) -> LocalFuture<'_, bool>;
+}
+
+/// A lock a store that keeps none holds: always.
+struct HeldHere;
+
+impl HeldLock for HeldHere {
+    fn still_held(&self) -> LocalFuture<'_, bool> {
+        Box::pin(async { true })
+    }
 }
 
 /// An event an action emitted, waiting in its outbox until the action
@@ -848,6 +875,14 @@ pub trait Host {
         let _ = connection;
         None
     }
+
+    /// The socket of the WebSocket connection `connection` (area 11, "The
+    /// WebSocket driver"; chunk WS4): a native host's driver, or a test's.
+    /// `None` on a host that holds no socket, as `jadpo dev`'s.
+    fn socket(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::sockets::Socket>> {
+        let _ = connection;
+        None
+    }
 }
 
 /// A host borrowed is the host: what a wrapper such as
@@ -983,6 +1018,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn consumer(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::receiving::Consumer>> {
         (**self).consumer(connection)
+    }
+
+    fn socket(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::sockets::Socket>> {
+        (**self).socket(connection)
     }
 }
 

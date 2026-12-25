@@ -274,6 +274,7 @@ mod watch;
 mod watched_runs;
 mod webhook_replies;
 mod webhooks;
+mod websocket;
 mod why;
 mod workers;
 mod writes;

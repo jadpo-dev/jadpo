@@ -268,25 +268,7 @@ examples.
   channel's message held to every subscriber's reads"; area 7, "Sockets
   the client only listens on".
 - [x] **WR1 Wire encodings for quantities and decimal money**: [The built-in encodings: `wire:`](language/11-integrations.md#the-built-in-encodings-wire), [Quantities and money sent as bare numbers](language/11-integrations.md#quantities-and-money-sent-as-bare-numbers), and "Quantities and money sent as bare numbers" in [compiler-runtime](compiler-runtime.md).
-- [ ] **WS4 The WebSocket driver** `opus · high`: area 11, "The WebSocket
-  driver", "Queues" and "Capabilities"; area 12, "Publishing events
-  outward" and "Queues, through `receiving`". `Driver.websocket` and its
-  settings' checks; the outbound guard's private-only mode for
-  `private_network: true`, never link-local; TLS with `authority:` and
-  `tls: false`; `bearer:` and Basic credentials and `protocol:`; receiving
-  frames as a queue's messages, parking what can't be read; publishing
-  each delivery as a frame, `expires_after:` required and `expired`, a
-  package's public event written with its spellings; one
-  server holding each socket by an advisory lock; reconnecting with
-  jittered backoff, Jadpo's pings and the 90-second silence;
-  `/health/ready`'s `connected` and `reconnecting`; the network report;
-  `deployable.target_unsupported` on Workers. Done when a test against an
-  in-process WebSocket server receives a message as its event, drops a
-  repeat by its id, parks a frame it can't read, publishes an event as a
-  frame and fails one past `expires_after:`, reconnects after the server
-  closes, and refuses a public address with `private_network: true` and a
-  private one without it, natively.
-  Rows: area 11, "The WebSocket driver".
+- [x] **WS4 The WebSocket driver**: [The WebSocket driver](language/11-integrations.md#the-websocket-driver), and "The WebSocket driver" in [compiler-runtime](compiler-runtime.md).
 - [ ] **WS5 The MQTT driver** `opus · high` after WS4 and WR1: area 11,
   "The MQTT driver", "How the MQTT driver holds its session" and
   "Queues"; area 12, "Publishing events outward" and "Queues, through

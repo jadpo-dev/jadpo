@@ -235,6 +235,12 @@ pub enum Target {
         /// other destination is sent no trace context.
         #[serde(default)]
         trace_context: bool,
+        /// How long, from when it was emitted, the event stays worth
+        /// sending, in milliseconds: a WebSocket publishing entry's
+        /// `expires_after:` (area 11, "The WebSocket driver"; chunk WS4). A
+        /// delivery not sent by then fails as `expired`.
+        #[serde(default)]
+        expires_ms: Option<u64>,
     },
     /// An event posted to every address the record it names registered
     /// (area 16, "Outgoing webhooks"; chunk C1b): the record's `id` is the

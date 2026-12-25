@@ -100,6 +100,14 @@ pub trait Handler {
         60_000
     }
 
+    /// What holds each device's socket open (area 11, "The WebSocket
+    /// driver"; chunk WS4), started once on the first worker's thread as
+    /// the server starts, and ending as it drains: `None` for a handler
+    /// that reaches no socket.
+    fn hold(&self) -> Option<LocalFuture<'static, ()>> {
+        None
+    }
+
     /// Stops the handler's background work, which gives back what it holds
     /// and takes nothing more, and waits for it to end: what each worker
     /// does as the server stops (chunk 6.7; [`crate::NativeHost::drain`]).
@@ -236,6 +244,13 @@ impl Handler for AppHandler {
 
     fn tick_every_ms(&self) -> u64 {
         self.serving.tick_every_ms()
+    }
+
+    /// Counted as the host's background work, so stopping waits for it to
+    /// let go of each socket.
+    fn hold(&self) -> Option<LocalFuture<'static, ()>> {
+        let holding = self.serving.hold_sockets()?;
+        Some(self.host.native().track(holding))
     }
 
     fn drain(&self) -> LocalFuture<'static, ()> {
@@ -530,6 +545,9 @@ fn worker(
         let connections = Rc::new(Tracked::default());
         if first {
             tokio::task::spawn_local(ticker(Rc::clone(&handler), Rc::clone(&draining)));
+            if let Some(holding) = handler.hold() {
+                tokio::task::spawn_local(holding);
+            }
         }
         handler.listen();
         while let Some(accepted) = receiver.recv().await {

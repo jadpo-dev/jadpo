@@ -42,6 +42,7 @@ pub(crate) fn table(
     let packages = &jadpo_check::connections::package_connections(db, project).connections;
     let hooks = &jadpo_check::published::webhook_connections(db, project).list;
     let kafka = jadpo_check::kafka::kafka_connections(db, project);
+    let sockets = jadpo_check::websocket::socket_connections(db, project);
     let mut table: Vec<Connection> = kinds
         .iter()
         .filter(|(name, kind)| keeps(name, kind))
@@ -203,6 +204,46 @@ pub(crate) fn table(
                                 DatabaseTls::Authority(setting(field)?)
                             }
                             jadpo_check::databases::DatabaseTls::Off => DatabaseTls::Off,
+                        },
+                    }))
+                }
+                ConnectionKind::WebSocket => {
+                    use jadpo_check::websocket::{SocketCredential, SocketText};
+                    let socket = sockets.named(name).filter(|socket| socket.complete)?;
+                    let said = |written: &SocketText| match written {
+                        SocketText::Setting(field) => {
+                            setting(field).map(jadpo_std::connections::Said::Setting)
+                        }
+                        SocketText::Written(text) => {
+                            Some(jadpo_std::connections::Said::Written(text.clone()))
+                        }
+                    };
+                    let credential = match &socket.credential {
+                        Some(SocketCredential::Bearer(field)) => Some(
+                            jadpo_std::websocket::WebSocketCredential::Bearer(setting(field)?),
+                        ),
+                        Some(SocketCredential::Basic { username, password }) => {
+                            Some(jadpo_std::websocket::WebSocketCredential::Basic {
+                                username: said(username)?,
+                                password: setting(password)?,
+                            })
+                        }
+                        None => None,
+                    };
+                    ConnectionDriver::WebSocket(Box::new(jadpo_std::websocket::WebSocketPlan {
+                        address: said(socket.address.as_ref()?)?,
+                        private_network: socket.private_network,
+                        tls: match &socket.tls {
+                            jadpo_check::databases::DatabaseTls::Roots => DatabaseTls::Roots,
+                            jadpo_check::databases::DatabaseTls::Authority(field) => {
+                                DatabaseTls::Authority(setting(field)?)
+                            }
+                            jadpo_check::databases::DatabaseTls::Off => DatabaseTls::Off,
+                        },
+                        credential,
+                        protocol: match &socket.protocol {
+                            Some(protocol) => Some(said(protocol)?),
+                            None => None,
                         },
                     }))
                 }

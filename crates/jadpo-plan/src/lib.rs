@@ -432,6 +432,7 @@ fn events_plan(
                     // connection has in `telemetry: { trusted_apps: }`
                     // (area 16; chunk O9).
                     trace_context: trusted.contains(&published.connection),
+                    expires_ms: published.expires_ms,
                 },
                 attempts: defaults.attempts,
                 within_ms: defaults.within_ms,

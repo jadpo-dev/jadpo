@@ -110,6 +110,7 @@ pub mod types;
 mod usage;
 mod visibility;
 pub mod webhooks;
+pub mod websocket;
 pub mod xml_replies;
 
 pub use failures::{
@@ -584,6 +585,12 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         );
         out.extend(
             kafka::kafka_connections(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
+        out.extend(
+            websocket::socket_connections(db, project)
                 .problems
                 .iter()
                 .cloned(),
