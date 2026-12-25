@@ -10,7 +10,9 @@
 //! the row its notification names; a caller who may not read a lamp is
 //! refused its socket, 403; and a hub that gives its lamp away, so it may
 //! no longer read it, has the lamp's socket closed with 1008 within a
-//! minute, sending nothing.
+//! minute, sending nothing. A panel's socket that only listens hears its
+//! lamp's commands, and a message sent to it is answered with a
+//! `failure`, `invalid_request`, the socket staying open (chunk WS2b).
 //!
 //! The server is the one `JADPO_TEST_DATABASE_URL` names or one started
 //! from the machine's PostgreSQL tools; `JADPO_SKIP_POSTGRES=1` skips the
@@ -346,6 +348,11 @@ routes Lamps {
         subscribe: LampCommands(lamp)
         run: record_report(lamp, input)
     }
+
+    /// A panel watching a lamp only listens (chunk WS2b).
+    WEBSOCKET /{lamp: Lamp.id}/watch {
+        subscribe: LampCommands(lamp)
+    }
 }
 ",
     ),
@@ -467,6 +474,15 @@ pub(crate) fn lamps_hear_their_commands(holding: &str, switching: &str) {
         let reply = live.ask(&format!(r#"{{"id": "{id}", "data": {{"on": false}}}}"#));
         assert_eq!(reply, json!({"type": "reply", "id": id}));
     }
+    // A panel watching the second lamp only listens: a message holding
+    // `data` is a failure, and the socket stays open to answer a ping.
+    let mut watch = socket::open(switching, &format!("/lamps/{second}/watch"), &auth)
+        .unwrap_or_else(|answer| panic!("{answer:?}"));
+    let refused = watch.ask(r#"{"id": "w-1", "data": {"on": true}}"#);
+    assert_eq!(refused["type"], "failure", "{refused}");
+    assert_eq!(refused["id"], "w-1", "{refused}");
+    assert_eq!(refused["error"]["code"], "invalid_request", "{refused}");
+    assert_eq!(watch.ask(r#"{"type": "ping"}"#), json!({"type": "pong"}));
 
     // The first lamp's command reaches its socket.
     assert_eq!(
@@ -506,6 +522,11 @@ pub(crate) fn lamps_hear_their_commands(holding: &str, switching: &str) {
     );
     assert_eq!(
         command(second_live.next()),
+        json!({"on": true, "label": "second on"})
+    );
+    // The panel heard it too, and nothing of the first lamp's.
+    assert_eq!(
+        command(watch.next()),
         json!({"on": true, "label": "second on"})
     );
     // A command past what `NOTIFY` takes comes whole.
@@ -551,11 +572,12 @@ pub(crate) fn lamps_hear_their_commands(holding: &str, switching: &str) {
         "closed after {:?}",
         gave.elapsed()
     );
-    // The second lamp's socket stays open.
+    // The second lamp's sockets stay open.
     assert_eq!(
         second_live.ask(r#"{"type": "ping"}"#),
         json!({"type": "pong"})
     );
+    assert_eq!(watch.ask(r#"{"type": "ping"}"#), json!({"type": "pong"}));
 }
 
 #[test]

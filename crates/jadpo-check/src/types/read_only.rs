@@ -243,10 +243,13 @@ pub fn read_only_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diag
             continue;
         };
         for route in &group.routes {
+            let Some(run) = &route.run else {
+                continue;
+            };
             if route.method != HttpMethod::Get
                 || route.socket
-                || route.run.query
-                || route.run.generated.is_some()
+                || run.query
+                || run.generated.is_some()
             {
                 continue;
             }
@@ -254,18 +257,24 @@ pub fn read_only_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diag
             let Some((_, span)) = read.run_spans.iter().find(|(known, _)| *known == label) else {
                 continue;
             };
-            let why = match crate::graph::declaration_key(&lookup, &route.run.name) {
+            let why = match crate::graph::declaration_key(&lookup, &run.name) {
                 Some(key) => not_read_only(db, project, &key),
                 // Nothing to read, so nothing is proved.
                 None => Some(NotReadOnly {
-                    change: Change::Unread(route.run.name.clone()),
+                    change: Change::Unread(run.name.clone()),
                     at: span.clone(),
                     through: Vec::new(),
                 }),
             };
             if let Some(why) = why {
                 let at = where_written(db, project, &why.at, file.path(db));
-                out.push(problem(&label, route, &why, at.as_deref(), span.clone()));
+                out.push(problem(
+                    (&label, &route.path()),
+                    &run.name,
+                    &why,
+                    at.as_deref(),
+                    span.clone(),
+                ));
             }
         }
     }
@@ -295,13 +304,12 @@ fn where_written(db: &dyn Db, project: Project, at: &Span, here: &str) -> Option
 /// The message for `route`, whose action `why` says isn't read-only; `at`
 /// where, when that is in another file.
 fn problem(
-    label: &str,
-    route: &crate::routes::RouteModel,
+    (label, path): (&str, &str),
+    action: &str,
     why: &NotReadOnly,
     at: Option<&str>,
     span: Span,
 ) -> Diagnostic {
-    let action = &route.run.name;
     let mut does = why.change.describe();
     if let Some(at) = at {
         does.push_str(&format!(" at `{at}`"));
@@ -328,8 +336,7 @@ fn problem(
             "A `GET` is safe to repeat, so it runs a named query, or an action the graph proves writes nothing, emits no email and makes no changing call; {chain} {does}."
         ))
         .next(format!(
-            "Answer `{}` with another method, or leave `{}` out of what `{action}` does",
-            route.path(),
+            "Answer `{path}` with another method, or leave `{}` out of what `{action}` does",
             why.change.written()
         ))
 }

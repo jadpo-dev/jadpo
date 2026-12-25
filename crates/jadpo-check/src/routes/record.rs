@@ -807,11 +807,15 @@ fn write(
         // one with no `data`; a socket answers its upgrade with 101, never
         // a status of its own.
         if route.socket {
-            let output = route.output.as_ref().map_or_else(
-                || "Unit".to_string(),
-                |output| wire.render(&type_ref(lookup, output), &mut refs),
-            );
-            entry.push(format!("output {output}"));
+            // A socket the client only listens on replies to nothing
+            // (chunk WS2b).
+            if !route.listens() {
+                let output = route.output.as_ref().map_or_else(
+                    || "Unit".to_string(),
+                    |output| wire.render(&type_ref(lookup, output), &mut refs),
+                );
+                entry.push(format!("output {output}"));
+            }
             // The channel it hears: its message's type, and the `type`
             // each message carries (chunk WS2).
             if let Some(facts) = route

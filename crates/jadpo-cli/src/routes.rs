@@ -545,11 +545,16 @@ fn listing(apis: &Apis, groups: &Groups, graph: &jadpo_graph::Graph) -> Vec<Line
                 api: group.api.clone(),
                 method: route.word().to_string(),
                 path: route.path(),
-                runs: format!(
-                    "{} {}",
-                    if route.run.query { "query" } else { "action" },
-                    route.run.name
-                ),
+                runs: match (&route.run, &route.subscribe) {
+                    (Some(run), _) => format!(
+                        "{} {}",
+                        if run.query { "query" } else { "action" },
+                        run.name
+                    ),
+                    // A socket the client only listens on (chunk WS2b).
+                    (None, Some(subscribe)) => format!("channel {}", subscribe.channel),
+                    (None, None) => String::new(),
+                },
                 authentication: match route.authentication {
                     jadpo_std::http::Authentication::Required => "required",
                     jadpo_std::http::Authentication::Public => "none",

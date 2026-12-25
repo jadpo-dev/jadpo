@@ -6,7 +6,9 @@
 //! It holds `input:`, the `Input` each message is, and `output:`, its
 //! reply's type, an `Output` or `Unit`, named as a `POST`'s are; `run:`,
 //! the action each message runs, whose result must be the `output:`;
-//! `subscribe:`, a channel the client hears (chunk WS2, not built yet);
+//! `subscribe:`, a channel the client hears (chunk WS2); a route that
+//! holds `subscribe:` and none of `input:`, `output:` and `run:` is one
+//! the client only listens on (chunk WS2b);
 //! `opened:` and `closed:`, the actions run once as it opens and once as
 //! it ends, which read `socket_id` and, for `closed:`, `close`; and
 //! `authentication:` and `rate_limit:` as any route does. Anything else a
@@ -133,26 +135,22 @@ impl Reader<'_> {
         let output_member = items.get("output").cloned();
         let run_member = items.get("run").cloned();
         let subscribe_member = items.get("subscribe").cloned();
-        // A socket the client only listens on hears a channel, and takes
-        // no message (chunk WS2): not built yet.
+        // A socket the client only listens on hears its channel and takes
+        // no message (chunk WS2b): it holds no `input:`, `output:` or
+        // `run:`.
         if input_member.is_none()
             && run_member.is_none()
             && output_member.is_none()
             && let Some(member) = &subscribe_member
         {
-            let key = member
-                .member_key()
-                .map_or_else(|| self.span(member), |key| self.span(&key));
-            self.out.push(
-                Diagnostic::new(
-                    &rule::TOOLCHAIN_NOT_BUILT_YET,
-                    format!("`{label}` only listens, which isn't built yet"),
-                )
-                .at(key, "a socket that takes no message: not built")
-                .reason("A socket the client only listens on hears its channel and takes no message; until it is built, a socket takes messages with `input:`, `output:` and `run:` beside its `subscribe:`.")
-                .next("Add `input:`, `output:` and `run:` for what the client sends, such as a `ping` it reports with"),
+            return self.listening_route(
+                (prefix, own),
+                member,
+                &items,
+                (&label, head_span),
+                rate_limit,
+                entry,
             );
-            return None;
         }
         let Some(input_member) = input_member else {
             let key_span = |reader: &Self, member: &ast::Member| {
@@ -290,7 +288,7 @@ impl Reader<'_> {
             confirm: false,
             bot_check: false,
             rate_limit,
-            run,
+            run: Some(run),
             opened,
             closed,
             subscribe,
@@ -298,6 +296,61 @@ impl Reader<'_> {
             sends: None,
             immutable: false,
             fails: sig.fails.clone(),
+            doc: crate::graph::text::doc(entry.syntax()),
+        })
+    }
+
+    /// A `WEBSOCKET` route the client only listens on (area 7, "What a
+    /// WebSocket route holds"; chunk WS2b): `subscribe:`, with its
+    /// `opened:` and `closed:`, `authentication:` and `rate_limit:`, and
+    /// nothing a message would run. A message holding `data` is answered
+    /// with a `failure`, `invalid_request`, and the socket stays open.
+    fn listening_route(
+        &mut self,
+        (prefix, own): (Option<&[Segment]>, Option<Vec<Segment>>),
+        subscribe: &ast::Member,
+        items: &Items,
+        (label, head_span): (&str, Span),
+        rate_limit: Option<limit::Written>,
+        entry: &ast::RouteEntry,
+    ) -> Option<RouteModel> {
+        let before = self.out.len();
+        let segments = {
+            let mut all = prefix?.to_vec();
+            all.extend(own?);
+            all
+        };
+        let subscribe = self.subscription(subscribe, &segments, label);
+        let opened = self.hook(Hook::Opened, items.get("opened").cloned(), &segments, label);
+        let closed = self.hook(Hook::Closed, items.get("closed").cloned(), &segments, label);
+        let subscribe = subscribe?;
+        if self.out.len() > before {
+            return None;
+        }
+        self.spans.push((label.to_string(), head_span));
+        let key = self.lookup.registry().key(Kind::Route, label, None);
+        Some(RouteModel {
+            key,
+            method: HttpMethod::Get,
+            socket: true,
+            segments,
+            input: None,
+            status: SuccessStatus::NoContent,
+            output: None,
+            deadline_ms: jadpo_std::http::DEFAULT_DEADLINE_MS,
+            authentication: self.authentication,
+            caller: self.caller.as_ref().map(|(kind, _)| *kind),
+            confirm: false,
+            bot_check: false,
+            rate_limit,
+            run: None,
+            opened,
+            closed,
+            subscribe: Some(subscribe),
+            settle: None,
+            sends: None,
+            immutable: false,
+            fails: Vec::new(),
             doc: crate::graph::text::doc(entry.syntax()),
         })
     }

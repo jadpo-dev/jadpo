@@ -135,6 +135,11 @@ pub(super) struct Dest {
     /// A record this body creates (chunk 10.9e): what decided whether
     /// it is made decides only which record a lookup chose.
     created: bool,
+    /// For a send (area 12, "Channels"; chunk WS2b): the channel, by its
+    /// domain and name, whose subscribers hear what is sent, in place of
+    /// a field's readers. `entity` is its key's entity, the record the
+    /// key names `target`, or empty for a channel without a key.
+    channel: Option<String>,
 }
 
 impl Dest {
@@ -177,6 +182,24 @@ impl Dest {
             refs,
             held: Vec::new(),
             created: target.is_none(),
+            channel: None,
+        }
+    }
+
+    /// What a send to `channel` reaches (area 12, "Channels"; chunk
+    /// WS2b): the subscribers to the record of `key`'s entity whose `id`
+    /// `key` is, or, for a channel without a key, to its one stream.
+    pub(super) fn channel(channel: &str, key: Option<(&str, &Prov)>) -> Dest {
+        Dest {
+            entity: key
+                .map(|(entity, _)| entity.to_string())
+                .unwrap_or_default(),
+            own: None,
+            target: key.map(|(_, prov)| values(&prov.whole)).unwrap_or_default(),
+            refs: Vec::new(),
+            held: Vec::new(),
+            created: false,
+            channel: Some(channel.to_string()),
         }
     }
 
@@ -195,6 +218,19 @@ impl Dest {
                 Some(Ident::Param(at, path)) => Some(Src::Param(*at, path.clone())),
                 _ => None,
             },
+            // A channel's key, the `id` of a record found by a parameter:
+            // that parameter (chunk WS2b).
+            Src::Field {
+                entity,
+                field,
+                origin: Some(origin),
+                ..
+            } if self.channel.is_some() && *entity == self.entity && field == "id" => {
+                match found.get(origin) {
+                    Some(Ident::Param(at, path)) => Some(Src::Param(*at, path.clone())),
+                    _ => None,
+                }
+            }
             _ => None,
         };
         let mut target: Vec<Src> = self
@@ -218,6 +254,7 @@ impl Dest {
                 .collect(),
             held: self.held.clone(),
             created: self.created,
+            channel: self.channel.clone(),
         }
     }
 
@@ -241,6 +278,7 @@ impl Dest {
                 .collect(),
             held: self.held.clone(),
             created: self.created,
+            channel: self.channel.clone(),
         }
     }
 
@@ -257,6 +295,7 @@ impl Dest {
                 .collect(),
             held: self.held.clone(),
             created: self.created,
+            channel: self.channel.clone(),
         }
     }
 }
@@ -306,6 +345,10 @@ enum Rel {
     /// A record of the same tenant: the stored record's tenancy reference
     /// (the first) was set from the value's record's (the second).
     Tenant(String, String),
+    /// A record whose reference `via` points at the one a send's key
+    /// names (chunk WS2b): it is that record's child, of its tenant when
+    /// the reference keeps it there, or when the key names the tenant.
+    Down(String),
     /// Any other record.
     Other,
 }
@@ -408,6 +451,39 @@ fn readers(flow: &Flow<'_>, entity: &str, field: &str) -> Reached {
         reached = reached.and(Reached::by(prover.way(entity, &clients(grants))));
     }
     reached
+}
+
+/// Who may subscribe to `channel` (area 9, "Who may subscribe to a
+/// channel"; chunk WS2b): whoever may read the record of `entity` its key
+/// names, by that entity's `read:` grants or the channel's line under
+/// `channels:` in their place; or, for a channel without a key, with
+/// `entity` empty, whoever its line lets in across the whole
+/// application. Each hears every message sent to what they subscribe
+/// to, so they stand where an output's caller does.
+fn channel_readers(flow: &Flow<'_>, channel: &str, entity: &str) -> Reached {
+    use crate::policy::LineGate;
+    let prover = &flow.prover;
+    let line = prover.policies.root().channel(channel);
+    let clients = |grants: Vec<Grant>| -> Vec<Grant> {
+        grants
+            .into_iter()
+            .filter(|grant| !matches!(grant, Grant::System))
+            .collect()
+    };
+    if entity.is_empty() {
+        let gate = line.map_or(LineGate::Nobody, |line| {
+            line.gate(&[], prover.policies.memberships())
+        });
+        return match gate {
+            LineGate::Anyone => Reached::by(vec![vec![Fact::Grant(Grant::Public)]]),
+            gate => Reached::by(crate::policy::proof::gate_way(&gate).unwrap_or_default()),
+        };
+    }
+    let grants = match (line, flow.entities.get(entity)) {
+        (Some(line), Some(model)) => line.on(model, prover.policies.memberships()),
+        _ => prover.grants(entity, Effect::Read),
+    };
+    Reached::by(prover.way(entity, &clients(grants)))
 }
 
 /// A user field of `dest`'s `read:` that its write sets, from anything
@@ -598,6 +674,25 @@ impl Walk<'_> {
             if dest.entity == source && self.is_dest(dest, origin) {
                 out.push(Rel::Same);
             }
+            // A send's key read from the value's own record, through its
+            // reference to the key's entity (chunk WS2b): the record the
+            // key names is the one it refers to.
+            if dest.channel.is_some()
+                && let Some(Ident::Field(entity, via, of)) = single(&dest.target)
+                && entity == source
+                && of == origin
+                && flow.entities.get(source).is_some_and(|model| {
+                    model.fields.iter().any(|field| {
+                        field.name == via
+                            && field
+                                .reference
+                                .as_ref()
+                                .is_some_and(|reference| reference.target == dest.entity)
+                    })
+                })
+            {
+                out.push(Rel::Down(via));
+            }
             let model = flow.entities.get(&dest.entity);
             let refers = |name: &str| {
                 model.is_some_and(|model| {
@@ -669,6 +764,7 @@ impl Walk<'_> {
                         .map(|facts| match rel {
                             Rel::Same => facts.clone(),
                             Rel::Ref(via) => flow.prover.along(dest, via, source, facts),
+                            Rel::Down(via) => flow.prover.down(dest, via, source, facts),
                             Rel::Tenant(theirs, own) => {
                                 let mut out = loose(facts);
                                 for fact in facts {
@@ -887,6 +983,11 @@ impl Walk<'_> {
         prov: &Prov,
         callee: Option<&str>,
     ) {
+        // A channel's message leaves the app for its subscribers, which
+        // the walk for what reaches a model doesn't follow.
+        if self.personal && dest.channel.is_some() {
+            return;
+        }
         // What reaches a model: the field keeps the marks of what it
         // stores, whoever reads it.
         if self.personal {
@@ -898,7 +999,10 @@ impl Walk<'_> {
             self.stored_marked(flow, (&dest.entity, field), span, prov, callee);
             return;
         }
-        let readers = readers(flow, &dest.entity, field);
+        let readers = match &dest.channel {
+            Some(channel) => channel_readers(flow, channel, &dest.entity),
+            None => readers(flow, &dest.entity, field),
+        };
         // A check no client passes: nobody reads what is stored.
         if readers.ways.iter().any(Vec::is_empty) {
             return;
@@ -920,11 +1024,15 @@ impl Walk<'_> {
                     else {
                         continue;
                     };
-                    if self.copy_accepted(flow, &entity, &from, dest, field) {
+                    // A person approves a copy into a field, never into a
+                    // channel's message (chunk WS2b).
+                    if dest.channel.is_none()
+                        && self.copy_accepted(flow, &entity, &from, dest, field)
+                    {
                         continue;
                     }
                     // A lookup isn't a copy (chunk 10.9c).
-                    let chose = if decided {
+                    let chose = if decided && dest.channel.is_none() {
                         self.chose(flow, dest, &inner, &prov)
                     } else {
                         None
@@ -942,9 +1050,20 @@ impl Walk<'_> {
                         At::Site(site) => self.span(site),
                         At::Span(span) => span.clone(),
                     };
-                    let problem = self.unstored(
-                        flow, dest, field, span, &entity, &from, who, decided, callee,
-                    );
+                    let problem = match &dest.channel {
+                        Some(channel) => self.unsent(
+                            flow,
+                            (dest, channel),
+                            span,
+                            (&entity, &from),
+                            who,
+                            decided,
+                            callee,
+                        ),
+                        None => self.unstored(
+                            flow, dest, field, span, &entity, &from, who, decided, callee,
+                        ),
+                    };
                     if let Some(Chose::Matched(key)) = chose {
                         let qualified = |entity: &str, field: &str| {
                             format!(
@@ -1457,6 +1576,106 @@ impl Walk<'_> {
             }
             (None, false) => format!(
                 "Leave {source} out of {into}, or store it in a field only those who may read {source} may read"
+            ),
+        };
+        Diagnostic::new(&rule::POLICY_OUTPUT_FIELD_UNPROVED, headline)
+            .at(span, label)
+            .reason(reason)
+            .next(next)
+    }
+
+    /// The problem: `entity`'s `from` in a message sent to `channel`,
+    /// `dest`, which someone who may subscribe may not read (area 12,
+    /// "Channels"; chunk WS2b). A message has one shape for every
+    /// subscriber, as an output has for every caller, and no person's
+    /// approval lets a subscriber hear what a field keeps from them.
+    #[allow(clippy::too_many_arguments)]
+    fn unsent(
+        &self,
+        flow: &Flow<'_>,
+        (dest, channel): (&Dest, &str),
+        span: jadpo_diag::Span,
+        (entity, from): (&str, &str),
+        unread: Unread,
+        decided: bool,
+        callee: Option<&str>,
+    ) -> Diagnostic {
+        let facts = crate::channels::analysis(flow.db, flow.project).born(channel);
+        let named = facts.map_or(channel, |facts| facts.name.as_str());
+        let message = facts
+            .and_then(|facts| facts.message.as_deref())
+            .unwrap_or("its message");
+        let what = if decided {
+            format!("a value decided by `{entity}.{from}`")
+        } else {
+            format!("`{entity}.{from}`")
+        };
+        let headline = match callee {
+            Some(callee) => format!(
+                "`{}` passes {what} to `{callee}`, which sends it to `{named}`, though not everyone who may subscribe may read it",
+                self.name
+            ),
+            None => format!(
+                "`{}` sends {what} to `{named}`, which not everyone who may subscribe may read",
+                self.name
+            ),
+        };
+        let label = match (&self.event, decided) {
+            (Some(_), true) => format!("an `emit` decided this by `{entity}.{from}`"),
+            (Some(_), false) => format!("an `emit` filled this from `{entity}.{from}`"),
+            (None, true) => format!("decided by `{entity}.{from}`"),
+            (None, false) => format!("from `{entity}.{from}`"),
+        };
+        let source = format!("`{entity}.{from}`");
+        let readers = flow.prover.readers(entity, from);
+        let readers_it = if readers.ends_with("may read") {
+            format!("{readers} it")
+        } else {
+            readers.clone()
+        };
+        let hears = if dest.entity.is_empty() {
+            format!("`{named}`")
+        } else {
+            format!("`{named}` at a `{}`", dest.entity)
+        };
+        let who = unread.who.unwrap_or_else(|| "someone".to_string());
+        let why = match unread.cause {
+            Cause::Role => format!(
+                "{who} may subscribe to {hears} but not read {source}, which {readers}. No `{entity}` lets {who} read its `{from}`, whatever the record or its tenant."
+            ),
+            Cause::Tenant => format!(
+                "Everyone who may subscribe to {hears} holds their role in its tenant, and {who} may read {source} only in its own tenant: nothing here shows the `{entity}` `{from}` is read from is in the tenant of the `{}` the message is sent to.",
+                dest.entity
+            ),
+            Cause::Record => format!(
+                "Everyone who may subscribe to {hears}, {who} among them, hears each message sent to it, and nothing here shows they may read the `{entity}` `{from}` is read from; of that `{entity}` {readers_it}."
+            ),
+        };
+        let mut why = why;
+        if let Some(first) = why.get(..1) {
+            why = format!("{}{}", first.to_uppercase(), &why[1..]);
+        }
+        let passed = callee
+            .map(|callee| format!("`{callee}` sends what it is given here to `{named}`. "))
+            .unwrap_or_default();
+        let keeps = if decided {
+            " Which message is sent shows what decided it, so a message made under an `if`, a `match` or a loop, or kept by a filter, keeps the rules of the fields they test."
+        } else {
+            ""
+        };
+        let reason = format!(
+            "{passed}{why} A channel's message has one shape for every subscriber, as an output has for every caller, so it carries only what each of them may read.{keeps}"
+        );
+        let next = match (callee, decided) {
+            (Some(callee), _) => format!(
+                "Pass `{callee}` only what everyone who may subscribe to `{named}` may read"
+            ),
+            (None, true) => format!(
+                "Decide what `{}` sends to `{named}` by what everyone who may subscribe may read",
+                self.name
+            ),
+            (None, false) => format!(
+                "Leave {source} out of the `{message}` sent to `{named}`, or send it on a channel only those who may read it may subscribe to"
             ),
         };
         Diagnostic::new(&rule::POLICY_OUTPUT_FIELD_UNPROVED, headline)

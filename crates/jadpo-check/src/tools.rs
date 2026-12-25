@@ -307,10 +307,13 @@ fn guards<'g>(
     groups
         .routes()
         .filter(|(_, route)| route.confirm || route.bot_check)
-        .filter(|(_, route)| route.run.generated.is_none() && route.run.query == tool.query)
         .filter(|(_, route)| {
-            route.run.name == tool.written
-                || key.is_some() && crate::graph::declaration_key(lookup, &route.run.name) == key
+            route.run.as_ref().is_some_and(|run| {
+                run.generated.is_none()
+                    && run.query == tool.query
+                    && (run.name == tool.written
+                        || key.is_some() && crate::graph::declaration_key(lookup, &run.name) == key)
+            })
         })
         .map(|(group, route)| Guard { group, route })
         .collect()
@@ -418,7 +421,12 @@ pub fn tool_limit(db: &dyn Db, project: Project, set: &ToolSet, tool: &Tool) -> 
     };
     let strictest = groups
         .routes()
-        .filter(|(_, route)| route.run.generated.is_none() && route.run.name == tool.written)
+        .filter(|(_, route)| {
+            route
+                .run
+                .as_ref()
+                .is_some_and(|run| run.generated.is_none() && run.name == tool.written)
+        })
         .filter_map(|(_, route)| route.rate_limit.and_then(Written::limit))
         .min_by_key(per_minute);
     let api = crate::routes::api_table(db, project)

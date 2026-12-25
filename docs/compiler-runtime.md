@@ -7091,14 +7091,29 @@ caller (`Serving::hook`, `Ctx::admit`), so `closed:` runs for a credential
 that has lapsed; `run_route` runs the hook's action through a route of
 its own (`hook_route`). A route test's `socket { }` runs `opened:` as it
 opens, and `.close()` (`Callee::SocketClose`, `http::socket_close`) runs
-`closed:` with 1000.
+`closed:` with 1000. A socket the client only listens on, `subscribe:`
+with no `input:`, `output:` or `run:`, is read by
+`routes::socket::listening_route` into a `RouteModel` whose `run` is
+`None` (`RouteModel::listens`), so every pass that reads a route's
+action skips it, and lowered to `Run::Listens`, which `route_request`
+answers with a 400 `invalid_request` failure frame for each message
+holding `data`, the socket staying open; its `TestSocket` takes `Unit`
+for its message, so `.send` is `semantic.request_invalid`.
 
 **Channels** (area 12, "Channels"; area 9, "Who may subscribe to a
 channel"). `type X = Channel { }` is `Base::Channel` in `channels/`;
 `jadpo_check::channels` reads its `key:`, `message:` and `wire_name:`
-(`ChannelFacts`, `channel.settings_invalid`) and who may hear it
+(`ChannelFacts`, `channel.settings_invalid`, which a channel without a
+key is in an app with a `tenant:`) and who may hear it
 (`hearers`: a key's record's `read:` grants, or its line under the root
-policy's `channels:`, `policy.channel_ungranted`). `<Channel>.send` is
+policy's `channels:`, `policy.channel_ungranted`). The flow analysis
+walks a send as a store (`Walk::sent`): `Dest::channel`, its key's
+entity and the record its key names, whose readers are who may subscribe
+(`stores::channel_readers`), so the message and what decided the send
+are held to them by `Walk::store` (`policy.output_field_unproved`,
+`Walk::unsent`), a value read from a record whose reference is the key
+moved to it by `Rel::Down`, and a parameter's part checked at each call
+as a stored one is. `<Channel>.send` is
 checked in `types::body::calls` (`channel.send_invalid`, actions only),
 lowered to `Callee::ChannelSend`, an `EdgeKind::Sends` edge to the
 channel's `Kind::Channel` node, and counted as a write: a `GET` that
