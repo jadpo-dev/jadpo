@@ -1602,10 +1602,7 @@ pub const MATTER_DEVICES: SystemTable = SystemTable {
     ],
     primary_key: &["fabric_id", "node_id"],
     unique: &[],
-    foreign_keys: &[SystemForeignKey {
-        columns: &["fabric_id"],
-        table: "jadpo_matter_fabric",
-    }],
+    foreign_keys: &[],
     indexes: &[],
 };
 
@@ -1625,10 +1622,7 @@ pub const MATTER_STATE: SystemTable = SystemTable {
     ],
     primary_key: &["fabric_id", "node_id", "endpoint", "cluster"],
     unique: &[],
-    foreign_keys: &[SystemForeignKey {
-        columns: &["fabric_id", "node_id"],
-        table: "jadpo_matter_devices",
-    }],
+    foreign_keys: &[],
     indexes: &[],
 };
 

@@ -637,8 +637,6 @@ rules! {
         "A deployable serves nothing and runs nothing";
     DEPLOYABLE_INVALID: "deployable.invalid", area 14, Error, Agent,
         "A deployable is written in a form `deployables:` doesn't take";
-    DEPLOYABLE_MATTER_SHARED: "deployable.matter_shared", area 11, Error, Human,
-        "More than one deployable reaches the Matter connection, whose fabric one server holds";
     DEPLOYABLE_SETTLE_UNRUN: "deployable.settle_unrun", area 14, Error, Agent,
         "A route waits for follow-on work its deployable doesn't run";
     DEPLOYABLE_TARGET_UNKNOWN: "deployable.target_unknown", area 14, Error, Agent,

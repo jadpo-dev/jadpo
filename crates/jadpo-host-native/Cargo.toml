@@ -17,6 +17,9 @@ jadpo-runtime.workspace = true
 jadpo-std.workspace = true
 # The values the disk driver is sent and answers (chunk 6.4b).
 jadpo-value.workspace = true
+# The Matter fabric a native server holds, read from its setting (area 11,
+# "Matter devices"; chunk MT1).
+jadpo-matter.workspace = true
 # Every driver a native deployable may reach; Redis since chunk Q8, Kafka
 # since chunk L2g.
 jadpo-drivers = { workspace = true, features = ["postgres", "package", "smtp", "redis", "d1", "kafka", "websocket"] }

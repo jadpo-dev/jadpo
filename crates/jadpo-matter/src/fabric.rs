@@ -105,8 +105,8 @@ pub struct FabricSummary {
     /// The fabric's id, as 16 hexadecimal digits in capitals.
     pub fabric_id: String,
     pub vendor_id: u16,
-    /// The SHA-256 of the root certificate's X.509 form, in lower-case
-    /// hexadecimal pairs joined by `:`.
+    /// The SHA-256 of the root certificate's X.509 form, in 64 lower-case
+    /// hexadecimal digits, so it fits a line of 80 columns whole.
     pub root_fingerprint: String,
     /// Jadpo's own node id, as 16 hexadecimal digits in capitals.
     pub node_id: String,
@@ -418,8 +418,7 @@ impl Fabric {
                 sha2::Sha256::digest(&der)
                     .iter()
                     .map(|byte| format!("{byte:02x}"))
-                    .collect::<Vec<_>>()
-                    .join(":")
+                    .collect::<String>()
             })
             .unwrap_or_default();
         FabricSummary {

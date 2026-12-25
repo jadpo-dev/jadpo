@@ -72,6 +72,7 @@ pub mod fetch;
 pub mod files;
 pub mod http;
 mod instance;
+pub mod matter;
 pub mod services;
 mod signals;
 mod socket;
@@ -364,6 +365,21 @@ pub struct NativeHost {
     /// chunk A3). Only with `testing`: a deployable has none.
     #[cfg(feature = "testing")]
     local_issuer: Option<jadpo_runtime::http::local_issuer::LocalIssuer>,
+    /// The app's Matter connection's fabric, which every worker shares
+    /// (area 11, "Where it runs"; chunk MT1).
+    matter: Option<HeldFabric>,
+}
+
+/// A worker's handle on the Matter fabric, by its connection's name.
+#[derive(Clone)]
+struct HeldFabric(String, Rc<dyn jadpo_runtime::fabric::Controller>);
+
+impl std::fmt::Debug for HeldFabric {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("HeldFabric")
+            .field(&self.0)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Which connections are stores of files: what a host gives the disk
@@ -428,6 +444,16 @@ impl NativeHost {
     /// dev` run on, `jadpo dev` with its fakes in front.
     pub fn with_drivers(mut self, drivers: Drivers) -> NativeHost {
         self.drivers = drivers;
+        self
+    }
+
+    /// Runs the app's Matter connection's controller on `fabric`, which
+    /// the server's workers share (area 11, "Where it runs"; chunk MT1).
+    pub fn with_matter(mut self, fabric: &Arc<matter::MatterFabric>) -> NativeHost {
+        self.matter = Some(HeldFabric(
+            fabric.connection().to_string(),
+            fabric.controller(),
+        ));
         self
     }
 
@@ -778,6 +804,15 @@ impl Host for NativeHost {
             return None;
         }
         self.drivers.socket(connection)
+    }
+
+    /// The Matter connection's controller, which every worker shares
+    /// (chunk MT1).
+    fn matter(&self, connection: &str) -> Option<Rc<dyn jadpo_runtime::fabric::Controller>> {
+        self.matter
+            .as_ref()
+            .filter(|held| held.0 == connection)
+            .map(|held| Rc::clone(&held.1))
     }
 }
 

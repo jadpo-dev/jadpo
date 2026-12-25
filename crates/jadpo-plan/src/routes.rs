@@ -327,6 +327,14 @@ pub(crate) fn table(
             .iter()
             .map(|socket| socket.name.clone()),
     );
+    // The fabric, as `held`, `standby` or `no_fabric` with its devices
+    // (area 11, "Where it runs"; chunk MT1).
+    integrations.extend(
+        jadpo_check::matter::matter_connections(db, project)
+            .list
+            .iter()
+            .map(|matter| matter.name.clone()),
+    );
     integrations.sort();
     integrations.dedup();
     out.integrations = integrations;

@@ -280,6 +280,23 @@ impl Serving {
         }))
     }
 
+    /// Everything a native server holds on its first worker until the host
+    /// begins to shut down: each device's socket ([`Serving::hold_sockets`])
+    /// and the Matter fabric ([`Serving::hold_fabric`]). `None` when it
+    /// holds neither.
+    pub fn holding(&self) -> Option<LocalFuture<'static, ()>> {
+        let held: Vec<LocalFuture<'static, ()>> = [self.hold_sockets(), self.hold_fabric()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if held.is_empty() {
+            return None;
+        }
+        Some(Box::pin(async move {
+            crate::program::race::join_all(held).await;
+        }))
+    }
+
     /// Holds each device's socket the program reaches until the host
     /// begins to shut down (area 11, "The WebSocket driver"; chunk WS4):
     /// what a native server runs on its first worker beside its tick.

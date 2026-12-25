@@ -145,6 +145,7 @@ mod magic_links;
 mod manifest;
 mod manifest_protocol;
 mod marked_logs;
+mod matter;
 mod mcp_tools;
 mod migrate;
 mod new;

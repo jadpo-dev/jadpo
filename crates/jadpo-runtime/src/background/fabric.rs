@@ -57,6 +57,18 @@ pub trait Controller {
     fn devices(&self) -> (u64, u64);
 }
 
+/// What `/health/ready` lists for the Matter connection `controller`
+/// runs, under `integrations`: where this server stands with the fabric,
+/// and how many of its devices answer of how many it has, never failing
+/// for a device that is off: `{"fabric":"held","reachable":2,"devices":3}`.
+pub fn health(controller: &dyn Controller) -> String {
+    let (reachable, devices) = controller.devices();
+    format!(
+        "{{\"fabric\":\"{}\",\"reachable\":{reachable},\"devices\":{devices}}}",
+        controller.standing().name()
+    )
+}
+
 /// The app's Matter connection, by name, when the plan keeps one.
 pub fn connection(executor: &dyn Executor) -> Option<&str> {
     jadpo_std::connections::matter(executor.plan().connections)
@@ -83,11 +95,16 @@ pub async fn hold(executor: &dyn Executor, host: &dyn Host) {
         return;
     };
     let plan = executor.plan();
-    // The events store: the one `events: { store: }` names, or else the
-    // one the app's outbox is kept in.
+    // The events store, as a device's socket finds it (chunk WS4): the
+    // one `events: { store: }` names, or else the one the app's queues
+    // and outbox are kept in.
     let Some(store) = plan
         .events()
         .and_then(|events| events.plan.store.clone())
+        .or_else(|| {
+            plan.receiving()
+                .and_then(|receiving| receiving.queues.first().map(|queue| queue.store.clone()))
+        })
         .or_else(|| {
             plan.schedules()
                 .and_then(|schedules| schedules.stores.first().cloned())

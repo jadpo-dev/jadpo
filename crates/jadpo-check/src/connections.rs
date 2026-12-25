@@ -3068,6 +3068,22 @@ pub fn hosts(db: &dyn Db, project: Project, domains: bool) -> Vec<Row> {
             domains: Vec::new(),
         });
     }
+    // The Matter connection's devices, found by mDNS on the local network
+    // and reached there (area 11, "The connection"; chunk MT1), for the
+    // domains it lists.
+    for matter in &crate::matter::matter_connections(db, project).list {
+        rows.push(Row {
+            connection: matter.name.clone(),
+            host: "the local network".to_string(),
+            address: None,
+            setting: None,
+            image: None,
+            registered: None,
+            when: None,
+            reached_for: "Matter devices".to_string(),
+            domains: matter.domains.clone(),
+        });
+    }
     // The runtime-owned exception the addresses customers register are
     // reached through (area 16, "Outgoing webhooks"; chunk C1b), listed
     // once for each entity whose records register them (chunk C1c), by

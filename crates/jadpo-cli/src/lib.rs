@@ -63,6 +63,7 @@ pub mod launcher;
 mod local;
 mod manifest;
 pub mod manifest_protocol;
+pub mod matter;
 pub mod migrate;
 mod new;
 mod package;

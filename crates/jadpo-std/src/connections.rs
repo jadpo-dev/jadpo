@@ -171,7 +171,7 @@ impl ConnectionDriver {
             | ConnectionDriver::Memory
             | ConnectionDriver::Kafka(_)
             | ConnectionDriver::Matter(_) => vec![Target::Native],
-            | ConnectionDriver::WebSocket(_) => vec![Target::Native],
+            ConnectionDriver::WebSocket(_) => vec![Target::Native],
             ConnectionDriver::CloudflareQueues(_)
             | ConnectionDriver::CloudflareQueueProducer(_)
             | ConnectionDriver::CloudflareRateLimits { .. } => vec![Target::Workers],

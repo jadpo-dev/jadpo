@@ -101,9 +101,10 @@ pub trait Handler {
     }
 
     /// What holds each device's socket open (area 11, "The WebSocket
-    /// driver"; chunk WS4), started once on the first worker's thread as
-    /// the server starts, and ending as it drains: `None` for a handler
-    /// that reaches no socket.
+    /// driver"; chunk WS4) and the Matter fabric ("Where it runs"; chunk
+    /// MT1), started once on the first worker's thread as the server
+    /// starts, and ending as it drains: `None` for a handler that holds
+    /// neither.
     fn hold(&self) -> Option<LocalFuture<'static, ()>> {
         None
     }
@@ -236,9 +237,9 @@ impl Handler for AppHandler {
     }
 
     /// Counted as the host's background work, so stopping waits for it to
-    /// let go of each socket.
+    /// let go of each socket and of the Matter fabric.
     fn hold(&self) -> Option<LocalFuture<'static, ()>> {
-        let holding = self.serving.hold_sockets()?;
+        let holding = self.serving.holding()?;
         Some(self.host.native().track(holding))
     }
 

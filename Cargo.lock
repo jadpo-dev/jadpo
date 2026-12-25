@@ -2013,6 +2013,7 @@ dependencies = [
 name = "jadpo-cli"
 version = "0.9.0"
 dependencies = [
+ "base64ct",
  "ed25519-dalek",
  "getrandom 0.4.3",
  "jadpo-check",
@@ -2026,6 +2027,7 @@ dependencies = [
  "jadpo-host-native",
  "jadpo-interp",
  "jadpo-lsp",
+ "jadpo-matter",
  "jadpo-plan",
  "jadpo-registry",
  "jadpo-runtime",
@@ -2036,6 +2038,7 @@ dependencies = [
  "jadpo-test",
  "jadpo-value",
  "jadpo-verifier",
+ "matter-cert",
  "miniz_oxide",
  "openssl",
  "p256",
@@ -2137,6 +2140,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "jadpo-drivers",
+ "jadpo-matter",
  "jadpo-runtime",
  "jadpo-std",
  "jadpo-value",

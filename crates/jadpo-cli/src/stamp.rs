@@ -154,8 +154,7 @@ pub fn deployables(
                             && jadpo_check::data::files_connections(db, project)
                                 .iter()
                                 .any(|store| {
-                                    store.name == **name
-                                        && store.driver == jadpo_std::Driver::Disk
+                                    store.name == **name && store.driver == jadpo_std::Driver::Disk
                                 }))
                 })
                 .cloned()

@@ -141,7 +141,7 @@ fn the_root_certificates_x509_form_is_the_one_the_independent_parser_writes() {
     assert_eq!(der[0], 0x30);
     assert_eq!(&der[header..header + tbs.len()], tbs.as_slice());
     let summary = fabric.summary();
-    assert_eq!(summary.root_fingerprint.len(), 32 * 3 - 1);
+    assert_eq!(summary.root_fingerprint.len(), 64);
     assert_eq!(summary.fabric_id, format!("{:016X}", fabric.fabric_id()));
     assert_eq!(summary.vendor_id, TEST_VENDOR_ID);
 }

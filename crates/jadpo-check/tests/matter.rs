@@ -169,3 +169,32 @@ fn code_never_reads_the_fabric() {
         "{problems:#?}"
     );
 }
+
+/// The network report lists the connection as reaching the local network,
+/// for the domains it lists, so a new one needs `NetworkChange.host_added`
+/// (area 11, "The connection").
+#[test]
+fn the_network_report_lists_the_local_network() {
+    let app = format!(
+        "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n"
+    );
+    let files = [
+        ("app.jadpo", app.as_str()),
+        ("config.jadpo", CONFIG),
+        ("domains/lighting/entities/lamp.jadpo", LAMP),
+    ];
+    let db = jadpo_db::Database::default();
+    let project = support::project(&db, Layout::Project, &files);
+    let report = jadpo_check::connections::report(&db, project);
+    let rows: Vec<&str> = report
+        .markdown
+        .lines()
+        .filter(|line| line.starts_with("| `home`"))
+        .collect();
+    assert_eq!(
+        rows,
+        ["| `home` | the local network | always | Matter devices | `lighting` |"],
+        "{}",
+        report.markdown
+    );
+}

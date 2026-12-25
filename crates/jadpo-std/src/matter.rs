@@ -31,10 +31,13 @@ pub struct MatterPlan {
 impl MatterPlan {
     /// The settings it is built from, by number.
     pub fn settings(&self) -> Vec<u32> {
-        [Some(self.fabric), self.interface.as_ref().and_then(Said::setting)]
-            .into_iter()
-            .flatten()
-            .collect()
+        [
+            Some(self.fabric),
+            self.interface.as_ref().and_then(Said::setting),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 }
 
@@ -66,9 +69,9 @@ pub fn interface_ok(name: &str) -> bool {
     (1..=15).contains(&name.len())
         && name != "."
         && name != ".."
-        && name.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':')
-        })
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':'))
 }
 
 /// How often the server holding a fabric checks it still holds its lock,
