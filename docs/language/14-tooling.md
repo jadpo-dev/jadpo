@@ -4768,7 +4768,9 @@ $ jadpo build kiosk
 Its Rust goes in `build/rust/<deployable>/`: the program's crate and a
 `cdylib`, `jadpo-worker-<deployable>`. The `cdylib` exports the Worker's
 `fetch`, `scheduled` and `queue`, and `hand_on` for work handed on,
-through the Workers host. It is given the program, its build stamp and
+through the Workers host. A Worker serving a `WEBSOCKET` route also
+exports the handlers of its sockets' Durable Object: `fetch`,
+`webSocketMessage`, `webSocketClose`, `webSocketError` and `alarm`. It is given the program, its build stamp and
 each store's migrations, as a native binary is.
 
 It links the package driver, which every Worker has; PostgreSQL's when the
@@ -4798,7 +4800,10 @@ go:
 - `worker.mjs`, Jadpo's module shim, which instantiates the module once
   per isolate and hands it each request, the Worker's `env` and the
   invocation's `ctx`. It exports `JadpoHandOn`, a named entrypoint whose
-  `handOn` takes on work another invocation handed on;
+  `handOn` takes on work another invocation handed on. A Worker serving a
+  `WEBSOCKET` route exports `JadpoSockets` too, the Durable Object class
+  that holds its sockets, which hands each of its events to the module
+  ([Where it runs](07-http.md#where-it-runs));
 - `wrangler.json`;
 - the documents of the APIs it serves.
 
@@ -4902,6 +4907,18 @@ for another. Its fields:
   `dead_letter_queue`. The dead-letter queue is a consumer too, with
   `max_retries` 100 and no dead-letter queue of its own; the Worker parks
   its messages for an operator ([External services](11-integrations.md)).
+- **`durable_objects` and `migrations`**, for a Worker serving a
+  `WEBSOCKET` route: the binding `JADPO_SOCKETS` to the shim's
+  `JadpoSockets` class, and the migration `jadpo-sockets-1`, which
+  creates the class SQLite-backed ([Where it
+  runs](07-http.md#where-it-runs)):
+
+  ```json
+  "durable_objects": {
+    "bindings": [{ "name": "JADPO_SOCKETS", "class_name": "JadpoSockets" }]
+  },
+  "migrations": [{ "tag": "jadpo-sockets-1", "new_sqlite_classes": ["JadpoSockets"] }]
+  ```
 
 No binding names the Worker itself. What one invocation's 30 seconds
 didn't reach is handed on to a fresh one through the loopback binding

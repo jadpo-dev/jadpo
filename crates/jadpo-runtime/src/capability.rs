@@ -988,6 +988,10 @@ impl<H: Host> Host for Faked<H> {
         self.host.defer(work);
     }
 
+    fn channel_sent(&self, sent: &[crate::channel::Sent]) {
+        self.host.channel_sent(sent);
+    }
+
     fn budget_ms(&self, invocation: crate::budget::Invocation) -> u64 {
         self.host.budget_ms(invocation)
     }

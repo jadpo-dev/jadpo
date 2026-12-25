@@ -99,20 +99,77 @@ pub fn bind(module: &Path, name: &str, names: Names) -> Result<Bound, String> {
 /// Worker itself through `ctx.exports` (chunk 8.4b).
 pub const HAND_ON_ENTRYPOINT: &str = "JadpoHandOn";
 
+/// The Durable Object class a Worker serving a `WEBSOCKET` route holds its
+/// sockets in (area 7, "Where it runs"; chunk WS3), as
+/// `jadpo_host_workers::sockets::CLASS` names it.
+pub const SOCKETS_CLASS: &str = "JadpoSockets";
+
+/// The binding the Worker reaches its sockets' objects through, as
+/// `jadpo_host_workers::sockets::BINDING` names it.
+pub const SOCKETS_BINDING: &str = "JADPO_SOCKETS";
+
+/// The tag of the Wrangler file's migration that creates
+/// [`SOCKETS_CLASS`], SQLite-backed.
+pub const SOCKETS_MIGRATION: &str = "jadpo-sockets-1";
+
+/// Whether the deployable `plan` plans serves a `WEBSOCKET` route, whose
+/// sockets a Worker holds in Durable Objects (chunk WS3).
+pub fn holds_sockets(plan: &jadpo_plan::Plan) -> bool {
+    plan.routes().routes.iter().any(|route| route.socket)
+}
+
 /// The module Workers runs first: `name`'s module instantiated once per
 /// isolate, the Worker's `fetch`, `scheduled` and `queue` the module's
 /// (each batch Cloudflare Queues pushes to its consumer, chunk 8.2k), and
 /// its
 /// [`HAND_ON_ENTRYPOINT`], whose `handOn` takes on work another invocation
-/// handed on.
-pub fn shim(name: &str) -> String {
+/// handed on; with `sockets`, for a deployable serving a `WEBSOCKET`
+/// route, the [`SOCKETS_CLASS`] Durable Object each channel's key's
+/// sockets are held in with Cloudflare's WebSocket hibernation, each of
+/// its events handed to the module's (chunk WS3).
+pub fn shim(name: &str, sockets: bool) -> String {
+    let (imports, objects) = if sockets {
+        (
+            ", socket_fetch as socketFetch, socket_message as socketMessage, socket_close as socketClose, socket_error as socketError, socket_alarm as socketAlarm",
+            format!(
+                "\n\
+                 // Each channel's key's sockets, held with Cloudflare's WebSocket\n\
+                 // hibernation: each of its events is handed to the module's, with\n\
+                 // the Worker's `env` and the object's own `ctx`.\n\
+                 export class {SOCKETS_CLASS} extends DurableObject {{\n\
+                 \x20 fetch(request) {{\n\
+                 \x20   return socketFetch(request, this.env, this.ctx);\n\
+                 \x20 }}\n\
+                 \x20 webSocketMessage(socket, message) {{\n\
+                 \x20   return socketMessage(socket, message, this.env, this.ctx);\n\
+                 \x20 }}\n\
+                 \x20 webSocketClose(socket, code, reason) {{\n\
+                 \x20   return socketClose(socket, code, reason, this.env, this.ctx);\n\
+                 \x20 }}\n\
+                 \x20 webSocketError(socket) {{\n\
+                 \x20   return socketError(socket, this.env, this.ctx);\n\
+                 \x20 }}\n\
+                 \x20 alarm() {{\n\
+                 \x20   return socketAlarm(this.env, this.ctx);\n\
+                 \x20 }}\n\
+                 }}\n"
+            ),
+        )
+    } else {
+        ("", String::new())
+    };
+    let entrypoints = if sockets {
+        "DurableObject, WorkerEntrypoint"
+    } else {
+        "WorkerEntrypoint"
+    };
     format!(
         "// The deployable `{name}` for Cloudflare Workers, written by `jadpo build`; don't edit it.\n\
          // Its module is instantiated once per isolate, and each handler hands\n\
          // the module's its event, the Worker's `env` and the invocation's `ctx`.\n\
-         import {{ WorkerEntrypoint }} from \"cloudflare:workers\";\n\
+         import {{ {entrypoints} }} from \"cloudflare:workers\";\n\
          import module from \"./{name}.wasm\";\n\
-         import {{ initSync, fetch as handleFetch, scheduled as handleScheduled, queue as handleQueue, hand_on as handleHandOn }} from \"./{name}.js\";\n\
+         import {{ initSync, fetch as handleFetch, scheduled as handleScheduled, queue as handleQueue, hand_on as handleHandOn{imports} }} from \"./{name}.js\";\n\
          \n\
          initSync({{ module }});\n\
          \n\
@@ -135,7 +192,8 @@ pub fn shim(name: &str) -> String {
          \x20 handOn(work) {{\n\
          \x20   return handleHandOn(work, this.env, this.ctx);\n\
          \x20 }}\n\
-         }}\n"
+         }}\n\
+         {objects}"
     )
 }
 
@@ -250,6 +308,9 @@ pub struct Wrangler<'a> {
     /// The queues on Cloudflare Queues it publishes to (chunk J5), each a
     /// producer.
     pub producers: &'a [jadpo_std::publishing::QueueProducer],
+    /// Whether it serves a `WEBSOCKET` route, whose sockets it holds in
+    /// Durable Objects (chunk WS3).
+    pub sockets: bool,
 }
 
 /// The Wrangler file `file` says, as JSON, built as one value and written
@@ -280,7 +341,11 @@ pub struct Wrangler<'a> {
 ///   [`jadpo_std::publishing::wrangler_producers`] writes them (chunk J5),
 ///   and a consumer for each queue it receives and for that queue's
 ///   dead-letter queue, as [`jadpo_std::receiving::wrangler_queues`]
-///   writes them (area 11, "The Cloudflare Queues driver").
+///   writes them (area 11, "The Cloudflare Queues driver");
+/// - `durable_objects: { bindings }` and `migrations`, for a Worker serving
+///   a `WEBSOCKET` route: the [`SOCKETS_BINDING`] binding to the
+///   [`SOCKETS_CLASS`] its shim exports, and the migration that creates
+///   that class SQLite-backed (area 7, "Where it runs"; chunk WS3).
 ///
 /// Each part it has nothing for is left out.
 pub fn wrangler(file: &Wrangler<'_>) -> String {
@@ -376,6 +441,25 @@ pub fn wrangler(file: &Wrangler<'_>) -> String {
             queues.push(("consumers", Json::from(consumers)));
         }
         entries.push(("queues", object(queues)));
+    }
+    if file.sockets {
+        entries.push((
+            "durable_objects",
+            object(vec![(
+                "bindings",
+                Json::List(vec![object(vec![
+                    ("name", text(SOCKETS_BINDING)),
+                    ("class_name", text(SOCKETS_CLASS)),
+                ])]),
+            )]),
+        ));
+        entries.push((
+            "migrations",
+            Json::List(vec![object(vec![
+                ("tag", text(SOCKETS_MIGRATION)),
+                ("new_sqlite_classes", texts(&[SOCKETS_CLASS.to_string()])),
+            ])]),
+        ));
     }
     let mut out = String::new();
     object(entries).write(0, 0, &mut out);

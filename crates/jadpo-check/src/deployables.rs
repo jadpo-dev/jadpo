@@ -1351,51 +1351,6 @@ pub fn target_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         }
         if *target == DeployTarget::Wasm {
             out.extend(client_address_unread(db, project, deployable, at));
-            out.extend(sockets_on_workers(db, project, deployable, at));
-        }
-    }
-    out
-}
-
-/// Each `WEBSOCKET` route of an API `deployable`, built for Workers,
-/// serves: a Worker holds a socket in a Durable Object, which isn't built
-/// yet (area 7, "Where it runs"; chunk WS3). Its error is at the route.
-fn sockets_on_workers(
-    db: &dyn Db,
-    project: Project,
-    deployable: &Deployable,
-    at: &Span,
-) -> Vec<Diagnostic> {
-    let mut out = Vec::new();
-    for name in crate::routes::group_names(db, project).iter() {
-        let Some(read) =
-            crate::routes::group_read(db, project, crate::lookups::Name::new(db, name.clone()))
-                .as_ref()
-        else {
-            continue;
-        };
-        let Some(group) = &read.model else { continue };
-        if !deployable.serves(&group.api) {
-            continue;
-        }
-        for route in group.routes.iter().filter(|route| route.socket) {
-            let label = route.label();
-            let Some((_, span)) = read.spans.iter().find(|(written, _)| *written == label) else {
-                continue;
-            };
-            out.push(
-                Diagnostic::new(
-                    &rule::TOOLCHAIN_NOT_BUILT_YET,
-                    format!("`{label}` isn't built yet on Workers"),
-                )
-                .at(span.clone(), "a socket on Workers")
-                .also(at.clone(), "built for Workers")
-                .reason(format!(
-                    "A Worker holds each socket in a Durable Object, which isn't built yet; `{}` serves `{}`, whose sockets a native deployable holds today.",
-                    deployable.name, group.api
-                ))
-                .next(format!("Serve `{}` from a `Target.native` deployable for now", group.api)),
-            );
         }
     }
     out
