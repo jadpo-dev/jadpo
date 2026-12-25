@@ -841,6 +841,11 @@ that can fail takes `attempt`, and
 `assert overdue_reminders.run() fails ReminderFailed` checks a failing
 run.
 
+A schedule over records ([At times kept in
+records](12-jobs-and-events.md#at-times-kept-in-records-each)) runs its
+action once for each record, in the order of their `id`s, whatever their
+times, each reaching its record's tenant.
+
 `.run()` takes no arguments (`type.argument_count`). It writes no run
 record and takes no lease, as the tick does: a schedule test proves what
 one run does, and the compiler's own live tests prove the tick's records.
