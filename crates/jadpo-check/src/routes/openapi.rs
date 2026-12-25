@@ -274,10 +274,16 @@ pub fn document(
     for (group, route) in &routes {
         let facts = facts(db, project, &lookup, route);
         let mut operation = if route.socket {
+            // The channel it hears, by its wire name and its message's
+            // type (chunk WS2).
+            let heard = route.subscribe.as_ref().and_then(|subscribe| {
+                let facts = crate::channels::analysis(db, project).get(&subscribe.channel)?;
+                Some((facts.wire_name.clone(), facts.message.clone()?))
+            });
             socket_operation(
                 &wire,
                 &lookup,
-                route,
+                (route, heard),
                 &methods,
                 &mut refs,
                 &mut failure_schemas,
@@ -3245,13 +3251,15 @@ fn operation(
 
 /// A `WEBSOCKET` route's operation (area 7, "OpenAPI, the record and the
 /// client"): a `GET` answering 101, with what each message is and its
-/// reply in `x-jadpo-websocket`'s `input` and `output`, since OpenAPI 3.1 has no field for a
-/// socket's messages. Its responses are the upgrade's: a message's own
-/// failures come back as frames on the open socket.
+/// reply in `x-jadpo-websocket`'s `input` and `output`, and the channel it
+/// hears, `heard`, its wire name and message type, as its `channel`, since
+/// OpenAPI 3.1 has no field for a socket's messages. Its responses are the
+/// upgrade's: a message's own failures come back as frames on the open
+/// socket.
 fn socket_operation(
     wire: &Wire<'_>,
     lookup: &Lookup<'_>,
-    route: &RouteModel,
+    (route, heard): (&RouteModel, Option<(String, String)>),
     methods: &[jadpo_std::AuthenticationMethod],
     refs: &mut BTreeSet<Key>,
     failure_schemas: &mut BTreeMap<String, Value>,
@@ -3289,13 +3297,28 @@ fn socket_operation(
     if let Some(output) = &route.output {
         socket.set("output", constrained(wire, &type_ref(lookup, output), refs));
     }
+    // Each channel message is `{"type": <wire name>, "id", "data"}`.
+    let hears = heard.is_some();
+    if let Some((wire_name, message)) = heard {
+        let mut channel = Value::object();
+        channel.set("type", wire_name);
+        if let Some(key) = declaration_key(lookup, &message) {
+            channel.set("data", reference(&wire.name(&key)));
+            refs.insert(key);
+        }
+        socket.set("channel", channel);
+    }
     out.set("x-jadpo-websocket", socket);
 
     let mut responses = Value::object();
     responses.set(
         "101",
         response(
-            "Switching Protocols: the socket is open. Each message from the client is one JSON text frame `{\"id\", \"data\"}`, `data` what `x-jadpo-websocket` gives as its `input`; each is answered with `{\"type\": \"reply\", \"id\", \"data\"}`, `data` its reply, or `{\"type\": \"failure\", \"id\", \"error\"}`.",
+            if hears {
+                "Switching Protocols: the socket is open. Each message from the client is one JSON text frame `{\"id\", \"data\"}`, `data` what `x-jadpo-websocket` gives as its `input`; each is answered with `{\"type\": \"reply\", \"id\", \"data\"}`, `data` its reply, or `{\"type\": \"failure\", \"id\", \"error\"}`. Each message of its channel comes as `{\"type\", \"id\", \"data\"}`, `type` and `data` what `x-jadpo-websocket` gives as its `channel`."
+            } else {
+                "Switching Protocols: the socket is open. Each message from the client is one JSON text frame `{\"id\", \"data\"}`, `data` what `x-jadpo-websocket` gives as its `input`; each is answered with `{\"type\": \"reply\", \"id\", \"data\"}`, `data` its reply, or `{\"type\": \"failure\", \"id\", \"error\"}`."
+            },
             None,
         ),
     );
@@ -3333,6 +3356,21 @@ fn socket_operation(
                 .or_default()
                 .push((code.to_string(), name.to_string()));
         }
+    }
+    // A caller who may not hear its channel is refused the socket.
+    if hears {
+        failure_schemas.insert(
+            CHANNEL_NOT_PERMITTED.to_string(),
+            envelope(
+                "not_permitted",
+                "The caller may not hear the channel the socket subscribes to.",
+                None,
+            ),
+        );
+        by_status.entry("403".to_string()).or_default().push((
+            "not_permitted".to_string(),
+            CHANNEL_NOT_PERMITTED.to_string(),
+        ));
     }
     for (status, mut failures) in by_status {
         failures.sort();
@@ -3385,6 +3423,10 @@ fn socket_operation(
 /// The schema name of a socket's refusal of a plain `GET` (area 7,
 /// "Opening the socket").
 const UPGRADE_REQUIRED: &str = "UpgradeRequired";
+
+/// The schema name of a socket's refusal of a caller who may not hear its
+/// channel (area 9, "Who may subscribe to a channel").
+const CHANNEL_NOT_PERMITTED: &str = "ChannelNotPermitted";
 
 /// When a `WEBSOCKET` route answers `upgrade_required`.
 const UPGRADE_REQUIRED_WHEN: &str = "A `GET` that doesn't ask to upgrade to a WebSocket, as RFC 6455 says: this path opens a socket.";

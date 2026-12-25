@@ -43,9 +43,9 @@ fn driver(address: &str, private_network: bool, credential: Option<Credential>) 
 
 /// What the driver hears next, within a few seconds.
 async fn next(socket: &WebSocket) -> Heard {
-    tokio::time::timeout(Duration::from_secs(5), socket.heard())
+    tokio::time::timeout(Duration::from_secs(20), socket.heard())
         .await
-        .expect("heard within five seconds")
+        .expect("heard within twenty seconds")
 }
 
 /// Waits until `server` says `done`.

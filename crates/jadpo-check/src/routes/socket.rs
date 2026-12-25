@@ -132,19 +132,25 @@ impl Reader<'_> {
         let input_member = items.get("input").cloned();
         let output_member = items.get("output").cloned();
         let run_member = items.get("run").cloned();
-        // A socket the client only listens on hears a channel (chunk WS2).
-        if let Some(member) = items.get("subscribe") {
+        let subscribe_member = items.get("subscribe").cloned();
+        // A socket the client only listens on hears a channel, and takes
+        // no message (chunk WS2): not built yet.
+        if input_member.is_none()
+            && run_member.is_none()
+            && output_member.is_none()
+            && let Some(member) = &subscribe_member
+        {
             let key = member
                 .member_key()
                 .map_or_else(|| self.span(member), |key| self.span(&key));
             self.out.push(
                 Diagnostic::new(
                     &rule::TOOLCHAIN_NOT_BUILT_YET,
-                    format!("`{label}`'s `subscribe:` isn't built yet"),
+                    format!("`{label}` only listens, which isn't built yet"),
                 )
-                .at(key, "decided, not built")
-                .reason("A socket hears a channel's messages with `subscribe:` once channels are built; until then a device polls a `GET` route for its commands.")
-                .next("Leave `subscribe:` out for now"),
+                .at(key, "a socket that takes no message: not built")
+                .reason("A socket the client only listens on hears its channel and takes no message; until it is built, a socket takes messages with `input:`, `output:` and `run:` beside its `subscribe:`.")
+                .next("Add `input:`, `output:` and `run:` for what the client sends, such as a `ping` it reports with"),
             );
             return None;
         }
@@ -243,6 +249,10 @@ impl Reader<'_> {
             return None;
         }
         let output = (reply != Ty::Prim(Prim::Unit)).then_some(reply);
+        let subscribe = match &subscribe_member {
+            Some(member) => Some(self.subscription(member, &segments, &label)?),
+            None => None,
+        };
         let opened = self.hook(
             Hook::Opened,
             items.get("opened").cloned(),
@@ -283,11 +293,134 @@ impl Reader<'_> {
             run,
             opened,
             closed,
+            subscribe,
             settle: None,
             sends: None,
             immutable: false,
             fails: sig.fails.clone(),
             doc: crate::graph::text::doc(entry.syntax()),
+        })
+    }
+
+    /// `subscribe:`, `member`: a channel and, for one with a key, where
+    /// its key comes from, a placeholder or the caller (area 7, "What a
+    /// WebSocket route holds"): `LampCommands(lamp)`. `None` once a
+    /// problem is reported.
+    fn subscription(
+        &mut self,
+        member: &ast::Member,
+        segments: &[Segment],
+        label: &str,
+    ) -> Option<super::Subscribe> {
+        let value = member.value()?;
+        let span = self.span(&value);
+        let invalid = |reader: &mut Self, why: String, at: Span, next: String| {
+            reader.out.push(
+                Diagnostic::new(&rule::ROUTE_WEBSOCKET_INVALID, format!("`{label}` {why}"))
+                    .at(at, "not a channel")
+                    .reason(format!(
+                        "`subscribe:` names the channel whose messages go to the client and, for a channel with a key, the placeholder or the caller its key is: `subscribe: <Channel>(<placeholder>)`. {HOLDS}"
+                    ))
+                    .next(next),
+            );
+        };
+        let (head, args) = match &value {
+            Expr::CallExpr(call) => (call.expr(), Some(call.clone())),
+            other => (Some(other.clone()), None),
+        };
+        let Some(head) = head else {
+            invalid(
+                self,
+                "subscribes to nothing".to_string(),
+                span,
+                "Name a channel, `subscribe: <Channel>(key)`".to_string(),
+            );
+            return None;
+        };
+        let mut problems = Vec::new();
+        self.names.type_expr(&head, Want::Type, &mut problems);
+        if !problems.is_empty() {
+            self.out.extend(problems);
+            return None;
+        }
+        let written = tree::written(head.syntax());
+        let ty = self.lookup.resolve(&TypeRef::from_expr(&head));
+        let channel = match &ty {
+            Ty::Error => return None,
+            Ty::Named(name)
+                if matches!(self.lookup.def(name), Some(crate::types::Def::Channel)) =>
+            {
+                name.clone()
+            }
+            _ => {
+                let at = self.span(&head);
+                invalid(
+                    self,
+                    format!("subscribes to `{written}`, which isn't a channel"),
+                    at,
+                    "Name a channel, a `type <Name> = Channel { ... }` in a domain's `channels/` folder".to_string(),
+                );
+                return None;
+            }
+        };
+        let channels = crate::channels::analysis(self.db, self.project);
+        let facts = channels.get(&channel)?;
+        let given: Vec<Expr> = args
+            .iter()
+            .flat_map(|call| call.arg_list())
+            .flat_map(|list| list.args())
+            .filter_map(|arg| arg.expr())
+            .collect();
+        let Some(key_ty) = facts.key_ty() else {
+            if !given.is_empty() || args.is_some() {
+                invalid(
+                    self,
+                    format!("gives `{written}` a key, which it has none of"),
+                    span,
+                    format!("Write `subscribe: {written}`"),
+                );
+                return None;
+            }
+            return Some(super::Subscribe { channel, key: None });
+        };
+        let [key] = given.as_slice() else {
+            invalid(
+                self,
+                format!("doesn't say which `{written}` key its client hears"),
+                span,
+                format!(
+                    "Write `subscribe: {written}(<placeholder>)`, the placeholder holding the `{key_ty}`"
+                ),
+            );
+            return None;
+        };
+        let params: Vec<(&str, &Ty)> = segments
+            .iter()
+            .filter_map(|segment| match segment {
+                Segment::Param { name, ty } => Some((name.as_str(), ty)),
+                Segment::Fixed(_) => None,
+            })
+            .collect();
+        let mut used = std::collections::BTreeSet::new();
+        let (arg, ty) = self.argument(key, &params, None, &mut used)?;
+        if !ty.has_error() && !self.lookup.assignable(&ty, &key_ty) {
+            let at = self.span(key);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_WEBSOCKET_INVALID,
+                    format!("`{label}` hears `{written}` at a `{ty}`, and its key is a `{key_ty}`"),
+                )
+                .at(at, format!("not a `{key_ty}`"))
+                .reason(format!(
+                    "`{written}` is keyed by `{key_ty}`, so the socket names the record whose messages it hears with a placeholder or a field of the caller of that type. {HOLDS}"
+                ))
+                .next(format!("Pass a `{key_ty}`, such as a placeholder `{{<name>: {key_ty}}}` in the path")),
+            );
+            return None;
+        }
+        Some(super::Subscribe {
+            channel,
+            key: Some(arg),
         })
     }
 

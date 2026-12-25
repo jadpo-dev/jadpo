@@ -653,6 +653,23 @@ pub enum Callee {
     /// `TestSocket`, closed as its client would close it, with 1000, its
     /// route's `closed:` run.
     SocketClose,
+    /// `socket.received` on a route test's socket (area 7, "Sockets in a
+    /// route test"; chunk WS2): its one value the `TestSocket`, giving
+    /// every message of its channel it heard so far, in order.
+    SocketReceived,
+    /// `<Channel>.send(key, message)` (area 12, "Sending to a channel";
+    /// chunk WS2), by the channel's type: its values the key, for a
+    /// channel with one, then the message, sent once the action commits.
+    ChannelSend {
+        channel: Key,
+    },
+    /// `assert sent <Channel>(key)` in a test (area 12, "Channels in
+    /// tests"): whether an action that committed so far sent to the
+    /// channel at that key, its values the key, for a channel with one,
+    /// then the message it is compared with, when it is.
+    ChannelSent {
+        channel: Key,
+    },
     /// `schedule.run()` in a test (area 13, "Kinds of test"; chunk 6.2c):
     /// the schedule run once at the test's clock, its action called with
     /// nothing as the system with no tenant.
@@ -769,6 +786,7 @@ impl Callee {
             | Callee::Variant(key) => Some(key),
             Callee::Entity { entity, .. } | Callee::Webhooks { entity, .. } => Some(entity),
             Callee::Schedule { schedule, .. } => Some(schedule),
+            Callee::ChannelSend { channel } | Callee::ChannelSent { channel } => Some(channel),
             Callee::PackageAction { action, .. } => Some(action),
             Callee::Std(_)
             | Callee::Construct(_)
@@ -784,6 +802,7 @@ impl Callee {
             | Callee::AdvanceClock
             | Callee::SocketSend
             | Callee::SocketClose
+            | Callee::SocketReceived
             | Callee::Translation(_)
             | Callee::Prompt(_)
             | Callee::Generate { .. }

@@ -114,4 +114,4 @@ pub use table::{
     Def, EMAIL_FIELDS, FieldDef, PARTIAL_FIELDS, TypeTable, TypeView, VariantDef, WrittenCoding,
     standard_fields, type_table,
 };
-pub use ty::{BASES, Prim, TIME_FORMAT, Ty, TypeRef, container_arity, shown};
+pub use ty::{BASES, CHANNEL, Prim, TIME_FORMAT, Ty, TypeRef, container_arity, shown};

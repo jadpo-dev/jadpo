@@ -254,6 +254,45 @@ pub struct StandardCodecs {
     pub ids: Vec<CodecId>,
 }
 
+/// Each `WEBSOCKET` route's `subscribe:` (area 7, "What a WebSocket route
+/// holds"; chunk WS2): its channel, by domain and name, and where its key
+/// comes from, a placeholder by its place in the path or the caller.
+pub(crate) fn subscribed(db: &dyn Db, project: Project) -> Vec<jadpo_std::channel::Subscription> {
+    let channels = jadpo_check::channels::analysis(db, project);
+    let mut out = Vec::new();
+    for (_, route) in routes::groups(db, project).routes() {
+        let Some(subscribe) = &route.subscribe else {
+            continue;
+        };
+        let Some(channel) = channels.get(&subscribe.channel) else {
+            continue;
+        };
+        let params: Vec<&str> = route
+            .segments
+            .iter()
+            .filter_map(|segment| match segment {
+                routes::Segment::Param { name, .. } => Some(name.as_str()),
+                routes::Segment::Fixed(_) => None,
+            })
+            .collect();
+        let key = subscribe.key.as_ref().map(|arg| Arg {
+            root: match &arg.root {
+                ArgRoot::Param(name) => jadpo_std::http::ArgRoot::Param(
+                    params.iter().position(|p| p == name).unwrap_or(0) as u32,
+                ),
+                _ => jadpo_std::http::ArgRoot::Caller,
+            },
+            path: arg.path.clone(),
+        });
+        out.push(jadpo_std::channel::Subscription {
+            route: route.key.as_str().to_string(),
+            channel: channel.born.clone(),
+            key,
+        });
+    }
+    out
+}
+
 /// The route table of a project whose routes checked cleanly; with
 /// `pruning`, a deployable's, holding only the APIs it serves and their
 /// routes, numbered as if no other API were declared (chunk 8.1o3).

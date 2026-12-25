@@ -203,6 +203,7 @@ pub fn acts_of<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> BTree
                 Fact::Fixture(_)
                 | Fact::Function(_)
                 | Fact::Emits(_)
+                | Fact::Sends(_)
                 | Fact::Batch(_)
                 | Fact::Runs(_)
                 // A lookup is behind the action's own line, never the
@@ -653,6 +654,7 @@ pub fn reach_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
                         run,
                         opened: None,
                         closed: None,
+                        subscribe: None,
                         settle: None,
                         ..route.clone()
                     })

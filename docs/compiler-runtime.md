@@ -7079,6 +7079,44 @@ its own (`hook_route`). A route test's `socket { }` runs `opened:` as it
 opens, and `.close()` (`Callee::SocketClose`, `http::socket_close`) runs
 `closed:` with 1000.
 
+**Channels** (area 12, "Channels"; area 9, "Who may subscribe to a
+channel"). `type X = Channel { }` is `Base::Channel` in `channels/`;
+`jadpo_check::channels` reads its `key:`, `message:` and `wire_name:`
+(`ChannelFacts`, `channel.settings_invalid`) and who may hear it
+(`hearers`: a key's record's `read:` grants, or its line under the root
+policy's `channels:`, `policy.channel_ungranted`). `<Channel>.send` is
+checked in `types::body::calls` (`channel.send_invalid`, actions only),
+lowered to `Callee::ChannelSend`, an `EdgeKind::Sends` edge to the
+channel's `Kind::Channel` node, and counted as a write: a `GET` that
+sends is `route.run_kind`, and an action that sends keeps its message in
+the store `sending_stores` names (`event.store_required` with none).
+`subscribe:` is `RouteModel::subscribe`, lowered to the
+`jadpo_std::channel::ChannelsPlan` on `EventsPlan::channels`: each
+channel's key and how it is heard (`Hears::Record`, the key's record read
+as the caller through a `ReadPlan`, or `Hears::Gate`), each socket
+route's subscription, and the stores to listen on. Both executors run a
+send as `Effect::Send`, which `Boundary::send` keeps until the boundary
+seals: the seal writes each message as a `NOTIFY jadpo_channels` in the
+action's own transaction (`channel::notify`, a `Notice`), so it goes only
+if the transaction commits, and a frame past 7,999 bytes as a
+`jadpo_channel_messages` row the notice names, which the tick deletes
+after five minutes (`sweep_channel_messages`). D1 has no `NOTIFY`, so
+there the seal writes nothing: channels on Workers aren't built. The native host's
+`channels::Hub` keeps, per worker, a `LISTEN` connection on each sending
+store (`Postgres::listen`, read from `Connection::poll_message`) opened
+as the worker starts and again a second after it drops, and hands each
+notice to the sockets heard for its channel and key (`Hub::hear`, a
+`Heard` the socket's `hold` drains into its `Outgoing`, a 1013 when that
+is full). `http::may_hear` asks who may hear at the upgrade (403
+`not_permitted`), at each message and in `socket_checked` each minute
+(1008 `not_permitted`). In tests `Ctx::note_sent` keeps what committed:
+`assert sent` is `Effect::Sent` and a test socket's `.received`
+`Effect::Received`, the messages sent to its channel and key while it was
+open. OpenAPI's `x-jadpo-websocket.channel` and the record's `channel`
+line carry the message type, the permissions report's `## Channels`
+(`policy::report::channel_rows`) who may hear each, and `jadpo client ts`
+a `runtime.socket` per `WEBSOCKET` route.
+
 **The WebSocket driver** (area 11, "The WebSocket driver"). The checker
 reads each `driver: Driver.websocket` connection in
 `websocket::socket_connections` (its address, `private_network:`, TLS,

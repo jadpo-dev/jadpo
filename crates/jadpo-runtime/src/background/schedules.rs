@@ -447,6 +447,9 @@ pub struct Tally {
 /// carries on with what this one didn't reach. What it did.
 pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked {
     let mut ticked = Ticked::default();
+    ticked
+        .problems
+        .extend(sweep_channel_messages(executor, host, now).await);
     let Some(plan) = executor.plan().schedules() else {
         return ticked;
     };
@@ -1663,6 +1666,38 @@ fn open<'h>(host: &'h dyn Host, name: &str) -> Result<&'h dyn Database, (String,
             StoreError::Fault(format!("no store called `{name}`")),
         )
     })
+}
+
+/// Deletes each channel message kept as a row, one too long for `NOTIFY`,
+/// once every server has had time to read it (area 7, "Where it runs";
+/// chunk WS2): every instance's deletion, as the others below are.
+async fn sweep_channel_messages(
+    executor: &dyn Executor,
+    host: &dyn Host,
+    now: i64,
+) -> Vec<(String, crate::StoreError)> {
+    let Some(events) = executor.plan().events else {
+        return Vec::new();
+    };
+    let before = now
+        .saturating_sub(jadpo_std::channel::KEPT_MS)
+        .saturating_mul(1000);
+    let mut problems = Vec::new();
+    for store in &events.channels.stores {
+        let Some(database) = host.database(store) else {
+            continue;
+        };
+        if database.speaks_sqlite() {
+            continue;
+        }
+        let cleared = database
+            .query_once(crate::channel::SWEEP, &[crate::SqlValue::Timestamp(before)])
+            .await;
+        if let Err(error) = cleared {
+            problems.push((store.clone(), error));
+        }
+    }
+    problems
 }
 
 #[cfg(test)]

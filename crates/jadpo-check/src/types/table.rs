@@ -163,6 +163,10 @@ pub enum Def {
     Format {
         spec: jadpo_std::TimeFormatSpec,
     },
+    /// A channel (area 12, "Channels"): it holds no values, and is named
+    /// only by its `send`, a route's `subscribe:`, `assert sent` and
+    /// policy's `channels:`; `crate::channels` reads what it is.
+    Channel,
 }
 
 /// The components a declared format's settings give, each the first time
@@ -786,6 +790,7 @@ impl TypeTable {
                 ShapeKind::Format { settings } => Def::Format {
                     spec: format_spec(settings),
                 },
+                ShapeKind::Channel { .. } => Def::Channel,
             };
             table.defs.insert(name.clone(), def);
         }
@@ -848,6 +853,7 @@ impl TypeTable {
                 ShapeKind::Format { settings } => Def::Format {
                     spec: format_spec(settings),
                 },
+                ShapeKind::Channel { .. } => Def::Channel,
             };
             resolved.insert(name.clone(), def);
         }

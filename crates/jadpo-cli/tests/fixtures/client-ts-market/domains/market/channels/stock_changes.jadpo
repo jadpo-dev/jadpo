@@ -1,0 +1,8 @@
+use market/entities { Stall }
+use market/types { StockChange }
+
+/// Each stall's stock as it changes.
+type StockChanges = Channel {
+    key: Stall.id
+    message: StockChange
+}

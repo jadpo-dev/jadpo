@@ -145,7 +145,9 @@ pub fn mentions(db: &dyn Db, project: Project, file: File) -> Mentions {
                 Callee::Object(key)
                 | Callee::Variant(key)
                 | Callee::Entity { entity: key, .. }
-                | Callee::Webhooks { entity: key, .. } => {
+                | Callee::Webhooks { entity: key, .. }
+                | Callee::ChannelSend { channel: key }
+                | Callee::ChannelSent { channel: key } => {
                     found.names.insert(host_of(key));
                 }
                 Callee::Construct(ty) => {
@@ -165,6 +167,7 @@ pub fn mentions(db: &dyn Db, project: Project, file: File) -> Mentions {
                 | Callee::AdvanceClock
                 | Callee::SocketSend
                 | Callee::SocketClose
+                | Callee::SocketReceived
                 | Callee::Escape
                 | Callee::Telemetry(_)
                 | Callee::Unknown => {}
@@ -815,7 +818,7 @@ enum Move<'a> {
 fn is_plain_type(kind: &ItemKind) -> bool {
     matches!(
         kind,
-        ItemKind::Type(base) if !matches!(base, Base::Failure | Base::Event | Base::EmailMessage | Base::EmailPartial | Base::Message | Base::Prompt | Base::Document)
+        ItemKind::Type(base) if !matches!(base, Base::Failure | Base::Event | Base::EmailMessage | Base::EmailPartial | Base::Message | Base::Prompt | Base::Document | Base::Channel)
     )
 }
 

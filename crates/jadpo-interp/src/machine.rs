@@ -215,6 +215,14 @@ enum Then<'p> {
     Fails { at: SiteId, key: &'p str },
 }
 
+/// What a [`Task::Channel`] runs.
+#[derive(Clone, Copy, Debug)]
+enum ChannelOp {
+    Send,
+    Sent,
+    Received,
+}
+
 /// What is left to do, innermost last. The first group walks the body;
 /// the rest wait for values on the value stack; the handlers (marked)
 /// also catch stops while a stop unwinds.
@@ -259,6 +267,15 @@ enum Task<'p> {
     /// label or attribute, on the stack.
     Record {
         recording: &'p jadpo_std::telemetry::Recording,
+        count: usize,
+        at: SiteId,
+    },
+    /// A channel's `send`, a test's `assert sent` or a test socket's
+    /// `.received` (area 12, "Channels"; chunk WS2): its values on the
+    /// stack, run by the runtime's entry point for effects.
+    Channel {
+        channel: Option<&'p str>,
+        op: ChannelOp,
         count: usize,
         at: SiteId,
     },
@@ -1189,6 +1206,22 @@ impl<'p> Machine<'p> {
                     ctx, recording, &values, at.0,
                 ))?;
                 self.values.push(unit);
+            }
+            Task::Channel {
+                channel,
+                op,
+                count,
+                at,
+            } => {
+                let values = self.take(count);
+                let channel = channel.unwrap_or_default();
+                let effect = match op {
+                    ChannelOp::Send => Effect::Send { channel },
+                    ChannelOp::Sent => Effect::Sent { channel },
+                    ChannelOp::Received => Effect::Received,
+                };
+                let value = self.run_effect(ctx, effect, &values, at)?;
+                self.values.push(value);
             }
             Task::Escape(at) => {
                 let value = self.pop();
@@ -2782,6 +2815,28 @@ impl<'p> Machine<'p> {
                 self.tasks.extend(work.into_iter().rev());
             }
             // What code records for its telemetry (area 16; chunk O1).
+            Callee::ChannelSend { channel } | Callee::ChannelSent { channel } => {
+                let op = match callee {
+                    Callee::ChannelSend { .. } => ChannelOp::Send,
+                    _ => ChannelOp::Sent,
+                };
+                self.tasks.push(Task::Channel {
+                    channel: Some(channel.as_str()),
+                    op,
+                    count: args.len(),
+                    at: id,
+                });
+                self.arguments(args, id);
+            }
+            Callee::SocketReceived => {
+                self.tasks.push(Task::Channel {
+                    channel: None,
+                    op: ChannelOp::Received,
+                    count: args.len(),
+                    at: id,
+                });
+                self.arguments(args, id);
+            }
             Callee::Telemetry(recording) => {
                 self.tasks.push(Task::Record {
                     recording,

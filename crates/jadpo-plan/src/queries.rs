@@ -1708,6 +1708,31 @@ impl Planner<'_> {
         if entity.redis {
             return self.redis_get(entity);
         }
+        self.entity_read(entity, None)
+    }
+
+    /// Who may hear a channel keyed by `entity`'s `id` (area 9, "Who may
+    /// subscribe to a channel"; chunk WS2): its `get`, by the record's own
+    /// `read:` grants or, with a line under `channels:`, by `grants`; a
+    /// caller hears the key when it finds the record.
+    pub fn hearing(
+        &mut self,
+        entity: &EntityModel,
+        grants: Option<&[jadpo_check::policy::Grant]>,
+    ) -> Option<ReadPlan> {
+        if entity.redis {
+            return None;
+        }
+        self.entity_read(entity, grants).map(|plan| plan.get)
+    }
+
+    /// [`Planner::entity`] in a database, held to `grants` in place of its
+    /// `read:` grants when given.
+    fn entity_read(
+        &mut self,
+        entity: &EntityModel,
+        grants: Option<&[jadpo_check::policy::Grant]>,
+    ) -> Option<EntityPlan> {
         let store = entity.store.clone()?;
         let key = self.types.named(&entity.name)?;
         // `get`: every field, by `id`.
@@ -1729,7 +1754,12 @@ impl Planner<'_> {
         );
         let mut conditions = vec![text::equal("id", &id)];
         conditions.extend(self.access(&mut statement, entity, Reach::Read)?);
-        let policy = self.policy(&mut statement, entity, Effect::Read, &Row::Table)?;
+        let policy = match grants {
+            Some(grants) => {
+                self.granted(&mut statement, entity, Effect::Read, grants, &Row::Table)?
+            }
+            None => self.policy(&mut statement, entity, Effect::Read, &Row::Table)?,
+        };
         let (sql, unpoliced, permitted) = granted(
             &borns(entity, &columns.names),
             entity,
@@ -2257,4 +2287,104 @@ pub(crate) fn stored_json(field: &FieldModel, ty: TypeRef) -> TypeRef {
     } else {
         ty
     }
+}
+
+/// Every channel that checks (area 12, "Channels"; chunk WS2): its wire
+/// name, its message type's number in the JSON table, and who may hear
+/// it, a read of its key's record held to the record's `read:` grants or
+/// to its line under `channels:`, or, without a key, its line's gate. The
+/// subscriptions are the routes' ([`crate::routes::subscriptions`]).
+pub(crate) fn channel_plans(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    types: &mut Types,
+    json: &RefCell<Vec<TypeRef>>,
+) -> Vec<jadpo_std::channel::ChannelPlan> {
+    use jadpo_std::channel::{ChannelPlan, Hears};
+    let channels = jadpo_check::channels::analysis(db, project);
+    if channels.channels.is_empty() {
+        return Vec::new();
+    }
+    let model = jadpo_check::data::data_model(db, project);
+    let lookup = Lookup::new(db, project);
+    let access = jadpo_check::policy::access(db, project);
+    let root = jadpo_check::policy::root_policy(db, project);
+    let memberships = jadpo_check::policy::memberships(db, project);
+    let mut planner = Planner {
+        model,
+        lookup: &lookup,
+        types,
+        access,
+        action: None,
+        json,
+        sign_in: Default::default(),
+        provider_keys: Default::default(),
+        retired: Default::default(),
+        flag_stores: Default::default(),
+        granting_entities: Default::default(),
+        apart: Default::default(),
+    };
+    let mut out = Vec::new();
+    for facts in channels.channels.iter().filter(|facts| facts.sound) {
+        let Some(key) = jadpo_check::graph::declaration_key(&lookup, &facts.name) else {
+            continue;
+        };
+        let Some(message) = facts
+            .message
+            .as_ref()
+            .and_then(|message| jadpo_check::graph::declaration_key(&lookup, message))
+        else {
+            continue;
+        };
+        let message = {
+            let mut json = json.borrow_mut();
+            let ty = TypeRef::Node(message);
+            match json.iter().position(|known| *known == ty) {
+                Some(at) => at,
+                None => {
+                    json.push(ty);
+                    json.len() - 1
+                }
+            }
+        };
+        let line = root.channel(&facts.born);
+        let hears = match &facts.key {
+            Some(key) => match model.entity(key) {
+                Some(entity) => {
+                    let grants = line.map(|line| line.on(entity, memberships));
+                    planner
+                        .hearing(entity, grants.as_deref())
+                        .map_or(Hears::Nobody, |read| Hears::Record(Box::new(read)))
+                }
+                None => Hears::Nobody,
+            },
+            None => match line {
+                Some(line) => {
+                    let system = line.who.contains(&jadpo_check::policy::ActionWho::System);
+                    match line.gate(&[], memberships) {
+                        jadpo_check::policy::LineGate::Anyone => {
+                            Hears::Gate(jadpo_std::policy::Gate {
+                                callers: jadpo_std::policy::Callers::Anyone,
+                                system,
+                                scopes: None,
+                            })
+                        }
+                        gate => planner
+                            .gate(&gate, system, None)
+                            .map_or(Hears::Nobody, Hears::Gate),
+                    }
+                }
+                None => Hears::Nobody,
+            },
+        };
+        out.push(ChannelPlan {
+            key: key.as_str().to_string(),
+            name: facts.born.clone(),
+            wire_name: facts.wire_name.clone(),
+            message: u32::try_from(message).unwrap_or(u32::MAX),
+            keyed: facts.key.is_some(),
+            hears,
+        });
+    }
+    out
 }

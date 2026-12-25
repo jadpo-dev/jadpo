@@ -287,6 +287,8 @@ enum Woke {
     Stopping,
     /// The connection can't be written to.
     Broken,
+    /// More of its channel's messages wait than the queue holds.
+    TooSlow,
 }
 
 /// How long the client has to answer the server's close before the
@@ -325,6 +327,11 @@ pub(crate) async fn hold<IO: AsyncRead + AsyncWrite + Unpin>(
     (timers, _held): (Timers, Held),
 ) {
     let mut out = Outgoing::default();
+    // What its channel is sent from now on, held until `opened:` has run.
+    let heard = opened
+        .hears
+        .as_deref()
+        .and_then(|(channel, key)| handler.hear(channel, key));
     // No message is read until `opened:` has committed; one that fails
     // closes the socket with 1011, which still ends with its `closed:`.
     let mut opening = Opening::Open;
@@ -353,7 +360,15 @@ pub(crate) async fn hold<IO: AsyncRead + AsyncWrite + Unpin>(
         }
     }
     let ended = match opening {
-        Opening::Open => held(&mut io, &handler, &opened, &connections, timers, out).await,
+        Opening::Open => {
+            let holding = Holding {
+                handler: &handler,
+                opened: &opened,
+                connections: &connections,
+                heard,
+            };
+            held(&mut io, holding, timers, out).await
+        }
         Opening::Ended(ended) => ended,
     };
     // Best effort: a crash, or a drain that runs out of time, ends the
@@ -376,16 +391,29 @@ enum Opening {
     Ended(Ended),
 }
 
-/// The socket `opened` held on `io` until it ends, `out` what waits to be
-/// written to it.
+/// What a socket is held with: the handler answering its messages, how
+/// it opened, its worker's connections and what it hears of its channel.
+struct Holding<'h> {
+    handler: &'h Rc<dyn Handler>,
+    opened: &'h Opened,
+    connections: &'h Rc<Tracked>,
+    heard: Option<crate::channels::Heard>,
+}
+
+/// The socket held on `io` until it ends, `out` what waits to be written
+/// to it.
 async fn held<IO: AsyncRead + AsyncWrite + Unpin>(
     mut io: &mut IO,
-    handler: &Rc<dyn Handler>,
-    opened: &Opened,
-    connections: &Rc<Tracked>,
+    holding: Holding<'_>,
     timers: Timers,
     mut out: Outgoing,
 ) -> Ended {
+    let Holding {
+        handler,
+        opened,
+        connections,
+        heard: mut hearing,
+    } = holding;
     let Timers {
         silence,
         check: every,
@@ -463,6 +491,16 @@ async fn held<IO: AsyncRead + AsyncWrite + Unpin>(
         let mut silent = std::pin::pin!(tokio::time::sleep_until(heard + silence));
         let mut due = std::pin::pin!(tokio::time::sleep_until(checked + every));
         let woke = std::future::poll_fn(|cx| {
+            // A channel's messages, queued as they come: past what the
+            // queue holds, the client reads too slowly (area 7, "When the
+            // client reads slowly").
+            if let Some(hearing) = hearing.as_mut() {
+                while let Poll::Ready(Some(sent)) = hearing.poll_frame(cx) {
+                    if !out.push(text(&sent)) {
+                        return Poll::Ready(Woke::TooSlow);
+                    }
+                }
+            }
             if out.flush(&mut *io, cx).is_err() {
                 return Poll::Ready(Woke::Broken);
             }
@@ -493,6 +531,7 @@ async fn held<IO: AsyncRead + AsyncWrite + Unpin>(
             Woke::Read(0) | Woke::Broken => return Ended::dropped(),
             Woke::Read(_) => {}
             Woke::Silent => break Ok(Close::IDLE),
+            Woke::TooSlow => break Ok(Close::TOO_SLOW),
             Woke::Stopping => break Ok(Close::GOING_AWAY),
             Woke::Check => {
                 if let Some(close) = handler.check(&opened.request).await {
@@ -905,6 +944,7 @@ mod tests {
                 on_close: hooks.is_some(),
                 id: "0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1d2e".to_string(),
                 caller: jadpo_runtime::socket::Kept::default(),
+                hears: None,
             };
             let place = Sockets::default().reserve().unwrap();
             hold(stream, handler, opened, connections, (timers, place)).await;

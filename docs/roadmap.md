@@ -233,23 +233,7 @@ whose encodings read the devices' bare numbers. Each chunk turns the fragments o
 examples.
 
 - [x] **WS1 WebSocket routes, natively**: [WebSockets](language/07-http.md#websockets), [Sockets in a route test](language/07-http.md#sockets-in-a-route-test), [A WebSocket stays signed in](language/08-identity.md#a-websocket-stays-signed-in), and "WebSocket routes" in [compiler-runtime](compiler-runtime.md).
-- [ ] **WS2 Channels** `opus · xhigh` after WS1: area 12, "Channels";
-  area 9, "Who may subscribe to a channel"; area 7, "WebSockets"
-  (`subscribe:`, a channel's messages, "When the client reads slowly",
-  "OpenAPI, the record and the client"). `type X = Channel { }` in
-  `channels/`, `<Channel>.send` sent once the action commits, across a
-  deployable's servers by `NOTIFY` in the action's transaction, a payload
-  past 8,000 bytes as a row the tick deletes; `subscribe:`; who may
-  subscribe, `channels:` and `policy.channel_ungranted`, asked again each
-  minute; the permissions report's channels and the manifest's channel
-  nodes; `.received` and `assert sent`; `route.run_kind` for a `GET` that
-  sends; `jadpo client ts`'s typed sockets. Done when switching a lamp in a
-  test sends the command to that lamp's socket only, an action that rolls
-  back sends nothing, and a caller who can no longer read the lamp is
-  closed within a minute, interpreted and compiled, natively with two
-  servers on one database.
-  Rows: area 12, "Channels"; area 9, "Who may subscribe to a channel";
-  area 7, "Typed sockets in the TypeScript client".
+- [x] **WS2 Channels**: [Channels](language/12-jobs-and-events.md#channels), [Who may subscribe to a channel](language/09-policy.md#who-may-subscribe-to-a-channel), [WebSockets](language/07-http.md#websockets), and "Channels" in [compiler-runtime](compiler-runtime.md).
 - [ ] **WS3 WebSockets on Workers** `opus · xhigh` after WS2: area 7,
   "Where it runs"; area 14, "The Wrangler file". A SQLite-backed Durable
   Object class exported from `worker.mjs` for a deployable serving a
@@ -265,6 +249,24 @@ examples.
   on area 7's page. Done when WS1's and WS2's socket tests pass under
   workerd.
   Rows: area 7, "WebSockets on Workers".
+- [ ] **WS2b The rest of channels** `opus · xhigh` **needs a maintainer**
+  after WS3, to decide what a channel without a key hears in an app with a
+  `tenant:`, since a request has no tenant of its own, and what a client's
+  message gets on a socket with no `input:`. Recommended: such a channel is
+  keyed by the tenant entity's `id` (`key: Household.id`), keyless channels
+  kept for apps without a `tenant:`; and a message holding `data` on a
+  socket that only listens is answered with a `failure`,
+  `invalid_request`, the socket kept open. Area 12, "Channels"; area 9,
+  "Who may subscribe to a channel"; area 7, "What a WebSocket route
+  holds". The tenant's channel as decided, sockets the client only listens
+  on, and `policy.output_field_unproved` for a field of a channel's
+  message that someone who may subscribe can't read. Done when a member
+  hears only their own household's messages, a panel's socket that only
+  listens hears its channel, and a message field one subscriber can't read
+  fails the check, interpreted and compiled.
+  Rows: area 12, "A channel without a key in an app with a tenant:", "A
+  channel's message held to every subscriber's reads"; area 7, "Sockets
+  the client only listens on".
 - [x] **WR1 Wire encodings for quantities and decimal money**: [The built-in encodings: `wire:`](language/11-integrations.md#the-built-in-encodings-wire), [Quantities and money sent as bare numbers](language/11-integrations.md#quantities-and-money-sent-as-bare-numbers), and "Quantities and money sent as bare numbers" in [compiler-runtime](compiler-runtime.md).
 - [x] **WS4 The WebSocket driver**: [The WebSocket driver](language/11-integrations.md#the-websocket-driver), and "The WebSocket driver" in [compiler-runtime](compiler-runtime.md).
 - [x] **WS5 The MQTT driver**: [The MQTT driver](language/11-integrations.md#the-mqtt-driver), and "The MQTT driver" in [compiler-runtime](compiler-runtime.md).

@@ -269,6 +269,7 @@ fn declaration(graph: &Graph, id: NodeId) -> String {
             format!("{}: [{}]  // under `actions:`", node.name, who.join(", "))
         }
         Detail::Prompt { version } => format!("prompt {version}"),
+        Detail::Channel { wire_name, .. } => format!("channel {wire_name}"),
         Detail::Transition { when, sets, .. } => {
             let when = when
                 .as_ref()

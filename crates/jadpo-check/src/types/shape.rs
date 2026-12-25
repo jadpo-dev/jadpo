@@ -192,6 +192,12 @@ pub enum ShapeKind {
     Format {
         settings: Vec<Setting>,
     },
+    /// A channel, `type LampCommands = Channel { key: message: }` (area
+    /// 12, "Channels"): no values of its own, only its settings, which
+    /// `crate::channels` reads.
+    Channel {
+        settings: Vec<Setting>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -306,6 +312,9 @@ impl Shape {
             ShapeKind::Format { settings } => ShapeKind::Format {
                 settings: settings.clone(),
             },
+            ShapeKind::Channel { settings } => ShapeKind::Channel {
+                settings: scoped_settings(settings, canonical),
+            },
         };
         Shape {
             name: canonical(&self.name),
@@ -338,6 +347,9 @@ pub fn shape(decl: &Decl) -> Option<Shape> {
                             variants: variants(list),
                         },
                         (super::ty::TIME_FORMAT, _) => ShapeKind::Format {
+                            settings: settings(list),
+                        },
+                        (super::ty::CHANNEL, _) => ShapeKind::Channel {
                             settings: settings(list),
                         },
                         (_, Some(FieldsBase::Failure)) => ShapeKind::Fields {

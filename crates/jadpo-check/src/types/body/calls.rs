@@ -306,6 +306,13 @@ impl Body<'_> {
                     return self.oauth_call(op, call, callee, &written);
                 }
             }
+            // A channel's `send` (area 12, "Sending to a channel"; chunk
+            // WS2).
+            if let [member] = rest.as_slice()
+                && matches!(self.table.def(&head), Some(Def::Channel))
+            {
+                return self.channel_send(&head, member, call, callee, &written);
+            }
             if self.table.field(&head, &rest).is_some() {
                 let target = self.table.field_type(&head, &rest);
                 let ty = self.construct(&written, Some(target.clone()), call);
@@ -1144,7 +1151,7 @@ impl Body<'_> {
         self.read(socket);
         let given = Self::arguments(call);
         let (receives, reply) = match args {
-            [receives, reply] => (receives.clone(), reply.clone()),
+            [receives, reply, ..] => (receives.clone(), reply.clone()),
             _ => (Ty::Error, Ty::Error),
         };
         let message = match given.as_slice() {
@@ -1213,6 +1220,200 @@ impl Body<'_> {
             CallKind::Effect(written.to_string()),
             Reach::SocketClose,
         )
+    }
+
+    /// `<Channel>.send(key, message)`, or `<Channel>.send(message)` for a
+    /// channel without a key (area 12, "Sending to a channel"; chunk WS2):
+    /// only an action sends, and the message goes once it commits.
+    fn channel_send(
+        &mut self,
+        head: &str,
+        member: &str,
+        call: &ast::CallExpr,
+        callee: &Expr,
+        written: &str,
+    ) -> (Ty, CallKind, Reach) {
+        let span = self.span(callee);
+        let refused = (
+            Ty::Error,
+            CallKind::Effect(written.to_string()),
+            Reach::Unknown,
+        );
+        if member != "send" {
+            self.args_only(call);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::CHANNEL_SEND_INVALID,
+                    format!("Channel `{head}` has no operation `{member}`"),
+                )
+                .at(span, "not a channel's operation")
+                .reason("A channel has one operation, `send`, which an action calls to send a message to the sockets subscribed to it once the action commits.")
+                .next(format!("Write `{head}.send(...)`")),
+            );
+            return refused;
+        }
+        let canonical = self.table.canonical(head);
+        let channels = crate::channels::analysis(self.db, self.project);
+        let Some(facts) = channels
+            .get(&canonical)
+            .filter(|facts| facts.message.is_some())
+        else {
+            // Its declaration's problem is reported there.
+            self.args_only(call);
+            return refused;
+        };
+        if self.context != Context::Action {
+            let caller = self.context_word();
+            self.args_only(call);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::CHANNEL_SEND_INVALID,
+                    format!("{} can't send to `{head}`", capital(caller)),
+                )
+                .at(span, "only actions send")
+                .reason("A message is sent only once the action that sends it commits, and never for one that rolls back, so only an action sends to a channel.")
+                .next("Send from the action that calls this code, or make this an action"),
+            );
+            return refused;
+        }
+        let given = Self::arguments(call);
+        let key = facts.key_ty();
+        let shape = match &key {
+            Some(_) => format!("{written}(key, message)"),
+            None => format!("{written}(message)"),
+        };
+        let expected = usize::from(key.is_some()) + 1;
+        if given.len() != expected || given.iter().any(|arg| arg.name().is_some()) {
+            self.args_only(call);
+            let at = self.arg_list_span(call);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TYPE_ARGUMENT_COUNT,
+                    format!("`{written}` takes {}", if key.is_some() { "a key and a message" } else { "one message" }),
+                )
+                .at(at, format!("{} given", given.len()))
+                .reason(match &key {
+                    Some(key) => format!("`{head}` is keyed by `{key}`, so a send names the key whose sockets hear it, then the message, a `{}`.", facts.message_ty()),
+                    None => format!("`{head}` has no key, so a send gives only the message, a `{}`, which every subscriber hears.", facts.message_ty()),
+                })
+                .next(format!("Write `{shape}`")),
+            );
+            return refused;
+        }
+        let mut values = given.iter().filter_map(ast::Arg::expr);
+        if let Some(key) = &key
+            && let Some(value) = values.next()
+        {
+            self.check(&value, key);
+        }
+        if let Some(value) = values.next() {
+            self.check(&value, &facts.message_ty());
+        }
+        (
+            Ty::Prim(Prim::Unit),
+            CallKind::Effect(written.to_string()),
+            Reach::ChannelSend(canonical),
+        )
+    }
+
+    /// `assert sent Channel(key)`, or `assert sent Channel(key) == message`
+    /// (area 12, "Channels in tests"; chunk WS2): whether an action the
+    /// test ran sent to the channel at that key, and that message.
+    pub(super) fn assert_sent(&mut self, value: &Expr) {
+        let (call, compared) = match value {
+            Expr::CallExpr(call) => (Some(call.clone()), None),
+            Expr::BinExpr(bin)
+                if bin.op().is_some_and(|op| op.text() == "==")
+                    && matches!(bin.lhs(), Some(Expr::CallExpr(_))) =>
+            {
+                match bin.lhs() {
+                    Some(Expr::CallExpr(call)) => (Some(call), bin.rhs()),
+                    _ => (None, None),
+                }
+            }
+            _ => (None, None),
+        };
+        let form = |body: &mut Self, span: Span| {
+            body.out.push(
+                Diagnostic::new(
+                    &rule::CHANNEL_SEND_INVALID,
+                    "`assert sent` is given something other than a channel and its key",
+                )
+                .at(span, "not a channel")
+                .reason("`assert sent` names the channel and the key a message was sent to, as a send is written, and may compare the message: `assert sent <Channel>(<key>)` or `assert sent <Channel>(<key>) == <message>`.")
+                .next("Write `assert sent <Channel>(key)`, or `assert sent <Channel>(key) == message`"),
+            );
+        };
+        let head = call.as_ref().and_then(|call| match call.expr() {
+            Some(Expr::NameRef(head)) => Some(head),
+            _ => None,
+        });
+        let (Some(call), Some(head)) = (call, head) else {
+            self.infer(value);
+            form(self, self.span(value));
+            return;
+        };
+        let name = text(&head);
+        if !self.resolved_by(|names, out| names.type_name(&head, crate::resolve::Want::Type, out)) {
+            self.args_only(&call);
+            if let Some(compared) = &compared {
+                self.infer(compared);
+            }
+            return;
+        }
+        if !matches!(self.table.def(&name), Some(Def::Channel)) {
+            self.args_only(&call);
+            if let Some(compared) = &compared {
+                self.infer(compared);
+            }
+            form(self, self.span(&head));
+            return;
+        }
+        let canonical = self.table.canonical(&name);
+        let channels = crate::channels::analysis(self.db, self.project);
+        let Some(facts) = channels
+            .get(&canonical)
+            .filter(|facts| facts.message.is_some())
+        else {
+            self.args_only(&call);
+            return;
+        };
+        let given = Self::arguments(&call);
+        let key = facts.key_ty();
+        let expected = usize::from(key.is_some());
+        if given.len() != expected || given.iter().any(|arg| arg.name().is_some()) {
+            self.args_only(&call);
+            let at = self.arg_list_span(&call);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TYPE_ARGUMENT_COUNT,
+                    format!("`assert sent {name}(...)` takes {}", if key.is_some() { "its key" } else { "nothing" }),
+                )
+                .at(at, format!("{} given", given.len()))
+                .reason(match &key {
+                    Some(key) => format!("`{name}` is keyed by `{key}`, so `assert sent` names the key the message went to."),
+                    None => format!("`{name}` has no key, so `assert sent {name}()` asks whether anything was sent to it."),
+                })
+                .next(match &key {
+                    Some(_) => format!("Write `assert sent {name}(key)`"),
+                    None => format!("Write `assert sent {name}()`"),
+                }),
+            );
+            return;
+        }
+        if let (Some(key), Some(value)) = (&key, given.first().and_then(ast::Arg::expr)) {
+            self.check(&value, key);
+        }
+        let compared_key = compared.as_ref().map(|compared| {
+            self.check(compared, &facts.message_ty());
+            node_key(compared.syntax())
+        });
+        self.facts
+            .types
+            .insert(node_key(call.syntax()), Ty::Prim(Prim::Bool));
+        self.facts
+            .sent
+            .insert(node_key(call.syntax()), (canonical, compared_key));
     }
 
     pub(super) fn callable_kind(&self, name: &str) -> Option<ItemKind> {
@@ -3307,6 +3508,18 @@ impl Body<'_> {
                                 .map_or_else(|| self.span(call), |e| self.span(&e));
                             self.out
                                 .push(super::super::formats::not_a_value(written, span, false));
+                            return (Ty::Error, Fallible::Unknown);
+                        }
+                        Some(Def::Channel) => {
+                            self.args_only(call);
+                            let span = call
+                                .expr()
+                                .map_or_else(|| self.span(call), |e| self.span(&e));
+                            self.out.push(crate::not_value::diagnostic(
+                                written,
+                                &crate::not_value::Named::Channel,
+                                span,
+                            ));
                             return (Ty::Error, Fallible::Unknown);
                         }
                         None => {

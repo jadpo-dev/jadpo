@@ -618,7 +618,11 @@ async fn socket_checked(
     if !route.socket {
         return Some(crate::socket::Close::GOING_AWAY);
     }
-    if !route.authentication.needs_caller() {
+    let subscribes = executor
+        .plan()
+        .events
+        .is_some_and(|events| events.channels.subscription(&route.key).is_some());
+    if !route.authentication.needs_caller() && !subscribes {
         return None;
     }
     let now = host.now_ms()?;
@@ -630,12 +634,28 @@ async fn socket_checked(
     let client = ctx.started().client().of(request);
     ctx.set_client(client);
     let mut deadline = host.sleep(u64::from(route.deadline_ms));
-    let checked = crate::boxed(|| identity::authenticate(app, executor, &mut ctx, request, route));
-    match race(checked, &mut deadline).await {
-        First::Left(Ok(_)) | First::Right(()) => None,
-        First::Left(Err(refused)) => {
-            crate::socket::Close::for_refusal(refused.failure.0, refused.failure.1)
+    let caller = if route.authentication.needs_caller() {
+        let checked =
+            crate::boxed(|| identity::authenticate(app, executor, &mut ctx, request, route));
+        match race(checked, &mut deadline).await {
+            First::Left(Ok(admitted)) => Some(admitted.caller),
+            First::Right(()) => return None,
+            First::Left(Err(refused)) => {
+                return crate::socket::Close::for_refusal(refused.failure.0, refused.failure.1);
+            }
         }
+    } else {
+        None
+    };
+    // And whether it may still hear its channel (area 7, "Staying signed
+    // in"; chunk WS2).
+    let heard =
+        crate::boxed(|| may_hear(app, executor, &mut ctx, request, number, caller.as_ref()));
+    let heard = race(heard, &mut deadline).await;
+    ctx.set_caller(None);
+    match heard {
+        First::Left(Ok(Hearing::Refused)) => Some(crate::socket::Close::NOT_PERMITTED),
+        First::Left(Ok(_) | Err(())) | First::Right(()) => None,
     }
 }
 
@@ -1747,13 +1767,53 @@ async fn run_route(
             response
         }
         // A socket's upgrade, signed in and counted, opens it (area 7,
-        // "Opening the socket"): its messages run the action.
+        // "Opening the socket"): its messages run the action. One whose
+        // caller may not hear its channel opens nothing (chunk WS2).
         (None, _) if route.socket && !request.socket.on_socket() => {
+            let heard =
+                crate::boxed(|| may_hear(app, executor, ctx, request, number, caller.as_ref()));
+            let hears = match race(heard, &mut deadline).await {
+                First::Left(Ok(Hearing::Hears(channel, key))) => Some((channel, key)),
+                First::Left(Ok(Hearing::Nothing)) => None,
+                First::Left(Ok(Hearing::Refused)) => {
+                    ctx.set_caller(None);
+                    return runtime_failure(NOT_HEARD, request_id, None);
+                }
+                First::Left(Err(())) => {
+                    ctx.set_caller(None);
+                    return runtime_failure(UNHEARD, request_id, None);
+                }
+                First::Right(()) => return runtime_failure(DEADLINE_EXCEEDED, request_id, None),
+            };
             let id = ctx
                 .new_id()
                 .map(|id| crate::uuid_text(&id))
                 .unwrap_or_default();
-            upgraded(app, request, request_id, number, (id, caller))
+            let mut response = upgraded(app, request, request_id, number, (id, caller));
+            if let Some(Socketed::Opened(opened)) = response.socket.as_deref_mut() {
+                opened.hears = hears.map(Box::new);
+            }
+            response
+        }
+        // A socket's message whose caller may no longer hear its channel
+        // closes it with 1008 `not_permitted` (area 7, "Staying signed in";
+        // chunk WS2); one that can't be told runs, as the minute's check
+        // asks again.
+        (None, _)
+            if route.socket
+                && request.socket == Socket::Message
+                && matches!(
+                    crate::boxed(|| may_hear(app, executor, ctx, request, number, caller.as_ref()))
+                        .await,
+                    Ok(Hearing::Refused)
+                ) =>
+        {
+            ctx.set_caller(None);
+            let mut response = runtime_failure(NOT_HEARD, request_id, None);
+            response.socket = Some(Box::new(Socketed::Closes(
+                crate::socket::Close::NOT_PERMITTED,
+            )));
+            response
         }
         (None, _) => {
             crate::boxed(|| {
@@ -1843,6 +1903,93 @@ const SOCKETS_FULL: (u16, &str, &str) = (
 
 /// How long a client waits before asking a full server again, in seconds.
 const SOCKETS_RETRY_S: u32 = 5;
+
+/// An upgrade, or a message, whose caller may not hear its socket's
+/// channel (area 9, "Who may subscribe to a channel"; chunk WS2).
+const NOT_HEARD: (u16, &str, &str) = (
+    403,
+    "not_permitted",
+    "You may not hear this socket's channel.",
+);
+
+/// An upgrade whose caller couldn't be asked about its channel, a store
+/// that couldn't be reached.
+const UNHEARD: (u16, &str, &str) = (
+    503,
+    "unavailable",
+    "This socket's channel couldn't be checked; try again.",
+);
+
+/// What a socket hears (area 7, "What a WebSocket route holds"; chunk
+/// WS2).
+enum Hearing {
+    /// Its channel, by domain and name, at its key, empty without one.
+    Hears(String, String),
+    /// Its route subscribes to nothing.
+    Nothing,
+    /// Its caller may not hear its channel at its key.
+    Refused,
+}
+
+/// Whether the caller signed in as `caller` may hear the channel socket
+/// route `number` subscribes to (area 9, "Who may subscribe to a channel";
+/// chunk WS2), at the key its `subscribe:` reads from the path or the
+/// caller; `Err` when it can't be told. The caller is left signed in on
+/// `ctx`.
+async fn may_hear(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    number: u32,
+    caller: Option<&crate::Caller>,
+) -> Result<Hearing, ()> {
+    let Some(route) = app.table.routes.get(number as usize) else {
+        return Ok(Hearing::Nothing);
+    };
+    let plan = executor.plan();
+    let Some((subscription, channel)) = plan
+        .events
+        .and_then(|events| events.channels.subscription(&route.key))
+    else {
+        return Ok(Hearing::Nothing);
+    };
+    let key = match &subscription.key {
+        None => None,
+        Some(arg) => {
+            let mut value = match &arg.root {
+                ArgRoot::Param(at) => {
+                    let mut reading = Reading::new(app.codecs, Vec::new());
+                    placeholders(app, number, request, &mut reading)
+                        .get(*at as usize)
+                        .cloned()
+                        .flatten()
+                }
+                ArgRoot::Caller => caller.map(|caller| caller.value.clone()),
+                _ => None,
+            }
+            .unwrap_or(Value::None);
+            for name in &arg.path {
+                value = match &value {
+                    Value::Record(record) => record.get(name).cloned().unwrap_or(Value::None),
+                    _ => Value::None,
+                };
+            }
+            Some(value)
+        }
+    };
+    ctx.set_caller(caller.cloned());
+    let to = key
+        .as_ref()
+        .and_then(crate::channel::key_text)
+        .unwrap_or_default();
+    Ok(
+        match crate::channel::hears(ctx, app.json, channel, key.as_ref()).await? {
+            true => Hearing::Hears(channel.name.clone(), to),
+            false => Hearing::Refused,
+        },
+    )
+}
 
 /// A socket's upgrade, signed in and counted (area 7, "Opening the
 /// socket"): its placeholders read, a query string or a body refused as
@@ -3631,7 +3778,11 @@ pub async fn socket_test(
         }
     }
     if let Some(Socketed::Opened(opened)) = response.socket.as_deref() {
-        ctx.keep_test_socket(opened.id.clone(), opened.caller.clone());
+        ctx.keep_test_socket(
+            opened.id.clone(),
+            opened.caller.clone(),
+            opened.hears.as_deref().cloned(),
+        );
     }
     let fields = match response.socket.as_deref() {
         Some(Socketed::Opened(opened)) => vec![
@@ -3706,6 +3857,10 @@ pub async fn socket_send(
     if let Some(fault) = response.fault.take() {
         return Err(fault);
     }
+    // A message that closed the socket ends what it hears (chunk WS2).
+    if let Some(Socketed::Closes(_)) = response.socket.as_deref() {
+        ctx.close_test_socket(&opened.id);
+    }
     let value = response_value(app, route, &response, &[]);
     if let Some(problem) = unwritten_body(app, route, &response, &value) {
         return Err(Box::new(Fault {
@@ -3728,6 +3883,7 @@ pub async fn socket_close(
     let Some(opened) = test_opened(app, socket) else {
         return Ok(Value::Unit);
     };
+    ctx.close_test_socket(&opened.id);
     if !opened.on_close {
         return Ok(Value::Unit);
     }
@@ -3795,6 +3951,7 @@ fn test_opened(app: &App<'_>, socket: &Value) -> Option<crate::socket::Opened> {
         on_close: plan.closed.is_some(),
         id: text("id"),
         caller: crate::socket::Kept::default(),
+        hears: None,
     })
 }
 

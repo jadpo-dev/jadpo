@@ -535,6 +535,8 @@ fn events_plan(
         privacy,
         // The planner's, set where the routes' plans are made.
         webhooks: Vec::new(),
+        // Set with the routes' subscriptions.
+        channels: Default::default(),
     }
 }
 
@@ -1054,6 +1056,7 @@ impl Plan {
             &json_types,
             &redeemed,
         ));
+        let channel_plans = queries::channel_plans(db, project, &mut types, &json_types);
         let cached = caches::cached_queries(db, project, pruning, &queries, &types, &json_types);
         let query_ids: HashMap<Key, u32> = queries
             .iter()
@@ -1370,6 +1373,15 @@ impl Plan {
         // serving its routes needs whether or not it delivers (chunks C1b
         // and C1c).
         events.webhooks = webhooks;
+        // Every channel and the sockets that hear one (area 12; chunk WS2).
+        events.channels = jadpo_std::channel::ChannelsPlan {
+            channels: channel_plans,
+            subscribed: routes::subscribed(db, project),
+            stores: jadpo_check::channels::sending_stores(db, project)
+                .iter()
+                .cloned()
+                .collect(),
+        };
         // Each store's share of an erasure clears everything every cache
         // holds (area 15, "What erasure reaches"; chunk Q9).
         events.erasure.clears = caching.everything();

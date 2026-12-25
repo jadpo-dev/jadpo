@@ -17,6 +17,8 @@
 //!   a query, `sessions.tokens`, `<Service>.keys` and `batches.status` read.
 //! - **An emit** is `emit` of an email. An event is kept beside the
 //!   action, as a model's budget is.
+//! - **A send to a channel**, since a message can make a device act
+//!   (area 12, "Sending to a channel"; chunk WS2).
 //! - **A changing call** is what [`super::steps`] says: a provider
 //!   operation with `changes: true`, idempotent or not, and a store's `put`.
 //!   A provider operation with `changes: false`, a store's `read` and the
@@ -57,6 +59,10 @@ pub enum Change {
     /// A changing call, as written where it is made:
     /// `couriers.bookings.create`.
     Calls(String),
+    /// A send to a channel, as written: `LampCommands.send` (area 12,
+    /// "Sending to a channel"; chunk WS2). A message can make a device
+    /// act, and a read mustn't.
+    Sends(String),
     /// A call of an action no body was found for, so nothing is proved.
     Unread(String),
 }
@@ -68,6 +74,7 @@ impl Change {
             Change::Writes(what) => format!("writes with `{what}`"),
             Change::Emits(what) => format!("emits `{what}`"),
             Change::Calls(what) => format!("makes the changing call `{what}`"),
+            Change::Sends(what) => format!("sends to a channel with `{what}`"),
             Change::Unread(what) => format!("calls `{what}`, which can't be read"),
         }
     }
@@ -78,6 +85,7 @@ impl Change {
             Change::Writes(what)
             | Change::Emits(what)
             | Change::Calls(what)
+            | Change::Sends(what)
             | Change::Unread(what) => what,
         }
     }
@@ -130,6 +138,13 @@ fn change_of(
         ));
     }
     let name = || names.name(body, id);
+    if let Node::Expr(jadpo_graph::body::Expr::Call {
+        callee: jadpo_graph::body::Callee::ChannelSend { .. },
+        ..
+    }) = node
+    {
+        return Some((Change::Sends(name()), names.span(body, id)));
+    }
     match does(node) {
         Does::Writes | Does::Attaches => Some((Change::Writes(name()), names.span(body, id))),
         Does::Calls if !calls.reads(node, package) => {
