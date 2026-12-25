@@ -14,7 +14,7 @@ const CRL: &[u8] = include_bytes!("fixtures/csa/Matter-Development-PAI-FFF1-noPI
 const REVOKED: [&str; 3] = ["0AB042494323FE54", "19367D978EAC533A", "2569383D24BB36EA"];
 
 fn test_half() -> StoreFile {
-    serde_json::from_str(include_str!("../trust/test.json")).unwrap()
+    serde_json::from_str(include_str!("../src/trust/test.json")).unwrap()
 }
 
 /// A reading with the test half's authorities and certification key and

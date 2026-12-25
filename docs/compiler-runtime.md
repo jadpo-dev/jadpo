@@ -7270,8 +7270,8 @@ keys and key ids; signatures are P-256 ECDSA with SHA-256 through `p256`.
 The certification declaration is rs-matter-cert's CMS reader, its
 signature checked against the store's certification keys, then matched
 by `attestation::matches` and again by rs-matter-cert's `validate`. The
-store is two JSON files compiled in, `trust/production.json` and
-`trust/test.json` (`trust_store::StoreFile`): each authority and
+store is two JSON files compiled in, `src/trust/production.json` and
+`src/trust/test.json` (`trust_store::StoreFile`): each authority and
 certification key as DER, checked again as it is read, and the revoked
 serial numbers under each issuer's key id and name; `TrustStore::read`
 refuses a production half sharing a key with the test half.

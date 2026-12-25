@@ -5,13 +5,13 @@
 //!
 //! - **Production**, read from the CSA's ledger, the Distributed
 //!   Compliance Ledger, when a release is made
-//!   (`tools/release/matter_trust_store.py`): `trust/production.json`.
+//!   (`tools/release/matter_trust_store.py`): `src/trust/production.json`.
 //! - **Test**, the CSA's published development and test authorities,
-//!   which anyone can sign with: `trust/test.json`. A device whose chain
+//!   which anyone can sign with: `src/trust/test.json`. A device whose chain
 //!   or certification is theirs is a test device, let in only with
 //!   `test_devices: true`.
 //!
-//! Each release carries both, compiled in ([`TrustStore::shipped`]).
+//! Each release carries both, compiled in ([`TrustStore::built_in`]).
 //! Every certificate is read and checked again as the store is read:
 //! each authority signed itself and keeps to Matter's profile for one,
 //! and each certification key is a P-256 key. A store that doesn't read
@@ -27,10 +27,10 @@ use serde::{Deserialize, Serialize};
 use crate::x509::{Cert, KEY_ID_LEN, hex, unhex};
 
 /// The production half as the last release read it from the CSA's ledger.
-const PRODUCTION: &str = include_str!("../trust/production.json");
+const PRODUCTION: &str = include_str!("trust/production.json");
 
 /// The test half: the CSA's published development and test authorities.
-const TEST: &str = include_str!("../trust/test.json");
+const TEST: &str = include_str!("trust/test.json");
 
 /// The version of the store's file this reads.
 pub const FORMAT: u32 = 1;

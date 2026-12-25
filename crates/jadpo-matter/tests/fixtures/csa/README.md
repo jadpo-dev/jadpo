@@ -30,6 +30,6 @@ devices to `Chip-Test-PAA-FFF1-Cert.der`, both under
 declarations are signed by the key of `Chip-Test-CD-Cert.der`, under
 `credentials/development/cd-certs/`. Those, with
 `credentials/development/attestation/Chip-Development-PAA-Cert.der`, are
-Jadpo's test authorities, in `crates/jadpo-matter/trust/test.json`, which
+Jadpo's test authorities, in `crates/jadpo-matter/src/trust/test.json`, which
 `tools/release/matter_trust_store.py --test` writes from the same commit,
 with the serial numbers its three test revocation lists revoke.

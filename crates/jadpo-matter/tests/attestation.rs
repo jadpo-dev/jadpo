@@ -495,7 +495,7 @@ fn the_shipped_store_keeps_production_and_test_apart() {
     assert_eq!(store.test.authority_count(), 3);
     // A store listing a test authority as production is refused: anyone
     // can sign with a test authority's key.
-    let test = include_str!("../trust/test.json");
+    let test = include_str!("../src/trust/test.json");
     assert!(TrustStore::read(test, test).is_err());
 }
 
@@ -676,7 +676,7 @@ impl Made {
     fn store(&self) -> TrustStore {
         TrustStore {
             production: shipped().production,
-            test: Authorities::from_file(&self.file(include_str!("../trust/test.json"))).unwrap(),
+            test: Authorities::from_file(&self.file(include_str!("../src/trust/test.json"))).unwrap(),
         }
     }
 
@@ -685,7 +685,7 @@ impl Made {
     fn production_store(&self) -> TrustStore {
         TrustStore {
             production: Authorities::from_file(
-                &self.file(include_str!("../trust/production.json")),
+                &self.file(include_str!("../src/trust/production.json")),
             )
             .unwrap(),
             test: shipped().test,

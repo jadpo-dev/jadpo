@@ -3,14 +3,14 @@
 fresh enough to release (area 11, "The trust store"; docs/documentation.md,
 "Versions and releases").
 
-The production half, crates/jadpo-matter/trust/production.json, comes
+The production half, crates/jadpo-matter/src/trust/production.json, comes
 from the CSA's ledger, the Distributed Compliance Ledger: every approved
 root of device attestation, the certification keys the CSA's
 certification authority issued, and every revocation point with the
 revocation list its address serves. This reads them over the network,
 then `cargo run -p jadpo-matter --example trust_store` checks every
 certificate, signature and list offline and writes what passed. The test
-half, trust/test.json, comes the same way from the CSA's published test
+half, src/trust/test.json, comes the same way from the CSA's published test
 credentials, at the connectedhomeip commit below.
 
   python3 tools/release/matter_trust_store.py           # read the ledger, write production.json
@@ -39,7 +39,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-STORE = ROOT / 'crates/jadpo-matter/trust'
+STORE = ROOT / 'crates/jadpo-matter/src/trust'
 PRODUCTION = STORE / 'production.json'
 TEST = STORE / 'test.json'
 
