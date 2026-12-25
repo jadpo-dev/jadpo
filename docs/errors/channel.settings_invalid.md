@@ -163,9 +163,139 @@ says who may subscribe under `channels:`
 `tenant:` has no such stream.
 
 **If every member of a tenant hears every message**, in an app with
-`tenant: Household`, add `key: Household.id`, and name the household in
-the socket's `subscribe:`. Whoever may read the household, its members,
-then hears it, and nobody from another household does
+`tenant: Household`, key the channel by the household's `id`, and name
+the household in the socket's `subscribe:`:
+
+```jadpo fragment
+type HouseholdAlerts = Channel {
+    key: Household.id
+    message: LampChanged
+}
+```
+
+```jadpo check project=e-channel-settings-tenant file=app.jadpo hidden
+use home/entities { Member }
+
+application {}
+
+principal {
+    user: {
+        subject: Member.handle
+    }
+}
+```
+
+```jadpo check project=e-channel-settings-tenant file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "home_session"
+    }
+}
+```
+
+```jadpo check project=e-channel-settings-tenant file=policy.jadpo hidden
+use home/entities { Household }
+
+policy {
+    tenant: Household
+}
+```
+
+```jadpo check project=e-channel-settings-tenant file=domains/home/types/handle.jadpo hidden
+/// What someone signs in as.
+type Handle = Text {
+    min_length: 3
+    max_length: 40
+}
+```
+
+```jadpo check project=e-channel-settings-tenant file=domains/home/types/household_role.jadpo hidden
+/// What someone may do in a household.
+type HouseholdRole = Enum {
+    owner
+    member
+}
+```
+
+```jadpo check project=e-channel-settings-tenant file=domains/home/types/lamp_changed.jadpo hidden
+/// A lamp turned on or off, as a panel shows it.
+type LampChanged = Output {
+    on: Bool
+}
+```
+
+```jadpo check project=e-channel-settings-tenant file=domains/home/entities/member.jadpo hidden
+use home/types { Handle }
+
+/// Someone who signs in.
+entity Member {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+        tenant: Tenancy.shared
+    }
+}
+```
+
+```jadpo check project=e-channel-settings-tenant file=domains/home/entities/household.jadpo hidden
+use home/types { HouseholdRole }
+
+/// A home: the tenant.
+entity Household {
+    id: Uuid
+
+    policy: {
+        read: [HouseholdRole.owner, HouseholdRole.member]
+    }
+}
+```
+
+```jadpo check project=e-channel-settings-tenant file=domains/home/entities/household_member.jadpo hidden
+use home/entities { Household, Member }
+use home/types { HouseholdRole }
+
+/// Someone who lives in a household.
+entity HouseholdMember {
+    id: Uuid
+    household_id: Household.id {
+        on_delete: OnDelete.cascade
+    }
+    member_id: Member.id {
+        on_delete: OnDelete.cascade
+    }
+    role: HouseholdRole
+
+    membership: {
+        scope: household_id
+        member: member_id
+        role: role
+    }
+
+    policy: {
+        create: [HouseholdRole.owner]
+        read: [HouseholdRole.owner, member_id]
+    }
+}
+```
+
+```jadpo check project=e-channel-settings-tenant file=domains/home/channels/household_alerts.jadpo hidden migrate=initial
+use home/entities { Household }
+use home/types { LampChanged }
+
+/// What every panel in one household shows.
+type HouseholdAlerts = Channel {
+    key: Household.id
+    message: LampChanged
+}
+```
+
+Whoever may read the household, its members, then hears it, and nobody
+from another household does
 ([A channel for each tenant](../language/12-jobs-and-events.md#a-channel-for-each-tenant)).
 
 ## Related
