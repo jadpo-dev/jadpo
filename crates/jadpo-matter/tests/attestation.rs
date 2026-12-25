@@ -676,7 +676,8 @@ impl Made {
     fn store(&self) -> TrustStore {
         TrustStore {
             production: shipped().production,
-            test: Authorities::from_file(&self.file(include_str!("../src/trust/test.json"))).unwrap(),
+            test: Authorities::from_file(&self.file(include_str!("../src/trust/test.json")))
+                .unwrap(),
         }
     }
 
