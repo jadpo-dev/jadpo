@@ -652,8 +652,10 @@ pub fn emitting(db: &dyn Db, project: Project) -> BTreeMap<String, BTreeSet<Key>
 pub fn outbox_store(db: &dyn Db, project: Project, action: &str) -> Option<String> {
     // An action asking a run to stop, when runs are kept in several
     // stores, keeps its cancel where it would keep its events (chunk J2).
+    // An action asking for a later run keeps it there too (chunk SC1).
     if !emitting(db, project).contains_key(action)
         && !crate::types::cancelling(db, project).contains(action)
+        && !crate::later::calling(db, project).contains(action)
     {
         return None;
     }

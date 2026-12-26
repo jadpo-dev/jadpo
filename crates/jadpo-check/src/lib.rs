@@ -55,6 +55,7 @@ pub mod identity;
 pub mod imports;
 pub mod jadpo_version;
 pub mod kafka;
+pub mod later;
 mod layout;
 pub mod locales;
 pub mod lookups;
@@ -440,6 +441,11 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             );
             out.extend(
                 batches::batch_grant_problems(db, project, file)
+                    .iter()
+                    .cloned(),
+            );
+            out.extend(
+                later::later_grant_problems(db, project, file)
                     .iter()
                     .cloned(),
             );

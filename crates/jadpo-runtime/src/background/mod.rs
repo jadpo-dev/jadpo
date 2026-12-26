@@ -9,6 +9,7 @@ pub mod budget;
 pub mod deliveries;
 pub mod fabric;
 pub mod instance;
+pub mod later;
 pub mod lease;
 pub mod outbox;
 pub mod polls;

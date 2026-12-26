@@ -447,6 +447,7 @@ impl Project {
             key: key.to_string(),
             name: self.schedule_name(key),
             every_ms: found.every_ms,
+            per_record: found.each.is_some(),
         })
     }
 

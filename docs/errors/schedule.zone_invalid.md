@@ -36,10 +36,15 @@ error: `zone: "Europe/London"` isn't a `Zone`
   |           ^^^^^^^^^^^^^^^ not a `Zone`
   reason: `zone:` is the `Zone` the schedule's `at:` and `on:` are read in, such as `Zone.europe_london`; over records it may instead be a `Zone` field of the record.
   next: Use `Zone.europe_london` instead (agent)
+  fix:
+    6 - zone: "Europe/London"
+    6 + zone: Zone.europe_london
   rule: schedule.zone_invalid
   help: https://jadpo.dev/docs/errors/schedule.zone_invalid
 
 check failed: 1 error, 1 file
+
+next: jadpo fix  fixes this error for you, then checks again
 ```
 
 `(agent)` at the end of the `next:` line means your coding agent can make

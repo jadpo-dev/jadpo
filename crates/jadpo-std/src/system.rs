@@ -239,6 +239,23 @@ pub const RECEIVED_EVENTS: SystemTable = SystemTable {
     }],
 };
 
+/// Each key a later run waits under (area 12, "Running an action later";
+/// chunk SC1): the JSON text of the key `later.run` was given, and the
+/// delivery that runs it, kept in the asking action's transaction in the
+/// store its events are kept in, so a run asked for again with the key
+/// cancels the one waiting, and `later.cancel` withdraws it.
+pub const LATER: SystemTable = SystemTable {
+    table: "jadpo_later",
+    columns: &[
+        column("key", SqlType::Text, false),
+        column("delivery", SqlType::Uuid, false),
+    ],
+    primary_key: &["key"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
 /// A channel's message too long for PostgreSQL's `NOTIFY` (area 7, "Where
 /// it runs"; chunk WS2): kept in the sending action's transaction, the
 /// notification naming its `id`, so every server reads it once it
@@ -1768,7 +1785,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 54] = [
+pub const ALL: [&SystemTable; 55] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1818,6 +1835,7 @@ pub const ALL: [&SystemTable; 54] = [
     &WEBHOOK_SENDS,
     &UNSUBSCRIBES,
     &CHANNEL_MESSAGES,
+    &LATER,
     &MATTER_FABRIC,
     &MATTER_DEVICES,
     &MATTER_STATE,

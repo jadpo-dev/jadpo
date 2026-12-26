@@ -143,13 +143,7 @@ use reports/actions { send_daily_report }
 /// Sends the day's report at 23:00 London time, Monday to Friday.
 schedule weekday_report {
     at: "23:00"
-    on: [
-        Weekday.monday,
-        Weekday.tuesday,
-        Weekday.wednesday,
-        Weekday.thursday,
-        Weekday.friday,
-    ]
+    on: [Weekday.monday, Weekday.tuesday, Weekday.wednesday, Weekday.thursday, Weekday.friday]
     zone: Zone.europe_london
     run: send_daily_report()
 }
@@ -224,8 +218,8 @@ application {}
 `domains/home/schedules/plug_timers.jadpo`:
 
 ```jadpo check project=schedule-each file=domains/home/schedules/plug_timers.jadpo
-use home/actions { apply_timer }
 use home/entities { PlugTimer }
+use home/actions { apply_timer }
 
 /// Switches each plug on or off at the times its timers give.
 schedule plug_timers {
@@ -291,18 +285,17 @@ entity PlugTimer {
 }
 ```
 
-`domains/home/schedules/plug_timers.test.jadpo`:
-
-```jadpo check project=schedule-each file=domains/home/schedules/plug_timers.test.jadpo
+```jadpo check project=schedule-each file=domains/home/fixtures/morning_timer.jadpo hidden
 use home/entities { Plug, PlugTimer }
 
-test "a timer switches its plug" {
+/// A plug switched off, with a timer switching it on at 07:30 on Mondays.
+fixture morning_timer() -> PlugTimer {
     var plug: Plug = Plug.create {
         set: {
             switched_on: false
         }
     }
-    var timer: PlugTimer = PlugTimer.create {
+    return PlugTimer.create {
         set: {
             plug_id: plug.id
             time: LocalTime {
@@ -315,10 +308,20 @@ test "a timer switches its plug" {
             switch_on: true
         }
     }
+}
+```
+
+`domains/home/schedules/plug_timers.test.jadpo`:
+
+```jadpo check project=schedule-each file=domains/home/schedules/plug_timers.test.jadpo
+use home/entities { Plug, PlugTimer }
+use home/fixtures { morning_timer }
+
+test "a timer switches its plug" {
+    var timer: PlugTimer = morning_timer()
     attempt plug_timers.run()
-    var after: Plug = attempt Plug.get(plug.id)
-    assert after.switched_on
-    assert timer.switch_on
+    var plug: Plug = attempt Plug.get(timer.plug_id)
+    assert plug.switched_on
 }
 ```
 
@@ -478,13 +481,12 @@ every host ticks as often, calling the same entry point,
   often as it, at most once a second, and a received queue every 10
   seconds.
 - **Otherwise as often as its schedules fall due:** the longest whole
-  number of minutes dividing an hour, every `every:`, and the minutes past
-  the hour each `at:` falls on in UTC, in January and in July. `15m`
-  ticks every 15 minutes, `45m` with `1h` too, and `1d` every hour. `at:
-  "23:00"` in London ticks every hour, `at: "23:15"` every 15 minutes,
-  and `at: "09:00"` in `Zone.asia_kolkata`, five and a half hours ahead
-  of UTC, every 30 minutes. A schedule over records ticks every minute,
-  since its times are in its records.
+  number of minutes dividing an hour and every `every:`. `15m` ticks
+  every 15 minutes, `45m` with `1h` too, and `1d` every hour. A schedule
+  with `at:` ticks every 15 minutes, since every zone is a whole number
+  of quarter hours from UTC, or as often as its minutes past the hour
+  need: `at: "23:10"` every 5 minutes. A schedule over records ticks
+  every minute, since its times are in its records.
 - **Every hour** with no schedule, for the cleanup.
 
 So a database that suspends when idle isn't asked something every minute
@@ -710,6 +712,7 @@ application {}
 
 ```jadpo check project=later-first file=domains/home/actions/boost_heater.jadpo
 use home/entities { Heater, HeaterNotFound }
+use home/actions { end_boost }
 
 /// Switches a heater on, and off again an hour later.
 action boost_heater(heater_id: Heater.id) fails HeaterNotFound -> Heater {
@@ -742,6 +745,7 @@ action end_boost(heater_id: Heater.id) fails HeaterNotFound -> Heater {
 
 ```jadpo check project=later-first file=domains/home/actions/stop_boost.jadpo
 use home/entities { Heater, HeaterNotFound }
+use home/actions { end_boost }
 
 /// Switches a heater off now, so its boost's end has nothing left to do.
 action stop_boost(heater_id: Heater.id) fails HeaterNotFound -> Heater {
@@ -783,6 +787,7 @@ fixture one_heater() -> Heater {
 
 ```jadpo check project=later-first file=domains/home/actions/boost_heater.test.jadpo
 use home/entities { Heater }
+use home/actions { stop_boost }
 use home/fixtures { one_heater }
 
 test "a boost ends an hour later" {
@@ -845,8 +850,10 @@ things:
   (`later.not_storable`). A run asked for with a key replaces the one
   waiting under the same key, if any, and `later.cancel(key)` withdraws
   it. Keys are the app's own, across its domains, so build one from what
-  it is about, such as the heater's `id`. Cancelling a key nothing waits
-  under does nothing.
+  it is about, such as the heater's `id`. With several databases, a key
+  is kept in the one the asking action keeps its events in. Cancelling a
+  key nothing waits under does nothing, and a run already started
+  finishes.
 
 Either may be called only in an action (`later.context`).
 
@@ -3272,6 +3279,8 @@ means the same thing for each: only the records every tenant shares
 | Work | Reaches |
 |---|---|
 | A schedule's run | Every tenant's records: no tenant's event starts it. A run by hand, and a test's `.run()`, too |
+| A run of a schedule over records | The tenant its record belongs to: the record's field of the tenant's `id` type, or the record itself when its entity is the tenant. A record every tenant shares: only the records every tenant shares ([At times kept in records](#at-times-kept-in-records-each)) |
+| A later run | The tenant its action's one argument of the tenant's `id` type names. With none, more than one, or `none` in it: no tenant's records, only those every tenant shares ([Running an action later](#running-an-action-later-laterrun)) |
 | A subscriber's delivery | The tenant its event's one field of the tenant's `id` type names (`household_id: Household.id`), so the tenant is written in the event where a reviewer sees it. With no such field, more than one, or `none` in it: no tenant's records, only those every tenant shares |
 | A batch's run | The tenant its saved values of the tenant's `id` type name, values naming the same tenant counting as that one ([Batches, tenants and grants](#batches-tenants-and-grants)). With none, `none`, or values naming different tenants: no tenant's records, only those every tenant shares. One saving no such value that reaches a tenant's records is `policy.batch_tenant_missing` |
 | The magic-link `send:` action | The tenant of its delivery, as a subscriber's: `jadpo.MagicLinkEmail` names none, so no tenant's records, only those every tenant shares ([Magic links](08-identity.md#magic-links)) |

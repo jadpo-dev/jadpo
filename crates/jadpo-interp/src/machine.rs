@@ -279,6 +279,12 @@ enum Task<'p> {
         count: usize,
         at: SiteId,
     },
+    /// `later.run` or `later.cancel` (area 12, "Running an action later";
+    /// chunk SC1): its values on the stack.
+    Later {
+        count: usize,
+        at: SiteId,
+    },
     /// `prompts.render(prompt)` (area 21): the prompt's value on the
     /// stack.
     RenderPrompt(SiteId),
@@ -1219,6 +1225,18 @@ impl<'p> Machine<'p> {
                     ChannelOp::Send => Effect::Send { channel },
                     ChannelOp::Sent => Effect::Sent { channel },
                     ChannelOp::Received => Effect::Received,
+                };
+                let value = self.run_effect(ctx, effect, &values, at)?;
+                self.values.push(value);
+            }
+            Task::Later { count, at } => {
+                let values = self.take(count);
+                let Some(Decoded::Later { event, key, .. }) = self.decoded(at) else {
+                    return Err(self.defect(ctx, "a later run the plan didn't decode", at));
+                };
+                let effect = Effect::Later {
+                    event: event.as_deref(),
+                    key: *key,
                 };
                 let value = self.run_effect(ctx, effect, &values, at)?;
                 self.values.push(value);
@@ -2823,6 +2841,14 @@ impl<'p> Machine<'p> {
                 self.tasks.push(Task::Channel {
                     channel: Some(channel.as_str()),
                     op,
+                    count: args.len(),
+                    at: id,
+                });
+                self.arguments(args, id);
+            }
+            // A run of an action later (area 12; chunk SC1).
+            Callee::Later { .. } => {
+                self.tasks.push(Task::Later {
                     count: args.len(),
                     at: id,
                 });

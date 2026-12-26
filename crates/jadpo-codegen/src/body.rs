@@ -1380,6 +1380,35 @@ impl Emitter<'_> {
                     #ran
                 })
             }
+            // A run of an action later (area 12, "Running an action
+            // later"; chunk SC1).
+            Callee::Later { .. } => {
+                let Some(Decoded::Later { event, key, .. }) = self.decoded(id).cloned() else {
+                    let defect = self.defect("a later run the plan didn't decode", id);
+                    return quote!({ #defect });
+                };
+                let (lets, names) = self.arguments(args, id);
+                let event = match event {
+                    Some(event) => {
+                        let event = text(&event);
+                        quote!(Some(#event))
+                    }
+                    None => quote!(None),
+                };
+                let key = match key {
+                    Some(key) => {
+                        let key = number(key);
+                        quote!(Some(#key))
+                    }
+                    None => quote!(None),
+                };
+                let at = number(id.0);
+                let ran = self.tri(quote!(rt::later(cx, p, #event, #key, &[#(#names),*], #at)));
+                quote!({
+                    #(#lets)*
+                    #ran
+                })
+            }
             Callee::SocketReceived => {
                 let (lets, names) = self.arguments(args, id);
                 let at = number(id.0);

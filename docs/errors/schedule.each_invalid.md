@@ -39,12 +39,15 @@ error: `Reminder` isn't an entity
 10 |     each: Reminder
    |           ^^^^^^^^ an object type
   reason: `each:` names the entity whose records give a schedule its times, which the runtime reads from the entity's store at every tick, so it is an entity of the schedule's own domain kept in a store.
-  next: Keep reminders as the records of an entity in this domain, and name it in `each:`
+  next: Keep reminders as the records of an entity in this domain, and name it in `each:` (agent)
   rule: schedule.each_invalid
   help: https://jadpo.dev/docs/errors/schedule.each_invalid
 
 check failed: 1 error, 1 file
 ```
+
+`(agent)` at the end of the `next:` line means your coding agent can make
+the fix itself.
 
 ## How to fix it
 
@@ -91,7 +94,20 @@ schedule reminders {
 record added or changed takes effect for its next run.
 
 **If the times are the app's own**, write one schedule with `at:` for
-each, and no `each:`.
+each, and no `each:`:
+
+```jadpo check project=e-schedule-each-fix-2
+action remind() -> Unit {}
+
+/// Reminds everyone each morning.
+schedule morning_reminder {
+    at: "08:00"
+    zone: Zone.europe_london
+    run: remind()
+}
+```
+
+`remind` now runs at 08:00 London time every day.
 
 ## Related
 

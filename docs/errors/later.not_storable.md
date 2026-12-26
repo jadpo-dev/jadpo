@@ -39,13 +39,16 @@ error: `later.run` can't save `request`
    |
 13 |     later.run(after: 1h, run: end_boost(request))
    |                                         ^^^^^^^ `BoostRequest` has no stored form
-  reason: What `later.run` passes `end_boost` is worked out now and saved with the run, as its type's JSON, so the run can start after a crash or a deploy; `request` is `BoostRequest`, the shape a request arrives in, which a record keeps as an `Object`.
-  next: Pass something an entity field could hold instead, such as the `id` that finds `request`
+  reason: What `later.run` passes `end_boost` is worked out now and saved with the run, as its type's JSON, so the run can start after a crash or a deploy; `request` is `BoostRequest`, an `Input`, the shape a request arrives in, where a record keeps an `Object`.
+  next: Pass something an entity field could hold instead, such as the `id` that finds `request` (agent)
   rule: later.not_storable
   help: https://jadpo.dev/docs/errors/later.not_storable
 
 check failed: 1 error, 1 file
 ```
+
+`(agent)` at the end of the `next:` line means your coding agent can make
+the fix itself.
 
 ## How to fix it
 

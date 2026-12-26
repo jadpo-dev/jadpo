@@ -2413,6 +2413,18 @@ impl<'p> Ctx<'p> {
         }
     }
 
+    /// Keeps `later.run` or `later.cancel` in the running action, written
+    /// once it commits (area 12, "Running an action later"; chunk SC1).
+    pub(crate) fn later(&mut self, later: crate::later::Later) -> Result<(), EmitRefused> {
+        match &mut self.boundary {
+            Some(boundary) => {
+                boundary.later(later);
+                Ok(())
+            }
+            None => Err(EmitRefused::OutsideAction),
+        }
+    }
+
     /// What a step that committed sent: handed to the host, which on
     /// Workers takes each message to its channel's key's Durable Object
     /// (chunk WS3), and kept in a test (chunk WS2).

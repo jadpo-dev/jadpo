@@ -127,6 +127,7 @@ pub use background::budget;
 pub use background::deliveries;
 pub use background::fabric;
 pub use background::instance;
+pub use background::later;
 pub use background::lease;
 pub use background::outbox;
 pub use background::polls;

@@ -301,6 +301,7 @@ mod tests {
                 key: "schedule bell_check".into(),
                 name: "bell_check".into(),
                 every_ms: 60 * MINUTE as u64,
+                per_record: false,
             },
             state: Some(StateRow {
                 schedule: "schedule bell_check".into(),

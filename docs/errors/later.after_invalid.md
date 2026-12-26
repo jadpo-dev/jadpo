@@ -62,7 +62,26 @@ action boost() -> Unit {
 
 `end_boost` now runs half an hour after `boost` commits.
 
-**If the work happens now**, call the action in `boost` itself.
+**If the work happens now**, call the action in `boost` itself. In
+`main.jadpo`:
+
+```jadpo fragment
+/// Boosts, and ends at once.
+action boost() -> Unit {
+    end_boost()
+}
+```
+
+```jadpo check project=e-later-after-fix-2 hidden
+action end_boost() -> Unit {}
+
+/// Boosts, and ends at once.
+action boost() -> Unit {
+    end_boost()
+}
+```
+
+`end_boost` now runs inside `boost`, committing with its writes.
 
 ## Related
 

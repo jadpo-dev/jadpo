@@ -65,7 +65,47 @@ action boost() -> Unit {
 `end_boost` now runs an hour after `boost` commits.
 
 **If the work is another domain's**, run an action of this domain that
-calls that domain's public action.
+calls that domain's public action. In `domains/heating/actions/boost.jadpo`,
+with `end_boost` beside it in `domains/heating/actions/end_boost.jadpo`:
+
+```jadpo fragment
+use heating/actions { end_boost }
+
+/// Boosts for an hour.
+action boost() -> Unit {
+    later.run(after: 1h, run: end_boost())
+}
+```
+
+```jadpo check project=e-later-run-fix-2 file=domains/heating/actions/boost.jadpo hidden
+use heating/actions { end_boost }
+
+/// Boosts for an hour.
+action boost() -> Unit {
+    later.run(after: 1h, run: end_boost())
+}
+```
+
+```jadpo check project=e-later-run-fix-2 file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=e-later-run-fix-2 file=domains/billing/actions/close_boost.jadpo hidden
+/// Bills the end of a boost.
+public action close_boost() -> Unit {}
+```
+
+```jadpo check project=e-later-run-fix-2 file=domains/heating/actions/end_boost.jadpo hidden
+use billing
+
+/// Ends a boost, billing it.
+action end_boost() -> Unit {
+    billing.close_boost()
+}
+```
+
+`end_boost` now runs an hour after `boost` commits, and calls
+`billing.close_boost` as its own work.
 
 ## Related
 

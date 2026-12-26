@@ -654,6 +654,11 @@ impl Body<'_> {
             {
                 return self.batch_call(op, call, callee, &written);
             }
+            // A run of an action later (area 12, "Running an action
+            // later"; chunk SC1).
+            if head == "later" && matches!(member.as_str(), "run" | "cancel") {
+                return self.later_call(member, call, callee, &written);
+            }
             // A file helper's read (area 19, "Data formats"; chunk 6.4b)
             // or write (chunk 6.4b2).
             if let Some(format) = jadpo_std::batch::RowFormat::from_namespace(&head) {

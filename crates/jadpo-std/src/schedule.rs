@@ -126,7 +126,8 @@ impl SchedulesPlan {
     ///   every minute, or as often as the shortest `every:` when that is
     ///   shorter, but at most once a second.
     /// - Otherwise as often as every schedule falls due: the longest
-    ///   whole number of minutes that divides an hour and every `every:`,
+    ///   whole number of minutes that divides an hour, every `every:` and
+    ///   each schedule's own [`SchedulePlan::tick_ms`],
     ///   so each tick lands on the UTC grid a schedule's runs fall on
     ///   once its first tick did; an hour with no schedule, for the
     ///   cleanup; and as often as the shortest `every:` when that is under
@@ -143,10 +144,10 @@ impl SchedulesPlan {
             None => HOUR_MS,
             Some(every) if every < MINUTE_MS => every.max(1_000),
             Some(_) => {
-                let common = self
-                    .schedules
-                    .iter()
-                    .fold(HOUR_MS, |common, schedule| gcd(common, schedule.every_ms));
+                let common = self.schedules.iter().fold(HOUR_MS, |common, schedule| {
+                    let common = gcd(common, schedule.every_ms);
+                    schedule.tick_ms.map_or(common, |tick| gcd(common, tick))
+                });
                 if common % MINUTE_MS == 0 {
                     common
                 } else {
@@ -172,6 +173,97 @@ pub struct SchedulePlan {
     /// Where it is written, for logs.
     pub file: String,
     pub line: u32,
+    /// For a schedule with `at:`, when it runs (area 12, "At a time of
+    /// day"; chunk SC1): `every_ms` is then the longest gap between two of
+    /// its days, which its alert counts twice. `None` for `every:`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<Calendar>,
+    /// For a schedule over records, `each:` (area 12, "At times kept in
+    /// records"; chunk SC1): the records read at each tick, whose fields
+    /// `calendar` may name, and what its action is passed of each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub each: Option<Box<Each>>,
+    /// How often at least the tick comes for this schedule's runs to fall
+    /// on one, in milliseconds, when that isn't `every_ms`'s grid (area
+    /// 12, "The tick"): for `at:`, the longest whole number of minutes
+    /// dividing a quarter of an hour and its minutes past the hour, since
+    /// every zone is a whole number of quarter hours from UTC; a minute
+    /// over records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tick_ms: Option<u64>,
+}
+
+/// When a schedule with `at:` runs, in its zone (area 12, "At a time of
+/// day"; chunk SC1): each value one for every run, or, over records, a
+/// field of the record, by its path.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Calendar {
+    pub at: At,
+    pub on: On,
+    pub zone: ZoneOf,
+}
+
+impl Calendar {
+    /// How often at least the tick comes for this calendar's runs to fall
+    /// on one, in milliseconds ([`SchedulePlan::tick_ms`]): the longest
+    /// whole number of minutes dividing a quarter of an hour and `at:`'s
+    /// minutes past the hour, every zone being a whole number of quarter
+    /// hours from UTC; a minute for a record's time.
+    pub fn tick_ms(&self) -> u64 {
+        match self.at {
+            At::Time(second) => {
+                let minutes = u64::from(second / 60 % 60);
+                gcd(15, minutes) * MINUTE_MS
+            }
+            At::Field(_) => MINUTE_MS,
+        }
+    }
+}
+
+/// `at:`: a clock time, in seconds after midnight, or the record's
+/// `LocalTime` field, whose `none` means no runs.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum At {
+    Time(u32),
+    Field(Vec<String>),
+}
+
+/// `on:`: every day, the days of the week whose bits are set (Monday
+/// the lowest), or the record's list or set of `Weekday`s.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum On {
+    Every,
+    Days(u8),
+    Field(Vec<String>),
+}
+
+impl On {
+    /// Every day of the week, as [`On::Days`] holds them.
+    pub const EVERY_DAY: u8 = 0b111_1111;
+}
+
+/// `zone:`: a `Zone`, by its variant's name, or the record's `Zone`
+/// field.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum ZoneOf {
+    Zone(String),
+    Field(Vec<String>),
+}
+
+/// A schedule over records (area 12, "At times kept in records"; chunk
+/// SC1).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Each {
+    /// The entity whose records it reads.
+    pub entity: String,
+    /// Every record of it, read as the system, at most
+    /// [`crate::read::EVERY_MOST`], in the order of their `id`s.
+    pub read: crate::read::ReadPlan,
+    /// Each argument of its action, a path read from the record: empty for
+    /// the record itself.
+    pub args: Vec<Vec<String>>,
+    /// The tenant each record's run is limited to.
+    pub tenant: crate::subscriber::TenantFrom,
 }
 
 /// What a schedule runs.

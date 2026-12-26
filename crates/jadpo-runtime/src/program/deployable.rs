@@ -1629,6 +1629,9 @@ mod tests {
                 run: ScheduleRun::Action(0),
                 file: "domains/cafe/schedules/sweep.jadpo".into(),
                 line: 4,
+                calendar: None,
+                each: None,
+                tick_ms: None,
             }],
             store: Some("main".into()),
             ..SchedulesPlan::default()

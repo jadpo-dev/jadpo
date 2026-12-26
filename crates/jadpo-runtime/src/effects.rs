@@ -59,6 +59,15 @@ pub enum Effect<'s> {
     /// `channel` (area 12, "Sending to a channel"; chunk WS2), given its
     /// key, for a channel with one, then the message.
     Send { channel: &'s str },
+    /// `later.run` of the action whose runs are kept under event key
+    /// `event`, or `later.cancel` with none (area 12, "Running an action
+    /// later"; chunk SC1): given the delay, the key when `key` numbers its
+    /// type in the JSON table, then the action's arguments; `later.cancel`
+    /// its key.
+    Later {
+        event: Option<&'s str>,
+        key: Option<u32>,
+    },
     /// `assert sent <Channel>(key)` in a test (area 12, "Channels in
     /// tests"; chunk WS2): whether a committed step sent to the channel
     /// whose type's identity key is `channel` at that key, given the key,
@@ -248,6 +257,19 @@ pub fn run(
             emit(ctx, effects, event, value.clone()).map(|()| Value::Unit)
         }
         Effect::Send { channel } => send(ctx, effects, channel, values).map(|()| Value::Unit),
+        Effect::Later { event, key } => {
+            let later = match (event, key) {
+                (Some(event), key) => {
+                    crate::later::run(&effects.json, effects.events, event, key, values)
+                }
+                (None, Some(key)) => crate::later::cancel(&effects.json, key, values),
+                (None, None) => Err("a later cancel the plan gave no key".to_string()),
+            }
+            .map_err(Refused::Defect)?;
+            ctx.later(later)
+                .map_err(|_| defect("a later run outside an action"))?;
+            Ok(Value::Unit)
+        }
         Effect::Sent { channel } => {
             let Some(plan) = effects.events.channels.keyed(channel) else {
                 return Err(defect("a channel the plan didn't number"));

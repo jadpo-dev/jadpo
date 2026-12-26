@@ -616,6 +616,67 @@ pub fn observances(zone: u32, from: i64, to: i64) -> Result<Vec<Observance>, Fau
     Ok(found)
 }
 
+/// The instant clock time `second` (seconds after midnight) on `day` is
+/// in `tz` for a schedule (area 12, "At a time of day"; chunk SC1): in a
+/// gap, the first moment after it, the change itself; in an overlap, the
+/// first of the two.
+fn calendar_instant(tz: &TimeZone, day: i32, second: u32) -> Result<i64, Fault> {
+    let time = civil::Time::new(
+        i8::try_from(second / 3600).map_err(|_| Fault::Shape)?,
+        i8::try_from(second / 60 % 60).map_err(|_| Fault::Shape)?,
+        i8::try_from(second % 60).map_err(|_| Fault::Shape)?,
+        0,
+    )
+    .map_err(|_| Fault::Shape)?;
+    let local = civil_date(day)?.to_datetime(time);
+    let naive = local
+        .to_zoned(TimeZone::UTC)
+        .map_err(|_| Fault::TimeRange)?
+        .timestamp()
+        .as_millisecond();
+    let at = |offset: tz::Offset| naive - i64::from(offset.seconds()) * 1000;
+    let millis = match tz.to_ambiguous_zoned(local).offset() {
+        tz::AmbiguousOffset::Unambiguous { offset } => at(offset),
+        tz::AmbiguousOffset::Fold { before, after } => at(before).min(at(after)),
+        tz::AmbiguousOffset::Gap { before, after } => {
+            let low = at(before).min(at(after));
+            tz.following(timestamp(low)?)
+                .next()
+                .map_or(at(before).max(at(after)), |change| {
+                    change.timestamp().as_millisecond()
+                })
+        }
+    };
+    instant(millis)
+}
+
+/// The first instant after `after` at which a schedule's clock time
+/// `second` (seconds after midnight) falls on one of `days` (Monday the
+/// lowest bit) in zone `zone` (area 12, "At a time of day"; chunk SC1): a
+/// time the clocks skip runs at the first moment after the gap, and one
+/// they show twice runs at the first.
+pub fn next_calendar(second: u32, days: u8, zone: u32, after: i64) -> Result<i64, Fault> {
+    let tz = zone_at(zone)?;
+    let (today, _) = local(Zoned {
+        millis: instant(after)?,
+        zone,
+    })
+    .ok_or(Fault::TimeRange)?;
+    // A day before too, since a gap can move a time onto the day after.
+    for offset in -1..=8 {
+        let day = today.date.checked_add(offset).ok_or(Fault::TimeRange)?;
+        let weekday = (i64::from(day) + 3).rem_euclid(7);
+        if days & (1 << weekday) == 0 {
+            continue;
+        }
+        let at = calendar_instant(&tz, day, second)?;
+        if at > after {
+            return Ok(at);
+        }
+    }
+    Err(Fault::TimeRange)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -815,5 +876,35 @@ mod tests {
         assert_eq!(weekday(Dated::Zoned(zoned)), Ok(4));
         assert_eq!(zoned.to_string(), "2027-01-01T05:00:00+09:00[Asia/Tokyo]");
         assert_eq!(in_zone(INSTANT_MAX + 1, tokyo), Err(Fault::TimeRange));
+    }
+    #[test]
+    fn a_schedule_at_a_time_of_day_runs_after_a_gap_once_in_an_overlap_and_on_its_days() {
+        let london = zone("europe_london");
+        let every = 0b111_1111;
+        let half_past_one = 3600 + 1800;
+        // 29 March 2026: London's clocks skip 01:00 to 02:00, so 01:30
+        // runs at 02:00 BST, 01:00 UTC.
+        assert_eq!(
+            next_calendar(half_past_one, every, london, at("2026-03-28T12:00:00Z")),
+            Ok(at("2026-03-29T01:00:00Z"))
+        );
+        // 25 October 2026: 01:30 comes twice, and runs at the first, 00:30
+        // UTC, and not again at 01:30 UTC.
+        let first = next_calendar(half_past_one, every, london, at("2026-10-24T12:00:00Z"));
+        assert_eq!(first, Ok(at("2026-10-25T00:30:00Z")));
+        assert_eq!(
+            next_calendar(half_past_one, every, london, at("2026-10-25T00:30:00Z")),
+            Ok(at("2026-10-26T01:30:00Z"))
+        );
+        // On Mondays only: Christmas Day 2026 is a Friday.
+        assert_eq!(
+            next_calendar(23 * 3600, 1, london, at("2026-12-25T18:00:00Z")),
+            Ok(at("2026-12-28T23:00:00Z"))
+        );
+        // A time already passed today runs tomorrow.
+        assert_eq!(
+            next_calendar(9 * 3600, every, london, at("2026-12-25T10:00:00Z")),
+            Ok(at("2026-12-26T09:00:00Z"))
+        );
     }
 }

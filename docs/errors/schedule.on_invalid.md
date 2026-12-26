@@ -71,7 +71,20 @@ schedule tidy_up {
 
 `tidy` now runs at 23:00 London time on Mondays.
 
-**If it runs every day**, leave `on:` out.
+**If it runs every day**, leave `on:` out:
+
+```jadpo check project=e-schedule-on-fix-2
+action tidy() -> Unit {}
+
+/// Tidies up every evening.
+schedule tidy_up {
+    at: "23:00"
+    zone: Zone.europe_london
+    run: tidy()
+}
+```
+
+`tidy` now runs at 23:00 London time every day.
 
 ## Related
 

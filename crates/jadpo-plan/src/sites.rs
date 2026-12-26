@@ -164,6 +164,16 @@ pub enum Decoded {
     /// `ai.embed` or `ai.embed_all` (area 21, chunk 5.5v4): the vector type
     /// each embedding is read as, its length, the model and the timeout.
     Embed(Box<jadpo_std::embed::EmbedSite>),
+    /// `later.run` (area 12, "Running an action later"; chunk SC1): the
+    /// event key its run is kept under, the JSON table's number of its
+    /// key's type, when it has a key, and of each of its action's
+    /// arguments' types, in order. `later.cancel` has no event, and its key
+    /// is its one value.
+    Later {
+        event: Option<String>,
+        key: Option<u32>,
+        args: Vec<u32>,
+    },
     /// Something a later area builds, as written up to its arguments or
     /// block: `query open_todos`, `Todo.update`.
     Written(String),
@@ -1135,6 +1145,32 @@ impl Decoder<'_> {
                     Decoded::Written(format!("{}.{operation}", self.types.name(entity)))
                 }
                 Callee::Batch(op) if op.starts() => self.batch(body, args, *op),
+                Callee::Later { action, keyed } => {
+                    let mut number = |site: Option<SiteId>| {
+                        site.and_then(|site| match self.json_type(body.site(site).ty.clone()) {
+                            Decoded::Json(number) => Some(number),
+                            _ => None,
+                        })
+                    };
+                    match action {
+                        Some(action) => Decoded::Later {
+                            event: Some(jadpo_check::later::event(action)),
+                            key: keyed
+                                .then(|| number(args.get(1).copied().flatten()))
+                                .flatten(),
+                            args: args
+                                .iter()
+                                .skip(if *keyed { 2 } else { 1 })
+                                .map(|site| number(*site).unwrap_or(u32::MAX))
+                                .collect(),
+                        },
+                        None => Decoded::Later {
+                            event: None,
+                            key: number(args.first().copied().flatten()),
+                            args: Vec::new(),
+                        },
+                    }
+                }
                 Callee::Provider {
                     connection,
                     operation,
