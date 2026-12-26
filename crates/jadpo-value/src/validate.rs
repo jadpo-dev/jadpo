@@ -114,11 +114,6 @@ impl Validator {
         self
     }
 
-    /// Whether it checks rules across an object's fields.
-    pub fn has_across(&self) -> bool {
-        !self.across.is_empty()
-    }
-
     /// The fixed scale its values are kept at, from `scale:` on its chain.
     pub fn scale(&self) -> Option<u32> {
         self.scale
@@ -132,6 +127,7 @@ impl Validator {
                 matches!(
                     builtin,
                     Builtin::Uuid
+                        | Builtin::SocketId
                         | Builtin::Email
                         | Builtin::Url
                         | Builtin::IpAddress

@@ -37,7 +37,7 @@
       "name": "comment.line.double-slash.jadpo-record"
     },
     "route": {
-      "match": "^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (\\S+)",
+      "match": "^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|WEBSOCKET) (\\S+)",
       "captures": {
         "1": { "name": "keyword.other.http-method.jadpo-record" },
         "2": { "name": "string.unquoted.route-path.jadpo-record" }

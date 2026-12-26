@@ -5,7 +5,7 @@
 //! wasm32. Every rule holds over everything a crate reaches, not only its
 //! direct dependencies:
 //!
-//! - a shared crate depends on no workspace crate, so compiler and runtime
+//! - a shared crate reaches only shared crates, so compiler and runtime
 //!   crates may both depend on it;
 //! - compiler crates never reach runtime crates, except `jadpo-interp`,
 //!   which links the runtime it shares with compiled code, and never reach
@@ -156,8 +156,9 @@ fn violation(layers: &BTreeMap<String, Layer>, from: &str, to: &str) -> Option<S
         ));
     }
     match (from_layer, to_layer) {
+        (Shared, Shared) => None,
         (Shared, _) => Some(format!(
-            "shared crate {from} reaches {to}; shared crates depend on no workspace crate"
+            "shared crate {from} reaches {to}; shared crates reach only shared crates"
         )),
         (Compiler, Runtime) if from != "jadpo-interp" => Some(format!(
             "compiler crate {from} reaches runtime crate {to}; only jadpo-interp may"

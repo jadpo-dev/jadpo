@@ -1,13 +1,13 @@
 {
   "api": "main",
-  "contract": "734910b4f875",
+  "contract": "b17cba085892",
   "files": {
     "failures/en_gb.json": "sha256:ce73b2f5804dcb3bd87494a036069dfbff69db0243440241f6bb9af08792ceb8",
-    "index.d.ts": "sha256:1819d0551fd513407d31c4fc4db258196612c3adc17c66d4b6d634cc52a073c6",
-    "index.js": "sha256:bf23249a2442d8a7b838a63d29b07e536b256e14d12875f1ab168145df0ce2b9",
+    "index.d.ts": "sha256:56b910faaf2b414b1987725e8756ebe2ed33cc9151bcd2ac47294b2b757548eb",
+    "index.js": "sha256:371184db18a7b4143775ec3db3378c75308b2f245672541068e3952c1c743b78",
     "package.json": "sha256:a043082c18e528b2a018fda62b1314e429d273fe472dbe4a3ab7c1523b7f3c47",
-    "runtime.d.ts": "sha256:3eda51e9bf9e2110deaeba4d0aec778d8da9ce3405cb29f9c817db3c543e9924",
-    "runtime.js": "sha256:0554825b41cdf32451b5eac034924e6e1ccc0f3560744f65b70e9bd14e8be536"
+    "runtime.d.ts": "sha256:e98ab1c9354d160307a7686ac81a4dfa608b9e9c3a407d88da5ccb5b5d9e0708",
+    "runtime.js": "sha256:6877614279911544a567148288a816fec98ac5dee87f25e46f09bb4195efb2b4"
   },
   "generated_by": "jadpo client ts",
   "protocol": 1,

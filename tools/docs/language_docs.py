@@ -18,9 +18,12 @@ A `check` project that declares tests is also run (docs/compiler-runtime.md
 `expect=test.<code>`, the project must check cleanly and exactly one test
 must fail with that code, and the ```text output block after it holds
 `jadpo test`'s exact plain output. Both run with `--seed 1`, so the order
-and the rerun commands are the same every time. `--export-corpus` writes
-each such project and its `jadpo test --json` document to
-build/spec-corpus/<page>/<project>/ for the differential run.
+and the rerun commands are the same every time. A project whose tests stop
+on `migration.extension_missing` for TimescaleDB, which a machine's own
+PostgreSQL may lack, is reported as skipped, except under CI, whose server
+has it. `--export-corpus` writes each such project and its `jadpo test
+--json` document to build/spec-corpus/<page>/<project>/ for the
+differential run.
 
 Every other ```jadpo block is a `fragment`, shown and not compiled: code
 the compiler doesn't check yet. A block that is neither fails the check.
@@ -91,6 +94,7 @@ import argparse
 import atexit
 import hashlib
 import html
+import io
 import json
 import os
 import re
@@ -99,6 +103,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -158,6 +163,11 @@ COMMAND_AREA = 14
 # a project with migrations is checked and formatted, and its `jadpo test`
 # run is reported as skipped.
 SKIP_POSTGRES = os.environ.get('JADPO_SKIP_POSTGRES') == '1'
+# Extensions a machine's own PostgreSQL may lack, so a project needing one
+# has its `jadpo test` reported as skipped there, and fails under CI, whose
+# server has each (tools/fixtures/postgres/Dockerfile): a time-series
+# entity's TimescaleDB, which the server must also preload.
+OPTIONAL_EXTENSIONS = ('timescaledb',)
 # Seconds rendering one page may take; each takes well under one.
 RENDER_LIMIT = 10
 # Seconds a ```sh run block's commands may take; each takes well under one.
@@ -385,6 +395,9 @@ class Page:
         self.skipped = []
         # ```sh run database blocks not run under JADPO_SKIP_POSTGRES.
         self.skipped_runs = []
+        # Projects whose tests weren't run, since the server lacks an
+        # extension in OPTIONAL_EXTENSIONS.
+        self.skipped_extension = []
 
     def collect_blocks(self):
         lines = self.body.splitlines()
@@ -645,6 +658,13 @@ class Page:
             self.problems.append(f'{name}: jadpo test exits {test_code} but --json exits {test_json_code}')
         tests = (document.get('data') or {}).get('tests') or []
         codes = [t['failure']['code'] for t in tests if t.get('outcome') == 'failed']
+        stopped = document.get('diagnostics') or []
+        if (not tests and not os.environ.get('CI') and len(stopped) == 1
+                and stopped[0].get('rule') == 'migration.extension_missing'
+                and any(f'`{extension}`' in stopped[0].get('message', '') for extension in OPTIONAL_EXTENSIONS)):
+            self.skipped_extension.append(name)
+            self.results[name] = {'expected': expected, 'ok': ok, 'output': '', 'rules': [], 'check': True}
+            return
         if expected == 'pass':
             if test_json_code != 0 or codes or not tests:
                 ok = False
@@ -1739,9 +1759,11 @@ def summary_of(markdown, fallback):
 
 
 # The agent skill (docs/documentation.md, "The agent skill"): where it is
-# written, and where the bundle holds it.
-SKILL = Path('docs/agent-skill/SKILL.md')
+# written, in the folder of the plugin that holds it, and where the bundle
+# holds it. Both lay it out as `skills/<name>/SKILL.md`.
 SKILL_IN_BUNDLE = Path('skills/jadpo/SKILL.md')
+PLUGIN = Path('docs/agent-skill')
+SKILL = PLUGIN / SKILL_IN_BUNDLE
 SITE = 'https://jadpo.dev/'
 
 
@@ -1786,9 +1808,10 @@ CITED_AREA = re.compile(r'\(area (\d+)')
 
 def type_id(name):
     """A standard type's page ID: `type-` and its name in kebab case,
-    `type-uk-sort-code` for `UkSortCode`."""
+    `type-uk-sort-code` for `UkSortCode`, and a dot a word's end,
+    `type-matter-setup-code` for `Matter.SetupCode`."""
     words = re.sub(r'(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])', '-', name)
-    return TYPE_PREFIX + words.lower()
+    return TYPE_PREFIX + words.replace('.', '-').lower()
 
 
 def type_page_links(markdown):
@@ -2449,7 +2472,7 @@ def site_path_problems(kinds=None, documented=None):
 
 
 # What tells an agent where to read, before it has read anything else.
-AGENT_READS = ('llms.txt', 'crates/jadpo-cli/scaffold/AGENTS.md.tmpl', 'docs/agent-skill/SKILL.md')
+AGENT_READS = ('llms.txt', 'crates/jadpo-cli/scaffold/AGENTS.md.tmpl', 'docs/agent-skill/skills/jadpo/SKILL.md')
 AREA_PAGE = re.compile(r'docs/language/[0-9][0-9]-[^\s)#`]*\.md')
 SITE_URL = re.compile(r'https://jadpo\.dev(/[^\s)\]`\'",]*)')
 # Pages the site writes itself, under the folders the bundle's pages are in.
@@ -2506,6 +2529,55 @@ def check_skill(root=ROOT):
     return problems
 
 
+# The Claude Code and Codex plugin that holds the skill as written, and the
+# marketplaces that list it (docs/documentation.md, "The plugin").
+PLUGIN_MANIFEST = PLUGIN / '.claude-plugin/plugin.json'
+MARKETPLACE = Path('.claude-plugin/marketplace.json')
+CODEX_MANIFEST = PLUGIN / 'plugin.json'
+CODEX_MARKETPLACE = Path('.agents/plugins/marketplace.json')
+# The Agent Plugins schema, which makes Codex read a root `plugin.json`.
+AGENT_PLUGIN_SCHEMA = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
+
+
+def plugin_problems(root=ROOT):
+    """Problems with the plugin: the plugin's folder holds a Claude Code
+    manifest and a Codex manifest, each naming the plugin as the skill is,
+    and each tool's marketplace in the repository lists a plugin of that
+    name at the plugin's folder."""
+    problems = []
+    name = SKILL_IN_BUNDLE.parent.name
+    for manifest_path, tool in ((PLUGIN_MANIFEST, 'Claude Code'), (CODEX_MANIFEST, 'Codex')):
+        manifest = root / manifest_path
+        if not manifest.exists():
+            problems.append(f'{manifest_path} is missing: it makes {PLUGIN} a {tool} plugin')
+            continue
+        fields = json.loads(manifest.read_text())
+        if fields.get('name') != name:
+            problems.append(f'{manifest_path} names the plugin "{fields.get("name")}", not "{name}", the skill\'s name')
+        if tool == 'Codex' and fields.get('$schema') != AGENT_PLUGIN_SCHEMA:
+            problems.append(f'{manifest_path} needs "$schema": "{AGENT_PLUGIN_SCHEMA}", or Codex doesn\'t read it')
+    source = f'./{PLUGIN}'
+    for marketplace_path, command in ((MARKETPLACE, 'claude'), (CODEX_MARKETPLACE, 'codex')):
+        marketplace = root / marketplace_path
+        if not marketplace.exists():
+            problems.append(f'{marketplace_path} is missing: it lets `{command} plugin marketplace add` add the '
+                            f'repository')
+            continue
+        entries = [entry for entry in json.loads(marketplace.read_text()).get('plugins', [])
+                   if entry.get('name') == name]
+        sources = [entry.get('source') for entry in entries]
+        sources = [found.get('path') if isinstance(found, dict) and found.get('source') == 'local' else found
+                   for found in sources]
+        if sources != [source]:
+            problems.append(f'{marketplace_path} lists no plugin "{name}" with the source "{source}", the plugin\'s '
+                            f'folder')
+    return problems
+    entries = [entry for entry in json.loads(marketplace.read_text()).get('plugins', []) if entry.get('name') == name]
+    if [entry.get('source') for entry in entries] != [f'./{SKILL.parent}']:
+        problems.append(f'{MARKETPLACE} lists no plugin "{name}" with the source "./{SKILL.parent}", the skill\'s folder')
+    return problems
+
+
 # `jadpo` and a command, then perhaps its action: not `app.jadpo`'s word.
 SKILL_COMMAND = re.compile(r'(?<![\w.])jadpo ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?')
 
@@ -2531,6 +2603,86 @@ def skill_command_problems(commands, root=ROOT):
             if m.group(2) and first.get('kind') == 'choice' and actions and m.group(2) not in actions:
                 problems.append(f'{SKILL}:{number}: tells an agent to run `jadpo {m.group(1)} {m.group(2)}`, '
                                 f'which isn\'t one of its actions ({", ".join(sorted(actions))})')
+    return problems
+
+
+# A link of the skill's to the site, perhaps already under a release's `/v/X.Y/`.
+SKILL_SITE_LINK = re.compile(r'https://jadpo\.dev(?:/v/(\d+\.\d+))?(/[^\s)\]`\'",]*)')
+# The kinds of page a release's own files give by ID. Commands and standard
+# types come from the release's compiler, which the docs check doesn't have.
+RELEASED_KINDS = {'primer', 'learn', 'guide', 'topic', 'landing', 'error'}
+RELEASE_TAG = re.compile(r'v(\d+\.\d+)\.(\d+)')
+
+
+def release_tags(root=ROOT):
+    """The releases this clone has, as their tags, `vX.Y.Z`; none when it
+    isn't a clone or was made without them."""
+    listed = subprocess.run(['git', 'tag', '--list', 'v*'], cwd=root, capture_output=True, text=True)
+    return [tag for tag in listed.stdout.split() if RELEASE_TAG.fullmatch(tag)] if listed.returncode == 0 else []
+
+
+def released_pages(tag, root=ROOT):
+    """The site's addresses, with no `.md`, of the pages a tagged release's
+    bundle holds of RELEASED_KINDS, read from the release's own files: the
+    primer, the Learn path, the guides, the topics and the IDs they had
+    before a rename, the reference's landing pages and the error pages. None
+    when this clone doesn't have the tag."""
+    archive = subprocess.run(['git', 'archive', '--format=tar', tag, 'docs'], cwd=root, capture_output=True)
+    if archive.returncode:
+        return None
+    with tempfile.TemporaryDirectory() as scratch:
+        tree = Path(scratch)
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+            tar.extractall(tree, filter='data')
+        found = {'/docs/primer'} if (tree / 'docs/primer.md').exists() else set()
+        areas = [('topic', Page(path, {})) for path in sorted((tree / 'docs/language').glob('[0-9][0-9]-*.md'))]
+        learn = [('learn', LearnPage(path, {}, root=tree)) for path in sorted((tree / 'docs/learn').glob('*.md'))]
+        guides = [('guide', GuidePage(path, {}, root=tree)) for path in sorted((tree / 'docs/guides').glob('*.md'))]
+        for kind, page in areas + learn + guides:
+            for topic in page.topics():
+                found.update(site_path(kind, page_id) for page_id in [topic['id'], *topic['aliases']] if page_id)
+        manifest = tree / reference_manifest.MANIFEST
+        if manifest.exists():
+            found.update(site_path('landing', page_id) for page_id in
+                         re.findall(r'^id = "([^"]+)"$', manifest.read_text(), flags=re.MULTILINE))
+        found.update(site_path('error', path.stem) for path in (tree / 'docs/errors').glob('*.md'))
+    return found
+
+
+def skill_release_problems(built, version, root=ROOT, tags=None, released=released_pages):
+    """Each link of the agent skill to a page that the release it goes to
+    doesn't have (issue #771). The bundle puts a link to the latest release's
+    page under the bundle's own `/v/X.Y/`, and a link already under `/v/X.Y/`
+    stays, so each goes to the newest release of its line: a topic added on
+    `main` since is missing there until the next release. A line this commit
+    is releasing, as on the release pull request, is the bundle being built,
+    whose pages the docs check already holds; a clone without the tags checks
+    nothing."""
+    path = root / SKILL
+    minor = re.match(r'(\d+\.\d+)\.\d+', version or '')
+    if not path.exists() or not minor:
+        return []
+    kinds = {site_path(kind, page_id): kind for kind, page_id, *_ in built if kind in SITE_PATHS and page_id}
+    tags = release_tags(root) if tags is None else tags
+    newest = {}
+    for tag in sorted(tags, key=lambda tag: int(RELEASE_TAG.fullmatch(tag).group(2))):
+        newest[RELEASE_TAG.fullmatch(tag).group(1)] = tag
+    if f'v{version}' not in tags:
+        newest.pop(minor.group(1), None)
+    problems, releases = [], {}
+    for number, text in enumerate(path.read_text().split('\n'), 1):
+        for m in SKILL_SITE_LINK.finditer(text):
+            line = m.group(1) or minor.group(1)
+            page = m.group(2).split('#')[0].rstrip('.:;').removesuffix('.md')
+            tag = newest.get(line)
+            if '<' in page or '{' in page or kinds.get(page) not in RELEASED_KINDS or tag is None:
+                continue
+            if tag not in releases:
+                releases[tag] = released(tag, root)
+            if releases[tag] is not None and page not in releases[tag]:
+                problems.append(f'{SKILL}:{number}: links {m.group(0).rstrip(".:;")}, which the site serves at '
+                                f'https://jadpo.dev/v/{line}{page}.md, and release {tag[1:]} has no such page: '
+                                f'link it once a release has it (issue #771)')
     return problems
 
 
@@ -2667,6 +2819,7 @@ def check_structure(pages, errors, catalogue, commands=(), root=ROOT, learn=(), 
     problems += agent_reading_problems(built, root)
     problems += read_once_problems(built, root)
     problems += skill_command_problems(commands, root)
+    problems += skill_release_problems(built, bundle.version, root)
     files = markdown_files(root)
     problems += check_links(files, root)
     problems += check_help_lines(files, catalogue, root)
@@ -3177,7 +3330,7 @@ def main():
         print(f'  FAIL {problem}')
     if compile_examples:
         print(f'{len(type_pages)} standard type page(s); every example compiled and run')
-    for problem in check_skill() + check_releases():
+    for problem in check_skill() + plugin_problems() + check_releases():
         failed = True
         print(f'  FAIL {problem}')
     primer = Primer(PRIMER, catalogue) if PRIMER.exists() else None
@@ -3220,6 +3373,10 @@ def main():
         if skipped:
             print(f'skipped: {len(skipped)} command example(s) that need PostgreSQL '
                   f'(JADPO_SKIP_POSTGRES is set): {", ".join(skipped)}')
+        skipped = [f'{page.path.name} {name}' for page in everything for name in page.skipped_extension]
+        if skipped:
+            print(f'skipped: jadpo test for {len(skipped)} project(s) whose PostgreSQL lacks '
+                  f'{" or ".join(OPTIONAL_EXTENSIONS)}, which CI\'s has: {", ".join(skipped)}')
         if args.export_corpus:
             export_corpus(corpus)
     if args.bundle:

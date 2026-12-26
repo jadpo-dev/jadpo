@@ -17,7 +17,7 @@ pub use jadpo_std::Builtin as Prim;
 /// `Message` (area 10) and `Prompt` (area 21), and
 /// `TimeFormat`, which declares a format for showing dates and times
 /// (area 10).
-pub const BASES: [&str; 13] = [
+pub const BASES: [&str; 14] = [
     "Object",
     "Enum",
     "Input",
@@ -31,7 +31,12 @@ pub const BASES: [&str; 13] = [
     "Prompt",
     "Document",
     TIME_FORMAT,
+    CHANNEL,
 ];
+
+/// The base of a channel, the messages an action sends to the WebSockets
+/// subscribed to it (area 12, "Channels").
+pub const CHANNEL: &str = "Channel";
 
 /// The base of a declared time format, whose values are the built-in
 /// formats (area 10, "Showing dates and times to people").

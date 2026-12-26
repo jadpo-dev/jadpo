@@ -945,6 +945,12 @@ fn body_features(
                             jadpo_std::files::FilesOp::Put => "call files put",
                             jadpo_std::files::FilesOp::Read => "call files read",
                         },
+                        Callee::Matter { op, .. } => match op {
+                            jadpo_std::matter::DevicesOp::Pair => "pair a Matter device",
+                            jadpo_std::matter::DevicesOp::Get => "read a Matter device",
+                            jadpo_std::matter::DevicesOp::List => "list the Matter devices",
+                            jadpo_std::matter::DevicesOp::Remove => "remove a Matter device",
+                        },
                         Callee::Provider { .. } => "call provider operation",
                         Callee::GrantDisconnect { .. } => "disconnect an OAuth grant",
                         Callee::FakeGrant { .. } => "give a fixture's record a fake grant",
@@ -963,6 +969,11 @@ fn body_features(
                         Callee::Prompt(_) => "render a prompt",
                         Callee::Generate { .. } => "ask a model",
                         Callee::Stream { .. } => "stream a model's answer",
+                        Callee::SocketSend => "send a message on a test socket",
+                        Callee::SocketClose => "close a test socket",
+                        Callee::SocketReceived => "read what a test socket heard",
+                        Callee::ChannelSend { .. } => "send to a channel",
+                        Callee::ChannelSent { .. } => "assert what a channel was sent",
                         Callee::Embed { .. } => "ask a model for embeddings",
                         Callee::AiFake { .. } => "script a model's answers",
                         Callee::AiRequests { .. } => "read what a model was asked",
@@ -1402,6 +1413,7 @@ fn used_by(project_dir: &Path) -> BTreeSet<String> {
             | Detail::Tenancy { .. }
             | Detail::ActionException { .. }
             | Detail::Prompt { .. }
+            | Detail::Channel { .. }
             | Detail::Api { .. }
             | Detail::Connection { .. }
             | Detail::Package { .. }

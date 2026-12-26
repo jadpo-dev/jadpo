@@ -33,7 +33,8 @@
 //! 500 is logged with its `.jadpo` frames. Every event is one JSON line
 //! on the console, which Workers Logs reads, carrying the stamp.
 //!
-//! [`scheduled`] is the minute's cron trigger (chunk 8.2f): it starts the
+//! [`scheduled`] is the cron trigger (chunk 8.2f), which `jadpo build`
+//! writes as often as the app ticks (jadpo-dev/jadpo#768): it starts the
 //! isolate as `fetch` does, and once its stores are current runs the
 //! runtime's tick through `Serving` on a host of its own, whose ticks
 //! share the cron's 15 minutes, each logged as `runtime.ticked` with the
@@ -72,6 +73,7 @@ use web_sys::{Headers, ReadableStreamDefaultReader, ResponseInit};
 use crate::{WorkersHost, js};
 
 mod queue;
+pub mod sockets;
 pub use queue::{answer_messages, queue};
 
 pub use jadpo_runtime::deployable::{Deployable, Migration, Stamp, Store};
@@ -106,10 +108,20 @@ thread_local! {
 pub fn fetch(deployable: &Deployable, request: JsValue, env: JsValue, ctx: JsValue) -> JsValue {
     let deployable = *deployable;
     wasm_bindgen_futures::future_to_promise(async move {
-        let response = respond(&deployable, request, env, ctx).await;
-        write(response).await
+        match respond(&deployable, request, env, ctx).await {
+            Answer::Runtime(response) => write(*response).await,
+            Answer::Object(answer) => Ok(answer),
+        }
     })
     .into()
+}
+
+/// What a request is answered with: the runtime's response, or, for a
+/// socket the runtime let open, the answer of the Durable Object it was
+/// handed to, its 101 holding the client's end (chunk WS3).
+enum Answer {
+    Runtime(Box<Response>),
+    Object(JsValue),
 }
 
 /// The Worker's `scheduled` for `deployable`: a promise that settles once
@@ -162,16 +174,12 @@ pub fn hand_on(deployable: &Deployable, work: String, env: JsValue, ctx: JsValue
     JsValue::UNDEFINED
 }
 
-/// The runtime's answer to `request`, on a host of its own.
-async fn respond(
-    deployable: &Deployable,
-    request: JsValue,
-    env: JsValue,
-    ctx: JsValue,
-) -> Response {
+/// The runtime's answer to `request`, on a host of its own; a socket it
+/// let open is handed to the Durable Object that holds it (chunk WS3).
+async fn respond(deployable: &Deployable, request: JsValue, env: JsValue, ctx: JsValue) -> Answer {
     let host = WorkersHost::new(env, ctx);
     let Some(isolate) = isolate(deployable, &host) else {
-        return http::unavailable(&host);
+        return Answer::Runtime(Box::new(http::unavailable(&host)));
     };
     let host = host
         .with_drivers_built_by(drivers(&isolate.program))
@@ -179,12 +187,22 @@ async fn respond(
         .with_log(isolate.log)
         .with_telemetry(isolate.telemetry.clone());
     if !ready(deployable, &host, &isolate).await {
-        return http::unavailable(&host);
+        return Answer::Runtime(Box::new(http::unavailable(&host)));
     }
     let Some(request) = read(request, &host).await else {
-        return http::unreadable(&host);
+        return Answer::Runtime(Box::new(http::unreadable(&host)));
     };
-    serving(&isolate, Rc::new(host)).handle(&request).await
+    let host = Rc::new(host);
+    let response = serving(&isolate, Rc::clone(&host)).handle(&request).await;
+    match response.socket.as_deref() {
+        Some(jadpo_runtime::socket::Socketed::Opened(opened)) => {
+            match sockets::hand_over(&host, opened).await {
+                Ok(answer) => Answer::Object(answer),
+                Err(refused) => Answer::Runtime(refused),
+            }
+        }
+        _ => Answer::Runtime(Box::new(response)),
+    }
 }
 
 /// One run of the cron trigger, on a host of its own: the runtime's tick
@@ -224,7 +242,8 @@ async fn cron(deployable: &Deployable, controller: &JsValue, env: JsValue, ctx: 
     }
 }
 
-/// The cron trigger's minute, in milliseconds: how often it runs.
+/// A minute, in milliseconds: how often at most the cron trigger runs, and
+/// the span within which a program ticking more often ticks again.
 const MINUTE_MS: i64 = 60_000;
 
 /// When the next tick of the cron for the minute starting at `minute`
@@ -431,6 +450,12 @@ async fn read(request: JsValue, host: &WorkersHost) -> Option<Request> {
     let request = request.dyn_into::<web_sys::Request>().ok()?;
     let (path, query) = target(&request.url());
     let headers = crate::fetch::listed(&request.headers());
+    // A Worker serving a `WEBSOCKET` route holds its sockets in Durable
+    // Objects, which hold as many as Cloudflare lets them (chunk WS3).
+    let socket = match crate::sockets::namespace(host.env()) {
+        Some(_) => jadpo_runtime::socket::Socket::Room,
+        None => jadpo_runtime::socket::Socket::Unheld,
+    };
     // A store with addresses of its own redirects a part's bytes there, so
     // nothing is read of them here (area 16, "The S3 driver").
     if jadpo_runtime::http::uploads::store_of(&path).is_some_and(|store| {
@@ -446,6 +471,7 @@ async fn read(request: JsValue, host: &WorkersHost) -> Option<Request> {
             address: None,
             too_large: false,
             stream: None,
+            socket,
         });
     }
     let declared = headers
@@ -477,6 +503,7 @@ async fn read(request: JsValue, host: &WorkersHost) -> Option<Request> {
         address: None,
         too_large,
         stream: None,
+        socket,
     })
 }
 

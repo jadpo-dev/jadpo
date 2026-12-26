@@ -82,6 +82,8 @@ pub enum Base {
     Prompt,
     /// `type X = Document` (area 16, "Documents").
     Document,
+    /// `type X = Channel` (area 12, "Channels").
+    Channel,
     /// A refinement of a built-in or named type.
     Refines(TypeRef),
 }
@@ -102,6 +104,7 @@ impl Base {
             Base::Message => "Message".to_string(),
             Base::Prompt => "Prompt".to_string(),
             Base::Document => "Document".to_string(),
+            Base::Channel => "Channel".to_string(),
             Base::Refines(parent) => parent.render(name),
         }
     }
@@ -132,9 +135,10 @@ pub use jadpo_std::types::Section;
 /// "Decoding"; chunk 7.2c2).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum FieldCoding {
-    /// One of the built-in encodings, by its name after `Wire.`:
-    /// `unix_seconds`.
-    Encoding(String),
+    /// One of the built-in encodings, by its name after `Wire.`
+    /// (`unix_seconds`), and for a quantity the unit its number is in, by
+    /// its name in its kind's unit enum (`celsius`; chunk WR1).
+    Encoding { name: String, unit: Option<String> },
     /// The package's own `decode:` and `encode:` functions, and the type
     /// the value has on the wire: the one `decode:` takes.
     Functions {
@@ -351,6 +355,16 @@ pub enum Detail {
     /// characters of a SHA-256 over its two files, `answer_question@3fa9c2d1`,
     /// which every call's trace span and log line carry.
     Prompt { version: String },
+    /// A channel (area 12, "Channels"): the entity whose `id` keys it,
+    /// when it has a key, the `Output` each message is, the `type` its
+    /// messages carry to the client, and who may subscribe as policy's
+    /// `channels:` line writes it, when it has one.
+    Channel {
+        key: Option<Key>,
+        message: Option<Key>,
+        wire_name: String,
+        who: Option<Vec<String>>,
+    },
     /// A connection in `application { connections: }` (area 11): the
     /// capability its driver serves (`database`, `email`, `files`, ...),
     /// or `package` for a provider package, which it names with its

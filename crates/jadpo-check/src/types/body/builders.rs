@@ -46,6 +46,30 @@ pub struct MakeFact {
     pub attaches: bool,
 }
 
+/// What checking one `make.Matter.<Cluster>.State { ... }` decided: the
+/// state's type, and what fills each attribute it leaves out (area 19,
+/// "Matter types"; chunk MT4).
+#[derive(Clone, Debug)]
+pub struct StateMake {
+    pub state: String,
+    pub filled: Vec<(String, StateFill)>,
+}
+
+/// What fills an attribute `make.` leaves out of a cluster's state.
+#[derive(Clone, Debug)]
+pub enum StateFill {
+    /// The specification's default, of the field's type.
+    Default(Ty, jadpo_std_data::matter::Written),
+    /// As a data builder fills a field: `none` or a value made.
+    Filled(Filled),
+}
+
+/// The cluster whose state `state` is, `Matter.Thermostat.State`.
+fn state_cluster(state: &str) -> Option<&'static jadpo_std_data::matter::Cluster> {
+    let cluster = state.strip_prefix("Matter.")?.strip_suffix(".State")?;
+    jadpo_std_data::matter::cluster(cluster)
+}
+
 /// What fills a field a builder leaves out.
 #[derive(Clone, Debug)]
 pub enum Filled {
@@ -342,6 +366,113 @@ impl Body<'_> {
             },
         );
         Ty::Named(name)
+    }
+
+    /// `make.Matter.<Cluster>.State { ... }`: a cluster's state for a
+    /// test, each attribute left out at the specification's default, as a
+    /// data builder fills a record's (area 19, "Matter types").
+    pub(super) fn make_state(&mut self, record: &ast::RecordExpr, path: &[ast::NameRef]) -> Ty {
+        let names: Vec<String> = path.iter().map(text).collect();
+        let written = format!("{MAKE}.{}", names.join("."));
+        let head_span = record
+            .expr()
+            .map_or_else(|| self.span(record), |head| self.span(&head));
+        let reached = match self.package_path(&names) {
+            Some(Some((reached, taken))) if taken == names.len() => Some(reached),
+            _ => None,
+        };
+        let state = reached
+            .filter(|state| state_cluster(state).is_some())
+            .filter(|state| {
+                matches!(
+                    self.table.def(state),
+                    Some(Def::Fields {
+                        base: FieldsBase::Object,
+                        ..
+                    })
+                )
+            });
+        let Some(state) = state else {
+            let shown = names.join(".");
+            self.out.push(
+                Diagnostic::new(
+                    &rule::DATA_WRITE_NOT_ENTITY,
+                    format!("`{shown}` isn't an entity or a Matter cluster's state, so `{MAKE}` can't make one"),
+                )
+                .at(head_span, "not an entity")
+                .reason(format!(
+                    "`{MAKE}.` makes an entity's record, or a Matter cluster's `State` with each attribute it isn't given at the specification's default; `{shown}` is neither."
+                ))
+                .next(format!(
+                    "Make a record with `{MAKE}.<Entity> {{ ... }}` or a cluster's state with `{MAKE}.Matter.<Cluster>.State {{ ... }}`"
+                )),
+            );
+            self.walk(|walk| walk.member_values(record.member_list()));
+            return Ty::Error;
+        };
+        if self.context != Context::Test {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_NOT_CALLABLE,
+                    format!("`{written}` is used outside a test, fixture or seed"),
+                )
+                .at(head_span, "not in a test")
+                .reason(format!(
+                    "`{written}` gives a state with valid values for a test to start from, so only tests, fixtures and seeds use it; application code has its devices' states from the devices."
+                ))
+                .next(format!(
+                    "Build the value with `{state} {{ ... }}`, or move this into a test, fixture or seed"
+                )),
+            );
+            self.walk(|walk| walk.member_values(record.member_list()));
+            return Ty::Error;
+        }
+        let fields: Vec<FieldDef> = self
+            .table
+            .fields(&state)
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
+        self.fields_given(
+            record.member_list(),
+            &state,
+            &[],
+            &fields,
+            super::expr::Required::None,
+            head_span.clone(),
+            &[],
+        );
+        let named: Vec<String> = tree::members(record.member_list())
+            .iter()
+            .filter_map(|(name, _)| tree::name_text(name))
+            .collect();
+        let Some(filled) = self.filled(&state, &named, &written, &head_span) else {
+            return Ty::Named(state);
+        };
+        let cluster = state_cluster(&state).expect("checked above");
+        let filled = filled
+            .into_iter()
+            .map(|(field, fill)| {
+                let default = cluster
+                    .attribute(&field)
+                    .and_then(|attribute| cluster.default_of(attribute));
+                let fill = match default {
+                    Some(default) => StateFill::Default(
+                        self.table.field_type(&state, std::slice::from_ref(&field)),
+                        default,
+                    ),
+                    None => StateFill::Filled(fill),
+                };
+                (field, fill)
+            })
+            .collect();
+        self.facts.state_makes.insert(
+            node_key(record.syntax()),
+            StateMake {
+                state: state.clone(),
+                filled,
+            },
+        );
+        Ty::Named(self.table.canonical(&state))
     }
 
     /// What fills each field of `entity` a builder doesn't name in `given`;

@@ -1,11 +1,12 @@
 # `syntax.expected_http_method`
 
-A route is written with a word other than `GET`, `POST`, `PUT`, `PATCH` or `DELETE`.
+A route is written with a word other than `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `WEBSOCKET`.
 
 ## Why Jadpo refuses it
 
 A route is written with the HTTP method it answers, one of five, so a
-route's method means the same on every route. Another framework's word, such
+route's method means the same on every route, or with `WEBSOCKET` for a
+socket a client keeps open. Another framework's word, such
 as `CREATE`, `FETCH` or `REMOVE`, gets a `next:` naming the method it
 usually means. `HEAD` and `OPTIONS` are answered for every route by the
 runtime, so they are never written.
@@ -59,7 +60,7 @@ error: `CREATE` isn't a method a route is written with
    |
 30 |     CREATE / {
    |     ^^^^^^ not a route method
-  reason: Routes are written with `GET`, `POST`, `PUT`, `PATCH` or `DELETE`.
+  reason: Routes are written with `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, or `WEBSOCKET` for a socket.
   next: Use `POST` instead of `CREATE` (agent)
   fix:
     30 - CREATE / {
@@ -95,7 +96,7 @@ error: `HEAD` isn't a method a route is written with
   |
 4 |     HEAD / {
   |     ^^^^ answered by the runtime
-  reason: Routes are written with `GET`, `POST`, `PUT`, `PATCH` or `DELETE`; the runtime answers `HEAD` for every route itself.
+  reason: Routes are written with `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, or `WEBSOCKET` for a socket; the runtime answers `HEAD` for every route itself.
   next: Remove the `HEAD` route (agent)
   rule: syntax.expected_http_method
   help: https://jadpo.dev/docs/errors/syntax.expected_http_method

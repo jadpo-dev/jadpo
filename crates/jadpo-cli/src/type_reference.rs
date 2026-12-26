@@ -43,8 +43,12 @@ pub fn types_json() -> Json {
             ("group", group_of(entry.name).map_or(Json::Null, Json::from)),
             (
                 "summary",
+                // A type under `Matter.` has no stub, since a stub's name has
+                // no dot: its page says what it is (chunk MT3).
                 stub.and_then(|stub| stub.docs.as_deref())
-                    .map_or(Json::Null, |docs| Json::from(paragraph(docs))),
+                    .map(paragraph)
+                    .or_else(|| jadpo_std::standard::pages::of(entry.name).map(|page| page.meaning))
+                    .map_or(Json::Null, Json::from),
             ),
             ("holds", holds_word(entry.holds).into()),
             (

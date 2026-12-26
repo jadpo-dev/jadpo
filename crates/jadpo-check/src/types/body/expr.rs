@@ -1549,6 +1549,33 @@ impl Body<'_> {
                 }
             };
         }
+        // What a route test's socket heard of its channel (area 7,
+        // "Sockets in a route test"; chunk WS2).
+        if let Ty::Opaque(held, args) = receiver.strip_nullable()
+            && held == super::request::TEST_SOCKET
+        {
+            if field != "received" {
+                self.unknown_field(held, &field, &[], span, false);
+                return Ty::Error;
+            }
+            let Some(message) = args.get(2).filter(|message| !message.has_error()) else {
+                return Ty::Error;
+            };
+            if *message == Ty::Prim(Prim::Unit) {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::CHANNEL_SEND_INVALID,
+                        "This socket's route subscribes to no channel",
+                    )
+                    .at(span, "hears nothing")
+                    .reason("`.received` lists the messages a socket heard of the channel its route's `subscribe:` names, and this route names none, so it never hears one.")
+                    .next("Add `subscribe:` to the route, or check its replies with `.send(...)`"),
+                );
+                return Ty::Error;
+            }
+            self.facts.received.insert(node_key(node.syntax()));
+            return Ty::List(Box::new(message.clone()));
+        }
         // A caller (area 8).
         if let Some(ty) = self.caller_field(receiver, name, node) {
             return ty;
@@ -1701,6 +1728,24 @@ impl Body<'_> {
         {
             return self.request(record);
         }
+        // `socket { ... }` in a route test (area 7, "Sockets in a route
+        // test").
+        if let Some(Expr::NameRef(head)) = record.expr()
+            && text(&head) == "socket"
+            && self.find("socket").is_none()
+        {
+            return self.socket(record);
+        }
+        // `make.Matter.Thermostat.State { ... }`, a cluster's state (area
+        // 19, "Matter types").
+        if let Some(head) = record.expr()
+            && let Some((first, rest)) = dotted(&head)
+            && text(&first) == super::builders::MAKE
+            && self.find(super::builders::MAKE).is_none()
+            && rest.len() > 1
+        {
+            return self.make_state(record, &rest);
+        }
         // `make.Todo { ... }`, a data builder (area 13).
         if let Some(head) = record.expr()
             && let Some((first, rest)) = dotted(&head)
@@ -1793,6 +1838,13 @@ impl Body<'_> {
             return Ty::Error;
         }
         let head_span = self.span(&head);
+        // Only Jadpo makes a `Matter.Endpoint` (area 11, "Devices and
+        // endpoints"; chunk MT3).
+        if self.table.canonical(&name) == jadpo_std::matter::ENDPOINT {
+            self.walk(|walk| walk.member_values(record.member_list()));
+            self.out.push(super::devices::endpoint_made(head_span));
+            return Ty::Named(jadpo_std::matter::ENDPOINT.to_string());
+        }
         match (rest.as_slice(), self.table.def(&name)) {
             ([], Some(Def::Fields { base, fields, .. })) => {
                 if matches!(base, FieldsBase::Entity | FieldsBase::Failure) {
@@ -2063,6 +2115,13 @@ impl Body<'_> {
                         "A `{name}` is what a route test's provider says about the person `test_providers.sign_in` signs in; a real provider says it anywhere else."
                     ),
                     "Build it in a test, for `test_providers.sign_in`, and remove this value",
+                )
+            } else if name == jadpo_std::http::SOCKET_CLOSE {
+                (
+                    format!(
+                        "Only the runtime builds a `{name}`, as a socket ends, and gives it to a `WEBSOCKET` route's `closed:`; a test builds one to call that action directly."
+                    ),
+                    "Take the `SocketClose` the runtime gives as the action's parameter, and remove this value",
                 )
             } else if name == jadpo_std::http::FIRST_SIGN_IN {
                 (

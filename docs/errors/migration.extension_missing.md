@@ -1,12 +1,14 @@
 # `migration.extension_missing`
 
-The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or that the role applying them can't create.
+The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or preload, or that the role applying them can't create.
 
 ## Why Jadpo refuses it
 
-Some fields need an extension: a `Vector` field needs pgvector, and a
-geography needs PostGIS. The first migration with such a column creates
-the extension. `jadpo migrate apply`, and `jadpo dev` and `jadpo test`
+Some fields need an extension: a `Vector` field needs pgvector, a
+geography needs PostGIS, and a time-series entity needs TimescaleDB. The
+first migration with such a column or table creates the extension.
+TimescaleDB must also be loaded when the server starts, through its
+`shared_preload_libraries`. `jadpo migrate apply`, and `jadpo dev` and `jadpo test`
 as they migrate, check that the server offers every extension a pending
 migration creates before they run anything, so a deploy never stops
 halfway through a migration for want of one.
@@ -105,6 +107,18 @@ error: `main` has no `vector` extension, and its role can't create it
   help: https://jadpo.dev/docs/errors/migration.extension_missing
 ```
 
+A server that has TimescaleDB but doesn't load it when it starts gives
+the same error, saying so. This output is from the CLI's tests, which
+start such a server:
+
+```text
+error: `main`'s server doesn't preload `timescaledb`
+  reason: `timescaledb` is TimescaleDB, which keeps the project's time-series entities in hypertables; there is no fallback, since their tables are made as hypertables. The project's migrations create it, and its database server offers it, but the server must load it when it starts, through `shared_preload_libraries`, which it doesn't name, so nothing was applied. Only whoever runs the server can set it.
+  next: Add `timescaledb` to the server's `shared_preload_libraries` and restart it (on a hosted service, in its settings), then run the command again (human)
+  rule: migration.extension_missing
+  help: https://jadpo.dev/docs/errors/migration.extension_missing
+```
+
 ## How to fix it
 
 The question is whether the server has the extension.
@@ -120,6 +134,17 @@ The migration creates the extension, then the tables. On a Mac,
 Postgres.app includes pgvector and PostGIS; on Linux, they are packages
 of their own, such as `postgresql-16-pgvector`.
 
+**If the server has TimescaleDB and doesn't preload it**, whoever runs
+the server adds it to `shared_preload_libraries`, in `postgresql.conf`
+or a hosted service's settings, and restarts it:
+
+```text
+shared_preload_libraries = 'timescaledb'
+```
+
+Once the server has restarted with it, `jadpo migrate apply` creates the
+extension and makes the hypertables.
+
 **If the server has it, and the role can't create it**, have a role that
 can, such as the server's superuser, create it once in the database:
 
@@ -134,6 +159,7 @@ place and runs the migration as the app's own role.
 ## Related
 
 - [Without pgvector](../language/21-ai.md#without-pgvector)
+- [Time-series entities on TimescaleDB](../language/05-data.md#time-series-entities-on-timescaledb)
 - [Migrations](../language/05-data.md#migrations)
 - [`jadpo migrate`](../language/14-tooling.md#jadpo-migrate)
 - [`migration.extension_outdated`](migration.extension_outdated.md)

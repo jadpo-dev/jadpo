@@ -118,6 +118,9 @@ enum In {
     Rounding(Rounding),
     Whole(i64),
     Character(char),
+    /// A duration written out, in milliseconds (`temporal.bucket`'s
+    /// `every:`).
+    Duration(i64),
     Absent,
 }
 
@@ -133,6 +136,7 @@ impl In {
                 Value::variant(Rounding::NAME, ordinal, name, Vec::new())
             }
             In::Whole(n) => Value::Int(*n),
+            In::Duration(ms) => Value::Duration(*ms),
             In::Character(c) => Value::text(&c.to_string()),
             In::Absent => Value::None,
         }
@@ -185,6 +189,7 @@ impl In {
             In::Money(_) => "money".into(),
             In::Rounding(rounding) => format!("rounding {rounding:?}"),
             In::Whole(n) => format!("whole {n}"),
+            In::Duration(ms) => format!("duration {ms}"),
             In::Character(c) => format!("character {c:?}"),
             In::Absent => "absent".into(),
         }
@@ -614,6 +619,7 @@ impl Forms {
                 In::Money(_) => Arg::Parts(names),
                 In::Rounding(rounding) => Arg::Rounding(*rounding),
                 In::Whole(n) => Arg::Whole(*n),
+                In::Duration(ms) => Arg::Duration(*ms),
                 In::Character(c) => Arg::Character(*c),
                 In::Absent => Arg::Absent,
             })
@@ -1390,6 +1396,98 @@ fn calendar_parts(forms: &mut Forms) {
     }
 }
 
+/// An instant's span (area 6, "A time bucket of an instant"; chunk TS2):
+/// instants either side of 1970, of the year 0, of every span's edges and
+/// thousands across the years an `Instant` holds, at spans from a second
+/// to a day, through `date_bin`; and through TimescaleDB's `time_bucket`,
+/// which a time-series entity's report uses, where the server has it.
+fn buckets(forms: &mut Forms) {
+    const SPANS: [i64; 8] = [
+        1_000,
+        15_000,
+        60_000,
+        5 * 60_000,
+        15 * 60_000,
+        3_600_000,
+        6 * 3_600_000,
+        86_400_000,
+    ];
+    let at = |text: &str| jadpo_std::instant_millis(text).expect("an instant");
+    let mut instants = vec![
+        jadpo_std::INSTANT_MIN,
+        jadpo_std::INSTANT_MIN + 1,
+        jadpo_std::INSTANT_MAX,
+        at("0000-03-01T12:34:56.789Z"),
+        at("1969-12-31T23:59:59.999Z"),
+        at("1969-12-31T00:00:00Z"),
+        -1,
+        0,
+        1,
+        at("2026-03-29T00:59:59.999Z"),
+        at("2026-03-29T01:00:00Z"),
+        at("2026-12-24T08:59:59.999Z"),
+    ];
+    let mut numbers = Numbers(41);
+    let span = u64::try_from(jadpo_std::INSTANT_MAX - jadpo_std::INSTANT_MIN).expect("a span");
+    for _ in 0..1500 {
+        instants.push(
+            jadpo_std::INSTANT_MIN + i64::try_from(numbers.below(span + 1)).expect("an instant"),
+        );
+    }
+    let mut cases = Vec::new();
+    for every in SPANS {
+        // A span's edges, either side.
+        for k in [-3_i64, -1, 0, 1, 20_000] {
+            for off in [-1, 0, 1] {
+                instants.push(k * every + off);
+            }
+        }
+        for millis in &instants {
+            cases.push(vec![
+                In::Val(
+                    Value::Instant(*millis),
+                    INSTANT,
+                    Held::Builtin(Builtin::Instant),
+                ),
+                In::Duration(every),
+            ]);
+        }
+    }
+    forms.check(
+        Op::TemporalBucket,
+        Out::Bound(SqlType::Timestamp),
+        cases.clone(),
+    );
+    // TimescaleDB's own, where the server offers it (CI's does).
+    let offered = forms.runtime.block_on(async {
+        let mut transaction = forms.store.begin().await.expect("begins");
+        let made = transaction
+            .batch("CREATE EXTENSION IF NOT EXISTS timescaledb")
+            .await;
+        made.is_ok() && transaction.commit().await.is_ok()
+    });
+    if !offered {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI's server offers TimescaleDB"
+        );
+        println!("skipped: TimescaleDB's `time_bucket`, which this server doesn't offer");
+        return;
+    }
+    forms.agree(
+        "time_bucket",
+        &|args| match args {
+            [Arg::Value(x, _), Arg::Duration(every)] => {
+                form::time_bucket(x, *every).map(form::Form::Value)
+            }
+            _ => None,
+        },
+        &|values| jadpo_value::run(Op::TemporalBucket, values, None, &mut |_| None),
+        Out::Bound(SqlType::Timestamp),
+        cases,
+    );
+}
+
 fn addresses(forms: &mut Forms) {
     let ranges = [
         "192.0.2.0/24",
@@ -1876,6 +1974,7 @@ fn every_sql_form_gives_what_the_runtime_gives() {
     ranges(&mut forms);
     periods(&mut forms);
     calendar_parts(&mut forms);
+    buckets(&mut forms);
     addresses(&mut forms);
     operators(&mut forms);
     // Every operation with a form was checked.

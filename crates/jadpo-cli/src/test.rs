@@ -283,6 +283,7 @@ fn contract_reply(ran: Ran, call: &Call, root: &std::path::Path) -> Reply {
             values: Vec::new(),
             cwd: Some(root.to_path_buf()),
             environment: call.environment.clone(),
+            json: call.json,
         };
         let (data, problems, frames) = match crate::package_conform::conform(&asked) {
             Reply::Report {

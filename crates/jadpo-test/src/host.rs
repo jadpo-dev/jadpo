@@ -24,6 +24,10 @@ pub enum Timer {
     /// Hasn't finished the first time it is looked at, and has every time
     /// after: a limit that passes while what it races runs.
     Later,
+    /// Finishes once its time has passed on tokio's timer: what a test of
+    /// a socket held open against a server of its own waits with (chunk
+    /// WS4), inside [`jadpo_host_native::Runtime::block_on`].
+    Real,
 }
 
 /// A host over one store, `database`, given for every store name, whose
@@ -244,11 +248,6 @@ impl<D: Database> Harness<D> {
         std::mem::take(&mut *self.deferred.borrow_mut())
     }
 
-    /// The work it was given to hand on, in order.
-    pub fn take_handed(&self) -> Vec<LocalFuture<'static, ()>> {
-        std::mem::take(&mut *self.handed.borrow_mut())
-    }
-
     /// The rows `sql` gives, run on its own.
     pub async fn rows(&self, sql: &str) -> Vec<Row> {
         self.database
@@ -351,6 +350,11 @@ impl<D: Database> Host for Harness<D> {
             Timer::Never => Box::pin(std::future::pending()),
             Timer::Now => Box::pin(async {}),
             Timer::Later => Box::pin(Later(false)),
+            Timer::Real => {
+                static NATIVE: jadpo_host_native::NativeTransport =
+                    jadpo_host_native::NativeTransport;
+                jadpo_drivers::Transport::sleep(&NATIVE, millis)
+            }
         }
     }
 

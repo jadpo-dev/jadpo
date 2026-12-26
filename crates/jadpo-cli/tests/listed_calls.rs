@@ -36,6 +36,7 @@ use jadpo_runtime::runner::Deferred;
 use jadpo_runtime::{Database, Isolation, LocalFuture, Row, SqlValue, StoreError, Transaction};
 use jadpo_test::host::Harness;
 
+use crate::support::cli::Jadpo;
 use crate::support::fake_provider::{FakeProvider, Request};
 
 /// The club's package, at `sandbox`, and a club domain whose run sends each
@@ -211,11 +212,7 @@ fn root(name: &str) -> PathBuf {
 }
 
 fn jadpo(root: &Path, args: &[&str]) -> jadpo_cli::Output {
-    let terminal = jadpo_term::Environment::empty()
-        .with_var("SOURCE_DATE_EPOCH", "1792504800")
-        .with_cwd(root);
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    jadpo_cli::run(&args, &terminal)
+    Jadpo::default().dated().run(root, args)
 }
 
 /// Writes the project at `root` and its first migration.

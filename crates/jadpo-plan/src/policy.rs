@@ -1264,3 +1264,38 @@ pub(crate) fn gates(
         })
         .collect()
 }
+
+/// What each action in `found` that looks a person up is checked against
+/// as it starts, when its line names roles held in a record and `gates`
+/// hold none for it (chunk 10.13b), by the action's name.
+pub(crate) fn lookup_gates(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    types: &mut crate::types::Types,
+    json: &std::cell::RefCell<Vec<jadpo_graph::TypeRef>>,
+    found: &[crate::declared::Found],
+    gates: &std::collections::HashMap<String, Gate>,
+) -> std::collections::HashMap<String, Gate> {
+    use jadpo_graph::Kind;
+    let mut lookup_gates: std::collections::HashMap<String, Gate> =
+        std::collections::HashMap::new();
+    for (key, kind, _, body) in found {
+        let looks_up = *kind == Kind::Action
+            && body.calls().any(|(_, callee)| {
+                matches!(callee, jadpo_graph::body::Callee::Entity { operation, .. }
+                    if jadpo_std::read::lookup_field(operation).is_some())
+            });
+        if !looks_up || gates.contains_key(key.name()) {
+            continue;
+        }
+        let params: Vec<jadpo_graph::TypeRef> = body
+            .params
+            .iter()
+            .map(|param| body.local(*param).ty.clone())
+            .collect();
+        if let Some(gate) = lookup_gate(db, project, types, json, key.name(), &params) {
+            lookup_gates.insert(key.name().to_string(), gate);
+        }
+    }
+    lookup_gates
+}

@@ -15,7 +15,9 @@
 //!   (`COLLATE "C"`).
 //! - `average` is `decimal.divide`'s SQL form (area 19) of the sum, at
 //!   `scale:` places, by the count of values, `NULL` when there are none.
-//! - A time bucket is its `temporal` operation's SQL form.
+//! - A time bucket is its `temporal` operation's SQL form; an instant's,
+//!   `temporal.bucket`, is TimescaleDB's `time_bucket` on a time-series
+//!   entity (chunk TS2).
 //!
 //! With a `geo.` condition (area 20, "In an include or an aggregate";
 //! chunk Q4) it sends two: the records first, found through the index and
@@ -307,6 +309,27 @@ impl Planner<'_> {
                     held,
                     ..one(column, kind, true)
                 }
+            }
+            // An instant's span (chunk TS2): TimescaleDB's `time_bucket` on
+            // a time-series entity's hypertable, `date_bin` on any other
+            // table, both from the runtime's origin.
+            Entry::Group(GroupKey::Bucket {
+                every: Some(every), ..
+            }) => {
+                let column = column?;
+                let start = match &entity.time_series {
+                    Some(_) => form::time_bucket(&column, *every)?,
+                    None => form::operation(
+                        Op::TemporalBucket,
+                        &[
+                            Arg::Value(&column, Held::Builtin(Builtin::Instant)),
+                            Arg::Duration(*every),
+                        ],
+                    )?
+                    .value()?
+                    .to_string(),
+                };
+                one(start, Column::Instant, true)
             }
             Entry::Group(GroupKey::Bucket { op, .. }) => {
                 let (field, column) = (field?, column?);

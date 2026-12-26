@@ -41,8 +41,8 @@ capability the built-in services use, and the whole of its job:
 | `search` | Upsert, remove, and query by words with equality filters, returning ranked ids | PostgreSQL full-text search, built in; an engine's package |
 | `bot_check` | Check a token: pass or fail | A package (Turnstile, hCaptcha, reCAPTCHA) |
 | `scanning` | Scan an uploaded file: clean or infected | A ClamAV container package or a scanning API's package |
-| `publishing` | Deliver chosen events outward, and outgoing webhooks | `Driver.webhook`, one address; `Driver.cloudflare_queues`, a queue, on Workers; packages later ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)) |
-| `receiving` | Fetch messages from a queue, the inbound twin of `publishing` | Packages; a built-in driver for Cloudflare Queues on Workers ([Where events travel](12-jobs-and-events.md#where-events-travel)) |
+| `publishing` | Deliver chosen events outward, and outgoing webhooks | `Driver.webhook`, one address; `Driver.kafka`, a topic, `Driver.websocket`, a device's socket, and `Driver.mqtt`, a broker's topics, natively; `Driver.cloudflare_queues`, a queue, on Workers; packages later ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)) |
+| `receiving` | Fetch messages from a queue, the inbound twin of `publishing` | Packages; built-in drivers for Cloudflare Queues on Workers, and Kafka, WebSockets and MQTT natively ([Where events travel](12-jobs-and-events.md#where-events-travel)) |
 
 [Capabilities](11-integrations.md#capabilities) lists the others, such as
 the database, the cache, schedules and `ai`, and what isn't a capability:
@@ -7405,7 +7405,7 @@ app's own data and packages, or they come later:
 
 | Feature | Why not, or not yet |
 |---|---|
-| Realtime subscriptions | Not in Jadpo. A live stream of changes would have to apply policy again to every change, for every subscriber, as of that change, and hold connections a Worker can't keep open. A client polls a route, which policy guards as any read, sending the revision header so a cache doesn't hide its own writes ([Write revisions](07-http.md#write-revisions)). To push, a subscriber sends a notice holding no data, such as "project 7 changed", through a provider package, and the client reads what changed through a route |
+| Live queries | Not in Jadpo. A live stream of every change to a query's results would have to apply policy again to every change, for every subscriber, as of that change. Push the change yourself instead: the action that makes it sends a message to a [channel](12-jobs-and-events.md#channels), held to what every subscriber may read, such as "project 7 changed", and the client reads what changed through a route, sending the revision header so a cache doesn't hide its own writes ([Write revisions](07-http.md#write-revisions)) |
 | Generated admin screens | Not in Jadpo. It makes backends, not interfaces, and a screen that may change any record is the hole policy exists to close. Staff use routes their roles grant, from the app's own frontend, and operators use `jadpo` commands ([The `jadpo` command](14-tooling.md#the-jadpo-command)) |
 | Payments | Money moves at the provider, so an integration plus [webhooks](07-http.md#webhooks) ([External services](11-integrations.md)) is the right shape, and the compiler gains nothing more |
 | Content management | Content is application data |
@@ -7433,7 +7433,9 @@ This is why each is here and where you set it up.
 | Bot protection | Yes, through the `bot_check` capability | Jadpo's own public endpoints need it; the token never enters a route's input | `bot_check:` in `application { }`, `bot_check: true` on a route or feature |
 | Outgoing webhooks | Yes | Payloads typed from events; signing and retries generated; one guarded network exception | `publishing:` in `application { }`, through a `Driver.webhook` connection; the addresses customers register, `webhooks:` on the customer's entity |
 | Field encryption | Yes | Encrypted fields kept out of logs, indexes and filters | [Encrypted fields](15-personal-data.md#encrypted-fields) |
-| Realtime, admin screens, payments, CMS, analytics, quotas, media transformations | No, or later | The compiler gains little, or the feature is not a backend's | Not built in; media services (Cloudinary, Uploadcare) are ordinary packages |
+| Realtime messages | Yes, as part of HTTP | Sign-in and policy are checked when a socket opens and for each message; a channel's messages hold only what every subscriber may read | `WEBSOCKET` routes ([WebSockets](07-http.md#websockets)) and channels in a domain's `channels/` ([Channels](12-jobs-and-events.md#channels)) |
+| Matter devices | Yes, through `Driver.matter`, natively | A device's attributes are typed as the app's own values; every command passes policy and is logged; each device's certificates are checked before it joins; no hub or other program between the app and its devices | A `Driver.matter` connection in `app.jadpo` with a `Matter.Fabric` setting; devices in the events store ([Matter devices](11-integrations.md#matter-devices)) |
+| Admin screens, payments, CMS, analytics, quotas, media transformations | No, or later | The compiler gains little, or the feature is not a backend's | Not built in; media services (Cloudinary, Uploadcare) are ordinary packages |
 
 ## Rate limits on Workers
 <!-- topic: rate-limits-on-workers -->

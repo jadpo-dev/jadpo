@@ -180,6 +180,7 @@ fn audited(entity: &EntityModel, setting: &dyn Fn(&str) -> Option<u32>) -> Optio
     );
     let cutoff = purging.param(PurgeSource::Cutoff, SqlType::Timestamp);
     Some(PurgePlan {
+        counted: None,
         clears: Vec::new(),
         entity: entity.name.clone(),
         kind: PurgeKind::Audit,
@@ -210,6 +211,7 @@ fn audited_field(
     );
     let cutoff = purging.param(PurgeSource::Cutoff, SqlType::Timestamp);
     Some(PurgePlan {
+        counted: None,
         clears: Vec::new(),
         entity: entity.name.clone(),
         kind: PurgeKind::AuditField(field_model.name.clone()),
@@ -221,9 +223,10 @@ fn audited_field(
     })
 }
 
-/// `entity`'s retention: the oldest records, hidden or not, whose `since:`
-/// field is older than the cutoff, deleted with what cascades from them,
-/// and with the sign-in state of every record deleted, or reached
+/// `entity`'s retention: on a time-series entity, its partitions wholly
+/// older than the cutoff, dropped (chunk TS2); on any other, the oldest
+/// records, hidden or not, whose `since:` field is older than the cutoff,
+/// deleted with what cascades from them, and with the sign-in state of every record deleted, or reached
 /// through a cascade (chunk P4), of an entity someone signs in as. The
 /// check refuses a retention a `restricted` reference could hold, so none
 /// is left out here; one that did would make its batch fail on its
@@ -239,6 +242,30 @@ fn expired(
     let since = field(entity, &retention.since)?;
     let mut purging = Purging::default();
     let cutoff = purging.param(PurgeSource::Cutoff, column_type(since)?.param());
+    // A time-series entity's records go a partition at a time (chunk
+    // TS2): nothing refers to them, so nothing cascades and nobody signs
+    // in as one.
+    if entity
+        .time_series
+        .as_ref()
+        .is_some_and(|series| series.time == retention.since)
+    {
+        return Some(PurgePlan {
+            counted: Some(text::partition_records(
+                &entity.table,
+                &since.column,
+                &cutoff,
+            )),
+            clears: Vec::new(),
+            entity: entity.name.clone(),
+            kind: PurgeKind::Partitions,
+            store,
+            sql: text::drop_partitions(&entity.table, &cutoff),
+            params: purging.params,
+            after: 0,
+            after_setting: Some(setting(&retention.setting)?),
+        });
+    }
     let conditions = vec![text::less_than(&since.column, &cutoff)];
     let sql = text::purge(&entity.table, &conditions, &since.column, PURGE_BATCH);
     let now = grants_reached(model, entity, granting)
@@ -253,6 +280,7 @@ fn expired(
     )
     .unwrap_or(sql);
     Some(PurgePlan {
+        counted: None,
         clears: Vec::new(),
         entity: entity.name.clone(),
         kind: PurgeKind::Retention,
@@ -460,6 +488,7 @@ fn cleared(
         sql = text::with_history_copies_blanked(&sql, &born, &field_model.name);
     }
     Some(PurgePlan {
+        counted: None,
         clears: Vec::new(),
         entity: entity.name.clone(),
         kind: PurgeKind::FieldRetention(field_model.name.clone()),
@@ -530,6 +559,7 @@ pub(crate) fn event_field(
                 ),
             };
             out.push(PurgePlan {
+                counted: None,
                 clears: Vec::new(),
                 entity: found.target().to_string(),
                 kind,
@@ -590,6 +620,7 @@ pub(crate) fn plan(
         false => sql,
     };
     Some(PurgePlan {
+        counted: None,
         clears: Vec::new(),
         entity: entity.name.clone(),
         kind: PurgeKind::Hidden,
@@ -790,4 +821,43 @@ pub(crate) fn reseals(
         }
     }
     out
+}
+
+/// Every purge and retention `model`'s entities run where schedules run,
+/// and each event's or email's field's retention, which clears the value
+/// in each store keeping an outbox (area 15; chunk P13).
+pub(crate) fn project_purges(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    model: &DataModel,
+    setting: &dyn Fn(&str) -> Option<u32>,
+) -> Vec<PurgePlan> {
+    // Someone who signs in goes with their sign-in state, in the
+    // tables their store holds (area 15; chunks P2 and P4).
+    let sign_in = sign_in_state(db, project);
+    // A record owning OAuth grants goes with them (chunk K12c).
+    let granting = crate::writes::granting_entities(db, project);
+    let mut purges: Vec<PurgePlan> = model
+        .entities
+        .iter()
+        .flat_map(|entity| plans(model, entity, setting, (&sign_in, &granting)))
+        .collect();
+    let schema = jadpo_check::data::schema(db, project);
+    let outboxes: Vec<(String, bool)> = schema
+        .stores
+        .iter()
+        .filter(|(_, store)| store.tables.contains_key(jadpo_std::system::OUTBOX.table))
+        .map(|(name, store)| {
+            (
+                name.clone(),
+                store
+                    .tables
+                    .contains_key(jadpo_std::system::PARKED_MESSAGES.table),
+            )
+        })
+        .collect();
+    for found in jadpo_check::data::event_retention::event_retentions(db, project).iter() {
+        purges.extend(event_field(found, &outboxes, setting));
+    }
+    purges
 }

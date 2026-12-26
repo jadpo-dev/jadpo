@@ -98,6 +98,21 @@ pub trait Transport {
         })
     }
 
+    /// The addresses `host` is at, looked up for `port`: what a driver
+    /// checks before it connects, then connects to one of, so a name
+    /// can't be moved between the check and the connection (the WebSocket
+    /// driver's private network; chunk WS4). A host that looks nothing up
+    /// gives [`io::ErrorKind::Unsupported`].
+    fn resolve<'a>(&'a self, host: &'a str, port: u16) -> LocalFuture<'a, io::Result<Vec<IpAddr>>> {
+        let _ = (host, port);
+        Box::pin(async {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this host looks up no names",
+            ))
+        })
+    }
+
     /// Runs `task` alongside the caller, on the same thread, until it ends.
     fn spawn(&self, task: LocalFuture<'static, ()>);
 
@@ -116,6 +131,14 @@ pub trait Transport {
     fn local_address(&self, stream: &dyn Stream) -> Option<IpAddr> {
         let _ = stream;
         None
+    }
+
+    /// Fills `bytes` from the host's cryptographic generator: whether it
+    /// could. A SCRAM sign-in's nonce (the Kafka driver, chunk L2g). None
+    /// on a host that gives none.
+    fn random(&self, bytes: &mut [u8]) -> bool {
+        let _ = bytes;
+        false
     }
 
     /// Whether `endpoint` is the platform's own database pooler, which the

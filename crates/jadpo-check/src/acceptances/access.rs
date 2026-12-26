@@ -11,7 +11,8 @@
 //! the catalogue marks as a security rule, the sign-in settings that have
 //! a limit (area 8, "Magic links"), the bot check's connection and whether
 //! it lets requests through while its provider is down (area 16, "Bot
-//! protection"), and the company's own git locations (area 11,
+//! protection"), whether the Matter connection lets in test devices (area
+//! 11, "Test devices"), and the company's own git locations (area 11,
 //! "Installing safely"). Routes made public are read from the
 //! API record, which says so already.
 //!
@@ -281,6 +282,13 @@ fn entries(db: &dyn Db, project: Project) -> Vec<Entry> {
             "pass_when_unreachable: {}",
             bot.pass_when_unreachable
         ));
+        out.push(entry);
+    }
+    // The Matter connection (area 11, "Test devices"; chunk MT2): letting
+    // in devices nobody certified needs a person.
+    for matter in &crate::matter::matter_connections(db, project).list {
+        let mut entry = Entry::new(format!("matter {}", matter.name));
+        entry.push(format!("test_devices: {}", matter.test_devices));
         out.push(entry);
     }
     // The company's own git locations (chunk V1): an entry added or

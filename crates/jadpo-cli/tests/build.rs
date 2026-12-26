@@ -9,12 +9,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
-use jadpo_term::Environment;
+use jadpo_cli::Output;
+
+use crate::support::cli::Jadpo;
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    run(&args, &Environment::empty().with_cwd(cwd))
+    Jadpo::default().run(cwd, args)
 }
 
 /// A project of `files` in a folder of its own.
@@ -122,8 +122,12 @@ fn a_declared_deployable_is_built_by_its_name() {
 /// The built `jadpo build` in `root`, its cargo (the one running these
 /// tests) with an empty cache whose configuration puts in crates.io's
 /// place a registry nothing answers at, and a cache folder of its own.
+/// Both sit beside the project, not in it: the runtime crates unpacked
+/// into the cache carry `.jadpo` source (Matter's clusters), which the
+/// project's layout check would read as misplaced code.
 fn unreachable_crates(root: &Path, args: &[&str]) -> std::process::Output {
-    let cargo_home = root.join("cargo-home");
+    let outside = root.with_extension("homes");
+    let cargo_home = outside.join("cargo-home");
     fs::create_dir_all(&cargo_home).expect("a folder");
     fs::write(
         cargo_home.join("config.toml"),
@@ -135,7 +139,7 @@ fn unreachable_crates(root: &Path, args: &[&str]) -> std::process::Output {
         .current_dir(root)
         .env("CARGO_HOME", &cargo_home)
         .env("CARGO_NET_RETRY", "0")
-        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("XDG_CACHE_HOME", outside.join("cache"))
         .env_remove("FORCE_COLOR")
         .env_remove("CLICOLOR_FORCE")
         .env_remove("COLUMNS")
@@ -203,7 +207,7 @@ fn a_cargo_that_cant_read_the_workspace_is_a_failed_build_not_a_fetch() {
         .arg("build")
         .current_dir(&root)
         .env("CARGO", &cargo)
-        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("XDG_CACHE_HOME", root.with_extension("homes").join("cache"))
         .env_remove("FORCE_COLOR")
         .env_remove("CLICOLOR_FORCE")
         .output()

@@ -71,6 +71,9 @@ pub(crate) enum Reach {
     /// `store.put(bytes, type)` or `store.read(file)` through the `files`
     /// connection it names (area 16; chunk 6.4b).
     Files(String, jadpo_std::files::FilesOp),
+    /// `home.devices.pair`, `get`, `list` or `remove` on the Matter
+    /// connection it names (area 11; chunk MT3).
+    Devices(String, jadpo_std::matter::DevicesOp),
     /// `connection.resource.operation(input)` (area 11, "Calling"; chunk
     /// 7.2c): the connection, the operation (`bookings.create`) and the
     /// package failures it answers with.
@@ -100,6 +103,15 @@ pub(crate) enum Reach {
     GrantDisconnect(String),
     /// `clock.advance(duration)` in a test (area 13).
     AdvanceClock,
+    /// `socket.send(message)` on a route test's socket (area 7, "Sockets
+    /// in a route test"; chunk WS1).
+    SocketSend,
+    /// `socket.close()` on a route test's socket, which runs its route's
+    /// `closed:`.
+    SocketClose,
+    /// `<Channel>.send(key, message)` in an action (area 12, "Sending to a
+    /// channel"; chunk WS2), by the channel's name in the type table.
+    ChannelSend(String),
     /// `telemetry.<metric>.add(...)` and its kin, or `telemetry.note(...)`
     /// (area 16; chunk O1): what it records, its labels or attributes in
     /// the order their arguments are written.
@@ -287,9 +299,19 @@ pub(crate) struct Facts {
     pub writes: BTreeMap<NodeKey, super::writes::WriteFact>,
     /// Each data builder, `make.Entity { ... }`, by its record (area 13).
     pub makes: BTreeMap<NodeKey, super::builders::MakeFact>,
+    /// Each `make.Matter.<Cluster>.State { ... }`, by its record (area 19,
+    /// "Matter types"; chunk MT4).
+    pub state_makes: BTreeMap<NodeKey, super::builders::StateMake>,
     /// Each `assert emitted Event { ... }`'s record, with the event's type
     /// (area 13).
     pub emitted: BTreeMap<NodeKey, String>,
+    /// Each `assert sent Channel(key)`'s call, with the channel's name, and
+    /// the message it is compared with, when it is (area 12, "Channels in
+    /// tests"; chunk WS2).
+    pub sent: BTreeMap<NodeKey, (String, Option<NodeKey>)>,
+    /// Each `socket.received` read on a route test's socket (area 7,
+    /// "Sockets in a route test"; chunk WS2).
+    pub received: std::collections::BTreeSet<NodeKey>,
     /// Each stored field an update by `id` reads (`Post.view_count`).
     pub stored: BTreeSet<NodeKey>,
     /// Each construction an update by `id` works out from stored fields

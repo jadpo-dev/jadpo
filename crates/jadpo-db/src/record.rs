@@ -68,8 +68,21 @@ pub const API: Kind = Kind {
     update: "`jadpo api update`",
     command: "jadpo api update",
     headings: &[
-        "api", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "input", "output",
-        "object", "entity", "enum", "failure",
+        "api",
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "HEAD",
+        "OPTIONS",
+        "WEBSOCKET",
+        "input",
+        "output",
+        "object",
+        "entity",
+        "enum",
+        "failure",
     ],
     facts: &[
         "authentication",
@@ -141,6 +154,9 @@ pub const ACCESS: Kind = Kind {
         "bot_check",
         // The scopes external tokens are narrowed to (chunk N2).
         "scopes",
+        // A Matter connection, and whether it lets in test devices (chunk
+        // MT2).
+        "matter",
     ],
     facts: &[
         "create",

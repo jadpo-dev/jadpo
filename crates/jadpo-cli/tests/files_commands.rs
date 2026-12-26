@@ -8,10 +8,10 @@
 
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_std::files::key_for;
-use jadpo_term::Environment;
 
+use crate::support::cli::Jadpo;
 use crate::support::fake_s3::FakeS3;
 
 const KEY_ID: &str = "AKIAJADPOSTANDIN";
@@ -51,12 +51,10 @@ const CONFIG: &str = "config {
 ";
 
 fn jadpo(cwd: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty().with_var("JADPO_PLAIN", "1");
-    for (name, value) in vars {
-        env = env.with_var(name, value);
-    }
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default()
+        .var("JADPO_PLAIN", "1")
+        .vars(vars)
+        .run(cwd, args)
 }
 
 /// A project of its own, `name`, holding the two stores.

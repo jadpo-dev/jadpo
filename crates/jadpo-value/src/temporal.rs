@@ -335,6 +335,18 @@ pub fn between(start: i64, end: i64) -> Result<i64, Fault> {
     end.checked_sub(start).ok_or(Fault::IntOverflow)
 }
 
+/// `temporal.bucket`: the start of the span of `every` milliseconds that
+/// `at` falls in, the spans counted from 1970-01-01 00:00 UTC, so a
+/// day's spans start at its UTC midnight. The earliest instant is a UTC
+/// midnight, so the start is always one an `Instant` holds.
+pub fn bucket(at: i64, every: i64) -> Result<i64, Fault> {
+    if !jadpo_std::bucket_span(every) {
+        return Err(Fault::Shape);
+    }
+    instant(at)?;
+    instant(at.div_euclid(every) * every)
+}
+
 /// `temporal.add_days`: whole days on the calendar, the clock time kept.
 pub fn add_days(value: Dated, days: i64, dst: Dst) -> Result<Dated, Fault> {
     let (day, _) = value.local()?;
@@ -622,6 +634,49 @@ mod tests {
 
     fn clock_of(text: &str) -> u32 {
         jadpo_std::clock_millis(text).expect("a clock time")
+    }
+
+    #[test]
+    fn a_bucket_starts_at_a_whole_multiple_of_its_span_since_midnight_utc() {
+        const HOUR: i64 = 3_600_000;
+        assert_eq!(
+            bucket(at("2026-12-24T08:59:59.999Z"), HOUR),
+            Ok(at("2026-12-24T08:00:00Z"))
+        );
+        assert_eq!(
+            bucket(at("2026-12-24T09:00:00Z"), HOUR),
+            Ok(at("2026-12-24T09:00:00Z"))
+        );
+        assert_eq!(
+            bucket(at("2026-12-24T09:44:00Z"), 15 * 60_000),
+            Ok(at("2026-12-24T09:30:00Z"))
+        );
+        assert_eq!(
+            bucket(at("2026-12-24T23:59:00Z"), 86_400_000),
+            Ok(at("2026-12-24T00:00:00Z"))
+        );
+        // Before 1970 the start is still the one before the instant.
+        assert_eq!(
+            bucket(at("1969-12-31T23:30:00Z"), HOUR),
+            Ok(at("1969-12-31T23:00:00Z"))
+        );
+        assert_eq!(bucket(INSTANT_MIN + 1, HOUR), Ok(INSTANT_MIN));
+        // The spans of a day line up with its UTC midnight.
+        assert_eq!(
+            bucket(at("2026-12-24T00:20:00Z"), 6 * HOUR),
+            Ok(at("2026-12-24T00:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn a_bucket_takes_only_whole_seconds_that_divide_a_day() {
+        for every in [1_000, 5 * 60_000, 3_600_000, 8 * 3_600_000, 86_400_000] {
+            assert!(jadpo_std::bucket_span(every), "{every}");
+        }
+        for every in [0, -3_600_000, 500, 1_500, 7 * 60_000, 2 * 86_400_000] {
+            assert!(!jadpo_std::bucket_span(every), "{every}");
+            assert_eq!(bucket(0, every), Err(Fault::Shape));
+        }
     }
 
     #[test]

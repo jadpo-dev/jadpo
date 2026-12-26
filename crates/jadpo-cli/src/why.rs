@@ -3269,6 +3269,7 @@ mod tests {
             values: Vec::new(),
             cwd: Some(fixture.clone()),
             environment: jadpo_term::Environment::empty(),
+            json: false,
         };
         Known::of(&call, &loaded)
     }

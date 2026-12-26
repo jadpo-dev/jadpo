@@ -19,19 +19,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use jadpo_cli::{Output, run};
-use jadpo_term::Environment;
+use jadpo_cli::Output;
 use jadpo_test::compiled::{Compared, Problem, differential_all};
 
-use crate::support;
+use crate::support::cli::Jadpo;
 use crate::syntax_examples as examples;
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
-    let mut output = run(&args, &env.with_cwd(cwd));
-    output.stdout = support::without_run_time(&output.stdout);
-    output
+    Jadpo::default().dated().without_run_time().run(cwd, args)
 }
 
 /// A project of the specification corpus with `files`, written into a
@@ -1590,7 +1585,8 @@ const STACK_SHARE_PERCENT: usize = 50;
 /// and erased by the Worker's own runtime. The Worker has a deployable's
 /// stack, and each project's deepest use of it, the guest house's first
 /// sign-in and the golden todo's routes among them, is held to
-/// [`STACK_SHARE_PERCENT`] of it.
+/// [`STACK_SHARE_PERCENT`] of it. Area 7's lamps open sockets in their
+/// route tests there, and hear their channel's commands (chunk WS3).
 #[test]
 fn route_tests_on_workerd_give_the_interpreters_records() {
     if !jadpo_test::live() {
@@ -1625,6 +1621,12 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
     // Area 2's fields and variants named with reserved words, over the wire
     // and in the database (chunk G1).
     let reserved_names = page("docs/language/02-values-and-types.md reserved-names");
+    // Area 7's sockets in a route test (chunks WS1 and WS2): a lamp's
+    // socket opened, sent its reports and closed, its `opened:` and
+    // `closed:` run, and the commands its channel is sent received, inside
+    // workerd as a Worker's sockets are (chunk WS3).
+    let websocket_lamps = page("docs/language/07-http.md websocket-lamps");
+    let lamp_commands = page("docs/language/07-http.md lamp-commands");
     let projects = [
         ("area 7's todos", corpus_project(&files, "workerd-todos")),
         (
@@ -1689,6 +1691,14 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
         (
             "the golden todo on D1",
             Some(crate::d1::golden_todo_on_d1("workerd-golden-d1")),
+        ),
+        (
+            "area 7's lamps on sockets",
+            corpus_project(&websocket_lamps, "workerd-websocket-lamps"),
+        ),
+        (
+            "area 7's lamps hearing their commands",
+            corpus_project(&lamp_commands, "workerd-lamp-commands"),
         ),
     ];
     let folders: Vec<PathBuf> = projects
@@ -1762,7 +1772,9 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
             (4, 4),
             (1, 1),
             (9, 8),
-            (21, 21)
+            (21, 21),
+            (3, 3),
+            (1, 1)
         ]
     );
     // Its run inside workerd kept its trace for `jadpo trace` (chunk E5).

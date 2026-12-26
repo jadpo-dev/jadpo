@@ -55,6 +55,18 @@ pub enum Effect<'s> {
     /// `emit` of an event of the type whose identity key is `event`
     /// (area 12), given the event's value.
     Emit { event: &'s str },
+    /// `<Channel>.send` to the channel whose type's identity key is
+    /// `channel` (area 12, "Sending to a channel"; chunk WS2), given its
+    /// key, for a channel with one, then the message.
+    Send { channel: &'s str },
+    /// `assert sent <Channel>(key)` in a test (area 12, "Channels in
+    /// tests"; chunk WS2): whether a committed step sent to the channel
+    /// whose type's identity key is `channel` at that key, given the key,
+    /// for a channel with one, then the message compared, when it is.
+    Sent { channel: &'s str },
+    /// `.received` on a route test's socket (area 7, "Sockets in a route
+    /// test"): every message of its channel it heard, given the socket.
+    Received,
     /// `email.sent` in a test (area 16; chunk 7.3c): every email the test
     /// sent, as the email connection's fake caught it.
     SentEmails,
@@ -235,6 +247,34 @@ pub fn run(
             };
             emit(ctx, effects, event, value.clone()).map(|()| Value::Unit)
         }
+        Effect::Send { channel } => send(ctx, effects, channel, values).map(|()| Value::Unit),
+        Effect::Sent { channel } => {
+            let Some(plan) = effects.events.channels.keyed(channel) else {
+                return Err(defect("a channel the plan didn't number"));
+            };
+            let (key, compared) = match (plan.keyed, values) {
+                (true, [key]) => (crate::channel::key_text(key), None),
+                (true, [key, compared]) => (crate::channel::key_text(key), Some(compared)),
+                (false, []) => (Some(String::new()), None),
+                (false, [compared]) => (Some(String::new()), Some(compared)),
+                _ => return Err(defect("an `assert sent` without its key")),
+            };
+            Ok(Value::Bool(ctx.sent().iter().any(|sent| {
+                sent.key == plan.key
+                    && key.as_deref() == Some(sent.to.as_str())
+                    && compared.is_none_or(|compared| *compared == sent.value)
+            })))
+        }
+        Effect::Received => {
+            let id = match values {
+                [Value::Record(socket)] => match socket.get("id") {
+                    Some(Value::Text(id)) => id.to_string(),
+                    _ => String::new(),
+                },
+                _ => String::new(),
+            };
+            Ok(Value::list(ctx.test_heard(&id)))
+        }
         // JSON in memory runs with the codec the plan numbers for its call
         // (area 19, "Data formats").
         Effect::Std {
@@ -411,6 +451,53 @@ fn emit(
     })
 }
 
+/// `<Channel>.send(key, message)` (area 12, "Sending to a channel"; chunk
+/// WS2): the message written as its type's JSON, in its frame with an id
+/// of its own, kept in the running action's boundary to go once it
+/// commits; refused outside an action, and past one action's limits.
+fn send(
+    ctx: &mut Ctx<'_>,
+    effects: &Effects<'_>,
+    channel: &str,
+    values: &[Value],
+) -> Result<(), Refused> {
+    let Some(plan) = effects.events.channels.keyed(channel) else {
+        return Err(defect("a channel the plan didn't number"));
+    };
+    let (to, message) = match (plan.keyed, values) {
+        (true, [key, message]) => match crate::channel::key_text(key) {
+            Some(to) => (to, message),
+            None => return Err(defect("a channel's key that isn't an `id`")),
+        },
+        (false, [message]) => (String::new(), message),
+        _ => return Err(defect("a send without its key or its message")),
+    };
+    let data = match effects.json.write(plan.message, message) {
+        Ok(SqlValue::Json(text)) => text,
+        Ok(_) => return Err(defect("a channel's message with no JSON")),
+        Err(why) => return Err(Refused::Defect(why)),
+    };
+    let Some(id) = ctx.new_id() else {
+        return Err(defect("no random bytes for a channel message's id"));
+    };
+    let frame = crate::channel::frame(plan, &crate::uuid_text(&id), &data);
+    if frame.len() > crate::channel::MAX_FRAME_BYTES {
+        return Err(defect("a channel's message past 64 KiB"));
+    }
+    let sent = crate::channel::Sent {
+        key: plan.key.clone(),
+        channel: plan.name.clone(),
+        to,
+        frame,
+        value: message.clone(),
+    };
+    ctx.send(sent).map_err(|refused| match refused {
+        EmitRefused::OutsideAction => defect("a channel's send outside an action"),
+        EmitRefused::TooMany => defect("more than 1,000 messages sent by one action"),
+        EmitRefused::TooLarge => defect("a channel's message past 64 KiB"),
+    })
+}
+
 /// `json.read` or `json.write` (area 19, "Data formats"), through the
 /// wire's codec for the type its site names. A document that isn't JSON
 /// is `malformed`, and one that isn't the type `mismatch`, each for the
@@ -542,7 +629,8 @@ fn crypto(
         Some(_) => return Err(defect("a key that isn't a key")),
     };
     // `verify_jwt` checks a token's times against the invocation's clock,
-    // as `clock.now` reads it (area 19, chunk 5.5r).
+    // as `clock.now` reads it (area 19, chunk 5.5r), and `verify_totp`
+    // takes its step from it (chunk P10).
     let now = if op.reads_clock() { ctx.now() } else { 0 };
     // With `as:`, its claims of the application's own type are read with
     // the codec the plan numbers for the call (chunk 5.5r4).
@@ -589,8 +677,13 @@ fn claims(
     now: i64,
 ) -> Result<Value, Refused> {
     let codec = effects.json.types.get(number as usize).copied();
-    let (Some(codec), [token, Value::List(keys), issuer, audience, ..]) = (codec, values) else {
+    let (Some(codec), [token, keys, issuer, audience, rest @ ..]) = (codec, values) else {
         return Err(defect("a token's claims the plan gave no codec"));
+    };
+    // Its `keys:` or its `secret:` (chunk P10).
+    let Ok(trusted) = jadpo_value::crypto::trusted(keys, rest.get(1).unwrap_or(&Value::None))
+    else {
+        return Err(defect("a token checked against neither keys nor a secret"));
     };
     let token = match token {
         Value::Secret(secret) => secret.expose().to_string(),
@@ -603,7 +696,7 @@ fn claims(
     };
     let read = jadpo_value::jwt::verify_jwt_as(
         &token,
-        keys,
+        trusted,
         option(issuer).as_deref(),
         option(audience).as_deref(),
         now,
@@ -657,6 +750,11 @@ mod tests {
     /// `op` run on `values` in a context whose program started with
     /// `KEY_TEXT` as key setting number 1, and none at 0.
     fn crypto_run(op: Op, values: &[Value]) -> Result<Value, Refused> {
+        crypto_run_at(op, values, crate::Clock::TEST)
+    }
+
+    /// [`crypto_run`] with the invocation's clock at `clock`.
+    fn crypto_run_at(op: Op, values: &[Value], clock: crate::Clock) -> Result<Value, Refused> {
         let places = crate::Places::new();
         let host = crate::MemoryHost::new();
         let mut ctx = Ctx::new(
@@ -664,7 +762,7 @@ mod tests {
             &host,
             crate::Env {
                 seed: Some(7),
-                clock: crate::Clock::TEST,
+                clock,
             },
         );
         let ring = KeyRing::from_key_text(KEY_TEXT, None).expect("a key");
@@ -717,6 +815,123 @@ mod tests {
                 rule: RuleKey::Unreadable,
                 ..
             })
+        ));
+    }
+
+    fn hex(text: &str) -> Vec<u8> {
+        jadpo_value::encoding::from_hex(text).expect("hexadecimal")
+    }
+
+    fn secret(kind: &'static str, text: &str) -> Value {
+        Value::Secret(jadpo_value::secret::Secret::new(kind, text))
+    }
+
+    /// A key per device signs, gives its public key and MACs with its
+    /// standard's known answers through the entry point both executors run
+    /// (chunk P10): RFC 8032's second test key, and RFC 4231's second case
+    /// under a `SigningKey` held as data.
+    #[test]
+    fn a_key_held_as_data_gives_its_standard_s_known_answers() {
+        let device = Key::held(&hex(
+            "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+        ));
+        let signature = hex(
+            "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+        );
+        assert_eq!(
+            crypto_run(
+                Op::CryptoSign,
+                &[Value::text("r"), Value::Key(device.clone())]
+            ),
+            Ok(Value::Bytes(Rc::from(signature.as_slice())))
+        );
+        assert_eq!(
+            crypto_run(Op::CryptoPublicKey, &[Value::Key(device)]),
+            Ok(Value::text("PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw"))
+        );
+        let shared = Key::held(b"Jefe");
+        let mac = hex("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        let body = Value::text("what do ya want for nothing?");
+        assert_eq!(
+            crypto_run(Op::CryptoHmac, &[body.clone(), Value::Key(shared.clone())]),
+            Ok(Value::Bytes(Rc::from(mac.as_slice())))
+        );
+        assert_eq!(
+            crypto_run(
+                Op::CryptoVerifyHmac,
+                &[
+                    body,
+                    Value::Bytes(Rc::from(mac.as_slice())),
+                    Value::Key(shared)
+                ]
+            ),
+            Ok(Value::Bool(true))
+        );
+    }
+
+    /// `verify_totp` takes its step from the invocation's clock: RFC 6238's
+    /// SHA-1 code at 1111111111 seconds, and the step either side (chunk
+    /// P10).
+    #[test]
+    fn a_one_time_code_is_checked_against_the_invocation_s_clock() {
+        let check = |code: &str, seconds: i64| {
+            crypto_run_at(
+                Op::CryptoVerifyTotp,
+                &[
+                    secret("OneTimeCode", code),
+                    secret("TotpSecret", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+                    Value::None,
+                    Value::Int(8),
+                ],
+                crate::Clock::fixed(seconds * 1000),
+            )
+        };
+        assert_eq!(check("14050471", 1_111_111_111), Ok(Value::Bool(true)));
+        assert_eq!(check("14050471", 1_111_111_141), Ok(Value::Bool(true)));
+        assert_eq!(check("14050471", 1_111_111_171), Ok(Value::Bool(false)));
+        assert_eq!(check("14050471", 59), Ok(Value::Bool(false)));
+    }
+
+    /// `verify_jwt`'s `secret:`, a `SecretText`, checks an HS256 token,
+    /// and a token with neither keys nor a secret is a defect (chunk P10).
+    #[test]
+    fn a_shared_secret_checks_a_token_through_the_runtime() {
+        let token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXIuZXhhbXBsZS5jb20iLCJzdWIiOiJtZW1iZXItNDIiLCJhdWQiOiJjbGluaWMiLCJleHAiOjE3OTIzMTc2MDAsImlhdCI6MTc5MjMxMzk0MH0.hQgXwdqilL7b7BMq-GBfhIqitrZS75ZoKmdreJS0ZV8";
+        let at = crate::Clock::fixed(1_792_314_000_000);
+        let checked = |shared: Value, keys: Value| {
+            crypto_run_at(
+                Op::CryptoVerifyJwt,
+                &[
+                    secret("Jwt", token),
+                    keys,
+                    Value::None,
+                    Value::text("clinic"),
+                    Value::None,
+                    shared,
+                ],
+                at,
+            )
+        };
+        let Ok(Value::Record(claims)) = checked(
+            secret("SecretText", "partner-shared-secret-0123456789abcdef"),
+            Value::None,
+        ) else {
+            panic!("the partner's token");
+        };
+        assert_eq!(claims.get("sub"), Some(&Value::text("member-42")));
+        assert!(matches!(
+            checked(
+                secret("SecretText", "another-partner-secret-0123456789abcdef"),
+                Value::None
+            ),
+            Err(Refused::Broke {
+                rule: RuleKey::InvalidSignature,
+                ..
+            })
+        ));
+        assert!(matches!(
+            checked(Value::None, Value::None),
+            Err(Refused::Fault(jadpo_value::Fault::Shape))
         ));
     }
 

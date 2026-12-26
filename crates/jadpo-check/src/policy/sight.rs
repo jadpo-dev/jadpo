@@ -149,22 +149,39 @@ pub fn sights(
                 }
             }
             for (group, route) in groups.routes() {
-                if !deployable.serves(&group.api) || route.run.generated.is_some() {
+                // A socket the client only listens on runs nothing for a
+                // message (chunk WS2b): only its hooks are run as its
+                // caller.
+                let listens = route.listens();
+                if !deployable.serves(&group.api)
+                    || route
+                        .run
+                        .as_ref()
+                        .is_some_and(|run| run.generated.is_some())
+                {
                     continue;
                 }
-                let run = if route.run.query {
-                    route.run.name.clone()
-                } else {
-                    match crate::graph::declaration_key(&lookup, &route.run.name) {
-                        Some(key) => registry.now_name(&key),
+                let run = match route.run.as_ref() {
+                    None => None,
+                    Some(run) if run.query => Some((run.name.clone(), true)),
+                    Some(run) => match crate::graph::declaration_key(&lookup, &run.name) {
+                        Some(key) => Some((registry.now_name(&key), false)),
                         None => continue,
-                    }
+                    },
                 };
                 let answered = route
                     .settle
                     .as_ref()
                     .is_none_or(|settle| runs(&role, &settle.answer.name, settle.answer.query));
-                if answered && runs(&role, &run, route.run.query) {
+                // A socket's `opened:` and `closed:` run as its caller too.
+                let hooks = route.opened.iter().chain(route.closed.iter()).all(|hook| {
+                    crate::graph::declaration_key(&lookup, &hook.name)
+                        .is_some_and(|key| runs(&role, &registry.now_name(&key), false))
+                });
+                let ran = run
+                    .as_ref()
+                    .map_or(listens, |(run, query)| runs(&role, run, *query));
+                if answered && hooks && ran {
                     sees.insert(route.key.as_str().to_string());
                 }
             }

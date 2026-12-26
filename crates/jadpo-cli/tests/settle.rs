@@ -18,16 +18,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_host_native::Runtime;
 use jadpo_interp::Program;
 use jadpo_runtime::http::{Request, Response, Worker, serve_request};
 use jadpo_runtime::runner::run_deferred;
 use jadpo_runtime::{Executor, SqlValue};
 use jadpo_std::http::PrincipalKind;
-use jadpo_term::Environment;
 use jadpo_test::host::{Harness, Timer};
 use jadpo_value::Value;
+
+use crate::support::cli::Jadpo;
 
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -36,12 +37,7 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
-    if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
-        env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
-    }
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default().dated().test_database().run(cwd, args)
 }
 
 /// The shop, migrated and its record written, or with `routes` in place

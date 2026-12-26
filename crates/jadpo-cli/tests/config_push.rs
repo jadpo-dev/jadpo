@@ -9,10 +9,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use jadpo_cli::config_push::{PushArgs, Setting, Standing, push_with};
-use jadpo_cli::{Output, Session, run};
+use jadpo_cli::{Output, Session};
 use jadpo_term::{Environment, Screen, Style};
 
-use crate::support;
+use crate::support::cli::Jadpo;
 
 /// The values typed in these tests; never printed.
 const REDIS: &str = "rediss://default:s3cr3t-pass@cache.example.test:6380";
@@ -253,10 +253,7 @@ impl Fixture {
 }
 
 fn jadpo(cwd: &Path, env: Environment, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut output = run(&args, &env.with_cwd(cwd));
-    output.stdout = support::without_run_time(&output.stdout);
-    output
+    Jadpo::with(env).without_run_time().run(cwd, args)
 }
 
 fn plain(screen: &Screen) -> String {

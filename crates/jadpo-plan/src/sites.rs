@@ -1150,6 +1150,7 @@ impl Decoder<'_> {
                 | Callee::Webhooks { .. }
                 | Callee::Batch(_)
                 | Callee::Files { .. }
+                | Callee::Matter { .. }
                 | Callee::Pdf { .. }
                 | Callee::Fake { .. }
                 | Callee::GrantDisconnect { .. }
@@ -1159,6 +1160,11 @@ impl Decoder<'_> {
                 | Callee::OperationRequests { .. }
                 | Callee::FixtureFile { .. }
                 | Callee::AdvanceClock
+                | Callee::SocketSend
+                | Callee::SocketClose
+                | Callee::SocketReceived
+                | Callee::ChannelSend { .. }
+                | Callee::ChannelSent { .. }
                 | Callee::Translation(_)
                 | Callee::Escape
                 | Callee::Telemetry(_)

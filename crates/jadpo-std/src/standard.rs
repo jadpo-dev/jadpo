@@ -17,7 +17,7 @@ use crate::read::SqlType;
 use crate::{Builtin, LOCALE, ZONE};
 
 pub mod across;
-pub mod addresses_data;
+pub use jadpo_std_data::addresses as addresses_data;
 pub mod ai;
 pub mod banks;
 pub mod calendar_file;
@@ -27,7 +27,7 @@ mod codes;
 pub mod colour;
 mod contact;
 pub mod documents;
-pub mod emoji_data;
+pub use jadpo_std_data::emoji as emoji_data;
 pub mod events;
 pub mod geo;
 pub mod groups;
@@ -40,13 +40,13 @@ pub mod media;
 pub mod named;
 pub mod opening_hours;
 pub mod pages;
-pub mod person_names_data;
+pub use jadpo_std_data::person_names as person_names_data;
 pub mod phones;
-mod phones_data;
+use jadpo_std_data::phones as phones_data;
 pub mod places;
-mod places_data;
+use jadpo_std_data::places as places_data;
 pub mod postal;
-mod postal_codes_data;
+use jadpo_std_data::postal_codes as postal_codes_data;
 pub mod prices;
 pub mod records;
 pub mod recurrence;
@@ -907,6 +907,9 @@ pub enum Validator {
     SecretText,
     /// Six to eight digits ([`security`], chunk 5.5r3).
     OneTimeCode,
+    /// A Matter device's pairing code, its digits or its QR code's text
+    /// ([`security`], chunk MT3).
+    MatterSetupCode,
     /// A SHA-256 digest's 32 bytes ([`security`], chunk 5.5r3).
     Hash,
     /// An HMAC-SHA-256 tag's 32 bytes ([`security`], chunk 5.5r3).
@@ -979,6 +982,7 @@ impl Validator {
             Validator::TotpSecret => security::is_totp_secret(text),
             Validator::SecretText => security::is_secret_text(text),
             Validator::OneTimeCode => security::is_one_time_code(text),
+            Validator::MatterSetupCode => crate::matter::setup_code::is_setup_code(text),
             // A type built on `Bytes`: its canonical text, its Base64,
             // holding bytes that pass (chunk 5.5r3).
             Validator::Hash | Validator::Hmac | Validator::EncryptedValue => {
@@ -2135,6 +2139,7 @@ pub const STANDARD_TYPES: &[StandardType] = &[
             ("1000 kg", "1,000 kg"),
         ],
     ),
+    security::MATTER_SETUP_CODE_ENTRY,
     records::MODEL_ID_ENTRY,
     // An amount in a currency's minor units (area 19, "Money and
     // payments"): its JSON is the amount and the code, as
@@ -3251,7 +3256,7 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(names, sorted);
-        assert_eq!(names.len(), 260, "the 260 standard types built so far");
+        assert_eq!(names.len(), 261, "the 261 standard types built so far");
     }
 
     #[test]

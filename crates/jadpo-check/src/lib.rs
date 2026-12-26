@@ -23,9 +23,11 @@ pub mod assets;
 pub mod batches;
 pub mod born_names;
 pub mod bot_check;
+mod bucket;
 mod bulk_sends;
 pub mod caches;
 mod case;
+pub mod channels;
 pub mod client_address;
 pub mod completion;
 pub mod config;
@@ -52,11 +54,14 @@ pub mod graph;
 pub mod identity;
 pub mod imports;
 pub mod jadpo_version;
+pub mod kafka;
 mod layout;
 pub mod locales;
 pub mod lookups;
 pub mod mail;
 pub mod mail_health;
+pub mod matter;
+pub mod mqtt;
 mod naming;
 mod not_type;
 mod not_value;
@@ -107,6 +112,7 @@ pub mod types;
 mod usage;
 mod visibility;
 pub mod webhooks;
+pub mod websocket;
 pub mod xml_replies;
 
 pub use failures::{
@@ -189,6 +195,14 @@ pub fn checked(db: &dyn Db, project: Project) -> Checked {
         .collect();
     let mut out = Checked::default();
     for diagnostic in all {
+        // The built-in `Matter` package is Jadpo's, not the app's: it keeps
+        // no app's layout, lock or index, and declares what the
+        // specification names, used or not, `Feature` included (area 19,
+        // "Matter types"). Its generator's test holds it to every other
+        // rule.
+        if builtin_exempt(&diagnostic) {
+            continue;
+        }
         let package = diagnostic
             .primary
             .as_ref()
@@ -204,6 +218,22 @@ pub fn checked(db: &dyn Db, project: Project) -> Checked {
     }
     out.publishers.sort_by(|a, b| a.0.cmp(&b.0));
     out
+}
+
+/// The rules the built-in `Matter` package's files are exempt from: the
+/// app's own layout and package format.
+pub const BUILTIN_EXEMPT: [&str; 4] = [
+    "layout.file_name_mismatch",
+    "layout.unused_declaration",
+    "package.name_taken",
+    "type.standard_clash",
+];
+
+/// Whether `diagnostic` is one of [`BUILTIN_EXEMPT`]'s, in a built-in file.
+fn builtin_exempt(diagnostic: &Diagnostic) -> bool {
+    diagnostic.primary.as_ref().is_some_and(|label| {
+        jadpo_db::is_builtin(&label.span.path) && BUILTIN_EXEMPT.contains(&diagnostic.rule.id)
+    })
 }
 
 fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
@@ -390,6 +420,11 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .iter()
                     .cloned(),
             );
+            out.extend(
+                data::time_series::time_series_problems(db, project, file)
+                    .iter()
+                    .cloned(),
+            );
             out.extend(routes::route_problems(db, project, file).iter().cloned());
             out.extend(tools::tools_problems(db, project, file).iter().cloned());
             out.extend(
@@ -476,6 +511,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .cloned(),
         );
         out.extend(prompts::prompt_problems(db, project).iter().cloned());
+        out.extend(channels::channel_problems(db, project).iter().cloned());
         out.extend(emails::email_problems(db, project).iter().cloned());
         out.extend(documents::problems(db, project).iter().cloned());
         out.extend(assets::asset_problems(db, project).iter().cloned());
@@ -573,6 +609,31 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .iter()
                 .cloned(),
         );
+        out.extend(
+            kafka::kafka_connections(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
+        out.extend(
+            matter::matter_connections(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
+        out.extend(
+            websocket::socket_connections(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
+        out.extend(matter::store_problems(db, project).iter().cloned());
+        out.extend(
+            mqtt::broker_connections(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(types::call_problems(db, project).iter().cloned());
         out.extend(
             deployables::deployable_problems(db, project)
@@ -584,6 +645,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .iter()
                 .cloned(),
         );
+        out.retain(|diagnostic| !builtin_exempt(diagnostic));
         out = declines::answer(db, project, out, syntax.is_empty());
         // A hole is the one error at its place (area 2, "Typed holes"):
         // what else reads the `_` there would only say it isn't a value.
@@ -636,6 +698,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(syntax);
     }
     out.extend(reserved.iter().map(|(_, problem)| problem.clone()));
+    out.extend(naming::matter_names(db, project));
     sort(&mut out);
     out
 }

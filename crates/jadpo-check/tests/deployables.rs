@@ -353,6 +353,81 @@ fn a_cloudflare_queue_is_refused_in_a_native_deployable_that_receives_it() {
     assert_eq!(problems_with(&application(WASM), &[low]), CLEAN);
 }
 
+/// A Kafka topic is read and published to natively only: a Worker that
+/// receives it is refused, naming the alternative (chunk L2g).
+#[test]
+fn a_kafka_topic_is_refused_in_a_worker_that_receives_it() {
+    let topic = "        warehouse: {\n            driver: Driver.kafka\n            brokers: \"localhost:9092\"\n            topic: \"warehouse-events\"\n            group: \"cafe\"\n        }\n";
+    let receiving = "    receiving: {\n        warehouse: {\n            type_at: \"type\"\n            id_at: \"message_id\"\n            events: [StockLow]\n        }\n    }\n";
+    let low = (
+        "domains/cafe/events/stock_low.jadpo",
+        "/// A product is running out.\ntype StockLow = Event {\n    wire_name: \"stock.low\"\n    sku: Text {\n        max_length: 40\n    }\n}\n",
+    );
+    let application = |kiosk: &str| {
+        app(&format!("{receiving}{}", declared(kiosk, NATIVE)), topic).replace(
+            "application {",
+            "use cafe/events { StockLow }\n\napplication {",
+        )
+    };
+    assert_eq!(
+        problems_with(&application(WASM), &[low]),
+        [
+            "app.jadpo deployable.target_unsupported: `kiosk` can't reach `warehouse` on Workers, which keeps no Kafka connection between invocations"
+        ]
+    );
+    assert_eq!(problems_with(&application(NATIVE), &[low]), CLEAN);
+}
+
+/// A device's socket is held natively only: a Worker that reaches it is
+/// refused, naming the alternative (chunk WS4).
+#[test]
+fn a_websocket_is_refused_in_a_worker_that_receives_it() {
+    let hub = "        hub: {\n            driver: Driver.websocket\n            address: \"ws://localhost:9000/events\"\n        }\n";
+    let receiving = "    receiving: {\n        hub: {\n            type_at: \"type\"\n            events: [StockLow]\n        }\n    }\n";
+    let low = (
+        "domains/cafe/events/stock_low.jadpo",
+        "/// A product is running out.\ntype StockLow = Event {\n    wire_name: \"stock.low\"\n    sku: Text {\n        max_length: 40\n    }\n}\n",
+    );
+    let application = |kiosk: &str| {
+        app(&format!("{receiving}{}", declared(kiosk, NATIVE)), hub).replace(
+            "application {",
+            "use cafe/events { StockLow }\n\napplication {",
+        )
+    };
+    assert_eq!(
+        problems_with(&application(WASM), &[low]),
+        [
+            "app.jadpo deployable.target_unsupported: `kiosk` can't reach `hub` on Workers, which holds no socket open between invocations"
+        ]
+    );
+    assert_eq!(problems_with(&application(NATIVE), &[low]), CLEAN);
+}
+
+/// An MQTT session is held natively only: a Worker that reaches the
+/// broker is refused, naming the alternative (chunk WS5).
+#[test]
+fn an_mqtt_broker_is_refused_in_a_worker_that_receives_from_it() {
+    let house = "        house: {\n            driver: Driver.mqtt\n            address: \"mqtt://localhost:1883\"\n            client_id: \"cafe\"\n        }\n";
+    let receiving = "    receiving: {\n        house: {\n            topics: {\n                \"stock/{sku}\": {\n                    events: [StockLow]\n                }\n            }\n        }\n    }\n";
+    let low = (
+        "domains/cafe/events/stock_low.jadpo",
+        "/// A product is running out.\ntype StockLow = Event {\n    sku: Text {\n        max_length: 40\n    }\n}\n",
+    );
+    let application = |kiosk: &str| {
+        app(&format!("{receiving}{}", declared(kiosk, NATIVE)), house).replace(
+            "application {",
+            "use cafe/events { StockLow }\n\napplication {",
+        )
+    };
+    assert_eq!(
+        problems_with(&application(WASM), &[low]),
+        [
+            "app.jadpo deployable.target_unsupported: `kiosk` can't reach `house` on Workers, which holds no session open between invocations"
+        ]
+    );
+    assert_eq!(problems_with(&application(NATIVE), &[low]), CLEAN);
+}
+
 #[test]
 fn a_cloudflare_queue_is_refused_in_a_native_deployable_that_publishes_to_it() {
     let queue = "        partner_queue: {\n            driver: Driver.cloudflare_queues\n            queue: \"stock-events\"\n        }\n";
@@ -773,4 +848,88 @@ fn a_worker_may_keep_files_in_s3_where_it_may_not_on_disk() {
             "app.jadpo deployable.target_unsupported: `office` can't use `sheets` on Workers, which has no disk"
         ]
     );
+}
+
+/// The café's Matter connection, `home`, which the café's domain calls,
+/// and its setting.
+const HOME: &str = "        home: {\n            driver: Driver.matter\n            fabric: config.home_fabric\n            domains: [cafe]\n        }\n";
+
+const HOME_CONFIG: (&str, &str) = (
+    "config.jadpo",
+    "config {\n    /// The fabric's keys.\n    home_fabric: Matter.Fabric\n}\n",
+);
+
+/// An action looking at the fabric's devices, which each note added runs
+/// on the kiosk and, with `nightly`, a schedule on the office.
+fn looking(nightly: bool) -> Vec<(&'static str, &'static str)> {
+    let mut files = vec![
+        HOME_CONFIG,
+        (
+            "domains/cafe/actions/look_devices.jadpo",
+            "use app { home }\n\n/// Looks at the fabric's devices.\naction look_devices() -> Unit {\n    var page: Page<Matter.Device> = home.devices.list()\n}\n",
+        ),
+        (
+            "domains/cafe/subscribers/look_on_note.jadpo",
+            "use cafe/actions { look_devices }\nuse cafe/events { NoteAdded }\n\n/// Looks at the devices when a note is added.\nsubscriber look_on_note {\n    on: NoteAdded\n    run: look_devices()\n}\n",
+        ),
+    ];
+    if nightly {
+        files.push((
+            "domains/cafe/schedules/look_nightly.jadpo",
+            "use cafe/actions { look_devices }\n\n/// Looks at the devices each night.\nschedule look_nightly {\n    every: 1d\n    run: look_devices()\n}\n",
+        ));
+    }
+    files
+}
+
+/// A Worker that calls `home.devices` is refused: the controller runs
+/// natively (area 11, "Where it runs"; chunk MT3).
+#[test]
+fn a_worker_that_calls_the_devices_is_refused() {
+    let more = looking(false);
+    let application = |kiosk: &str| app(&declared(kiosk, NATIVE), HOME);
+    assert_eq!(
+        problems_with(&application(WASM), &more),
+        [
+            "app.jadpo deployable.target_unsupported: `kiosk` can't reach `home` on Workers, which can't reach the devices' network"
+        ]
+    );
+    assert_eq!(problems_with(&application(NATIVE), &more), CLEAN);
+    // The deployable that calls it keeps the connection; the other
+    // doesn't.
+    let reached = reached_connections(&declared(NATIVE, NATIVE), HOME, &more);
+    assert!(reached[0].contains(&"home".to_string()), "{reached:?}");
+    assert!(!reached[1].contains(&"home".to_string()), "{reached:?}");
+}
+
+/// One deployable holds the fabric: a second that reaches it is
+/// refused (`deployable.matter_shared`).
+#[test]
+fn one_deployable_reaches_the_fabric() {
+    let application = app(&declared(NATIVE, NATIVE), HOME);
+    assert_eq!(
+        problems_with(&application, &looking(true)),
+        [
+            "app.jadpo deployable.matter_shared: `kiosk` and `office` both reach `home`, whose fabric one deployable holds"
+        ]
+    );
+}
+
+/// The connections each deployable reaches, by name, with `more` files.
+fn reached_connections(
+    deployables: &str,
+    connections: &str,
+    more: &[(&str, &str)],
+) -> Vec<Vec<String>> {
+    let db = Database::default();
+    let application = app(deployables, connections);
+    let mut files: Vec<(&str, &str)> = vec![("app.jadpo", application.as_str())];
+    files.extend_from_slice(CAFE);
+    files.retain(|(path, _)| !more.iter().any(|(again, _)| again == path));
+    files.extend_from_slice(more);
+    let project = support::project(&db, Layout::Project, &files);
+    jadpo_check::deployables::reaches(&db, project)
+        .iter()
+        .map(|reached| reached.connections.keys().cloned().collect())
+        .collect()
 }

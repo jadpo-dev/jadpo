@@ -251,6 +251,33 @@ pub trait Database {
             }
         })
     }
+
+    /// Takes the lock `key` for as long as what it gives is kept: on
+    /// PostgreSQL an advisory lock on a session of its own, released when
+    /// that session ends, so a server that is lost lets go of it (area 11,
+    /// "The WebSocket driver"; chunk WS4). `None` while another session
+    /// holds it. A store that keeps no such locks, a test's, holds each at
+    /// once.
+    fn hold(&self, key: i64) -> LocalFuture<'_, Result<Option<Box<dyn HeldLock>>, StoreError>> {
+        let _ = key;
+        Box::pin(async { Ok(Some(Box::new(HeldHere) as Box<dyn HeldLock>)) })
+    }
+}
+
+/// A lock [`Database::hold`] took, let go of when it is dropped.
+pub trait HeldLock {
+    /// Whether it is still held: on PostgreSQL, whether its session is
+    /// still open, since the lock ends with it.
+    fn still_held(&self) -> LocalFuture<'_, bool>;
+}
+
+/// A lock a store that keeps none holds: always.
+struct HeldHere;
+
+impl HeldLock for HeldHere {
+    fn still_held(&self) -> LocalFuture<'_, bool> {
+        Box::pin(async { true })
+    }
 }
 
 /// An event an action emitted, waiting in its outbox until the action
@@ -839,6 +866,49 @@ pub trait Host {
         let _ = connection;
         None
     }
+
+    /// The consumer of the Kafka connection `connection`, a member of its
+    /// consumer group kept between ticks (area 11, "The Kafka driver";
+    /// chunk L2g): a native host's driver, or a test's. `None` on a host
+    /// that reads no topic, as `jadpo dev`'s.
+    fn consumer(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::receiving::Consumer>> {
+        let _ = connection;
+        None
+    }
+
+    /// The controller of the Matter connection `connection` (area 11,
+    /// "Where it runs"; chunk MT1): a native host's, which holds the
+    /// fabric when this server has its lock. `None` on a host that runs
+    /// none, as a test's, whose fabric is simulated, or a Worker's.
+    fn matter(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::fabric::Controller>> {
+        let _ = connection;
+        None
+    }
+
+    /// The socket of the WebSocket connection `connection` (area 11, "The
+    /// WebSocket driver"; chunk WS4): a native host's driver, or a test's.
+    /// `None` on a host that holds no socket, as `jadpo dev`'s.
+    fn socket(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::sockets::Socket>> {
+        let _ = connection;
+        None
+    }
+
+    /// Hands on what an action sent to channels, once it has committed
+    /// (area 7, "Where it runs"; chunk WS3): on Workers, each message to
+    /// the Durable Object holding its channel's key, in `waitUntil`. A host
+    /// whose sockets hear the events store's `NOTIFY`, as a native
+    /// server's do, does nothing here.
+    fn channel_sent(&self, sent: &[crate::channel::Sent]) {
+        let _ = sent;
+    }
+
+    /// The session of the MQTT connection `connection` (area 11, "The MQTT
+    /// driver"; chunk WS5): a native host's driver, or a test's. `None` on
+    /// a host that holds no session, as `jadpo dev`'s.
+    fn broker(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::brokers::Broker>> {
+        let _ = connection;
+        None
+    }
 }
 
 /// A host borrowed is the host: what a wrapper such as
@@ -970,6 +1040,26 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn records(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::redis::Records>> {
         (**self).records(connection)
+    }
+
+    fn consumer(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::receiving::Consumer>> {
+        (**self).consumer(connection)
+    }
+
+    fn matter(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::fabric::Controller>> {
+        (**self).matter(connection)
+    }
+
+    fn socket(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::sockets::Socket>> {
+        (**self).socket(connection)
+    }
+
+    fn channel_sent(&self, sent: &[crate::channel::Sent]) {
+        (**self).channel_sent(sent);
+    }
+
+    fn broker(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::brokers::Broker>> {
+        (**self).broker(connection)
     }
 }
 
