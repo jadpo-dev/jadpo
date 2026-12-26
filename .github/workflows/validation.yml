@@ -293,11 +293,20 @@ jobs:
           done
           cat "$RUNNER_TEMP/postgres.log"
           exit 1
+      # Beside the run, one line a minute of the runner's memory, swap and
+      # disk and its three largest processes, so a runner that runs out of
+      # either and is shut down shows which in the step's log.
       - name: The corpus compiled, its tests interpreted and compiled
         env:
           JADPO_TEST_DATABASE_URL: postgresql://jadpo:jadpo@127.0.0.1:5432/postgres
           JADPO_TEST_REDIS_URL: redis://127.0.0.1:6379
-        run: python3 tools/verify.py --group compiled
+        run: |
+          (while sleep 60; do
+            echo "runner: $(free -m | awk '/^Mem:/ {print "memory " $3 " of " $2 " MB used, " $7 " available;"} /^Swap:/ {print "swap " $3 " of " $2 " MB;"}' | tr '\n' ' ')$(df -h / | awk 'NR == 2 {print "disk " $3 " of " $2 " used, " $4 " free;"}') largest: $(ps -eo rss=,comm= --sort=-rss | head -3 | awk '{printf "%s %d MB, ", $2, $1 / 1024}')"
+          done) &
+          logger=$!
+          trap 'kill "$logger"' EXIT
+          python3 tools/verify.py --group compiled
       # The projects the step wrote into target/tmp/ hold folders called
       # `tests`, which the cache action takes for cargo's own and fails to
       # clean, with an error for each; nothing needs them again.

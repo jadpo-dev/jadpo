@@ -5624,7 +5624,9 @@ writes a cargo workspace into `build/rust/`
 (`jadpo_codegen::deployable::workspace`): the program's crate as
 `generate` writes it (`jadpo-program`), a binary package
 (`jadpo-deployable`) whose binary is named after the deployable and
-depends on it and on `jadpo-host-native` without the `testing` feature,
+depends on it and on `jadpo-host-native` without the `testing` feature
+(with its `matter` feature only when the plan keeps the Matter
+connection, so no other deployable compiles rs-matter),
 the toolchain file and the runtime crates' `Cargo.lock` this Jadpo
 pins. Its `main` is one call, `jadpo_host_native::deployable::run`,
 given the program, the build stamp and each store's migrations (their
@@ -7284,6 +7286,11 @@ the lock every five seconds; while another server holds it,
 `jadpo dev` runs the same, or an empty stand-in while no fabric is set;
 `jadpo matter fabric show` asks the server over a socket of its own
 (`jadpo_host_native::matter::listen`, on `control::Control::answering`).
+All of that is behind `jadpo-host-native`'s `matter` feature, which `jadpo`
+itself is built with and `jadpo build` turns on only for a deployable whose
+plan keeps the connection; built without it, the host's `matter` module is
+`matter_absent.rs`, which holds no fabric and stops a start whose plan does
+keep one (`matter_unbuilt`).
 
 **Device attestation and the trust store** (area 11, "Attestation" and
 "The trust store"). `jadpo_matter::attestation::verify` takes what a

@@ -194,6 +194,14 @@ pub fn workspace(plan: &Plan, deployable: &Deployable<'_>) -> Result<Generated, 
     let program = program_package(deployable.name);
     match deployable.host {
         Host::Native => {
+            // Matter's controller only where the plan keeps the Matter
+            // connection (area 11, "Where it runs"): rs-matter is the
+            // largest thing a deployable could compile.
+            let matter = if jadpo_std::connections::matter(&plan.runtime().connections).is_some() {
+                ", features = [\"matter\"]"
+            } else {
+                ""
+            };
             files.insert(
                 "deployable/Cargo.toml".to_string(),
                 format!(
@@ -210,7 +218,7 @@ pub fn workspace(plan: &Plan, deployable: &Deployable<'_>) -> Result<Generated, 
                      \n\
                      [dependencies]\n\
                      {PROGRAM} = {{ path = \"../program\", package = \"{program}\" }}\n\
-                     jadpo-host-native = {{ path = \"{runtime}/jadpo-host-native\" }}\n",
+                     jadpo-host-native = {{ path = \"{runtime}/jadpo-host-native\"{matter} }}\n",
                     name = deployable.name,
                 )
                 .into_bytes(),

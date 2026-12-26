@@ -17,8 +17,13 @@ use jadpo_plan::Plan;
 use jadpo_std::RuntimePlan;
 
 fn plan() -> Plan {
+    plan_of(&[("app.jadpo", "application {}\n")])
+}
+
+/// The plan of the project holding `files`, which checks but for its
+/// migrations, which a deployable's workspace is written without.
+fn plan_of(files: &[(&str, &str)]) -> Plan {
     let db = Database::default();
-    let files = [("app.jadpo", "application {}\n")];
     let inputs: Vec<File> = files
         .iter()
         .map(|(path, text)| File::new(&db, path.to_string(), text.to_string()))
@@ -35,6 +40,7 @@ fn plan() -> Plan {
         .iter()
         .filter(|diagnostic| jadpo_check::blocks_running(diagnostic))
         .map(|diagnostic| format!("{}: {}", diagnostic.rule.id, diagnostic.message))
+        .filter(|problem| !problem.starts_with("migration."))
         .collect();
     assert!(problems.is_empty(), "{problems:#?}");
     Plan::build(&db, project)
@@ -157,6 +163,44 @@ fn a_deployable_is_its_program_and_a_binary_named_after_it() {
     assert_eq!(
         workspace(&plan, &deployable(&stores)).expect("written"),
         generated
+    );
+}
+
+/// Matter's controller is built only into a deployable whose plan keeps
+/// the Matter connection (area 11, "Where it runs"): the native host's
+/// `matter` feature, so a deployable that never reaches Matter doesn't
+/// compile rs-matter.
+#[test]
+fn only_a_deployable_reaching_matter_builds_its_controller() {
+    let stores = BTreeMap::new();
+    let plain = workspace(&plan(), &deployable(&stores)).expect("written");
+    let binary = text(&plain.files, "deployable/Cargo.toml");
+    assert!(!binary.contains("matter"), "{binary}");
+    let matter = plan_of(&[
+        (
+            "app.jadpo",
+            "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n        home: {\n            driver: Driver.matter\n            fabric: config.home_fabric\n        }\n    }\n    events: {\n        store: main\n    }\n}\n",
+        ),
+        (
+            "config.jadpo",
+            "config {\n    /// The fabric's keys.\n    home_fabric: Matter.Fabric\n}\n",
+        ),
+        (
+            "domains/lighting/entities/lamp.jadpo",
+            "/// A lamp.\nentity Lamp {\n    id: Uuid\n    on: Bool\n\n    policy: {\n        read: [Access.authenticated]\n    }\n}\n",
+        ),
+    ]);
+    assert!(
+        jadpo_std::connections::matter(&matter.runtime().connections).is_some(),
+        "the plan keeps `home`"
+    );
+    let reaching = workspace(&matter, &deployable(&stores)).expect("written");
+    let binary = text(&reaching.files, "deployable/Cargo.toml");
+    assert!(
+        binary.contains(
+            "jadpo-host-native = { path = \"/opt/jadpo/crates/jadpo-host-native\", features = [\"matter\"] }"
+        ),
+        "{binary}"
     );
 }
 
