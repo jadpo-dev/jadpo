@@ -69,6 +69,11 @@ pub enum Fact {
     /// F3): the invitation entity's name. It deletes one record behind its
     /// token, never the entity's `delete:`.
     Redeems(String),
+    /// `later.run`, by the action it runs, or `later.cancel` with none
+    /// (area 12, "Running an action later"; chunk SC1): kept with the
+    /// action's writes, where its events are kept, the run its own, as the
+    /// system, never the action's.
+    Later(Option<Key>),
 }
 
 /// A batch an action starts, without positions.
@@ -176,6 +181,7 @@ pub fn fact_of(node: &Node) -> Option<Fact> {
             Callee::Webhooks { entity, op } => Fact::Webhooks(entity.name().to_string(), *op),
             Callee::Batch(op @ (BatchOp::Status | BatchOp::Cancel)) => Fact::Runs(*op),
             Callee::ChannelSend { channel } => Fact::Sends(channel.clone()),
+            Callee::Later { action, .. } => Fact::Later(action.clone()),
             _ => return None,
         },
         Expr::Write {

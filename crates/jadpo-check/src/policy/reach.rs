@@ -206,6 +206,9 @@ pub fn acts_of<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> BTree
                 | Fact::Sends(_)
                 | Fact::Batch(_)
                 | Fact::Runs(_)
+                // A later run is the system's, checked where it is asked
+                // for (chunk SC1).
+                | Fact::Later(_)
                 // A lookup is behind the action's own line, never the
                 // entity's `read:` (chunk 10.13b), which
                 // `policy.lookup_unchecked` holds it to.
@@ -1131,6 +1134,40 @@ pub fn system_refused(db: &dyn Db, project: Project, run: &str) -> Option<System
             Act::Queries(query) => listed_query(access, query),
             _ => None,
         })
+    })
+}
+
+/// What refuses the system `entity`'s own read, which a schedule over its
+/// records makes at every tick (area 12, "At times kept in records"; chunk
+/// SC1), when its `read:` doesn't let the system in.
+pub fn system_refused_read(db: &dyn Db, project: Project, entity: &str) -> Option<SystemRefused> {
+    let access = &Policies::new(db, project);
+    let grants = access
+        .entity(entity)
+        .map(|policy| policy.grants(Effect::Read).to_vec())
+        .unwrap_or_default();
+    let lets = access.reaching(&grants);
+    if lets.contains(&Grant::System) {
+        return None;
+    }
+    let entity = entity.to_string();
+    Some(if lets.contains(&Grant::Public) {
+        SystemRefused::PublicEntity {
+            entity,
+            effect: Effect::Read,
+        }
+    } else if lets.is_empty() {
+        SystemRefused::Ungranted {
+            entity,
+            effect: Effect::Read,
+            line: None,
+        }
+    } else {
+        SystemRefused::People {
+            entity,
+            effect: Effect::Read,
+            by: None,
+        }
     })
 }
 

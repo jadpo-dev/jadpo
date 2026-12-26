@@ -39,6 +39,24 @@ pub struct EventsPlan {
     /// "Channels"; chunk WS2).
     #[serde(default)]
     pub channels: crate::channel::ChannelsPlan,
+    /// Each action a `later.run` runs (area 12, "Running an action later";
+    /// chunk SC1): each has a subscriber hearing its [`LaterPlan::event`].
+    #[serde(default)]
+    pub later: Vec<LaterPlan>,
+}
+
+/// What a later run's identity key starts with: `later home.end_boost`, its
+/// event's and its subscriber's (chunk SC1).
+pub const LATER_PREFIX: &str = "later ";
+
+/// An action a `later.run` runs (area 12, "Running an action later"; chunk
+/// SC1): the event key its runs are kept under, and each of its
+/// parameters' names with the number of its type in the JSON table, which
+/// the arguments saved with a run are read with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LaterPlan {
+    pub event: String,
+    pub params: Vec<(String, u32)>,
 }
 
 impl EventsPlan {
@@ -313,7 +331,7 @@ pub enum Repeat {
 }
 
 /// Where a delivery's tenant comes from (area 9, "Background work").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TenantFrom {
     /// The application has no tenant: nothing limits the system.
     Untenanted,

@@ -317,7 +317,7 @@ pub(crate) fn invoke<'a, 'p: 'a>(
 
 /// A test's run of a schedule (area 13, "Kinds of test"; chunk 6.2c):
 /// its action, `action`, called with nothing as the system with no tenant,
-/// as the tick runs it, at the test's clock, which stays fixed through
+/// or over records once for each record, as the tick runs it, at the test's clock, which stays fixed through
 /// the run; what it emits is left as any step's is. It gives nothing, and
 /// fails as its action fails.
 async fn schedule(
@@ -327,6 +327,17 @@ async fn schedule(
     at: u32,
     caught: bool,
 ) -> Result<Value, Stop> {
+    // Over records, once for each record, in the order of their ids, as
+    // the system limited to its tenant (chunk SC1).
+    if let Some(calls) = jadpo_runtime::schedules::test_records(ctx, action, at).await {
+        for (args, as_record) in calls.map_err(Stop::Fault)? {
+            let saved = jadpo_runtime::schedules::test_run_as(ctx, as_record);
+            let result = invoke(program, ctx, action, args, at, caught).await;
+            jadpo_runtime::schedules::test_run_ended(ctx, saved);
+            result?;
+        }
+        return Ok(Value::Unit);
+    }
     let saved = jadpo_runtime::schedules::test_run(ctx);
     let result = invoke(program, ctx, action, Vec::new(), at, caught).await;
     jadpo_runtime::schedules::test_run_ended(ctx, saved);

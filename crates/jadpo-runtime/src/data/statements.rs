@@ -862,6 +862,17 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::schedules::SETTLED_FOUND.to_string(),
         ),
         ("schedules::SKIP", crate::schedules::SKIP.to_string()),
+        (
+            "schedules::records::RETIME",
+            crate::schedules::records::RETIME.to_string(),
+        ),
+        (
+            "schedules::records::LOST",
+            crate::schedules::records::LOST.to_string(),
+        ),
+        ("later::WITHDRAW", crate::later::WITHDRAW.to_string()),
+        ("later::FORGET", crate::later::FORGET.to_string()),
+        ("later::KEEP", crate::later::KEEP.to_string()),
         ("schedules::TICKED", crate::schedules::TICKED.to_string()),
         (
             "schedules::watch::CLAIM_NOW",

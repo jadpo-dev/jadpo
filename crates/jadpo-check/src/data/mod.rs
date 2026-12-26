@@ -3985,7 +3985,8 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
     let databases = connections(db, project);
     let emitting = crate::events::emitting(db, project);
     let cancelling = crate::types::cancelling(db, project);
-    for action in emitting.keys().chain(cancelling.iter()) {
+    let later = crate::later::calling(db, project);
+    for action in emitting.keys().chain(cancelling.iter()).chain(later.iter()) {
         if let Some(store) = crate::events::outbox_store(db, project, action)
             && databases
                 .kind(&store)
@@ -4005,6 +4006,18 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             store
                 .tables
                 .insert(system.table.to_string(), columns::system_table(system));
+        }
+    }
+    // The keys later runs wait under, beside the store each asking action
+    // keeps its events in (area 12, "Running an action later"; chunk SC1).
+    for action in later {
+        if let Some(store) = crate::events::outbox_store(db, project, action)
+            && let Some(found) = schema.stores.get_mut(&store)
+        {
+            found.tables.insert(
+                system::LATER.table.to_string(),
+                columns::system_table(&system::LATER),
+            );
         }
     }
     // A channel's message too long for `NOTIFY` is kept beside the store

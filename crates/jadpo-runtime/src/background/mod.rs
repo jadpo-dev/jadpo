@@ -10,6 +10,7 @@ pub mod deliveries;
 pub mod devices;
 pub mod fabric;
 pub mod instance;
+pub mod later;
 pub mod lease;
 pub mod outbox;
 pub mod polls;

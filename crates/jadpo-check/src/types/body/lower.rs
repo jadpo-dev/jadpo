@@ -1689,6 +1689,21 @@ impl Lower<'_> {
                 None => Callee::Unknown,
             },
             Reach::Batch(op) => Callee::Batch(*op),
+            Reach::Later(None) => Callee::Later {
+                action: None,
+                keyed: true,
+            },
+            Reach::Later(Some(action)) => match self.type_key(action) {
+                Some(action) => Callee::Later {
+                    action: Some(action),
+                    keyed: self
+                        .facts
+                        .slots
+                        .get(&key)
+                        .is_some_and(|slots| slots.contains(&Some(1))),
+                },
+                None => Callee::Unknown,
+            },
             Reach::Files(connection, op) => Callee::Files {
                 connection: connection.clone(),
                 op: *op,
@@ -1861,6 +1876,31 @@ impl Lower<'_> {
                         *place = lowered;
                     }
                 }
+                args
+            }
+            // `later.run`'s delay and key, then the arguments of the call its
+            // `run:` writes, which isn't made: they are saved with the run
+            // (area 12, "Running an action later"; chunk SC1).
+            (Reach::Later(Some(_)), Some(slots)) => {
+                let (mut after, mut key, mut given) = (None, None, Vec::new());
+                for (arg, slot) in arguments.iter().zip(slots) {
+                    let Some(value) = arg.expr() else { continue };
+                    match slot {
+                        Some(0) => after = Some(self.expr(&value)),
+                        Some(1) => key = Some(self.expr(&value)),
+                        Some(_) => {
+                            if let Expr::CallExpr(inner) = &value {
+                                for arg in inner.arg_list().iter().flat_map(ast::ArgList::args) {
+                                    given.push(arg.expr().map(|value| self.expr(&value)));
+                                }
+                            }
+                        }
+                        None => self.scan(value.syntax()),
+                    }
+                }
+                let mut args = vec![after];
+                args.extend(key.map(Some));
+                args.extend(given);
                 args
             }
             // `documents.html`'s document, then its `locale:` (area 16,
@@ -2178,6 +2218,7 @@ impl Lower<'_> {
             | Reach::Session(_)
             | Reach::Webhooks { .. }
             | Reach::Batch(_)
+            | Reach::Later(_)
             | Reach::Files(..)
             | Reach::Devices(..)
             | Reach::Provider { .. }

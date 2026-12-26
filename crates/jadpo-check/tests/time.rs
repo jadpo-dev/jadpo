@@ -20,7 +20,7 @@ fn check(source: &str) -> Vec<String> {
 fn instants_move_by_durations_and_keep_their_type() {
     assert_eq!(
         check(
-            "function earlier(due: DueAt, notice: Notice) -> DueAt {\n    return due - notice\n}\n\nfunction later(due: DueAt, notice: Notice) -> DueAt {\n    return notice + due\n}\n\nfunction gap(a: DueAt, b: DueAt) -> Timeout {\n    return Timeout(b - a + 5m)\n}\n"
+            "function earlier(due: DueAt, notice: Notice) -> DueAt {\n    return due - notice\n}\n\nfunction after_notice(due: DueAt, notice: Notice) -> DueAt {\n    return notice + due\n}\n\nfunction gap(a: DueAt, b: DueAt) -> Timeout {\n    return Timeout(b - a + 5m)\n}\n"
         ),
         Vec::<String>::new()
     );
