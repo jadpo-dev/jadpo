@@ -1,6 +1,7 @@
 use market/entities { Stall }
-use market/types { ListStalls, NewStall, SheetUpload, StallView }
-use market/actions { close_stall, keep_sheet, open_stall, sheet_slot }
+use market/types { ListStalls, NewStall, SheetUpload, StallView, StockChange, StockCount }
+use market/actions { close_stall, count_stock, keep_sheet, open_stall, sheet_slot }
+use market/channels { StockChanges }
 use market/queries { stall_by_id, stalls_page }
 
 /// The hall's stalls.
@@ -51,5 +52,15 @@ routes Stalls {
         confirm: Confirmation.passkey
         status: SuccessStatus.no_content
         run: close_stall(stall_id)
+    }
+
+    /// A stall's till: it sends each count, and hears every count of the
+    /// stall's stock.
+    WEBSOCKET /{stall_id: Stall.id}/live {
+        authentication: RouteAuthentication.none
+        input: StockCount
+        output: StockChange
+        subscribe: StockChanges(stall_id)
+        run: count_stock(stall_id, input)
     }
 }

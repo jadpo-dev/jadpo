@@ -194,6 +194,7 @@ pub fn file_loading(db: &dyn Db, project: Project, file: File) -> BTreeMap<Key, 
                 | Fact::Session(_)
                 | Fact::Webhooks(..)
                 | Fact::Emits(_)
+                | Fact::Sends(_)
                 | Fact::Batch(_)
                 | Fact::Runs(_)
                 | Fact::Uploads(_)
@@ -262,7 +263,7 @@ fn records_held(
                     }
                     any
                 }
-                Some(Def::Scalar { .. } | Def::Format { .. }) | None => false,
+                Some(Def::Scalar { .. } | Def::Format { .. } | Def::Channel) | None => false,
             }
         }
         Ty::List(inner) | Ty::Set(inner) | Ty::Nullable(inner) => {

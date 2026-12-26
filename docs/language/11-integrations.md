@@ -55,10 +55,12 @@ it in `app.jadpo`.
 | The surface | `surface.jadpo_record`, generated and readable, pointing at each file; `jadpo package show` |
 | Connecting | `connections:` in `app.jadpo`; built-in drivers are configured there, never packaged |
 | Calling | `couriers.bookings.create(request)` and package actions such as `stripe.start_subscription(...)`, from actions only, failures mapped at the call |
-| Decoding | The package declares how values are written on the wire; the runtime decodes; the app translates |
+| [Decoding](#decoding) | The package declares how values are written on the wire; the runtime decodes; the app translates |
+| [Quantities and money sent as bare numbers](#quantities-and-money-sent-as-bare-numbers) | A quantity as a number in the unit `unit:` names; money as a decimal number of major units, never rounded |
 | Package code | No state; package actions call only their own API; events only about the outside world; polls |
 | Several calls in order | Each step recorded before it is sent, replayed on a rerun, stopped as `diverged` on any difference |
 | Receiving | Webhooks, replies, handshakes and queues, each arriving as an event |
+| [Matter devices](#matter-devices) ○ not built | A Matter controller built in: devices paired from a code, commanded from actions, their reports arriving as events; Thread through a border router or a radio of Jadpo's own |
 | [Acting for each user](#oauth-grants) ▲ partly | OAuth grants owned by one of the app's records; `on_behalf_of:` on every call |
 | Capabilities | Only jobs Jadpo itself does, each whole (email, files, search and the rest); the provider chosen in `app.jadpo` |
 | Development | Provider calls faked by default, let through to the sandbox by name, every call logged |
@@ -283,7 +285,7 @@ config {
 | **Package** | Jadpo source shared between apps, laid out as `shared/` is. A *library package* holds types, failures and pure functions (`Postcodes.uk.parse`); a *provider package* describes one outside API: its operations, types, failures, webhook events and how it is reached ([Kinds of package](#kinds-of-package), [The package format](#the-package-format)) | `packages/<name>/<version>/` when installed; the app's own in `shared/providers/` | Compiled into the app and run in its process. A package is never a process, a container or native code of its own |
 | **Provider** | The outside API a provider package describes: Stripe, a courier, another Jadpo app. The package's `provider.jadpo` says how it is reached | Nowhere in the app: it is the other end of the call | Wherever its owner runs it: on the internet (`hosts:`), or at an address a setting gives (`host:` on the connection) |
 | **Connection** | One named entry in `connections:` in `app.jadpo`: a built-in driver (`driver: Driver.x`) or a provider package (`package: X.vN`), with its settings, its credential and the domains whose actions may call it. One connection is one resource: a database, a store of files, one account at a provider ([Connecting in `app.jadpo`](#connecting-in-appjadpo)) | `app.jadpo`, its values read from `config.jadpo` settings | Opened by the runtime, inside the app |
-| **Driver** | Native code in Jadpo's runtime that speaks one protocol: PostgreSQL, SMTP, the disk, Cloudflare Queues, OpenAI-compatible model servers, OpenID Connect, GitHub's sign-in, S3, Redis. Drivers arrive only with a Jadpo release, never in a package ([No presets, no dependencies](#no-presets-no-dependencies)) | `driver:` on a connection | Inside the app, talking to a server the operator runs |
+| **Driver** | Native code in Jadpo's runtime that speaks one protocol: PostgreSQL, SMTP, the disk, Cloudflare Queues, Kafka, OpenAI-compatible model servers, OpenID Connect, GitHub's sign-in, S3, Redis. Drivers arrive only with a Jadpo release, never in a package ([No presets, no dependencies](#no-presets-no-dependencies)) | `driver:` on a connection | Inside the app, talking to a server the operator runs |
 | **Capability** | A job Jadpo itself does, with one API in app code whatever fills it: `database`, `email`, `files`, `ai` and the rest. One connection fills it: a driver, or a provider package whose `provides/<capability>.jadpo` maps the job onto its operations ([Capabilities](#capabilities)) | Chosen in `app.jadpo`: `email: { connection: mail }`, `store: sheets` on a `File` field | Wherever the connection that fills it runs |
 | **Built-in service** | A backend feature Jadpo provides, so the app installs nothing: feature flags, rate limits, files, email, audit, search ([Built-in services](16-built-in-services.md)). Email, files and search do their outside work through a capability; flags, rate limits and audit keep their state in the app's own stores | Where [Built-in services](16-built-in-services.md) says: `flags.jadpo`, `rate_limit:`, `type X = EmailMessage`, `File` fields | Inside the app's runtime. It is a feature, not a process or a container |
 
@@ -3857,9 +3859,10 @@ public type Parcel = Object {
 <!-- topic: decoding -->
 
 Providers often send values in odd forms: a date as Unix seconds, a
-number as text, money as a whole number of pence. Decoding turns these
-into proper typed values, so your code only ever sees an `Instant`, a
-`Decimal` or `Money`. The package declares how each value is written on
+number as text, money as a whole number of pence, a temperature as a bare
+number of degrees. Decoding turns these into proper typed values, so your
+code only ever sees an `Instant`, a `Decimal`, `Money` or a
+`Temperature`. The package declares how each value is written on
 the wire, and the runtime decodes it.
 
 Decoding is one of two kinds of conversion. To tell which one you need,
@@ -3919,7 +3922,7 @@ public resource tracking {
 
 | Written | On | Means |
 |---|---|---|
-| `wire: Wire.x` | A field | One of the built-in encodings: Unix seconds and milliseconds, ISO dates, numbers as text, joined lists, base64, JSON inside a string, money in minor units. A fixed list extended by Jadpo releases |
+| `wire: Wire.x` | A field | One of the built-in encodings: Unix seconds and milliseconds, ISO dates, numbers as text, a quantity as a number in a named unit, money in minor or major units, durations as seconds, percentages as numbers, joined lists, base64, JSON inside a string. A fixed list extended by Jadpo releases |
 | `decode:` and `encode:` | A field | A pure function pair from the package's own `libraries/`, for anything else; checked to round-trip at publish |
 | `wire_output:` and `decode:` | An operation | The response as sent, and a pure function turning it into `output:`; run over every recorded response at publish |
 | `output: Bytes` | An operation | The answer's whole body is the value, whatever it holds, as a provider that answers with a file sends it: a PDF, an image ([An answer read whole](#an-answer-read-whole)) |
@@ -4050,21 +4053,196 @@ and `part_of_day: SlotWindow.after_noon`, and `{"ok": false, "error": {"code":
 
 ### The built-in encodings: `wire:`
 
-A field names one of these eleven built-in encodings with `wire:`:
+A field names one of these sixteen built-in encodings with `wire:`:
 
 | `wire:` | On a field of | The provider sends |
 |---|---|---|
-| `Wire.unix_seconds` | `Instant` | A whole number of seconds since 1970: `1792400400` |
+| `Wire.unix_seconds` | `Instant` | A number of seconds since 1970: `1792400400`, or `1792400400.25` with a fraction; written whole |
 | `Wire.unix_milliseconds` | `Instant` | A whole number of milliseconds since 1970 |
 | `Wire.iso_8601` | `Instant` | ISO 8601 text with any offset from UTC, `"2026-10-19T10:00:00+01:00"`; written in UTC |
 | `Wire.day_month_year` | `CalendarDate` | `"19/10/2026"` |
+| `Wire.hours_minutes` | `LocalTime` | `"07:30"`, a time to the minute |
+| `Wire.seconds` | `Duration` | A number of seconds: `3600`, `1.5` |
+| `Wire.milliseconds` | `Duration` | A whole number of milliseconds: `250` |
 | `Wire.text` | `Int`, `Decimal` | The number as text: `"3"`, `"2.50"` |
 | `Wire.number` | `Int`, `Decimal` | A JSON number, every place written kept: `2.50` |
+| `Wire.number` or `Wire.text`, with `unit:` | A quantity | The number in the unit `unit:` names, as a JSON number or as text: `21.5` for `unit: TemperatureUnit.celsius` ([A quantity in a named unit](#a-quantity-in-a-named-unit-unit)) |
+| `Wire.number` or `Wire.text` | `Money` whose type fixes its `currency:` | The amount in major units, as a JSON number or as text: `12.50`, `"12.50"` ([Money in major units](#money-in-major-units)) |
+| `Wire.number` or `Wire.text` | `Bool` | `1` or `0`; `"true"` or `"false"` in any case, written in lower case |
+| `Wire.percent` | `Percentage` | A JSON number of percent: `85` is 85% |
+| `Wire.decimal_fraction` | `Percentage` | A JSON number of the fraction: `0.85` is 85% |
 | `Wire.comma_separated` | A list of text, numbers or an enum's plain variants | One text, joined by commas: `"fragile,heavy"` |
 | `Wire.base64` | `Text` | The Base64 of its UTF-8 |
 | `Wire.json_text` | Anything | Its JSON, inside a string |
 | `Wire.minor_units` | `Money` whose type fixes its `currency:` | A whole number of the currency's minor units: `1250` |
 | `Wire.xml_text` | One value, in a reply its provider takes as XML | The value as its element's text rather than an attribute ([Replies in XML](#replies-in-xml)) |
+
+Devices and many services send readings as bare numbers. A thermostat
+that reports `{"ts": 1792400400.25, "temp_c": 21.5, "heating": 1,
+"battery": 85}` is read with no code of the package's own:
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/room_reading.jadpo
+/// What a thermostat reports about its room.
+public type RoomReading = Object {
+    taken_at: Instant {
+        wire: Wire.unix_seconds
+        wire_name: "ts"
+    }
+    temperature: RoomTemperature {
+        wire: Wire.number
+        unit: TemperatureUnit.celsius
+        wire_name: "temp_c"
+    }
+    heating: Bool {
+        wire: Wire.number
+    }
+    battery: BatteryLevel {
+        wire: Wire.percent
+    }
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/room_temperature.jadpo
+/// A room's temperature, as far as a thermostat can read it.
+public type RoomTemperature = Temperature {
+    min: -20degC
+    max: 50degC
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/battery_level.jadpo
+/// How much charge a thermostat's battery has left.
+public type BatteryLevel = Percentage {
+    min: 0%
+    max: 100%
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/recordings/rooms.latest.json
+{
+  "ts": 1792400400.25,
+  "temp_c": 21.5,
+  "heating": 1,
+  "battery": 85
+}
+```
+
+```jadpo check project=wr1-readings file=domains/home/actions/reading_of.jadpo hidden
+use app { heating }
+use shared/providers/acme_heating
+
+/// What a room's thermostat last read.
+action reading_of(room_name: AcmeHeating.RoomRef) -> AcmeHeating.RoomReading {
+    return heating.rooms.latest(
+        AcmeHeating.RoomLookup {
+            room_name: room_name
+        }
+    )
+}
+```
+
+```jadpo check project=wr1-readings file=domains/home/actions/reading_of.test.jadpo hidden
+use app { heating }
+use shared/providers/acme_heating
+
+test "a reading comes back in its own units" {
+    fakes: {
+        heating.rooms.latest: [
+            AcmeHeating.RoomReading {
+                taken_at: "2026-10-19T09:00:00.250Z"
+                temperature: 70.1degF
+                heating: true
+                battery: 85%
+            }
+        ]
+    }
+    var reading: AcmeHeating.RoomReading = reading_of("lounge")
+    assert reading.temperature == 70.1degF
+    assert reading.heating
+    assert reading.battery == 85%
+}
+```
+
+```jadpo check project=wr1-readings file=app.jadpo hidden
+application {
+    connections: {
+        heating: {
+            package: AcmeHeating.v1
+            domains: [home]
+            credential: config.heating_api_key
+            environment: config.heating_environment
+        }
+    }
+}
+```
+
+```jadpo check project=wr1-readings file=config.jadpo hidden
+config {
+    heating_api_key: Text {
+        secret: true
+    }
+    heating_environment: ProviderEnvironment {
+        default: ProviderEnvironment.sandbox
+    }
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/package.jadpo hidden
+/// Acme Heating's thermostat API.
+package AcmeHeating.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/provider.jadpo hidden
+/// Acme Heating's thermostat API.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://api.acme-heating.example"
+        sandbox: "https://sandbox.acme-heating.example"
+    }
+    credential: CredentialScheme.bearer
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/resources/rooms.jadpo hidden
+public resource rooms {
+    latest: {
+        method: HttpMethod.get
+        path: "/v1/rooms/{room_name}"
+        input: RoomLookup
+        output: RoomReading
+        changes: false
+        source: PackageSource.written
+    }
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/room_lookup.jadpo hidden
+/// Which room to read.
+public type RoomLookup = Object {
+    room_name: RoomRef {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/room_ref.jadpo hidden
+/// The thermostat's name for a room.
+public type RoomRef = Text {
+    max_length: 40
+}
+```
+
+The recording is the thermostat's answer as it sent it, which `jadpo
+test` decodes whole. The app's code sees a reading taken a quarter of a
+second after 09:00, a `RoomTemperature` of 21.5 °C, `heating` as `true`
+and a battery at 85%. It never sees the provider's numbers, and an app's
+own clients get each value as the contract sends it. How a quantity's
+unit and money's places are read is under
+[Quantities and money sent as bare numbers](#quantities-and-money-sent-as-bare-numbers).
 
 ### A field's own functions: `decode:` and `encode:`
 
@@ -4491,6 +4669,110 @@ writes its type.
   alone; returning it, passing it on, or anything else uses it whole.
   Fields further in are decoded with the field that holds them. An
   answer decoded whole by an operation's `decode:` is read whole.
+
+## Quantities and money sent as bare numbers
+<!-- topic: quantities-and-money-sent-as-bare-numbers -->
+
+This is the detail behind two of [the built-in encodings](#the-built-in-encodings-wire):
+a quantity a provider sends as a number in some unit, and money it sends
+as a decimal number of pounds, euros or dollars.
+
+### A quantity in a named unit: `unit:`
+
+A provider that sends a quantity as a bare number always means some unit:
+degrees Celsius, kilowatt-hours, grams. The field names that unit with
+`unit:`, a unit of the quantity's kind, beside `wire: Wire.number` or
+`wire: Wire.text`. The number has no unit of its own, so Jadpo can't
+guess one, and the field must say it.
+
+- **Reading** converts the number to the kind's base unit exactly, and
+  rounds half to even to the kind's scale, as `units.of` does
+  ([Physical quantities](19-standard-library.md#physical-quantities)):
+  `21.5` degrees Celsius is 294.65 K, and `70.1` degrees Fahrenheit is
+  held as 294.317 K. A measurement finer than the kind keeps is rounded,
+  never refused.
+- **The type's rules apply to the result.** A reading outside its type's
+  `min:` and `max:` is a fault naming the rule, `min` or `max`. A number
+  past what the kind can hold is the fault `max`, never a defect as an
+  overflow in code is, since it came from outside.
+- **Writing** sends the value in that unit, the number worked out as
+  `text.format` works it out for that unit: exact where the conversion
+  ends within the places the kind's scale gives, and otherwise rounded
+  half to even to one place fewer. So a reading taken in an inexact unit
+  goes back as it came: 294.317 K is written as `70.1` degrees
+  Fahrenheit. `Wire.number` writes the JSON number with no trailing
+  zeros, and `Wire.text` the same digits as text.
+- **A difference is its own kind.** A field holding how far a
+  temperature moved is a `TemperatureDifference`, with a unit from
+  `TemperatureDifferenceUnit`, so `2` degrees Celsius of difference is 2
+  K, never 275.15 K.
+
+A quantity field with `Wire.number` or `Wire.text` and no `unit:`, a
+`unit:` of another kind, and a `unit:` beside any other encoding or on a
+field that isn't a quantity, are each `package.wire_invalid`. A quantity
+field with no `wire:` is sent as the contract sends every quantity, with
+its unit named, so `unit:` is needed only where the provider leaves the
+unit out.
+
+### Money in major units
+
+Many services send an amount as a decimal number of pounds, euros or
+dollars, `12.50`, rather than in pence or cents. A `Money` field whose
+type fixes its `currency:` reads that with `wire: Wire.number`, or with
+`wire: Wire.text` for `"12.50"`. The currency's number of decimal places,
+its minor unit, comes from the currency itself: two for `Currency.gbp`,
+none for `Currency.jpy`, three for `Currency.bhd`.
+
+- **Fewer places are exact:** `12.5` and `12` are £12.50 and £12.00,
+  since a JSON writer drops trailing zeros.
+- **More places are refused, never rounded.** `12.505` for pounds is the
+  fault `too_many_places`, the failure `money.of` gives for the same
+  amount ([Money operations](19-standard-library.md#money-operations)).
+  So is `12.500`, which writes more places than the currency has, as
+  money's text refuses it. Rounding money a provider sent would change
+  what was charged.
+- **The type's rules apply,** as for any field: an amount outside its
+  `min:` and `max:` is the fault `min` or `max`, and one past `Money`'s
+  limit the fault `max`.
+- **Writing** sends exactly the currency's places: `12.50`, `500` for
+  yen, as a JSON number or as text.
+
+So a tariff's `"price_per_kwh": 0.245` is refused, and `0.24` is 24p:
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/tariff.jadpo
+/// What the thermostat's energy tariff charges.
+public type Tariff = Object {
+    price_per_kwh: TariffPrice {
+        wire: Wire.number
+    }
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/types/tariff_price.jadpo
+/// A price in pounds.
+public type TariffPrice = Money {
+    currency: Currency.gbp
+}
+```
+
+```jadpo check project=wr1-readings file=shared/providers/acme_heating/v1/resources/tariffs.jadpo hidden
+public resource tariffs {
+    current: {
+        method: HttpMethod.get
+        path: "/v1/tariff"
+        output: Tariff
+        changes: false
+        source: PackageSource.written
+    }
+}
+```
+
+`Wire.number` or `Wire.text` on money whose type doesn't fix its
+currency is `package.wire_invalid`, since the places it may have depend
+on the currency. An amount in major units beside a member naming its
+currency, `"total": 12.50, "currency": "gbp"`, is read by the operation's
+own decoder ([A whole answer](#a-whole-answer-wire_output)); `wire_parts:`
+reads the amount in minor units, as the contract sends it.
 
 ## A provider's failures
 <!-- topic: a-providers-failures -->
@@ -6279,7 +6561,19 @@ a platform binding is a built-in driver. So:
   over its HTTP pull API. The driver is a
   connection with `driver: Driver.cloudflare_queues`, `queue:` and
   `dead_letter_queue:` ([The Cloudflare Queues driver](#the-cloudflare-queues-driver)).
-- Kafka becomes a built-in driver in a later release.
+- Kafka is a built-in driver, since it speaks its own protocol: a
+  connection with `driver: Driver.kafka`, `brokers:`, `topic:` and
+  `group:`, read through a consumer group on a native server and
+  published to as well ([The Kafka driver](#the-kafka-driver)).
+- A WebSocket a device or another server holds open is a built-in driver,
+  a connection with `driver: Driver.websocket` and `address:`, received
+  and published to from a native server
+  ([The WebSocket driver](#the-websocket-driver)).
+- An MQTT broker, which most devices in houses and buildings and their
+  bridges publish to, is a built-in driver: a connection with `driver:
+  Driver.mqtt`, `address:` and `client_id:`, whose `receiving:` and
+  `publishing:` entries map MQTT topics to events under `topics:`, from a
+  native server ([The MQTT driver](#the-mqtt-driver)).
 
 ### Senders with no package
 
@@ -6537,7 +6831,7 @@ connection calendar
     host https://www.googleapis.com
 ```
 
-The app's API record lists the four routes the connection generates:
+The app's API record lists the five routes the connection generates:
 
 ```jadpo check project=oauth-calendar file=api/main.jadpo_record
 // Generated by Jadpo from the routes of API main; update it with `jadpo api update`, never by hand.
@@ -6557,6 +6851,12 @@ GET /connections/calendar/callback
     authentication none
     redirect return_to
     status 303
+
+POST /connections/calendar/complete
+    generated grant complete
+    caller user
+    input GrantCompletion (body)
+    status 204
 
 POST /connections/calendar/disconnect
     generated grant disconnect
@@ -6589,6 +6889,9 @@ output AccountView
 output GrantAddress
     address: Url
 
+input GrantCompletion
+    completion: Text
+
 input GrantOwner
     owner: Uuid
 
@@ -6607,22 +6910,33 @@ to its consent address.
 
 ### Connecting
 
-Connecting is two generated endpoints, not pages:
+Connecting is generated endpoints, not pages. A consent completes only
+for the caller who started it:
 
 1. `POST /connections/<name>/start`, called by the signed-in caller,
    returns the provider's consent address. It needs a signed-in caller, so
    `authentication: RouteAuthentication.none` isn't available on it. It
-   stores the OAuth `state` on the server, against the caller's browser
-   session or API token.
+   stores the OAuth `state` on the server, against the caller and the
+   browser session or API token they came with. A caller who came with
+   the browser session's cookie is also given a binding cookie, which ties
+   the start to that browser.
 2. The provider sends the person back to the generated
    `GET /connections/<name>/callback`. It finds the `state`, so a consent
-   can complete only once, for the caller who started it. It exchanges the
-   code with PKCE, stores the grant, and redirects to the frontend's
-   `return_to`, a path on the app's own site, with success or failure.
+   completes only once.
+   - A start made in a browser completes there, and only in a browser
+     that brings the binding cookie back. The callback exchanges the code
+     with PKCE, stores the grant, and redirects to the frontend's
+     `return_to`, a path on the app's own site, with success or failure.
+   - A start made with an API token, or any other credential, completes
+     when that credential asks. The callback stores nothing: it redirects
+     to `return_to?completion=<code>`, and the client posts the code to
+     `POST /connections/<name>/complete` with the same credential. Only
+     then is the code exchanged and the grant stored.
 
-The callback needs no cookie, so the app's own API-token clients connect
-the same way as browsers. Both routes appear in `jadpo routes`, OpenAPI and
-the API record, marked generated
+So a consent address that one person starts and another follows connects
+nothing. The other person's browser has no binding cookie, and their
+credential isn't the one that started it. All three routes appear in
+`jadpo routes`, OpenAPI and the API record, marked generated
 ([Generated routes](07-http.md#generated-routes)), in the first API that
 takes browser sessions, whose `origin:` the provider sends the person back
 to.
@@ -6636,23 +6950,45 @@ In detail, following RFC 6749 and RFC 7636:
   connection's scopes, a `state` of 32 random bytes and a PKCE challenge,
   `S256` of a verifier of 32 random bytes. The server keeps the start for
   ten minutes in `jadpo_grant_starts`: the `state` only as its digest, the
-  owner, the browser session or API token the caller came with, and the
-  verifier sealed as a grant's tokens are. The client's secret is never in
-  the address.
+  owner, the caller, the browser session or API token they came with, and
+  the verifier sealed as a grant's tokens are. The client's secret is
+  never in the address.
+- **The binding cookie** is `__Host-<cookie>_grant`, after the browser
+  session's `cookie:` (`HttpOnly`, `Secure`, `SameSite=Lax` so it comes
+  back with the provider's redirect, ten minutes). It holds 32 random
+  bytes, which the server keeps only as their digest. A browser that
+  already holds one keeps it, so two connections started there at once
+  both complete.
 - **The callback** takes the start by its `state`'s digest and its
   connection, once, whatever comes of it. It refuses a start that has
-  expired, or whose browser session or API token has since ended. It
-  exchanges the code at `token:`, once, with the verifier, the client
-  authenticating with HTTP Basic (RFC 6749 §2.3.1), and keeps the bearer
-  token it answers with, its refresh token, when its access token expires
-  and the scopes it granted. Connecting again replaces the owner's grant,
-  keeping its refresh token when the provider gives no new one.
-- **It redirects** to `return_to` once the grant is kept, or to
-  `return_to?error=grant_declined` when the owner said no at the provider,
-  and `?error=grant_failed` for anything else: an unknown, used or
-  expired consent, a refused code or a provider that couldn't be reached.
-  The redirect sends no `Referer` on, since the callback's address holds
-  the code.
+  expired, or whose browser session or API token has since ended, and a
+  browser's start that comes back without its binding cookie. For a
+  browser's start it exchanges the code at `token:`, once, with the
+  verifier, the client authenticating with HTTP Basic (RFC 6749 §2.3.1),
+  and keeps the bearer token it answers with, its refresh token, when its
+  access token expires and the scopes it granted. Connecting again
+  replaces the owner's grant, keeping its refresh token when the provider
+  gives no new one.
+- **For any other start** the callback exchanges nothing. It keeps the
+  provider's code and the verifier, both sealed, in
+  `jadpo_grant_completions` under a completion code of 32 random bytes,
+  kept only as its digest, which works once, for five minutes.
+- **The completion** takes `{ "completion": "<code>" }` from a signed-in
+  caller and takes the completion by its code's digest, once, whatever
+  comes of it. When the caller started it, with the same browser session
+  or API token, it exchanges the code and keeps the grant as the callback
+  does for a browser, and answers `204`. Anything else is `403
+  grant_failed`, and keeps nothing: an unknown, used or expired code, one
+  posted by another caller or with another of the caller's tokens, or a
+  code the provider refuses or can't be reached about.
+- **The callback redirects** to `return_to` once a browser's grant is
+  kept, and to `return_to?completion=<code>` for any other start. It
+  redirects to `return_to?error=grant_declined` when the owner said no at
+  the provider, `?error=grant_other_browser` when a browser's start came
+  back without its binding cookie, and `?error=grant_failed` for anything
+  else: an unknown, used or expired consent, a refused code or a provider
+  that couldn't be reached. The redirect sends no `Referer` on, since the
+  callback's address holds the code.
 
 ### Where grants are kept
 
@@ -7599,8 +7935,8 @@ support can't arise.
 | `cache` | `caches:` ([Caches](05-data.md#caches)) | Redis (Upstash, Valkey and ElastiCache through it, on Workers too); in memory, a warning in production and an error on Workers | No |
 | `files` | `File` fields, `store.read` and `store.put` ([Files](16-built-in-services.md#files)) | Disk, native only, one server; S3 (R2, B2, MinIO and the rest through its settings) | Only one that does the whole job |
 | `email` | `type X = EmailMessage`, emitted, and Jadpo's own emails ([Email](16-built-in-services.md#email)) | SMTP; the local inbox | Yes |
-| `publishing` | Chosen public events sent outward after commit; outgoing webhooks | `Driver.webhook`, one address; Cloudflare Queues on Workers; the local log in development and tests | Yes (SQS, Pub/Sub, Cloudflare Queues' HTTP API) |
-| `receiving` | Queue messages arriving as events | Cloudflare Queues on Workers; Kafka later | Yes (SQS, Pub/Sub pull) |
+| `publishing` | Chosen public events sent outward after commit; outgoing webhooks | `Driver.webhook`, one address; Kafka and WebSockets, natively; Cloudflare Queues on Workers; the local log in development and tests | Yes (SQS, Pub/Sub, Cloudflare Queues' HTTP API) |
+| `receiving` | Queue messages arriving as events | Cloudflare Queues on Workers; Kafka and WebSockets, natively | Yes (SQS, Pub/Sub pull) |
 | `schedules` | `schedule` ([Schedules](12-jobs-and-events.md#schedules)) | Timer; Cloudflare cron; external tick | No |
 | `search` | `search:` on an entity ([Search](16-built-in-services.md#search)) | PostgreSQL full-text search, the default | Yes (hosted engines) |
 | `bot_check` | `bot_check: true` on a route or generated feature ([Bot protection](16-built-in-services.md#bot-protection)) | A local driver passing every check in development and tests | Yes (Turnstile, hCaptcha, reCAPTCHA) |
@@ -7612,7 +7948,7 @@ This table is the whole design. Built so far: `database` on PostgreSQL, `cache`
 on Redis and in memory, `email`, `receiving`, `schedules`, `ai`, `files` on the
 disk and S3, `search`, `documents` through a hosted API's package,
 `bot_check` through a package, and `publishing` through `Driver.webhook`,
-Cloudflare Queues and a package.
+Kafka, Cloudflare Queues and a package.
 The others aren't built yet ([What is built](#what-is-built)).
 
 Some things are not capabilities:
@@ -7889,13 +8225,15 @@ refuses a deployable that uses one elsewhere, naming what to use instead.
   cron.
 - R2 and Queues bindings exist only on Workers.
 - The disk driver and an in-memory cache don't run on Workers.
+- A Matter connection runs natively only, since a Worker can't reach the
+  devices' network ([Matter devices](#matter-devices)).
 
 A deployable ([Declared deployables](14-tooling.md#declared-deployables))
 that declares a target is refused each connection it reaches whose driver
 that target can't run, with `deployable.target_unsupported` naming what
 to use instead. On Workers that is the disk, a cache in memory, which
 every deployable reaches since its writes clear the caches, and SMTP on
-port 25. Natively it is a Cloudflare queue, which a
+port 25, and a Matter connection. Natively it is a Cloudflare queue, which a
 deployable reaches when it runs `Trigger.subscribers`, where the queues
 `receiving:` reads are received.
 
@@ -9542,21 +9880,44 @@ This is the detail behind [Decoding](#decoding) and
 package's own decoders, which fields are decoded, and how `retry:` and
 `timed_out:` work.
 
-- **The built-in encodings** are ten, by these names: `unix_seconds` and
-  `unix_milliseconds` (an `Instant` as a whole number), `iso_8601` (an
+- **The built-in encodings** are sixteen, by these names: `unix_seconds`
+  and `unix_milliseconds` (an `Instant` as a number), `iso_8601` (an
   `Instant` with any offset from UTC, which the contract refuses, since it
   writes only `Z`), `day_month_year` (a `CalendarDate`, the encoding
   [Background work](12-jobs-and-events.md) and the
   [Standard library](19-standard-library.md) name for file rows, here
-  built for providers), `text` (an `Int` or a `Decimal` as text),
-  `comma_separated` (a list of single values), `base64` (`Text` as the
-  Base64 of its UTF-8), `json_text` (any value's JSON in a string),
-  `minor_units` (`Money` in the one currency its type's `currency:`
-  fixes, which `Wire.minor_units` needs) and `number` (an `Int` or a
-  `Decimal` as a JSON number, its digits kept as written both ways). The
+  built for providers), `hours_minutes` (a `LocalTime` to the minute,
+  which the contract refuses, since it writes the seconds), `seconds` and
+  `milliseconds` (a `Duration` as a number), `text` and `number` (a value
+  as text or as a JSON number: an `Int` or a `Decimal`, a quantity in the
+  unit `unit:` names, `Money` in major units in the one currency its type
+  fixes, or a `Bool`), `percent` and `decimal_fraction` (a `Percentage` as
+  a number of percent or as its fraction), `comma_separated` (a list of
+  single values), `base64` (`Text` as the Base64 of its UTF-8),
+  `json_text` (any value's JSON in a string), `minor_units` (`Money` in
+  the one currency its type's `currency:` fixes, which `Wire.minor_units`
+  needs) and `xml_text` (a value as its XML element's text). `number`
+  keeps an `Int`'s or a `Decimal`'s digits as written both ways. The
   contract writes a `Decimal` as text and reads no number for one, so
   without `number` a provider sending `2.50` could not be read at all,
   not even by a package's own decoder.
+- **How the newer encodings read and write.**
+  `unix_seconds` reads a fraction of a second, kept to the millisecond an
+  `Instant` holds, any finer places dropped toward the earlier time, and
+  writes whole seconds as it always has. `seconds` reads up to three
+  places, any more the fault `format`, and writes only the places a value
+  needs; `milliseconds` reads and writes a whole number. `hours_minutes`
+  reads two digits, `:` and two digits, `00:00` to `23:59`; writing a time
+  whose seconds aren't zero is the fault `hours_minutes` when the call is
+  sent, since the minute would lose them. `number` on a `Bool` reads only
+  `0` and `1`, and `text` only `true` and `false`, in any case; anything
+  else is the fault `format`. `percent` and `decimal_fraction` read every
+  place exactly and write no trailing zeros. A quantity and money in
+  major units read and write as
+  [A quantity in a named unit](#a-quantity-in-a-named-unit-unit) and
+  [Money in major units](#money-in-major-units) say. Each checks the
+  field's type's rules on the value it reads, a value outside them a
+  fault naming the rule.
 - **Where they apply.** On the provider's wire only: a call's input, its
   answer and a webhook's event. `json.write`, a route's answer
   and an event's payload write the field as the contract writes its
@@ -9565,12 +9926,16 @@ package's own decoders, which fields are decoded, and how `retry:` and
   plan a field that says how it is sent has a codec of its own, holding
   its type's contract codec and how the provider sends it.
 - **What each refuses.** `wire:` holds `Wire.<name>` naming one of the
-  ten, on a field of a type that encoding holds; outside a provider
+  sixteen, on a field of a type that encoding holds; outside a provider
   package, beside `decode:` or `encode:`, or naming anything else, it is
-  `package.wire_invalid`. A value the provider sends that its encoding
+  `package.wire_invalid`. So is `number` or `text` on a quantity without
+  `unit:`, or on money whose type doesn't fix its currency, and a `unit:`
+  naming another kind's unit, beside any other encoding, or on a field
+  that isn't a quantity. A value the provider sends that its encoding
   can't read is a fault naming the operation, the field and the rule
   (`type`, `format`, `max` for an instant past the years an `Instant`
-  holds), and a list item holding a comma, which `comma_separated` would
+  holds, `too_many_places` for money with more places than its currency
+  has), and a list item holding a comma, which `comma_separated` would
   split, is the fault `comma_separated` when the call is sent.
 - **A field's own functions.** `decode:` and `encode:` come together,
   each `library.function` in the package's own `libraries/`, internal or
@@ -10225,13 +10590,2296 @@ connections: {
   native server reads a Cloudflare queue through a package over its HTTP
   pull API instead.
 
+## The Kafka driver
+<!-- topic: the-kafka-driver -->
+
+Use the Kafka driver to receive a Kafka topic as events, or to publish
+your app's events to one. Kafka speaks its own protocol, so it is a
+built-in driver rather than a package, and it runs on a native server.
+Here the shop reads the warehouse's topic and publishes its own parcels
+to another:
+
+`app.jadpo`:
+
+```jadpo check project=kafka-topics file=app.jadpo
+use shipping/events { ParcelShipped }
+use stock/events { OrderShipped }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        warehouse_events: {
+            driver: Driver.kafka
+            brokers: config.kafka_brokers
+            topic: "warehouse-events"
+            group: "shop"
+            credential: {
+                mechanism: SaslMechanism.scram_sha_512
+                username: config.kafka_username
+                password: config.kafka_password
+            }
+        }
+        parcels: {
+            driver: Driver.kafka
+            brokers: config.kafka_brokers
+            topic: "parcels"
+            credential: {
+                mechanism: SaslMechanism.scram_sha_512
+                username: config.kafka_username
+                password: config.kafka_password
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        warehouse_events: {
+            id_at: "message_id"
+            events: [OrderShipped]
+        }
+    }
+    publishing: {
+        parcels: {
+            events: [ParcelShipped]
+        }
+    }
+}
+```
+
+`config.jadpo`:
+
+```jadpo check project=kafka-topics file=config.jadpo
+config {
+    /// The cluster's brokers, `host:port` separated by commas.
+    kafka_brokers: Text
+    kafka_password: Text {
+        secret: true
+    }
+    kafka_username: Text
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=kafka-topics file=domains/stock/events/order_shipped.jadpo hidden
+/// An order left the warehouse.
+type OrderShipped = Event {
+    wire_name: "order.shipped"
+    order: Text {
+        max_length: 12
+    }
+}
+```
+
+```jadpo check project=kafka-topics file=domains/shipping/events/parcel_shipped.jadpo hidden
+/// A parcel left the depot.
+public type ParcelShipped = Event {
+    wire_name: "parcel.shipped"
+    tracking_code: Text {
+        max_length: 20
+    }
+}
+```
+
+```jadpo check project=kafka-topics file=domains/shipping/entities/shipment.jadpo hidden migrate=initial
+/// A parcel that has left the depot.
+entity Shipment {
+    id: Uuid
+    tracking_code: Text {
+        max_length: 20
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+- **The connection.** `brokers:` lists the brokers the driver starts
+  from, `host:port` separated by commas, the port 9092 when one gives
+  none; it then reaches each partition's leader where the cluster says it
+  is. `topic:` is the one topic the connection reads and publishes to,
+  and `group:` the consumer group your app's servers read it as, which
+  `receiving:` needs. Each is text or a `Text` setting; a topic or group
+  is named as Kafka names a topic, 1 to 249 letters, digits, `.`, `_`
+  and `-`. Problems are `connection.key_missing`,
+  `connection.key_invalid` and `connection.value_invalid`, and the
+  network report lists the brokers.
+- **Signing in.** `credential:` signs in with SASL: `mechanism:`,
+  `SaslMechanism.plain`, `scram_sha_256` or `scram_sha_512`;
+  `username:`, text or a setting; and `password:`, a `secret: true`
+  setting. SCRAM never sends the password, and checks that the broker
+  holds it too. PLAIN sends it as it is, so it is refused toward a broker
+  that is neither this machine nor reached over TLS. No password is ever
+  logged or written into an error.
+- **TLS.** A Kafka connection is secured as a database connection is
+  ([PostgreSQL over TLS](05-data.md#postgresql-over-tls)): TLS checked
+  against Mozilla's roots for the broker's name, but to this machine;
+  `authority:`, a `Certificate` setting, for a cluster whose certificates
+  a private authority signs, such as Aiven's; and `tls: false` for
+  brokers on a private network that offer none, which the network report
+  lists. A client certificate isn't taken: sign in with SASL.
+- **Receiving.** Each server of your app is one member of the group,
+  which hands each of the topic's partitions to one member with Kafka's
+  own `range` assignor. A member starts each partition at the group's
+  committed offset, or at the earliest offset Kafka keeps for a
+  partition the group has never read. The tick reads ten messages at a
+  time, as for any queue, and each poll heartbeats; an app that receives
+  a topic ticks at least every 10 seconds, well inside the group's
+  45-second session, and a member whose session lapses, its server
+  stopped, has its partitions handed to the others. Each message is kept
+  as a fetched one is ([How queues are received](#how-queues-are-received)),
+  in its partition's order; its body is the record's value as UTF-8, and
+  its key and headers aren't read.
+- **Committed once kept.** The partition's offset is committed past each
+  message once its event and id commit, as a repeat or once parked: the
+  topic's equivalent of acknowledging it. A message the store can't take
+  now stops its partition there; the offset stays before it, and the next
+  tick reads it again with every message after it, while other
+  partitions carry on. Messages are delivered at least once, and a
+  repeat is dropped by its id. A rebalance between reading and committing
+  hands the partition to another member, which reads the uncommitted
+  messages again and drops them as repeats.
+- **No dead-letter topic.** Kafka keeps a topic for its retention
+  whether or not it is read, so nothing is retried on a timer: a message
+  that can't be read as its event is parked whole in
+  `jadpo_parked_messages`, as for every queue, and one the store can't
+  take waits on the topic until it can. A position Kafka no longer keeps,
+  its retention past it, starts again at the earliest offset it does.
+- **What it reads.** Only what transactions committed: the records of an
+  aborted transaction and the transaction markers are skipped. A batch in
+  any codec Kafka names, gzip, Snappy, LZ4 or Zstandard, is read, so a
+  producer's compression never stalls a partition.
+- **Publishing.** Each event a delivery hands the connection is one
+  record: keyed by the event's id, in the partition Kafka's own
+  partitioner gives that key; its value the event's body as a webhook
+  posts it, `{"id": "…", "type": "parcel.shipped", "data": {…}}`
+  ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward));
+  and its headers `content-type` and the delivering work's
+  `traceparent`. It is written uncompressed to the partition's leader and
+  done once every replica in sync holds it. It is retried as a webhook's
+  delivery is, under the same id: a broker that can't take it now, a
+  topic or leader it can't find, or no answer, is tried again; a
+  credential, certificate or rights refused fail it as `misconfigured`;
+  any other refusal, such as a record too large, fails it as `refused`.
+- **Natively only.** A Worker's isolate lives for one invocation, and a
+  consumer stays a member of its group between reads, so a deployable
+  built for Workers that reaches a Kafka connection is refused
+  (`deployable.target_unsupported`; [Targets](#targets)): receive the
+  topic in a native deployable, or bring it to a Cloudflare queue.
+- **In development and tests.** `jadpo dev` reads no topic and logs each
+  event it would publish, and a test's host catches each one, as for any
+  publishing connection; neither needs the connection's settings. The
+  driver's own tests run against an in-process Kafka double, and against
+  a real broker when `JADPO_TEST_KAFKA_URL` names one.
+
+A connection that `receiving:` reads gives `group:`
+(`connection.key_missing`):
+
+```jadpo check project=e-kafka-group file=config.jadpo hidden
+config {
+    kafka_brokers: Text
+}
+```
+
+```jadpo check project=e-kafka-group file=domains/stock/events/order_shipped.jadpo hidden
+/// An order left the warehouse.
+type OrderShipped = Event {
+    wire_name: "order.shipped"
+    order: Text {
+        max_length: 12
+    }
+}
+```
+
+```jadpo check project=e-kafka-group file=app.jadpo expect=connection.key_missing
+use stock/events { OrderShipped }
+
+application {
+    connections: {
+        warehouse_events: {
+            driver: Driver.kafka
+            brokers: config.kafka_brokers
+            topic: "warehouse-events"
+        }
+    }
+    receiving: {
+        warehouse_events: {
+            id_at: "message_id"
+            events: [OrderShipped]
+        }
+    }
+}
+```
+
+```text output
+error: `warehouse_events` doesn't say which consumer group reads its topic
+ --> app.jadpo:12:9
+   |
+12 |         warehouse_events: {
+   |         ^^^^^^^^^^^^^^^^ no `group:`
+  reason: Kafka hands each of a topic's partitions to one member of a consumer group and keeps the group's offsets, so the app's servers share the topic's messages and pick up where they left off: a connection `receiving:` reads gives `group:`, the group's name.
+  next: Add `group:` to `warehouse_events` in `connections:`, such as `group: "shop"` (agent)
+  rule: connection.key_missing
+  help: https://jadpo.dev/docs/errors/connection.key_missing
+
+check failed: 1 error, 3 files
+```
+
+## The WebSocket driver
+<!-- topic: the-websocket-driver -->
+
+Use the WebSocket driver when your app holds a socket open to a device or
+another server: to receive the events it sends as your own events, and to
+send your app's events to it as they happen. A hub that reports each
+button pressed, and takes commands to switch a light, is one connection.
+It is a built-in driver, since a socket stays open between calls, and it
+runs on a native server. Here the app reads a hub on the local network
+and sends it commands:
+
+`app.jadpo`:
+
+```jadpo check project=websocket-hub file=app.jadpo
+use devices/events { ButtonPressed, LightCommanded }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        hall_hub: {
+            driver: Driver.websocket
+            address: config.hall_hub_address
+            private_network: true
+            authority: config.hall_hub_certificate
+            credential: {
+                bearer: config.hall_hub_token
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        hall_hub: {
+            type_at: "type"
+            id_at: "id"
+            events: [ButtonPressed]
+        }
+    }
+    publishing: {
+        hall_hub: {
+            events: [LightCommanded]
+            expires_after: 30s
+        }
+    }
+}
+```
+
+`config.jadpo`:
+
+```jadpo check project=websocket-hub file=config.jadpo
+config {
+    /// The hub's socket, such as `wss://hall-hub.lan:8443/events`.
+    hall_hub_address: Url
+    /// The certificate the hub signs its own with.
+    hall_hub_certificate: Certificate
+    hall_hub_token: Text {
+        secret: true
+    }
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=websocket-hub file=domains/devices/events/button_pressed.jadpo hidden
+/// A button on the hub was pressed.
+public type ButtonPressed = Event {
+    wire_name: "button.pressed"
+    button: Text {
+        max_length: 40
+    }
+}
+```
+
+```jadpo check project=websocket-hub file=domains/devices/events/light_commanded.jadpo hidden
+/// A light is to be switched.
+public type LightCommanded = Event {
+    wire_name: "light.commanded"
+    lamp: Text {
+        max_length: 40
+    }
+    on: Bool
+}
+```
+
+```jadpo check project=websocket-hub file=domains/devices/entities/lamp.jadpo hidden migrate=initial
+entity Lamp {
+    id: Uuid
+    name: Text {
+        max_length: 40
+    }
+    on: Bool
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
+}
+```
+
+`ButtonPressed` and `LightCommanded` are events of your app's, each with
+its `wire_name:`, as for any queue ([Queues, through
+`receiving`](12-jobs-and-events.md#queues-through-receiving)).
+
+### The connection
+
+- **`address:`** is the socket's `wss://` address, a `Url` setting or
+  written out. `ws://`, with no TLS, is only for this machine, or for a
+  private network with `tls: false` (below). It is listed in [the network
+  report](#the-network-report) like any connection's host.
+- **`private_network: true`** says the address is on a private network,
+  such as a house's or an office's. Without it, Jadpo connects only to
+  public addresses, as it does for a provider. With it, Jadpo connects
+  only to private ones: IPv4's private ranges, its shared range (which
+  Tailscale's addresses are in) and IPv6's unique local addresses. It
+  never connects to a link-local address, where a cloud's metadata service
+  answers, nor to a public one, so a name that changes can't send the
+  socket elsewhere. This machine is reached either way. The network
+  report says `private network` beside the host.
+- **TLS** is checked as a database's is ([PostgreSQL over
+  TLS](05-data.md#postgresql-over-tls)): against Mozilla's roots for the
+  address's host, or against `authority:`, a `Certificate` setting, for a
+  device that signs its own, such as a hub with a certificate of its own
+  making. `tls: false` is for a device on a private network that offers
+  none, and needs `private_network: true`. The report then says `without
+  TLS`, so a reviewer sees that anything the socket carries, its
+  credential included, crosses the network as it is.
+- **`credential:`** is sent once, with the upgrade: `bearer:`, a `secret:
+  true` setting sent as `Authorization: Bearer`, or `username:` and
+  `password:`, sent as HTTP Basic. Neither is ever logged or written into
+  an error. A device that wants its credential in a first message, or in
+  its address, needs a package of its own.
+- **`protocol:`** names the subprotocol to ask for, in
+  `Sec-WebSocket-Protocol`, for a device that needs one. A device that
+  doesn't agree to it fails the connection as `misconfigured`.
+
+The driver's settings are checked as other connections' are
+(`connection.key_missing`, `connection.key_invalid` and
+`connection.value_invalid`). A connection without TLS off a private
+network is one of them:
+
+```jadpo check project=e-websocket-plain file=config.jadpo hidden
+config {
+    hall_hub_address: Url
+}
+```
+
+```jadpo check project=e-websocket-plain file=app.jadpo expect=connection.key_invalid
+application {
+    connections: {
+        hall_hub: {
+            driver: Driver.websocket
+            address: config.hall_hub_address
+            tls: false
+        }
+    }
+}
+```
+
+```text output
+error: `hall_hub` goes without TLS off a private network
+ --> app.jadpo:6:13
+  |
+6 |             tls: false
+  |             ^^^ `tls: false` without `private_network: true`
+  reason: `tls: false` is for a device on a private network that offers no TLS: what the socket carries, its credential included, then crosses the network as it is, so it is never sent that way across the Internet.
+  next: Add `private_network: true` if the device is on a private network, or remove `tls: false` (human)
+  rule: connection.key_invalid
+  help: https://jadpo.dev/docs/errors/connection.key_invalid
+
+check failed: 1 error, 2 files
+```
+
+### Receiving
+
+Each text frame the device sends is one message, read as a queue's
+message is ([How queues are received](#how-queues-are-received)): its
+`type_at:` field says which event it is, and its `id_at:` field is its id,
+by which a repeat is dropped. `id_at:` may be left out for a device whose
+messages carry no id; each message then takes a new id, and a repeat
+can't be told apart.
+
+- **In the order sent.** Messages are kept one at a time, in the order
+  they came, each in a transaction with its id, and then delivered to
+  your subscribers from the outbox.
+- **What can't be read is parked.** A frame that isn't JSON, a type that
+  isn't listed and a message that doesn't decode as its event are parked
+  whole in `jadpo_parked_messages`, which `jadpo deliveries` lists,
+  retries and dismisses, as for every queue. So is a binary frame.
+- **When the store can't take it.** Jadpo stops reading the socket and
+  tries again, so the device waits. A socket gives no receipt, so the
+  device can't send again what Jadpo hadn't kept: messages are received
+  at most once if the server stops before keeping them.
+- **A frame over 64 KiB** closes the socket with 1009, and Jadpo
+  reconnects.
+
+### Publishing
+
+Each event a delivery hands the connection is one text frame, the body a
+webhook posts: `{"id": "…", "type": "light.commanded", "data": {…}}`
+([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)),
+`traceparent` after `data` for an app you trust.
+
+- **Written is sent.** The delivery ends once the frame is written to the
+  socket. A socket gives no receipt, so a frame the connection lost after
+  it was written isn't sent again.
+- **While the socket is down,** each delivery waits, tried again as a
+  webhook's is, under the same id.
+- **`expires_after:`** says how long an event stays worth sending, from
+  when it was emitted: a duration written out, at most 24 hours. A
+  delivery not sent by then fails as `expired`, which `jadpo deliveries`
+  shows. Every WebSocket publishing entry gives one, since a command a
+  device gets an hour late, to open a door or start a heater, can do harm
+  ([`publishing.invalid`](../errors/publishing.invalid.md)).
+- **No order** is promised between events, as for every delivery, so an
+  event carries what a device needs to tell old from new.
+- **In a device's own spelling.** `events:` lists your app's own public
+  events, written in Jadpo's spelling, and may also list a package's
+  public event as `Package.Event`, as `receiving:` may, for a device whose
+  names and values differ. Such an event names its `type` with a text
+  `wire_name:` (`publishing.invalid` without one), and its `data` is
+  written with the package's `wire_name:` and `wire:` spellings, as [the
+  MQTT driver](#the-mqtt-driver)'s commands are.
+
+### Staying connected
+
+- **One server holds it.** Of a deployable's servers, exactly one holds
+  each connection's socket at a time, chosen by a lock in the events
+  store, so a device's messages aren't kept twice. When that server
+  stops, another takes the socket within ten seconds.
+- **Reconnecting.** A socket that closes, or can't be opened, is opened
+  again after a wait that starts at one second and doubles to a minute,
+  at a random point within each wait, so a hub that restarts isn't met by
+  every app at once. Each closing and failed try is logged with the
+  connection's name. `/health/ready` lists the connection under
+  `integrations` as `connected` or `reconnecting`, and never fails for
+  it, since a device that is off isn't the server's fault.
+- **Keeping it alive.** Jadpo sends a WebSocket ping every 30 seconds, and
+  reconnects when 90 seconds pass with nothing from the device, not even
+  a pong.
+- **A credential or certificate refused,** a 401, a 403 or a refused
+  subprotocol, keeps reconnecting at the longest wait, since a device may
+  be reset by hand, and logs each refusal as `misconfigured`.
+
+### Where it runs
+
+- **Natively only.** A Worker's isolate lives for one invocation and
+  can't reach a private network, so a deployable built for Workers that
+  reaches a WebSocket connection is refused
+  (`deployable.target_unsupported`; [Targets](#targets)): hold the socket
+  in a native deployable.
+- **In development and tests.** `jadpo dev` opens no socket and logs each
+  event it would publish, and a test's host catches each one, as for any
+  publishing connection. A test of what a device sends emits the event,
+  with its fixture's `wire_name:`, as a received message is kept. The
+  driver's own tests run against an in-process WebSocket server.
+
+## The MQTT driver
+<!-- topic: the-mqtt-driver -->
+
+Use the MQTT driver to receive what devices publish to an MQTT broker as
+your app's events, and to publish your app's events to the topics they
+read. Most devices in houses and buildings talk to a broker on the local
+network, either themselves, as Tasmota's, ESPHome's and Shelly's firmware
+do, or through a bridge such as Zigbee2MQTT. MQTT is a protocol of its own
+that holds a session open, so this is a built-in driver, and it runs on a
+native server. Here the app reads whether each plug is on, as Shelly's
+plugs report it, and switches plugs:
+
+`app.jadpo`:
+
+```jadpo check project=mqtt-plugs file=app.jadpo
+use devices/events { PlugCommanded, PlugSwitched }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        broker: {
+            driver: Driver.mqtt
+            address: config.broker_address
+            private_network: true
+            authority: config.broker_certificate
+            client_id: config.broker_client_id
+            credential: {
+                username: config.broker_username
+                password: config.broker_password
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        broker: {
+            topics: {
+                "shellies/{device}/relay/0": {
+                    events: [PlugSwitched]
+                    payload_field: "state"
+                }
+            }
+        }
+    }
+    publishing: {
+        broker: {
+            topics: {
+                "shellies/{device}/relay/0/command": {
+                    events: [PlugCommanded]
+                    payload_field: "state"
+                }
+            }
+            expires_after: 30s
+        }
+    }
+}
+```
+
+`config.jadpo`:
+
+```jadpo check project=mqtt-plugs file=config.jadpo
+config {
+    /// The broker, such as `mqtts://broker.lan:8883`.
+    broker_address: Url
+    /// The certificate the broker's own is signed with.
+    broker_certificate: Certificate
+    /// The name the broker knows this deployment by.
+    broker_client_id: Text
+    broker_password: Text {
+        secret: true
+    }
+    broker_username: Text
+    main_url: PostgresUrl
+}
+```
+
+`domains/devices/events/plug_switched.jadpo`:
+
+```jadpo check project=mqtt-plugs file=domains/devices/events/plug_switched.jadpo
+use devices/types { PlugState }
+
+/// A plug reported whether it is on.
+type PlugSwitched = Event {
+    wire_name: "plug.switched"
+    device: Text {
+        max_length: 64
+    }
+    state: PlugState
+}
+```
+
+`domains/devices/events/plug_commanded.jadpo`:
+
+```jadpo check project=mqtt-plugs file=domains/devices/events/plug_commanded.jadpo
+use devices/types { PlugState }
+
+/// The app asked a plug to switch.
+public type PlugCommanded = Event {
+    wire_name: "plug.commanded"
+    device: Text {
+        max_length: 64
+    }
+    state: PlugState
+}
+```
+
+`domains/devices/types/plug_state.jadpo`:
+
+```jadpo check project=mqtt-plugs file=domains/devices/types/plug_state.jadpo
+/// Whether a plug's relay is closed.
+public type PlugState = Enum {
+    on
+    off
+}
+```
+
+```jadpo check project=mqtt-plugs file=domains/devices/entities/plug.jadpo hidden migrate=initial
+entity Plug {
+    id: Uuid
+    device: Text {
+        max_length: 64
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
+}
+```
+
+A plug called `hall-lamp` publishes `on` to `shellies/hall-lamp/relay/0`,
+which the app keeps as `PlugSwitched` with `device` set to `hall-lamp` and
+`state` to `PlugState.on`. When an action emits `PlugCommanded` for
+`hall-lamp` with `PlugState.off`, Jadpo publishes `off` to
+`shellies/hall-lamp/relay/0/command`.
+
+### The connection
+
+- **`address:`** is the broker's `mqtts://` address, a `Url` setting or
+  written out, port 8883 when it gives none. `mqtt://`, with no TLS and
+  port 1883 by default, is only for this machine, or for a private network
+  with `tls: false`. It is listed in [the network
+  report](#the-network-report) like any connection's host.
+- **`private_network: true`** says the broker is on a private network,
+  such as a house's or an office's, as it does for [the WebSocket
+  driver](#the-websocket-driver): Jadpo then connects only to private
+  addresses, never to a link-local or a public one, and without it only to
+  public ones. This machine is reached either way, and the network report
+  says `private network` beside the host.
+- **TLS** is checked as a database's is ([PostgreSQL over
+  TLS](05-data.md#postgresql-over-tls)): against Mozilla's roots for the
+  address's host, or against `authority:`, a `Certificate` setting, for a
+  broker whose certificate you signed yourself. `tls: false` is for a
+  broker on a private network that offers none, and needs
+  `private_network: true`. The report then says `without TLS`, so a
+  reviewer sees that the password and every message cross the network as
+  they are. A client certificate isn't taken: sign in with a username and
+  password.
+- **`client_id:`** is the name the broker knows this deployment by, text
+  or a `Text` setting: 1 to 64 letters, digits, `-` and `_`. A broker
+  holds one session for each name and closes the older connection when a
+  second one uses it, so give each deployment its own, such as one setting
+  for staging and another for production. It is required, since a name
+  Jadpo made up could be another client's.
+- **`credential:`** gives `username:`, text or a setting, and `password:`,
+  a `secret: true` setting, sent once as the connection opens. Neither is
+  ever logged or written into an error. A broker that takes anyone leaves
+  `credential:` out.
+- **`version:`** pins the protocol, `MqttVersion.v5` or
+  `MqttVersion.v3_1_1`. Without it, Jadpo speaks MQTT 5 and falls back to
+  3.1.1 for a broker that answers it doesn't speak 5
+  ([MQTT 5 and 3.1.1](#mqtt-5-and-311)).
+
+The driver's settings are checked as other connections' are
+(`connection.key_missing`, `connection.key_invalid` and
+`connection.value_invalid`).
+
+### Receiving
+
+`topics:` maps each topic filter Jadpo subscribes to onto the events its
+messages are. A filter is written as MQTT writes it: `/` between levels,
+`+` for any one level, and `#`, as the last level, for any number of
+levels, none included. A filter that starts with a wildcard never matches
+a topic that starts with `$`, as MQTT says, so `$SYS/#` is written out to
+read a broker's own reports.
+
+- **A level as a field.** `{device}` matches one level, as `+` does, and
+  puts that level in the event's `device` field. Every event the filter
+  lists has the field, and none is named twice. Where the payload has a
+  member of the same name, the topic's value is the one kept, since a
+  broker's access rules are written for topics.
+- **One event for each filter.** `events:` lists one event, and every
+  message on the filter is that event, so most topics need nothing else.
+  A filter whose messages are several kinds gives `type_at:`, the member
+  holding the type, matched against each event's `wire_name:`, as for a
+  queue ([Queues](#queues)). `id_at:` names the member holding a message's
+  id, for a device that sends one; MQTT gives a message no id of its own,
+  so Jadpo otherwise tells a repeat by how the broker sends it again
+  ([Repeats](#repeats)).
+- **A JSON object** is read as a queue's message is: the event from its
+  root, every member the event doesn't declare left out.
+- **One value: `payload_field:`.** Many devices publish a bare value, such
+  as Tasmota's `ON`, Shelly's `on` or ESPHome's `21.5`. `payload_field:`
+  names the event's field that the whole payload is. Every other field the
+  event requires comes from the topic, and a filter with `payload_field:`
+  gives no `type_at:` or `id_at:`.
+- **How a bare value is read.** A payload read whole, and a level of the
+  topic, is text. It is given as it is to a field the contract sends as
+  text, such as a `Text`, an enum or a field with `wire: Wire.text`, and
+  is read as JSON by any other: `21.5` as a number, `true` as a `Bool`.
+  So `on` reads as `PlugState.on`, and `ON` needs an enum whose variant
+  has `wire_name: "ON"`, in a device's package.
+- **An empty payload** is MQTT's way of deleting a retained message
+  ([Retained messages](#retained-messages)). It is no event: Jadpo
+  acknowledges it and keeps nothing.
+- **`qos:`**, 0, 1 or 2, is the most the broker is asked for, and 1 when
+  left out: each message is received at least once while the session
+  lasts ([Quality of service](#quality-of-service)). **`retained:
+  false`** skips the message a broker keeps on a topic, which a new
+  subscription is otherwise sent first, as each device's last state.
+
+A device's package reads the device's numbers into the standard types with
+[the built-in encodings](#the-built-in-encodings-wire), so neither the
+package nor the app needs code of its own. Zigbee2MQTT publishes each
+sensor's state to `zigbee2mqtt/<name>` as `{"temperature": 21.5,
+"humidity": 48, "battery": 85, "linkquality": 120}`:
+
+`shared/providers/acme_sensors/v1/events/climate_reported.jadpo`:
+
+```jadpo check project=mqtt-zigbee file=shared/providers/acme_sensors/v1/events/climate_reported.jadpo
+/// What a room sensor reports through its bridge.
+public type ClimateReported = Event {
+    device: Text {
+        max_length: 64
+    }
+    temperature: Temperature {
+        wire: Wire.number
+        unit: TemperatureUnit.celsius
+    }
+    humidity: Percentage {
+        wire: Wire.percent
+    }
+    battery: Percentage {
+        wire: Wire.percent
+    }
+}
+```
+
+`app.jadpo`:
+
+```jadpo check project=mqtt-zigbee file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        broker: {
+            driver: Driver.mqtt
+            address: config.broker_address
+            private_network: true
+            tls: false
+            client_id: "house-server"
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        broker: {
+            topics: {
+                "zigbee2mqtt/{device}": {
+                    events: [AcmeSensors.ClimateReported]
+                }
+            }
+        }
+    }
+}
+```
+
+```jadpo check project=mqtt-zigbee file=config.jadpo hidden
+config {
+    broker_address: Url
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=mqtt-zigbee file=shared/providers/acme_sensors/v1/package.jadpo hidden
+/// Acme's sensors, through their bridge.
+package AcmeSensors.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=mqtt-zigbee file=shared/providers/acme_sensors/v1/provider.jadpo hidden
+/// Acme's bridge.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://api.acme-sensors.example"
+        sandbox: "https://sandbox.acme-sensors.example"
+    }
+    credential: CredentialScheme.bearer
+}
+```
+
+```jadpo check project=mqtt-zigbee file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+entity Lamp {
+    id: Uuid
+    name: Text {
+        max_length: 64
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
+}
+```
+
+`hall` publishing `{"temperature": 21.5, "battery": 85}` is kept as
+`ClimateReported` with `device` set to `hall`, a `Temperature` of 21.5 °C
+and a `Percentage` of 85; `linkquality`, which the event doesn't declare,
+is left out.
+
+What can't be read is parked whole in `jadpo_parked_messages`, as for
+every queue ([How queues are received](#how-queues-are-received)), and
+acknowledged: a payload that isn't JSON where an object is expected, a type
+that isn't listed, a value its event refuses, and a payload over 64 KiB.
+`jadpo deliveries` lists, retries and dismisses each, by its connection and
+topic.
+
+These are each `receiving.invalid`, in `app.jadpo`: a filter with `#`
+anywhere but alone in its last level, or with a wildcard or `{name}`
+sharing a level with other characters; a `{name}` or `payload_field:` that
+isn't a field of every event the filter lists; a filter with
+`payload_field:` whose events require a field neither it nor the topic
+gives; and two filters one topic could match, such as `tele/{device}/STATE`
+and `tele/#`, so each message belongs to exactly one filter and a broker
+never sends it twice. `$share/` isn't taken, since one server holds the
+connection ([One server holds it](#one-server-holds-it)).
+
+Two filters that could match one topic are one of them:
+
+```jadpo check project=e-mqtt-overlap file=config.jadpo hidden
+config {
+    broker_address: Url
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=e-mqtt-overlap file=domains/devices/events/plug_reported.jadpo hidden
+/// A plug reported its state.
+public type PlugReported = Event {
+    wire_name: "plug.reported"
+    device: Text {
+        max_length: 64
+    }
+    power: Text {
+        max_length: 8
+    }
+}
+```
+
+```jadpo check project=e-mqtt-overlap file=app.jadpo expect=receiving.invalid
+use devices/events { PlugReported }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        broker: {
+            driver: Driver.mqtt
+            address: config.broker_address
+            private_network: true
+            tls: false
+            client_id: "house-server"
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        broker: {
+            topics: {
+                "tele/{device}/STATE": {
+                    events: [PlugReported]
+                    payload_field: "power"
+                }
+                "tele/#": {
+                    events: [PlugReported]
+                }
+            }
+        }
+    }
+}
+```
+
+```text output
+error: `tele/#` and `tele/{device}/STATE` could both match one topic
+ --> app.jadpo:27:17
+   |
+27 |                 "tele/#": {
+   |                 ^^^^^^^^ overlaps another filter
+  reason: An MQTT connection's entry in `receiving:` gives `topics:`, mapping each topic filter Jadpo subscribes to onto the events its messages are: `/` between levels, `+` for any one level, `#` alone as the last for any number, and `{name}` for one level put in the field `name` of every event it lists. Each filter gives `events:`, `type_at:` where its messages are of several kinds, `id_at:` for a device that sends an id, `payload_field:` for a bare payload, `qos:`, 0, 1 or 2, and `retained: false` to skip the message a broker keeps on a topic. No two filters may match one topic, so each message belongs to exactly one.
+  next: Make the filters match different topics, so each message belongs to one filter and is kept once (agent)
+  rule: receiving.invalid
+  help: https://jadpo.dev/docs/errors/receiving.invalid
+
+check failed: 1 error, 3 files
+```
+
+### Publishing
+
+`topics:` maps each topic Jadpo publishes to onto the events sent there,
+each event under one topic. A `{name}` level is filled from the event's
+field of that name: its text, as the contract writes it, or its JSON for a
+field the contract doesn't send as text. A topic has no wildcards, and a
+value that is empty or holds `/`, `+` or `#` fails its delivery as
+`refused`, since it would publish to another topic.
+
+- **The payload** is the event's data as the contract writes it, a JSON
+  object, the fields the topic gives left out. With `payload_field:` it is
+  that one field alone, written as a bare value is read: its text, or its
+  JSON. Every field of the event is then in the topic or the payload, so
+  nothing an action set is quietly left out. On MQTT 5 the message also
+  carries the event's id and type as the user properties `id` and `type`.
+- **`qos:`**, 1 when left out, is how sure the broker's receipt is. At 1
+  or 2 a delivery ends once the broker acknowledges the message; at 0 it
+  ends once the message is written, and a message the connection lost then
+  isn't sent again.
+- **`retain: true`** has the broker keep the message as the topic's last,
+  for clients that subscribe later. Use it for a topic that holds state,
+  never for a command, which a device would carry out again each time it
+  reconnects. It is `false` when left out.
+- **`expires_after:`** says how long an event stays worth sending, from
+  when it was emitted, at most 24 hours, as for [the WebSocket
+  driver](#the-websocket-driver). A delivery not sent by then fails as
+  `expired`. On MQTT 5 a message that isn't retained carries what is left
+  of that time as its expiry, so a broker holding it for a device that is
+  away drops it then. Every MQTT publishing entry gives one
+  ([`publishing.invalid`](../errors/publishing.invalid.md)).
+- **While the broker is away,** each delivery waits, tried again as a
+  webhook's is, under the same id. A broker that refuses the message for
+  this client, on MQTT 5, fails it as `misconfigured`, and one too large
+  for the broker as `refused`.
+- **No order** is promised between events, as for every delivery, so an
+  event carries what a device needs to tell old from new.
+
+These are each `publishing.invalid`: a topic with `+` or `#`, an event
+under two topics, a `{name}` or `payload_field:` that isn't a field of
+every event the topic lists, a field neither gives beside `payload_field:`,
+and a topic that a receiving filter of the same connection matches, since
+the app would receive its own events back.
+
+### Publishing in a device's own spelling
+
+Your app's own events are written in Jadpo's spelling: `PlugState.off`
+is published as `off`, which Shelly's plugs read. A device that reads
+another spelling, such as Tasmota's `ON` and `OFF`, takes commands
+declared in a device's package, a public event whose enums and fields
+carry `wire_name:` and `wire:` as a provider's do ([Spellings:
+`wire_name:`](#spellings-wire_name)). `publishing:` lists it as
+`Package.Event`, as `receiving:` does, and your action emits it:
+
+`shared/providers/acme_plugs/v1/types/plug_switch.jadpo`:
+
+```jadpo check project=mqtt-tasmota file=shared/providers/acme_plugs/v1/types/plug_switch.jadpo
+/// Whether a plug is to be on.
+public type PlugSwitch = Enum {
+    on: {
+        wire_name: "ON"
+    }
+    off: {
+        wire_name: "OFF"
+    }
+}
+```
+
+`shared/providers/acme_plugs/v1/events/plug_switched.jadpo`:
+
+```jadpo check project=mqtt-tasmota file=shared/providers/acme_plugs/v1/events/plug_switched.jadpo
+/// A plug told to switch.
+public type PlugSwitched = Event {
+    wire_name: "plug.switched"
+    device: Text {
+        max_length: 64
+    }
+    switch_to: PlugSwitch
+}
+```
+
+`app.jadpo`:
+
+```jadpo check project=mqtt-tasmota file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        broker: {
+            driver: Driver.mqtt
+            address: config.broker_address
+            private_network: true
+            tls: false
+            client_id: "house-server"
+        }
+    }
+    events: {
+        store: main
+    }
+    publishing: {
+        broker: {
+            topics: {
+                "cmnd/{device}/POWER": {
+                    events: [AcmePlugs.PlugSwitched]
+                    payload_field: "switch_to"
+                }
+            }
+            expires_after: 30s
+        }
+    }
+}
+```
+
+`domains/lighting/actions/switch_off_hall_lamp.jadpo`:
+
+```jadpo check project=mqtt-tasmota file=domains/lighting/actions/switch_off_hall_lamp.jadpo
+use shared/providers/acme_plugs
+
+/// Switches the hall lamp off.
+action switch_off_hall_lamp() -> Unit {
+    emit AcmePlugs.PlugSwitched {
+        device: "hall-lamp"
+        switch_to: AcmePlugs.PlugSwitch.off
+    }
+}
+```
+
+```jadpo check project=mqtt-tasmota file=config.jadpo hidden
+config {
+    broker_address: Url
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=mqtt-tasmota file=shared/providers/acme_plugs/v1/package.jadpo hidden
+/// Acme's plugs, through their broker.
+package AcmePlugs.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=mqtt-tasmota file=shared/providers/acme_plugs/v1/provider.jadpo hidden
+/// Acme's plugs.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://api.acme-plugs.example"
+        sandbox: "https://sandbox.acme-plugs.example"
+    }
+    credential: CredentialScheme.bearer
+}
+```
+
+```jadpo check project=mqtt-tasmota file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+entity Lamp {
+    id: Uuid
+    name: Text {
+        max_length: 64
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
+}
+```
+
+Jadpo publishes `OFF` to `cmnd/hall-lamp/POWER`. A topic's levels and the
+payload are written with the package's spellings, and the MQTT 5 `type`
+property is the event's `wire_name:`, which such an event gives
+(`publishing.invalid` without one). Only a device connection publishes a
+package's event: everywhere else, what leaves is your app's own contract
+([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)).
+
+### Where it runs
+
+- **Natively only.** A Worker's isolate lives for one invocation, and a
+  session stays open between messages, so a deployable built for Workers
+  that reaches an MQTT connection is refused
+  (`deployable.target_unsupported`; [Targets](#targets)): hold the
+  connection in a native deployable.
+- **In development and tests.** `jadpo dev` connects to no broker and logs
+  each event it would publish, and a test's host catches each one, as for
+  any publishing connection. A test of what a device sends emits the
+  event, as a received message is kept. The driver's own tests run against
+  an in-process broker that speaks both versions, and against a real one
+  when `JADPO_TEST_MQTT_URL` names it.
+
+How the session is kept, repeats told apart and a lost connection made
+good is under [How the MQTT driver holds its
+session](#how-the-mqtt-driver-holds-its-session).
+
+## How the MQTT driver holds its session
+<!-- topic: how-the-mqtt-driver-holds-its-session -->
+
+This is the detail behind [The MQTT driver](#the-mqtt-driver): what each
+quality of service promises, how a repeat is told apart, how long the
+broker keeps the session, what retained messages do at startup, what
+changes on MQTT 3.1.1, and how Jadpo stays connected.
+
+### Quality of service
+
+MQTT names three levels, and a message arrives at the lower of the level
+its sender published at and the level the subscription asked for.
+
+- **0, at most once.** The broker sends the message once and never again.
+  Use it for readings sent every few seconds, where the next one makes up
+  for a lost one.
+- **1, at least once,** the default. Jadpo acknowledges a message only once
+  the transaction keeping its event commits, so a message the server hadn't
+  kept is sent again. Repeats are dropped, so each event is kept once.
+- **2, exactly once at the broker.** It takes two more packets for each
+  message, and Jadpo keeps each event once at level 1 already, so it is
+  only worth asking for where a broker's rules need it.
+
+### Repeats
+
+A message at 1 or 2 that Jadpo kept, but stopped before acknowledging, is
+sent again when it reconnects, with MQTT's mark for a repeat and the same
+packet identifier, the number the broker gave it on this session.
+
+- **With `id_at:`** the device's own id decides, kept under the
+  connection's name in `jadpo_received_events` for 30 days, as for any
+  queue.
+- **Without it,** Jadpo records each message it keeps by its packet
+  identifier and a digest of its topic and payload, in the same
+  transaction as its event, until a message without the mark takes that
+  identifier again. A marked message matching one recorded is acknowledged
+  and dropped. A device that publishes the same reading twice sends two
+  messages, and both are kept.
+- **Lost with the session.** A broker forgets what it hadn't delivered
+  when the session ends, so messages are received at least once while it
+  lasts, an hour after the connection drops.
+
+### The session
+
+Jadpo connects with a session the broker keeps, so subscriptions and
+messages sent at 1 or 2 wait for it while it is away.
+
+- **For an hour.** On MQTT 5 Jadpo asks the broker to keep the session for
+  an hour after the connection drops, long enough for a deploy or a
+  restart. A broker that keeps it for less says so, and Jadpo logs it.
+- **Subscribing.** When the broker has no session for it, Jadpo subscribes
+  to every filter. When it has one, Jadpo subscribes only to filters a new
+  build added, and unsubscribes from those it removed, so the session's
+  subscriptions always match the build. The filters last subscribed are
+  kept in the events store.
+- **At most ten at a time.** Jadpo keeps one message at a time, and on
+  MQTT 5 asks the broker to send at most ten it hasn't acknowledged, so a
+  device that publishes in a burst waits at the broker.
+- **In order.** Messages are kept in the order they came, each in its own
+  transaction, and acknowledged in that order, as MQTT requires. They are
+  then delivered to subscribers from the outbox, as any event is.
+- **When the store can't take a message,** Jadpo closes the connection
+  without acknowledging it, and reconnects after the wait below. The
+  broker sends it again, with every message after it; one at 0 is lost,
+  and the log counts it.
+- **Size.** On MQTT 5 Jadpo tells the broker it takes packets up to 1 MiB,
+  so a larger one isn't sent; on 3.1.1 it reads past one. Either is logged
+  with its topic and size, and never kept.
+
+### Retained messages
+
+A broker keeps the last message published to a topic with the retain flag,
+and sends it to each new subscription first. Devices and bridges retain
+their state, so an app subscribing for the first time gets each device's
+last state at once.
+
+- **Once for each subscription.** A message is sent as retained only when
+  the subscription is new, so a reconnect that finds its session doesn't
+  bring them again. A session the broker forgot brings each again as the
+  current state, kept as a new event, since what changed while Jadpo was
+  away is lost with the session.
+- **`retained: false`** asks the broker to send none for that filter.
+
+### MQTT 5 and 3.1.1
+
+Mosquitto, EMQX, HiveMQ and most other brokers speak both versions. Jadpo
+speaks 5, and falls back to 3.1.1 for a broker that answers that it
+doesn't speak 5, which it remembers for as long as the server runs, and
+logs which version each connection speaks. On 3.1.1:
+
+- **The session lasts** as long as the broker's own setting says.
+- **Retained messages** are told by their flag, which a broker sets only
+  on one it sends to a new subscription, so `retained: false` drops each as
+  it comes.
+- **Nothing expires at the broker.** `expires_after:` bounds when Jadpo
+  sends, but a broker holding a message for a device that is away can
+  hand it over later.
+- **A refused message isn't reported.** A broker's acknowledgement carries
+  no reason, so one its rules refuse is acknowledged and dropped, and no
+  user properties go with a message.
+
+### One server holds it
+
+Of a deployable's servers, exactly one holds each connection's session at
+a time, chosen by a lock in the events store, as for the WebSocket driver,
+since a broker holds one session for each `client_id:`. That server
+receives and publishes. When it stops, another takes the session within
+ten seconds.
+
+- **Reconnecting.** A connection that closes, or can't be opened, is opened
+  again after a wait that starts at one second and doubles to a minute, at
+  a random point within each wait, so a broker that restarts isn't met by
+  every client at once. Each closing and failed try is logged with the
+  connection's name. `/health/ready` lists the connection under
+  `integrations` as `connected` or `reconnecting`, and never fails for it.
+- **Keeping it alive.** Jadpo asks for a keep-alive of 30 seconds, or uses
+  the one an MQTT 5 broker gives, pings when it has sent nothing for that
+  long, and reconnects when 90 seconds pass with nothing from the broker.
+- **Refused.** A username, password or `client_id:` the broker refuses
+  keeps reconnecting at the longest wait, since a broker may be fixed by
+  hand, and logs each refusal as `misconfigured`. So does a session taken
+  over by another client using the same `client_id:`, so that two clients
+  with one name don't keep closing each other's connections.
+
+## Matter devices
+<!-- topic: matter-devices -->
+
+Use a Matter connection when your app controls lights, plug sockets,
+sensors, thermostats and radiator valves itself: it switches a lamp from
+an action, and hears a thermostat's temperature as one of your events. Matter is the standard
+most smart-home devices speak, on Wi-Fi, on Ethernet or on Thread, a
+low-power radio network ([Thread networks](#thread-networks)). Jadpo is
+the controller, built in, so no hub, bridge or other program sits between
+your app and the device. A device already set up in Apple Home or Google
+Home joins your app as well, and stays in theirs.
+
+The connection is one entry in `app.jadpo`, naming the setting that holds
+the fabric's keys and the domains that may use it:
+
+```jadpo check project=matter-connection file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+        }
+    }
+    events: {
+        store: main
+    }
+}
+```
+
+```jadpo check project=matter-connection file=config.jadpo
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=matter-connection file=domains/lighting/entities/lamp.jadpo migrate=initial
+/// A lamp.
+entity Lamp {
+    id: Uuid
+    on: Bool
+
+    policy: {
+        read: [Access.authenticated]
+    }
+}
+```
+
+Here an app keeps a record of each lamp, switches it, and keeps whether it
+is on from what the lamp reports:
+
+`app.jadpo`:
+
+```jadpo fragment
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        home: {
+            events: [Matter.DeviceAdded, Matter.OnOff.Changed]
+        }
+    }
+}
+```
+
+`config.jadpo`:
+
+```jadpo fragment
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+    main_url: PostgresUrl
+}
+```
+
+`domains/lighting/entities/lamp.jadpo`:
+
+```jadpo fragment
+/// A lamp, and the part of a Matter device that switches it.
+entity Lamp {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+    on: Bool
+
+    policy: {
+        read: [Access.authenticated]
+        update: [Access.authenticated]
+    }
+}
+```
+
+`domains/lighting/actions/switch_lamp.jadpo`:
+
+```jadpo fragment
+use app { home }
+use lighting/entities { Lamp, LampNotFound }
+use lighting/failures { LampOffline }
+
+/// Switches a lamp on or off. The lamp's report says when it has.
+action switch_lamp(lamp_id: Lamp.id, on: Bool) fails LampNotFound, LampOffline -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    if (on) {
+        attempt home.on_off.on(lamp.endpoint) {
+            unreachable: LampOffline
+        }
+    } else {
+        attempt home.on_off.off(lamp.endpoint) {
+            unreachable: LampOffline
+        }
+    }
+}
+```
+
+`domains/lighting/subscribers/keep_lamp_state.jadpo`:
+
+```jadpo fragment
+use lighting/actions { note_lamp_state }
+
+/// Keeps each lamp's `on` as the lamp reports it.
+subscriber keep_lamp_state {
+    on: Matter.OnOff.Changed
+    run: note_lamp_state(event)
+}
+```
+
+`Driver.matter`, the `Matter.` types, the `home.on_off` calls and the
+events are built into Jadpo. `Lamp`, `LampOffline`, `switch_lamp` and the
+subscriber are your app's, and so are `note_lamp_state`, which finds the
+lamp by `event.endpoint` and sets `on` from `event.state.on_off`, and the
+subscriber to `Matter.DeviceAdded` that makes a `Lamp` for each new
+device that switches on and off ([What devices report](#what-devices-report)).
+`home` is your name for the connection.
+
+[Pairing Matter devices](#pairing-matter-devices) adds and removes
+devices, [Controlling Matter devices](#controlling-matter-devices)
+commands them and hears their reports, [Matter
+types](19-standard-library.md#matter-types) lists the devices Jadpo knows
+and the values they hold,
+and [Thread networks](#thread-networks) reaches the devices on Thread.
+[How the Matter controller works](#how-the-matter-controller-works) has
+the detail.
+
+### The connection
+
+A Matter network that one controller runs is a **fabric**: the keys that
+sign each device in, and the devices that trust them. Your app runs one
+fabric, through one connection, beside the fabrics of any other app that
+controls the same devices. An app has at most one Matter connection
+(`connection.matter_repeated`).
+
+- **`fabric:`** reads a `Matter.Fabric` setting, which holds the fabric's
+  keys ([Making a fabric](#making-a-fabric)). It is always secret, as a
+  `SigningKey` is, and your code can never read it.
+- **`domains:`** lists the domains whose actions may call the connection,
+  as for a provider (`connection.domain_not_listed`).
+- **`label:`** is the name other apps show for your app among the
+  device's controllers, such as "Connected services" in Apple Home: text
+  of at most 32 characters, your application's name when you leave it
+  out.
+- **`interface:`** names the network interface Jadpo finds devices on,
+  such as `eth0`, for a machine with several. Without it Jadpo uses every
+  interface but loopback and those a container engine or VPN made.
+- **`test_devices: true`** lets devices with test certificates pair
+  ([Test devices](#test-devices)).
+- **`timeout:`**, **`rate_limit:`** and **`audit:`** change how commands
+  are sent and kept ([Commands, reads and writes](#commands-reads-and-writes)).
+- **`wifi:`** and **`thread:`** give what a device out of its box needs to
+  join your network ([Pairing a new device](#pairing-a-new-device)), and
+  `thread:` a Thread radio of Jadpo's own
+  ([Thread networks](#thread-networks)).
+
+Its settings are checked as other connections' are
+(`connection.key_missing`, `connection.key_invalid` and
+`connection.value_invalid`). [The network report](#the-network-report)
+lists the connection as reaching `the local network`, for the domains
+that call it, so a new Matter connection needs `NetworkChange.host_added`,
+as a new connection does.
+
+### Making a fabric
+
+`jadpo matter fabric new` makes a fabric's keys on your machine, with no
+network. Run it once for each place the app runs: your development
+fabric, then production's.
+
+```text
+$ jadpo matter fabric new home_fabric --root-key ~/keys/home-fabric-root.pem
+  fabric    5A3C9E01D2F4B687
+  vendor    0xFFF1, a test vendor ID
+  setting   HOME_FABRIC in .env.local
+  root key  ~/keys/home-fabric-root.pem, readable by you only
+
+✓ made  fabric home_fabric
+
+→ jadpo matter pair  pairs its first device
+```
+
+- **The setting** holds what the running app needs: the fabric's id, the
+  root certificate every device trusts, an intermediate key and
+  certificate that sign each new device's certificate, Jadpo's own
+  certificate and key on the fabric, and the fabric's group key. It is
+  written to `.env.local` as `jadpo config set --generate` writes a key,
+  and printed nowhere. `--stdout` writes it to its output instead, for a
+  pipe into a secret manager, and refuses a terminal, as `jadpo config
+  generate` does. A setting that already has a value is refused
+  (`cli.config_generate_refused`), since replacing it leaves every device
+  paired with it unreachable.
+- **The root key** signs the intermediate key, and nothing else. It goes
+  to the file `--root-key` names, which is made readable by you only and
+  never overwritten, and the running app never holds it. Keep it offline:
+  it is needed only to give the fabric a new intermediate key, if that
+  key leaks ([Sharing a device, and its access](#sharing-a-device-and-its-access)).
+- **The vendor ID** is the one the CSA keeps for testing, `0xFFF1`, which
+  other apps may show as an unknown vendor. `--vendor-id` gives one your
+  company holds.
+
+The devices on a fabric, and everything Jadpo knows of them, are kept in
+the store `events: { store: }` names, so a backup of that database holds
+them. Losing the setting means pairing every device again. Losing the
+database leaves devices that still trust the fabric but that Jadpo no
+longer knows, which are reset or removed in another app, then paired
+again.
+
+In tests each run has a fabric of its own, as it has a value for every
+secret, and no device is real ([In development and tests](#matter-in-development-and-tests)).
+
+### Devices and endpoints
+
+Jadpo keeps a record of each device on the fabric, a `Matter.Device`:
+
+| Field | Type | Holds |
+|---|---|---|
+| `id` | `Matter.DeviceId` | Jadpo's id for the device, a `Uuid`, never reused |
+| `node_id` | `Matter.NodeId` | Its 64-bit node id on the fabric, shown in hex |
+| `label` | `Matter.DeviceLabel?` | The name the device was paired with, at most 32 characters |
+| `vendor_id`, `vendor_name` | `Matter.VendorId`, `Text?` | Its maker, as the device says |
+| `product_id`, `product_name` | `Matter.ProductId`, `Text?` | Its product |
+| `serial_number`, `unique_id` | `Text?` | As the device gives them, when it does |
+| `software_version` | `Text?` | The version its software reports |
+| `endpoints` | `List<Matter.DeviceEndpoint>` | Its parts, below |
+| `network` | `Matter.Network` | `ethernet`, `wifi` or `thread` |
+| `attestation` | `Matter.Attestation` | `production`, or `test` for a [test device](#test-devices) |
+| `paired_at` | `Instant` | When it joined the fabric |
+
+An **endpoint** is one part of a device: a power strip has one for each
+socket, and a lamp with a sensor in it has one for the light and one for
+the sensor. Each `Matter.DeviceEndpoint` gives its `endpoint`, a
+`Matter.Endpoint`, its `device_types`, such as
+`Matter.DeviceType.dimmable_light`, its `clusters`, the groups of
+features it has, such as `Matter.Cluster.on_off`, and its `features`, the
+optional features of each, such as `Matter.Thermostat.Feature.heating`.
+
+A `Matter.Endpoint` is the address a command goes to: the device's `id`
+and the endpoint's number. Your records keep one in a field, as `Lamp`
+keeps `endpoint`, stored in two columns. Only Jadpo makes one: it is in a
+`Matter.Device` and in every event a device sends. Your code can't build
+one from its parts, and no request, setting or constant holds one
+(`type.matter_endpoint_made`), so a caller can never point a command at a
+device your records don't name.
+
+An action reads the fabric's devices with `home.devices.get(device_id)`,
+which fails `device_gone` for one no longer on it, and
+`home.devices.list()`, a `Page<Matter.Device>` newest first. Neither
+reaches the network. A `Matter.DeviceId` may come from a request, as when
+a person picks a device to attach, since the action then reads the device
+before it uses it.
+
+### Keys and secrets
+
+- **The fabric's keys** are in its setting, which only the connection
+  reads ([Secrets](10-configuration-and-time.md#secrets)). The database
+  holds no private key: only each device's certificate, which is public.
+- **The root key** stays off the server.
+- **Pairing codes and Wi-Fi and Thread credentials** are never stored,
+  logged, put in an event or shown, and `jadpo dev`'s logs show them as
+  `<redacted>`.
+- **Who may command a device** is policy, and every command is logged
+  ([Commands, reads and writes](#commands-reads-and-writes)).
+
+### Where it runs
+
+- **Natively only.** A Worker can't reach your house's network or keep a
+  session with a device, so a deployable built for Workers that reaches a
+  Matter connection is refused (`deployable.target_unsupported`;
+  [Targets](#targets)).
+- **One server holds the fabric.** Of an app's deployables, one reaches a
+  Matter connection (`deployable.matter_shared`): serve the routes that
+  command devices and run the subscribers that hear them in the same one.
+  It runs as one server, held by a lock in the events store. A second
+  server of it started against the same database waits as a standby: it
+  answers `/health/ready` as not ready and serves nothing, and takes the
+  fabric within ten seconds of the first stopping. The manifest lists the
+  connection among what keeps a deployable on one server.
+- **On the devices' network.** Jadpo finds devices by mDNS, on the local
+  network, and reaches them over IPv6. In a container that needs the
+  host's network, such as `network_mode: host`.
+- **Linux and macOS.** Bluetooth pairing needs Linux.
+- **`/health/ready`** lists the connection under `integrations`, as
+  `{"fabric": "held", "reachable": 2, "devices": 3}`: whether this server
+  holds the fabric (`held`), waits for it (`standby`, and not ready) or
+  runs `jadpo dev`'s stand-in (`no_fabric`), and how many devices are
+  reachable of those on the fabric. It never fails for a device that is
+  off.
+
+### Matter in development and tests
+
+- **In `jadpo dev`** the connection runs for real, with the fabric
+  `.env.local` holds: a development fabric of its own, so a device paired
+  in development is paired again in production, as a device holds several
+  fabrics. With no fabric set it starts with an empty stand-in, so the app
+  runs before you make one. `jadpo matter simulate on_off_plug_in_unit`
+  adds a simulated device of any device type Jadpo knows to `jadpo dev`'s
+  fabric, which answers as its clusters say, for working without
+  hardware.
+- **In tests** the connection is a simulated fabric with no devices.
+  `make.Matter.Device { device_types: [Matter.DeviceType.dimmable_light] }`
+  pairs one, as a data builder makes a record, with an endpoint for each
+  device type holding the clusters it requires; `clusters:` and
+  `features:` add optional ones, so a radiator valve is a `thermostat` and
+  a `power_source` with `Matter.Thermostat.Feature.heating` and
+  `Matter.PowerSource.Feature.battery`. Its calls answer through
+  the connection's fake: a command answers done, and a read the state a
+  simulated device of that type starts with, unless `fakes:` scripts a
+  failure or a state, as for any connection's operation
+  ([Fakes for integrations](13-testing.md#fakes-for-integrations)).
+  `home.on_off.toggle.requests` lists what the code sent, each with its
+  endpoint and fields. A test of a subscriber emits the event the device
+  would send, such as a `Matter.OnOff.Changed`.
+
+The Matter controller is built as far as the fabric and its devices:
+`jadpo matter fabric new` makes a fabric, `jadpo dev` and a native server
+hold it, a standby taking over, and a device on the network pairs, is
+listed and is removed, from `jadpo matter` or your app's
+`home.devices` calls. Commands, reports, `jadpo matter simulate` and a
+test's simulated devices aren't built yet, so a paired device can't be
+commanded and a test's fabric has no devices. Until then a device with
+its maker's cloud API is reached through a provider package, and a hub
+on your network that speaks WebSocket or MQTT through [the WebSocket
+driver](#the-websocket-driver) or [the MQTT driver](#the-mqtt-driver).
+
+## Pairing Matter devices
+<!-- topic: pairing-matter-devices -->
+
+A device joins your app's fabric by pairing, from a code, and leaves it by
+removal. Each device's certificates are checked before it joins
+([Attestation](#attestation)).
+
+### Pairing a device
+
+Pairing gives a device its certificate on your fabric. A device already
+set up in another app is the usual start: in Apple Home, Google Home or
+the maker's app, turn on the device's pairing mode, which shows a pairing
+code, and give Jadpo that code within its window, usually 15 minutes. A
+device on Ethernet, or one that has joined your Wi-Fi some other way,
+pairs from the code on its label.
+
+An operator pairs with `jadpo matter pair`, which asks for the code at a
+hidden prompt:
+
+```text
+$ jadpo matter pair --label "Desk lamp"
+jadpo matter pair · home · fabric 5A3C9E01D2F4B687
+✓ Pairing code  hidden
+✓ Found the device on the network, discriminator 15 (short)
+✓ Verified its attestation
+✓ Issued its certificate, node 0x0000000000000007
+✓ Read its 2 endpoints, dimmable_light and temperature_sensor
+
+✓ paired  Desk lamp · 4c1e77a0 · Example Lighting A19 in 18.4 s
+→ jadpo matter devices show 4c1e77a0  shows its endpoints and clusters
+```
+
+Your app pairs from an action, so a person can add a device from your own
+frontend:
+
+```jadpo fragment
+// domains/lighting/actions/add_device.jadpo
+use app { home }
+
+/// Starts pairing the device whose code a person typed.
+action add_device(pairing: DevicePairing) -> Matter.PairingId {
+    return home.devices.pair(pairing.code, label: pairing.label)
+}
+```
+
+- **The code** is a `Matter.SetupCode`: the 11- or 21-digit code a device
+  or an app shows, or the text of its QR code, which starts `MT:`. It is
+  a [secret value](19-standard-library.md#secret-values), so it arrives
+  in a request's body, as `DevicePairing`'s field does, and goes no
+  further than the call: it is never stored, logged or put in an event.
+- **It takes a while.** Pairing can take a minute, so the call gives a
+  `Matter.PairingId` straight away and pairs in the background. A
+  `Matter.DeviceAdded` event carrying that id follows once the device has
+  joined, or a `Matter.PairingFailed` saying why it didn't. An action that
+  needs to finish the job keeps the id, in a record of its own, and its
+  subscriber to `Matter.DeviceAdded` finds that record by it.
+- **One at a time.** Pairings run in the order started. A pairing that the
+  server's stopping interrupts fails as `interrupted`, since the code was
+  never kept to try again.
+- **What Jadpo does.** It finds the device by the code's discriminator,
+  opens a session with the code's passcode, verifies the device's
+  attestation ([Attestation](#attestation)), issues its certificate,
+  grants your fabric's administrator alone in the device's access list,
+  sets `label:` as your app's name on the device, and reads its
+  endpoints. Anything that fails before the last step leaves the device as
+  it was, with no certificate of yours. [How the Matter controller
+  works](#how-the-matter-controller-works) has each step.
+
+`Matter.PairingFailed`'s `reason` is a `Matter.PairingRefusal`:
+
+| Reason | Means |
+|---|---|
+| `not_found` | No device with the code's discriminator answered on the network |
+| `wrong_code` | A device answered, and the passcode didn't open a session |
+| `attestation` | It failed a check of [Attestation](#attestation): its certificates didn't verify against an authority Jadpo trusts, or its signature or its product's certification didn't |
+| `test_device` | Its certificates are a test authority's, and the connection doesn't allow test devices |
+| `revoked` | Its certificate is on the CSA's list of revoked ones |
+| `no_network` | It needs Wi-Fi or Thread credentials the connection doesn't have |
+| `refused` | The device refused a step, as its status said |
+| `timed_out` | It stopped answering |
+| `interrupted` | The server stopped while pairing |
+
+### Pairing a new device
+
+A device out of its box isn't on any network yet. Jadpo reaches it over
+Bluetooth, from the code on its label, and hands it your network's
+credentials before it pairs, as a phone does. The connection says which:
+
+```jadpo fragment
+// app.jadpo
+home: {
+    driver: Driver.matter
+    fabric: config.home_fabric
+    domains: [lighting]
+    wifi: {
+        ssid: config.home_wifi_name
+        password: config.home_wifi_password
+    }
+    thread: {
+        dataset: config.home_thread_dataset
+    }
+}
+```
+
+- **`wifi:`** gives the network's name, a `Text` setting, and its
+  password, a `secret: true` setting, for a device that joins Wi-Fi.
+- **`thread:`**'s `dataset:` reads a `Matter.ThreadDataset` setting, the
+  credentials of the Thread network a device joins
+  ([Thread networks](#thread-networks)). It is always secret.
+
+A device whose network the connection has no credentials for fails
+`no_network`. Bluetooth pairing needs Linux, through BlueZ: macOS keeps
+Matter's Bluetooth service for its own apps, so on a Mac a new device is
+set up in another app first, then shared.
+
+### Removing a device
+
+`jadpo matter remove <device>`, or `home.devices.remove(device_id)` in an
+action, takes a device off your fabric:
+
+1. Jadpo tells the device to forget your fabric. Other apps that control
+   it keep it.
+2. It deletes the device's record, closes its session, and emits
+   `Matter.DeviceRemoved` with `reason: Matter.RemovalReason.removed`, so
+   your subscriber can delete or clear the records that held its
+   endpoints.
+3. From then on, a call to any of its endpoints fails `device_gone`.
+
+A device that can't be reached keeps your certificate, so removing one is
+refused (`matter.remove_unreachable`, or the call's `unreachable`) unless
+you say to forget it: `--forget`, or `forget: true`. Jadpo then deletes
+its record all the same, as `forgotten`, and says that the device still
+holds your fabric until it is reset. A device's node id is never given to
+another, so a record holding an old endpoint can't reach a new device.
+
+A device can leave by itself, when it is reset or someone removes your app
+from it in another app. Jadpo notices when the device next answers that it
+no longer holds your fabric, deletes its record and emits
+`Matter.DeviceRemoved` with `reason: Matter.RemovalReason.left`.
+
+### Attestation
+
+Every Matter device carries a certificate its maker's authority signed,
+and the CSA, which keeps the Matter standard, certifies each product.
+Jadpo checks both before a device joins your fabric, every time, so a
+device that only claims to be a certified lock never gets a certificate
+of yours. It checks:
+
+- that the device's certificate chains through its maker's intermediate
+  certificate to an authority the CSA lists, each certificate valid when
+  it pairs and in the form Matter gives its place in the chain, and the
+  vendor and product ids each carries agreeing;
+- that neither certificate is on the CSA's list of revoked ones;
+- that the device signed Jadpo's fresh challenge with that certificate's
+  key, so the certificate is its own;
+- that the CSA's certification of the product is signed by the CSA's
+  keys, and names the vendor and product the device and its certificate
+  name.
+
+The authorities, the CSA's keys and the revocation list come with each
+Jadpo release, from the CSA's ledger ([The trust
+store](#the-trust-store)). A device that fails any check is refused,
+whatever the connection says, and nothing turns a check off.
+
+#### Test devices
+
+Devices made for testing, and devices you build yourself from Matter's
+open-source code, carry certificates from the CSA's test authorities,
+which anyone can sign with. Jadpo refuses them unless the connection says
+`test_devices: true`. Their certificates are still checked in full, against
+the test authorities, and each such device's `attestation` is
+`Matter.Attestation.test`, which `jadpo matter devices` shows.
+
+`test_devices: true` lets in devices nobody certified, so adding it needs
+an [acceptance](18-records-and-manifest.md#acceptances),
+`home: PolicyChange.matter_test_devices`, and the approval report lists
+it.
+
+### Sharing a device, and its access
+
+`jadpo matter share <device>` opens a device's pairing window for 15
+minutes and prints a pairing code, so another app can control it too:
+the same multi-admin pairing another app gives Jadpo. A device's access
+list holds an entry for each fabric, and Jadpo writes only its own, so
+sharing a device, or pairing one another app shares, never changes what
+another app may do.
+
+`jadpo matter fabric rotate home_fabric --root-key <file>` gives the
+fabric a new intermediate key, signed by the root key, and Jadpo a new
+certificate, writing the setting again as `fabric new` does. Devices
+already paired keep working, since they trust the root.
+
+Pairing isn't built yet, with the rest of the Matter controller.
+
+## Controlling Matter devices
+<!-- topic: controlling-matter-devices -->
+
+Your actions command a device, read it and write its settings through the
+connection, and what the device reports arrives as your events.
+
+### Commands, reads and writes
+
+Each cluster an endpoint has is a group of calls on the connection, named
+in snake case: `home.on_off`, `home.level_control`, `home.thermostat`.
+Each call takes the endpoint first:
+
+| Call | Does | Example |
+|---|---|---|
+| `<cluster>.<command>(endpoint, ...)` | Sends one of the cluster's commands, its fields as named arguments | `home.level_control.move_to_level(lamp.endpoint, level: 128, transition_time: 1s)` |
+| `<cluster>.write_<attribute>(endpoint, value)` | Sets one attribute the cluster lets you write | `home.thermostat.write_occupied_heating_setpoint(room.endpoint, 21degC)` |
+| `<cluster>.read(endpoint)` | Reads the cluster's attributes from the device now | `home.thermostat.read(room.endpoint)`, a `Matter.Thermostat.State` |
+
+The values are Jadpo's own types: a setpoint is a `Temperature`, a
+transition a `Duration`, a mode an enum ([Matter
+types](19-standard-library.md#matter-types)). A command field the device
+may go without, such as `transition_time:`, may be left out. Only actions
+call the connection, from the domains `domains:` lists, as for any
+outside call, and never inside a loop (`effect.call_in_loop`): switching
+every lamp off emits an event for each lamp, and a subscriber switches
+each.
+
+A call fails with Jadpo's Matter failures, mapped at the call as a
+provider's are ([Failures](#failures)):
+
+| Code | Kind | Means |
+|---|---|---|
+| `unreachable` | `unavailable` | No session could be opened, or the device didn't answer, and the command surely did nothing or is safe to send again |
+| `unsupported` | `rejected` | The endpoint has no such cluster, command, attribute or feature. Jadpo checks its record of the device first, and sends nothing |
+| `refused` | `rejected` | The device refused it; its `internal` field `status`, a `Matter.Status`, says why, such as `constraint_error` for a setpoint past its limits |
+| `device_gone` | `not_found` | The device is no longer on the fabric |
+
+Beside them the runtime raises `rate_limited`, `timed_out` and
+`outcome_unknown`, as on any outside call.
+
+#### Commands that are safe to send again
+
+A command that sets a value, `on`, `off`, `move_to_level` or a write, does
+the same thing however often it arrives. Jadpo's definitions mark each
+such command as safe to repeat, so a call whose answer is lost is
+`unreachable`, and is sent again as a call under a key is, and an action
+may make several ([Several changing calls in one
+action](12-jobs-and-events.md#several-changing-calls-in-one-action)).
+
+A command that changes a value by a step, `toggle`, `step` or
+`setpoint_raise_lower`, acts again each time it arrives. It is a changing
+call with no key: the only changing call in its action
+(`step.unkeyed`), and one whose answer is lost is `outcome_unknown`,
+which parks a delivery for an operator rather than toggling twice
+([Parked, never sent again blindly](16-built-in-services.md#parked-never-sent-again-blindly)).
+Reads change nothing, and are retried freely.
+
+#### How long a call waits, and how often
+
+- **`timeout:`** is how long a call waits for the device, 5 seconds by
+  default and at most 30. Matter sends each message again until the device
+  acknowledges it, at the pace the device asks for, within that time. A
+  battery device that sleeps between reports may answer only when it
+  wakes, so reading one can take the whole timeout.
+- **`rate_limit:`** caps the commands and writes each device takes from
+  your app: 10 each second by default, written `rate_limit: { commands:
+  10 within: 1s }`. A call past it fails `rate_limited` and isn't sent.
+  The cap guards a device, and a Thread network all its devices share,
+  from code that sends in a burst, such as a slider sending every step.
+
+#### Every command is kept
+
+Jadpo keeps a log of every command and write sent through the
+connection, as an [audit trail](16-built-in-services.md#audit-trail)
+keeps a record's changes. Each entry has when it was sent; who sent it,
+the caller or the application with the trace of the request that led to
+it; the action and request; the device and endpoint; the command or
+attribute and its fields, as canonical text; and how it ended: `done`, the
+device's status, `unreachable`, `rate_limited` or `outcome_unknown`.
+Reads aren't kept, since they change nothing.
+
+- **Written before it is sent.** The entry is written as `sending`
+  before the command goes out, and its outcome once it is answered, so a
+  command whose server stopped while it was out still has its entry.
+- **`audit: { retention: { after: config.matter_log_retention } }`** says
+  how long entries are kept, a `Duration` setting; a year when you leave
+  it out.
+- **Reading it.** `jadpo matter log` lists the entries, newest first, and
+  `--device` one device's. When something subscribes to the built-in
+  `Matter.CommandRecorded` event, or `publishing:` lists it, each entry is
+  also emitted as that event, as `AuditEntryRecorded` is.
+- **Erasure.** A person's erasure writes `<erased>` in place of their id
+  in the entries they made, as it does in a history
+  ([Erasure and the records it keeps](16-built-in-services.md#erasure-and-the-records-it-keeps)).
+
+#### Who may send a command
+
+A command to an endpoint read from one of your records counts, for
+policy, as an update of that record: switching a lamp changes the lamp.
+So the caller needs the record's `update` grant, or the action's line
+under `actions:` names who may run it, as for an action's own writes
+([Commands to a Matter device](09-policy.md#commands-to-a-matter-device)).
+A command to an endpoint read from `home.devices` needs the action's line,
+since the action touches none of your records, and one from a device's
+event runs in a subscriber, as the system.
+
+### What devices report
+
+`receiving:` lists the events your app takes from the connection. For
+each cluster event it lists, such as `Matter.OnOff.Changed`, Jadpo
+subscribes to that cluster on every endpoint of every device that has it,
+and each change the device reports becomes the event, delivered to your
+subscribers from the outbox at least once, as every event is.
+
+```jadpo fragment
+// app.jadpo
+receiving: {
+    home: {
+        events: [Matter.DeviceAdded, Matter.DeviceRemoved, Matter.TemperatureMeasurement.Changed, Matter.Thermostat.Changed]
+        min_interval: 10s
+        max_interval: 5m
+    }
+}
+```
+
+Each cluster's event, `Matter.<Cluster>.Changed`, holds:
+
+| Field | Type | Holds |
+|---|---|---|
+| `endpoint` | `Matter.Endpoint` | The endpoint that reported |
+| `state` | `Matter.<Cluster>.State` | Every attribute of the cluster, as it now is |
+| `changed` | `Set<Matter.<Cluster>.Attribute>` | Which of them this report changed |
+| `received_at` | `Instant` | When Jadpo had the report |
+
+- **Only changes.** Jadpo keeps each endpoint's last state, and the event
+  with it, in one transaction. A report that changes nothing, such as the
+  one a device sends again when its subscription is renewed, emits no
+  event.
+- **`min_interval:` and `max_interval:`** ask how often a device reports:
+  no sooner than the first after its last report, and at least once by
+  the second, a report that only says it is there. They are 1 second and 1
+  minute when you leave them out, and each is a duration written out, at
+  most an hour. A device may choose a longer maximum, as a battery sensor
+  does, and Jadpo follows what it chose.
+- **No order** is promised between events, as for every delivery, so a
+  subscriber that keeps a reading ignores one whose `received_at` is older
+  than the one it has.
+
+The device events need no cluster:
+
+| Event | Fields | When |
+|---|---|---|
+| `Matter.DeviceAdded` | `device: Matter.Device`, `pairing: Matter.PairingId?` | A device joined the fabric; `pairing` is the id your action's pairing gave, and `none` for one `jadpo matter pair` paired |
+| `Matter.PairingFailed` | `pairing: Matter.PairingId`, `reason: Matter.PairingRefusal` | A pairing your action started didn't finish |
+| `Matter.DeviceChanged` | `device: Matter.Device` | A device's endpoints, label or software changed, as after an update |
+| `Matter.DeviceRemoved` | `device_id: Matter.DeviceId`, `reason: Matter.RemovalReason` | A device left the fabric ([Removing a device](#removing-a-device)) |
+| `Matter.ReachabilityChanged` | `device_id: Matter.DeviceId`, `reachable: Bool` | A device stopped answering, or answered again |
+
+A device is unreachable once its `max_interval` passes with no report and
+Jadpo's tries to reach it fail. Jadpo keeps trying, after a wait that
+starts at one second and doubles to a minute, at a random point within
+each, and when it answers again reads its state afresh, emitting a
+`Changed` event for whatever changed meanwhile.
+
+What a device reports is typed as your own data, so it goes straight into
+a record. Here each temperature a sensor reports is kept as a
+[time-series entity](05-data.md#time-series-entities-on-timescaledb)'s
+reading, a `Temperature`:
+
+```jadpo fragment
+// domains/climate/actions/keep_reading.jadpo
+use climate/entities { Reading }
+
+/// Keeps a temperature a sensor reported.
+action keep_reading(report: Matter.TemperatureMeasurement.Changed) -> Unit {
+    match report.state.measured_value {
+        some(temperature) -> {
+            Reading.create {
+                set: {
+                    endpoint: report.endpoint
+                    taken_at: report.received_at
+                    temperature: temperature
+                }
+            }
+        }
+        none -> {}
+    }
+}
+```
+
+A metering plug's draw is a `Power`, kept the same way, for a chart of
+what a heater uses:
+
+```jadpo fragment
+// domains/energy/entities/power_reading.jadpo
+use energy/entities { Socket }
+
+/// What a socket was drawing when its plug reported.
+entity PowerReading {
+    id: Uuid
+    socket_id: Socket.id {
+        on_delete: OnDelete.cascade
+    }
+    taken_at: Instant
+    power: Power
+
+    time_series: {
+        time: taken_at
+        partition: 7d
+    }
+}
+```
+
+Its subscriber's action reads `report.state.active_power`, a `Power?`,
+from each `Matter.ElectricalPowerMeasurement.Changed`, and a plug's
+energy arrives the same way from `Matter.ElectricalEnergyMeasurement`, as
+an `Energy`.
+
+Commands, reads, writes and reports aren't built yet, with the rest of the
+Matter controller.
+
+## Thread networks
+<!-- topic: thread-networks -->
+
+Thread is the low-power radio network many Matter devices use: sensors,
+buttons, locks and radiator valves that run on batteries. A Thread network
+reaches your other networks through a **border router**, a device that
+sits on both. Jadpo reaches Thread devices in either of two ways, and both
+can run at once.
+
+### Through a border router on your network
+
+An Apple TV, a HomePod, a Google Nest hub and many other hubs are border
+routers. Each publishes the Thread devices behind it on your network, and
+routes to them, so Jadpo reaches them over IPv6 as it reaches a device on
+Wi-Fi. A Thread device shared from another app pairs with nothing more
+than its code.
+
+The machine Jadpo runs on must take the routes the border router
+announces. On Linux that is the interface's `accept_ra` at 1, or 2 when
+the machine forwards packets, and `accept_ra_rt_info_max_plen` at 64.
+When a device's only addresses are on a Thread network the machine has
+no route to, Jadpo says so, naming those settings, in `jadpo matter
+devices show` and in the log.
+
+To pair a Thread device out of its box, over Bluetooth, the connection
+needs the network's credentials, its **dataset**, in `thread: { dataset:
+}` ([Pairing a new device](#pairing-a-new-device)). There are two ways to
+get it:
+
+- **Paste it.** Many apps and border routers show the active dataset as
+  hexadecimal text. `jadpo config set home_thread_dataset` asks for it at a
+  hidden prompt.
+- **Fetch it from the border router.** A border router that shares its
+  dataset shows a one-time code for a few minutes, when you ask for it in
+  its own app. `jadpo thread dataset fetch home_thread_dataset` finds the
+  border router on your network, asks for the code at a hidden prompt,
+  reads the dataset over the secure session the code opens, and writes
+  the setting.
+
+### Through a radio of Jadpo's own
+
+A USB radio, a dongle, gives Jadpo a Thread radio of its own, so it is a
+router on a Thread network rather than reaching one through another
+device:
+
+```jadpo fragment
+// app.jadpo
+home: {
+    driver: Driver.matter
+    fabric: config.home_fabric
+    domains: [lighting]
+    thread: {
+        radio: config.thread_radio
+        dataset: config.home_thread_dataset
+    }
+}
+```
+
+- **`radio:`** reads a `FilePath` setting naming the dongle's serial
+  device. Use the name that stays put, `/dev/serial/by-id/...` on Linux,
+  rather than `/dev/ttyACM0`, which can change when it is plugged in
+  again. The app's user needs to read and write it, through the `dialout`
+  group on most Linux systems.
+- **`dataset:`** names the network the radio is on. With the dataset of
+  the network your border routers run, Jadpo joins it as another router,
+  and reaches its devices both through its radio and through them. With a
+  dataset of its own, made by `jadpo config set home_thread_dataset
+  --generate`, Jadpo forms a new network, which only Jadpo reaches unless
+  it is also a border router.
+- **One radio is one network.**
+
+A Thread device out of its box pairs onto Jadpo's own network over
+Bluetooth, as above, given that network's dataset. Jadpo then finds it
+through the radio, and its address on the network, which the device
+registers with Jadpo itself.
+
+#### Radios Jadpo works with
+
+A radio running OpenThread's radio co-processor firmware, which speaks
+Spinel over USB serial: Nordic's nRF52840 dongle, sticks built on
+Silicon Labs' EFR32MG21 or MG24, and Espressif's ESP32-H2 or ESP32-C6,
+each flashed with that firmware. Jadpo checks the firmware's protocol
+version when the radio opens, and refuses a radio on another firmware,
+such as Zigbee's or a multiprotocol one, or on a version it doesn't
+speak, naming what it found. `jadpo thread` shows the radio, its
+firmware, the network, its channel, Jadpo's role on it and the devices it
+reaches.
+
+### Jadpo as a border router
+
+`border_router: true` in `thread:` makes Jadpo the border router for its
+own network, so phones, other controllers and the rest of your network
+reach its devices:
+
+- it announces a route to the Thread network on your network, and an
+  address range for it when no other border router has given one;
+- it publishes each Thread device on your network's mDNS, as the devices
+  register themselves;
+- it forwards packets between the two, and translates a Thread device's
+  IPv6 to IPv4 for an address with no IPv6.
+
+A border router changes how your network routes, so adding
+`border_router: true` needs an acceptance, `home:
+NetworkChange.border_router`, and the network report lists it.
+
+It needs Linux and two of its permissions, `CAP_NET_ADMIN` and
+`CAP_NET_RAW`, which the deployable is given by its service manager, such
+as systemd's `AmbientCapabilities=`, and a TUN device. The deployable
+checks them as it starts, and stops naming any it lacks; `jadpo build`
+lists them on the deployable's line. Beside other border routers on the
+same Thread network, as when Jadpo's radio joined the network your hubs
+run, each announces its routes and Thread chooses among them.
+
+### Both at once
+
+Jadpo reaches each device where it finds it: through its own radio for a
+device on its own network, and over IP through a border router for the
+rest. A device it finds both ways is reached through its radio, and over
+IP when the radio can't reach it.
+
+### Where Thread runs
+
+A radio of Jadpo's own works on Linux and macOS. The border router needs
+Linux. In a container the radio's serial device is passed in, and the
+border router needs the host's network.
+
+Thread isn't built yet: `thread:` is `toolchain.not_built_yet`. Until
+then Thread devices are reached through a border router on your network,
+once the Matter controller is built.
+
+## How the Matter controller works
+<!-- topic: how-the-matter-controller-works -->
+
+This is the detail behind [Matter devices](#matter-devices): the steps of
+a pairing, what is kept and where, and how sessions and subscriptions are
+held. A reader adding a device doesn't need it.
+
+### Pairing, step by step
+
+1. **Finding the device.** Jadpo browses `_matterc._udp` on mDNS for a
+   device advertising the code's discriminator, and, for a new device with
+   `wifi:` or `thread:`, scans Bluetooth for it at the same time.
+2. **Opening a session.** The code's passcode opens a PASE session, the
+   password-based one Matter uses only for pairing.
+3. **Arming the fail-safe.** Jadpo asks the device to undo everything the
+   pairing does unless it finishes within 60 seconds.
+4. **Attestation.** Jadpo reads the device's certificate chain and its
+   product's certification, sends a random nonce, and checks the chain,
+   the revocation list, the device's signature over its answer and the
+   session's challenge, and the certification, in that order
+   ([Attestation](#attestation), [The trust store](#the-trust-store)).
+5. **Its certificate.** The device makes a key pair and sends a request
+   for a certificate; Jadpo checks the request, issues the certificate
+   with the intermediate key, the next node id and no end date, since
+   many devices have no clock, and the device installs it beside the
+   fabric's root certificate and group key.
+6. **Its access list.** Jadpo writes its own fabric's entry, administer
+   for Jadpo's node and nothing else. Entries are kept by fabric, so no
+   other app's entry is read or changed.
+7. **Its network.** A device out of its box is given the Wi-Fi or Thread
+   credentials over the PASE session, and joins.
+8. **Its endpoints.** Over the PASE session still, Jadpo reads the
+   device's basic information, its vendor, product, serial number and
+   software version, and each endpoint's device types, clusters and
+   features, and checks the record they make against `Matter.Device`.
+9. **Its operational session.** Jadpo finds the device as
+   `<compressed fabric id>-<node id>` under `_matter._tcp`, opens a CASE
+   session with the device's new certificate, and sends
+   `CommissioningComplete`, which ends the fail-safe. It then sets the
+   connection's `label:` as your fabric's label on the device.
+10. **Its record.** Jadpo commits the device's record and certificate and
+    deletes the pairing's own record in one transaction, with
+    `Matter.DeviceAdded`.
+
+The device's record is written as `pairing` as the pairing starts, with
+its node id, so a server that stops between steps never leaves a device
+holding a certificate Jadpo doesn't know. The server that holds the
+fabric next waits until the pairing's fail-safe has passed, so the
+device has undone it, then deletes the record and fails the pairing
+`interrupted`. A pairing stopped once `CommissioningComplete` was sent
+may have left the device holding the certificate, so its record is kept
+as `removing` and the device is told to forget your fabric, as a
+removal does. The code is never written, so nothing is tried again.
+
+### What is kept
+
+In the store `events: { store: }` names, beside the outbox:
+
+| Table | Holds |
+|---|---|
+| `jadpo_matter_devices` | Each device's record, its certificate and its state, `pairing`, `paired` or `removing` |
+| `jadpo_matter_state` | Each subscribed endpoint's last state, by cluster, with the device's data version |
+| `jadpo_matter_log` | The command log |
+| `jadpo_matter_pairings` | Each pairing under way, never its code |
+| `jadpo_matter_fabric` | The fabric's id and the next node id, which only grows |
+
+Each change to them is one transaction with the events it emits. A
+removal is written as `removing` before Jadpo tells the device, and
+deleted once the device answers, or forgotten.
+
+### Sessions and messages
+
+- **One session for each device**, a CASE session opened with Jadpo's
+  certificate and resumed after a short break without the full handshake.
+  Jadpo follows a device's address by mDNS, so a device that moves to
+  another address is found again.
+- **Messages** go over UDP, each sent again until the device acknowledges
+  it, at the intervals the device advertises, with a random spread.
+- **Commands to one device** go in the order the calls were made.
+
+### Subscriptions
+
+- **One subscription for each device**, covering every cluster
+  `receiving:` lists on every endpoint, with the device's descriptor and
+  basic information, so a change to its endpoints or software is heard
+  too.
+- **Its first report** holds the whole state, which Jadpo compares with
+  what it kept.
+- **A subscription that lapses** is opened again, with a new session when
+  the old one is gone. Until it is, the device counts as unreachable once
+  its `max_interval` has passed.
+
+### The trust store
+
+Each release carries the store [Attestation](#attestation) checks
+against, in two halves kept apart:
+
+- **Production**: every authority the CSA's ledger, its Distributed
+  Compliance Ledger, approves for device attestation, the keys the CSA's
+  certification authority issued for signing certifications, and every
+  certificate revoked under them, from the revocation list each maker
+  publishes at the address the ledger names.
+- **Test**: the CSA's published development and test authorities, its
+  test certification key, and the certificates their published lists
+  revoke. A device whose chain ends at a test authority, whose
+  certification is signed with the test key, or whose certification is
+  for development and test, is a test device, let in only with
+  `test_devices: true` ([Test devices](#test-devices)).
+
+The production half is read from the ledger as a step of making a
+release, never while a device pairs, so pairing doesn't depend on the
+CSA's service. Before it is written, everything read is checked again:
+each authority signed itself, each certification key was signed by the
+CSA's certification authority, and each revocation list was signed by
+its maker's key, which chains to an authority the ledger approves. A list
+that can't be read or fails a check is named in the store with the
+reason, and the certificates it revoked before stay revoked. The release
+is refused while the store is more than 30 days old, so a release lets
+in neither a certificate revoked since nor too few new makers.
+
+The checks run in order, and the first that fails refuses the device:
+
+1. **The chain**: each certificate in the form Matter gives its place,
+   each issued by the next by name, key id and signature, ending at an
+   authority in the store, a production one before a test one; each
+   valid at the time of pairing, the authority's included; their vendor
+   and product ids agreeing.
+2. **Revocation**: neither the device's certificate nor its
+   intermediate on the store's lists, which fails `revoked`.
+3. **The challenge**: the device's key signed its answer followed by
+   the session's own attestation challenge, and the answer carries the
+   random nonce Jadpo sent.
+4. **The certification**: signed by a key in the store, and naming the
+   vendor and product the device's basic information and certificates
+   name, and its authority when it lists the ones it allows.
+5. **A test device**: refused `test_device` unless the connection says
+   `test_devices: true`, once every check above has passed.
+
+Every other failure is `attestation`. The refusal names the check that
+failed, such as `the intermediate certificate has expired`.
+
 ## How queues are received
 <!-- topic: how-queues-are-received -->
 
 This is the detail behind [Queues](#queues): when a message is
 acknowledged, what is parked, how messages are read and fetched, and how
-a package provides `receiving`, and `publishing`, the outward twin. The Cloudflare Queues driver is under
-[The Cloudflare Queues driver](#the-cloudflare-queues-driver).
+a package provides `receiving`, and `publishing`, the outward twin. The
+Cloudflare Queues driver is under
+[The Cloudflare Queues driver](#the-cloudflare-queues-driver), and the
+Kafka driver under [The Kafka driver](#the-kafka-driver).
 
 - **When a message is acknowledged.** Once the transaction keeping its
   event commits: in one read-committed transaction in the events' store,
@@ -10768,6 +13416,7 @@ package's name, as its types are.
 | [Packages from other Jadpo apps](#packages-from-other-jadpo-apps): `add` in one step, `update` making one again, `jadpo check`'s alert when one is out of date and the called app's report of the calls a change breaks | Built. |
 | Provider calls, decoding, `wire_parts:` and retries | Built, with the provider's request ID from `request_id_header:` on each call's span ([How provider calls are made](#how-provider-calls-are-made)). |
 | A provider's failures read by `wire_status:` and `wire_name:` ([A provider's failures](#a-providers-failures)) | Built. |
+| Encodings for quantities, money in major units, `Bool`, durations, percentages and `LocalTime` ([The built-in encodings](#the-built-in-encodings-wire)) | Built: `Wire.number` and `Wire.text` with `unit:` on a quantity, on `Money` whose type fixes its currency, in major units and refusing more places than the currency has as `too_many_places`, and on a `Bool`; `Wire.seconds`, `Wire.milliseconds`, `Wire.percent`, `Wire.decimal_fraction` and `Wire.hours_minutes`; a fraction of a second read by `Wire.unix_seconds`; each value read checked against its type's `min:` and `max:`; on a call's input, its answer and a webhook's event, interpreted and compiled ([Quantities and money sent as bare numbers](#quantities-and-money-sent-as-bare-numbers)). |
 | Walking a list operation's pages with `batches.each` or a file helper's write ([Pages of results](#pages-of-results)) | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Jobs and events](12-jobs-and-events.md#items-that-make-outside-calls)). |
 | No transaction open during a call, and several changing calls in one action | Built. |
 | Fakes, recordings and provider calls faked in development | Built. |
@@ -10776,7 +13425,7 @@ package's name, as its types are.
 | The `publishing` capability through a package: `provides/publishing.jadpo`, its suite, and SQS's `SendMessage` ([How a package provides a capability](#how-a-package-provides-a-capability)) | Built. |
 | The `documents` capability through a package: `provides/documents.jadpo` and its suite ([How a package provides a capability](#how-a-package-provides-a-capability)) | Built: a PDF read from a `Bytes` field of a JSON answer, or an answer that is the PDF itself, read whole as `Bytes` ([Decoding](#decoding)), as Gotenberg's package, run as a service, answers. |
 | Package actions, subscribers, recipes and polls | Built. |
-| Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
+| Webhooks as events, replies, handshakes, queues through a package, the Cloudflare Queues driver and the Kafka driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
 | Services (`runs:`) | Built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)); `jadpo build` writing a native deployable's `compose.yaml`, the deployable starting its services before it listens, using one Compose already runs, supervising them, starting one that stops again and removing what it started, its services' output and what it did in its log and OpenTelemetry logs, `jadpo services` asking `jadpo dev` or a deployable through its control socket, and a Workers connection's `host:` for one ([How a native deployable runs its services](#how-a-native-deployable-runs-its-services), [Services on Workers](#services-on-workers)). and each service reaching the hosts `outbound:` grants, and nothing else, through the app's egress gateway ([How a service reaches the hosts it is granted](#how-a-service-reaches-the-hosts-it-is-granted)). |
 | OAuth grants | Partly built: `credential: OAuthGrant { }` on a connection, a package's `oauth:` and each operation's `scope:`, `application { grants: { encryption_key: } }`, `jadpo_grants`, and the generated `start`, `callback` and `disconnect` routes, the `state` kept on the server and PKCE, the `update` grant on the owner, revocation at the provider retried by the tick, and erasure, and any other deletion of an owner's record, its cascades included, deleting and revoking its grants; `GET /connections/<name>/status`, whether an owner is connected, under its `read` grant and never giving a token; calling with a grant, `on_behalf_of:` naming the owner, its access token renewed before it expires and once when the provider refuses it, once however many calls race, a rotated refresh token kept, `grant_missing` and `grant_revoked` mapped at the call, and a grant that can act no longer ended with a `GrantRevoked` event; a package's action called through a grant; the disconnection's operation, `<connection>.disconnect(on_behalf_of:)`; `jadpo dev grants add` and a test's `grants:`, interpreted and compiled; a call whose scope the connection doesn't ask for and one that names no owner are errors ("Calling with a grant"). Not built yet: walking a provider's list through a grant with `batches.each`, which is `toolchain.not_built_yet`. |
 | A release's facts and change record in `jadpo package check` and `show`, the previous release's examples and tests run against the new code, and `jadpo package verify` with the fingerprints ([How they are worked out](#how-a-releases-facts-change-record-and-fingerprints-are-worked-out)) | Built. |
@@ -10787,6 +13436,18 @@ package's name, as its types are.
 | A package's publisher ([Names and publishers](#names-and-publishers)): `publisher:` in the index, on its surface and in its facts, the bar's `publisher` row, `jadpo package publish` and `verify --publisher`, the verifier's request and the registry's check of a release | Built. |
 | [Starting a package](#developing-and-publishing-a-package): `jadpo package new`, and the bar's `licence` row refusing `Licence.proprietary` for `verify` and `publish` | Built. |
 | The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs | Partly built: publishing from a tag, confirming a release with a passkey, automatic release, installing and updating by name with the log's proofs, search by words and by meaning, the written account and the review of each release's diff, yanks and takedowns, urgent releases and advisories, compatibility runs against each Jadpo release, reporting a tag that moves, organisations with several members, successors and reports. Built in `jadpo`, for the registry to use: a verifier image for each pre-release, what `jadpo fix` would change in the verifier's answer, `GET log/signed-head` checked against the keys it holds, and an app's contract run sending `POST decode-failures` the shape of an answer a package can't decode, when the app opts in with `report_decode_failures: true`. Not built yet: compatibility runs against Jadpo's pre-releases, telling a publisher what `jadpo fix` would change, signed heads from jadpo.dev and the key it signs with held in `jadpo`, and keeping and showing an app's reports from its contract runs. Accounts are open to a short list of people for now; anyone can search and install. |
+| The WebSocket driver | Built: `Driver.websocket` connections, natively, receiving each text frame as an event and publishing events as frames, a package's public events among them in the device's spelling, with `private_network:`, `authority:` and `tls: false`, a bearer or Basic credential and `protocol:`, `expires_after:`, one server holding each socket by an advisory lock, and reconnecting with pings and jittered waits ([The WebSocket driver](#the-websocket-driver)). |
+| The MQTT driver | Built: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, a package's events among them in the device's spelling, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
+| The Matter connection and its fabric | Built: `Driver.matter` connections, natively, with `fabric:`, `label:`, `interface:`, `test_devices:` and their checks, at most one an app (`connection.matter_repeated`); `Matter.Fabric` settings made by `jadpo matter fabric new`, their certificates one chain, the root key kept apart; the device store in the events store; one server holding the fabric by a lock, a standby not ready taking it over within ten seconds, on `jadpo dev` and a built native deployable alike; one deployable reaching the connection (`deployable.matter_shared`), a deployable's plan keeping it only when its routes, subscribers or schedules reach it, and a Workers deployable that reaches it refused (`deployable.target_unsupported`); the network report, `/health/ready`, the manifest's `one_server` and `jadpo dev`'s stand-in ([Matter devices](#matter-devices)). |
+| Pairing and removing a Matter device on the network | Partly built: `home.devices.pair`, `get`, `list` and `remove`, natively, and `jadpo matter pair`, `devices` and `remove`; pairing from a device's manual code or its QR code's text, a `Matter.SetupCode` never kept, logged or shown, one pairing at a time, each device's attestation checked as it pairs and kept as its `attestation`, Jadpo's own access-list entry, the fabric's label, its endpoints and basic information read into its `Matter.Device`; `Matter.DeviceAdded`, `Matter.PairingFailed` and `Matter.DeviceRemoved`; the `pairing` record and its clean-up once the fail-safe has passed, a pairing stopped by the server's stopping failed `interrupted`; removal with `forget:`, `left` for a device that no longer holds the fabric when told to forget it, node ids never reused; `type.matter_endpoint_made`; and the route check for a device behind a border router, naming the host's settings; against the test rig's virtual devices, a light, a plug, a metering plug, a thermostat, a radiator valve and a temperature and humidity sensor. Not built yet: `Matter.DeviceChanged`, and noticing a device that left by itself when it next answers, which come with its reports ([Pairing Matter devices](#pairing-matter-devices)). |
+| Matter device attestation | Partly built: the controller's check of a device's certificate chain, its revocation, its signature of a fresh challenge and its product's certification against the trust store each release carries, run as each device pairs, each failure refused with its reason and the result kept as the device's `attestation`; the store's production half read from the CSA's ledger as a release step and its test half from the CSA's published test credentials, with the check that fails a release whose store is stale; test devices only with `test_devices: true`, and `PolicyChange.matter_test_devices` ([Attestation](#attestation), [The trust store](#the-trust-store)). Not built yet: a certified device's attestation checked against the production half with the device in hand. |
+| Pairing a new Matter device over Bluetooth | Not built yet: `wifi:`, finding a device out of its box over Bluetooth through BlueZ on Linux, and giving it the network's credentials before it pairs ([Pairing a new device](#pairing-a-new-device)). |
+| Sharing a Matter device, and a fabric's new intermediate key | Not built yet: `jadpo matter share`, opening a device's pairing window for another app, and `jadpo matter fabric rotate` ([Sharing a device, and its access](#sharing-a-device-and-its-access)). |
+| Matter commands, reads and writes | Not built yet: each cluster's calls on the connection; the Matter failures; commands that set a value marked safe to repeat, and those that step one unkeyed; `timeout:` and `rate_limit:`; the command log, `audit:` and `Matter.CommandRecorded` ([Controlling Matter devices](#controlling-matter-devices)); `jadpo dev`'s development fabric and `jadpo matter simulate`, and a test's simulated fabric, `make.Matter.Device`, the connection's fake and `.requests` ([Matter in development and tests](#matter-in-development-and-tests)). |
+| Matter device reports | Not built yet: one subscription for each device covering the clusters `receiving:` lists, `min_interval:` and `max_interval:`, each change emitted as its cluster's `Changed` event against the state kept, and reachability with `Matter.ReachabilityChanged` ([What devices report](#what-devices-report)). |
+| Thread through a border router on the network | Not built yet: `thread: { dataset: }` and `Matter.ThreadDataset` settings, pasted, made with `--generate` or read from a border router by `jadpo thread dataset fetch`, and pairing a Thread device out of its box with them ([Through a border router on your network](#through-a-border-router-on-your-network)). |
+| A Thread radio of Jadpo's own | Not built yet: `thread: { radio: }`, OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset, devices registering their addresses with Jadpo, the firmware check, Matter devices reached through the radio, and each device reached through the radio or over IP, whichever finds it ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
+| Jadpo as a Thread border router | Not built yet: `border_router: true` and `NetworkChange.border_router`, on Linux; announcing routes to the Thread network, publishing its devices on mDNS, forwarding and NAT64; the permissions checked as the deployable starts ([Jadpo as a border router](#jadpo-as-a-border-router)). |
 | Importers other than OpenAPI | Not built yet. |
 | Choosing a provider when deploying | Not built yet. |
 | Erasure at providers | Built: the package's and the connection's `erasure:` are read and checked, a connection that can't erase what it receives needs an `ErasureNotPossible` acceptance, and a generated subscriber calls each provider after the commit ([Erasure at providers](15-personal-data.md#erasure-at-providers)). |

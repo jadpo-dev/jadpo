@@ -22,6 +22,7 @@ all-features = true
 yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "rsa's Marvin attack recovers a private key from timing of operations with it; Jadpo only verifies RSA signatures with public keys (jadpo-value: JWT, passkeys, certificates) and holds no RSA private key. No fixed release exists." },
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, with no vulnerability: a proc macro that runs only while compiling, taken by pinned-init, which rs-matter (jadpo-matter, the Matter controller) requires and can't be built without. It puts no code of its own into Jadpo." },
 ]
 
 [licenses]
@@ -47,10 +48,17 @@ confidence-threshold = 0.93
 # its number formatter, which the HTML sanitiser brings and Jadpo uses
 # unmodified (Cargo.toml, `ammonia`). Dev-dependencies, such as the MPL-2.0
 # `webauthn-rs` the passkey tests hold the runtime to, are not shipped and
-# not checked.
+# not checked. The Matter controller's cluster clients are generated at
+# build time from the Matter IDL by rs-matter-codegen, whose parser brings
+# three MPL-2.0 crates (nom-supreme and its helpers brownstone and
+# indent_write): they run in the build script and none of their code is in
+# what Jadpo ships.
 exceptions = [
     { allow = ["MPL-2.0"], crate = "cssparser" },
     { allow = ["MPL-2.0"], crate = "dtoa-short" },
+    { allow = ["MPL-2.0"], crate = "nom-supreme" },
+    { allow = ["MPL-2.0"], crate = "brownstone" },
+    { allow = ["MPL-2.0"], crate = "indent_write" },
 ]
 
 [licenses.private]

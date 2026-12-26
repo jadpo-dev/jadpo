@@ -1,0 +1,30 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "jadpo",
+  "version": "0.9.0",
+  "description": "Write and change apps in the Jadpo programming language: where its docs are, how to check and test an app, and when to ask the app's owner.",
+  "author": {
+    "name": "Jadpo",
+    "url": "https://jadpo.dev"
+  },
+  "homepage": "https://jadpo.dev",
+  "repository": "https://github.com/jadpo-dev/jadpo",
+  "license": "Apache-2.0",
+  "keywords": [
+    "jadpo",
+    "programming-language",
+    "backend",
+    "web"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Jadpo",
+        "shortDescription": "Write and change apps in the Jadpo programming language",
+        "developerName": "Jadpo",
+        "category": "Developer Tools",
+        "websiteURL": "https://jadpo.dev"
+      }
+    }
+  }
+}

@@ -588,7 +588,10 @@ fn emits_in(
         let entry = out.entry(key.name().to_string()).or_default();
         for fact in &facts.facts {
             match fact {
-                Fact::Emits(event) => {
+                // A send is kept as an event is, in the action's
+                // transaction (area 12, "Sending to a channel"; chunk
+                // WS2), under its channel's key.
+                Fact::Emits(event) | Fact::Sends(event) => {
                     entry.0.insert(event.clone());
                 }
                 Fact::Action(callee) => {
@@ -704,13 +707,34 @@ pub fn emit_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnosti
         if written.get(name).is_some_and(|stores| !stores.is_empty()) {
             continue;
         }
-        let Some((Fact::Emits(event), (start, end))) = crate::types::facts_at(&checked.body)
+        let Some((fact, (start, end))) = crate::types::facts_at(&checked.body)
             .into_iter()
-            .find(|(fact, _)| matches!(fact, Fact::Emits(_)))
+            .find(|(fact, _)| matches!(fact, Fact::Emits(_) | Fact::Sends(_)))
         else {
             continue;
         };
         let store = databases.first().cloned().unwrap_or_else(|| "main".into());
+        // A channel's message goes from the store the action writes, with
+        // `NOTIFY` in its transaction (area 7, "Where it runs"; chunk WS2).
+        if let Fact::Sends(channel) = &fact {
+            out.push(
+                Diagnostic::new(
+                    &rule::EVENT_STORE_REQUIRED,
+                    format!("`{name}` sends to `{}` but writes no store to send it from", channel.name().rsplit('.').next().unwrap_or_default()),
+                )
+                .at(Span::new(path, start, end), "no store")
+                .reason(format!(
+                    "A channel's message goes to every server through the store its action writes, in the same transaction, so it goes only once the action commits; `{name}` writes no store, itself or through what it calls, and `app.jadpo` names none with `events: {{ store: }}`."
+                ))
+                .next(format!(
+                    "Add `events: {{ store: {store} }}` to `application {{ }}` in `app.jadpo`"
+                )),
+            );
+            continue;
+        }
+        let Fact::Emits(event) = fact else {
+            continue;
+        };
         out.push(
             Diagnostic::new(
                 &rule::EVENT_STORE_REQUIRED,

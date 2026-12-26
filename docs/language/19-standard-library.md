@@ -67,8 +67,7 @@ for it and not counted per type: construction, `text.parse`,
 
 The [design notes](notes/19-standard-library.md) record why each part of
 this page is the way it is, and [What is built](#what-is-built) says
-which parts work today. One operation, `crypto.verify_totp`, isn't built
-yet.
+which parts work today.
 
 ## How standard types are named, and what is left out
 <!-- topic: the-standard-types (was shared-vocabulary-types) -->
@@ -725,7 +724,7 @@ The encodings each release writes, as its release notes list them:
 | Encoding | Release | What it changed |
 |---|---|---|
 | 1 | 0.1.0 | The first: every standard type's forms as its golden file holds them |
-| 2 | the next | `Jwk` holds `key_ops`, sent as RFC 7517's member and stored in a `text[]` column of its own; encoding 1's `Jwk` reads as `none` there; `PhoneKind` is new, written as its variant's name |
+| 2 | the next | `Jwk` holds `key_ops`, sent as RFC 7517's member and stored in a `text[]` column of its own; encoding 1's `Jwk` reads as `none` there; `PhoneKind` is new, written as its variant's name; `Matter.SetupCode` is new, a secret value written only redacted and never stored |
 
 - **What a golden file pins.** For each valid example of the type: its
   canonical text (`none` for a type with no single text form, or for a
@@ -1018,6 +1017,7 @@ names each release adds, as its release notes list them:
 |---|---|
 | 0.1.0 | `AbaRoutingNumber`, `Allergen`, `AltText`, `Angle`, `ApiKey`, `Area`, `AspectRatio`, `AudioCodec`, `BankAccount`, `Barcode`, `BasisPoints`, `BearerToken`, `Bearing`, `Bic`, `Bitrate`, `BloodGlucose`, `BloodPressure`, `BloodType`, `BookingReference`, `BoundingBox`, `CabinClass`, `CalendarDate`, `CalendarEvent`, `CalendarPeriod`, `CallingCode`, `CardBin`, `CardBrand`, `CardExpiry`, `Carrier`, `CefrLevel`, `Certificate`, `ChatMessage`, `ChatRole`, `Cidr`, `Circle`, `ClothingSize`, `ClothingSizeSystem`, `Colour`, `Concentration`, `ContainerImage`, `ContainerNumber`, `ContentRating`, `ContentRatingScheme`, `Continent`, `Cookie`, `Country`, `CountrySubdivision`, `Crs`, `Currency`, `Current`, `Cve`, `DataSize`, `DateRange`, `Digest`, `Dimensions`, `Discount`, `Doi`, `DomainName`, `DosageInstruction`, `Dose`, `DrivingLicenceNumber`, `Duration`, `Ean13`, `EastingNorthing`, `Email`, `EmailWithName`, `Embedding`, `Emoji`, `EncryptedValue`, `Energy`, `EpcRating`, `ExchangeRate`, `ExifOrientation`, `FamilyName`, `Feature`, `FeatureCollection`, `FileName`, `FilePath`, `FileType`, `FlightNumber`, `Fraction`, `FrameRate`, `Frequency`, `Geohash`, `Geometry`, `GitRef`, `GivenName`, `H3Cell`, `Hash`, `HeartRate`, `Hmac`, `Hostname`, `HsCode`, `Html`, `HttpHeaderName`, `HttpMethod`, `HttpStatus`, `IataAirline`, `IataAirport`, `Iban`, `IcaoAirport`, `Icd10Code`, `IdempotencyKey`, `IdentityDocument`, `IdentityDocumentKind`, `Illuminance`, `ImageDimensions`, `Imei`, `Incoterm`, `Insets`, `Instant`, `InstantRange`, `InterestRate`, `InterestRateBasis`, `InvoiceNumber`, `IpAddress`, `Isbn`, `Isin`, `IsoWeek`, `JsonPointer`, `Jurisdiction`, `Jwk`, `Jwt`, `JwtClaims`, `Language`, `Latitude`, `LawfulBasis`, `Lei`, `Length`, `LineString`, `LocalDateTime`, `LocalTime`, `Locale`, `LocalisedText`, `LogLevel`, `Longitude`, `LotNumber`, `MacAddress`, `MapTile`, `Markdown`, `MaskedCardNumber`, `Mass`, `ModelId`, `Money`, `Month`, `Mpan`, `Mprn`, `MultiLineString`, `MultiPoint`, `MultiPolygon`, `Nationality`, `NetworkPort`, `NhsNumber`, `OAuthScope`, `OidcClaims`, `OneTimeCode`, `OpeningHours`, `Orcid`, `PackageUrl`, `PaperSize`, `PassportNumber`, `Password`, `PasswordCheck`, `PasswordHash`, `PasswordPolicy`, `PaymentCardNumber`, `PaymentReference`, `Percentage`, `PersonName`, `PhoneExtension`, `PhoneNumber`, `Point`, `Polygon`, `PostalAddress`, `PostalCode`, `Power`, `Pressure`, `Price`, `ProblemDetails`, `PublicKey`, `PushToken`, `Quarter`, `Range`, `Rating`, `Ratio`, `Rect`, `RecurrenceRule`, `RegularExpression`, `RelativeUrl`, `RichText`, `RichTextBlock`, `RichTextMark`, `RichTextSpan`, `RouteOfAdministration`, `SecretText`, `SemanticVersion`, `SerialNumber`, `ShoeSize`, `ShoeSizeSystem`, `Sku`, `Slug`, `SnomedConcept`, `SoundLevel`, `SpanId`, `SpdxLicence`, `Speed`, `Sscc`, `SubtitleCue`, `TaxId`, `TaxRate`, `Temperature`, `TemperatureDifference`, `Tenure`, `TextDirection`, `Timecode`, `TokenCount`, `TokenUsage`, `TotpSecret`, `TraceId`, `TraceParent`, `TrackingNumber`, `UkAccountNumber`, `UkCompanyNumber`, `UkNationalInsuranceNumber`, `UkSortCode`, `UkUtr`, `Ulid`, `UnLocode`, `UnNumber`, `UnitPrice`, `UnitQuantity`, `UpcA`, `Uprn`, `Url`, `UrlPath`, `UsEin`, `UsSsn`, `UserAgent`, `Username`, `UtcOffset`, `UtmParameters`, `Uuid`, `VatNumber`, `Vector`, `VehicleRegistration`, `VersionRange`, `VideoCodec`, `VideoResolution`, `Vin`, `Voltage`, `Volume`, `WebAuthnCredential`, `WebOrigin`, `Weekday`, `WritingScript`, `Year`, `YearMonth`, `Zone`, `ZonedTime` |
 | 0.8.0 | `PhoneKind` |
+| 0.10.0 | `Matter.SetupCode` |
 
 The example of `type.standard_clash` is under [Errors](#errors). The
 editor's quick fix is titled "Swap for the standard ...". It is
@@ -1345,7 +1345,10 @@ hold.
   write `20 %`; anything else is `malformed`. On the wire it is that
   text, `"20%"`, rather than the fraction a `Decimal` would send, so no
   client reads 0.2 as 0.2%. A JSON number is the problem `type`, text
-  without `%` is `format`, and OpenAPI shows a string with its pattern.
+  without `%` is `format`, and OpenAPI shows a string with its pattern. A
+  provider that sends a bare number says which it means in its package's
+  `wire:`, `Wire.percent` for `85` or `Wire.decimal_fraction` for `0.85`
+  ([The built-in encodings](11-integrations.md#the-built-in-encodings-wire)).
 - **A percentage in storage** is one `numeric` column holding the
   fraction, 0.15 for 15%, at whatever places the value has.
 - **A percentage for people.** `text.format` is ICU4X's percent formatter
@@ -1542,7 +1545,8 @@ places:
 - **Aggregate queries.** An aggregate query
   ([Counts, sums and groups](06-reads-and-writes.md#counts-sums-and-groups))
   is always one statement. It writes its time buckets (`temporal.year`,
-  `temporal.month` and `temporal.day` of a date) and its averages
+  `temporal.month` and `temporal.day` of a date, and `temporal.bucket`
+  of an instant) and its averages
   (`decimal.divide`) with their SQL forms.
 - **Conditions.** A query's condition may compare an operation of a field
   that has a SQL form, with its other arguments written out, through an
@@ -3424,8 +3428,10 @@ Stripe sends it: `{"amount": 1050, "currency": "GBP"}`. `json.read` and
   type: an object of `amount`, with the type's bounds, and `currency`, an
   `enum` of the one code when the type fixes it.
 
-A provider that uses another shape, such as `"10.50"`, is mapped in its
-package's `wire:`.
+A provider that uses another shape is mapped in its package's `wire:`:
+`Wire.minor_units` for a bare `1050`, and `Wire.number` or `Wire.text`
+for `10.50` or `"10.50"` in major units
+([Money in major units](11-integrations.md#money-in-major-units)).
 
 ### Showing money to people
 
@@ -4427,6 +4433,11 @@ number for `value` fails as `type`, and another kind's unit as
 `unknown_unit`. `json.read` and `json.write` use the same shape, and
 OpenAPI lists the kind's units as the unit's `enum`.
 
+A provider or a device that sends a bare number, `21.5` for degrees
+Celsius, is read by its package's `wire:` with the unit the number is in
+named by `unit:`
+([A quantity in a named unit](11-integrations.md#a-quantity-in-a-named-unit-unit)).
+
 ### `units` operations
 
 | Operation | Gives | Fails | SQL form |
@@ -4536,11 +4547,14 @@ defined here.
 
 The 21 `temporal` operations of the time types still apply;
 three of them have SQL forms, so an aggregate query can group by time
-buckets. The types here add three operations:
+buckets. The types here add three operations, and `temporal.bucket`
+groups instants by spans of a fixed length
+([A time bucket of an instant](06-reads-and-writes.md#a-time-bucket-of-an-instant)):
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
 | `temporal.year(value)`, `temporal.month(value)`, `temporal.day(value)` | `Int`, of a date or a local time's date ([Zones and local times](10-configuration-and-time.md#zones-and-local-times)) | | of a date: `extract`, as `bigint`, with PostgreSQL's 1 BC counted as the year 0; none of a local time, whose zone PostgreSQL's time zone database may not see as Jadpo's does |
+| `temporal.bucket(instant, every:)` | `Instant`, the start of the span of `every:` that `instant` falls in, the spans counted from 1970-01-01 00:00 UTC; `every:` is a duration written out that divides a day exactly, `1s` to `1d` | | `date_bin(every, instant, '1970-01-01 00:00:00+00')`, and on a [time-series entity](05-data.md#time-series-entities-on-timescaledb) TimescaleDB's `time_bucket(every, instant, origin => '1970-01-01 00:00:00+00')`, each `every` in seconds |
 | `temporal.occurrences(rule, from:, count:)` | `List<ZonedTime>`, the next `count` occurrences of a `RecurrenceRule` (RFC 5545) at or after `from`, an `Instant`, in the rule's zone; from a `CalendarDate`, `List<CalendarDate>`, the days they fall on, which a rule on dates gives; `count` 1 to 1000 | | none |
 | `temporal.open_at(hours, at)` | `Bool`: an `OpeningHours` is open at the `Instant`, in its zone, across midnight and its exceptions | | none |
 | `temporal.period_between(start, end)` | `CalendarPeriod` in whole years, months and days from one `CalendarDate` to another, so adding it to `start` gives `end`; negative parts when `end` is earlier | | the months between the two months, one fewer or more by the day of the month, stepped once toward zero where adding them clamps past the end, and the days left; not `age`, which borrows days from the start's month |
@@ -4660,7 +4674,9 @@ interval (`P1Y-2M3D`). A period of nothing is `P0D`. Weeks (`P1W`), a
 
 Each type's JSON is its canonical text, as a `Duration`'s is, except a
 `DateRange`, which is an object of its two dates, as an `InstantRange`
-is.
+is. A provider that sends a time to the minute, `"07:30"`, is read
+by its package's `wire: Wire.hours_minutes`
+([The built-in encodings](11-integrations.md#the-built-in-encodings-wire)).
 
 Each is stored natively where PostgreSQL has the type: a `LocalTime` in
 `time`, a `LocalDateTime` in `timestamp` without a zone, a `Year` and a
@@ -6682,9 +6698,9 @@ safe, so you never choose an algorithm.
 | `crypto.new_key(as:)` | A new key of the key type `as:` names, 32 bytes from the host's generator, opaque: it goes only into a key-type field, kept sealed, or a `key:` ([A key is never a value](#a-key-is-never-a-value)). Actions only | | none |
 | `crypto.public_key(key:)` | `PublicKey`, the Ed25519 public half of a `PrivateKey` setting, which the app may publish so others can check what it signs | | none |
 | `crypto.verify_signature(value, signature, key)` | `Bool`; `key` a `PublicKey`, which is not secret and may be read | | none |
-| `crypto.verify_jwt(token, keys:, issuer:, audience:, as:)` | `JwtClaims`, checked against a set of `Jwk`s, each key's own algorithm only (never `none`, never chosen by the token): Ed25519, RS256 for an RSA key and ES256 for a P-256 key, with expiry, not-before and issued-at against `clock.now`, and the issuer and audience the call names, each optional; with `as:`, an `Object` of the application's, the claims it names instead, read as `json.read` reads them, a registered one as `JwtClaims` holds it; it reads the clock, so actions call it | `invalid_signature`, `expired`, `not_yet_valid`, `malformed`, `wrong_audience`, `wrong_issuer` when `issuer:` is given, and `mismatch` when `as:` is | none |
+| `crypto.verify_jwt(token, keys:, issuer:, audience:, as:)` | `JwtClaims`, checked against a set of `Jwk`s, each key's own algorithm only (never `none`, never chosen by the token): Ed25519, RS256 for an RSA key and ES256 for a P-256 key; or, with `secret:` in place of `keys:`, against a `SecretText` the issuer shares, with HS256 alone ([A shared secret](#a-shared-secret-hs256)); with expiry, not-before and issued-at against `clock.now`, and the issuer and audience the call names, each optional; with `as:`, an `Object` of the application's, the claims it names instead, read as `json.read` reads them, a registered one as `JwtClaims` holds it; it reads the clock, so actions call it | `invalid_signature`, `expired`, `not_yet_valid`, `malformed`, `wrong_audience`, `wrong_issuer` when `issuer:` is given, and `mismatch` when `as:` is | none |
 | `crypto.read_certificate(der)` | `Certificate`, read from its DER `Bytes` as its PEM's DER is: a key set's `x5c` after `encoding.from_base64`, or a file's bytes. It needs no key, so a function may call it | `malformed` | none |
-| `crypto.verify_totp(code, secret)` | `Bool` for a `OneTimeCode` against a `TotpSecret`, RFC 6238 with one step either side. Waits for keys held as data | | none |
+| `crypto.verify_totp(code, secret, algorithm:, digits:)` | `Bool`: whether a `OneTimeCode` is the code RFC 6238 gives a `TotpSecret` at the clock's 30-second step, or one step either side, compared in constant time. HMAC-SHA-1 unless `algorithm:` names `TotpAlgorithm.sha256` or `sha512`, and six digits unless `digits:` is 7 or 8 ([One-time codes](#one-time-codes)); it reads the clock, so actions call it | | none |
 
 A clinic seals each clinical note to its own record, hashes its staff's
 passwords, checks the webhooks its payment provider sends with the secret
@@ -6982,11 +6998,24 @@ type NotForThisDevice = Failure {
 }
 ```
 
+```jadpo check project=keys-as-data file=domains/field/types/device_signature.jadpo hidden
+/// What a tablet signs with its own key.
+type DeviceSignature = Bytes {}
+```
+
+```jadpo check project=keys-as-data file=domains/field/types/round_entry.jadpo hidden
+/// An entry a clinician makes on a ward round.
+type RoundEntry = Text {
+    max_length: 2000
+}
+```
+
 ```jadpo check project=keys-as-data file=domains/field/entities/tablet.jadpo
-/// A clinician's tablet, with a key of its own.
+/// A clinician's tablet, with keys of its own.
 entity Tablet {
     id: Uuid
     device_key: EncryptionKey
+    signing_key: PrivateKey
 
     policy: {
         create: [Access.public]
@@ -6998,11 +7027,12 @@ entity Tablet {
 ```jadpo check project=keys-as-data file=domains/field/actions/enrol_device.jadpo
 use field/entities { Tablet }
 
-/// Enrols a tablet, making its key, which is stored sealed.
+/// Enrols a tablet, making its keys, which are stored sealed.
 action enrol_device() -> Tablet {
     return Tablet.create {
         set: {
             device_key: crypto.new_key(as: EncryptionKey)
+            signing_key: crypto.new_key(as: PrivateKey)
         }
     }
 }
@@ -7039,6 +7069,28 @@ action open_for_device(
 }
 ```
 
+A key per device signs too, and what it signs checks with that tablet's
+public key alone:
+
+```jadpo check project=keys-as-data file=domains/field/actions/signed_on_device.jadpo
+use field/entities { Tablet }
+use field/types { DeviceSignature, RoundEntry }
+
+/// A ward round's entry, signed with the tablet's own key.
+action signed_on_device(tablet: Tablet, round_entry: RoundEntry) -> DeviceSignature {
+    return DeviceSignature(crypto.sign(round_entry, key: tablet.signing_key))
+}
+```
+
+```jadpo check project=keys-as-data file=domains/field/actions/device_public_key.jadpo
+use field/entities { Tablet }
+
+/// The tablet's public key, which checks what it signs.
+action device_public_key(tablet: Tablet) -> PublicKey {
+    return crypto.public_key(key: tablet.signing_key)
+}
+```
+
 ```jadpo check project=keys-as-data file=domains/field/actions/seal_for_device.test.jadpo migrate=initial
 use field/entities { Tablet }
 use field/types { OpenedNote, SealedNote }
@@ -7052,6 +7104,23 @@ test "a note opens for its own device and no other" {
     var note_read: OpenedNote = attempt open_for_device(clinic_tablet, sealed_note)
     assert note_read == encoding.to_utf8("Allergic to penicillin.")
     assert open_for_device(ward_tablet, sealed_note) fails NotForThisDevice
+}
+```
+
+```jadpo check project=keys-as-data file=domains/field/actions/signed_on_device.test.jadpo
+use field/entities { Tablet }
+use field/types { DeviceSignature }
+use field/actions { device_public_key, enrol_device }
+
+test "what a tablet signs checks with its own public key and no other" {
+    var clinic_tablet: Tablet = enrol_device()
+    var ward_tablet: Tablet = enrol_device()
+    var entry_signature: DeviceSignature = signed_on_device(clinic_tablet, "Seen at 09:00.")
+    var clinic_key: PublicKey = device_public_key(clinic_tablet)
+    var ward_key: PublicKey = device_public_key(ward_tablet)
+    assert crypto.verify_signature("Seen at 09:00.", entry_signature, clinic_key)
+    assert not crypto.verify_signature("Seen at 09:30.", entry_signature, clinic_key)
+    assert not crypto.verify_signature("Seen at 09:00.", entry_signature, ward_key)
 }
 ```
 
@@ -7128,11 +7197,11 @@ generator, so no key and nonce repeat.
 A digest is `Bytes`, and `encoding` writes it as text: `encoding.to_hex`
 for an ETag or a content key.
 
-There is no MD5 or SHA-1, since both are broken. An outside system that
-still asks for one is reached through a package
-([External services](11-integrations.md)). That includes TOTP, whose RFC 6238
-default is HMAC-SHA-1 and whose per-person secret is a `TotpSecret`, kept
-sealed ([How a secret is kept](#how-a-secret-is-kept)).
+There is no MD5 or SHA-1 hash, since both are broken. An outside system
+that still asks for one is reached through a package
+([External services](11-integrations.md)). SHA-1 is used only inside a
+one-time code's HMAC ([One-time codes](#one-time-codes)), which doesn't
+rest on the collision resistance that is broken.
 
 ### Encrypted fields
 
@@ -7152,10 +7221,147 @@ backups, and doesn't serve without it
 
 > `encrypt`, `decrypt`, `hash_password`, `verify_password`, `hmac`,
 > `verify_hmac`, `sign`, `verify_signature`, `public_key` and `new_key` are
-> built, each checked against its standard's known answers and built for
-> WebAssembly. None reads randomness itself, and the cipher, Argon2 and
-> Ed25519 wipe their own copies of a key when dropped. Encrypted fields are
-> built.
+> built, each checked against its standard's known answers, with a key held
+> as data too, and built for WebAssembly. None reads randomness itself, and
+> the cipher, Argon2 and Ed25519 wipe their own copies of a key when
+> dropped. Encrypted fields are built.
+
+## One-time codes
+<!-- topic: one-time-codes -->
+
+`crypto.verify_totp` checks the code a person types from an authenticator
+app against the secret the app was set up with. The secret is a
+`TotpSecret`, kept sealed in a field of its own
+([How a secret is kept](#how-a-secret-is-kept)), and the code a
+`OneTimeCode`. Only this operation reads either.
+
+It follows RFC 6238: 30-second steps counted from the Unix epoch, each step's
+code the HOTP value (RFC 4226) of the step under the secret. A code holds
+at the clock's step and at the one before or after it, for a phone whose
+clock is a little out. All three steps' codes are worked out and each is
+compared in constant time, so how long a check takes says nothing of which
+step matched.
+
+Authenticator apps make six digits with HMAC-SHA-1, so that is what a call
+checks unless it says otherwise. `algorithm:` takes a `TotpAlgorithm`,
+`sha1`, `sha256` or `sha512`, for a token set up with another, and
+`digits:` takes 7 or 8, written out or proved from 6 to 8. A code of any
+other length never holds, so an app whose codes are eight digits can't be
+signed in to with the last six of one.
+
+A clinic keeps each member's authenticator secret and checks the code
+they type when they sign in. `verify_totp` reads the clock, so an action
+calls it:
+
+```jadpo check project=one-time-codes file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.database_url
+        }
+    }
+    field_encryption_key: config.field_encryption_key
+}
+```
+
+```jadpo check project=one-time-codes file=config.jadpo hidden
+config {
+    database_url: PostgresUrl
+    field_encryption_key: EncryptionKey
+}
+```
+
+```jadpo check project=one-time-codes file=domains/members/types/code_accepted.jadpo hidden
+/// Whether a code a member typed signs them in.
+type CodeAccepted = Bool {}
+```
+
+```jadpo check project=one-time-codes file=domains/members/entities/member.jadpo
+/// A member, with the secret their authenticator app was set up with,
+/// which is stored sealed.
+entity Member {
+    id: Uuid
+    app_secret: TotpSecret
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=one-time-codes file=domains/members/actions/set_up_authenticator.jadpo
+use members/entities { Member }
+
+/// Keeps the secret a member's authenticator app was set up with.
+action set_up_authenticator(app_secret: TotpSecret) -> Member {
+    return Member.create {
+        set: {
+            app_secret: app_secret
+        }
+    }
+}
+```
+
+```jadpo check project=one-time-codes file=domains/members/actions/code_signs_in.jadpo
+use members/entities { Member }
+use members/types { CodeAccepted }
+
+/// Whether the code a member typed is the one their app shows now.
+action code_signs_in(member: Member, code: OneTimeCode) -> CodeAccepted {
+    return CodeAccepted(crypto.verify_totp(code, member.app_secret))
+}
+```
+
+The tests use RFC 6238's test secret and its Appendix B codes, whose last
+six digits are what an app shows. `07081804` is the code until
+2005-03-18T01:58:29Z and `14050471` the one after it:
+
+```jadpo check project=one-time-codes file=domains/members/actions/code_signs_in.test.jadpo migrate=initial
+use members/entities { Member }
+use members/actions { set_up_authenticator }
+
+test "a code signs in at its step and one either side" {
+    clock: "2005-03-18T01:58:31Z"
+
+    var member: Member = set_up_authenticator("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+    assert code_signs_in(member, "050471")
+    assert code_signs_in(member, "081804")
+    assert not code_signs_in(member, "050472")
+    assert not code_signs_in(member, "14050471")
+    clock.advance(30s)
+    assert code_signs_in(member, "050471")
+    assert not code_signs_in(member, "081804")
+}
+
+test "RFC 6238's eight-digit codes under each algorithm" {
+    clock: "2009-02-13T23:31:30Z"
+
+    assert crypto.verify_totp("89005924", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", digits: 8)
+    assert crypto.verify_totp(
+        "91819424",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA",
+        algorithm: TotpAlgorithm.sha256,
+        digits: 8
+    )
+    assert crypto.verify_totp(
+        "93441116",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA",
+        algorithm: TotpAlgorithm.sha512,
+        digits: 8
+    )
+    assert not crypto.verify_totp("89005924", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+}
+```
+
+`verify_totp` says only whether a code holds now. A code stays good for
+up to a minute and a half, so an app that must refuse the same code twice
+keeps the time it was used ([How a secret is kept](#how-a-secret-is-kept))
+and refuses a code from the same step again.
+
+> `verify_totp` is built, checked against all eighteen of RFC 6238's codes
+> on both executors and under WebAssembly.
 
 ## Signed tokens
 <!-- topic: signed-tokens -->
@@ -7269,8 +7475,135 @@ names, and each with that key's own algorithm. So `none`, `HS256`, an
 RS256 token naming an EC key's id, and the reverse, all fail
 `invalid_signature` before any key is tried. A key whose own `alg` names
 an algorithm other than the token's is never tried. A key set naming any other algorithm,
-such as RS384, RS512, PS256 or ES384, doesn't read. HS256 needs a shared
-secret held as data, which isn't built yet ([What is built](#what-is-built)).
+such as RS384, RS512, PS256 or ES384, doesn't read. A key set never checks
+HS256, since a `Jwk` never holds a secret; a shared secret is given as
+`secret:` instead ([A shared secret: HS256](#a-shared-secret-hs256)).
+
+### A shared secret: HS256
+
+Some issuers sign with a secret they share with your app rather than a
+private key: HS256, HMAC with SHA-256 (RFC 7518 §3.2). `secret:` takes
+that secret, a `SecretText`, in place of `keys:`, and the token is checked
+against it with HS256 and nothing else. A token naming any other algorithm,
+`none` included, fails `invalid_signature`, and a call gives `keys:` or
+`secret:`, never both (`type.argument_count`). The times, the issuer and
+the audience are checked as they are for a key set's token.
+
+The secret's UTF-8 is the HMAC key, as a `SigningKey`'s text is, so an
+issuer that shares it as text signs with the same bytes. RFC 7518 §3.2
+requires a key at least as long as the hash, 32 bytes, so a shorter secret
+checks no token. A type built on `SecretText` with `min_length: 32`
+refuses one where it arrives.
+
+Each partner of a clinic signs its own members' tokens with a secret it
+gave the clinic, which the clinic keeps sealed in the partner's record
+([How a secret is kept](#how-a-secret-is-kept)):
+
+```jadpo check project=shared-secret-tokens file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.database_url
+        }
+    }
+    field_encryption_key: config.field_encryption_key
+}
+```
+
+```jadpo check project=shared-secret-tokens file=config.jadpo hidden
+config {
+    database_url: PostgresUrl
+    field_encryption_key: EncryptionKey
+}
+```
+
+```jadpo check project=shared-secret-tokens file=domains/partners/types/partner_secret.jadpo
+/// The secret a partner signs its tokens with, at least as long as
+/// HS256's hash.
+type PartnerSecret = SecretText {
+    min_length: 32
+}
+```
+
+```jadpo check project=shared-secret-tokens file=domains/partners/failures/partner_token_refused.jadpo hidden
+/// A token the partner's secret doesn't check, or that doesn't hold.
+type PartnerTokenRefused = Failure {
+    kind: FailureKind.invalid_value
+}
+```
+
+```jadpo check project=shared-secret-tokens file=domains/partners/entities/partner.jadpo
+use partners/types { PartnerSecret }
+
+/// A partner whose sign-in service signs tokens with a secret it shares.
+entity Partner {
+    id: Uuid
+    token_secret: PartnerSecret
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=shared-secret-tokens file=domains/partners/actions/add_partner.jadpo hidden
+use partners/entities { Partner }
+use partners/types { PartnerSecret }
+
+/// Keeps the secret a partner gave.
+action add_partner(token_secret: PartnerSecret) -> Partner {
+    return Partner.create {
+        set: {
+            token_secret: token_secret
+        }
+    }
+}
+```
+
+```jadpo check project=shared-secret-tokens file=domains/partners/actions/partner_member.jadpo
+use partners/entities { Partner }
+use partners/failures { PartnerTokenRefused }
+
+/// What a token from a partner says, once its secret checks it.
+action partner_member(partner: Partner, token: Jwt) fails PartnerTokenRefused -> JwtClaims {
+    return attempt crypto.verify_jwt(token, secret: partner.token_secret, audience: "clinic") {
+        invalid_signature: PartnerTokenRefused
+        expired: PartnerTokenRefused
+        not_yet_valid: PartnerTokenRefused
+        malformed: PartnerTokenRefused
+        wrong_audience: PartnerTokenRefused
+    }
+}
+```
+
+The tokens were made by an outside library: one with the partner's
+secret, one with another partner's, one whose claims were changed after
+signing, and one signed with an Ed25519 key, which names `EdDSA`:
+
+```jadpo check project=shared-secret-tokens file=domains/partners/actions/partner_member.test.jadpo migrate=initial
+use partners/entities { Partner }
+use partners/failures { PartnerTokenRefused }
+use partners/actions { add_partner }
+
+test "a partner's token holds only under its own secret" {
+    clock: "2026-10-18T09:00:00Z"
+
+    var partner: Partner = add_partner("partner-shared-secret-0123456789abcdef")
+    var other_partner: Partner = add_partner("another-partner-secret-0123456789abcdef")
+    var genuine: Jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXIuZXhhbXBsZS5jb20iLCJzdWIiOiJtZW1iZXItNDIiLCJhdWQiOiJjbGluaWMiLCJleHAiOjE3OTIzMTc2MDAsImlhdCI6MTc5MjMxMzk0MH0.hQgXwdqilL7b7BMq-GBfhIqitrZS75ZoKmdreJS0ZV8"
+    var member_claims: JwtClaims = attempt partner_member(partner, genuine)
+    assert member_claims.sub == "member-42"
+    assert partner_member(other_partner, genuine) fails PartnerTokenRefused
+    var other_secret: Jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXIuZXhhbXBsZS5jb20iLCJzdWIiOiJtZW1iZXItNDIiLCJhdWQiOiJjbGluaWMiLCJleHAiOjE3OTIzMTc2MDAsImlhdCI6MTc5MjMxMzk0MH0.z20GOIzmY72iv-fjsvnt2Q9oZ151MUXUyxQN3QnoVZM"
+    assert partner_member(partner, other_secret) fails PartnerTokenRefused
+    var altered: Jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXIuZXhhbXBsZS5jb20iLCJzdWIiOiJtZW1iZXItMSIsImF1ZCI6ImNsaW5pYyIsImV4cCI6MTc5MjMxNzYwMCwiaWF0IjoxNzkyMzEzOTQwfQ.hQgXwdqilL7b7BMq-GBfhIqitrZS75ZoKmdreJS0ZV8"
+    assert partner_member(partner, altered) fails PartnerTokenRefused
+    var signed_with_a_key: Jwt = "eyJhbGciOiJFZERTQSIsImtpZCI6IjIwMjYtMTAiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUuY29tIiwic3ViIjoibWVtYmVyLTQyIiwiYXVkIjoiY2xpbmljIiwiZXhwIjoxNzkyMzE3NjAwLCJuYmYiOjE3OTIzMTM5NDAsImlhdCI6MTc5MjMxMzk0MCwianRpIjoiYTFiMmMzIn0.nOqN7320O3T8e_AyF7XNt32jmgjE8VCU7GVHL89ZUeiRcU3gGM3EgiNxVp3_y422De1PZWd2tZ0LuSqdfm6QCg"
+    assert partner_member(partner, signed_with_a_key) fails PartnerTokenRefused
+}
+```
 
 ### Keys come only from the call
 
@@ -7430,7 +7763,8 @@ email, else its subject.
 > `crypto.verify_jwt` and `crypto.read_certificate` are built, and read
 > and check Google's, Microsoft's and Auth0's key sets and tokens. They
 > are tested against RFC 7515's, RFC 7519's, RFC 7520's and RFC 8037's
-> examples and the classic attacks under each algorithm. Neither reads
+> examples and the classic attacks under each algorithm, and HS256 with a
+> shared secret against RFC 7519 §3.1's token under RFC 7515 §A.1's key. Neither reads
 > randomness, and both build for WebAssembly. Both only verify, so
 > RUSTSEC-2023-0071 (Marvin), which leaks an RSA private key through the
 > timing of decryption and signing, doesn't touch them. RS384, RS512,
@@ -7442,7 +7776,7 @@ email, else its subject.
 A secret value is a password, key, token or code that your app receives
 and checks, but never sends, logs, stores or shows. It arrives in a
 request's `Input`, or through `text.parse` or `json.read`, and the
-compiler keeps it from going any further. There are seven:
+compiler keeps it from going any further. There are eight:
 
 | Type | What it holds |
 |---|---|
@@ -7453,6 +7787,7 @@ compiler keeps it from going any further. There are seven:
 | `TotpSecret` | RFC 4648 Base32 in upper case without padding, in its one spelling, holding 16 to 64 bytes (at least RFC 4226's 128 bits) |
 | `SecretText` | 1 to 8,192 characters of anything, line breaks included, so it has room for a PEM key |
 | `OneTimeCode` | The code a person types: six to eight ASCII digits (at least RFC 4226's six, at most RFC 6238's eight), a leading zero kept |
+| `Matter.SetupCode` | A Matter device's pairing code: its 11- or 21-digit manual code, plain or with spaces or hyphens between its groups and its check digit right, or its QR code's text, `MT:` and Base38 ([Pairing a device](11-integrations.md#pairing-a-device)) |
 
 None of them is ordered: your code can't compare one with `<` or sort
 by it. Sets and maps still keep secrets in an order of their own, which
@@ -7887,7 +8222,8 @@ check failed: 1 error, 1 file
 Only the operation made for a secret reads it:
 
 - `crypto.hash_password` and `crypto.verify_password` take a `Password`.
-- `crypto.verify_jwt` takes a `Jwt`.
+- `crypto.verify_jwt` takes a `Jwt`, and its `secret:` a `SecretText`.
+- `crypto.verify_totp` takes a `OneTimeCode` and a `TotpSecret`.
 - `hash.sha256` takes an `ApiKey` or a `BearerToken`. It never takes a
   `Password`, whose only hash is Argon2id's, nor a `OneTimeCode`, since
   the digest of a six-digit code is found in a million tries.
@@ -8013,9 +8349,6 @@ tape, so a replayed `hash_password` gives the hash the recorded run made.
 OpenAPI describes a secret value as a `writeOnly` string, and a
 `Password` with `format: password` as well, so generated clients hide it
 as it is typed.
-
-> No operation reads a `OneTimeCode` yet: `crypto.verify_totp` is not built
-> ([What is built](#what-is-built)).
 
 ## Security records
 <!-- topic: security-records -->
@@ -9832,7 +10165,7 @@ message, an entity, `Unit`, a secret (`ApiToken`, `ServiceKey`,
 `PostgresUrl`, `RedisUrl`, `SigningKey`), a magic link's `SignInCode` or
 `SignInToken` ([Magic links](08-identity.md#magic-links)), a
 `PluralCount`, and the built-in types other pages define (`Page`,
-`File`, `IssuedToken`, `DecodeProblem`). An entity reaches a client only
+`File`, `IssuedToken`, `DecodeProblem`, `SocketClose`). An entity reaches a client only
 through an `Output` that picks what it sends, and a secret only through
 a route's `Output` or its setting.
 
@@ -13889,6 +14222,241 @@ test "an embedding has its model's length" {
 [What is built: AI](21-ai.md#what-is-built) says which parts of AI work
 are built.
 
+## Matter types
+<!-- topic: matter-types -->
+
+The Matter types are the values a Matter device holds and takes, typed
+as your app's own data: a thermostat's setpoint is a `Temperature`, a
+lamp's transition a `Duration`, a plug's draw a `Power`, a system mode an
+enum. They are generated
+from the Matter specification, so they say what the standard says, and
+your code never handles a raw number in hundredths of a degree.
+
+Here a sensor's report is compared with the temperature a room is kept
+at, as any two temperatures are:
+
+```jadpo check project=matter-room-temperature
+type RoomTemperature = Temperature {
+    min: 5degC
+    max: 30degC
+}
+
+/// Whether a sensor reads colder than its room is kept.
+type Chilly = Bool {}
+
+function reads_below(
+    state: Matter.TemperatureMeasurement.State,
+    wanted: RoomTemperature
+) -> Chilly {
+    return match state.measured_value {
+        some(temperature) -> Chilly(temperature < wanted)
+        none -> Chilly(false)
+    }
+}
+```
+
+```jadpo check project=matter-room-temperature file=main.test.jadpo
+test "18 °C is too cold for a room kept at 20 °C" {
+    var state: Matter.TemperatureMeasurement.State = make.Matter.TemperatureMeasurement.State {
+        measured_value: 18degC
+    }
+    assert reads_below(state, 20degC)
+}
+
+test "a sensor with no reading isn't too cold" {
+    var state: Matter.TemperatureMeasurement.State = make.Matter.TemperatureMeasurement.State {}
+    assert not reads_below(state, 20degC)
+}
+```
+
+`Matter.TemperatureMeasurement.State` is built in: what a temperature
+sensor reports, its `measured_value` a `Temperature?`, `none` while the
+sensor has no reading. `make.` gives one in a test, each attribute you
+leave out at the specification's default, as a data builder fills a
+record's: `none` for one the specification gives no default and that may
+be `none`, and otherwise a value of its type. `RoomTemperature`, `Chilly`
+and `reads_below` are your own.
+
+A thermostat's defaults are the specification's, so a state made with
+nothing given has the heating setpoint and limits a new thermostat has:
+
+```jadpo check project=matter-thermostat-defaults file=main.test.jadpo
+test "a thermostat starts at the specification's defaults" {
+    var heater: Matter.Thermostat.State = make.Matter.Thermostat.State {}
+    assert heater.occupied_heating_setpoint == 20degC
+    assert heater.abs_min_heat_setpoint_limit == 7degC
+    assert heater.thermostat_running_mode == Matter.Thermostat.ThermostatRunningMode.off
+    var dimmer: Matter.LevelControl.State = make.Matter.LevelControl.State {
+        current_level: 128
+    }
+    assert dimmer.max_level == 254
+    assert dimmer.on_off_transition_time == 0s
+}
+```
+
+### How they are named
+
+Every Matter type is under `Matter.`, as a package's types are under the
+package's name, since the specification's names, `Thermostat`, `Device`,
+`OnOff`, are names your app may use for its own. So adding a cluster never
+clashes with your code, and `Matter` is a name your app can't give a type,
+domain or package (`type.standard_clash`):
+
+```jadpo check project=matter-name-taken expect=type.standard_clash
+/// What a household calls its devices.
+type Matter = Text {
+    max_length: 40
+}
+```
+
+```text output
+error: `Matter` is the name of Jadpo's Matter types
+ --> main.jadpo:2:6
+  |
+2 | type Matter = Text {
+  |      ^^^^^^ the Matter types' name
+  reason: Every Matter type is written under `Matter.`, as `Matter.Thermostat.State` is, so the application's own type can't be called `Matter`, or `Matter.` would mean two things.
+  next: Give this type a name of its own (agent)
+  rule: type.standard_clash
+  help: https://jadpo.dev/docs/errors/type.standard_clash
+
+check failed: 1 error, 1 file
+```
+
+- **The controller's own types** are under `Matter.` directly:
+  `Matter.Device`, `Matter.Endpoint`, `Matter.DeviceType`,
+  `Matter.Cluster`, `Matter.SetupCode`, `Matter.Status`, and the device
+  events ([Matter devices](11-integrations.md#matter-devices)).
+- **Each cluster's types** are under its name as the specification writes
+  it, in Pascal case: `Matter.OnOff`, `Matter.LevelControl`,
+  `Matter.TemperatureMeasurement`, `Matter.Thermostat`. A cluster has:
+
+| Type | Is |
+|---|---|
+| `Matter.<Cluster>.State` | Every attribute, as a record with a field each, in snake case |
+| `Matter.<Cluster>.Attribute` | An enum naming each attribute, for `Changed`'s `changed` |
+| `Matter.<Cluster>.Feature` | An enum naming each optional feature, as `Matter.Thermostat.Feature.presets` |
+| `Matter.<Cluster>.Changed` | The event a report of the cluster becomes |
+| `Matter.<Cluster>.<Command>` | Each command's fields, as `.requests` in a test holds them, with the `endpoint` |
+| `Matter.<Cluster>.<Enum>`, `<Bitmap>`, `<Struct>` | Each enum, bitmap and struct the cluster defines, as `Matter.Thermostat.SystemMode` |
+
+The connection's call groups are the clusters' names in snake case,
+`home.level_control`, and its calls their commands', `move_to_level`.
+
+### What each value becomes
+
+| In the specification | In Jadpo |
+|---|---|
+| `bool` | `Bool` |
+| An integer with no unit | `Int`, or a type with the attribute's bounds, such as `Matter.LevelControl.Level`, an `Int` from 0 to 254 |
+| A temperature, in hundredths of a degree Celsius | `Temperature` |
+| A temperature difference, such as a calibration or a dead band, in tenths or hundredths of a degree | `TemperatureDifference` |
+| A percentage, whole, in halves or in hundredths, as a battery's charge or a relative humidity | `Percentage` |
+| A time in tenths of a second, seconds, minutes or milliseconds | `Duration` |
+| A time since the epoch | `Instant` |
+| A power in milliwatts, an energy in milliwatt-hours, a voltage in millivolts, a current in milliamperes, a frequency in hertz or millihertz, a pressure or an illuminance | `Power`, `Energy`, `Voltage`, `Current`, `Frequency`, `Pressure`, `Illuminance`, converted from the unit the specification gives |
+| A reactive or apparent power or energy, in millivolt-amperes (reactive) or their hours | `Int`, in the specification's unit, which Jadpo has no quantity for |
+| An endpoint's number | `Matter.EndpointNumber`, an `Int` from 0 to 65534 |
+| A character string | `Text`, with its maximum length |
+| An octet string | `Bytes`, or a type of its own when it names something, as `Matter.Thermostat.PresetHandle` |
+| An enum | An `Enum`, its values in snake case |
+| A bitmap | A `Set` of an enum of its bits |
+| A struct | A record type of its fields |
+| A list | A `List` |
+| A nullable value, or an attribute the endpoint doesn't have | The type with `?` |
+
+A value the specification gives a meaning when it is null is a variant
+instead: `Matter.OnOff.StartUpOnOff` has `previous` for null, the state
+the device had before it lost power. Each enum also has `other: { value:
+Int }`, for a value the device sends that the specification Jadpo follows
+doesn't name, so a newer device never fails to report.
+
+### The devices
+
+Jadpo follows Matter 1.6, and knows these device types, the lights,
+plugs, sensors, thermostats and radiator valves most homes have:
+
+| Device | Device type | Its clusters |
+|---|---|---|
+| A light | `on_off_light`, `dimmable_light` | `OnOff`, and `LevelControl` for a dimmable one |
+| A plug socket | `on_off_plug_in_unit`, `dimmable_plug_in_unit` | `OnOff`, and `LevelControl` for a dimmable one |
+| A plug that meters what it powers | `electrical_sensor`, beside the plug's own | `ElectricalPowerMeasurement`, `ElectricalEnergyMeasurement` or both, and `PowerTopology` |
+| A thermostat, or a radiator valve | `thermostat` | `Thermostat`, and often `ThermostatUserInterfaceConfiguration` |
+| A temperature or humidity sensor | `temperature_sensor`, `humidity_sensor` | `TemperatureMeasurement`, `RelativeHumidityMeasurement` |
+| Anything on batteries | `power_source` | `PowerSource` |
+
+A device has a type for each thing it is, on the endpoint that does it,
+so a metering plug is both a plug and an electrical sensor, and a battery
+sensor both a sensor and a power source. A device whose other device
+types Jadpo doesn't know still pairs, and its known clusters are reached.
+
+**A radiator valve.** Matter has no device type for a thermostatic
+radiator valve, up to 1.6: a valve is a `thermostat`, usually one whose
+`Thermostat` cluster has the heating feature and no cooling, its
+`control_sequence_of_operation` `heating_only`. It usually runs on
+batteries, so it has `PowerSource` too, and on Thread. Your app tells a
+valve from a wall thermostat by its own records, or by the device's
+product. The specification gives no attribute for how far a valve is
+open: `pi_heating_demand`, the heating demand in percent that devices
+built to earlier versions report, is deprecated since 1.5.1, and is still
+read from a device that sends it ([When the specification grows](#when-the-specification-grows)).
+A valve's child lock is `ThermostatUserInterfaceConfiguration`'s
+`keypad_lockout`.
+
+### The clusters
+
+| Cluster | Attributes | Commands and writes |
+|---|---|---|
+| `Matter.OnOff` | `on_off`, `global_scene_control`, `on_time`, `off_wait_time`, `start_up_on_off` | `off`, `on`, `toggle`, `off_with_effect`, `on_with_recall_global_scene`, `on_with_timed_off`; writes `on_time`, `off_wait_time` and `start_up_on_off` |
+| `Matter.LevelControl` | `current_level`, `remaining_time`, `min_level`, `max_level`, `options`, `on_off_transition_time`, `on_level`, `on_transition_time`, `off_transition_time`, `default_move_rate`, `start_up_current_level` | `move_to_level`, `move`, `step` and `stop`, each with its `_with_on_off` form; writes `options`, `on_level`, the transition times, `default_move_rate` and `start_up_current_level` |
+| `Matter.ElectricalPowerMeasurement` | `power_mode`, `number_of_measurement_types`, `accuracy`, `ranges`; `active_power` and `rms_power` as a `Power`, `voltage` and `rms_voltage` as a `Voltage`, `active_current`, `reactive_current`, `apparent_current`, `rms_current` and `neutral_current` as a `Current`, `frequency` as a `Frequency`; `reactive_power` and `apparent_power` as an `Int`; `harmonic_currents`, `harmonic_phases`, `power_factor` | None |
+| `Matter.ElectricalEnergyMeasurement` | `accuracy`; `cumulative_energy_imported` and `exported`, `periodic_energy_imported` and `exported`, each an `Energy` with the times it covers; `cumulative_energy_reset` | None |
+| `Matter.PowerTopology` | `available_endpoints`, `active_endpoints`: which endpoints a meter measures | None |
+| `Matter.Thermostat` | `local_temperature`, `outdoor_temperature`, `occupancy`; the heating and cooling setpoints, occupied and unoccupied, their limits and `min_setpoint_dead_band`; `local_temperature_calibration`, `remote_sensing`, `control_sequence_of_operation`, `system_mode`, `thermostat_running_mode`, `thermostat_running_state`; `temperature_setpoint_hold` and its duration; `setpoint_change_source`, `setpoint_change_amount` and its timestamp; `emergency_heat_delta`; the `ac_` attributes of an air conditioner; with presets, `presets`, `preset_types`, `number_of_presets` and `active_preset_handle`; with schedules, `schedules`, `schedule_types`, their counts and `active_schedule_handle`; `setpoint_hold_expiry_timestamp`; and, deprecated, `pi_cooling_demand`, `pi_heating_demand`, `hvac_system_type_configuration`, `thermostat_programming_operation_mode` and the setbacks | `setpoint_raise_lower`, `set_active_schedule_request`, `set_active_preset_request`; writes the setpoints and their limits, `min_setpoint_dead_band`, `local_temperature_calibration`, `remote_sensing`, `control_sequence_of_operation`, `system_mode`, the hold and its duration, `emergency_heat_delta` and the `ac_` settings |
+| `Matter.ThermostatUserInterfaceConfiguration` | `temperature_display_mode`, `keypad_lockout`, `schedule_programming_visibility` | Writes each |
+| `Matter.TemperatureMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value` as a `Temperature`, `tolerance` as a `TemperatureDifference` | None |
+| `Matter.RelativeHumidityMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value` and `tolerance` as a `Percentage` | None |
+| `Matter.PowerSource` | `status`, `order`, `description`, `endpoint_list`; when wired, `wired_present`, the `wired_` voltages, frequency and currents, `wired_current_type` and `active_wired_faults`; on batteries, `bat_percent_remaining` as a `Percentage`, `bat_voltage` as a `Voltage`, `bat_time_remaining`, `bat_charge_level`, `bat_present`, the replacement attributes, the designations and chemistry, `bat_capacity`, `bat_quantity`, the charging attributes and the faults | None |
+
+A thermostat's presets and schedules, which Matter added in 1.4, are read,
+and one is made active with `set_active_preset_request` or
+`set_active_schedule_request`. Changing what a preset or schedule holds
+takes an atomic write of the whole list, which Jadpo doesn't send, so a
+person edits them in the device's own app. The weekly schedule commands
+of earlier versions, removed by 1.6, aren't reached, and nor are 1.6's
+thermostat suggestions and the cluster's own events, which are partly
+provisional in 1.6. Each meter reading
+is a quantity, so it goes straight into a
+[time-series entity](05-data.md#time-series-entities-on-timescaledb).
+
+Each type has a page of its own in `jadpo help`, as every standard type
+does, with its attributes' units, limits and defaults as the specification
+gives them: `jadpo help Matter.Thermostat.State` lists every attribute
+above, and `jadpo help Matter.Thermostat.SystemMode` each mode with its
+number. A device's attribute that its maker defines outside the
+specification isn't reached.
+
+### When the specification grows
+
+The Matter types are generated from the data model of the Matter
+version the controller follows, 1.6, which each release names. A
+release that follows a newer version adds clusters, attributes, commands
+and enum values; none is removed before a major release. An attribute
+an earlier version defined and the version Jadpo follows deprecates,
+such as `pi_heating_demand`, stays as an optional field, read from the
+devices that still send it and marked deprecated in `jadpo help`. A value
+newly named in an enum was `other` before, so a `match` that names every
+variant stops compiling until it handles the new one, as adding a
+variant to your own enum does, and the release notes list each. Other
+clusters are added the same way, a cluster at a time, each with its
+device types.
+
+The Matter types are generated by `crates/jadpo-std-data/tests/matter_model.rs`
+from the Matter 1.6 data model the pinned rs-matter generates its own
+clusters from, with what the specification adds: each value's unit, the
+defaults, and what 1.6 deprecated and removed. Its check fails when the
+types differ from what it writes.
+
 ## Coming from TypeScript
 <!-- topic: coming-from-typescript (was how-the-five-languages-compare) -->
 
@@ -13916,7 +14484,7 @@ what Jadpo took from each, is in the
 | Feature | Status |
 |---|---|
 | Everything on this page not listed below | Built |
-| What keys held as data allow: `crypto.verify_totp` and HS256 in `crypto.verify_jwt` | Not built yet |
+| [Matter types](#matter-types) | Built: the `Matter.` types generated from Matter 1.6's data model for the clusters and device types it lists, their values as quantities, `Duration`, `Percentage` and enums with `other`, `make.` for a cluster's state and a `jadpo help` page for each. |
 | A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Built: the migration converts each one where it is and rewrites the value in place ([Swap to the standard type](#swap-to-the-standard-type)) |
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Built: each stored text is read by the standard type's own reader, with no `backfill:` to write ([Swap to the standard type](#swap-to-the-standard-type)) |
 | A backfill of a new required amount of money | Built: worked out in Jadpo, filling both its columns, with the amount `jadpo migrate new` suggests where the type fixes the currency ([Storing money](#storing-money)) |

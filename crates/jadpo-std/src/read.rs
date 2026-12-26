@@ -620,7 +620,7 @@ impl Column {
             Builtin::Decimal => Column::Decimal,
             Builtin::Text => Column::Text,
             Builtin::Bytes => Column::Bytes,
-            Builtin::Uuid => Column::Uuid,
+            Builtin::Uuid | Builtin::SocketId => Column::Uuid,
             Builtin::Instant => Column::Instant,
             Builtin::CalendarDate => Column::Date,
             Builtin::Duration => Column::Duration,

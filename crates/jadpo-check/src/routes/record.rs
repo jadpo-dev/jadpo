@@ -148,7 +148,8 @@ pub fn record_texts(db: &dyn Db, project: Project) -> BTreeMap<String, String> {
             if !head.members.is_empty() {
                 entries.push(head);
             }
-            entries.extend(write(&wire, &lookup, routes, generated));
+            let channels = crate::channels::analysis(db, project);
+            entries.extend(write(&wire, &lookup, (routes, channels), generated));
             let text = format::write(&format::API, &from(&api), &entries);
             (api, text)
         })
@@ -156,6 +157,10 @@ pub fn record_texts(db: &dyn Db, project: Project) -> BTreeMap<String, String> {
 }
 
 fn method_order(route: &RouteModel) -> usize {
+    // A socket's after the methods at its path, which no `GET` shares.
+    if route.socket {
+        return jadpo_std::HttpMethod::ALL.len();
+    }
     jadpo_std::HttpMethod::ALL
         .iter()
         .position(|m| *m == route.method)
@@ -244,6 +249,10 @@ fn typed_path(
 
 /// Where a route's input comes from, as its record says it.
 fn input_line(route: &RouteModel, input: &str) -> String {
+    // A socket's messages, each its `data` (area 7, "WebSockets").
+    if route.socket {
+        return format!("input {input}");
+    }
     let source = if route.method.reads_query() {
         "query"
     } else {
@@ -608,15 +617,16 @@ fn mcp_entries(prefix: &[String]) -> Vec<Generated> {
     ]
 }
 
-/// A connection's four grant routes (area 11, "Connecting" and "Whether
+/// A connection's five grant routes (area 11, "Connecting" and "Whether
 /// an owner is connected"; chunks K12 and K12c), as the record lists them:
 /// the runtime's, the start, the disconnection and the status for a
-/// signed-in user, each taking the owner's `id`; the start answers with
-/// the provider's consent address, the callback is a redirect, the
-/// disconnection answers with nothing and the status with the grant's
-/// scopes and when it connected.
+/// signed-in user, each taking the owner's `id`, and the completion, for
+/// one, taking the code the callback gave; the start answers with the
+/// provider's consent address, the callback is a redirect, the completion
+/// and the disconnection answer with nothing and the status with the
+/// grant's scopes and when it connected.
 fn grant_entries(name: &str) -> Vec<Generated> {
-    use jadpo_std::http::{GRANT_ADDRESS, GRANT_OWNER, GRANT_STATUS, GrantStep};
+    use jadpo_std::http::{GRANT_ADDRESS, GRANT_COMPLETION, GRANT_OWNER, GRANT_STATUS, GrantStep};
     GrantStep::ALL
         .into_iter()
         .map(|step| {
@@ -650,6 +660,14 @@ fn grant_entries(name: &str) -> Vec<Generated> {
                     entry.push("authentication none");
                     entry.push("redirect return_to");
                     Vec::new()
+                }
+                GrantStep::Complete => {
+                    entry.push("caller user");
+                    entry.push(format!("input {GRANT_COMPLETION} (body)"));
+                    vec![(
+                        GRANT_COMPLETION.to_string(),
+                        Entry::new(format!("input {GRANT_COMPLETION}")).with("completion: Text"),
+                    )]
                 }
                 GrantStep::Disconnect => {
                     entry.push("caller user");
@@ -737,7 +755,7 @@ pub(crate) fn sorted_fields<'g>(
 fn write(
     wire: &Wire<'_>,
     lookup: &Lookup<'_>,
-    mut routes: Vec<(&GroupModel, &RouteModel)>,
+    (mut routes, channels): (Vec<(&GroupModel, &RouteModel)>, &crate::channels::Channels),
     mut generated: Vec<Generated>,
 ) -> Vec<Entry> {
     routes.sort_by_key(|(_, route)| (route.path(), method_order(route)));
@@ -755,7 +773,7 @@ fn write(
             out.push(next.entry);
         }
         let path = typed_path(wire, lookup, &route.segments, &mut refs);
-        let mut entry = Entry::new(format!("{} {path}", route.method.word()));
+        let mut entry = Entry::new(format!("{} {path}", route.word()));
         // A route anyone may call says so: opening one is a change a
         // reviewer must see (area 8).
         if !route.authentication.needs_caller() {
@@ -784,7 +802,34 @@ fn write(
             }
             entry.push(input_line(route, input));
         }
-        if let Some(output) = &route.output {
+        // A socket's messages each way (area 7, "OpenAPI, the record and
+        // the client"): what each message is, and its reply, `Unit` for
+        // one with no `data`; a socket answers its upgrade with 101, never
+        // a status of its own.
+        if route.socket {
+            // A socket the client only listens on replies to nothing
+            // (chunk WS2b).
+            if !route.listens() {
+                let output = route.output.as_ref().map_or_else(
+                    || "Unit".to_string(),
+                    |output| wire.render(&type_ref(lookup, output), &mut refs),
+                );
+                entry.push(format!("output {output}"));
+            }
+            // The channel it hears: its message's type, and the `type`
+            // each message carries (chunk WS2).
+            if let Some(facts) = route
+                .subscribe
+                .as_ref()
+                .and_then(|subscribe| channels.get(&subscribe.channel))
+                && let Some(message) = &facts.message
+            {
+                if let Some(key) = declaration_key(lookup, message) {
+                    refs.insert(key);
+                }
+                entry.push(format!("channel {message} ({})", facts.wire_name));
+            }
+        } else if let Some(output) = &route.output {
             // A model's answer, streamed (area 7; chunk 5.5v6).
             if super::streams(output) {
                 entry.push(format!(
@@ -803,7 +848,9 @@ fn write(
         if let Some(sends) = &route.sends {
             entry.push(format!("sends {}", sends.media_type));
         }
-        entry.push(format!("status {}", route.status.code()));
+        if !route.socket {
+            entry.push(format!("status {}", route.status.code()));
+        }
         // An answer any cache may keep (area 7, "Answers that never change").
         if route.immutable {
             entry.push("cache immutable");

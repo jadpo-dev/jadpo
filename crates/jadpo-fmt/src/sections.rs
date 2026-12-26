@@ -16,18 +16,23 @@ use jadpo_syntax::ast::{AstNode, BareMember, Member, SingletonDecl, TypeDecl};
 /// `type X = Failure { ... }` (area 4).
 const FAILURE: &[&str] = &["kind", "code", "message", "client", "internal"];
 
-/// A route entry, `GET /path { ... }` (area 7).
+/// A route entry, `GET /path { ... }` (area 7), a `WEBSOCKET` one's
+/// channel after its messages' `input:` and `output:`, and its `opened:`
+/// and `closed:` after its `run:`.
 const ROUTE: &[&str] = &[
     "authentication",
     "confirm",
     "rate_limit",
     "input",
     "output",
+    "subscribe",
     "sends",
     "status",
     "cache",
     "deadline",
     "run",
+    "opened",
+    "closed",
 ];
 
 /// An entity's sections, after its fields (areas 5, 8, 9 and 15).
@@ -53,6 +58,7 @@ const ENTITY_OTHER: &[&str] = &[
     "retention",
     "audit",
     "search",
+    "time_series",
 ];
 
 /// The declarations whose sections the formatter orders.

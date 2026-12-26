@@ -520,7 +520,7 @@ fn is_route(text: &str) -> bool {
     let Some((method, path)) = text.split_once(' ') else {
         return false;
     };
-    (3..=7).contains(&method.len())
+    (3..=9).contains(&method.len())
         && method.chars().all(|c| c.is_ascii_uppercase())
         && path.starts_with('/')
         && is_printable(path)

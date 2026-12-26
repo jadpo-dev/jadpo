@@ -906,6 +906,45 @@ pub fn create_extension(name: &str) -> String {
     format!("CREATE EXTENSION IF NOT EXISTS {}", ident(name))
 }
 
+/// Makes `table` a TimescaleDB hypertable partitioned by `column`, each
+/// partition holding `interval` (`1 day`), moving the rows it holds into
+/// partitions when `migrate` (area 5, "Time-series entities on
+/// TimescaleDB"; chunk TS1). TimescaleDB's own index on the time column
+/// isn't made: the schema declares it, as every index is.
+pub fn create_hypertable(table: &str, column: &str, interval: &str, migrate: bool) -> String {
+    format!(
+        "SELECT create_hypertable({}, by_range({}, INTERVAL {}), create_default_indexes => false{})",
+        crate::text_literal(&ident(table)),
+        crate::text_literal(column),
+        crate::text_literal(interval),
+        if migrate {
+            ", migrate_data => true"
+        } else {
+            ""
+        }
+    )
+}
+
+/// Changes how much time each partition of the hypertable `table` made
+/// from now on holds; those it has keep theirs, as TimescaleDB applies it.
+pub fn set_partition(table: &str, interval: &str) -> String {
+    format!(
+        "SELECT set_chunk_time_interval({}, INTERVAL {})",
+        crate::text_literal(&ident(table)),
+        crate::text_literal(interval)
+    )
+}
+
+/// Adds the primary key `name` over `columns` to `table`.
+pub fn add_primary_key(table: &str, name: &str, columns: &[String]) -> String {
+    format!(
+        "ALTER TABLE {} ADD CONSTRAINT {} PRIMARY KEY ({})",
+        ident(table),
+        ident(name),
+        crate::idents(columns)
+    )
+}
+
 /// A column whose rows hold stored files (area 16, "Deleting and
 /// erasing"): a `File` column, or one keeping a structured value as its
 /// JSON with files inside, however deep, with where they are in it.

@@ -191,6 +191,10 @@ rules! {
         "A query or action was run with `jadpo call` against a database that isn't on this machine, which may be production";
     CALL_UNAVAILABLE: "call.unavailable", area 14, Error, Human,
         "The database `jadpo call` runs against couldn't be reached or has migrations not yet applied, so nothing was run";
+    CHANNEL_SEND_INVALID: "channel.send_invalid", area 12, Error, Agent,
+        "Something other than an action sends to a channel, or a send, an `assert sent` or a socket's `.received` is written in a way a channel doesn't take";
+    CHANNEL_SETTINGS_INVALID: "channel.settings_invalid", area 12, Error, Agent,
+        "A channel's `key:`, `message:` or `wire_name:` is missing, or isn't what a channel takes";
     CLI_ACCEPTANCE_ARGUMENTS: "cli.acceptance_arguments", area 14, Error, Agent,
         "A `jadpo acceptance` command names no action, one it doesn't have, or no purpose for `new`";
     CLI_AI_ARGUMENTS: "cli.ai_arguments", area 14, Error, Agent,
@@ -269,6 +273,8 @@ rules! {
         "A `jadpo lsp` command is given an argument, which it doesn't take";
     CLI_MANIFEST_ARGUMENTS: "cli.manifest_arguments", area 14, Error, Agent,
         "A `jadpo manifest` command names no action, one it doesn't have, a deployable the app doesn't declare, or no address to check";
+    CLI_MATTER_ARGUMENTS: "cli.matter_arguments", area 14, Error, Agent,
+        "A `jadpo matter` command names an action it doesn't have, or an option its action doesn't take";
     CLI_METRICS_ARGUMENTS: "cli.metrics_arguments", area 14, Error, Agent,
         "A `jadpo metrics` command is given something it doesn't take, or a filter it can't read";
     CLI_MIGRATE_ARGUMENTS: "cli.migrate_arguments", area 14, Error, Agent,
@@ -421,6 +427,8 @@ rules! {
         "A connection gives a key its package or driver doesn't take";
     CONNECTION_KEY_MISSING: "connection.key_missing", area 11, Error, Agent,
         "A connection leaves out a key its package or driver needs";
+    CONNECTION_MATTER_REPEATED: "connection.matter_repeated", area 11, Error, Human,
+        "An app declares more than one Matter connection, when it runs one fabric";
     CONNECTION_MEMORY_CACHE: "connection.memory_cache", area 16, Declinable, Human,
         "A cache connection keeps its cache in each server's own memory";
     CONNECTION_ON_BEHALF_OF_MISSING: "connection.on_behalf_of_missing", area 11, Error, Agent,
@@ -587,6 +595,8 @@ rules! {
         "A stored field, written `Entity.field`, is read anywhere but an update by `id` of that record";
     DATA_STORED_VALUE_UNPROVEN: "data.stored_value_unproven", area 6, Error, Human,
         "An update by `id` works out a new value from a stored field, and the value could break its type's rules, or it leaves a field an entity's rule reads as stored, and the database can't check the rule";
+    DATA_TIME_SERIES_INVALID: "data.time_series_invalid", area 5, Error, Agent,
+        "A time-series entity's `time_series:` is wrong, or the entity uses what a TimescaleDB hypertable can't keep, such as a reference to it, a unique rule without its time field or a store that isn't PostgreSQL";
     DATA_TOTAL_INVALID: "data.total_invalid", area 5, Error, Agent,
         "A field's `total:` isn't a count or a sum of another entity's records that refer to its own, kept in the same domain and database";
     DATA_TOTAL_TYPE: "data.total_type", area 5, Error, Agent,
@@ -631,6 +641,8 @@ rules! {
         "A deployable serves nothing and runs nothing";
     DEPLOYABLE_INVALID: "deployable.invalid", area 14, Error, Agent,
         "A deployable is written in a form `deployables:` doesn't take";
+    DEPLOYABLE_MATTER_SHARED: "deployable.matter_shared", area 11, Error, Agent,
+        "More than one deployable reaches the Matter connection, whose fabric one server holds";
     DEPLOYABLE_SETTLE_UNRUN: "deployable.settle_unrun", area 14, Error, Agent,
         "A route waits for follow-on work its deployable doesn't run";
     DEPLOYABLE_TARGET_UNKNOWN: "deployable.target_unknown", area 14, Error, Agent,
@@ -825,6 +837,10 @@ rules! {
         "A monitoring product's endpoint answers the manifest protocol's requests differently from the protocol";
     MANIFEST_SEND_FAILED: "manifest.send_failed", area 14, Error, Human,
         "A build's manifest had nowhere to go, or the endpoint `jadpo manifest send` gives it to couldn't be reached or refused it";
+    MATTER_REMOVE_UNREACHABLE: "matter.remove_unreachable", area 14, Error, Human,
+        "A device couldn't be reached to take it off the fabric, and `jadpo matter remove` wasn't told to forget it";
+    MATTER_UNAVAILABLE: "matter.unavailable", area 14, Error, Human,
+        "The running app couldn't be asked about its Matter devices, because it isn't running on this machine, has no Matter connection, or couldn't do what was asked";
     MIGRATION_APPLY_FAILED: "migration.apply_failed", area 14, Error, Human,
         "Applying the project's migrations to a database stopped at a step that failed";
     MIGRATION_BACKFILL_CAN_FAIL: "migration.backfill_can_fail", area 5, Error, Agent,
@@ -840,7 +856,7 @@ rules! {
     MIGRATION_DROP_NOT_ACCEPTED: "migration.drop_not_accepted", area 14, Error, Human,
         "A migration removes data, and no acceptance in the project says a person agreed to it";
     MIGRATION_EXTENSION_MISSING: "migration.extension_missing", area 14, Error, Human,
-        "The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or that the role applying them can't create";
+        "The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or preload, or that the role applying them can't create";
     MIGRATION_EXTENSION_OUTDATED: "migration.extension_outdated", area 14, Error, Human,
         "The database server's PostgreSQL extension, such as pgvector, is older than the project's migrations and queries need";
     MIGRATION_OUT_OF_DATE: "migration.out_of_date", area 5, Error, Agent,
@@ -913,6 +929,8 @@ rules! {
         "A grant, a membership or a `tenant:` names something that can't say who is allowed or where";
     POLICY_CALL_UNGRANTED: "policy.call_ungranted", area 9, Security, Human,
         "An action listed under `actions:` calls another action that refuses some of the people the listed action's line lets in";
+    POLICY_CHANNEL_UNGRANTED: "policy.channel_ungranted", area 9, Error, Human,
+        "A channel lets nobody subscribe: its key's record's `read:` grants, or its line under `channels:`, let no caller in, or a channel without a key has no line";
     POLICY_DECLARATION_DUPLICATE: "policy.declaration_duplicate", area 9, Error, Agent,
         "An entity declares `policy:` twice, or the app declares root `policy { }` twice";
     POLICY_EFFECT_DUPLICATE: "policy.effect_duplicate", area 9, Error, Agent,
@@ -1025,6 +1043,8 @@ rules! {
         "An aggregate in a query is worked out over a field it can't add up, compare or average";
     QUERY_AGGREGATE_UNKNOWN: "query.aggregate_unknown", area 6, Error, Agent,
         "An `aggregate:` section isn't a block of `count`, `sum`, `min`, `max` or `average` entries";
+    QUERY_BUCKET_INVALID: "query.bucket_invalid", area 6, Error, Agent,
+        "A `temporal.bucket`'s `every:` isn't a duration written out that divides a day exactly in whole seconds, from `1s` to `1d`";
     QUERY_CACHE_INVALID: "query.cache_invalid", area 5, Error, Agent,
         "A query's `cache:` names no cache, keeps its entries too long or too briefly, or caches what a cache may not hold";
     QUERY_CONDITION_UNSUPPORTED: "query.condition_unsupported", area 6, Error, Agent,
@@ -1036,7 +1056,7 @@ rules! {
     QUERY_GEOMETRY_FIELD: "query.geometry_field", area 6, Error, Agent,
         "A map-layer query's `geometry:` names a field whose type isn't the shape the layer's result type says each feature holds";
     QUERY_GROUP_KEY: "query.group_key", area 6, Error, Agent,
-        "A query's `group:` section isn't a block of fields and date buckets it can group records by";
+        "A query's `group:` section isn't a block of fields and time buckets it can group records by";
     QUERY_INCLUDE_DEPTH: "query.include_depth", area 6, Error, Human,
         "A query's includes nest more than two levels deep: records inside records inside records";
     QUERY_INCLUDE_ERASED_READS: "query.include_erased_reads", area 15, Error, Human,
@@ -1183,6 +1203,8 @@ rules! {
         "A route's `status:` isn't a `SuccessStatus`";
     ROUTE_STREAM_INVALID: "route.stream_invalid", area 7, Error, Agent,
         "A route that streams a model's answer says another `status:` or waits with `settle:`";
+    ROUTE_WEBSOCKET_INVALID: "route.websocket_invalid", area 7, Error, Agent,
+        "A `WEBSOCKET` route takes no message and hears no channel, takes something other than an `Input` or a message with no `output:`, runs something other than an action in `run:`, `opened:` or `closed:`, passes `input` to `opened:` or `closed:` or `close` to `opened:`, or holds an item a socket doesn't take";
     RUNS_UNAVAILABLE: "runs.unavailable", area 14, Error, Human,
         "The app's unfinished runs couldn't be read from their database, because it can't be reached or has no table for them yet";
     SCHEDULE_EVERY_INVALID: "schedule.every_invalid", area 12, Error, Agent,
@@ -1362,7 +1384,7 @@ rules! {
     SYNTAX_EXPECTED_EXPRESSION: "syntax.expected_expression", area 3, Error, Agent,
         "A value is missing where one is needed";
     SYNTAX_EXPECTED_HTTP_METHOD: "syntax.expected_http_method", area 7, Error, Agent,
-        "A route is written with a word other than `GET`, `POST`, `PUT`, `PATCH` or `DELETE`";
+        "A route is written with a word other than `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `WEBSOCKET`";
     SYNTAX_EXPECTED_NAME: "syntax.expected_name", area 1, Error, Agent,
         "A name is missing, or a reserved word stands where a name is needed";
     SYNTAX_EXPECTED_STATEMENT: "syntax.expected_statement", area 3, Error, Agent,
@@ -1523,6 +1545,8 @@ rules! {
         "The project is written for a later Jadpo release line than the `jadpo` checking it, and that `jadpo` can't run the later release instead";
     TOOLCHAIN_VERSION_OLDER: "toolchain.version_older", area 1, Error, Human,
         "The project is written for an earlier Jadpo release line than the `jadpo` checking it, and that `jadpo` can't run the earlier release instead";
+    TOOLS_ACTION_CONFIRMED: "tools.action_confirmed", area 7, Error, Agent,
+        "A `tools` declaration lists an action a route confirms with a passkey or holds to a bot check, which an agent's call couldn't pass";
     TOOLS_ACTION_INVALID: "tools.action_invalid", area 7, Error, Agent,
         "A `tools` declaration lists something that isn't an action or a query, lists one twice, or lists one another `tools` declaration of its API serves";
     TOOLS_API_INVALID: "tools.api_invalid", area 7, Error, Agent,
@@ -1733,6 +1757,8 @@ rules! {
         "A `match` on an enum, a `Bool` or a value that may be `none` has a `_` arm instead of an arm for each case";
     TYPE_MATCH_WILDCARD_REQUIRED: "type.match_wildcard_required", area 3, Error, Agent,
         "A `match` on text or a number lists some values but has no `_` arm for all the others";
+    TYPE_MATTER_ENDPOINT_MADE: "type.matter_endpoint_made", area 11, Error, Agent,
+        "Code builds a `Matter.Endpoint` from its parts, or a request, a setting or a constant holds one, where only Jadpo makes one";
     TYPE_MISMATCH: "type.mismatch", area 2, Error, Agent,
         "A value of one type is used where a different type is required";
     TYPE_MISSING_FIELD: "type.missing_field", area 2, Error, Agent,

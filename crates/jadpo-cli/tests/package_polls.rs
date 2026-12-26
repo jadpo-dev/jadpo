@@ -24,7 +24,7 @@ use std::rc::Rc;
 use std::task::Poll;
 use std::time::Duration;
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_drivers::package::JsonHttp;
 use jadpo_host_native::Runtime;
 use jadpo_host_native::fetch::NativeFetch;
@@ -32,9 +32,9 @@ use jadpo_interp::{Prepared, Program};
 use jadpo_runtime::capability::{Capability, Faked};
 use jadpo_runtime::schedules::tick;
 use jadpo_runtime::{Host, Outcome, SqlValue};
-use jadpo_term::Environment;
 use jadpo_test::host::Harness;
 
+use crate::support::cli::Jadpo;
 use crate::support::fake_provider::FakeProvider;
 
 const HOME: &str = "shared/providers/fuel_prices/v1";
@@ -116,14 +116,11 @@ const CHECKING: &[(&str, &str)] = &[
 ];
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty()
-        .with_var("SOURCE_DATE_EPOCH", &(T0 / 1000).to_string())
-        .with_var("NO_COLOR", "1");
-    if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
-        env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
-    }
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default()
+        .dated_at(T0 / 1000)
+        .var("NO_COLOR", "1")
+        .test_database()
+        .run(cwd, args)
 }
 
 struct Loaded {

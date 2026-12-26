@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Tests for tools/release/: what may change in a lock file when the
-version moves on, and the version the rehearsal moves to.
+version moves on, the version the rehearsal moves to, and when the Matter
+trust store is too old to release.
 
   python3 tools/release/release_test.py
 """
+import base64
+import datetime
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
 
+import matter_trust_store
 import rehearsal
 import versions
 
@@ -52,6 +57,24 @@ class Extension(unittest.TestCase):
             self.assertEqual(versions.sync_extension(Path(tmp), write=False), [])
 
 
+class Plugin(unittest.TestCase):
+    def test_the_plugins_manifests_are_at_the_workspace_s_version(self):
+        self.assertEqual(versions.PLUGINS, (Path('docs/agent-skill/.claude-plugin/plugin.json'),
+                                            Path('docs/agent-skill/plugin.json')))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'Cargo.toml').write_text('[workspace.package]\nversion = "0.3.0"\n')
+            for manifest in versions.PLUGINS:
+                (root / manifest).parent.mkdir(parents=True, exist_ok=True)
+                (root / manifest).write_text('{\n  "name": "jadpo",\n  "version": "0.2.0"\n}\n')
+            problems = versions.plugin_problems(root)
+            self.assertEqual(len(problems), 2, problems)
+            self.assertIn('0.2.0', problems[0])
+            for manifest in versions.PLUGINS:
+                (root / manifest).write_text('{\n  "name": "jadpo",\n  "version": "0.3.0"\n}\n')
+            self.assertEqual(versions.plugin_problems(root), [])
+
+
 class NextMinor(unittest.TestCase):
     def test_a_feat_moves_the_minor_number_on_before_and_after_1_0(self):
         config = {'bump-minor-pre-major': True}
@@ -62,6 +85,38 @@ class NextMinor(unittest.TestCase):
     def test_the_rehearsal_writes_every_file_release_please_does(self):
         config = json.loads((rehearsal.ROOT / 'release-please-config.json').read_text())
         self.assertEqual(config['packages']['.']['extra-files'], rehearsal.EXTRA_FILES)
+
+
+class MatterTrustStore(unittest.TestCase):
+    NOW = datetime.datetime(2026, 12, 25, tzinfo=datetime.timezone.utc)
+
+    def test_a_store_at_most_thirty_days_old_can_be_released(self):
+        self.assertIsNone(matter_trust_store.age_problem('2026-12-25T00:00:00Z', self.NOW))
+        self.assertIsNone(matter_trust_store.age_problem('2026-11-25T00:00:00Z', self.NOW))
+
+    def test_an_older_store_or_one_read_later_cant(self):
+        problem = matter_trust_store.age_problem('2026-11-24T23:59:59Z', self.NOW)
+        self.assertIn('30 days ago', problem)
+        self.assertIn('after now', matter_trust_store.age_problem('2026-12-26T00:00:00Z', self.NOW))
+        self.assertIn("isn't a time", matter_trust_store.age_problem('last week', self.NOW))
+
+    def test_a_stale_store_fails_only_a_release(self):
+        later = self.NOW + datetime.timedelta(days=400)
+        self.assertEqual(matter_trust_store.check(False, later), 0)
+        self.assertEqual(matter_trust_store.check(True, later), 1)
+
+    def test_a_pem_revocation_list_is_read_as_its_der(self):
+        der = bytes(range(40))
+        pem = (b'-----BEGIN X509 CRL-----\n' + base64.encodebytes(der) + b'-----END X509 CRL-----\n')
+        self.assertEqual(matter_trust_store.crl_der(pem), der)
+        self.assertEqual(matter_trust_store.crl_der(der), der)
+        with self.assertRaises(ValueError):
+            matter_trust_store.crl_der(pem + pem)
+
+    def test_the_age_limit_is_the_controllers(self):
+        source = (rehearsal.ROOT / 'crates/jadpo-matter/src/trust_store.rs').read_text()
+        limit = re.search(r'pub const MAX_AGE_DAYS: u64 = (\d+);', source)
+        self.assertEqual(int(limit.group(1)), matter_trust_store.MAX_AGE_DAYS)
 
 
 if __name__ == '__main__':

@@ -68,8 +68,13 @@ pub struct VariantDef {
 /// declaration check holds it to what it may say.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum WrittenCoding {
-    /// `wire: Wire.<name>`: the name after `Wire.`.
-    Encoding(String),
+    /// `wire: Wire.<name>`: the name after `Wire.`, and the unit enum
+    /// and variant its `unit:` names (`TemperatureUnit`, `celsius`; chunk
+    /// WR1), when it gives one that is a path.
+    Encoding {
+        name: String,
+        unit: Option<(String, String)>,
+    },
     /// `decode:` and `encode:`, each a library and a function, as written.
     Functions {
         decode: Option<(String, String)>,
@@ -104,7 +109,16 @@ impl WrittenCoding {
         if let Some((_, value)) = given(super::shape::WIRE) {
             return match value {
                 rules::Const::Path(names) => match names.as_slice() {
-                    [wire, name] if wire == "Wire" => Some(WrittenCoding::Encoding(name.clone())),
+                    [wire, name] if wire == "Wire" => Some(WrittenCoding::Encoding {
+                        name: name.clone(),
+                        unit: match given(super::shape::UNIT) {
+                            Some((_, rules::Const::Path(names))) => match names.as_slice() {
+                                [unit_enum, unit] => Some((unit_enum.clone(), unit.clone())),
+                                _ => None,
+                            },
+                            _ => None,
+                        },
+                    }),
                     _ => None,
                 },
                 _ => None,
@@ -149,6 +163,10 @@ pub enum Def {
     Format {
         spec: jadpo_std::TimeFormatSpec,
     },
+    /// A channel (area 12, "Channels"): it holds no values, and is named
+    /// only by its `send`, a route's `subscribe:`, `assert sent` and
+    /// policy's `channels:`; `crate::channels` reads what it is.
+    Channel,
 }
 
 /// The components a declared format's settings give, each the first time
@@ -772,6 +790,7 @@ impl TypeTable {
                 ShapeKind::Format { settings } => Def::Format {
                     spec: format_spec(settings),
                 },
+                ShapeKind::Channel { .. } => Def::Channel,
             };
             table.defs.insert(name.clone(), def);
         }
@@ -834,6 +853,7 @@ impl TypeTable {
                 ShapeKind::Format { settings } => Def::Format {
                     spec: format_spec(settings),
                 },
+                ShapeKind::Channel { .. } => Def::Channel,
             };
             resolved.insert(name.clone(), def);
         }
@@ -1059,6 +1079,22 @@ pub trait TypeView {
                     [host, rest @ ..] if self.field(host, rest).is_some() => {
                         Ty::Field(self.canonical(host), rest.to_vec())
                     }
+                    // A built-in cluster's type, written through the
+                    // `Matter` package and the cluster's own,
+                    // `Matter.Thermostat.SystemMode` (area 19, "Matter
+                    // types"), or one of its fields.
+                    [package, inner, name, rest @ ..]
+                        if !stub && self.def(&format!("{package}.{inner}.{name}")).is_some() =>
+                    {
+                        let joined = format!("{package}.{inner}.{name}");
+                        if rest.is_empty() {
+                            self.resolve_name(&joined, args, stub)
+                        } else if self.field(&joined, rest).is_some() {
+                            Ty::Field(joined, rest.to_vec())
+                        } else {
+                            Ty::Error
+                        }
+                    }
                     // A package held in two versions, its type written
                     // through its name and version, `Postcodes.v3.UkPostcode`
                     // (chunk 7.1c2); a version written while one is held
@@ -1097,6 +1133,15 @@ pub trait TypeView {
                         } else {
                             Ty::Error
                         }
+                    }
+                    // A type built into Jadpo under a host of its own,
+                    // `Matter.Fabric` (area 11, "Making a fabric"; chunk
+                    // MT1).
+                    [host, name]
+                        if args.is_empty()
+                            && Prim::from_name(&format!("{host}.{name}")).is_some() =>
+                    {
+                        Prim::from_name(&format!("{host}.{name}")).map_or(Ty::Error, Ty::Prim)
                     }
                     // A kind of caller (area 8): `Principal.user`.
                     [host, kind]

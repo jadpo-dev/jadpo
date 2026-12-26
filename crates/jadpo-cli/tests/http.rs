@@ -313,6 +313,12 @@ impl Dev {
         Dev::launch(root, Some(url), Vec::new(), Vec::new())
     }
 
+    /// As [`Dev::start`], on the database at `url`, which another server
+    /// may serve too (chunk MT1).
+    pub(super) fn start_on(root: &Path, url: &str) -> Dev {
+        Dev::launch(root, Some(url.to_string()), Vec::new(), Vec::new())
+    }
+
     /// A project with no entities, so no database to serve, or whose
     /// connections each find theirs in `.env.local`.
     pub(super) fn start_without_database(root: &Path) -> Dev {
@@ -1275,7 +1281,7 @@ fn a_route_on_a_health_path_is_refused() {
     assert!(checked.stdout.contains("rule: route.path_overlap"));
 }
 /// A project that signs members up and keeps their notes (area 8).
-const SIGN_IN: &[(&str, &str)] = &[
+pub(super) const SIGN_IN: &[(&str, &str)] = &[
     (
         "app.jadpo",
         r#"use notes/entities { Member }

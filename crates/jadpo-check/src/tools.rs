@@ -272,6 +272,7 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             }
         }
     }
+    out.extend(guarded_problems(db, project));
     if let Some(at) = first
         && crate::identity::identity(db, project).oauth().is_none()
     {
@@ -288,6 +289,126 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     out
 }
 
+/// A route that runs a tool's action and guards it with what an agent's
+/// call can't give: a passkey's confirmation or a bot check.
+struct Guard<'g> {
+    group: &'g crate::routes::GroupModel,
+    route: &'g crate::routes::RouteModel,
+}
+
+/// The routes that run `tool`'s action and confirm it with a passkey or
+/// hold it to a bot check, in the routes' order.
+fn guards<'g>(
+    lookup: &Lookup<'_>,
+    groups: &'g crate::routes::Groups,
+    tool: &Tool,
+) -> Vec<Guard<'g>> {
+    let key = crate::graph::declaration_key(lookup, &tool.written);
+    groups
+        .routes()
+        .filter(|(_, route)| route.confirm || route.bot_check)
+        .filter(|(_, route)| {
+            route.run.as_ref().is_some_and(|run| {
+                run.generated.is_none()
+                    && run.query == tool.query
+                    && (run.name == tool.written
+                        || key.is_some() && crate::graph::declaration_key(lookup, &run.name) == key)
+            })
+        })
+        .map(|(group, route)| Guard { group, route })
+        .collect()
+}
+
+/// Whether a route that runs `tool`'s action confirms it with a passkey,
+/// and whether one holds it to a bot check (area 7, "Actions as tools for
+/// agents"): what its tool's call is held to as well, so a call that
+/// reaches it without either is refused.
+pub fn guarded(db: &dyn Db, project: Project, tool: &Tool) -> (bool, bool) {
+    let lookup = Lookup::new(db, project);
+    let groups = crate::routes::groups(db, project);
+    guards(&lookup, groups, tool)
+        .iter()
+        .fold((false, false), |(confirm, bot_check), guard| {
+            (
+                confirm || guard.route.confirm,
+                bot_check || guard.route.bot_check,
+            )
+        })
+}
+
+/// `tools.action_confirmed`: a tool whose action a route confirms with a
+/// passkey or holds to a bot check. An agent's call carries neither, so
+/// serving it would let an access token alone do what the route keeps
+/// for the person's own passkey (area 8, "Confirm one request with a
+/// passkey").
+fn guarded_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let lookup = Lookup::new(db, project);
+    let groups = crate::routes::groups(db, project);
+    let mut out = Vec::new();
+    for name in tools_names(db, project) {
+        let Some(read) = tools_read(db, project, Name::new(db, name.clone())) else {
+            continue;
+        };
+        let Some(model) = &read.model else { continue };
+        for tool in &model.tools {
+            let Some((_, span)) = read.spans.iter().find(|(n, _)| *n == tool.name) else {
+                continue;
+            };
+            let Some(guard) = guards(&lookup, groups, tool).into_iter().next() else {
+                continue;
+            };
+            let label = guard.route.label();
+            let (what, reason) = if guard.route.confirm {
+                (
+                    "confirms it with a passkey",
+                    format!(
+                        "`{label}` has the signed-in person confirm each request with one of their own passkeys, so a stolen session or token isn't enough to run `{}`. An agent's call carries only its access token, so as a tool it would run without that confirmation.",
+                        tool.name
+                    ),
+                )
+            } else {
+                (
+                    "holds it to a bot check",
+                    format!(
+                        "`{label}` runs `{}` only for a request carrying a challenge widget's token, and an agent's call carries only its access token, so as a tool it would run without that check.",
+                        tool.name
+                    ),
+                )
+            };
+            let mut problem = Diagnostic::new(
+                &rule::TOOLS_ACTION_CONFIRMED,
+                format!("`{}` is a tool, and `{label}` {what}", tool.name),
+            )
+            .at(span.clone(), "served to agents without it");
+            let group_name = Name::new(db, guard.group.name.clone());
+            if let Some(run) = crate::routes::group_read(db, project, group_name)
+                .as_ref()
+                .and_then(|group| group.run_spans.iter().find(|(l, _)| *l == label))
+            {
+                problem = problem.also(
+                    run.1.clone(),
+                    if guard.route.confirm {
+                        "runs it with `confirm: Confirmation.passkey`"
+                    } else {
+                        "runs it with `bot_check: true`"
+                    },
+                );
+            }
+            out.push(problem.reason(reason).next(format!(
+                "Remove `{}` from `{}`, or drop the route's {}",
+                tool.name,
+                model.name,
+                if guard.route.confirm {
+                    "`confirm:`"
+                } else {
+                    "`bot_check:`"
+                }
+            )));
+        }
+    }
+    out
+}
+
 /// What a tool counts its calls against (area 7, "Actions as tools for
 /// agents"): the strictest limit a route running its action writes, the
 /// fewest requests a minute; else its API's; else, with `None`, the
@@ -300,7 +421,12 @@ pub fn tool_limit(db: &dyn Db, project: Project, set: &ToolSet, tool: &Tool) -> 
     };
     let strictest = groups
         .routes()
-        .filter(|(_, route)| route.run.generated.is_none() && route.run.name == tool.written)
+        .filter(|(_, route)| {
+            route
+                .run
+                .as_ref()
+                .is_some_and(|run| run.generated.is_none() && run.name == tool.written)
+        })
         .filter_map(|(_, route)| route.rate_limit.and_then(Written::limit))
         .min_by_key(per_minute);
     let api = crate::routes::api_table(db, project)

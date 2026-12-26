@@ -11,9 +11,10 @@ use std::path::{Path, PathBuf};
 use jadpo_cli::{Output, run};
 use jadpo_term::Environment;
 
+use crate::support::cli::Jadpo;
+
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    run(&args, &Environment::empty().with_cwd(cwd))
+    Jadpo::default().run(cwd, args)
 }
 
 /// A project that takes data requests by address, signed in and from

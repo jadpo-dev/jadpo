@@ -5,10 +5,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
-use jadpo_term::Environment;
+use jadpo_cli::Output;
 
-use crate::support;
+use crate::support::cli::Jadpo;
 
 /// A shop: a shared library function called three times from `ordering`
 /// and once from `payments`, through two routes and a schedule, and a
@@ -89,10 +88,7 @@ fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut output = run(&args, &Environment::empty().with_cwd(cwd));
-    output.stdout = support::without_run_time(&output.stdout);
-    output
+    Jadpo::default().without_run_time().run(cwd, args)
 }
 
 /// The shop, with its migration and records made as a reader makes them,

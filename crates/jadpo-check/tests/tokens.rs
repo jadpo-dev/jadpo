@@ -292,3 +292,147 @@ fn a_certificate_is_read_from_its_der() {
         Some("failure.rule_unmapped")
     );
 }
+
+// --- a shared secret and one-time codes (chunk P10) -----------------------
+
+#[test]
+fn a_shared_secret_checks_a_token_in_place_of_keys() {
+    let source = |params: &str, call: &str| {
+        format!(
+            "type PartnerSecret = SecretText {{\n    min_length: 32\n}}\n\naction verified({params}) fails Refused, Expired -> JwtClaims {{\n    return attempt {call} {{\n{ARMS}    }}\n}}\n"
+        )
+    };
+    assert_eq!(
+        check(&source(
+            "token: Jwt, secret: PartnerSecret",
+            "crypto.verify_jwt(token, secret: secret, audience: \"clinic\")"
+        )),
+        NONE
+    );
+    // One of the two, never both and never neither.
+    assert_eq!(
+        check(&source(
+            "token: Jwt, keys: List<Jwk>, secret: PartnerSecret",
+            "crypto.verify_jwt(token, keys: keys, secret: secret)"
+        )),
+        ["type.argument_count"]
+    );
+    let both = shown(&source(
+        "token: Jwt, keys: List<Jwk>, secret: PartnerSecret",
+        "crypto.verify_jwt(token, keys: keys, secret: secret)",
+    ));
+    assert!(
+        both[0].contains("takes `keys:` or `secret:`, not both"),
+        "{both:?}"
+    );
+    assert_eq!(
+        check(&source("token: Jwt", "crypto.verify_jwt(token)")),
+        ["type.argument_count"]
+    );
+    // The secret is a `SecretText`, never text code can read, nor
+    // another secret.
+    assert_eq!(
+        check(&source(
+            "token: Jwt, secret: ApiKey",
+            "crypto.verify_jwt(token, secret: secret)"
+        ))
+        .first()
+        .map(String::as_str),
+        Some("type.secret_exposed")
+    );
+    assert_eq!(
+        check(
+            "type Note = Text {\n    max_length: 100\n}\n\nfunction shown(secret: SecretText) -> Note {\n    return Note(text.from(secret))\n}\n"
+        )
+        .first()
+        .map(String::as_str),
+        Some("type.secret_exposed")
+    );
+}
+
+const CODE_ACCEPTED: &str = "type CodeAccepted = Bool {}\n\n";
+
+fn totp(call: &str) -> String {
+    format!(
+        "{CODE_ACCEPTED}action accepted(code: OneTimeCode, secret: TotpSecret) -> CodeAccepted {{\n    return CodeAccepted({call})\n}}\n"
+    )
+}
+
+#[test]
+fn an_action_checks_a_one_time_code() {
+    for call in [
+        "crypto.verify_totp(code, secret)",
+        "crypto.verify_totp(code, secret, algorithm: TotpAlgorithm.sha256)",
+        "crypto.verify_totp(code, secret, algorithm: TotpAlgorithm.sha512, digits: 8)",
+        "crypto.verify_totp(code, secret, digits: 7)",
+    ] {
+        assert_eq!(check(&totp(call)), NONE, "{call}");
+    }
+}
+
+#[test]
+fn a_one_time_code_has_six_to_eight_digits() {
+    for digits in ["5", "9", "0"] {
+        let call = format!("crypto.verify_totp(code, secret, digits: {digits})");
+        assert_eq!(
+            check(&totp(&call)).first().map(String::as_str),
+            Some("type.mismatch"),
+            "{call}"
+        );
+    }
+    // A count of digits that isn't proved from 6 to 8.
+    assert_eq!(
+        check(
+            "type CodeAccepted = Bool {}\n\ntype AnyDigits = Int {}\n\naction accepted(code: OneTimeCode, secret: TotpSecret, digits: AnyDigits) -> CodeAccepted {\n    return CodeAccepted(crypto.verify_totp(code, secret, digits: digits))\n}\n"
+        )
+        .first()
+        .map(String::as_str),
+        Some("type.mismatch")
+    );
+    assert_eq!(
+        check(
+            "type CodeAccepted = Bool {}\n\ntype CodeDigits = Int {\n    min: 6\n    max: 8\n}\n\naction accepted(code: OneTimeCode, secret: TotpSecret, digits: CodeDigits) -> CodeAccepted {\n    return CodeAccepted(crypto.verify_totp(code, secret, digits: digits))\n}\n"
+        ),
+        NONE
+    );
+}
+
+#[test]
+fn a_pure_body_cant_check_a_one_time_code() {
+    // Its step is the clock's, as `clock.now` reads it.
+    let source = format!(
+        "{CODE_ACCEPTED}function accepted(code: OneTimeCode, secret: TotpSecret) -> CodeAccepted {{\n    return CodeAccepted(crypto.verify_totp(code, secret))\n}}\n"
+    );
+    assert_eq!(check(&source), ["type.clock_context"]);
+    let message = shown(&source);
+    assert!(
+        message[0].contains("A function can't call `crypto.verify_totp`"),
+        "{message:?}"
+    );
+}
+
+#[test]
+fn only_verify_totp_reads_a_code_and_its_secret() {
+    // Its text can't be read, nor passed to any other operation.
+    for (params, body) in [
+        ("code: OneTimeCode", "text.length(code)"),
+        ("secret: TotpSecret", "text.length(secret)"),
+    ] {
+        let source = format!(
+            "type Count = Int {{}}\n\nfunction count({params}) -> Count {{\n    return Count({body})\n}}\n"
+        );
+        assert_eq!(
+            check(&source).first().map(String::as_str),
+            Some("type.secret_exposed"),
+            "{body}"
+        );
+    }
+    // Each goes only to its own place, so swapped they're read where
+    // neither may be.
+    assert_eq!(
+        check(&totp("crypto.verify_totp(secret, code)"))
+            .first()
+            .map(String::as_str),
+        Some("type.secret_exposed")
+    );
+}

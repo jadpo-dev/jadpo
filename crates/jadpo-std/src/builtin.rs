@@ -109,6 +109,17 @@ pub enum Builtin {
     /// Jadpo makes to it. Code never sets it; an `Output` sends it and an
     /// `Input` field typed `Todo.version` takes it back.
     RecordVersion,
+    /// A socket's own id (area 7, "When a socket opens and closes"): a
+    /// version 7 UUID no other socket has, which a `WEBSOCKET` route's
+    /// `opened:` and `closed:` pass as `socket_id`, and an entity keeps in
+    /// a `uuid` column.
+    SocketId,
+    /// A Matter fabric's certificates and keys (area 11, "Making a
+    /// fabric"; chunk MT1): its root certificate, an intermediate key and
+    /// certificate, Jadpo's own key and certificate on it and its group
+    /// key, never its root key, as `jadpo matter fabric new` writes them.
+    /// Always secret, and only a Matter connection's `fabric:` reads it.
+    MatterFabric,
 }
 
 /// `RecordVersion`'s own rules: from 1 to 2^53 - 1, so it is a JSON
@@ -181,7 +192,7 @@ static PAGE_SIZE_RULES: crate::Rules = crate::Rules {
 };
 
 impl Builtin {
-    pub const ALL: [Builtin; 52] = [
+    pub const ALL: [Builtin; 54] = [
         Builtin::Bool,
         Builtin::Int,
         Builtin::Decimal,
@@ -234,6 +245,8 @@ impl Builtin {
         Builtin::PresentationText,
         Builtin::PluralCount,
         Builtin::RecordVersion,
+        Builtin::SocketId,
+        Builtin::MatterFabric,
     ];
 
     pub fn name(self) -> &'static str {
@@ -272,6 +285,8 @@ impl Builtin {
             Builtin::PresentationText => "PresentationText",
             Builtin::PluralCount => "PluralCount",
             Builtin::RecordVersion => "RecordVersion",
+            Builtin::SocketId => "SocketId",
+            Builtin::MatterFabric => "Matter.Fabric",
         }
     }
 
@@ -299,8 +314,10 @@ impl Builtin {
             | Builtin::RedisUrl
             | Builtin::SigningKey
             | Builtin::EncryptionKey
-            | Builtin::PrivateKey => Builtin::Text,
+            | Builtin::PrivateKey
+            | Builtin::MatterFabric => Builtin::Text,
             Builtin::PageSize | Builtin::PluralCount | Builtin::RecordVersion => Builtin::Int,
+            Builtin::SocketId => Builtin::Uuid,
             other => other,
         }
     }
@@ -332,6 +349,8 @@ impl Builtin {
                 | Builtin::PresentationText
                 | Builtin::PluralCount
                 | Builtin::RecordVersion
+                | Builtin::SocketId
+                | Builtin::MatterFabric
         )
     }
 
@@ -346,6 +365,7 @@ impl Builtin {
                 | Builtin::SigningKey
                 | Builtin::EncryptionKey
                 | Builtin::PrivateKey
+                | Builtin::MatterFabric
         )
     }
 
@@ -393,6 +413,8 @@ mod tests {
         assert_eq!(Builtin::Email.representation(), Builtin::Text);
         assert!(!Builtin::Url.is_representation());
         assert_eq!(Builtin::PageSize.representation(), Builtin::Int);
+        assert_eq!(Builtin::SocketId.representation(), Builtin::Uuid);
+        assert!(!Builtin::SocketId.is_representation());
         assert_eq!(
             Builtin::PageSize.rules().and_then(|rules| rules.max),
             Some(crate::Num::whole(100))

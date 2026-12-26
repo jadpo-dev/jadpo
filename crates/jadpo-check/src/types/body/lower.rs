@@ -19,7 +19,7 @@ use jadpo_syntax::{SyntaxKind, SyntaxNode};
 
 use super::super::rules::Const;
 use super::super::ty::{Prim, Ty};
-use super::builders::{Filled, MakeFact};
+use super::builders::{Filled, MakeFact, StateFill, StateMake};
 use super::facts::{BuildFact, Facts, NodeKey, PatternFact, Reach, node_key};
 use super::writes::{Breach, WriteFact};
 use super::{Body, Fallible, LocalKind};
@@ -556,6 +556,7 @@ impl Lower<'_> {
                     | Callee::Webhooks { .. }
                     | Callee::Batch(_)
                     | Callee::Files { .. }
+                    | Callee::Matter { .. }
                     | Callee::Provider { .. }
                     | Callee::PackageAction { .. }
                     | Callee::Pdf { .. }
@@ -1107,7 +1108,11 @@ impl Lower<'_> {
                 value: emit.expr().map(|value| self.expr(&value)),
             },
             Stmt::AssertStmt(assert) => {
-                let value = assert.expr().map(|value| self.expr(&value));
+                let value = match assert.expr() {
+                    Some(value) if assert.sent_kw_token().is_some() => Some(self.sent(&value)),
+                    Some(value) => Some(self.expr(&value)),
+                    None => None,
+                };
                 let fails = assert.assert_fails().and_then(|fails| fails.ty());
                 if let Some(ty) = &fails {
                     self.type_names(ty.syntax());
@@ -1132,6 +1137,53 @@ impl Lower<'_> {
             TypeRef::Builtin(Prim::Unit),
             typed::Node::Stmt(lowered),
         );
+        SiteId(id as u32)
+    }
+
+    /// `assert sent Channel(key)`'s value, or `assert sent Channel(key) ==
+    /// message`'s (area 12, "Channels in tests"; chunk WS2): one call,
+    /// whether that was sent, its values the key and the message compared.
+    fn sent(&mut self, value: &Expr) -> SiteId {
+        let call = match value {
+            Expr::CallExpr(call) => Some(call.clone()),
+            Expr::BinExpr(bin) => match bin.lhs() {
+                Some(Expr::CallExpr(call)) => Some(call),
+                _ => None,
+            },
+            _ => None,
+        };
+        let fact = call
+            .as_ref()
+            .and_then(|call| self.facts.sent.get(&node_key(call.syntax())).cloned());
+        let (Some(call), Some((channel, compared))) = (call, fact) else {
+            return self.expr(value);
+        };
+        if let Some(Expr::NameRef(head)) = call.expr() {
+            self.path_names(&[head]);
+        }
+        let mut args: Vec<Option<SiteId>> = call
+            .arg_list()
+            .iter()
+            .flat_map(|list| list.args())
+            .map(|arg| arg.expr().map(|key| self.expr(&key)))
+            .collect();
+        if compared.is_some()
+            && let Expr::BinExpr(bin) = value
+        {
+            args.push(bin.rhs().map(|message| self.expr(&message)));
+        }
+        let id = self.alloc();
+        self.at.insert(node_key(value.syntax()), SiteId(id as u32));
+        let lowered = match self.type_key(&channel) {
+            Some(channel) => typed::Expr::Call {
+                callee: Callee::ChannelSent { channel },
+                args,
+                fallible: typed::Fallible::Never,
+            },
+            None => typed::Expr::Unchecked,
+        };
+        let ty = self.ty(&Ty::Prim(Prim::Bool));
+        self.fill(id, value.syntax(), ty, typed::Node::Expr(lowered));
         SiteId(id as u32)
     }
 
@@ -1274,6 +1326,14 @@ impl Lower<'_> {
                     typed::Expr::Unchecked
                 }
             },
+            // What a route test's socket heard (area 7; chunk WS2).
+            Expr::FieldExpr(field) if self.facts.received.contains(&node_key(field.syntax())) => {
+                typed::Expr::Call {
+                    callee: Callee::SocketReceived,
+                    args: vec![field.expr().map(|socket| self.expr(&socket))],
+                    fallible: typed::Fallible::Never,
+                }
+            }
             Expr::FieldExpr(field) => self.field(expr, field),
             Expr::CallExpr(call) => self.call(call),
             Expr::RecordExpr(record) => self.record(record),
@@ -1633,6 +1693,10 @@ impl Lower<'_> {
                 connection: connection.clone(),
                 op: *op,
             },
+            Reach::Devices(connection, op) => Callee::Matter {
+                connection: connection.clone(),
+                op: *op,
+            },
             Reach::Provider {
                 connection,
                 action: Some(action),
@@ -1656,6 +1720,12 @@ impl Lower<'_> {
                 connection: connection.clone(),
             },
             Reach::AdvanceClock => Callee::AdvanceClock,
+            Reach::SocketSend => Callee::SocketSend,
+            Reach::SocketClose => Callee::SocketClose,
+            Reach::ChannelSend(channel) => match self.type_key(channel) {
+                Some(channel) => Callee::ChannelSend { channel },
+                None => Callee::Unknown,
+            },
             Reach::Telemetry(recording) => Callee::Telemetry(recording.clone()),
             Reach::FixtureFile {
                 store,
@@ -1796,6 +1866,26 @@ impl Lower<'_> {
             // `documents.html`'s document, then its `locale:` (area 16,
             // "Documents"): the two its template's callable takes.
             (Reach::Document(_), _) => self.document_args(&arguments),
+            // A test socket's `.send`: the socket, then its message.
+            (Reach::SocketSend, _) => {
+                let socket = match call.expr() {
+                    Some(Expr::FieldExpr(field)) => field.expr().map(|socket| self.expr(&socket)),
+                    _ => None,
+                };
+                let message = arguments
+                    .first()
+                    .and_then(ast::Arg::expr)
+                    .map(|message| self.expr(&message));
+                vec![socket, message]
+            }
+            // A test socket's `.close()`: the socket alone.
+            (Reach::SocketClose, _) => {
+                let socket = match call.expr() {
+                    Some(Expr::FieldExpr(field)) => field.expr().map(|socket| self.expr(&socket)),
+                    _ => None,
+                };
+                vec![socket]
+            }
             // `documents.pdf`'s one value is the HTML its template's call
             // gives, made here from the document and its `locale:` (chunk
             // C6b), so each executor renders it as `documents.html` does.
@@ -2059,6 +2149,7 @@ impl Lower<'_> {
                 let refs: Vec<ast::NameRef> = std::iter::once(first).chain(rest).collect();
                 self.path_names(&refs);
             }
+            Reach::ChannelSend(_) => self.path_names(&[first]),
             Reach::Callable { .. } | Reach::Library { .. } => {
                 let last = rest.last().cloned().unwrap_or_else(|| first.clone());
                 if let Some(qualifier) = (!rest.is_empty()).then_some(&first)
@@ -2088,9 +2179,12 @@ impl Lower<'_> {
             | Reach::Webhooks { .. }
             | Reach::Batch(_)
             | Reach::Files(..)
+            | Reach::Devices(..)
             | Reach::Provider { .. }
             | Reach::GrantDisconnect(_)
             | Reach::AdvanceClock
+            | Reach::SocketSend
+            | Reach::SocketClose
             | Reach::Telemetry(_)
             | Reach::FixtureFile { .. }
             | Reach::Translation { .. }
@@ -2173,6 +2267,15 @@ impl Lower<'_> {
             }
             let set = self.fields_given(record.member_list(), &fact.entity, &[]);
             return self.builder(record.syntax(), fact, set);
+        }
+        if let Some(fact) = self.facts.state_makes.get(&key).cloned() {
+            if let Some(head) = record.expr()
+                && let Some((_, rest)) = dotted(&head)
+            {
+                self.path_names(&rest);
+            }
+            let set = self.fields_given(record.member_list(), &fact.state, &[]);
+            return self.state_builder(record.syntax(), &fact, set);
         }
         if let Some(event) = self.facts.emitted.get(&key) {
             if let Some(Expr::NameRef(head)) = record.expr() {
@@ -2675,6 +2778,81 @@ impl Lower<'_> {
                 failure,
                 fields,
             });
+        }
+    }
+
+    /// `make.Matter.<Cluster>.State { ... }` (area 19, "Matter types"):
+    /// the state built with the fields given, then a site at the builder's
+    /// place for each it fills, the specification's default or, as a data
+    /// builder fills a field, `none` or a value made.
+    fn state_builder(
+        &mut self,
+        node: &SyntaxNode,
+        fact: &StateMake,
+        mut fields: Vec<(Key, SiteId)>,
+    ) -> typed::Expr {
+        use jadpo_std_data::matter::Written;
+        let Some(state) = self.type_key(&fact.state) else {
+            return typed::Expr::Unchecked;
+        };
+        let cluster = fact
+            .state
+            .strip_suffix(".State")
+            .unwrap_or(&fact.state)
+            .to_string();
+        for (field, fill) in &fact.filled {
+            let key = field_key(self.names, &fact.state, std::slice::from_ref(field));
+            let (ty, expr) = match fill {
+                StateFill::Default(ty, written) => {
+                    let expr = match written {
+                        Written::None => typed::Expr::Literal(Literal::None),
+                        Written::Bool(value) => typed::Expr::Literal(Literal::Bool(*value)),
+                        Written::Number(value) => typed::Expr::Literal(Literal::Number {
+                            value: jadpo_std::Num::whole(*value),
+                            decimal: false,
+                        }),
+                        // Written as source writes it, so it is read as a
+                        // literal in the source is.
+                        Written::Quantity(text) => literal(&Const::Quantity(text.clone()))
+                            .map_or(typed::Expr::Unchecked, typed::Expr::Literal),
+                        Written::Duration(text) => literal(&Const::Duration(text.clone()))
+                            .map_or(typed::Expr::Unchecked, typed::Expr::Literal),
+                        Written::Percentage(text) => literal(&Const::Percentage(text.clone()))
+                            .map_or(typed::Expr::Unchecked, typed::Expr::Literal),
+                        Written::Variant { of, variant } => typed::Expr::Build {
+                            callee: Callee::Variant(variant_key(
+                                self.names,
+                                &format!("{cluster}.{of}"),
+                                variant,
+                            )),
+                            fields: Vec::new(),
+                            fallible: typed::Fallible::Never,
+                        },
+                        Written::Empty => typed::Expr::List { items: Vec::new() },
+                    };
+                    (ty.clone(), expr)
+                }
+                StateFill::Filled(Filled::Absent(ty)) => {
+                    (ty.clone(), typed::Expr::Literal(Literal::None))
+                }
+                StateFill::Filled(Filled::Made { ty, distinct }) => (
+                    ty.clone(),
+                    typed::Expr::Made {
+                        distinct: *distinct,
+                    },
+                ),
+                // A state's attributes are values, never references.
+                StateFill::Filled(Filled::Reference(_)) => continue,
+            };
+            let id = self.alloc();
+            let ty = self.ty(&ty);
+            self.fill(id, node, ty, typed::Node::Expr(expr));
+            fields.push((key, SiteId(id as u32)));
+        }
+        typed::Expr::Build {
+            callee: Callee::Object(state),
+            fields,
+            fallible: typed::Fallible::Never,
         }
     }
 

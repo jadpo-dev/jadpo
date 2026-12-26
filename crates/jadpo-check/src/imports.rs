@@ -1359,6 +1359,18 @@ impl Here<'_> {
         {
             return None;
         }
+        // The built-in `Matter` package is written through its name with
+        // no `use` line, as a type built into Jadpo is (area 19, "Matter
+        // types").
+        if self
+            .table
+            .all()
+            .homes
+            .get(name)
+            .is_some_and(|homes| homes.iter().any(|home| home.builtin))
+        {
+            return None;
+        }
         Some(Need::Package(name.to_string()))
     }
 
@@ -1397,7 +1409,7 @@ impl Here<'_> {
             [name] if line.names.is_none() => homes
                 .values()
                 .flatten()
-                .find(|home| home.name == *name && home.installed == installed),
+                .find(|home| home.name == *name && home.installed == installed && !home.builtin),
             _ => None,
         };
         if let Some(home) = found {
@@ -1418,7 +1430,7 @@ impl Here<'_> {
             let held: Vec<String> = homes
                 .values()
                 .flatten()
-                .filter(|home| home.installed == installed)
+                .filter(|home| home.installed == installed && !home.builtin)
                 .map(|home| format!("`{}`", home.use_path()))
                 .collect();
             let listed = match held.len() {

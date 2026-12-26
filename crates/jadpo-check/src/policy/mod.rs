@@ -570,9 +570,19 @@ pub struct RootPolicy {
     pub queries: Vec<ActionGrants>,
     /// The memberships held in the tenant.
     pub tenant_memberships: Vec<String>,
+    /// Each line under `channels:` (area 9, "Who may subscribe to a
+    /// channel"): its `action` is the channel's domain and name,
+    /// `devices.LampCommands`.
+    pub channels: Vec<ActionGrants>,
 }
 
 impl RootPolicy {
+    /// The line under `channels:` for the channel born `born`,
+    /// `devices.LampCommands`.
+    pub fn channel(&self, born: &str) -> Option<&ActionGrants> {
+        self.channels.iter().find(|line| line.action == born)
+    }
+
     /// `name` is its name now or the name it was born with, as a key
     /// holds it.
     pub fn action(&self, name: &str) -> Option<&ActionGrants> {
@@ -1341,6 +1351,7 @@ pub fn root_read(db: &dyn Db, project: Project) -> Arc<RootRead> {
     let mut seen: BTreeMap<String, Span> = BTreeMap::new();
     let mut tenant_member = None;
     let mut actions_member = None;
+    let mut channels_member = None;
     for item in list.iter().flat_map(|list| list.member_items()) {
         let MemberItem::Member(member) = item else {
             if let MemberItem::Elision(_) = item {
@@ -1358,7 +1369,7 @@ pub fn root_read(db: &dyn Db, project: Project) -> Arc<RootRead> {
         };
         let word = tree::written(key.syntax());
         let span = node_span(&path, key.syntax());
-        if word != "tenant" && word != "actions" {
+        if word != "tenant" && word != "actions" && word != "channels" {
             out.problems.push(root_unknown(&path, key.syntax(), &word));
             continue;
         }
@@ -1380,6 +1391,8 @@ pub fn root_read(db: &dyn Db, project: Project) -> Arc<RootRead> {
         seen.insert(word.clone(), span);
         if word == "tenant" {
             tenant_member = Some(member);
+        } else if word == "channels" {
+            channels_member = Some(member);
         } else {
             actions_member = Some(member);
         }
@@ -1508,112 +1521,23 @@ pub fn root_read(db: &dyn Db, project: Project) -> Arc<RootRead> {
                 ));
                 continue;
             };
-            let mut who = Vec::new();
-            let mut written_who: Vec<String> = Vec::new();
-            for expr in items {
-                let text = entry_text(&expr);
-                let at = node_span(&path, expr.syntax());
-                if written_who.contains(&text) {
-                    out.problems.push(subject_duplicate(at, &text));
-                    continue;
-                }
-                written_who.push(text.clone());
-                let resolved = match written_who_kind(&expr) {
-                    Written::Access(word) => access_word(&word)
-                        .ok_or_else(|| access_unknown(at.clone(), &word))
-                        .map(|a| match a {
-                            AccessWord::Authenticated => ActionWho::Signed,
-                            AccessWord::Public => ActionWho::Public,
-                            AccessWord::System => ActionWho::System,
-                        }),
-                    Written::Role {
-                        roles,
-                        role,
-                        via: None,
-                    } if entities.get(&roles).is_some() => {
-                        // `Todo.owner_id`: a field of an entity.
-                        let entity = entities.get(&roles);
-                        match entity
-                            .and_then(|e| caller_kind(db, project, e, &role).map(|k| (e, k)))
-                        {
-                            Some((e, kind)) => Ok(ActionWho::Field {
-                                entity: e.name.clone(),
-                                field: role.clone(),
-                                kind,
-                            }),
-                            None => Err(binding(
-                                at.clone(),
-                                format!("`{text}` doesn't point at a caller"),
-                                "not a user field",
-                                &format!(
-                                    "An `actions:` line names a field of a record that points at the caller, a reference to the user or service entity; `{roles}.{role}` is not one."
-                                ),
-                                "Name a field that refers to the user, or a role, or `Access`",
-                            )),
-                        }
-                    }
-                    Written::Role {
-                        roles,
-                        role,
-                        via: None,
-                    } => role_of(&lookup, memberships, &roles, &role, &at, &text).map(|m| {
-                        ActionWho::Role {
-                            membership: m.entity.clone(),
-                            role: role.clone(),
-                        }
-                    }),
-                    // A condition on a record, or another record's grant,
-                    // decides per record, which a line doesn't (chunk F6).
-                    Written::When { .. } => Err(binding(
-                        at.clone(),
-                        format!("`{text}` can't stand under `actions:`"),
-                        "a condition on a record",
-                        "An `actions:` line lets its callers run the action whichever records it reaches, so it holds no `when:`; a condition on a record belongs in that entity's `policy:`.",
-                        "Remove `(when: ...)`, or move the entry to the entity's `policy:`",
-                    )),
-                    Written::Linked { .. } => Err(binding(
-                        at.clone(),
-                        format!("`{text}` can't stand under `actions:`"),
-                        "another record's grant",
-                        "An `actions:` line lets its callers run the action whichever records it reaches, so it names no other record's grant; that belongs in the entity's `policy:`.",
-                        "Move the entry to the `policy:` of the entity whose records it lets people reach",
-                    )),
-                    Written::Role {
-                        roles,
-                        via: Some(_),
-                        ..
-                    } if entities.get(&roles).is_some() => Err(binding(
-                        at.clone(),
-                        format!("`{text}` can't stand under `actions:`"),
-                        "another record's grant",
-                        "An `actions:` line lets its callers run the action whichever records it reaches, so it names no other record's grant; that belongs in the entity's `policy:`.",
-                        "Move the entry to the `policy:` of the entity whose records it lets people reach",
-                    )),
-                    Written::Field(field) => Err(binding(
-                        at.clone(),
-                        format!("`{field}` doesn't say whose field it is"),
-                        "a bare field",
-                        "An `actions:` line applies to every record its action reaches, so a field names its entity: `<Entity>.<field>`.",
-                        &format!("Write `<Entity>.{field}`"),
-                    )),
-                    _ => Err(binding(
-                        at.clone(),
-                        format!("`{text}` isn't someone an action can be granted to"),
-                        "not a field, a role or `Access`",
-                        "An `actions:` line names a field of a record the action reaches that points at the caller (`<Entity>.<field>`), a membership role (`<Role>.<value>`), or `Access.authenticated`, `Access.public` or `Access.system`.",
-                        "Name one of these",
-                    )),
-                };
-                let resolved = match resolved {
-                    Ok(w) if query => query_entry(w, memberships, at, &text, &written),
-                    Ok(w) if privacy_line => privacy_entry(w, memberships, at, &text),
-                    other => other,
-                };
-                match resolved {
-                    Ok(w) => who.push(w),
-                    Err(problem) => out.problems.push(problem),
-                }
-            }
+            let (who, written_who) = line_entries(
+                &LineReader {
+                    db,
+                    project,
+                    lookup: &lookup,
+                    entities: &entities,
+                    memberships,
+                    path: &path,
+                },
+                Section::Actions {
+                    query,
+                    privacy: privacy_line,
+                    written: &written,
+                },
+                items,
+                &mut out.problems,
+            );
             let born = crate::graph::declaration_key(&lookup, &action)
                 .map_or_else(|| action.clone(), |key| key.name().to_string());
             let line = ActionGrants {
@@ -1630,7 +1554,311 @@ pub fn root_read(db: &dyn Db, project: Project) -> Arc<RootRead> {
             }
         }
     }
+    if let Some(member) = channels_member {
+        let mut listed: BTreeMap<String, Span> = BTreeMap::new();
+        for item in member.block().iter().flat_map(|list| list.member_items()) {
+            let MemberItem::Member(line) = item else {
+                continue;
+            };
+            let Some(key) = line.member_key() else {
+                continue;
+            };
+            let written = tree::written(key.syntax());
+            let span = node_span(&path, key.syntax());
+            let names: Vec<String> = key.names().filter_map(|n| tree::name_text(&n)).collect();
+            let Some(channel) = channel_named(&lookup, &names) else {
+                out.problems.push(binding(
+                    span,
+                    format!("`{written}` isn't a channel"),
+                    "no such channel",
+                    "Each line under `channels:` names a channel, `domain.Channel` (or just its name in a single-file project), and lists who may subscribe to it.",
+                    "Name a channel declared in a domain's `channels/` folder, or remove the line",
+                ));
+                continue;
+            };
+            if let Some(first) = listed.get(&channel) {
+                out.problems.push(
+                    Diagnostic::new(&rule::POLICY_EFFECT_DUPLICATE, format!("`{written}` is listed twice"))
+                        .at(span, "listed again")
+                        .also(first.clone(), "first listed here")
+                        .reason("A channel takes who may subscribe from one line, so there is never a question of which counts.")
+                        .next("Merge the two lines into one"),
+                );
+                continue;
+            }
+            listed.insert(channel.clone(), span.clone());
+            out.places
+                .push((channel.clone(), node_span(&path, line.syntax())));
+            let Some(items) = entries(line.value().as_ref()) else {
+                out.problems.push(binding(
+                    span,
+                    format!("`{written}` isn't given a list"),
+                    "not a list",
+                    "Each line under `channels:` lists who may subscribe to the channel: `[Access.authenticated]`.",
+                    "Write the list in `[ ]`",
+                ));
+                continue;
+            };
+            let (who, written_who) = line_entries(
+                &LineReader {
+                    db,
+                    project,
+                    lookup: &lookup,
+                    entities: &entities,
+                    memberships,
+                    path: &path,
+                },
+                Section::Channels,
+                items,
+                &mut out.problems,
+            );
+            out.model.channels.push(ActionGrants {
+                born: channel.clone(),
+                action: channel,
+                written,
+                who,
+                written_who,
+            });
+        }
+    }
     Arc::new(out)
+}
+
+/// The channel `names` writes, `devices.LampCommands`, or `LampCommands`
+/// in loose files: its domain and name.
+fn channel_named(lookup: &Lookup<'_>, names: &[String]) -> Option<String> {
+    let (domain, channel) = match names {
+        [channel] => (None, channel),
+        [domain, channel] => (Some(domain), channel),
+        _ => return None,
+    };
+    let symbol = lookup
+        .declared(channel)
+        .iter()
+        .find(|s| s.kind == ItemKind::Type(jadpo_db::Base::Channel))?;
+    match (&symbol.ownership, domain) {
+        (Ownership::Domain(holder), Some(domain)) if holder == domain => {
+            Some(format!("{domain}.{channel}"))
+        }
+        (Ownership::Loose, None) => Some(channel.clone()),
+        _ => None,
+    }
+}
+
+/// Where a line under root `policy { }` is read (area 9).
+struct LineReader<'a, 'db> {
+    db: &'db dyn Db,
+    project: Project,
+    lookup: &'a Lookup<'db>,
+    entities: &'a Entities<'db>,
+    memberships: &'a [Membership],
+    path: &'a str,
+}
+
+/// Which section a line is under: `actions:`, a listed query or
+/// `privacy.create_request` among them, or `channels:` (area 9, "Who may
+/// subscribe to a channel"; chunk WS2).
+#[derive(Clone, Copy)]
+enum Section<'a> {
+    Actions {
+        query: bool,
+        privacy: bool,
+        written: &'a str,
+    },
+    Channels,
+}
+
+impl Section<'_> {
+    /// What a line under it lets its callers do, for its messages.
+    fn lets(self) -> &'static str {
+        match self {
+            Section::Actions { .. } => {
+                "An `actions:` line lets its callers run the action whichever records it reaches"
+            }
+            Section::Channels => {
+                "A `channels:` line lets its callers hear the channel at whichever key they ask for"
+            }
+        }
+    }
+
+    /// What a line under it names, for its messages.
+    fn names(self) -> &'static str {
+        match self {
+            Section::Actions { .. } => {
+                "An `actions:` line names a field of a record the action reaches that points at the caller (`<Entity>.<field>`), a membership role (`<Role>.<value>`), or `Access.authenticated`, `Access.public` or `Access.system`."
+            }
+            Section::Channels => {
+                "A `channels:` line names a field of the channel's key's record that points at the caller (`<Entity>.<field>`), a membership role (`<Role>.<value>`), or `Access.authenticated` or `Access.public`."
+            }
+        }
+    }
+}
+
+/// The entries of one line under root `policy { }`, `items`, with each as
+/// written; what can't stand there is reported in `problems`.
+#[allow(clippy::too_many_lines)]
+fn line_entries(
+    reader: &LineReader<'_, '_>,
+    section: Section<'_>,
+    items: Vec<Expr>,
+    problems: &mut Vec<Diagnostic>,
+) -> (Vec<ActionWho>, Vec<String>) {
+    let LineReader {
+        db,
+        project,
+        lookup,
+        entities,
+        memberships,
+        path,
+    } = *reader;
+    let (query, privacy_line, written) = match section {
+        Section::Actions {
+            query,
+            privacy,
+            written,
+        } => (query, privacy, written),
+        Section::Channels => (false, false, ""),
+    };
+    let mut who = Vec::new();
+    let mut written_who: Vec<String> = Vec::new();
+    for expr in items {
+        let text = entry_text(&expr);
+        let at = node_span(path, expr.syntax());
+        if written_who.contains(&text) {
+            problems.push(subject_duplicate(at, &text));
+            continue;
+        }
+        written_who.push(text.clone());
+        let resolved = match written_who_kind(&expr) {
+            Written::Access(word) => access_word(&word)
+                .ok_or_else(|| access_unknown(at.clone(), &word))
+                .map(|a| match a {
+                    AccessWord::Authenticated => ActionWho::Signed,
+                    AccessWord::Public => ActionWho::Public,
+                    AccessWord::System => ActionWho::System,
+                }),
+            Written::Role {
+                roles,
+                role,
+                via: None,
+            } if entities.get(&roles).is_some() => {
+                // `Todo.owner_id`: a field of an entity.
+                let entity = entities.get(&roles);
+                match entity.and_then(|e| caller_kind(db, project, e, &role).map(|k| (e, k))) {
+                    Some((e, kind)) => Ok(ActionWho::Field {
+                        entity: e.name.clone(),
+                        field: role.clone(),
+                        kind,
+                    }),
+                    None => Err(binding(
+                        at.clone(),
+                        format!("`{text}` doesn't point at a caller"),
+                        "not a user field",
+                        &format!(
+                            "An `actions:` line names a field of a record that points at the caller, a reference to the user or service entity; `{roles}.{role}` is not one."
+                        ),
+                        "Name a field that refers to the user, or a role, or `Access`",
+                    )),
+                }
+            }
+            Written::Role {
+                roles,
+                role,
+                via: None,
+            } => role_of(lookup, memberships, &roles, &role, &at, &text).map(|m| ActionWho::Role {
+                membership: m.entity.clone(),
+                role: role.clone(),
+            }),
+            // A condition on a record, or another record's grant,
+            // decides per record, which a line doesn't (chunk F6).
+            Written::When { .. } => Err(binding(
+                at.clone(),
+                format!(
+                    "`{text}` can't stand under `{}:`",
+                    if matches!(section, Section::Channels) {
+                        "channels"
+                    } else {
+                        "actions"
+                    }
+                ),
+                "a condition on a record",
+                &format!(
+                    "{}, so it holds no `when:`; a condition on a record belongs in that entity's `policy:`.",
+                    section.lets()
+                ),
+                "Remove `(when: ...)`, or move the entry to the entity's `policy:`",
+            )),
+            Written::Linked { .. } => Err(binding(
+                at.clone(),
+                format!(
+                    "`{text}` can't stand under `{}:`",
+                    if matches!(section, Section::Channels) {
+                        "channels"
+                    } else {
+                        "actions"
+                    }
+                ),
+                "another record's grant",
+                &format!(
+                    "{}, so it names no other record's grant; that belongs in the entity's `policy:`.",
+                    section.lets()
+                ),
+                "Move the entry to the `policy:` of the entity whose records it lets people reach",
+            )),
+            Written::Role {
+                roles,
+                via: Some(_),
+                ..
+            } if entities.get(&roles).is_some() => Err(binding(
+                at.clone(),
+                format!(
+                    "`{text}` can't stand under `{}:`",
+                    if matches!(section, Section::Channels) {
+                        "channels"
+                    } else {
+                        "actions"
+                    }
+                ),
+                "another record's grant",
+                &format!(
+                    "{}, so it names no other record's grant; that belongs in the entity's `policy:`.",
+                    section.lets()
+                ),
+                "Move the entry to the `policy:` of the entity whose records it lets people reach",
+            )),
+            Written::Field(field) => Err(binding(
+                at.clone(),
+                format!("`{field}` doesn't say whose field it is"),
+                "a bare field",
+                "A line under root `policy { }` holds for every record, so a field names its entity: `<Entity>.<field>`.",
+                &format!("Write `<Entity>.{field}`"),
+            )),
+            _ => Err(binding(
+                at.clone(),
+                format!(
+                    "`{text}` isn't someone {} can be granted to",
+                    if matches!(section, Section::Channels) {
+                        "a channel"
+                    } else {
+                        "an action"
+                    }
+                ),
+                "not a field, a role or `Access`",
+                section.names(),
+                "Name one of these",
+            )),
+        };
+        let resolved = match resolved {
+            Ok(w) if query => query_entry(w, memberships, at, &text, written),
+            Ok(w) if privacy_line => privacy_entry(w, memberships, at, &text),
+            other => other,
+        };
+        match resolved {
+            Ok(w) => who.push(w),
+            Err(problem) => problems.push(problem),
+        }
+    }
+    (who, written_who)
 }
 
 /// An entry of `privacy.create_request`'s line (area 15, "Made by staff"):
@@ -1789,15 +2017,15 @@ fn subject_duplicate(span: Span, written: &str) -> Diagnostic {
 
 fn root_unknown(path: &str, node: &jadpo_syntax::SyntaxNode, word: &str) -> Diagnostic {
     let span = node_span(path, node);
-    let near = nearest(word, ["tenant", "actions"]);
+    let near = nearest(word, ["tenant", "actions", "channels"]);
     let problem = Diagnostic::new(
         &rule::POLICY_EFFECT_UNKNOWN,
         format!("`{word}` isn't part of root `policy {{ }}`"),
     )
     .at(span.clone(), "not part of root policy")
     .reason(match near {
-        Some(near) => format!("Root `policy {{ }}` holds `tenant:` and `actions:`; everything else is written beside each entity. Did you mean `{near}`?"),
-        None => "Root `policy { }` holds `tenant:` and `actions:`; everything else is written beside each entity.".to_string(),
+        Some(near) => format!("Root `policy {{ }}` holds `tenant:`, `actions:` and `channels:`; everything else is written beside each entity. Did you mean `{near}`?"),
+        None => "Root `policy { }` holds `tenant:`, `actions:` and `channels:`; everything else is written beside each entity.".to_string(),
     });
     match near {
         Some(near) => problem.next(format!("Use `{near}`")).edit(span, near),

@@ -170,6 +170,46 @@ export interface ClientOptions {
   createKey?(): string;
   /** How many times a call that can safely go again is retried: 2 unless given. */
   retries?: number;
+  /** The WebSocket a typed socket opens with: the platform's unless given. */
+  WebSocket?: unknown;
+}
+
+/** How a typed socket closed, and whether it opens again. */
+export interface SocketClosed {
+  code: number;
+  reason: string;
+  /** `false` once it was closed, or closed with 1008: the caller may no longer hold it. */
+  reconnecting: boolean;
+}
+
+/** What a typed socket calls as it runs. */
+export interface SocketHandlers<M> {
+  /** Each message of the route's channel, and its own id. */
+  onMessage?(message: M, id: string): void;
+  onOpen?(): void;
+  onClose?(closed: SocketClosed): void;
+}
+
+/** A message's failure, as the socket sends it back: the failure envelope. */
+export interface SocketFailure {
+  code: string;
+  message: string;
+  request_id?: string;
+  details?: unknown;
+}
+
+/** An open socket: it pings, and opens again after it drops. */
+export interface Socket<I, O> {
+  readonly open: boolean;
+  /** Sends one message and resolves with its reply. A message sent while it is opening goes once it opens. */
+  send(input: I, options?: { id?: string }): Promise<Result<O, SocketFailure | NetworkFailure>>;
+  /** Closes it with 1000, for good. */
+  close(): void;
+}
+
+/** A `WEBSOCKET` route of the API. */
+export interface SocketCall<A, I, O, M> {
+  (args: A, handlers?: SocketHandlers<M>): Socket<I, O>;
 }
 
 export declare function browserSession(): BrowserSession;

@@ -273,6 +273,18 @@ impl Names<'_> {
                     }
                 }
             }
+            // A channel's `key:` and `message:` name types (area 12,
+            // "Channels"); its `wire_name:` is text.
+            Base::Channel => {
+                for (name, member) in tree::members(list) {
+                    if matches!(tree::name_text(&name).as_deref(), Some("key" | "message"))
+                        && let Some(value) = member.value()
+                        && crate::types::looks_like_type(&value)
+                    {
+                        self.type_expr(&value, Want::Type, out);
+                    }
+                }
+            }
             base if base.has_fields() => self.fields(list, out),
             _ => {}
         }
@@ -488,8 +500,21 @@ impl Names<'_> {
                     return;
                 }
                 if let Some(first) = names.first() {
-                    let packaged = names.len() > 1 && self.table.is_package(&text(first));
-                    if packaged {
+                    // `Matter.Fabric` is built in, never the `Matter`
+                    // package's (area 19, "Matter types").
+                    let joined: Vec<String> = names.iter().map(text).collect();
+                    // Nor is `Matter.SetupCode`, a secret value (chunk MT3),
+                    // which names no declaration to look up.
+                    let builtin = names.len() > 1 && builtin_dotted(&joined.join("."));
+                    if builtin && want == Want::Failure {
+                        out.push(not_a_failure(
+                            &joined.join("."),
+                            "a built-in type",
+                            self.span(first),
+                        ));
+                    } else if builtin {
+                        // Nothing to look up.
+                    } else if names.len() > 1 && self.table.is_package(&text(first)) {
                         if let Some(Through::Package(via, taken)) = self.through(&names, out)
                             && let Some(member) = names.get(taken)
                         {
@@ -527,6 +552,24 @@ impl Names<'_> {
             Expr::NameRef(name) => self.type_name(name, want, out),
             Expr::FieldExpr(_) => {
                 if let Some((first, rest)) = dotted(expr) {
+                    // A type built into Jadpo under a host of its own,
+                    // `Matter.Fabric` (area 11; chunk MT1).
+                    let joined: Vec<String> = std::iter::once(&first)
+                        .chain(rest.iter())
+                        .map(text)
+                        .collect();
+                    // It is one even while the built-in `Matter` package's
+                    // types are compiled, which never declare it (area 19).
+                    if builtin_dotted(&joined.join(".")) {
+                        if want == Want::Failure {
+                            out.push(not_a_failure(
+                                &joined.join("."),
+                                "a built-in type",
+                                self.span(&first),
+                            ));
+                        }
+                        return;
+                    }
                     if !self.table.is_package(&text(&first)) {
                         self.type_name(&first, want, out);
                     } else {
@@ -1062,6 +1105,12 @@ impl Names<'_> {
         let names: Vec<ast::NameRef> = std::iter::once(first.clone())
             .chain(rest.iter().cloned())
             .collect();
+        // `Matter.SetupCode(...)`: a type built into Jadpo under `Matter.`,
+        // made from a value as any standard type is (chunk MT3).
+        let joined: Vec<String> = names.iter().map(text).collect();
+        if builtin_dotted(&joined.join(".")) {
+            return;
+        }
         let Some(Through::Package(via, taken)) = self.through(&names, out) else {
             return;
         };
@@ -1343,6 +1392,12 @@ impl Names<'_> {
         let Some(first) = names.first() else {
             return;
         };
+        // A type built into Jadpo under `Matter.`, as `text.parse`'s `as:`
+        // names it (chunk MT3).
+        let joined: Vec<String> = names.iter().map(text).collect();
+        if names.len() > 1 && builtin_dotted(&joined.join(".")) {
+            return;
+        }
         if self.table.is_package(&text(first)) && names.len() > 1 {
             if let Some(Through::Package(via, taken)) = self.through(names, out)
                 && let Some(member) = names.get(taken)
@@ -1369,6 +1424,20 @@ impl Names<'_> {
         let start = self.span(first).start;
         let second = names.get(1).map(text);
         let member = |at: usize| names.get(at).map(text);
+        // A package inside another, a built-in cluster's under `Matter`:
+        // `Matter.Thermostat.SystemMode` (area 19, "Matter types").
+        if let Some(inner) = &second
+            && names.len() > 2
+            && self.table.is_package(&format!("{code}.{inner}"))
+        {
+            return Some(Through::Package(
+                Via {
+                    package: format!("{code}.{inner}"),
+                    start,
+                },
+                2,
+            ));
+        }
         let versions = self.table.versions(&code);
         if !versions.is_empty() {
             if let Some(version) = &second {
@@ -2322,4 +2391,12 @@ fn version_unneeded(code: &str, member: Option<&str>, span: Span) -> Diagnostic 
     ))
     .next(format!("Write `{bare}`"))
     .edit(span, "")
+}
+
+/// Whether a dotted name is a type built into Jadpo under a host of its
+/// own, never the `Matter` package's: `Matter.Fabric`, and the secret
+/// value `Matter.SetupCode` (area 19, "Matter types"; chunk MT3).
+fn builtin_dotted(joined: &str) -> bool {
+    jadpo_std::Builtin::from_name(joined).is_some()
+        || jadpo_std::standard::standard_type(joined).is_some()
 }

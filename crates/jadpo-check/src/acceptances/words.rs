@@ -170,6 +170,9 @@ pub fn said(family: &Family, subject: &str, change: &str) -> String {
             "packages from repositories under `{}` now install without a person's acceptance",
             subject.trim_matches('"')
         ),
+        super::compare::MATTER_TEST_DEVICES => {
+            format!("connection `{subject}` now lets in Matter devices nobody certified")
+        }
         "NetworkChange.host_added" => {
             format!("connection `{subject}` can now reach a host it couldn't")
         }

@@ -9,10 +9,25 @@ pub fn sha256(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
+/// The 20-byte SHA-1 digest of `bytes`: only for what a standard fixes
+/// to it, a WebSocket's `Sec-WebSocket-Accept` (RFC 6455, section 4.2.2),
+/// never for anything kept or checked.
+pub fn sha1(bytes: &[u8]) -> [u8; 20] {
+    sha1::Sha1::digest(bytes).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::encoding::to_hex;
+
+    #[test]
+    fn sha1_gives_fips_180_s_example() {
+        assert_eq!(
+            to_hex(&sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+    }
 
     #[test]
     fn sha256_gives_fips_180_s_examples() {

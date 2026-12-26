@@ -281,12 +281,19 @@ pub(crate) fn provider_settings(prepared: &Prepared) -> BTreeMap<String, Vec<u32
     out
 }
 
+/// What a Matter connection's fabric stands in as in `jadpo dev` while no
+/// fabric is set: the app starts with an empty stand-in for the fabric,
+/// so it runs before one is made (area 11, "Matter in development and
+/// tests"; chunk MT1). It reads as a fabric's setting, and never is one.
+pub(crate) const NO_FABRIC: &str = "jadpo-matter-fabric:1:jadpo-dev-unset";
+
 /// What stands in for a provider connection's setting no variable or
 /// default gives, so the app starts with its calls faked: a credential's
 /// placeholder, the sandbox, an address nothing answers at.
 pub(crate) fn stand_in(type_name: &str) -> String {
     match type_name {
         "ProviderEnvironment" => "sandbox".to_string(),
+        "Matter.Fabric" => NO_FABRIC.to_string(),
         "Url" => "https://provider.invalid".to_string(),
         _ => "jadpo-dev-unset".to_string(),
     }

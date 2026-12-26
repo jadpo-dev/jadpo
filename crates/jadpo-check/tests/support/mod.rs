@@ -10,6 +10,21 @@ use jadpo_db::{Database, File, Layout, Project, Record};
 /// out of date; and each domain with events gets its event record, and the
 /// project its access and network records, as `jadpo records update` would
 /// write them.
+/// The built-in `Matter` package's files, waiting as the loader holds them
+/// until the app names `Matter.` (area 19, "Matter types").
+fn matter(db: &Database) -> Vec<File> {
+    jadpo_std_data::matter::model::SOURCES
+        .iter()
+        .map(|(path, text)| {
+            File::new(
+                db,
+                format!("{}/{path}", jadpo_db::MATTER_ROOT),
+                (*text).to_string(),
+            )
+        })
+        .collect()
+}
+
 pub fn project(db: &Database, layout: Layout, files: &[(&str, &str)]) -> Project {
     // An email's and a document's templates are read as records, as the
     // loader reads them (area 16).
@@ -29,6 +44,25 @@ pub fn project(db: &Database, layout: Layout, files: &[(&str, &str)]) -> Project
             .map(|(path, text)| File::new(db, path.to_string(), text.to_string()))
             .collect();
         records.extend(templates.iter().cloned());
+        // The built-in `Matter` package's files the app names are
+        // compiled, as the loader moves them in.
+        let waiting = matter(db);
+        let probe = Project::builder(
+            inputs.clone(),
+            Vec::new(),
+            layout,
+            Default::default(),
+            Vec::new(),
+        )
+        .lazy(waiting.clone())
+        .new(db);
+        let reached = jadpo_db::lazy::reached(db, probe);
+        let mut inputs = inputs;
+        inputs.extend(
+            waiting
+                .into_iter()
+                .filter(|file| reached.contains(file.path(db))),
+        );
         Project::new(db, inputs, Vec::new(), layout, Default::default(), records)
     };
     let scratch = Database::default();

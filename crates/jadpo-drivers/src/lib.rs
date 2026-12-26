@@ -27,6 +27,9 @@
 //!   commands, and the rate limits counted in it (chunk Q8).
 //! - [`d1`]: the D1 driver, behind the `d1` feature: SQLite on
 //!   Cloudflare's D1, through a client the host gives (chunk Q20).
+//! - [`kafka`]: the Kafka driver, behind the `kafka` feature: Kafka's own
+//!   protocol over the host's [`Transport`], a topic read through a
+//!   consumer group and published to, natively (chunk L2g).
 //! - [`factory`]: each connection's driver built from the plan's
 //!   connections table and what the program started with, over what the
 //!   host supplies (chunk 8.1d).
@@ -53,6 +56,10 @@ pub mod cloudflare_queues;
 #[cfg(feature = "d1")]
 pub mod d1;
 pub mod factory;
+#[cfg(feature = "kafka")]
+pub mod kafka;
+#[cfg(feature = "mqtt")]
+pub mod mqtt;
 #[cfg(feature = "package")]
 pub mod package;
 pub mod postgres;
@@ -65,5 +72,7 @@ pub mod smtp;
 mod transport;
 #[cfg(feature = "package")]
 pub mod webhook;
+#[cfg(feature = "websocket")]
+pub mod websocket;
 
 pub use transport::{Endpoint, Stream, Transport, Trust, within};

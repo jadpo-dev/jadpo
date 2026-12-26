@@ -64,6 +64,7 @@
     )
 )]
 
+pub mod channels;
 pub mod control;
 pub mod deployable;
 mod deployable_services;
@@ -72,8 +73,10 @@ pub mod fetch;
 pub mod files;
 pub mod http;
 mod instance;
+pub mod matter;
 pub mod services;
 mod signals;
+mod socket;
 pub mod spamassassin;
 pub mod supervisor;
 pub mod tls;
@@ -161,6 +164,11 @@ async fn opened<T>(
 }
 
 impl Transport for NativeTransport {
+    /// The operating system's generator.
+    fn random(&self, bytes: &mut [u8]) -> bool {
+        getrandom::fill(bytes).is_ok()
+    }
+
     fn connect(&self, endpoint: &Endpoint) -> LocalFuture<'_, io::Result<Box<dyn Stream>>> {
         let endpoint = endpoint.clone();
         Box::pin(async move {
@@ -191,6 +199,18 @@ impl Transport for NativeTransport {
                 Trust::Authorities(authorities) => tls::trusting_all(authorities)?,
             };
             tls::upgrade(config, stream, name).await
+        })
+    }
+
+    /// The system's resolver, within the time a connection has.
+    fn resolve<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+    ) -> LocalFuture<'a, io::Result<Vec<std::net::IpAddr>>> {
+        Box::pin(async move {
+            let found = opened(CONNECT_TIMEOUT, tokio::net::lookup_host((host, port))).await?;
+            Ok(found.map(|address| address.ip()).collect())
         })
     }
 
@@ -341,11 +361,28 @@ pub struct NativeHost {
     /// The program's telemetry on this worker (area 16, "Telemetry";
     /// chunk O1): what each request's trace, metrics and logs go to.
     telemetry: Option<Rc<jadpo_runtime::telemetry::Telemetry>>,
+    /// What its sockets hear of each channel (chunk WS2).
+    channels: Rc<channels::Hub>,
     /// `jadpo dev`'s local issuer, in the configured external-token
     /// issuer's place (area 8, "External tokens in tests and `jadpo dev`";
     /// chunk A3). Only with `testing`: a deployable has none.
     #[cfg(feature = "testing")]
     local_issuer: Option<jadpo_runtime::http::local_issuer::LocalIssuer>,
+    /// The app's Matter connection's fabric, which every worker shares
+    /// (area 11, "Where it runs"; chunk MT1).
+    matter: Option<HeldFabric>,
+}
+
+/// A worker's handle on the Matter fabric, by its connection's name.
+#[derive(Clone)]
+struct HeldFabric(String, Rc<dyn jadpo_runtime::fabric::Controller>);
+
+impl std::fmt::Debug for HeldFabric {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("HeldFabric")
+            .field(&self.0)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Which connections are stores of files: what a host gives the disk
@@ -405,11 +442,34 @@ impl NativeHost {
         NativeHost::default()
     }
 
+    /// What its sockets hear of each channel (chunk WS2).
+    pub(crate) fn channels(&self) -> &Rc<channels::Hub> {
+        &self.channels
+    }
+
+    /// The store `store` when it is PostgreSQL's: what a worker listens on
+    /// for channel messages (chunk WS2).
+    pub(crate) fn postgres_store(&self, store: &str) -> Option<&Postgres> {
+        self.stores
+            .get(store)
+            .or_else(|| self.drivers.database(store))
+    }
+
     /// Gives each connection the driver `drivers` built for it from the
     /// plan's connections table (chunk 8.1d): what a deployable and `jadpo
     /// dev` run on, `jadpo dev` with its fakes in front.
     pub fn with_drivers(mut self, drivers: Drivers) -> NativeHost {
         self.drivers = drivers;
+        self
+    }
+
+    /// Runs the app's Matter connection's controller on `fabric`, which
+    /// the server's workers share (area 11, "Where it runs"; chunk MT1).
+    pub fn with_matter(mut self, fabric: &Arc<matter::MatterFabric>) -> NativeHost {
+        self.matter = Some(HeldFabric(
+            fabric.connection().to_string(),
+            fabric.controller(),
+        ));
         self
     }
 
@@ -741,6 +801,43 @@ impl Host for NativeHost {
             )));
         }
         self.drivers.records(connection)
+    }
+
+    /// The Kafka connection's consumer, as the factory built it, a member
+    /// of its group for as long as the host lasts (chunk L2g); none under
+    /// `jadpo dev`, which reads no topic.
+    fn consumer(&self, connection: &str) -> Option<Rc<dyn jadpo_runtime::receiving::Consumer>> {
+        if self.caches_in_memory {
+            return None;
+        }
+        self.drivers.consumer(connection)
+    }
+
+    /// The WebSocket connection's socket, as the factory built it (chunk
+    /// WS4); none under `jadpo dev`, which opens no socket.
+    fn socket(&self, connection: &str) -> Option<Rc<dyn jadpo_runtime::sockets::Socket>> {
+        if self.caches_in_memory {
+            return None;
+        }
+        self.drivers.socket(connection)
+    }
+
+    /// The Matter connection's controller, which every worker shares
+    /// (chunk MT1).
+    fn matter(&self, connection: &str) -> Option<Rc<dyn jadpo_runtime::fabric::Controller>> {
+        self.matter
+            .as_ref()
+            .filter(|held| held.0 == connection)
+            .map(|held| Rc::clone(&held.1))
+    }
+
+    /// The MQTT connection's session, as the factory built it (chunk
+    /// WS5); none under `jadpo dev`, which connects to no broker.
+    fn broker(&self, connection: &str) -> Option<Rc<dyn jadpo_runtime::brokers::Broker>> {
+        if self.caches_in_memory {
+            return None;
+        }
+        self.drivers.broker(connection)
     }
 }
 

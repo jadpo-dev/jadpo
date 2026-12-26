@@ -179,27 +179,41 @@ assert example.not_before < example.not_after
 
 The shared secret behind an authenticator app.
 
-Use it when you set up two-step sign-in. Jadpo's own passkeys and magic links need no such
-value. For the six digits a person types, use `OneTimeCode`.
+Use it when you set up two-step sign-in, and check a person's code against it with
+`crypto.verify_totp`. Jadpo's own passkeys and magic links need no such value. For the six
+digits a person types, use `OneTimeCode`.
 
 ```jadpo
 TotpSecret("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
 ```
 
-- It is never sent, logged or shown.
+- It is never sent, logged or shown, and is stored only sealed.
 
 # OneTimeCode
 
 A code a person types from an app, a text or an email: six to eight digits.
 
-Use it for what arrives on a form. Check it when it arrives and don't keep it. For the
-secret behind an app, use `TotpSecret`.
+Use it for what arrives on a form. Check it when it arrives, with `crypto.verify_totp`, and
+don't keep it. For the secret behind an app, use `TotpSecret`.
 
 ```jadpo
 OneTimeCode("287082")
 ```
 
 - It is text, so a leading zero is kept.
+
+# Matter.SetupCode
+
+A Matter device's pairing code: the 11 or 21 digits it or an app shows, or its QR code's text.
+
+Use it for the code a person types or scans to pair a device, and pass it straight to
+`home.devices.pair`. Spaces and dashes between the digits are fine.
+
+```jadpo
+Matter.SetupCode("3497-011-2332")
+```
+
+- It is never stored, logged, put in an event or shown.
 
 # ApiKey
 
@@ -218,14 +232,15 @@ ApiKey("example_key_0123456789abcdef")
 
 Any other secret text, up to 8,192 characters.
 
-Use it for a secret no other type fits, such as a webhook's signing secret. For a
+Use it for a secret no other type fits, such as a webhook's signing secret, or the secret an
+issuer signs HS256 tokens with, which `crypto.verify_jwt` takes as `secret:`. For a
 password, use `Password`, and for a key, use `ApiKey`.
 
 ```jadpo
 SecretText("whsec_example")
 ```
 
-- It is never sent, logged, stored or shown.
+- It is never sent, logged or shown, and is stored only sealed.
 
 # BearerToken
 

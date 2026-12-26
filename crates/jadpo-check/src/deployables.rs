@@ -222,6 +222,69 @@ pub fn deployable_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(unserved(db, project, deployables));
         out.extend(settle_problems(db, project, deployables));
         out.extend(target_problems(db, project));
+        out.extend(matter_shared(db, project));
+    }
+    out
+}
+
+/// `deployable.matter_shared` (area 11, "Where it runs"; chunk MT3): of
+/// an app's deployables, one reaches a Matter connection, since one
+/// server holds its fabric and keeps the devices' sessions.
+fn matter_shared(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let deployables = deployables(db, project);
+    let kinds = crate::data::connections(db, project);
+    let mut holders: BTreeMap<String, Vec<(&Deployable, &Via)>> = BTreeMap::new();
+    for (deployable, reached) in deployables.list.iter().zip(reaches(db, project)) {
+        for (name, via) in &reached.connections {
+            if kinds.kind(name) == Some(ConnectionKind::Matter) {
+                holders
+                    .entry(name.clone())
+                    .or_default()
+                    .push((deployable, via));
+            }
+        }
+    }
+    let declared = connection_spans(db, project);
+    let mut out = Vec::new();
+    for (name, held) in holders {
+        if held.len() < 2 {
+            continue;
+        }
+        let Some(span) = declared.get(&name) else {
+            continue;
+        };
+        let names: Vec<String> = held
+            .iter()
+            .map(|(deployable, _)| format!("`{}`", deployable.name))
+            .collect();
+        let ways: Vec<String> = held
+            .iter()
+            .map(|(deployable, via)| format!("`{}` {}", deployable.name, via.words()))
+            .collect();
+        let each = if held.len() == 2 { "both" } else { "each" };
+        let mut problem = Diagnostic::new(
+            &rule::DEPLOYABLE_MATTER_SHARED,
+            format!(
+                "{} {each} reach `{name}`, whose fabric one deployable holds",
+                crate::and_list(&names)
+            ),
+        )
+        .at(span.clone(), "one fabric");
+        for (deployable, _) in &held {
+            if let Some(at) = &deployable.at {
+                problem = problem.also(at.clone(), "reaches it");
+            }
+        }
+        out.push(
+            problem
+                .reason(format!(
+                    "One server holds a Matter connection's fabric, by a lock in the events store, and keeps each device's session, so only one deployable may reach it: {}.",
+                    crate::and_list(&ways)
+                ))
+                .next(format!(
+                    "Serve the routes that reach `{name}` and run the subscribers and schedules that do from one deployable"
+                )),
+        );
     }
     out
 }
@@ -1082,6 +1145,10 @@ fn reach(
                     connection: through,
                     ..
                 }
+                | Callee::Matter {
+                    connection: through,
+                    ..
+                }
                 | Callee::Pdf {
                     connection: through,
                 } => connection(&mut out, through, Via::Callable(key.clone())),
@@ -1252,6 +1319,50 @@ pub fn target_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                         ),
                     })
                 }
+                (DeployTarget::Wasm, Some(ConnectionKind::Kafka)) => Some(Refusal {
+                    message: format!(
+                        "`{}` can't reach `{name}` on Workers, which keeps no Kafka connection between invocations",
+                        deployable.name
+                    ),
+                    label: "`Driver.kafka`",
+                    reason: format!(
+                        "A Kafka consumer stays a member of its group between reads, heartbeating as it goes, and a Worker's isolate lives for one invocation; the Kafka driver runs natively. `{}` reaches `{name}` {}.",
+                        deployable.name,
+                        via.words()
+                    ),
+                    next: format!(
+                        "Reach `{name}` from a `Target.native` deployable, or bring the topic to Workers through a Cloudflare queue"
+                    ),
+                }),
+                (DeployTarget::Wasm, Some(ConnectionKind::Matter)) => {
+                    Some(matter_refusal(&deployable.name, name, via))
+                }
+                (DeployTarget::Wasm, Some(ConnectionKind::WebSocket)) => Some(Refusal {
+                    message: format!(
+                        "`{}` can't reach `{name}` on Workers, which holds no socket open between invocations",
+                        deployable.name
+                    ),
+                    label: "`Driver.websocket`",
+                    reason: format!(
+                        "The WebSocket driver holds a socket open to a device or another server, often on a private network, and a Worker's isolate lives for one invocation and can't reach a private network; the driver runs natively. `{}` reaches `{name}` {}.",
+                        deployable.name,
+                        via.words()
+                    ),
+                    next: format!("Reach `{name}` from a `Target.native` deployable"),
+                }),
+                (DeployTarget::Wasm, Some(ConnectionKind::Mqtt)) => Some(Refusal {
+                    message: format!(
+                        "`{}` can't reach `{name}` on Workers, which holds no session open between invocations",
+                        deployable.name
+                    ),
+                    label: "`Driver.mqtt`",
+                    reason: format!(
+                        "The MQTT driver holds a session open with a broker, often on a private network, and a Worker's isolate lives for one invocation; the driver runs natively. `{}` reaches `{name}` {}.",
+                        deployable.name,
+                        via.words()
+                    ),
+                    next: format!("Reach `{name}` from a `Target.native` deployable"),
+                }),
                 (DeployTarget::Native, Some(ConnectionKind::D1)) => Some(Refusal {
                     message: format!(
                         "`{}` can't keep records in `{name}` natively: a D1 database is only a Worker's",
@@ -1419,6 +1530,23 @@ fn too_often(db: &dyn Db, project: Project, deployable: &Deployable, at: &Span) 
     out
 }
 
+/// What [`target_problems`] says of a deployable built for Workers that
+/// reaches the Matter connection `name` (area 11, "Where it runs"; chunk
+/// MT1).
+fn matter_refusal(deployable: &str, name: &str, via: &Via) -> Refusal {
+    Refusal {
+        message: format!(
+            "`{deployable}` can't reach `{name}` on Workers, which can't reach the devices' network"
+        ),
+        label: "`Driver.matter`",
+        reason: format!(
+            "A Matter connection finds each device by mDNS on the local network and keeps a session with it, and a Worker's isolate lives for one invocation and can't reach a house's network; the controller runs natively. `{deployable}` reaches `{name}` {}.",
+            via.words()
+        ),
+        next: format!("Reach `{name}` from a `Target.native` deployable on the devices' network"),
+    }
+}
+
 /// What [`target_problems`] says of one connection.
 struct Refusal {
     message: String,
@@ -1486,4 +1614,32 @@ pub fn per_instance(db: &dyn Db, project: Project) -> Vec<PerInstance> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod matter_tests {
+    use super::*;
+
+    /// A deployable built for Workers that reaches a Matter connection is
+    /// refused, naming a native one on the devices' network (chunk MT1).
+    /// Its refusal is read here, since the calls and `receiving:` that
+    /// reach the connection come with later chunks.
+    #[test]
+    fn a_worker_reaching_the_fabric_is_refused_with_the_alternative() {
+        let refusal = matter_refusal("kiosk", "home", &Via::Receiving);
+        assert_eq!(
+            refusal.message,
+            "`kiosk` can't reach `home` on Workers, which can't reach the devices' network"
+        );
+        assert_eq!(refusal.label, "`Driver.matter`");
+        assert!(
+            refusal.reason.contains("by receiving its queue"),
+            "{}",
+            refusal.reason
+        );
+        assert_eq!(
+            refusal.next,
+            "Reach `home` from a `Target.native` deployable on the devices' network"
+        );
+    }
 }

@@ -124,6 +124,7 @@ pub fn follow(kind: EdgeKind) -> Follow {
         | EdgeKind::Reads
         | EdgeKind::Writes
         | EdgeKind::Emits
+        | EdgeKind::Sends
         | EdgeKind::Runs
         | EdgeKind::Raises
         | EdgeKind::References

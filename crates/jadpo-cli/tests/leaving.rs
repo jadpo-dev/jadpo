@@ -17,8 +17,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use jadpo_cli::{Output, run};
-use jadpo_term::Environment;
+use jadpo_cli::Output;
+
+use crate::support::cli::Jadpo;
 
 fn checkout() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -35,8 +36,7 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    run(&args, &Environment::empty().with_cwd(cwd))
+    Jadpo::default().run(cwd, args)
 }
 
 /// PostgreSQL's `psql`: on `PATH`, else in the folder `pg_config` names,
@@ -177,7 +177,8 @@ fn the_golden_todos_migrations_are_plain_postgresql_psql_applies() {
     ] {
         assert!(columns.iter().any(|c| c == column), "{column}: {columns:?}");
     }
-    // The database holds the keys, unique rules and references.
+    // The database holds the keys, unique rules, references and fields'
+    // rules.
     let constraints = psql_rows(
         &address,
         "SELECT conrelid::regclass::text || ' ' || conname || ' ' || contype::text FROM pg_constraint \
@@ -189,8 +190,11 @@ fn the_golden_todos_migrations_are_plain_postgresql_psql_applies() {
             "service service_name_key u",
             "service service_owner_id_fkey f",
             "service service_pkey p",
+            "service service_status_rules c",
             "todo todo_owner_id_fkey f",
             "todo todo_pkey p",
+            "todo todo_status_rules c",
+            "todo todo_title_rules c",
         ],
         "{constraints:?}"
     );

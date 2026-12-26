@@ -3843,11 +3843,27 @@ Any other `authentication:` value is a compile error. The error offers both
 fixes rather than guessing, because one keeps the route protected and the
 other opens it to anyone.
 
+### A WebSocket stays signed in
+
+A [WebSocket route](07-http.md#websockets) is signed in the same way when
+the socket opens, and the socket then stays open for as long as the client
+keeps it. Jadpo looks the caller's credential up again at each message and
+once a minute, as a request would, and closes the socket with 1008 once it
+is revoked, has expired or belongs to a disabled user or service. A
+`fresh` socket route looks it up whatever the delay. A device usually
+signs in as a [service](#services), with a [service key](#service-credentials)
+or an OAuth [client credentials](#client-credentials) token in its
+`Authorization` header. A web page signs in with its browser session's
+cookie, and Jadpo checks the socket's `Origin` as it checks a write's.
+
 ### Confirm one request with a passkey: `confirm: Confirmation.passkey`
 
 Use it where a stolen session or token must not be enough, such as
 releasing a package, moving money or deleting an account. The signed-in
-person approves this one request with one of their own passkeys.
+person approves this one request with one of their own passkeys. So an
+action a route confirms is never also an agent's tool, which runs on an
+access token alone
+([`tools.action_confirmed`](../errors/tools.action_confirmed.md)).
 
 ```jadpo check project=confirmation file=domains/payouts/routes/payouts.jadpo
 use payouts/entities { Payout }
@@ -6129,7 +6145,9 @@ Jadpo reads the document the first time the agent asks:
   host alone.
 - The address is `https`, with a path other than `/`, and no user,
   query, fragment or `.` and `..` segments. It is compared exactly as
-  written, and an address at your app's own origin is refused.
+  written, and an address at your app's own origin is refused, however
+  that origin is written: `https://notes.example:443/c` and
+  `https://notes.example./c` are both at `https://notes.example`.
 - Anything that doesn't check answers `400` and sends the browser
   nowhere, as for a client Jadpo doesn't know.
 
@@ -6501,6 +6519,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 |---|---|
 | Everything else on this page | Built. |
 | `Driver.apple` | Not built yet. |
+| [A WebSocket stays signed in](#a-websocket-stays-signed-in) | Built: the socket's credential looked up again at each message and once a minute, closing it with 1008 once it lapses, and a cookie's `Origin` checked at the upgrade, natively ([WebSocket routes](07-http.md#websockets)). |
 | [Acting as an OAuth provider](#acting-as-an-oauth-provider) | Partly built: `oauth_provider:`, its endpoints, the consent operations, `OAuthClient`, access tokens narrowed to their scopes, refresh tokens that rotate, the revocation endpoint, ID tokens, and [client credentials](#client-credentials) for a client tied to a service, interpreted and compiled. With the user entity on a PostgreSQL store or on D1 ([Actions on D1](05-data.md#actions-on-d1)). Not built yet: client credentials for a service kept in another database than the person's record, which is `toolchain.not_built_yet`. |
 | [Clients registering themselves](#clients-that-register-themselves) and tokens for one MCP endpoint | Built: `POST /oauth/register` while the app serves tools, public clients only, ten a minute from one address; `resource` on the authorization and token requests, and `jadpo_mcp_` tokens for that endpoint alone. |
 | [Client ID metadata documents](#clients-named-by-a-metadata-document) | Built: a `client_id` that is a document's `https` address while the app serves tools, read through the guarded outbound request and kept under its cache headers, interpreted and compiled. |

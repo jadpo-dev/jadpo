@@ -451,6 +451,51 @@ std_enum! {
         /// signed, the `publishing` capability (area 12, "Where events
         /// travel"; area 16, "Outgoing webhooks").
         Webhook: "webhook",
+        /// A Kafka topic, the `receiving` capability through a consumer
+        /// group and the `publishing` capability, natively (area 11, "The
+        /// Kafka driver"; chunk L2g).
+        Kafka: "kafka",
+        /// Matter devices on the local network, which Jadpo controls as
+        /// one fabric's controller, natively (area 11, "Matter devices";
+        /// chunk MT1).
+        Matter: "matter",
+        /// A WebSocket the app holds open to a device or another server,
+        /// the `receiving` capability for the frames it sends and the
+        /// `publishing` capability for the events it is sent, natively
+        /// (area 11, "The WebSocket driver"; chunk WS4).
+        Websocket: "websocket",
+        /// An MQTT broker, the `receiving` capability for the messages its
+        /// topic filters bring and the `publishing` capability for the
+        /// events published to its topics, natively (area 11, "The MQTT
+        /// driver"; chunk WS5).
+        Mqtt: "mqtt",
+    }
+}
+
+std_enum! {
+    /// Which version of MQTT a connection with `driver: Driver.mqtt`
+    /// speaks, its `version:` (area 11, "MQTT 5 and 3.1.1"; chunk WS5):
+    /// without it, 5, falling back to 3.1.1 for a broker that doesn't
+    /// speak 5.
+    MqttVersion: "MqttVersion" {
+        /// MQTT 5.0.
+        V5: "v5",
+        /// MQTT 3.1.1.
+        V311: "v3_1_1",
+    }
+}
+
+std_enum! {
+    /// How a connection with `driver: Driver.kafka` signs in to its
+    /// brokers, SASL's mechanism (area 11, "The Kafka driver"; chunk L2g).
+    SaslMechanism: "SaslMechanism" {
+        /// The username and password sent as they are: only over TLS or
+        /// to this machine.
+        Plain: "plain",
+        /// SCRAM with SHA-256 (RFC 7677): the password is never sent.
+        ScramSha256: "scram_sha_256",
+        /// SCRAM with SHA-512, as Amazon MSK signs in.
+        ScramSha512: "scram_sha_512",
     }
 }
 
@@ -835,6 +880,23 @@ std_enum! {
 }
 
 std_enum! {
+    /// The HMAC a time-based one-time code is made with (area 19, "One-time
+    /// codes"; RFC 6238 §1.2): `crypto.verify_totp`'s `algorithm:`.
+    /// HMAC-SHA-1 is RFC 6238's default and the one authenticator apps use,
+    /// so a call that names none uses it; SHA-1 is used nowhere else
+    /// (decided by Richard, who accepted Claude's recommendation,
+    /// 2026-11-27).
+    TotpAlgorithm: "TotpAlgorithm" {
+        /// HMAC-SHA-1, RFC 4226's and the authenticator apps' default.
+        Sha1: "sha1",
+        /// HMAC-SHA-256.
+        Sha256: "sha256",
+        /// HMAC-SHA-512.
+        Sha512: "sha512",
+    }
+}
+
+std_enum! {
     /// How a vector type's vectors are compared (area 21, "Storing a
     /// vector"; decision 14): a property of the model that made them, so
     /// `distance:` sets it on the type and every comparison and index
@@ -979,6 +1041,8 @@ pub fn enums() -> Vec<(&'static str, Vec<&'static str>)> {
         (FieldChange::NAME, FieldChange::NAMES.to_vec()),
         (EntityChange::NAME, EntityChange::NAMES.to_vec()),
         (Driver::NAME, Driver::NAMES.to_vec()),
+        (SaslMechanism::NAME, SaslMechanism::NAMES.to_vec()),
+        (MqttVersion::NAME, MqttVersion::NAMES.to_vec()),
         (DeployTarget::NAME, DeployTarget::NAMES.to_vec()),
         (Trigger::NAME, Trigger::NAMES.to_vec()),
         (ScheduleTrigger::NAME, ScheduleTrigger::NAMES.to_vec()),
@@ -1026,6 +1090,7 @@ pub fn enums() -> Vec<(&'static str, Vec<&'static str>)> {
         (crate::CURRENCY, names(crate::CURRENCIES)),
         (CodeForm::NAME, CodeForm::NAMES.to_vec()),
         (NormalForm::NAME, NormalForm::NAMES.to_vec()),
+        (TotpAlgorithm::NAME, TotpAlgorithm::NAMES.to_vec()),
         (VectorDistance::NAME, VectorDistance::NAMES.to_vec()),
         (SearchLanguage::NAME, SearchLanguage::NAMES.to_vec()),
         (RateLimitKey::NAME, RateLimitKey::NAMES.to_vec()),
@@ -1109,6 +1174,7 @@ pub fn variant_ordinal(name: &str, variant: &str) -> Option<u32> {
         crate::CURRENCY => crate::CURRENCIES.iter().position(|(v, _)| *v == variant),
         CodeForm::NAME => position(CodeForm::NAMES),
         NormalForm::NAME => position(NormalForm::NAMES),
+        TotpAlgorithm::NAME => position(TotpAlgorithm::NAMES),
         VectorDistance::NAME => position(VectorDistance::NAMES),
         SearchLanguage::NAME => position(SearchLanguage::NAMES),
         RateLimitKey::NAME => position(RateLimitKey::NAMES),

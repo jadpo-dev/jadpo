@@ -41,6 +41,11 @@ pub(crate) fn table(
     let limits = &jadpo_check::rate_limits::binding_connections(db, project).list;
     let packages = &jadpo_check::connections::package_connections(db, project).connections;
     let hooks = &jadpo_check::published::webhook_connections(db, project).list;
+    let kafka = jadpo_check::kafka::kafka_connections(db, project);
+    let matter = jadpo_check::matter::matter_connections(db, project);
+    let sockets = jadpo_check::websocket::socket_connections(db, project);
+    let brokers = jadpo_check::mqtt::broker_connections(db, project);
+    let publishing = jadpo_check::published::publishing(db, project);
     let mut table: Vec<Connection> = kinds
         .iter()
         .filter(|(name, kind)| keeps(name, kind))
@@ -169,6 +174,179 @@ pub(crate) fn table(
                         },
                         secret: setting(hook.secret.as_deref()?)?,
                     })
+                }
+                ConnectionKind::Kafka => {
+                    let topic = kafka.named(name).filter(|topic| topic.complete)?;
+                    let said = |written: &jadpo_check::kafka::KafkaText| match written {
+                        jadpo_check::kafka::KafkaText::Setting(field) => {
+                            setting(field).map(jadpo_std::connections::Said::Setting)
+                        }
+                        jadpo_check::kafka::KafkaText::Written(text) => {
+                            Some(jadpo_std::connections::Said::Written(text.clone()))
+                        }
+                    };
+                    let credential = match &topic.credential {
+                        Some(credential) => Some(jadpo_std::kafka::KafkaCredential {
+                            mechanism: credential.mechanism,
+                            username: said(&credential.username)?,
+                            password: setting(&credential.password)?,
+                        }),
+                        None => None,
+                    };
+                    ConnectionDriver::Kafka(Box::new(jadpo_std::kafka::KafkaPlan {
+                        brokers: said(topic.brokers.as_ref()?)?,
+                        topic: said(topic.topic.as_ref()?)?,
+                        group: match &topic.group {
+                            Some(group) => Some(said(group)?),
+                            None => None,
+                        },
+                        credential,
+                        tls: match &topic.tls {
+                            jadpo_check::databases::DatabaseTls::Roots => DatabaseTls::Roots,
+                            jadpo_check::databases::DatabaseTls::Authority(field) => {
+                                DatabaseTls::Authority(setting(field)?)
+                            }
+                            jadpo_check::databases::DatabaseTls::Off => DatabaseTls::Off,
+                        },
+                    }))
+                }
+                // The fabric's setting, the name other apps show, the
+                // interface devices are found on (chunk MT1) and whether
+                // test devices may join (chunk MT2).
+                ConnectionKind::Matter => {
+                    let found = matter.named(name).filter(|found| found.complete)?;
+                    ConnectionDriver::Matter(Box::new(jadpo_std::matter::MatterPlan {
+                        fabric: setting(found.fabric.as_ref()?)?,
+                        label: found.label.clone(),
+                        interface: match &found.interface {
+                            Some(jadpo_check::matter::MatterText::Setting(field)) => {
+                                Some(jadpo_std::connections::Said::Setting(setting(field)?))
+                            }
+                            Some(jadpo_check::matter::MatterText::Written(text)) => {
+                                Some(jadpo_std::connections::Said::Written(text.clone()))
+                            }
+                            None => None,
+                        },
+                        test_devices: found.test_devices,
+                        // Filled in once the JSON codecs are numbered.
+                        device_json: None,
+                        events: jadpo_std::matter::MatterEvents::default(),
+                    }))
+                }
+                ConnectionKind::WebSocket => {
+                    use jadpo_check::websocket::{SocketCredential, SocketText};
+                    let socket = sockets.named(name).filter(|socket| socket.complete)?;
+                    let said = |written: &SocketText| match written {
+                        SocketText::Setting(field) => {
+                            setting(field).map(jadpo_std::connections::Said::Setting)
+                        }
+                        SocketText::Written(text) => {
+                            Some(jadpo_std::connections::Said::Written(text.clone()))
+                        }
+                    };
+                    let credential = match &socket.credential {
+                        Some(SocketCredential::Bearer(field)) => Some(
+                            jadpo_std::websocket::WebSocketCredential::Bearer(setting(field)?),
+                        ),
+                        Some(SocketCredential::Basic { username, password }) => {
+                            Some(jadpo_std::websocket::WebSocketCredential::Basic {
+                                username: said(username)?,
+                                password: setting(password)?,
+                            })
+                        }
+                        None => None,
+                    };
+                    ConnectionDriver::WebSocket(Box::new(jadpo_std::websocket::WebSocketPlan {
+                        address: said(socket.address.as_ref()?)?,
+                        private_network: socket.private_network,
+                        tls: match &socket.tls {
+                            jadpo_check::databases::DatabaseTls::Roots => DatabaseTls::Roots,
+                            jadpo_check::databases::DatabaseTls::Authority(field) => {
+                                DatabaseTls::Authority(setting(field)?)
+                            }
+                            jadpo_check::databases::DatabaseTls::Off => DatabaseTls::Off,
+                        },
+                        credential,
+                        protocol: match &socket.protocol {
+                            Some(protocol) => Some(said(protocol)?),
+                            None => None,
+                        },
+                    }))
+                }
+                ConnectionKind::Mqtt => {
+                    use jadpo_check::websocket::SocketText;
+                    let broker = brokers.named(name).filter(|broker| broker.complete)?;
+                    let said = |written: &SocketText| match written {
+                        SocketText::Setting(field) => {
+                            setting(field).map(jadpo_std::connections::Said::Setting)
+                        }
+                        SocketText::Written(text) => {
+                            Some(jadpo_std::connections::Said::Written(text.clone()))
+                        }
+                    };
+                    let credential = match &broker.credential {
+                        Some(credential) => Some(jadpo_std::mqtt::MqttCredential {
+                            username: said(&credential.username)?,
+                            password: setting(&credential.password)?,
+                        }),
+                        None => None,
+                    };
+                    // Each topic its events are published to, with the
+                    // members its levels and `payload_field:` are filled
+                    // from (chunk WS5).
+                    let published = publishing
+                        .list
+                        .iter()
+                        .find(|known| known.connection == *name);
+                    let topics = published
+                        .map(|published| {
+                            published
+                                .topics
+                                .iter()
+                                .map(|topic| {
+                                    let names = crate::mqtt::named(
+                                        &topic.topic,
+                                        topic.payload_field.as_deref(),
+                                    );
+                                    jadpo_std::mqtt::TopicPlan {
+                                        topic: topic.topic.clone(),
+                                        payload_field: topic.payload_field.clone(),
+                                        qos: topic.qos,
+                                        retain: topic.retain,
+                                        events: published
+                                            .events
+                                            .iter()
+                                            .filter(|event| topic.events.contains(&event.key))
+                                            .map(|event| jadpo_std::mqtt::TopicEvent {
+                                                type_name: event.type_name.clone(),
+                                                members: crate::mqtt::given(
+                                                    db, project, &event.key, &names,
+                                                )
+                                                .into_iter()
+                                                .map(|given| (given.field, given.member))
+                                                .collect(),
+                                            })
+                                            .collect(),
+                                    }
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    ConnectionDriver::Mqtt(Box::new(jadpo_std::mqtt::MqttPlan {
+                        address: said(broker.address.as_ref()?)?,
+                        private_network: broker.private_network,
+                        tls: match &broker.tls {
+                            jadpo_check::databases::DatabaseTls::Roots => DatabaseTls::Roots,
+                            jadpo_check::databases::DatabaseTls::Authority(field) => {
+                                DatabaseTls::Authority(setting(field)?)
+                            }
+                            jadpo_check::databases::DatabaseTls::Off => DatabaseTls::Off,
+                        },
+                        client_id: said(broker.client_id.as_ref()?)?,
+                        credential,
+                        version: broker.version,
+                        publishing: topics,
+                    }))
                 }
                 // A sign-in provider is identity's, read by its settings'
                 // names (area 8, "Providers"; chunk A7b).

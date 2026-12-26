@@ -379,6 +379,7 @@ pub fn run(
             | Op::TemporalAddMonths
             | Op::TemporalAddYears
             | Op::TemporalBetween
+            | Op::TemporalBucket
             | Op::TemporalDate
             | Op::TemporalDay
             | Op::TemporalDayBounds
@@ -558,7 +559,8 @@ pub fn run(
             | Op::CryptoVerifyHmac
             | Op::CryptoVerifyJwt
             | Op::CryptoVerifyPassword
-            | Op::CryptoVerifySignature,
+            | Op::CryptoVerifySignature
+            | Op::CryptoVerifyTotp,
             _,
         ) => Err(Fault::Shape),
         (
@@ -829,6 +831,9 @@ fn run_temporal(op: Op, args: &[Value]) -> Result<Value, Fault> {
         (Op::TemporalBetween, [Value::Instant(start), Value::Instant(end)]) => {
             temporal::between(*start, *end).map(Value::Duration)
         }
+        (Op::TemporalBucket, [Value::Instant(at), Value::Duration(every)]) => {
+            temporal::bucket(*at, *every).map(Value::Instant)
+        }
         (Op::TemporalDate, [value]) => temporal::local_date(zoned(value)?).map(Value::Date),
         (Op::TemporalDay, [value]) => part(value, 2),
         (Op::TemporalMonth, [value]) => part(value, 1),
@@ -972,7 +977,8 @@ mod tests {
                 | Op::CryptoVerifyHmac
                 | Op::CryptoVerifyJwt
                 | Op::CryptoVerifyPassword
-                | Op::CryptoVerifySignature => continue,
+                | Op::CryptoVerifySignature
+                | Op::CryptoVerifyTotp => continue,
                 Op::BytesConcat => vec![bytes.clone(), bytes.clone()],
                 // An empty calendar, the one file the table's sample
                 // values make; `icalendar`'s own tests write events.
@@ -1321,6 +1327,7 @@ mod tests {
                     vec![zoned.clone(), Value::Int(1), Value::None, Value::None]
                 }
                 Op::TemporalBetween => vec![Value::Instant(0), Value::Instant(1000)],
+                Op::TemporalBucket => vec![Value::Instant(5_400_000), Value::Duration(3_600_000)],
                 Op::TemporalPeriodBetween => vec![date.clone(), date.clone()],
                 Op::TemporalOccurrences => vec![
                     Value::text(

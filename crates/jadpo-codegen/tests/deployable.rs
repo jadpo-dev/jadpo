@@ -279,9 +279,70 @@ fn a_worker_is_its_program_and_a_cdylib_exporting_fetch() {
     assert!(text(&counted.files, "deployable/Cargo.toml").contains("features = [\"redis\"]"));
 }
 
+/// A Worker serving a `WEBSOCKET` route holds its sockets in a Durable
+/// Object its shim exports, SQLite-backed, which its Wrangler file binds and
+/// creates (area 7, "Where it runs"; area 14, "The Wrangler file"; chunk
+/// WS3); one serving none has neither.
+#[test]
+fn a_worker_serving_sockets_exports_binds_and_creates_their_object() {
+    let shim = workers::shim("lamps", true);
+    for held in [
+        "import { DurableObject, WorkerEntrypoint } from \"cloudflare:workers\";",
+        "socket_fetch as socketFetch, socket_message as socketMessage, socket_close as socketClose, socket_error as socketError, socket_alarm as socketAlarm } from \"./lamps.js\";",
+        "export class JadpoSockets extends DurableObject {",
+        "return socketFetch(request, this.env, this.ctx);",
+        "webSocketMessage(socket, message) {",
+        "return socketMessage(socket, message, this.env, this.ctx);",
+        "webSocketClose(socket, code, reason) {",
+        "return socketClose(socket, code, reason, this.env, this.ctx);",
+        "webSocketError(socket) {",
+        "return socketError(socket, this.env, this.ctx);",
+        "alarm() {",
+        "return socketAlarm(this.env, this.ctx);",
+        // Still the Worker's own handlers, and its entrypoint.
+        "export class JadpoHandOn extends WorkerEntrypoint {",
+        "return handleFetch(request, env, ctx);",
+    ] {
+        assert!(shim.contains(held), "{held} isn't in:\n{shim}");
+    }
+    let plain = workers::shim("lamps", false);
+    assert!(!plain.contains("DurableObject"), "{plain}");
+    assert!(!plain.contains("socket"), "{plain}");
+    let file = |sockets: bool| -> serde_json::Value {
+        serde_json::from_str(&workers::wrangler(&workers::Wrangler {
+            app: "lamps",
+            deployable: "edge",
+            required: &[],
+            hyperdrive: &[],
+            d1: &[],
+            tick_every_ms: None,
+            public_identity: false,
+            rate_limits: &[],
+            queues: &[],
+            producers: &[],
+            sockets,
+        }))
+        .expect("JSON")
+    };
+    let held = file(true);
+    assert_eq!(
+        held["durable_objects"],
+        serde_json::json!({
+            "bindings": [{ "name": "JADPO_SOCKETS", "class_name": "JadpoSockets" }],
+        })
+    );
+    assert_eq!(
+        held["migrations"],
+        serde_json::json!([{ "tag": "jadpo-sockets-1", "new_sqlite_classes": ["JadpoSockets"] }])
+    );
+    let none = file(false);
+    assert!(none.get("durable_objects").is_none(), "{none}");
+    assert!(none.get("migrations").is_none(), "{none}");
+}
+
 #[test]
 fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
-    let shim = workers::shim("back_office");
+    let shim = workers::shim("back_office", false);
     for held in [
         "import module from \"./back_office.wasm\";",
         "import { initSync, fetch as handleFetch, scheduled as handleScheduled, queue as handleQueue, hand_on as handleHandOn } from \"./back_office.js\";",
@@ -328,11 +389,12 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
                 id: None,
             },
         ],
-        ticks: true,
+        tick_every_ms: Some(60_000),
         public_identity: false,
         rate_limits: &[],
         queues: &[],
         producers: &[],
+        sockets: false,
     };
     let written = workers::wrangler(&file);
     let wrangler: serde_json::Value = serde_json::from_str(&written).expect("JSON");
@@ -407,11 +469,12 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
         required: &[],
         hyperdrive: &[],
         d1: &[],
-        ticks: false,
+        tick_every_ms: None,
         public_identity: false,
         rate_limits: &[],
         queues: &[],
         producers: &[],
+        sockets: false,
     }))
     .expect("JSON");
     assert_eq!(bare["name"], "web-web");
@@ -428,6 +491,47 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
         "queues",
     ] {
         assert!(bare.get(absent).is_none(), "{absent} in {bare}");
+    }
+}
+
+/// The cron trigger follows how often the app ticks (area 12, "The tick";
+/// jadpo-dev/jadpo#768): every minute for one with work that can't wait,
+/// or ticking more often than that, which the Worker ticks again within
+/// each cron's minute; on the quarter hours for one whose shortest
+/// schedule is every 15 minutes and that has nothing to deliver; and each
+/// hour for one with only its cleanup to do.
+#[test]
+fn a_workers_cron_follows_how_often_its_app_ticks() {
+    for (every, cron) in [
+        (10_000, "* * * * *"),
+        (30_000, "* * * * *"),
+        (60_000, "* * * * *"),
+        (5 * 60_000, "*/5 * * * *"),
+        (15 * 60_000, "*/15 * * * *"),
+        (30 * 60_000, "*/30 * * * *"),
+        (60 * 60_000, "0 * * * *"),
+    ] {
+        assert_eq!(workers::cron(every), cron, "{every} ms");
+        let wrangler: serde_json::Value =
+            serde_json::from_str(&workers::wrangler(&workers::Wrangler {
+                app: "registry",
+                deployable: "web",
+                required: &[],
+                hyperdrive: &[],
+                d1: &[],
+                tick_every_ms: Some(every),
+                public_identity: false,
+                rate_limits: &[],
+                queues: &[],
+                producers: &[],
+                sockets: false,
+            }))
+            .expect("JSON");
+        assert_eq!(
+            wrangler["triggers"],
+            serde_json::json!({ "crons": [cron] }),
+            "{every} ms"
+        );
     }
 }
 
@@ -477,11 +581,12 @@ fn a_worker_is_given_a_rate_limiting_binding_for_each_limit() {
             required: &["DATABASE_URL".to_string()],
             hyperdrive: &[],
             d1: &[],
-            ticks: true,
+            tick_every_ms: Some(60_000),
             public_identity: false,
             rate_limits: &bindings,
             queues: &[],
             producers: &[],
+            sockets: false,
         }))
         .expect("JSON");
     assert_eq!(
@@ -536,11 +641,12 @@ fn a_worker_consumes_each_cloudflare_queue_it_receives() {
         required: &[],
         hyperdrive: &[],
         d1: &[],
-        ticks: true,
+        tick_every_ms: Some(60_000),
         public_identity: false,
         rate_limits: &bindings,
         queues: &[queue("warehouse_queue", "warehouse-events")],
         producers: &[],
+        sockets: false,
     };
     let written = workers::wrangler(&file);
     let wrangler: serde_json::Value = serde_json::from_str(&written).expect("JSON");
@@ -603,11 +709,12 @@ fn a_worker_produces_to_each_cloudflare_queue_it_publishes_to() {
         required: &[],
         hyperdrive: &[],
         d1: &[],
-        ticks: true,
+        tick_every_ms: Some(60_000),
         public_identity: false,
         rate_limits: &[],
         queues: &[],
         producers: &producers,
+        sockets: false,
     };
     let wrangler: serde_json::Value =
         serde_json::from_str(&workers::wrangler(&file)).expect("JSON");
@@ -653,11 +760,12 @@ fn external_identity_fetches_are_strictly_public_on_workers() {
         required: &[],
         hyperdrive: &[],
         d1: &[],
-        ticks: false,
+        tick_every_ms: None,
         public_identity: true,
         rate_limits: &[],
         queues: &[],
         producers: &[],
+        sockets: false,
     });
     let config: serde_json::Value = serde_json::from_str(&written).expect("JSON");
     assert_eq!(

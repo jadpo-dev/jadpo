@@ -84,7 +84,7 @@ const KEYWORDS: &[&str] = &[
 /// everywhere else.
 const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "asc", "desc", "emitted", "end", "include", "matches", "metric", "nearest", "package",
-    "provide", "resource", "rule", "seed", "test", "tools", "use",
+    "provide", "resource", "rule", "seed", "sent", "test", "tools", "use",
 ];
 
 /// Tokens whose text varies.

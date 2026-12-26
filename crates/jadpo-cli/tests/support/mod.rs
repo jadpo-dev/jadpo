@@ -1,5 +1,6 @@
 //! Shared by the CLI's snapshot tests.
 
+pub mod cli;
 pub mod fake_engine;
 pub mod fake_hooks;
 pub mod fake_hq;
@@ -10,6 +11,7 @@ pub mod fake_smtp;
 pub mod fake_sqs;
 pub mod probes;
 pub mod rust_dist;
+pub mod socket;
 
 /// A port nothing listens on, held for as long as the returned socket is
 /// kept: bound but never told to listen, so a connection to it is refused

@@ -22,6 +22,8 @@ use jadpo_host_native::{NativeHost, Runtime};
 use jadpo_interp::{Prepared, Program};
 use jadpo_runtime::http::{Request, Response, Worker, serve_request};
 
+use crate::support::cli::Jadpo;
+
 const FILES: [(&str, &str); 13] = [
     (
         "app.jadpo",
@@ -252,12 +254,7 @@ routes Notes {
 ];
 
 fn jadpo(cwd: &Path, args: &[&str]) {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let env = jadpo_term::Environment::empty()
-        .with_var("SOURCE_DATE_EPOCH", "1792504800")
-        .with_cwd(cwd);
-    let done = jadpo_cli::run(&args, &env);
-    assert_eq!(done.code, 0, "{args:?}: {}{}", done.stdout, done.stderr);
+    Jadpo::default().dated().succeeds(cwd, args);
 }
 
 fn request(method: &str, path: &str, token: Option<&str>, body: &str) -> Request {

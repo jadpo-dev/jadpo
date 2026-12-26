@@ -154,6 +154,12 @@ pub struct Param {
     /// and `max` are, so `temporal.occurrences`' `count` is always from 1
     /// to 1000 and an unbounded rule is never expanded without a bound.
     pub within: Option<(i64, i64)>,
+    /// A duration written out at the call, never a value, that divides a
+    /// day exactly in whole seconds, from `1s` to `1d` (area 6, "A time
+    /// bucket of an instant"): `temporal.bucket`'s `every:`, so its spans
+    /// line up with UTC midnight and its SQL form is read while compiling;
+    /// anything else is `query.bucket_invalid`.
+    pub divides_day: bool,
 }
 
 /// A condition an operation fails on unless an option settles it (area
@@ -195,6 +201,7 @@ pub enum Op {
     CryptoVerifyJwt,
     CryptoVerifyPassword,
     CryptoVerifySignature,
+    CryptoVerifyTotp,
     DecimalAbs,
     DecimalAtan2,
     DecimalCos,
@@ -323,6 +330,7 @@ pub enum Op {
     TemporalAddMonths,
     TemporalAddYears,
     TemporalBetween,
+    TemporalBucket,
     TemporalDate,
     TemporalDay,
     TemporalDayBounds,
@@ -426,6 +434,7 @@ const fn param(name: &'static str, kind: Kind) -> Param {
         bounds_length: false,
         above_zero: false,
         within: None,
+        divides_day: false,
     }
 }
 
@@ -737,6 +746,13 @@ const PRIVATE_KEY: Kind = Kind::Builtin(Builtin::PrivateKey);
 const PASSWORD_HASH: Kind = Kind::Std(crate::standard::security::PASSWORD_HASH);
 /// A password as a person types it, a secret value (chunk 5.5r2).
 const PASSWORD: Kind = Kind::Std(crate::standard::security::PASSWORD);
+
+/// The digits a one-time code may have, as `verify_totp`'s `digits:`
+/// takes them: a `OneTimeCode`'s six to eight.
+const TOTP_DIGITS: (i64, i64) = (
+    crate::standard::security::ONE_TIME_CODE_DIGITS.0 as i64,
+    crate::standard::security::ONE_TIME_CODE_DIGITS.1 as i64,
+);
 
 /// A sealed value no key opens for its context, or one altered since:
 /// known only when the program runs, so only an `attempt` settles it.
@@ -1348,10 +1364,14 @@ pub const OPERATIONS: &[Operation] = &[
         "verify_jwt",
         &[
             param("token", Kind::Std(crate::standard::security::JWT)),
-            param("keys", Kind::List),
+            // A key set's public keys, or, in its place, a shared secret
+            // the issuer holds too, for HS256 alone (chunk P10): one of the
+            // two, which the checker holds a call to.
+            option("keys", Kind::List),
             option("issuer", TEXT),
             option("audience", TEXT),
             option("as", Kind::Type),
+            option("secret", Kind::Std(crate::standard::security::SECRET_TEXT)),
         ],
         Kind::Std(crate::standard::security::JWT_CLAIMS),
         ON_JWT,
@@ -1376,6 +1396,27 @@ pub const OPERATIONS: &[Operation] = &[
         BOOL,
         &[],
         "crypto::verify_signature",
+    ),
+    // A time-based one-time code (RFC 6238; chunk P10) against the secret
+    // an authenticator app shares, at the clock's step and one either side,
+    // so only actions and tests call it ([`Op::reads_clock`]). HMAC-SHA-1
+    // unless `algorithm:` names SHA-256 or SHA-512, and six digits unless
+    // `digits:` names seven or eight.
+    crypto(
+        Op::CryptoVerifyTotp,
+        "verify_totp",
+        &[
+            param("code", Kind::Std(crate::standard::security::ONE_TIME_CODE)),
+            param("secret", Kind::Std(crate::standard::security::TOTP_SECRET)),
+            option("algorithm", Kind::Enum(crate::TotpAlgorithm::NAME)),
+            Param {
+                within: Some(TOTP_DIGITS),
+                ..option("digits", INT)
+            },
+        ],
+        BOOL,
+        &[],
+        "crypto::verify_totp",
     ),
     // The number operations (area 19, "Numbers"), each one function in
     // `jadpo-value`'s `integer` or `decimal` module. `min` and `max` give
@@ -2489,6 +2530,22 @@ pub const OPERATIONS: &[Operation] = &[
         Kind::Builtin(Builtin::Duration),
         "temporal::between",
     ),
+    // The start of the span of `every:` an instant falls in, the spans
+    // counted from 1970-01-01 00:00 UTC (area 6, "A time bucket of an
+    // instant"; chunk TS2).
+    temporal(
+        Op::TemporalBucket,
+        "bucket",
+        &[
+            param("instant", INSTANT),
+            Param {
+                divides_day: true,
+                ..param("every", Kind::Builtin(Builtin::Duration))
+            },
+        ],
+        INSTANT,
+        "temporal::bucket",
+    ),
     temporal(
         Op::TemporalDate,
         "date",
@@ -3064,9 +3121,10 @@ impl Op {
     /// Whether it reads the clock, as `clock.now` does (area 10): called
     /// only in actions and tests, and given the invocation's time, a
     /// test's fixed clock in a test. `crypto.verify_jwt` checks a token's
-    /// times against it (area 19, chunk 5.5r).
+    /// times against it (area 19, chunk 5.5r), and `crypto.verify_totp`
+    /// takes its step from it (chunk P10).
     pub fn reads_clock(self) -> bool {
-        matches!(self, Op::CryptoVerifyJwt)
+        matches!(self, Op::CryptoVerifyJwt | Op::CryptoVerifyTotp)
     }
 
     /// Whether it reads the generator, the one exception to every

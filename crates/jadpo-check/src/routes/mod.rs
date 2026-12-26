@@ -24,6 +24,7 @@ pub mod limit;
 pub mod openapi;
 pub mod record;
 pub mod served;
+pub mod socket;
 pub mod wire;
 
 use std::collections::BTreeSet;
@@ -137,12 +138,6 @@ pub enum Segment {
     },
 }
 
-impl Segment {
-    pub fn is_param(&self) -> bool {
-        matches!(self, Segment::Param { .. })
-    }
-}
-
 /// A path as a route writes it, placeholders by name: `/todos/{todo_id}`.
 pub fn path_text(segments: &[Segment]) -> String {
     if segments.is_empty() {
@@ -172,6 +167,27 @@ pub enum ArgRoot {
     /// `flags.<name>`, a feature flag's value worked out for the caller
     /// (area 16), by the flag's name.
     Flag(String),
+    /// `socket_id`, a socket's own id: only in a `WEBSOCKET` route's
+    /// `opened:` and `closed:` (area 7, "When a socket opens and closes").
+    SocketId,
+    /// `close`, how the socket ended, a `SocketClose`: only in `closed:`.
+    Close,
+}
+
+/// Which of a socket's actions is being read: `opened:` or `closed:`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hook {
+    Opened,
+    Closed,
+}
+
+impl Hook {
+    pub(crate) fn item(self) -> &'static str {
+        match self {
+            Hook::Opened => "opened",
+            Hook::Closed => "closed",
+        }
+    }
 }
 
 /// One argument: a placeholder or the input, or a field read through them.
@@ -196,6 +212,16 @@ pub struct Run {
     pub generated: Option<jadpo_std::http::SessionOp>,
 }
 
+/// The channel a socket's client hears (area 7, "What a WebSocket route
+/// holds"; chunk WS2): its name in the type table, and where its key
+/// comes from, a placeholder or the caller; `None` for a channel without
+/// one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Subscribe {
+    pub channel: String,
+    pub key: Option<Arg>,
+}
+
 /// How a route waits for the work its action set off (area 7, "Waiting
 /// for follow-on work"; chunk 6.3).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -215,6 +241,10 @@ pub struct Settle {
 pub struct RouteModel {
     pub key: Key,
     pub method: HttpMethod,
+    /// A `WEBSOCKET` route (area 7, "WebSockets"): its upgrade is a `GET`,
+    /// its `method`; `input` is what it receives, and `output` each
+    /// message's reply.
+    pub socket: bool,
     /// Its full path, its group's prefix first.
     pub segments: Vec<Segment>,
     /// Its `Input` type.
@@ -237,7 +267,19 @@ pub struct RouteModel {
     /// The limit it writes with `rate_limit:` (area 16, "Rate limits"), or
     /// `rate_limit: none`; its API's, or the defaults, when `None`.
     pub rate_limit: Option<limit::Written>,
-    pub run: Run,
+    /// What each request runs; `None` only for a `WEBSOCKET` route the
+    /// client only listens on (area 7, "What a WebSocket route holds";
+    /// chunk WS2b), which takes no message.
+    pub run: Option<Run>,
+    /// A `WEBSOCKET` route's `opened:` and `closed:` (area 7,
+    /// "WebSockets"): the action run once the socket opens, before any
+    /// message, and the one run once it ends, each with the path's
+    /// placeholders and the upgrade's caller.
+    pub opened: Option<Run>,
+    pub closed: Option<Run>,
+    /// A `WEBSOCKET` route's `subscribe:` (area 7, "What a WebSocket route
+    /// holds"; chunk WS2): the channel its client hears, and its key.
+    pub subscribe: Option<Subscribe>,
     /// What it waits for before it answers, with `settle:`; its `output:`
     /// is then what `answer:` gives.
     pub settle: Option<Settle>,
@@ -272,9 +314,32 @@ impl RouteModel {
         })
     }
 
-    /// `GET /todos/{todo_id}`.
+    /// `GET /todos/{todo_id}`, or `WEBSOCKET /lamps/{lamp}/live`.
     pub fn label(&self) -> String {
-        format!("{} {}", self.method.word(), self.path())
+        format!("{} {}", self.word(), self.path())
+    }
+
+    /// The word it is written with: its method, or `WEBSOCKET`.
+    pub fn word(&self) -> &'static str {
+        if self.socket {
+            jadpo_std::http::WEBSOCKET
+        } else {
+            self.method.word()
+        }
+    }
+
+    /// What it runs: its `run:`, then a socket's `opened:` and `closed:`.
+    pub fn runs(&self) -> impl Iterator<Item = &Run> {
+        self.run
+            .iter()
+            .chain(self.opened.iter().chain(self.closed.iter()))
+    }
+
+    /// Whether it is a `WEBSOCKET` route the client only listens on
+    /// (area 7, "What a WebSocket route holds"; chunk WS2b): it hears its
+    /// channel and takes no message.
+    pub fn listens(&self) -> bool {
+        self.socket && self.run.is_none()
     }
 
     /// Its placeholders, in path order.
@@ -447,6 +512,7 @@ pub fn group_read<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> Op
         caller: None,
         authentication: Authentication::Required,
         answering: None,
+        hook: None,
         apis: api_table(db, project),
         path: &symbol.path,
         out: Vec::new(),
@@ -492,12 +558,29 @@ pub struct RouteShape {
     pub input: Option<String>,
     pub output: Option<Ty>,
     pub needs_caller: bool,
+    /// A `WEBSOCKET` route (area 7, "WebSockets").
+    pub socket: bool,
+    /// The channel a socket hears, by its name in the type table (chunk
+    /// WS2).
+    pub subscribe: Option<String>,
+    /// A socket the client only listens on (chunk WS2b).
+    pub listens: bool,
 }
 
 impl RouteShape {
-    /// `POST /todos`.
+    /// A `WEBSOCKET` route the client only listens on (chunk WS2b).
+    pub fn listens(&self) -> bool {
+        self.listens
+    }
+
+    /// `POST /todos`, or `WEBSOCKET /lamps/{lamp}/live`.
     pub fn label(&self) -> String {
-        format!("{} {}", self.method.word(), path_text(&self.segments))
+        let word = if self.socket {
+            jadpo_std::http::WEBSOCKET
+        } else {
+            self.method.word()
+        };
+        format!("{word} {}", path_text(&self.segments))
     }
 }
 
@@ -518,6 +601,12 @@ pub fn route_at<'db>(db: &'db dyn Db, project: Project, label: Name<'db>) -> Opt
             input: route.input.clone(),
             output: route.output.clone(),
             needs_caller: route.authentication.needs_caller(),
+            socket: route.socket,
+            subscribe: route
+                .subscribe
+                .as_ref()
+                .map(|subscribe| subscribe.channel.clone()),
+            listens: route.listens(),
         })
 }
 
@@ -585,7 +674,7 @@ pub fn flag_arguments(db: &dyn Db, project: Project) -> Vec<(Key, String, Span)>
                 .iter()
                 .find(|start| **start > span.start)
                 .map_or(text.len(), |start| *start as usize);
-            for arg in &route.run.args {
+            for arg in route.run.iter().flat_map(|run| &run.args) {
                 let ArgRoot::Flag(flag) = &arg.root else {
                     continue;
                 };
@@ -1129,7 +1218,19 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         });
         if let Some((other_group, other, other_span)) = earlier {
             let same = other.path() == route.path();
-            let reason = if same {
+            let reason = if same && other.socket != route.socket {
+                let (socket, get) = if route.socket {
+                    (route, other)
+                } else {
+                    (other, route)
+                };
+                format!(
+                    "`{}` opens with a `GET` asking to upgrade, so it and `{}` would both answer a `GET` to `{}`.",
+                    socket.label(),
+                    get.label(),
+                    socket.path()
+                )
+            } else if same {
                 format!(
                     "`{}` is already a route{}; a request can only be answered once.",
                     other.label(),
@@ -1302,6 +1403,9 @@ struct Reader<'a> {
     /// While `settle:`'s `answer:` is read: the type of `result`, the
     /// only thing its arguments read.
     answering: Option<Ty>,
+    /// While a socket's `opened:` or `closed:` is read, with the route's
+    /// label: what reads `socket_id`, and for `closed:` `close`.
+    hook: Option<(Hook, String)>,
     apis: &'a Apis,
     path: &'a str,
     out: Vec<Diagnostic>,
@@ -1753,6 +1857,15 @@ impl Reader<'_> {
             return None;
         }
         let type_span = self.span(&written);
+        // Only Jadpo makes a `Matter.Endpoint` (area 11; chunk MT3).
+        if crate::types::decl::holds_endpoint(self.lookup, &ty, &mut Vec::new()) {
+            self.out.push(crate::types::decl::endpoint_taken(
+                &format!("Placeholder `{name}`"),
+                "a request",
+                type_span,
+            ));
+            return None;
+        }
         // Only the runtime builds a batch type, so no request carries one
         // (area 12; chunk 6.6b).
         if let Some(batch) = crate::types::decl::holds_batch(self.lookup, &ty, &mut Vec::new()) {
@@ -1805,8 +1918,12 @@ impl Reader<'_> {
     ) -> Option<RouteModel> {
         let before = self.out.len();
         let method_token = entry.method()?;
+        let socket = method_token.text() == jadpo_std::http::WEBSOCKET;
         // A method no route is written with is a syntax error already.
-        let method = HttpMethod::from_word(method_token.text())?;
+        let method = match socket {
+            true => HttpMethod::Get,
+            false => HttpMethod::from_word(method_token.text())?,
+        };
         let own = self.segments(entry.route_path(), params_seen);
         let head_span = {
             let start = u32::from(method_token.text_range().start());
@@ -1817,6 +1934,10 @@ impl Reader<'_> {
                 });
             Span::new(self.path, start, end)
         };
+        if socket {
+            let _ = group;
+            return self.socket_route(prefix, entry, head_span, own);
+        }
 
         // Its items.
         let mut items = Items::default();
@@ -2144,6 +2265,7 @@ impl Reader<'_> {
         Some(RouteModel {
             key,
             method,
+            socket: false,
             segments,
             input,
             output,
@@ -2154,7 +2276,10 @@ impl Reader<'_> {
             confirm,
             bot_check,
             rate_limit,
-            run,
+            run: Some(run),
+            opened: None,
+            closed: None,
+            subscribe: None,
             settle: settle.map(|(settle, _, _)| settle),
             sends,
             immutable,
@@ -3335,6 +3460,11 @@ impl Reader<'_> {
         if input.is_some() && !used.contains("input") {
             unused.push("input".to_string());
         }
+        // A socket's `opened:` and `closed:` read nothing from a request,
+        // so they pass on only what their action needs.
+        if self.hook.is_some() {
+            unused.clear();
+        }
         if let Some(first) = unused.first() {
             let what = if first == "input" {
                 "`input`".to_string()
@@ -3527,6 +3657,22 @@ impl Reader<'_> {
             return None;
         };
         let root = tree::name_ref_text(&first)?;
+        if let Some((hook, label)) = self.hook.clone() {
+            match self.hook_argument(hook, &label, &root, &first) {
+                Some(Ok((arg_root, ty))) => {
+                    let (path, ty) = self.through(ty, &rest)?;
+                    return Some((
+                        Arg {
+                            root: arg_root,
+                            path,
+                        },
+                        ty,
+                    ));
+                }
+                Some(Err(())) => return None,
+                None => {}
+            }
+        }
         let (arg_root, ty) = if root == "input" && input.is_some() {
             (ArgRoot::Input, Ty::Named(input?.to_string()))
         } else if let Some((_, ty)) = params.iter().find(|(name, _)| *name == root) {
