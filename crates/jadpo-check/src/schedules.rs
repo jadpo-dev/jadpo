@@ -915,7 +915,7 @@ impl Reader<'_> {
                     format!("`each: {written}` isn't an entity"),
                     "not an entity".into(),
                 )
-                .next("Name an entity of this domain, such as `each: Reminder`"),
+                .next("Name an entity of this domain in `each:`"),
             );
             return None;
         };

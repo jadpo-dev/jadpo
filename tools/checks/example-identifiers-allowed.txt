@@ -350,6 +350,16 @@ profile
 subject
 zone
 
+# Ordinary English and programming vocabulary a schedule's run and a later
+# run are told in (area 12, "At a time of day" and "Running an action
+# later"; chunk SC1): a clock `time`, the server's `timer`, a run `ended`,
+# a record `moved` or `still` waiting
+ended
+moved
+still
+time
+timer
+
 # Words the language, its standard library or its runtime define
 optional
 include

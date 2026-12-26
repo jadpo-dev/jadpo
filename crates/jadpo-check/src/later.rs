@@ -15,7 +15,7 @@ use crate::types::{Fact, body_facts, callables_of, typed_body};
 /// Each action in `file` whose own body asks for a later run, or withdraws
 /// one, by name, and the actions it calls.
 #[salsa::tracked(returns(ref))]
-fn laters_in(
+pub(crate) fn laters_in(
     db: &dyn Db,
     project: Project,
     file: File,

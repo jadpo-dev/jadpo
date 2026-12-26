@@ -176,12 +176,12 @@ pub struct SchedulePlan {
     /// For a schedule with `at:`, when it runs (area 12, "At a time of
     /// day"; chunk SC1): `every_ms` is then the longest gap between two of
     /// its days, which its alert counts twice. `None` for `every:`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub calendar: Option<Calendar>,
     /// For a schedule over records, `each:` (area 12, "At times kept in
     /// records"; chunk SC1): the records read at each tick, whose fields
     /// `calendar` may name, and what its action is passed of each.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub each: Option<Box<Each>>,
     /// How often at least the tick comes for this schedule's runs to fall
     /// on one, in milliseconds, when that isn't `every_ms`'s grid (area
@@ -189,7 +189,7 @@ pub struct SchedulePlan {
     /// dividing a quarter of an hour and its minutes past the hour, since
     /// every zone is a whole number of quarter hours from UTC; a minute
     /// over records.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub tick_ms: Option<u64>,
 }
 

@@ -1,6 +1,6 @@
 # `later.after_invalid`
 
-`later.run`'s `after:` is written as a duration of zero or less.
+A later run's `after:` is written as a duration of zero or less.
 
 ## Why Jadpo refuses it
 
@@ -15,20 +15,36 @@ next tick as if it had been asked for later.
 main.jadpo:
 
 ```jadpo check project=e-later-after expect=later.after_invalid
+/// One boost of a heater.
+entity HeaterBoost {
+    id: Uuid
+    started_at: Instant {
+        generated: Generated.on_create
+    }
+
+    policy: {
+        create: [Access.authenticated]
+        read: [Access.authenticated]
+    }
+}
+
 action end_boost() -> Unit {}
 
 /// Boosts, and ends at once.
-action boost() -> Unit {
+action boost() -> HeaterBoost {
     later.run(after: 0s, run: end_boost())
+    return HeaterBoost.create {
+        set: {}
+    }
 }
 ```
 
 ```text output
 error: `after: 0s` isn't a time after the action
- --> main.jadpo:5:22
-  |
-5 |     later.run(after: 0s, run: end_boost())
-  |                      ^^ zero or less
+ --> main.jadpo:18:22
+   |
+18 |     later.run(after: 0s, run: end_boost())
+   |                      ^^ zero or less
   reason: `after:` is how long after the asking action commits its run is due, a `Duration` above zero such as `30m`.
   next: Give `after:` the delay, such as `after: 30m`, or call `end_boost` now (agent)
   rule: later.after_invalid
@@ -46,17 +62,36 @@ the fix itself.
 
 ```jadpo fragment
 /// Boosts for half an hour.
-action boost() -> Unit {
+action boost() -> HeaterBoost {
     later.run(after: 30m, run: end_boost())
+    return HeaterBoost.create {
+        set: {}
+    }
 }
 ```
 
 ```jadpo check project=e-later-after-fix-1 hidden
+/// One boost of a heater.
+entity HeaterBoost {
+    id: Uuid
+    started_at: Instant {
+        generated: Generated.on_create
+    }
+
+    policy: {
+        create: [Access.authenticated]
+        read: [Access.authenticated]
+    }
+}
+
 action end_boost() -> Unit {}
 
 /// Boosts for half an hour.
-action boost() -> Unit {
+action boost() -> HeaterBoost {
     later.run(after: 30m, run: end_boost())
+    return HeaterBoost.create {
+        set: {}
+    }
 }
 ```
 
@@ -67,17 +102,36 @@ action boost() -> Unit {
 
 ```jadpo fragment
 /// Boosts, and ends at once.
-action boost() -> Unit {
+action boost() -> HeaterBoost {
     end_boost()
+    return HeaterBoost.create {
+        set: {}
+    }
 }
 ```
 
 ```jadpo check project=e-later-after-fix-2 hidden
+/// One boost of a heater.
+entity HeaterBoost {
+    id: Uuid
+    started_at: Instant {
+        generated: Generated.on_create
+    }
+
+    policy: {
+        create: [Access.authenticated]
+        read: [Access.authenticated]
+    }
+}
+
 action end_boost() -> Unit {}
 
 /// Boosts, and ends at once.
-action boost() -> Unit {
+action boost() -> HeaterBoost {
     end_boost()
+    return HeaterBoost.create {
+        set: {}
+    }
 }
 ```
 

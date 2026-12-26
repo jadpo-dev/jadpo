@@ -175,7 +175,12 @@ fn fabric_new_writes_a_chain_an_independent_parser_accepts_and_no_root_key() {
         .map(|tlv| MatterCertificate::from_tlv(&tlv).expect("matter-cert reads it"));
     let mut roots = TrustedRoots::new();
     roots.add(TrustAnchor::from_root_cert(&root_cert));
-    for at in [1_798_156_800, 1_798_156_800 + 20 * 365 * 24 * 60 * 60] {
+    // From when it was made, which is its certificates' start.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    for at in [now, now + 20 * 365 * 24 * 60 * 60] {
         CertificateChain::new(&[noc.clone(), icac.clone()])
             .validate(&roots, MatterTime::from_unix_secs(at))
             .unwrap_or_else(|error| panic!("one chain at {at}: {error:?}"));

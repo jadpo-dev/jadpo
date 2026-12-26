@@ -121,254 +121,8 @@ zero: `30s`, `15m`, `1h` or `1d`. Anything else is
 `run:` calls an action of the schedule's own domain. The call passes no
 arguments, and the action takes no parameters. Anything else is
 `schedule.run_invalid`. A schedule holds `run:` and exactly one of
-`every:` and `at:`, with `at:`'s `on:` and `zone:` and the `each:` of a
-schedule over records. Anything more, `every:` beside `at:`, or neither,
-is `schedule.item_invalid`.
-
-### At a time of day: `at:`, `on:` and `zone:`
-
-Use `at:` for work people expect at a time on the clock, such as a
-report at 23:00 on weekdays. The time is a clock time in a zone, so it
-stays at 23:00 when the clocks change:
-
-```jadpo check project=schedule-at file=app.jadpo hidden
-application {}
-```
-
-`domains/reports/schedules/weekday_report.jadpo`:
-
-```jadpo check project=schedule-at file=domains/reports/schedules/weekday_report.jadpo
-use reports/actions { send_daily_report }
-
-/// Sends the day's report at 23:00 London time, Monday to Friday.
-schedule weekday_report {
-    at: "23:00"
-    on: [Weekday.monday, Weekday.tuesday, Weekday.wednesday, Weekday.thursday, Weekday.friday]
-    zone: Zone.europe_london
-    run: send_daily_report()
-}
-```
-
-`domains/reports/actions/send_daily_report.jadpo`:
-
-```jadpo check project=schedule-at file=domains/reports/actions/send_daily_report.jadpo
-use reports/entities { DailyReport }
-
-/// Notes that the day's report went out.
-action send_daily_report() -> DailyReport {
-    return DailyReport.create {
-        set: {}
-    }
-}
-```
-
-`domains/reports/entities/daily_report.jadpo`:
-
-```jadpo check project=schedule-at file=domains/reports/entities/daily_report.jadpo migrate=initial
-/// One day's report, as it went out.
-entity DailyReport {
-    id: Uuid
-    sent_at: Instant {
-        generated: Generated.on_create
-    }
-
-    policy: {
-        create: [Access.system]
-        read: [Access.system]
-    }
-}
-```
-
-- **`at:`** is a clock time to the minute, written out as `temporal.resolve`
-  takes one: `"23:00"`, `"07:30"`. A time with seconds, past `23:59`, or
-  anything else is `schedule.at_invalid`.
-- **`on:`** lists the days it runs, each a `Weekday` once. Left out, it
-  runs every day. An empty list, a day given twice or anything else is
-  `schedule.on_invalid`. The days are the zone's: `Weekday.monday` is
-  Monday in London.
-- **`zone:`** is the `Zone` the clock time is read in
-  ([Time types](10-configuration-and-time.md#time-types)). Anything else
-  is `schedule.zone_invalid`. A schedule with `at:` must give one, and one
-  without it is `schedule.item_invalid`, so a run never lands at a time
-  nobody meant.
-
-`on:` and `zone:` go with `at:` only: beside `every:` they are
-`schedule.item_invalid`.
-
-**When the clocks change**, the schedule keeps to the clock:
-
-- On the day the clocks go forward, a time they skip runs at the first
-  moment after the gap. London's clocks go from 01:00 to 02:00 on 29
-  March 2026, so `at: "01:30"` runs at 02:00 that day, 01:00 UTC.
-- On the day they go back, a time that happens twice runs once, at the
-  first. 01:30 comes twice in London on 25 October 2026, so `at:
-  "01:30"` runs at the first 01:30, 00:30 UTC.
-
-### At times kept in records: `each:`
-
-Use `each:` when the times are your users' to set, such as a timer for
-each plug socket. The schedule reads its times from the records of an
-entity, so adding, changing or deleting a record changes when it runs,
-with no deploy:
-
-```jadpo check project=schedule-each file=app.jadpo hidden
-application {}
-```
-
-`domains/home/schedules/plug_timers.jadpo`:
-
-```jadpo check project=schedule-each file=domains/home/schedules/plug_timers.jadpo
-use home/entities { PlugTimer }
-use home/actions { apply_timer }
-
-/// Switches each plug on or off at the times its timers give.
-schedule plug_timers {
-    each: PlugTimer
-    at: timer.time
-    on: timer.days
-    zone: timer.zone
-    run: apply_timer(timer)
-}
-```
-
-`domains/home/actions/apply_timer.jadpo`:
-
-```jadpo check project=schedule-each file=domains/home/actions/apply_timer.jadpo
-use home/entities { Plug, PlugNotFound, PlugTimer }
-
-/// Switches a timer's plug on or off, as the timer says.
-action apply_timer(timer: PlugTimer) fails PlugNotFound -> Plug {
-    return attempt Plug.update(timer.plug_id) {
-        set: {
-            switched_on: timer.switch_on
-        }
-    }
-}
-```
-
-`domains/home/entities/plug.jadpo`:
-
-```jadpo check project=schedule-each file=domains/home/entities/plug.jadpo
-/// A plug socket the app switches.
-entity Plug {
-    id: Uuid
-    switched_on: Bool
-
-    policy: {
-        create: [Access.system]
-        read: [Access.system]
-        update: [Access.system]
-    }
-}
-```
-
-`domains/home/entities/plug_timer.jadpo`:
-
-```jadpo check project=schedule-each file=domains/home/entities/plug_timer.jadpo migrate=initial
-use home/entities { Plug }
-
-/// A time a plug switches on or off by itself.
-entity PlugTimer {
-    id: Uuid
-    plug_id: Plug.id {
-        on_delete: OnDelete.cascade
-    }
-    time: LocalTime
-    days: Set<Weekday>
-    zone: Zone
-    switch_on: Bool
-
-    policy: {
-        create: [Access.system]
-        read: [Access.system]
-    }
-}
-```
-
-```jadpo check project=schedule-each file=domains/home/fixtures/morning_timer.jadpo hidden
-use home/entities { Plug, PlugTimer }
-
-/// A plug switched off, with a timer switching it on at 07:30 on Mondays.
-fixture morning_timer() -> PlugTimer {
-    var plug: Plug = Plug.create {
-        set: {
-            switched_on: false
-        }
-    }
-    return PlugTimer.create {
-        set: {
-            plug_id: plug.id
-            time: LocalTime {
-                hour: 7
-                minute: 30
-                second: 0
-            }
-            days: [Weekday.monday]
-            zone: Zone.europe_london
-            switch_on: true
-        }
-    }
-}
-```
-
-`domains/home/schedules/plug_timers.test.jadpo`:
-
-```jadpo check project=schedule-each file=domains/home/schedules/plug_timers.test.jadpo
-use home/entities { Plug, PlugTimer }
-use home/fixtures { morning_timer }
-
-test "a timer switches its plug" {
-    var timer: PlugTimer = morning_timer()
-    attempt plug_timers.run()
-    var plug: Plug = attempt Plug.get(timer.plug_id)
-    assert plug.switched_on
-}
-```
-
-Here each `PlugTimer` record switches its plug at its own time, on its
-own days, in its own zone. A timer someone adds at 07:29 for 07:30 runs at
-07:30 that morning.
-
-- **`each:`** names an entity of the schedule's own domain that is kept
-  in a store. Anything else is `schedule.each_invalid`.
-- **The record's name.** Inside `at:`, `on:`, `zone:` and `run:`, the
-  record is named after the last word of its entity's name, in lower
-  case: `timer` for `PlugTimer`, `reminder` for `Reminder`.
-- **`at:`, `on:` and `zone:`** are each a field of the record, or one
-  value for every record written as above. `at:`'s field is a
-  `LocalTime`, or a `LocalTime?` whose `none` means the record has no
-  runs. `on:`'s is a `List<Weekday>` or a `Set<Weekday>`, and `zone:`'s a
-  `Zone`. A field of another type, or anything else read through the
-  record, is `schedule.at_invalid`, `schedule.on_invalid` or
-  `schedule.zone_invalid`. A `LocalTime`'s seconds are kept to: a record
-  at `07:30:20` runs at the first tick after it.
-- **`run:`** calls an action of the schedule's own domain, as a
-  subscriber's `run:` does: its arguments are the record or fields read
-  through it, such as `timer.plug_id`, type-checked against the action's
-  parameters. Anything else is `schedule.run_invalid`.
-
-At each tick the runtime reads the entity's records, as the system, and
-runs the action once for each record whose time came round since the
-tick before. So a record's change takes effect for its next run: one
-added runs at its first time, one whose time moved runs at the new time,
-and one deleted runs no more. The records are read every tick, so a
-schedule over records ticks every minute ([The tick](#the-tick)), and
-reads at most 10,000 of them; more fails the tick's run with
-`too_many_records`.
-
-Each record's run is recorded on its own, with the time that came round
-as its due time, and the runs of records due on the same tick happen
-side by side. A run reaches the tenant its record belongs to: the
-record's field of the tenant's `id` type, or the record itself when its
-entity is the tenant. A record of an entity every tenant shares reaches
-only the records every tenant shares
-([Background work and tenants](#background-work-and-tenants)). The
-schedule reads the entity's records as the system, so the entity's
-`read:` must name `Access.system`, or the schedule is
-`policy.system_grant_missing`.
-
-`jadpo schedules run` runs the action once for every record, now, and so
-does a test's `.run()` ([Schedule tests](13-testing.md#schedule-tests)).
+`every:` and `at:`, with `at:`'s `on:`, `zone:` and `each:`. Anything
+else is `schedule.item_invalid`.
 
 ### When runs happen
 
@@ -387,25 +141,6 @@ due time to the first grid time after the tick. A due tick that finds the
 schedule paused, or still held by a run that hasn't finished, skips it
 rather than queueing it. The skip is recorded with its reason, and the
 due time moves on in the same way.
-
-A schedule with `at:` has no grid: its next due time is its first time
-after the tick, on one of its days, in its zone. Its first run is its
-first time after the first tick that sees it. When you change `at:`,
-`on:` or `zone:`, the next run is the new time's first after the tick.
-Otherwise it runs as an `every:` schedule does: once at the first tick
-at or past its time, a time missed while the app was down running once
-when it is back, and a tick that finds it paused or still running
-skipping it.
-
-A schedule over records keeps one due time for all its records: the
-tick it last read them at. Each tick runs the records whose time came
-round after that and at or before the tick, and moves it to the tick.
-So a time missed while the app was down runs once when it is back,
-whichever record it is. A tick that finds the schedule paused moves on
-past its records' times, and records one skip if any was due. A tick
-that finds the runs of the tick before still going leaves the records'
-times where they were, so they run at the tick after, late rather than
-never.
 
 ### The time inside a run
 
@@ -696,6 +431,285 @@ action's run shows its events, and `jadpo dev`'s `--json` line carries
 a time-series entity's retention. No test runs the
 purge schedule ([Testing](13-testing.md)).
 
+## Schedules on the clock and in records
+<!-- topic: schedules-on-the-clock -->
+
+A schedule can run at a time on the clock, in a zone, instead of every
+so often, and its times can be kept in records people change while the
+app runs. Each still runs one action, one run at a time, as
+[Schedules](#schedules) describes.
+
+### At a time of day: `at:`, `on:` and `zone:`
+
+Use `at:` for work people expect at a time on the clock, such as a
+report at 23:00 on weekdays. The time is a clock time in a zone, so it
+stays at 23:00 when the clocks change:
+
+```jadpo check project=schedule-at file=app.jadpo hidden
+application {}
+```
+
+`domains/reports/schedules/weekday_report.jadpo`:
+
+```jadpo check project=schedule-at file=domains/reports/schedules/weekday_report.jadpo
+use reports/actions { send_daily_report }
+
+/// Sends the day's report at 23:00 London time, Monday to Friday.
+schedule weekday_report {
+    at: "23:00"
+    on: [Weekday.monday, Weekday.tuesday, Weekday.wednesday, Weekday.thursday, Weekday.friday]
+    zone: Zone.europe_london
+    run: send_daily_report()
+}
+```
+
+`domains/reports/actions/send_daily_report.jadpo`:
+
+```jadpo check project=schedule-at file=domains/reports/actions/send_daily_report.jadpo
+use reports/entities { DailyReport }
+
+/// Notes that the day's report went out.
+action send_daily_report() -> DailyReport {
+    return DailyReport.create {
+        set: {}
+    }
+}
+```
+
+`domains/reports/entities/daily_report.jadpo`:
+
+```jadpo check project=schedule-at file=domains/reports/entities/daily_report.jadpo migrate=initial
+/// One day's report, as it went out.
+entity DailyReport {
+    id: Uuid
+    sent_at: Instant {
+        generated: Generated.on_create
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
+}
+```
+
+- **`at:`** is a clock time to the minute, written out as `temporal.resolve`
+  takes one: `"23:00"`, `"07:30"`. A time with seconds, past `23:59`, or
+  anything else is `schedule.at_invalid`.
+- **`on:`** lists the days it runs, each a `Weekday` once. Left out, it
+  runs every day. An empty list, a day given twice or anything else is
+  `schedule.on_invalid`. The days are the zone's: `Weekday.monday` is
+  Monday in London.
+- **`zone:`** is the `Zone` the clock time is read in
+  ([Time types](10-configuration-and-time.md#time-types)). Anything else
+  is `schedule.zone_invalid`. A schedule with `at:` must give one, and one
+  without it is `schedule.item_invalid`, so a run never lands at a time
+  nobody meant.
+
+`on:` and `zone:` go with `at:` only: beside `every:` they are
+`schedule.item_invalid`.
+
+**When the clocks change**, the schedule keeps to the clock:
+
+- On the day the clocks go forward, a time they skip runs at the first
+  moment after the gap. London's clocks go from 01:00 to 02:00 on 29
+  March 2026, so `at: "01:30"` runs at 02:00 that day, 01:00 UTC.
+- On the day they go back, a time that happens twice runs once, at the
+  first. 01:30 comes twice in London on 25 October 2026, so `at:
+  "01:30"` runs at the first 01:30, 00:30 UTC.
+
+### When a schedule at a time runs
+
+A schedule with `at:` has no grid: its next due time is its first time
+after the tick, on one of its days, in its zone. Its first run is its
+first time after the first tick that sees it. When you change `at:`,
+`on:` or `zone:`, the next run is the new time's first after the tick.
+Otherwise it runs as an `every:` schedule does: once at the first tick
+at or past its time, a time missed while the app was down running once
+when it is back, and a tick that finds it paused or still running
+skipping it. Its alert for going without a success
+([Watching schedules](#watching-schedules)) counts twice the longest gap
+between two of its runs: two weeks for one that runs on Mondays.
+
+### At times kept in records: `each:`
+
+Use `each:` when the times are your users' to set, such as a timer for
+each plug socket. The schedule reads its times from the records of an
+entity, so adding, changing or deleting a record changes when it runs,
+with no deploy:
+
+```jadpo check project=schedule-each file=app.jadpo hidden
+application {}
+```
+
+`domains/home/schedules/plug_timers.jadpo`:
+
+```jadpo check project=schedule-each file=domains/home/schedules/plug_timers.jadpo
+use home/entities { PlugTimer }
+use home/actions { apply_timer }
+
+/// Switches each plug on or off at the times its timers give.
+schedule plug_timers {
+    each: PlugTimer
+    at: timer.time
+    on: timer.days
+    zone: timer.zone
+    run: apply_timer(timer)
+}
+```
+
+`domains/home/actions/apply_timer.jadpo`:
+
+```jadpo check project=schedule-each file=domains/home/actions/apply_timer.jadpo
+use home/entities { Plug, PlugNotFound, PlugTimer }
+
+/// Switches a timer's plug on or off, as the timer says.
+action apply_timer(timer: PlugTimer) fails PlugNotFound -> Plug {
+    return attempt Plug.update(timer.plug_id) {
+        set: {
+            switched_on: timer.switch_on
+        }
+    }
+}
+```
+
+`domains/home/entities/plug.jadpo`:
+
+```jadpo check project=schedule-each file=domains/home/entities/plug.jadpo
+/// A plug socket the app switches.
+entity Plug {
+    id: Uuid
+    switched_on: Bool
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+        update: [Access.system]
+    }
+}
+```
+
+`domains/home/entities/plug_timer.jadpo`:
+
+```jadpo check project=schedule-each file=domains/home/entities/plug_timer.jadpo migrate=initial
+use home/entities { Plug }
+
+/// A time a plug switches on or off by itself.
+entity PlugTimer {
+    id: Uuid
+    plug_id: Plug.id {
+        on_delete: OnDelete.cascade
+    }
+    time: LocalTime
+    days: Set<Weekday>
+    zone: Zone
+    switch_on: Bool
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
+}
+```
+
+```jadpo check project=schedule-each file=domains/home/fixtures/morning_timer.jadpo hidden
+use home/entities { Plug, PlugTimer }
+
+/// A plug switched off, with a timer switching it on at 07:30 on Mondays.
+fixture morning_timer() -> PlugTimer {
+    var plug: Plug = Plug.create {
+        set: {
+            switched_on: false
+        }
+    }
+    return PlugTimer.create {
+        set: {
+            plug_id: plug.id
+            time: LocalTime {
+                hour: 7
+                minute: 30
+                second: 0
+            }
+            days: [Weekday.monday]
+            zone: Zone.europe_london
+            switch_on: true
+        }
+    }
+}
+```
+
+`domains/home/schedules/plug_timers.test.jadpo`:
+
+```jadpo check project=schedule-each file=domains/home/schedules/plug_timers.test.jadpo
+use home/entities { Plug, PlugTimer }
+use home/fixtures { morning_timer }
+
+test "a timer switches its plug" {
+    var timer: PlugTimer = morning_timer()
+    attempt plug_timers.run()
+    var plug: Plug = attempt Plug.get(timer.plug_id)
+    assert plug.switched_on
+}
+```
+
+Here each `PlugTimer` record switches its plug at its own time, on its
+own days, in its own zone. A timer someone adds at 07:29 for 07:30 runs at
+07:30 that morning.
+
+- **`each:`** names an entity of the schedule's own domain that is kept
+  in a store. Anything else is `schedule.each_invalid`.
+- **The record's name.** Inside `at:`, `on:`, `zone:` and `run:`, the
+  record is named after the last word of its entity's name, in lower
+  case: `timer` for `PlugTimer`, `reminder` for `Reminder`.
+- **`at:`, `on:` and `zone:`** are each a field of the record, or one
+  value for every record written as above. `at:`'s field is a
+  `LocalTime`, or a `LocalTime?` whose `none` means the record has no
+  runs. `on:`'s is a `List<Weekday>` or a `Set<Weekday>`, and `zone:`'s a
+  `Zone`. A field of another type, or anything else read through the
+  record, is `schedule.at_invalid`, `schedule.on_invalid` or
+  `schedule.zone_invalid`. A `LocalTime`'s seconds are kept to: a record
+  at `07:30:20` runs at the first tick after it.
+- **`run:`** calls an action of the schedule's own domain, as a
+  subscriber's `run:` does: its arguments are the record or fields read
+  through it, such as `timer.plug_id`, type-checked against the action's
+  parameters. Anything else is `schedule.run_invalid`.
+
+At each tick the runtime reads the entity's records, as the system, and
+runs the action once for each record whose time came round since the
+tick before. So a record's change takes effect for its next run: one
+added runs at its first time, one whose time moved runs at the new time,
+and one deleted runs no more. The records are read every tick, so a
+schedule over records ticks every minute ([The tick](#the-tick)), and
+reads at most 10,000 of them; more fails the tick's run with
+`too_many_records`.
+
+Each record's run is recorded on its own, with the time that came round
+as its due time, and the runs of records due on the same tick happen
+side by side. A run reaches the tenant its record belongs to: the
+record's field of the tenant's `id` type, or the record itself when its
+entity is the tenant. A record of an entity every tenant shares reaches
+only the records every tenant shares
+([Background work and tenants](#background-work-and-tenants)). The
+schedule reads the entity's records as the system, so the entity's
+`read:` must name `Access.system`, or the schedule is
+`policy.system_grant_missing`.
+
+`jadpo schedules run` runs the action once for every record, now, and so
+does a test's `.run()` ([Schedule tests](13-testing.md#schedule-tests)).
+
+### When a schedule over records runs
+
+A schedule over records keeps one due time for all its records: the
+tick it last read them at. Each tick runs the records whose time came
+round after that and at or before the tick, and moves it to the tick.
+So a time missed while the app was down runs once when it is back,
+whichever record it is. A tick that finds the schedule paused moves on
+past its records' times, and records one skip if any was due. A tick
+that finds the runs of the tick before still going leaves the records'
+times where they were, so they run at the tick after, late rather than
+never. It has no alert for going without a success, since its records
+may run at any time or never.
+
 ## Running an action later: `later.run`
 <!-- topic: running-an-action-later -->
 
@@ -862,7 +876,9 @@ Either may be called only in an action (`later.context`).
   in, as its events are ([Where the event is kept](#where-the-event-is-kept)).
   So an action that rolls back asks for nothing, and one that commits
   can't lose its run to a crash, a restart or a deploy. A replace or a
-  cancel commits with the action's writes too.
+  cancel commits with the action's writes too. An action that writes no
+  store, and an app that names none with `events: { store: }`, has
+  nowhere to keep it (`event.store_required`).
 - **Runs as the system.** A later run has no person behind it, as a
   subscriber's delivery has none
   ([Runs as the system](#runs-as-the-system)). The records its action
@@ -5562,10 +5578,7 @@ records and checks every part of a schedule's life, so you find out.
   - and, unless paused, no success for over twice `every:`, counted from
     the last success's start (kept on the state row as
     `last_succeeded_at`, so a monthly schedule isn't lost with its
-    30-day records) or else from its first due time. For a schedule with
-    `at:` it is twice the longest gap between two of its runs: two weeks
-    for one that runs on Mondays. A schedule over records has no such
-    alert, since its records may run at any time or never.
+    30-day records) or else from its first due time.
 
   Each is a log event, `{"event": "schedule.alert", "alert": …}`, which
   the `telemetry:` section sends as a warning.

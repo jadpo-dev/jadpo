@@ -756,6 +756,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "proves a standard type's rules on its literals",
     ),
     (
+        "crates/jadpo-check/src/types/body/later.rs",
+        "checks `later.run`'s `after:` written as a literal, a duration read by the contract's own reader (chunk SC1)",
+    ),
+    (
         "crates/jadpo-check/src/data/mod.rs",
         "says which built-in types a field may be stored as",
     ),
@@ -910,6 +914,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
     (
         "crates/jadpo-runtime/src/data/purge.rs",
         "compares a purge's cutoff with `now`",
+    ),
+    (
+        "crates/jadpo-runtime/src/background/later.rs",
+        "reads a later run's `after:` as milliseconds to work out when it is due, the run's own time, never sent as the type (chunk SC1)",
     ),
     (
         "crates/jadpo-runtime/src/background/schedules/watch.rs",

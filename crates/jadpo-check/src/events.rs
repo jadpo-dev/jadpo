@@ -681,7 +681,8 @@ pub fn emit_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnosti
         return out;
     }
     let emits = emits_in(db, project, file);
-    if emits.values().all(|(own, _)| own.is_empty()) {
+    let later = crate::later::laters_in(db, project, file);
+    if emits.values().all(|(own, _)| own.is_empty()) && later.values().all(|(asks, _)| !asks) {
         return out;
     }
     // A package's action that emits is reported where it emits (chunk
@@ -711,7 +712,7 @@ pub fn emit_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnosti
         }
         let Some((fact, (start, end))) = crate::types::facts_at(&checked.body)
             .into_iter()
-            .find(|(fact, _)| matches!(fact, Fact::Emits(_) | Fact::Sends(_)))
+            .find(|(fact, _)| matches!(fact, Fact::Emits(_) | Fact::Sends(_) | Fact::Later(_)))
         else {
             continue;
         };
@@ -727,6 +728,24 @@ pub fn emit_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnosti
                 .at(Span::new(path, start, end), "no store")
                 .reason(format!(
                     "A channel's message goes to every server through the store its action writes, in the same transaction, so it goes only once the action commits; `{name}` writes no store, itself or through what it calls, and `app.jadpo` names none with `events: {{ store: }}`."
+                ))
+                .next(format!(
+                    "Add `events: {{ store: {store} }}` to `application {{ }}` in `app.jadpo`"
+                )),
+            );
+            continue;
+        }
+        // A later run is kept as an event is (area 12, "Running an action
+        // later"; chunk SC1).
+        if let Fact::Later(_) = &fact {
+            out.push(
+                Diagnostic::new(
+                    &rule::EVENT_STORE_REQUIRED,
+                    format!("`{name}` asks for a later run but writes no store to keep it in"),
+                )
+                .at(Span::new(path, start, end), "no store")
+                .reason(format!(
+                    "A later run is kept in the store its action writes, in the same transaction, until it is due; `{name}` writes no store, itself or through what it calls, and `app.jadpo` names none with `events: {{ store: }}`."
                 ))
                 .next(format!(
                     "Add `events: {{ store: {store} }}` to `application {{ }}` in `app.jadpo`"

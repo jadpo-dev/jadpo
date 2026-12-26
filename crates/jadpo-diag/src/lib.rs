@@ -694,7 +694,7 @@ rules! {
     EVENT_SETTINGS_INVALID: "event.settings_invalid", area 12, Error, Agent,
         "The application's `events:` holds something other than a `store:` that names one of its databases";
     EVENT_STORE_REQUIRED: "event.store_required", area 12, Error, Human,
-        "An action emits an event but writes no database, and the app names no database to keep its events in";
+        "An action emits an event, or asks for a later run, but writes no database, and the app names no database to keep its events in";
     FAILURE_ATTEMPT_INFALLIBLE: "failure.attempt_infallible", area 3, Error, Agent,
         "An `attempt` is on something that can't fail";
     FAILURE_ATTEMPT_REQUIRED: "failure.attempt_required", area 3, Error, Agent,
@@ -812,13 +812,13 @@ rules! {
     INSTALL_YANKED: "install.yanked", area 14, Error, Human,
         "The release you asked for has been yanked, so it can't be newly installed";
     LATER_AFTER_INVALID: "later.after_invalid", area 12, Error, Agent,
-        "`later.run`'s `after:` is written as a duration of zero or less";
+        "A later run's `after:` is written as a duration of zero or less";
     LATER_CONTEXT: "later.context", area 12, Error, Agent,
-        "`later.run` or `later.cancel` is called outside an action";
+        "Code outside an action calls `later.run` or `later.cancel`";
     LATER_NOT_STORABLE: "later.not_storable", area 12, Error, Agent,
         "A value `later.run` saves with its run, an argument of `run:`'s action or its `key:`, has no stored form, such as a request's `Input`";
     LATER_RUN_INVALID: "later.run_invalid", area 12, Error, Agent,
-        "`later.run`'s `run:` isn't one call of an action in the calling action's own domain, or `later.run` is given no `after:` or no `run:`";
+        "A later run's `run:` isn't one call of an action in the calling action's own domain, or `later.run` is given no `after:` or no `run:`";
     LAYOUT_ASSET_UNREFERENCED: "layout.asset_unreferenced", area 1, Error, Agent,
         "A file that isn't Jadpo sits in a code folder, and no declaration uses it";
     LAYOUT_CALL_DIRECTION: "layout.call_direction", area 1, Error, Human,

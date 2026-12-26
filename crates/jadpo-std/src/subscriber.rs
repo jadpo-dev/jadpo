@@ -41,7 +41,7 @@ pub struct EventsPlan {
     pub channels: crate::channel::ChannelsPlan,
     /// Each action a `later.run` runs (area 12, "Running an action later";
     /// chunk SC1): each has a subscriber hearing its [`LaterPlan::event`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub later: Vec<LaterPlan>,
 }
 

@@ -25,19 +25,35 @@ type BoostRequest = Input {
     name: HeaterName
 }
 
+/// One boost of a heater.
+entity HeaterBoost {
+    id: Uuid
+    started_at: Instant {
+        generated: Generated.on_create
+    }
+
+    policy: {
+        create: [Access.authenticated]
+        read: [Access.authenticated]
+    }
+}
+
 action end_boost(request: BoostRequest) -> Unit {}
 
 /// Boosts the heater the request names for an hour.
-action boost(request: BoostRequest) -> Unit {
+action boost(request: BoostRequest) -> HeaterBoost {
     later.run(after: 1h, run: end_boost(request))
+    return HeaterBoost.create {
+        set: {}
+    }
 }
 ```
 
 ```text output
 error: `later.run` can't save `request`
- --> main.jadpo:13:41
+ --> main.jadpo:26:41
    |
-13 |     later.run(after: 1h, run: end_boost(request))
+26 |     later.run(after: 1h, run: end_boost(request))
    |                                         ^^^^^^^ `BoostRequest` has no stored form
   reason: What `later.run` passes `end_boost` is worked out now and saved with the run, as its type's JSON, so the run can start after a crash or a deploy; `request` is `BoostRequest`, an `Input`, the shape a request arrives in, where a record keeps an `Object`.
   next: Pass something an entity field could hold instead, such as the `id` that finds `request` (agent)
@@ -59,8 +75,11 @@ could hold. In `main.jadpo`:
 action end_boost(name: HeaterName) -> Unit {}
 
 /// Boosts the heater the request names for an hour.
-action boost(request: BoostRequest) -> Unit {
+action boost(request: BoostRequest) -> HeaterBoost {
     later.run(after: 1h, run: end_boost(request.name))
+    return HeaterBoost.create {
+        set: {}
+    }
 }
 ```
 
@@ -73,11 +92,27 @@ type BoostRequest = Input {
     name: HeaterName
 }
 
+/// One boost of a heater.
+entity HeaterBoost {
+    id: Uuid
+    started_at: Instant {
+        generated: Generated.on_create
+    }
+
+    policy: {
+        create: [Access.authenticated]
+        read: [Access.authenticated]
+    }
+}
+
 action end_boost(name: HeaterName) -> Unit {}
 
 /// Boosts the heater the request names for an hour.
-action boost(request: BoostRequest) -> Unit {
+action boost(request: BoostRequest) -> HeaterBoost {
     later.run(after: 1h, run: end_boost(request.name))
+    return HeaterBoost.create {
+        set: {}
+    }
 }
 ```
 

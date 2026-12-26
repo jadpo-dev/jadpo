@@ -1,6 +1,6 @@
 # `later.context`
 
-`later.run` or `later.cancel` is called outside an action.
+Code outside an action calls `later.run` or `later.cancel`.
 
 ## Why Jadpo refuses it
 
@@ -16,6 +16,19 @@ one.
 main.jadpo:
 
 ```jadpo check project=e-later-context expect=later.context
+/// One boost of a heater.
+entity HeaterBoost {
+    id: Uuid
+    started_at: Instant {
+        generated: Generated.on_create
+    }
+
+    policy: {
+        create: [Access.authenticated]
+        read: [Access.authenticated]
+    }
+}
+
 action end_boost() -> Unit {}
 
 /// Ends the boost in an hour.
@@ -26,10 +39,10 @@ function plan_end() -> Unit {
 
 ```text output
 error: A function can't call `later.run`
- --> main.jadpo:5:5
-  |
-5 |     later.run(after: 1h, run: end_boost())
-  |     ^^^^^^^^^ outside an action
+ --> main.jadpo:18:5
+   |
+18 |     later.run(after: 1h, run: end_boost())
+   |     ^^^^^^^^^ outside an action
   reason: `later.run` keeps its run in the transaction of the action calling it, to start once that action commits, so only an action calls it.
   next: Call `later.run` in an action (agent)
   rule: later.context
@@ -43,25 +56,46 @@ the fix itself.
 
 ## How to fix it
 
-**If the code asks for work later**, make it an action. In `main.jadpo`:
+**If the code asks for work later**, make it an action that writes the
+record the run is kept beside. In `main.jadpo`:
 
 ```jadpo fragment
 /// Ends the boost in an hour.
-action plan_end() -> Unit {
+action plan_end() -> HeaterBoost {
     later.run(after: 1h, run: end_boost())
+    return HeaterBoost.create {
+        set: {}
+    }
 }
 ```
 
 ```jadpo check project=e-later-context-fix-1 hidden
+/// One boost of a heater.
+entity HeaterBoost {
+    id: Uuid
+    started_at: Instant {
+        generated: Generated.on_create
+    }
+
+    policy: {
+        create: [Access.authenticated]
+        read: [Access.authenticated]
+    }
+}
+
 action end_boost() -> Unit {}
 
 /// Ends the boost in an hour.
-action plan_end() -> Unit {
+action plan_end() -> HeaterBoost {
     later.run(after: 1h, run: end_boost())
+    return HeaterBoost.create {
+        set: {}
+    }
 }
 ```
 
-`end_boost` now runs an hour after `plan_end` commits.
+`end_boost` now runs an hour after `plan_end` commits, its run kept in
+the store `plan_end` writes its `HeaterBoost` to.
 
 ## Related
 

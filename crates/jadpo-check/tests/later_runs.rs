@@ -137,6 +137,20 @@ fn a_later_run_is_one_call_of_an_action_after_a_delay() {
 }
 
 #[test]
+fn a_later_run_from_an_action_writing_no_store_has_nowhere_to_wait() {
+    let idle = r#"use home/entities { Heater }
+use home/actions { end_boost }
+
+/// Asks for the boost to end, writing nothing itself.
+action plan_end(heater_id: Heater.id) -> Unit {
+    later.run(after: 1h, run: end_boost(heater_id))
+}
+"#;
+    let found = rules(&[("domains/home/actions/plan_end.jadpo", idle)]);
+    assert_eq!(found, ["event.store_required"], "{found:?}");
+}
+
+#[test]
 fn a_later_run_reaching_what_the_system_isnt_let_in_to_is_refused() {
     let people = HEATER.replace("update: [Access.system]", "update: [Access.authenticated]");
     let text = boost("later.run(after: 1h, key: heater_id, run: end_boost(heater_id))");
