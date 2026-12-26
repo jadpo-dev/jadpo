@@ -8,6 +8,10 @@ on:
   # "The issue agent").
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue's test of what `main` would become: the pull requests
+  # ahead in the queue merged onto it. Every job runs, so what reaches
+  # `main` passed the whole gate as it will stand there.
+  merge_group:
   workflow_dispatch:
     inputs:
       require-examples:
