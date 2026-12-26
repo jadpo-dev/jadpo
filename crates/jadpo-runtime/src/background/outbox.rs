@@ -416,6 +416,11 @@ impl Events<'_> {
         if event == jadpo_std::erasure::PERSON_ERASED_KEY {
             return crate::erasure::read_payload(payload);
         }
+        // A later run's arguments (area 12, "Running an action later";
+        // chunk SC1).
+        if let Some(read) = crate::later::read(self.plan, &self.json, event, payload) {
+            return read;
+        }
         let number = self
             .numbers
             .iter()

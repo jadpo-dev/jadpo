@@ -2532,7 +2532,7 @@ use sensing/actions { add_sensor, record_measurement }
 test "each hour of the report starts where temporal.bucket does" {
     var sensor: Sensor = add_sensor("Kitchen")
     var first: Measurement = record_measurement(sensor, "2026-12-24T08:05:00Z", 19.5degC)
-    var later: Measurement = record_measurement(sensor, "2026-12-24T08:40:00Z", 20degC)
+    var second: Measurement = record_measurement(sensor, "2026-12-24T08:40:00Z", 20degC)
     var next: Measurement = record_measurement(sensor, "2026-12-24T09:10:00Z", 21degC)
     var hours: List<HourlyTemperature> = hourly_temperatures(sensor.id, "2026-12-24T00:00:00Z")
     assert hours == [
@@ -2548,7 +2548,7 @@ test "each hour of the report starts where temporal.bucket does" {
         }
     ]
     var first_hour: Instant = temporal.bucket(first.sampled_at, every: 1h)
-    assert temporal.bucket(later.sampled_at, every: 1h) == first_hour
+    assert temporal.bucket(second.sampled_at, every: 1h) == first_hour
 }
 ```
 

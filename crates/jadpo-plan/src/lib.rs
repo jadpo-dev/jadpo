@@ -48,6 +48,7 @@ mod emails;
 mod export;
 mod flags;
 mod identity;
+mod later;
 mod mqtt;
 mod outgoing;
 mod policy;
@@ -537,6 +538,8 @@ fn events_plan(
         webhooks: Vec::new(),
         // Set with the routes' subscriptions.
         channels: Default::default(),
+        // Set where the callables' plans are made (chunk SC1).
+        later: Vec::new(),
     }
 }
 
@@ -661,6 +664,7 @@ fn schedules_plan(
     project: Project,
     callable: &dyn Fn(&Key) -> Option<u32>,
     purges: &[PurgePlan],
+    records: &BTreeMap<String, jadpo_std::read::ReadPlan>,
     running: bool,
 ) -> jadpo_std::schedule::SchedulesPlan {
     use jadpo_check::schedules::ScheduleRun;
@@ -684,6 +688,32 @@ fn schedules_plan(
                 // The field key's built-in re-seal (area 15; chunk P9).
                 ScheduleRun::Reseal => jadpo_std::schedule::ScheduleRun::Reseal,
             };
+            // A schedule over records reads them all at every tick (chunk
+            // SC1).
+            let each = match &model.each {
+                Some(each) => Some(Box::new(jadpo_std::schedule::Each {
+                    entity: each.entity.clone(),
+                    read: records.get(&each.entity)?.clone(),
+                    args: each.args.clone(),
+                    tenant: match &each.tenant {
+                        jadpo_check::events::Tenant::Untenanted => {
+                            jadpo_std::subscriber::TenantFrom::Untenanted
+                        }
+                        jadpo_check::events::Tenant::Field(field) => {
+                            jadpo_std::subscriber::TenantFrom::Field(field.clone())
+                        }
+                        jadpo_check::events::Tenant::None => {
+                            jadpo_std::subscriber::TenantFrom::Nowhere
+                        }
+                    },
+                })),
+                None => None,
+            };
+            let tick_ms = match (&model.calendar, &each) {
+                (_, Some(_)) => Some(jadpo_std::schedule::MINUTE_MS),
+                (Some(calendar), None) => Some(calendar.tick_ms()),
+                (None, None) => None,
+            };
             Some(SchedulePlan {
                 key: model.key.as_str().to_string(),
                 name: model.name.clone(),
@@ -691,6 +721,9 @@ fn schedules_plan(
                 run,
                 file: model.path.clone(),
                 line: model.line,
+                calendar: model.calendar.clone(),
+                each,
+                tick_ms,
             })
         })
         .collect();
@@ -1056,6 +1089,18 @@ impl Plan {
             &json_types,
             &redeemed,
         ));
+        // Every record of each entity a schedule reads its times from
+        // (chunk SC1).
+        let record_reads = queries::every_record_plans(
+            db,
+            project,
+            &mut types,
+            &json_types,
+            &jadpo_check::schedules::schedules(db, project)
+                .iter()
+                .filter_map(|model| model.each.as_ref().map(|each| each.entity.clone()))
+                .collect(),
+        );
         let channel_plans = queries::channel_plans(db, project, &mut types, &json_types);
         let cached = caches::cached_queries(db, project, pruning, &queries, &types, &json_types);
         let query_ids: HashMap<Key, u32> = queries
@@ -1294,6 +1339,16 @@ impl Plan {
         // the level its batches begin their transactions at, repeatable
         // read when an action it calls loads a record (area 12).
         let (batches, batch_numbers) = batches::plans(db, project, &graph, &queries, batch_sites);
+        // Each action a `later.run` runs, delivered as a subscriber's
+        // action is (chunk SC1).
+        let (later_subscribers, later_plans) = later::plan(
+            db,
+            project,
+            &graph,
+            &callable_number,
+            &mut json_types,
+            pruning.is_none_or(|pruning| pruning.runs().subscribers),
+        );
         let events = event_jsons(&graph, used.as_ref(), &mut json_types);
         let migration_json = backfills::migration_json(
             db,
@@ -1370,6 +1425,9 @@ impl Plan {
             &setting_number,
             running,
         );
+        events.subscribers.extend(later_subscribers);
+        events.subscribers.sort_by(|a, b| a.key.cmp(&b.key));
+        events.later = later_plans;
         // What each webhooks entity's operations run, which a deployable
         // serving its routes needs whether or not it delivers (chunks C1b
         // and C1c).
@@ -1392,6 +1450,7 @@ impl Plan {
             project,
             &callable_number,
             &purges,
+            &record_reads,
             pruning.is_none_or(|pruning| pruning.runs().schedules),
         );
         let build = graph.digest();

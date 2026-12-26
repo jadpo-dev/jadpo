@@ -931,6 +931,21 @@ pub fn channel_send(cx: &mut Ctx<'_>, p: &Program, key: &str, values: &[Value], 
     effect(cx, p, Effect::Send { channel: key }, values, at)
 }
 
+/// `later.run` at site `at` of the action whose runs are kept under event
+/// key `event`, given the delay, the key when `key` numbers its type, then
+/// the action's arguments; or `later.cancel`, with no event, given the key
+/// (area 12, "Running an action later"; chunk SC1).
+pub fn later(
+    cx: &mut Ctx<'_>,
+    p: &Program,
+    event: Option<&str>,
+    key: Option<u32>,
+    values: &[Value],
+    at: u32,
+) -> Ran {
+    effect(cx, p, Effect::Later { event, key }, values, at)
+}
+
 /// `assert sent` at site `at` in a test (area 12, "Channels in tests").
 pub fn channel_sent(cx: &mut Ctx<'_>, p: &Program, key: &str, values: &[Value], at: u32) -> Ran {
     effect(cx, p, Effect::Sent { channel: key }, values, at)
@@ -1289,6 +1304,17 @@ pub fn advance(cx: &mut Ctx<'_>, by: Value, at: u32) -> Ran {
 /// nothing.
 #[cfg(feature = "testing")]
 pub async fn schedule(cx: &mut Ctx<'_>, p: &Program, action: u32, at: u32, caught: bool) -> Ran {
+    // Over records, once for each record, in the order of their ids, as
+    // the system limited to its tenant (chunk SC1).
+    if let Some(calls) = crate::schedules::test_records(cx, action, at).await {
+        for (args, as_record) in calls.map_err(Stop::Fault)? {
+            let saved = crate::schedules::test_run_as(cx, as_record);
+            let ran = invoke(cx, p, action, args, at, caught).await;
+            crate::schedules::test_run_ended(cx, saved);
+            ran?;
+        }
+        return Ok(Value::Unit);
+    }
     let saved = crate::schedules::test_run(cx);
     let ran = invoke(cx, p, action, Vec::new(), at, caught).await;
     crate::schedules::test_run_ended(cx, saved);

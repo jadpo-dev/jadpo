@@ -677,6 +677,15 @@ pub enum Callee {
     ChannelSent {
         channel: Key,
     },
+    /// `later.run(after:, key:, run: <action>(...))` (area 12, "Running an
+    /// action later"; chunk SC1), by the action it runs: its values the
+    /// delay, the key when `keyed`, then the action's arguments, kept once
+    /// the asking action commits. `later.cancel(key)` has no action, and its
+    /// one value is the key.
+    Later {
+        action: Option<Key>,
+        keyed: bool,
+    },
     /// `schedule.run()` in a test (area 13, "Kinds of test"; chunk 6.2c):
     /// the schedule run once at the test's clock, its action called with
     /// nothing as the system with no tenant.
@@ -795,6 +804,7 @@ impl Callee {
             Callee::Schedule { schedule, .. } => Some(schedule),
             Callee::ChannelSend { channel } | Callee::ChannelSent { channel } => Some(channel),
             Callee::PackageAction { action, .. } => Some(action),
+            Callee::Later { action, .. } => action.as_ref(),
             Callee::Std(_)
             | Callee::Construct(_)
             | Callee::Caller(_)
