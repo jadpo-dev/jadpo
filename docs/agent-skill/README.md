@@ -33,7 +33,7 @@ Code you can also run it as `/jadpo:jadpo`.
 ## What it does
 
 The plugin is one file of instructions,
-[skills/jadpo/SKILL.md](skills/jadpo/SKILL.md), and the same file serves
+[skills/jadpo/SKILL.md](https://github.com/jadpo-dev/jadpo/blob/main/docs/agent-skill/skills/jadpo/SKILL.md), and the same file serves
 both tools. It runs no code of its own and sends nothing anywhere. It
 tells the agent to:
 
