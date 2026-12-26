@@ -45,6 +45,13 @@ ROOT = Path(__file__).resolve().parents[1]
 WASM = 'wasm32-unknown-unknown'
 # The CI jobs a step belongs to (.github/workflows/validation.yml).
 GROUPS = ('lint', 'docs', 'tests', 'live', 'compiled', 'deployables', 'wasm32', 'release')
+# The groups that spend their time running the compiler, rather than
+# compiling what it wrote. When a run has one of them, the gate builds its
+# test binaries and `jadpo` optimised a little: the build costs more, and
+# each project checked costs a fraction of what it did. Debug assertions and
+# overflow checks stay on, as the dev profile has them.
+OPTIMISED_GROUPS = {'docs', 'tests', 'live', 'release'}
+OPTIMISED = {'CARGO_PROFILE_DEV_OPT_LEVEL': '1'}
 # Each test binary is a process of its own and runs its tests on threads;
 # this many run at once.
 JOBS = os.cpu_count() or 4
@@ -556,7 +563,7 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # teaching examples. It builds in the gate's build folder, so it
         # runs after everything else, by itself.
         checks.append(Step('the next release rehearsed: --locked build, docs and examples', 'release',
-                           [python, 'tools/release/rehearsal.py'], alone=True, show=True))
+                           [python, 'tools/release/rehearsal.py'], alone=True, show=True, env=dict(OPTIMISED)))
         # The Matter trust store a release carries (area 11, "The trust
         # store") was read from the CSA's ledger at most 30 days ago. It
         # reads nothing from the network; it fails only on release-please's
@@ -647,12 +654,12 @@ def run(command: list[str], env: dict[str, str] | None = None, cwd: Path | str =
 SERVER_BIN = 'jadpo-test-server'
 
 
-def build_tests(packages: list[str] | None = None) -> tuple[bool, str, list[TestBinary], dict[str, str]]:
+def build_tests(packages: list[str] | None = None, env: dict[str, str] | None = None) -> tuple[bool, str, list[TestBinary], dict[str, str]]:
     """`cargo test --no-run` over the workspace, or over `packages` alone:
     every test binary, and `jadpo` and jadpo-test-server beside them, built
     once with one set of features."""
     chosen = ['--workspace'] if packages is None else [arg for package in packages for arg in ('-p', package)]
-    return built(['cargo', 'test', '--locked', *chosen, '--no-run'])
+    return built(['cargo', 'test', '--locked', *chosen, '--no-run'], env)
 
 
 def packages_for(chosen: list[Step], server: bool) -> list[str] | None:
@@ -670,13 +677,14 @@ def packages_for(chosen: list[Step], server: bool) -> list[str] | None:
     return sorted(packages)
 
 
-def built(command: list[str]) -> tuple[bool, str, list[TestBinary], dict[str, str]]:
+def built(command: list[str], env: dict[str, str] | None = None) -> tuple[bool, str, list[TestBinary], dict[str, str]]:
     """Runs a cargo build: whether it passed, its diagnostics, and the test
     binaries and tools it built, where cargo says it put them (so
     CARGO_TARGET_DIR is honoured)."""
     process = subprocess.run(
         [*command, '--message-format=json-render-diagnostics'],
-        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors='replace')
+        cwd=ROOT, env={**os.environ, **(env or {})}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, errors='replace')
     binaries, tools = [], {}
     for line in process.stdout.splitlines():
         try:
@@ -696,10 +704,10 @@ def built(command: list[str]) -> tuple[bool, str, list[TestBinary], dict[str, st
     return process.returncode == 0, process.stderr, binaries, tools
 
 
-def build_tools() -> tuple[bool, str, dict[str, str]]:
+def build_tools(env: dict[str, str] | None = None) -> tuple[bool, str, dict[str, str]]:
     """Only `jadpo` and jadpo-test-server, for a run that needs no test
     binaries (CI's docs job)."""
-    ok, output, _, tools = built(['cargo', 'build', '--locked', '-p', 'jadpo-cli', '-p', 'jadpo-test', '--bins'])
+    ok, output, _, tools = built(['cargo', 'build', '--locked', '-p', 'jadpo-cli', '-p', 'jadpo-test', '--bins'], env)
     return ok, output, tools
 
 
@@ -974,20 +982,21 @@ def main() -> int:
     binaries: list[TestBinary] = []
     tools: dict[str, str] = {}
     built: Step | None = None
+    optimised = OPTIMISED if any(step.group in OPTIMISED_GROUPS for step in chosen) else {}
     begun = time.monotonic()
     if any(step.tests for step in chosen):
         # The workspace, or only what the steps chosen need.
         packages = packages_for(chosen, server=not os.environ.get('JADPO_TEST_DATABASE_URL', '').strip())
         built = Step('build the workspace and its tests' if packages is None
                      else f'build the tests of {", ".join(packages)}', 'tests')
-        built.ok, built.output, binaries, tools = build_tests(packages)
+        built.ok, built.output, binaries, tools = build_tests(packages, optimised)
         if not built.ok and 'jadpo' not in tools and any(step.jadpo for step in chosen):
             # The tests don't build, but the pages and examples may still
             # check with jadpo itself.
-            tools = build_tools()[2]
+            tools = build_tools(optimised)[2]
     elif any(step.jadpo for step in chosen):
         built = Step('build jadpo', 'docs')
-        built.ok, built.output, tools = build_tools()
+        built.ok, built.output, tools = build_tools(optimised)
     if built:
         built.seconds = time.monotonic() - begun
         report.finished(built)
