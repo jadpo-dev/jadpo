@@ -1904,6 +1904,84 @@ impl Planner<'_> {
         })
     }
 
+    /// Every record of `entity`, read as the system (area 12, "At times
+    /// kept in records"; chunk SC1): what a schedule over its records reads
+    /// at each tick, in the order of their `id`s, at most [`EVERY_MOST`],
+    /// finding more being the fault `too_many_records`. The checker holds
+    /// the entity's `read:` to naming `Access.system`, so the statement
+    /// passes every grant.
+    pub fn every_record(&mut self, entity: &EntityModel) -> Option<ReadPlan> {
+        if entity.redis {
+            return None;
+        }
+        let store = entity.store.clone()?;
+        let id = field(entity, "id")?.column.clone();
+        let mut columns = Columns::default();
+        let mut fields = Vec::new();
+        for field in &entity.fields {
+            let kind = self.column(entity, field)?;
+            let at = columns.add(&field.name, kind);
+            fields.push((field.name.clone(), Field::Column(at)));
+        }
+        let sensitive = self.sensitive_read(entity, &mut columns, false);
+        let mut statement = Statement::default();
+        let conditions = self.access(&mut statement, entity, Reach::Read)?;
+        let finish = |sql: &mut String| {
+            text::order_by(
+                sql,
+                &[Order {
+                    column: &id,
+                    collate: false,
+                    descending: false,
+                    nullable: false,
+                    codes: None,
+                }],
+                "",
+            );
+            text::limit(sql, &(EVERY_MOST + 1).to_string(), "");
+        };
+        let (sql, unpoliced, permitted) = granted(
+            &borns(entity, &columns.names),
+            entity,
+            conditions,
+            jadpo_sql::policy::ANYONE.to_string(),
+            &finish,
+        );
+        let held = self.rules_held(entity, &columns.names, &columns.kinds);
+        let versions = versions(entity, &columns.names);
+        Some(ReadPlan {
+            store,
+            settings: Vec::new(),
+            cardinality: Cardinality::List,
+            select: Select {
+                sql,
+                unpoliced,
+                permitted,
+                params: statement.params,
+                columns: columns.kinds,
+                rules: self.read_checks(&held),
+                held,
+                record: Record {
+                    ty: entity.name.clone(),
+                    fields,
+                },
+                includes: Vec::new(),
+                versions,
+                sensitive,
+            },
+            page: None,
+            missing: None,
+            recheck: None,
+            layer: false,
+            decided: None,
+            gate: None,
+            redis: None,
+            every: Some(EVERY_MOST),
+            engine: None,
+            writes: false,
+        })
+    }
+
     /// `<Entity>.redeem(token)` of an invitation entity (area 9, "Joining
     /// by an invitation"; chunk F3), run as a query is, numbered by
     /// [`redeem_key`]: one `DELETE` of the record whose token's digest is
@@ -2263,6 +2341,42 @@ pub(crate) fn lookup_plans(
     wanted
         .iter()
         .filter_map(|(entity, field)| planner.lookup(model.entity(entity)?, field))
+        .collect()
+}
+
+/// Every record of each entity in `wanted`, as a schedule over its records
+/// reads them (area 12, "At times kept in records"; chunk SC1), by the
+/// entity's name.
+pub(crate) fn every_record_plans(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    types: &mut Types,
+    json: &RefCell<Vec<TypeRef>>,
+    wanted: &std::collections::BTreeSet<String>,
+) -> std::collections::BTreeMap<String, ReadPlan> {
+    let model = jadpo_check::data::data_model(db, project);
+    let lookup = Lookup::new(db, project);
+    let access = jadpo_check::policy::access(db, project);
+    let mut planner = Planner {
+        model,
+        lookup: &lookup,
+        types,
+        access,
+        action: None,
+        json,
+        sign_in: Default::default(),
+        provider_keys: Default::default(),
+        retired: Default::default(),
+        flag_stores: Default::default(),
+        granting_entities: Default::default(),
+        apart: Default::default(),
+    };
+    wanted
+        .iter()
+        .filter_map(|entity| {
+            let read = planner.every_record(model.entity(entity)?)?;
+            Some((entity.clone(), read))
+        })
         .collect()
 }
 

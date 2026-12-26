@@ -1391,6 +1391,7 @@ fn two_instances_ticking_raise_an_alert_once_on_its_stack() {
         key: "schedule bell_check".into(),
         name: "bell_check".into(),
         every_ms: 60 * MINUTE as u64,
+        per_record: false,
     };
     let now = T0 + 300 * MINUTE + 20_000;
     let why = runtime
@@ -1681,6 +1682,7 @@ fn a_run_on_a_deployment_is_requested_and_the_apps_own_tick_runs_it_on_its_stack
         key: "schedule chore_census".into(),
         name: "chore_census".into(),
         every_ms: 15 * MINUTE as u64,
+        per_record: false,
     };
     let first = runtime.block_on(async {
         host.rows(

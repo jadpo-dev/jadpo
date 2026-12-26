@@ -1,6 +1,6 @@
 # `schedule.run_invalid`
 
-A schedule's `run:` isn't a call, with no arguments, of an action in the schedule's own domain.
+A schedule's `run:` isn't a call of an action in the schedule's own domain, with no arguments, or, over records, with the record or fields read through it.
 
 ## Why Jadpo refuses it
 

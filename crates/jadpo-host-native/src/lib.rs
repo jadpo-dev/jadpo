@@ -73,6 +73,12 @@ pub mod fetch;
 pub mod files;
 pub mod http;
 mod instance;
+#[cfg(feature = "matter")]
+pub mod matter;
+/// What a deployable whose plan doesn't reach Matter has in the Matter
+/// controller's place: nothing, and a start refused if the plan does.
+#[cfg(not(feature = "matter"))]
+#[path = "matter_absent.rs"]
 pub mod matter;
 pub mod services;
 mod signals;

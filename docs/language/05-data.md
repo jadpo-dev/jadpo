@@ -820,8 +820,8 @@ test "a booking moved to end before it starts is refused" {
         ends: "2026-03-02T10:00:00Z"
     }
     assert move_end(booking.id, "2026-03-02T08:00:00Z") fails BookingBackwards
-    var later: Booking = attempt move_end(booking.id, "2026-03-02T11:00:00Z")
-    assert later.ends == "2026-03-02T11:00:00Z"
+    var moved: Booking = attempt move_end(booking.id, "2026-03-02T11:00:00Z")
+    assert moved.ends == "2026-03-02T11:00:00Z"
 }
 ```
 

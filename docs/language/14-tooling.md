@@ -1730,7 +1730,9 @@ gives the run up ([Several changing calls through a package](11-integrations.md#
 ### `jadpo schedules`
 
 Takes `--json`. Alone, it shows a table of each schedule's last run and
-next due time, or `‖ paused`, the alerts that hold, and a footer. Each
+next due time, or `‖ paused`, the alerts that hold, and a footer. A
+schedule over records has no one next due time, so it shows `per
+record`, and `run` runs it for every record. Each
 entity's built-in purge schedule is listed too, as `Member.purge`, its
 runs showing the records they purged ([Watching
 schedules](12-jobs-and-events.md#watching-schedules)).

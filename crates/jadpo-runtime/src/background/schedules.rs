@@ -76,6 +76,7 @@
 mod cleanup_tests;
 pub(crate) mod housekeeping;
 use housekeeping::run as housekeeping;
+pub(crate) mod records;
 pub mod watch;
 pub mod why;
 
@@ -677,14 +678,14 @@ pub use jadpo_std::schedule::QUEUE_TICK_MS;
 
 /// The state of a schedule's row, as a tick reads it.
 #[derive(Clone, Copy, Debug)]
-struct State {
-    every_ms: i64,
-    next_run_at: i64,
-    paused: bool,
-    lease_until: Option<i64>,
-    run: Option<[u8; 16]>,
+pub(crate) struct State {
+    pub(crate) every_ms: i64,
+    pub(crate) next_run_at: i64,
+    pub(crate) paused: bool,
+    pub(crate) lease_until: Option<i64>,
+    pub(crate) run: Option<[u8; 16]>,
     /// The run an operator asked for, still waiting for a tick.
-    requested: Option<[u8; 16]>,
+    pub(crate) requested: Option<[u8; 16]>,
 }
 
 /// Records the tick on every schedule's row, making the rows it lacks,
@@ -712,7 +713,7 @@ async fn due<'p>(
     let first: Vec<SqlValue> = plan
         .schedules
         .iter()
-        .map(|schedule| micros(now.saturating_add(every_of(schedule))))
+        .map(|schedule| micros(first_due(schedule, now)))
         .collect();
     database
         .query_once(
@@ -736,7 +737,26 @@ async fn due<'p>(
             continue;
         };
         let every = every_of(schedule);
-        if state.every_ms != every {
+        // A schedule at a time of day, or over records, moves to its
+        // times as they now are: a changed `at:`, `on:` or `zone:` takes
+        // effect for its next run (chunk SC1).
+        if let Some(want) = records::retimed(schedule, &state, now) {
+            let moved = database
+                .query_once(
+                    records::RETIME,
+                    &[
+                        SqlValue::Text(schedule.key.clone()),
+                        SqlValue::Int8(every),
+                        micros(want),
+                        micros(state.next_run_at),
+                    ],
+                )
+                .await?;
+            if !moved.is_empty() {
+                state.next_run_at = want;
+                state.every_ms = every;
+            }
+        } else if schedule.calendar.is_none() && state.every_ms != every {
             let moved = database
                 .query_once(
                     REGRID,
@@ -761,6 +781,21 @@ async fn due<'p>(
 
 fn every_of(schedule: &SchedulePlan) -> i64 {
     i64::try_from(schedule.every_ms).unwrap_or(i64::MAX).max(1)
+}
+
+/// When `schedule` is first due, the first tick to see it coming at
+/// `now`: one `every:` later; at its `at:`'s first time after `now`; or,
+/// over records, `now`, the time its records' runs are covered up to
+/// (chunk SC1).
+fn first_due(schedule: &SchedulePlan, now: i64) -> i64 {
+    if schedule.each.is_some() {
+        return now;
+    }
+    schedule
+        .calendar
+        .as_ref()
+        .and_then(|calendar| records::next_at(calendar, None, now))
+        .unwrap_or_else(|| now.saturating_add(every_of(schedule)))
 }
 
 fn read_state(row: &[SqlValue]) -> Option<State> {
@@ -809,6 +844,9 @@ async fn take(
     state: State,
     now: i64,
 ) -> Vec<(Due, Vec<Deferred>)> {
+    if let Some(each) = &schedule.each {
+        return records::take(executor, host, budget, store, schedule, each, state, now).await;
+    }
     let mut out = Vec::new();
     let mut free = !state.lease_until.is_some_and(|until| until > now);
     if state.next_run_at <= now {
@@ -882,7 +920,13 @@ async fn take_due(
     let database = host.database(store)?;
     let key = SqlValue::Text(schedule.key.clone());
     let due_slot = state.next_run_at;
-    let next = next_due(due_slot, state.every_ms, now);
+    // A schedule at a time of day runs next at its first time after this
+    // run's, whatever it missed (chunk SC1).
+    let next = schedule
+        .calendar
+        .as_ref()
+        .and_then(|calendar| records::next_at(calendar, None, now))
+        .unwrap_or_else(|| next_due(due_slot, state.every_ms, now));
     let env = Env {
         seed: None,
         clock: Clock::fixed(now),
@@ -976,6 +1020,55 @@ pub fn test_run_ended(ctx: &mut Ctx<'_>, saved: TestRun) {
     ctx.restore_runner(saved.0);
 }
 
+/// The calls a test's `.run()` of a schedule over records makes, when the
+/// schedule whose action is `action` runs over records (area 13, "Kinds
+/// of test"; chunk SC1): one for each record, in the order of their ids,
+/// each with its arguments and as the system limited to its record's
+/// tenant, read at the test's clock. `None` for any other schedule; a
+/// fault at site `at` when the records can't be read.
+pub async fn test_records(
+    ctx: &mut Ctx<'_>,
+    action: u32,
+    at: u32,
+) -> Option<Result<Vec<(Vec<jadpo_value::Value>, TestRun)>, Box<crate::Fault>>> {
+    let executor = ctx.executor()?;
+    let schedule = executor
+        .plan()
+        .schedules()?
+        .schedules
+        .iter()
+        .find(|schedule| schedule.each.is_some() && schedule.run == ScheduleRun::Action(action))?;
+    let each = schedule.each.as_ref()?;
+    let saved = ctx.runner();
+    let read = records::read(executor, ctx, each).await;
+    ctx.restore_runner(saved);
+    let records = match read {
+        Ok(records) => records,
+        Err(code) => {
+            return Some(Err(ctx.fault(
+                FaultKind::Defect(format!("a schedule's records couldn't be read (`{code}`)")),
+                at,
+            )));
+        }
+    };
+    Some(Ok(records
+        .iter()
+        .filter_map(|record| records::job(schedule, each, record))
+        .map(|job| (job.args, TestRun((None, Some(job.system), false))))
+        .collect()))
+}
+
+/// Makes `ctx` run as `as_record` says, for one record's call in a test's
+/// `.run()` of a schedule over records ([`test_records`]): who ran it
+/// before, for [`test_run_ended`] to put back.
+pub fn test_run_as(ctx: &mut Ctx<'_>, as_record: TestRun) -> TestRun {
+    let saved = ctx.runner();
+    if let (_, Some(system), _) = as_record.0 {
+        ctx.become_system(system);
+    }
+    TestRun(saved)
+}
+
 /// A schedule's state row as a run leases it ([`crate::lease`]; chunk
 /// 6.7): taken for run `run` as `take` says, and given back once the run
 /// has ended, keeping `succeeded`, the start of a run that succeeded, as
@@ -1064,7 +1157,7 @@ pub(crate) async fn run_claimed(
     database: &dyn crate::Database,
     schedule: &SchedulePlan,
     claimed: Claimed,
-    mut ctx: Ctx<'_>,
+    ctx: Ctx<'_>,
     now: i64,
 ) -> (Due, Vec<Deferred>) {
     let Claimed {
@@ -1073,28 +1166,94 @@ pub(crate) async fn run_claimed(
         lost,
         reason,
     } = claimed;
+    lost_run(database, &schedule.key, lost, now).await;
+    let one = One {
+        run: lease.run,
+        due_slot,
+        reason,
+        job: None,
+    };
+    let (due, left) = run_one(executor, budget, database, schedule, one, ctx, now).await;
+    lease.succeeded = match &due.ran {
+        Ran::Succeeded { .. } => Some(now),
+        _ => None,
+    };
+    crate::lease::release(database, &lease, now).await;
+    (due, left)
+}
+
+/// Records as lost with its worker the run `lost` names, which held
+/// schedule `key`'s lease before and never ended, at the lease's end; for
+/// a schedule over records, every run of it still recorded as running,
+/// since one lease covers its records' runs (chunk SC1).
+pub(crate) async fn lost_run(
+    database: &dyn crate::Database,
+    key: &str,
+    lost: Option<([u8; 16], Option<i64>)>,
+    now: i64,
+) {
+    let Some((lost, lease_until)) = lost else {
+        return;
+    };
+    let ended_at = lease_until.unwrap_or(now).min(now);
+    let _ = database
+        .query_once(
+            ENDED,
+            &[
+                SqlValue::Uuid(lost),
+                micros(ended_at),
+                SqlValue::Text(FAILED.into()),
+                failure_json("lease_expired", None),
+                SqlValue::Null(SqlType::Int4),
+                SqlValue::Null(SqlType::Int4),
+                SqlValue::Null(SqlType::Int4),
+            ],
+        )
+        .await;
+    let _ = database
+        .query_once(
+            records::LOST,
+            &[
+                SqlValue::Text(key.to_string()),
+                micros(ended_at),
+                failure_json("lease_expired", None),
+            ],
+        )
+        .await;
+}
+
+/// One run of a schedule under a lease already taken: its record's id,
+/// the due time it runs for, the reason its record gives, and, for one
+/// record of a schedule over records, its action's call; `None` for the
+/// schedule's own `run:` (chunk SC1).
+pub(crate) struct One {
+    pub run: [u8; 16],
+    pub due_slot: i64,
+    pub reason: Option<&'static str>,
+    pub job: Option<Job>,
+}
+
+/// Runs `one` of `schedule` at `now` within `budget`: its record written
+/// as running, its work run in a new trace, then its record ended, with
+/// its telemetry. How it went and the work it left; the lease stays as it
+/// is.
+async fn run_one(
+    executor: &dyn Executor,
+    budget: &Budget<'_>,
+    database: &dyn crate::Database,
+    schedule: &SchedulePlan,
+    one: One,
+    mut ctx: Ctx<'_>,
+    now: i64,
+) -> (Due, Vec<Deferred>) {
+    let One {
+        run,
+        due_slot,
+        reason,
+        job,
+    } = one;
     let host = budget.host();
-    let run = lease.run;
     let key = SqlValue::Text(schedule.key.clone());
-    // A run that held the lease before and never ended was lost with its
-    // worker: its record says so.
-    if let Some((lost, lease_until)) = lost {
-        let ended_at = lease_until.unwrap_or(now).min(now);
-        let _ = database
-            .query_once(
-                ENDED,
-                &[
-                    SqlValue::Uuid(lost),
-                    micros(ended_at),
-                    SqlValue::Text(FAILED.into()),
-                    failure_json("lease_expired", None),
-                    SqlValue::Null(SqlType::Int4),
-                    SqlValue::Null(SqlType::Int4),
-                    SqlValue::Null(SqlType::Int4),
-                ],
-            )
-            .await;
-    }
     let began = host.monotonic_ms();
     let trace = ctx.new_trace();
     let _ = database
@@ -1119,13 +1278,24 @@ pub(crate) async fn run_claimed(
     ctx.set_trace(Some(trace));
     let seen_from = ctx.timeline_seen();
     let spans_from = ctx.spans().len();
-    let (ran, purged) = match &schedule.run {
-        ScheduleRun::Action(callable) => (
-            run_action(executor, budget, &mut ctx, *callable).await,
+    let (ran, purged) = match (&schedule.run, job) {
+        (_, Some(job)) => (run_action(executor, budget, &mut ctx, job).await, None),
+        (ScheduleRun::Action(callable), None) => (
+            run_action(
+                executor,
+                budget,
+                &mut ctx,
+                Job {
+                    callable: *callable,
+                    args: Vec::new(),
+                    system: System { tenant: None },
+                },
+            )
+            .await,
             None,
         ),
-        ScheduleRun::Purge(entity) => run_purge(executor, budget, entity, now).await,
-        ScheduleRun::Reseal => {
+        (ScheduleRun::Purge(entity), None) => run_purge(executor, budget, entity, now).await,
+        (ScheduleRun::Reseal, None) => {
             let (ran, moved) = run_reseal(executor, budget).await;
             (
                 ran,
@@ -1229,11 +1399,6 @@ pub(crate) async fn run_claimed(
         };
         telemetry.ran(host, &invocation);
     }
-    lease.succeeded = match &ran {
-        Ran::Succeeded { .. } => Some(now),
-        _ => None,
-    };
-    crate::lease::release(database, &lease, now).await;
     (
         Due {
             schedule: schedule.key.clone(),
@@ -1287,21 +1452,17 @@ fn watched_run(
     }
 }
 
-/// A schedule's action, called with nothing as the system with no tenant
-/// in `ctx`, within `budget` as the runner runs any action: how it went.
-/// One its limit or its host's shutdown stopped ran out of time
+/// A schedule's action as `job` calls it, with nothing as the system with
+/// no tenant, or a record's as the system limited to its tenant (chunk
+/// SC1), in `ctx`, within `budget` as the runner runs any action: how it
+/// went. One its limit or its host's shutdown stopped ran out of time
 /// (`deadline_exceeded`), nothing it did kept.
 async fn run_action(
     executor: &dyn Executor,
     budget: &Budget<'_>,
     ctx: &mut Ctx<'_>,
-    callable: u32,
+    job: Job,
 ) -> Ran {
-    let job = Job {
-        callable,
-        args: Vec::new(),
-        system: System { tenant: None },
-    };
     let outcome = match runner::within_budget(executor, ctx, budget, job).await {
         Ok(outcome) => outcome,
         Err(_) => Outcome::Fault(ctx.fault(FaultKind::DeadlineExceeded, Frame::ENTRY)),
@@ -1765,6 +1926,9 @@ mod tests {
                     run: ScheduleRun::Action(0),
                     file: String::new(),
                     line: 1,
+                    calendar: None,
+                    each: None,
+                    tick_ms: None,
                 })
                 .collect(),
             store: Some("main".into()),
