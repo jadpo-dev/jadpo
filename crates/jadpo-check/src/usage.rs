@@ -139,7 +139,10 @@ pub fn mentions(db: &dyn Db, project: Project, file: File) -> Mentions {
                 | Callee::Query(key)
                 | Callee::Fixture(key)
                 | Callee::PackageAction { action: key, .. }
-                | Callee::Schedule { schedule: key, .. } => {
+                | Callee::Schedule { schedule: key, .. }
+                | Callee::Later {
+                    action: Some(key), ..
+                } => {
                     found.names.insert(host_of(key));
                 }
                 Callee::Object(key)
@@ -154,6 +157,7 @@ pub fn mentions(db: &dyn Db, project: Project, file: File) -> Mentions {
                     found.names.extend(ty.keys().into_iter().map(host_of));
                 }
                 Callee::Std(_)
+                | Callee::Later { action: None, .. }
                 | Callee::Caller(_)
                 | Callee::Session(_)
                 | Callee::Batch(_)

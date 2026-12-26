@@ -82,6 +82,10 @@ pub(crate) struct Boundary {
     /// several stores: kept as its events are, in the store its
     /// transaction is in as it commits (area 12, "Cancelling"; chunk J2).
     cancels: Vec<[u8; 16]>,
+    /// The later runs it asked for and withdrew, in order, written in the
+    /// store its events are kept in as it commits (area 12, "Running an
+    /// action later"; chunk SC1).
+    laters: Vec<crate::later::Later>,
     /// The keyed batch runs it started in a store that holds its writes
     /// for its commit (D1), each by its store, batch, tenant and key: what
     /// a later start with the same key finds, its insert not yet sent
@@ -415,6 +419,12 @@ impl Boundary {
     /// Keeps a cancel of run `id` for its commit ([`seal`]).
     pub(crate) fn cancel(&mut self, id: [u8; 16]) {
         self.cancels.push(id);
+    }
+
+    /// Keeps a later run asked for or withdrawn for its commit (chunk
+    /// SC1).
+    pub(crate) fn later(&mut self, later: crate::later::Later) {
+        self.laters.push(later);
     }
 
     /// The run it started with `keyed`'s key, its insert held for its
@@ -1220,6 +1230,22 @@ pub(crate) async fn seal(ctx: &mut Ctx<'_>, outbox: Option<&str>) -> Result<(), 
                 .await?;
         }
     }
+    // The later runs it asked for and withdrew, beside its events (chunk
+    // SC1).
+    let laters = ctx
+        .boundary_mut()
+        .map(|boundary| std::mem::take(&mut boundary.laters))
+        .unwrap_or_default();
+    if !laters.is_empty() {
+        let open = ctx.boundary().and_then(|boundary| boundary.store.clone());
+        let Some(store) = open.or_else(|| outbox.map(str::to_string)) else {
+            return Err(StoreError::Fault(
+                "an action asked for a later run with no store to keep it in".into(),
+            ));
+        };
+        let now = crate::steps::wall(ctx);
+        crate::later::write(ctx, laters, &store, now).await?;
+    }
     // The store the transaction is in now, the outbox's when only it
     // began one.
     let open = ctx.boundary().and_then(|boundary| boundary.store.clone());
@@ -1339,6 +1365,7 @@ pub(crate) struct Undo {
     emitted: usize,
     sent: usize,
     cancelled: usize,
+    later: usize,
     started: usize,
     session: Option<SessionEffect>,
     issued: bool,
@@ -1359,6 +1386,7 @@ impl Undo {
                 emitted: boundary.outbox.len(),
                 sent: boundary.sends.len(),
                 cancelled: boundary.cancels.len(),
+                later: boundary.laters.len(),
                 started: boundary.started.len(),
                 session: boundary.session.clone(),
                 issued: boundary.issued,
@@ -1372,6 +1400,7 @@ impl Undo {
                 emitted: 0,
                 sent: 0,
                 cancelled: 0,
+                later: 0,
                 started: 0,
                 session: None,
                 issued: false,
@@ -1424,6 +1453,7 @@ impl Undo {
             boundary.outbox.truncate(self.emitted);
             boundary.sends.truncate(self.sent);
             boundary.cancels.truncate(self.cancelled);
+            boundary.laters.truncate(self.later);
             boundary.started.truncate(self.started);
             boundary.session = self.session;
             boundary.issued = self.issued;

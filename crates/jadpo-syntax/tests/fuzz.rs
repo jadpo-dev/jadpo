@@ -113,6 +113,16 @@ fn fixing_a_habit_after_use_keeps_the_file_checkable() {
     check("seed {\n\nuse ||notes\n    notes.add_note(\"Buy milk\")\n}\n");
 }
 
+/// An inline function in another language's form, on the line after an
+/// argument with no `,`, keeps the missing `,`'s error: fixing the arrow
+/// alone leaves a file that isn't whole (found by the seeded fuzz).
+#[test]
+fn an_arrow_function_after_a_missing_comma_keeps_its_error() {
+    check(
+        "function titles(todos: List<Todo>) -> List<TodoTitle> {\n    return list.map(todos, t\nodo => todo.title)\n}\n",
+    );
+}
+
 #[test]
 fn a_semicolon_after_a_declaration_word_is_not_split() {
     check("package; Postcodes.v3 {\n    jadpo: \"1.0\"\n}\n");

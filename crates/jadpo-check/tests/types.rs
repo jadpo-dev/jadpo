@@ -367,7 +367,7 @@ fn types_later_areas_define_are_left_to_them() {
 fn built_in_values_are_built_from_literals_only() {
     assert_eq!(
         with_names(
-            "type DueAt = Instant {}\n\nfunction due() -> DueAt {\n    return DueAt(Instant(\"2026-10-25T08:30:00Z\"))\n}\n\nfunction later(at: DueAt) -> DueAt {\n    return at\n}\n"
+            "type DueAt = Instant {}\n\nfunction due() -> DueAt {\n    return DueAt(Instant(\"2026-10-25T08:30:00Z\"))\n}\n\nfunction pushed_back(at: DueAt) -> DueAt {\n    return at\n}\n"
         ),
         Vec::<String>::new()
     );

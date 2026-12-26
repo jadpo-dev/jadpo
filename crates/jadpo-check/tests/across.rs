@@ -90,7 +90,7 @@ fn a_condition_around_the_literal_proves_its_rule() {
     // Pointing a variable at a new value ends what was known of it.
     assert_eq!(
         rules(
-            "function book(starts: Moment, ends: Moment, later: Moment) fails Backwards -> Booking {\n    var mut finish: Moment = ends\n    if (finish <= starts) {\n        reject Backwards\n    }\n    finish = later\n    return Booking {\n        starts: starts\n        ends: finish\n    }\n}\n"
+            "function book(starts: Moment, ends: Moment, pushed: Moment) fails Backwards -> Booking {\n    var mut finish: Moment = ends\n    if (finish <= starts) {\n        reject Backwards\n    }\n    finish = pushed\n    return Booking {\n        starts: starts\n        ends: finish\n    }\n}\n"
         ),
         ["failure.attempt_required"]
     );

@@ -30,8 +30,9 @@ jadpo-diag.workspace = true
 jadpo-drivers = { workspace = true, features = ["smtp", "package"] }
 jadpo-fmt.workspace = true
 jadpo-graph.workspace = true
-# `jadpo dev` serves its fakes in front of the drivers (chunk 8.1e).
-jadpo-host-native = { workspace = true, features = ["testing"] }
+# `jadpo dev` serves its fakes in front of the drivers (chunk 8.1e), and
+# runs the Matter connection's controller (chunk MT3).
+jadpo-host-native = { workspace = true, features = ["testing", "matter"] }
 jadpo-interp.workspace = true
 # `jadpo matter fabric new` makes a fabric's keys and certificates (area
 # 11, "Making a fabric"; chunk MT1).

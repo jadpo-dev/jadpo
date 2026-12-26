@@ -104,6 +104,10 @@ pub struct Declared {
     pub key: String,
     pub name: String,
     pub every_ms: u64,
+    /// Whether it runs over records (`each:`; chunk SC1), whose times are
+    /// theirs: it has no one next due time, and no alert for going without
+    /// a success.
+    pub per_record: bool,
 }
 
 impl From<&SchedulePlan> for Declared {
@@ -112,6 +116,7 @@ impl From<&SchedulePlan> for Declared {
             key: plan.key.clone(),
             name: plan.name.clone(),
             every_ms: plan.every_ms,
+            per_record: plan.each.is_some(),
         }
     }
 }
@@ -454,8 +459,9 @@ pub fn alerts(
                 },
             });
         }
-        // A paused schedule isn't meant to run.
-        if !state.paused {
+        // A paused schedule isn't meant to run, and one over records runs
+        // when its records say.
+        if !state.paused && !watched.declared.per_record {
             let every = state.every_ms.max(1);
             let since = state.last_succeeded_at.map(|at| (at, true)).or_else(|| {
                 let first = watched
@@ -927,7 +933,44 @@ pub async fn run_now(
         lost,
         reason: Some(BY_HAND),
     };
-    let (due, left) = run_claimed(executor, &budget, database, schedule, claimed, ctx, now).await;
+    let (due, left) = match &schedule.each {
+        // Over records, every record's run (chunk SC1): the first that
+        // failed stands for them, or else the first.
+        Some(each) => {
+            let ran = super::records::run_every(
+                executor, &budget, database, schedule, each, claimed, now,
+            )
+            .await;
+            let mut left = Vec::new();
+            let mut dues = Vec::new();
+            for (due, more) in ran {
+                dues.push(due);
+                left.extend(more);
+            }
+            let at = dues
+                .iter()
+                .position(|due| matches!(due.ran, super::Ran::Failed { .. }))
+                .unwrap_or(0);
+            let due = if dues.is_empty() {
+                super::Due {
+                    schedule: schedule.key.clone(),
+                    due_slot: now,
+                    ran: super::Ran::Succeeded { events: 0 },
+                    started: now,
+                    ended: now,
+                    trace: None,
+                    items: None,
+                    batches: Vec::new(),
+                    partitions: None,
+                    by_hand: true,
+                }
+            } else {
+                dues.swap_remove(at)
+            };
+            (due, left)
+        }
+        None => run_claimed(executor, &budget, database, schedule, claimed, ctx, now).await,
+    };
     let deliveries = runner::run_within(executor, host, &budget, left).await;
     Ok(RunNow::Ran { due, deliveries })
 }
@@ -1091,6 +1134,7 @@ mod tests {
                 key: "schedule home.census".into(),
                 name: "census".into(),
                 every_ms: every as u64,
+                per_record: false,
             },
             state: Some(StateRow {
                 schedule: "schedule home.census".into(),
