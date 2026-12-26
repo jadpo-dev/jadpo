@@ -204,21 +204,21 @@ fn a_teaching_example_is_built_for_workers_and_served_by_workerd() {
         "{crate_manifest}"
     );
     for (krate, path) in [
-        ("jadpo_runtime", "fakes"),
-        ("jadpo_runtime", "ai::fake"),
+        ("jadpo_runtime", "testing::fakes"),
+        ("jadpo_runtime", "llm::ai::fake"),
         ("jadpo_runtime", "capability::Faked"),
-        ("jadpo_runtime", "recorded"),
-        ("jadpo_runtime", "prompt_recordings"),
-        ("jadpo_runtime", "crashes"),
-        ("jadpo_runtime", "record::"),
-        ("jadpo_runtime", "test_steps"),
+        ("jadpo_runtime", "testing::recorded"),
+        ("jadpo_runtime", "testing::prompt_recordings"),
+        ("jadpo_runtime", "testing::crashes"),
+        ("jadpo_runtime", "testing::record::"),
+        ("jadpo_runtime", "testing::test_steps"),
     ] {
         assert!(!names(&linked, krate, path), "it holds {krate}::{path}");
     }
     for (krate, path) in [
-        ("jadpo_runtime", "store"),
+        ("jadpo_runtime", "data::store"),
         ("jadpo_runtime", "http::trie::Routes"),
-        ("jadpo_runtime", "serve::Serving"),
+        ("jadpo_runtime", "program::serve::Serving"),
         ("jadpo_runtime", "runner"),
         ("jadpo_drivers", "postgres"),
         ("jadpo_program_kiosk", "cafe"),

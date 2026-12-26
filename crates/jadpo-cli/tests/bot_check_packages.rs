@@ -19,7 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_drivers::package::JsonHttp;
 use jadpo_host_native::fetch::NativeFetch;
 use jadpo_interp::{Prepared, Program};
@@ -27,10 +27,10 @@ use jadpo_runtime::call_log::{CallLog, Seen};
 use jadpo_runtime::capability::{Capability, Faked};
 use jadpo_runtime::http::{Request, Response, Worker, serve_request};
 use jadpo_runtime::{Clock, Ctx, Env};
-use jadpo_term::Environment;
 use jadpo_test::host::Harness;
 
 use crate::bot_checks::Nothing;
+use crate::support::cli::Jadpo;
 use crate::support::fake_provider::FakeProvider;
 
 /// The secret the desk's connection holds: no case may show it.
@@ -50,8 +50,7 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    run(&args, &Environment::empty().with_cwd(cwd))
+    Jadpo::default().run(cwd, args)
 }
 
 fn said(out: &Output) -> String {

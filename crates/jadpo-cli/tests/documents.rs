@@ -10,8 +10,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
-use jadpo_term::Environment;
+use jadpo_cli::Output;
+
+use crate::support::cli::Jadpo;
 
 /// The invoice project, whose tests render an invoice and compare the
 /// HTML whole.
@@ -116,8 +117,7 @@ type InvoiceHeading = Message {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    run(&args, &Environment::empty().with_cwd(cwd))
+    Jadpo::default().run(cwd, args)
 }
 
 /// The invoice project in a folder of its own, `name`, with `changed`

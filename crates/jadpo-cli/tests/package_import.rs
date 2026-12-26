@@ -8,11 +8,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
-use jadpo_term::Environment;
+use jadpo_cli::Output;
 
 use crate::http::tempdir;
-use crate::support;
+use crate::support::cli::Jadpo;
 
 /// The application whose API is imported: memos, a failure, a query with
 /// a placeholder, and services that sign in with keys.
@@ -236,11 +235,10 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let env = Environment::empty().with_var("JADPO_PLAIN", "1");
-    let mut output = run(&args, &env.with_cwd(cwd));
-    output.stdout = support::without_run_time(&output.stdout);
-    output
+    Jadpo::default()
+        .var("JADPO_PLAIN", "1")
+        .without_run_time()
+        .run(cwd, args)
 }
 
 /// `jadpo` run after an agent has labelled each field the import left

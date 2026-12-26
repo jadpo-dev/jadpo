@@ -47,6 +47,9 @@ pub enum Fact {
     Webhooks(String, SessionOp),
     /// `emit`: the event type's key (area 12).
     Emits(Key),
+    /// `<Channel>.send`: the channel's type's key (area 12, "Sending to a
+    /// channel"; chunk WS2).
+    Sends(Key),
     /// `batches.each` (area 12): a run, started once the action commits,
     /// walking a query and calling an action per item, and another once
     /// it finishes. The calls are the run's, as the system, never the
@@ -172,6 +175,7 @@ pub fn fact_of(node: &Node) -> Option<Fact> {
             Callee::Session(op) => Fact::Session(*op),
             Callee::Webhooks { entity, op } => Fact::Webhooks(entity.name().to_string(), *op),
             Callee::Batch(op @ (BatchOp::Status | BatchOp::Cancel)) => Fact::Runs(*op),
+            Callee::ChannelSend { channel } => Fact::Sends(channel.clone()),
             _ => return None,
         },
         Expr::Write {
@@ -280,6 +284,24 @@ fn batch_of(body: &Body, args: &[Option<SiteId>], op: BatchOp) -> (BatchFact, Ve
     fact.each = called(args.get(calls).copied().flatten(), &mut skip);
     fact.finished = called(args.get(calls + 1).copied().flatten(), &mut skip);
     (fact, skip)
+}
+
+/// The sites inside `body`'s calls starting a run that are the run's,
+/// not the action's: `from:`'s query or list call, and the actions `each:`
+/// and `finished:` call, each made after the action commits.
+pub(super) fn runs_own(body: &Body) -> BTreeSet<SiteId> {
+    body.sites
+        .iter()
+        .filter_map(|site| match &site.node {
+            Node::Expr(Expr::Call {
+                callee: Callee::Batch(op),
+                args,
+                ..
+            }) if op.starts() => Some(batch_of(body, args, *op).1),
+            _ => None,
+        })
+        .flatten()
+        .collect()
 }
 
 /// Each of `body`'s facts with the site it is at, in source order: a

@@ -69,3 +69,15 @@ export async function streams() {
   }
   answer.value.abort();
 }
+
+export async function sockets(view: StallView) {
+  const live = api.stalls.get_live(
+    { params: { stall_id: view.id } },
+    { onMessage: (message) => void message.stock },
+  );
+  const counted = await live.send({ stock: view.stock });
+  if (counted.ok) void counted.value.stock;
+  // @ts-expect-error: a count is a stock, not text.
+  void live.send({ stock: true });
+  live.close();
+}

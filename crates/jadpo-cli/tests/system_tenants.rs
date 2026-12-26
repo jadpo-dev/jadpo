@@ -28,6 +28,8 @@ use jadpo_runtime::http::{Request, Response, Worker, serve_request};
 use jadpo_runtime::{Database, Host, LocalFuture, SqlValue};
 use jadpo_value::Value;
 
+use crate::support::cli::Jadpo;
+
 /// The native host with the application's own provider faked.
 struct Faked {
     inner: NativeHost,
@@ -450,12 +452,7 @@ public type IncomingCall = Event {
 ];
 
 fn jadpo(cwd: &Path, args: &[&str]) {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let env = jadpo_term::Environment::empty()
-        .with_var("SOURCE_DATE_EPOCH", "1792504800")
-        .with_cwd(cwd);
-    let done = jadpo_cli::run(&args, &env);
-    assert_eq!(done.code, 0, "{args:?}: {}{}", done.stdout, done.stderr);
+    Jadpo::default().dated().succeeds(cwd, args);
 }
 
 /// The project, migrated into a database of its own, with Ash's and

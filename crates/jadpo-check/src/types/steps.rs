@@ -241,6 +241,13 @@ impl Calls {
                 FilesOp::Put => (Call::Safe, false),
                 FilesOp::Read => (Call::Reads, false),
             }),
+            // Pairing and removing change the fabric; reading it changes
+            // nothing (area 11; chunk MT3).
+            Callee::Matter { op, .. } => Some(if op.changes() {
+                (Call::Safe, false)
+            } else {
+                (Call::Reads, false)
+            }),
             // A model asked changes nothing (area 21; chunk 5.5v3).
             Callee::Generate { .. } | Callee::Stream { .. } | Callee::Embed { .. } => {
                 Some((Call::Reads, false))
@@ -837,11 +844,14 @@ pub fn resumable_runs(db: &dyn Db, project: Project) -> BTreeSet<Key> {
         .collect();
     let lookup = Lookup::new(db, project);
     for (group, route) in crate::routes::groups(db, project).routes() {
-        if route.run.query || route.run.generated.is_some() {
+        let Some(run) = route.run.as_ref() else {
+            continue;
+        };
+        if run.query || run.generated.is_some() {
             continue;
         }
         if requires_key(db, project, &group.api)
-            && let Some(key) = crate::graph::declaration_key(&lookup, &route.run.name)
+            && let Some(key) = crate::graph::declaration_key(&lookup, &run.name)
         {
             out.insert(key);
         }
@@ -1206,11 +1216,14 @@ fn route_problems(
         };
         let required = requires_key(db, project, &group.api);
         for route in &group.routes {
-            if route.run.query || route.run.generated.is_some() {
+            let Some(run) = route.run.as_ref() else {
+                continue;
+            };
+            if run.query || run.generated.is_some() {
                 continue;
             }
-            let Some(steps) = crate::graph::declaration_key(&lookup, &route.run.name)
-                .and_then(|key| all.get(&key))
+            let Some(steps) =
+                crate::graph::declaration_key(&lookup, &run.name).and_then(|key| all.get(&key))
             else {
                 continue;
             };
@@ -1225,7 +1238,7 @@ fn route_problems(
                         &rule::STEP_CONTEXT,
                         format!(
                             "`{label}` runs `{}`, which makes {} changing calls, but API `{api}` doesn't require `Idempotency-Key`",
-                            route.run.name, steps.longest
+                            run.name, steps.longest
                         ),
                     )
                     .at(span.clone(), "a retry can't resume them")
@@ -1238,7 +1251,7 @@ fn route_problems(
             if steps.slowest_ms > u64::from(route.deadline_ms) {
                 out.push(past_deadline(
                     &label,
-                    &route.run.name,
+                    &run.name,
                     steps.slowest_ms,
                     route.deadline_ms,
                     span.clone(),

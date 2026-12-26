@@ -127,6 +127,20 @@ pub const IN_JADPO: &str = "in Jadpo";
 /// writes, in the transaction that makes the column required.
 pub const FILL_MARKER: &str = "-- fill ";
 
+/// After a [`FILL_MARKER`]'s field, a D1 store's check of every value
+/// stored (area 5, "Actions on D1"; chunk Q20e): its one statement reads
+/// each row's key, its version and the value, and `jadpo migrate apply`
+/// refuses the migration while one doesn't read with the field's type
+/// now, changing nothing.
+pub const CHECKED_IN_JADPO: &str = "checked in Jadpo";
+
+/// After a [`FILL_MARKER`]'s field, a D1 store's rewrite of the stored
+/// values its field no longer reads or allows (chunk Q20e): its read gives
+/// each row's key, its version, the value and the columns the backfill
+/// reads, and only the rows whose value the field's type or rules now
+/// refuse are worked out in Jadpo and written back.
+pub const REWRITTEN_IN_JADPO: &str = "rewritten in Jadpo";
+
 /// The line that opens the check of a structured field's stored values
 /// (area 5, "Storage types"; chunk 5.9c), when its type may no longer
 /// read them: `jadpo migrate apply` reads each batch's values with the
@@ -184,16 +198,21 @@ pub enum Part {
 }
 
 /// The rows still without a value, worked out in Jadpo and written back
-/// (chunk 5.6b2).
+/// (chunk 5.6b2); on D1, also a field's stored values checked, or those
+/// it no longer reads or allows rewritten (chunk Q20e).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fill {
     /// The field it fills, `Todo.priority`.
     pub field: String,
+    /// What it does with the rows it reads: [`Work::Fill`] but for a D1
+    /// store's [`CHECKED_IN_JADPO`] and [`REWRITTEN_IN_JADPO`].
+    pub work: Work,
     /// A statement giving each row still without a value: its key, then
     /// the columns the backfill reads.
     pub read: String,
     /// A statement taking the keys as `$1` and their values as `$2`, two
     /// arrays in the same order, and filling the rows still without one.
+    /// Empty for a check.
     pub write: String,
 }
 
@@ -390,11 +409,22 @@ impl Migration {
                     parts.push(Part::Sql(sql.to_string()));
                 }
                 once.clear();
-                let field = rest.split(' ').next().unwrap_or_default();
+                let (field, how) = rest.split_once(' ').unwrap_or((rest, ""));
+                let work = if how.starts_with(CHECKED_IN_JADPO) {
+                    Work::Check
+                } else if how.starts_with(REWRITTEN_IN_JADPO) {
+                    Work::Rewrite
+                } else {
+                    Work::Fill
+                };
                 let read = statement(&mut lines);
-                let write = statement(&mut lines);
+                let write = match work {
+                    Work::Check => String::new(),
+                    Work::Fill | Work::Rewrite => statement(&mut lines),
+                };
                 parts.push(Part::Fill(Fill {
                     field: field.to_string(),
+                    work,
                     read,
                     write,
                 }));
@@ -593,6 +623,7 @@ mod tests {
                     Part::Sql("LOCK TABLE \"todo\" IN SHARE ROW EXCLUSIVE MODE;".into()),
                     Part::Fill(Fill {
                         field: "Todo.priority".into(),
+                        work: Work::Fill,
                         read: "SELECT \"id\" FROM \"todo\" WHERE y".into(),
                         write: "UPDATE \"todo\" SET z".into(),
                     }),

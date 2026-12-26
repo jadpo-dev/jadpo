@@ -65,7 +65,13 @@ pub fn api_features(db: &dyn Db, project: Project, api: &str) -> BTreeSet<Featur
             M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
         )
     });
-    let services = methods.contains(&M::ServiceKey);
+    // A client tied to a service signs it in with an OAuth access token
+    // (area 8, "Client credentials").
+    let services = methods.contains(&M::ServiceKey)
+        || (methods.contains(&M::OauthToken)
+            && crate::identity::identity(db, project)
+                .oauth_service()
+                .is_some());
     let browser = methods.contains(&M::BrowserSession);
     let callers: Vec<_> = routes
         .iter()
@@ -87,7 +93,7 @@ pub fn api_features(db: &dyn Db, project: Project, api: &str) -> BTreeSet<Featur
     if browser
         && callers
             .iter()
-            .any(|route| route.method != jadpo_std::HttpMethod::Get)
+            .any(|route| route.method != jadpo_std::HttpMethod::Get || route.socket)
     {
         out.insert(Feature::BrowserSession);
     }

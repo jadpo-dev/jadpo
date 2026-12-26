@@ -40,6 +40,16 @@ use crate::{
 /// A row by its entity's table and its `id`.
 type RowKey = (String, SqlValue);
 
+/// A keyed batch run's identity: its store, its batch, its tenant and its
+/// `key:` as kept (area 12, "Starting a run, and `key:`"; chunk Q20e).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KeyedRun {
+    pub(crate) store: String,
+    pub(crate) batch: String,
+    pub(crate) tenant: [u8; 16],
+    pub(crate) key: String,
+}
+
 /// An action's boundary while its body runs: opened when the outermost
 /// action starts, joined by every action it calls (area 6). Only this
 /// module reads and writes what it holds; the context keeps it
@@ -64,10 +74,19 @@ pub(crate) struct Boundary {
     outside: BTreeMap<String, Box<dyn Transaction>>,
     /// What the action emitted, for after it commits.
     outbox: Vec<Event>,
+    /// What it sent to channels, sent with `NOTIFY` in its transaction as
+    /// it seals and kept for a test once it commits (area 12, "Sending to
+    /// a channel"; chunk WS2).
+    sends: Vec<crate::channel::Sent>,
     /// The runs it asked to stop, when the application keeps its runs in
     /// several stores: kept as its events are, in the store its
     /// transaction is in as it commits (area 12, "Cancelling"; chunk J2).
     cancels: Vec<[u8; 16]>,
+    /// The keyed batch runs it started in a store that holds its writes
+    /// for its commit (D1), each by its store, batch, tenant and key: what
+    /// a later start with the same key finds, its insert not yet sent
+    /// (area 5, "Actions on D1"; chunk Q20e).
+    started: Vec<(KeyedRun, [u8; 16])>,
     /// Where in `outbox` the running action's own events begin, which its
     /// allowance of [`crate::outbox::MAX_EVENTS`] counts from: 0, but for
     /// each item of a batch, an action of its own whose events join its
@@ -398,6 +417,21 @@ impl Boundary {
         self.cancels.push(id);
     }
 
+    /// The run it started with `keyed`'s key, its insert held for its
+    /// commit (chunk Q20e).
+    pub(crate) fn started_run(&self, keyed: &KeyedRun) -> Option<[u8; 16]> {
+        self.started
+            .iter()
+            .find(|(started, _)| started == keyed)
+            .map(|(_, run)| *run)
+    }
+
+    /// Keeps run `run`, started with `keyed`'s key, its insert held for
+    /// its commit (chunk Q20e).
+    pub(crate) fn note_started(&mut self, keyed: KeyedRun, run: [u8; 16]) {
+        self.started.push((keyed, run));
+    }
+
     /// Whether it has begun its transaction.
     pub(crate) fn has_transaction(&self) -> bool {
         self.transaction.is_some()
@@ -420,6 +454,15 @@ impl Boundary {
             return Err(EmitRefused::TooLarge);
         }
         self.outbox.push(event);
+        Ok(())
+    }
+
+    /// Keeps `sent`, refused past one action's 1,000 messages.
+    pub(crate) fn send(&mut self, sent: crate::channel::Sent) -> Result<(), EmitRefused> {
+        if self.sends.len() >= jadpo_std::channel::MAX_SENDS {
+            return Err(EmitRefused::TooMany);
+        }
+        self.sends.push(sent);
         Ok(())
     }
 
@@ -492,6 +535,11 @@ impl Boundary {
     /// In a test, the events it kept as it sealed.
     pub(crate) fn take_emitted(&mut self) -> Vec<(String, jadpo_value::Value)> {
         std::mem::take(&mut self.emitted)
+    }
+
+    /// What it sent to channels, once it has committed.
+    pub(crate) fn take_sends(&mut self) -> Vec<crate::channel::Sent> {
+        std::mem::take(&mut self.sends)
     }
 
     /// The deliveries of what it kept in the outbox as it sealed.
@@ -841,6 +889,7 @@ async fn own<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcome {
                 deliveries: boundary.sealed,
                 erased: boundary.erased,
                 emitted: boundary.emitted,
+                sent: boundary.sends,
                 kept: boundary.kept,
                 session: boundary.session,
                 issued: boundary.issued,
@@ -881,6 +930,7 @@ async fn own<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcome {
                 ctx.background_mut().count_kept(boundary.kept);
                 confirm_erased(ctx, boundary.erased);
                 ctx.note_emitted(boundary.emitted);
+                ctx.note_sent(boundary.sends);
                 committed(ctx, boundary.sealed);
                 cleared(ctx, &boundary.clears).await;
                 return outcome;
@@ -1104,6 +1154,45 @@ pub(crate) async fn seal(ctx: &mut Ctx<'_>, outbox: Option<&str>) -> Result<(), 
             boundary.emitted = emitted;
         }
     }
+    // What it sent to channels goes with `NOTIFY` in the same transaction,
+    // so it goes only if the action commits (area 7, "Where it runs";
+    // chunk WS2), to every native server of the app on the store. A store
+    // that speaks SQLite has no `NOTIFY`. A Worker also hands each message
+    // to its key's Durable Object once the action commits
+    // (`Host::channel_sent`, chunk WS3).
+    let sends = ctx
+        .boundary()
+        .map(|boundary| boundary.sends.clone())
+        .unwrap_or_default();
+    if !sends.is_empty() {
+        let open = ctx.boundary().and_then(|boundary| boundary.store.clone());
+        let Some(store) = open.or_else(|| outbox.map(str::to_string)) else {
+            return Err(StoreError::Fault(
+                "an action sent to a channel with no store to send it from".into(),
+            ));
+        };
+        let speaks_sqlite = ctx
+            .capabilities()
+            .database(&store)
+            .is_some_and(|database| database.speaks_sqlite());
+        if !speaks_sqlite {
+            let now = crate::steps::wall(ctx);
+            let mut ids: Vec<[u8; 16]> = Vec::new();
+            for message in &sends {
+                if crate::channel::kept_as_row(message) {
+                    let Some(id) = ctx.new_id() else {
+                        return Err(StoreError::Fault(
+                            "no random bytes for a channel message's identity".into(),
+                        ));
+                    };
+                    ids.push(id);
+                }
+            }
+            let mut ids = ids.into_iter();
+            let transaction = ctx.transaction(&store).await?;
+            crate::channel::notify(transaction, &sends, &mut || ids.next(), now).await?;
+        }
+    }
     // The runs it asked to stop, when the application keeps runs in
     // several stores, beside its events (chunk J2).
     let cancels = ctx
@@ -1170,6 +1259,7 @@ pub async fn commit_held(
         kept,
         erased,
         emitted,
+        sent,
         clears,
         ..
     } = held;
@@ -1202,6 +1292,7 @@ pub async fn commit_held(
         ctx.background_mut().count_kept(kept);
         confirm_erased(ctx, erased);
         ctx.note_emitted(emitted);
+        ctx.note_sent(sent);
         committed(ctx, deliveries);
         cleared(ctx, &clears).await;
         return Ok(());
@@ -1212,6 +1303,7 @@ pub async fn commit_held(
     ctx.background_mut().count_kept(kept);
     confirm_erased(ctx, erased);
     ctx.note_emitted(emitted);
+    ctx.note_sent(sent);
     committed(ctx, deliveries);
     cleared(ctx, &clears).await;
     Ok(())
@@ -1245,7 +1337,9 @@ pub(crate) struct Undo {
     /// a snapshot, and its savepoint with it (chunk 7.4).
     generation: u32,
     emitted: usize,
+    sent: usize,
     cancelled: usize,
+    started: usize,
     session: Option<SessionEffect>,
     issued: bool,
     binding: Option<Binding>,
@@ -1263,7 +1357,9 @@ impl Undo {
                 open: boundary.transaction.is_some(),
                 generation: boundary.generation,
                 emitted: boundary.outbox.len(),
+                sent: boundary.sends.len(),
                 cancelled: boundary.cancels.len(),
+                started: boundary.started.len(),
                 session: boundary.session.clone(),
                 issued: boundary.issued,
                 binding: boundary.binding.clone(),
@@ -1274,7 +1370,9 @@ impl Undo {
                 open: false,
                 generation: 0,
                 emitted: 0,
+                sent: 0,
                 cancelled: 0,
+                started: 0,
                 session: None,
                 issued: false,
                 binding: None,
@@ -1324,7 +1422,9 @@ impl Undo {
                 BTreeSet::new()
             };
             boundary.outbox.truncate(self.emitted);
+            boundary.sends.truncate(self.sent);
             boundary.cancels.truncate(self.cancelled);
+            boundary.started.truncate(self.started);
             boundary.session = self.session;
             boundary.issued = self.issued;
             boundary.binding = self.binding;

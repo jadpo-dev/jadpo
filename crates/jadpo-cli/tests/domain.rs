@@ -16,15 +16,14 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_interp::Program;
-use jadpo_term::Environment;
 use jadpo_test::host::Harness;
 use jadpo_value::Value;
 
 use crate::acceptances::git;
 use crate::rename::{column, compiled, compiled_query, interpreted};
-use crate::support;
+use crate::support::cli::Jadpo;
 
 fn folder(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("domain-{name}"));
@@ -44,16 +43,12 @@ fn read(root: &Path, path: &str) -> String {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
-    for variable in ["JADPO_TEST_DATABASE_URL", "JADPO_SKIP_POSTGRES"] {
-        if let Ok(value) = std::env::var(variable) {
-            env = env.with_var(variable, &value);
-        }
-    }
-    let mut output = run(&args, &env.with_cwd(cwd));
-    output.stdout = support::without_run_time(&output.stdout);
-    output
+    Jadpo::default()
+        .dated()
+        .test_database()
+        .forwarding("JADPO_SKIP_POSTGRES")
+        .without_run_time()
+        .run(cwd, args)
 }
 
 fn ok(output: &Output) {

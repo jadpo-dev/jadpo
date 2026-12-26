@@ -145,6 +145,24 @@ pub enum ConnectionDriver {
     /// "Where events travel"): the address each chosen event is posted to
     /// and the secret it is signed with.
     Webhook(crate::publishing::WebhookTarget),
+    /// `Driver.kafka`, a topic read through a consumer group and published
+    /// to (area 11, "The Kafka driver"; chunk L2g): native only, since a
+    /// Worker's isolate can't stay in a group between invocations.
+    Kafka(Box<crate::kafka::KafkaPlan>),
+    /// `Driver.matter`, the fabric of Matter devices the app controls
+    /// (area 11, "Matter devices"; chunk MT1): native only, since a Worker
+    /// can't reach the devices' network or keep a session with one.
+    Matter(Box<crate::matter::MatterPlan>),
+    /// `Driver.websocket`, a socket the app holds open to a device or
+    /// another server, received as a queue and published to (area 11, "The
+    /// WebSocket driver"; chunk WS4): native only, since a Worker's isolate
+    /// can't hold a socket between invocations or reach a private network.
+    WebSocket(Box<crate::websocket::WebSocketPlan>),
+    /// `Driver.mqtt`, an MQTT broker whose topic filters are received as
+    /// queues and whose topics events are published to (area 11, "The
+    /// MQTT driver"; chunk WS5): native only, since a Worker's isolate
+    /// can't hold a session between invocations.
+    Mqtt(Box<crate::mqtt::MqttPlan>),
 }
 
 impl ConnectionDriver {
@@ -154,7 +172,12 @@ impl ConnectionDriver {
     /// Cloudflare's queues and rate-limiting binding only on Workers.
     pub fn targets(&self) -> Vec<Target> {
         match self {
-            ConnectionDriver::Disk { .. } | ConnectionDriver::Memory => vec![Target::Native],
+            ConnectionDriver::Disk { .. }
+            | ConnectionDriver::Memory
+            | ConnectionDriver::Kafka(_)
+            | ConnectionDriver::WebSocket(_)
+            | ConnectionDriver::Mqtt(_)
+            | ConnectionDriver::Matter(_) => vec![Target::Native],
             ConnectionDriver::CloudflareQueues(_)
             | ConnectionDriver::CloudflareQueueProducer(_)
             | ConnectionDriver::CloudflareRateLimits { .. } => vec![Target::Workers],
@@ -193,6 +216,10 @@ impl ConnectionDriver {
             | ConnectionDriver::CloudflareQueueProducer(_) => "Driver.cloudflare_queues",
             ConnectionDriver::CloudflareRateLimits { .. } => "Driver.cloudflare_rate_limits",
             ConnectionDriver::Webhook(_) => "Driver.webhook",
+            ConnectionDriver::Kafka(_) => "Driver.kafka",
+            ConnectionDriver::Matter(_) => "Driver.matter",
+            ConnectionDriver::WebSocket(_) => "Driver.websocket",
+            ConnectionDriver::Mqtt(_) => "Driver.mqtt",
             ConnectionDriver::Package(_) => "package",
         }
     }
@@ -239,6 +266,10 @@ impl ConnectionDriver {
                 .into_iter()
                 .chain([target.secret])
                 .collect(),
+            ConnectionDriver::Kafka(plan) => plan.settings(),
+            ConnectionDriver::Matter(plan) => plan.settings(),
+            ConnectionDriver::WebSocket(plan) => plan.settings(),
+            ConnectionDriver::Mqtt(plan) => plan.settings(),
             ConnectionDriver::Disk { .. }
             | ConnectionDriver::D1 { .. }
             | ConnectionDriver::Memory
@@ -353,18 +384,41 @@ pub fn packages(table: &[Connection]) -> impl Iterator<Item = (u32, &str, &Conne
         })
 }
 
-/// The connections in `table` that publish events outward (area 12,
-/// "Where events travel"): every `Driver.webhook` connection, and every
-/// queue on Cloudflare Queues the app publishes to (chunk J5), by name.
+/// The connections in `table` that may publish events outward (area 12,
+/// "Where events travel"): every `Driver.webhook`, `Driver.kafka`,
+/// `Driver.websocket` and `Driver.mqtt` connection, and every queue on
+/// Cloudflare Queues the app publishes to (chunk J5), by name.
 pub fn publishers(table: &[Connection]) -> impl Iterator<Item = &str> {
     table
         .iter()
         .filter(|connection| {
             matches!(
                 connection.driver,
-                ConnectionDriver::Webhook(_) | ConnectionDriver::CloudflareQueueProducer(_)
+                ConnectionDriver::Webhook(_)
+                    | ConnectionDriver::Kafka(_)
+                    | ConnectionDriver::WebSocket(_)
+                    | ConnectionDriver::Mqtt(_)
+                    | ConnectionDriver::CloudflareQueueProducer(_)
             )
         })
+        .map(|connection| connection.name.as_str())
+}
+
+/// The `Driver.websocket` connections in `table`, by name: each a socket
+/// one server of a deployable holds open (chunk WS4).
+pub fn sockets(table: &[Connection]) -> impl Iterator<Item = &str> {
+    table
+        .iter()
+        .filter(|connection| matches!(connection.driver, ConnectionDriver::WebSocket(_)))
+        .map(|connection| connection.name.as_str())
+}
+
+/// The `Driver.mqtt` connections in `table`, by name: each a broker
+/// whose session one server of a deployable holds (chunk WS5).
+pub fn brokers(table: &[Connection]) -> impl Iterator<Item = &str> {
+    table
+        .iter()
+        .filter(|connection| matches!(connection.driver, ConnectionDriver::Mqtt(_)))
         .map(|connection| connection.name.as_str())
 }
 
@@ -379,6 +433,22 @@ pub fn queue_producers(
             ConnectionDriver::CloudflareQueueProducer(producer) => Some(producer),
             _ => None,
         })
+}
+
+/// The Matter connection in `table`, by name, and its plan (area 11,
+/// "Matter devices"; chunk MT1): an app has at most one.
+pub fn matter_plan(table: &[Connection]) -> Option<(&str, &crate::matter::MatterPlan)> {
+    table
+        .iter()
+        .find_map(|connection| match &connection.driver {
+            ConnectionDriver::Matter(plan) => Some((connection.name.as_str(), plan.as_ref())),
+            _ => None,
+        })
+}
+
+/// The Matter connection in `table`, by name.
+pub fn matter(table: &[Connection]) -> Option<&str> {
+    matter_plan(table).map(|(name, _)| name)
 }
 
 /// The Redis connections in `table`, by name: what a test's host and

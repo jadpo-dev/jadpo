@@ -530,6 +530,9 @@ fn table(keys: Option<&str>, required: bool) -> RouteTable {
             stream: false,
             sends: None,
             immutable: false,
+            socket: false,
+            opened: None,
+            closed: None,
             links: false,
             keys: keys.map(str::to_string),
             args: Vec::new(),
@@ -944,8 +947,13 @@ fn a_repeat_while_the_first_runs_is_a_conflict() {
         shapes: &[],
         coder: None,
     };
-    let digest =
-        super::idempotency::digest(&codecs, &table.routes[0], &[Some(Value::text("a"))], None);
+    let digest = super::idempotency::digest(
+        &codecs,
+        &table.routes[0],
+        &[Some(Value::text("a"))],
+        None,
+        None,
+    );
     host.store.keep(
         "k1",
         (digest, None, None, NOW * 1000, (NOW + 15_000) * 1000),

@@ -27,6 +27,8 @@ use jadpo_term::Environment;
 use jadpo_test::host::Harness;
 use jadpo_value::Value;
 
+use crate::support::cli::Jadpo;
+
 /// The draft-irtf-cfrg-xchacha key, 80 81 ... 9f.
 pub(crate) const FIRST_KEY: &str = "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8";
 /// RFC 8032's first test key's seed.
@@ -270,12 +272,7 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
-    if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
-        env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
-    }
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default().dated().test_database().run(cwd, args)
 }
 
 /// The clinic in `root`, which a deployable's test keeps between runs for

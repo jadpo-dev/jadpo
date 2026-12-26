@@ -17,8 +17,16 @@
 //! the same scopes, or fewer asked for, and a new refresh token; used a
 //! second time it ends every token of its approval. The revocation
 //! endpoint ends an access token, or a refresh token with its approval,
-//! and either is refused after. All of it runs on the interpreter, and on
-//! a native deployable `jadpo build` compiles, over HTTP.
+//! and either is refused after.
+//!
+//! A confidential client Ann ties to one of her services gets, with the
+//! `client_credentials` grant, a token that acts as that service (area 8,
+//! "Client credentials"): it files and lists the service's reports with
+//! both scopes, only lists them with `todos:read`, and is refused once its
+//! client is revoked or its service deleted. A public client is refused
+//! the grant. All of it runs on the interpreter, and on a native
+//! deployable `jadpo build` compiles, over HTTP, and on the interpreter
+//! again with the user and the provider's tables on workerd's local D1.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -34,6 +42,9 @@ use jadpo_value::encoding::to_base64url;
 use serde_json::Value;
 
 pub(super) const ANN: &str = "00000000-0000-4000-8000-0000000000a1";
+/// Two of Ann's services, each a client is tied to.
+const ROBOT: &str = "00000000-0000-4000-8000-0000000000b1";
+const SPARE: &str = "00000000-0000-4000-8000-0000000000b2";
 pub(super) const SITE: &str = "https://item.example.test";
 pub(super) const CALLBACK: &str = "http://127.0.0.1:8765/callback";
 pub(super) const SESSION_KEY: &str = "a-session-signing-key-of-forty-characters";
@@ -43,10 +54,68 @@ pub(super) const SESSION: &str = "5e55105e55105e55105e55105e55105e55105e55105e55
 pub(super) const CSRF: &str = "c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0";
 
 /// What the copy adds to the golden todo, beside its own files.
-const ADDED: [(&str, &str); 11] = [
+const ADDED: [(&str, &str); 25] = [
     (
         "policy.jadpo",
-        "use todo\n\npolicy {\n    actions: {\n        todo.add_client: [Access.authenticated]\n    }\n}\n",
+        "use todo\n\npolicy {\n    actions: {\n        todo.add_client: [Access.authenticated]\n        todo.add_service_client: [Access.authenticated]\n        todo.remove_client: [Access.authenticated]\n    }\n}\n",
+    ),
+    // A service's reports, and the clients that act as a service (area
+    // 8, "Client credentials").
+    (
+        "domains/todo/types/report_text.jadpo",
+        "/// What a report says.\ntype ReportText = Text {\n    min_length: 1\n    max_length: 200\n}\n",
+    ),
+    (
+        "domains/todo/entities/report.jadpo",
+        "use todo/entities { Service }\nuse todo/types { ReportText }\n\n/// A report a service files.\nentity Report {\n    id: Uuid\n    service_id: Service.id {\n        on_delete: OnDelete.cascade\n    }\n    text: ReportText\n\n    policy: {\n        create: [service_id]\n        read: [service_id]\n        scopes: {\n            create: OAuthScope.todos_write\n            read: OAuthScope.todos_read\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/todo/types/new_report.jadpo",
+        "use todo/types { ReportText }\n\n/// A report to file.\ntype NewReport = Input {\n    text: ReportText\n}\n",
+    ),
+    (
+        "domains/todo/types/report_view.jadpo",
+        "use todo/entities { Report }\n\n/// A filed report.\ntype ReportView = Output {\n    pick: [Report.id, Report.text]\n}\n",
+    ),
+    (
+        "domains/todo/actions/file_report.jadpo",
+        "use todo/entities { Report }\nuse todo/types { NewReport, ReportView }\n\n/// Files a report as the service calling.\naction file_report(input: NewReport, service: Principal.service) -> ReportView {\n    var filed: Report = Report.create {\n        set: {\n            service_id: service.id\n            text: input.text\n        }\n    }\n    return ReportView {\n        id: filed.id\n        text: filed.text\n    }\n}\n",
+    ),
+    (
+        "domains/todo/queries/service_reports.jadpo",
+        "use todo/entities { Report }\nuse todo/types { ReportView }\n\n/// The reports the caller may read.\nquery service_reports() -> List<ReportView> {\n    from: Report\n    order: [Report.id asc]\n    limit: 100\n}\n",
+    ),
+    (
+        "domains/todo/routes/reports.jadpo",
+        "use todo/actions { file_report }\nuse todo/queries { service_reports }\nuse todo/types { NewReport, ReportView }\n\nroutes Reports {\n    prefix: /reports\n    POST / {\n        input: NewReport\n        output: ReportView\n        status: SuccessStatus.created\n        run: file_report(input, current_principal.service)\n    }\n    GET / {\n        output: List<ReportView>\n        run: service_reports()\n    }\n}\n",
+    ),
+    (
+        "domains/todo/types/new_service_client.jadpo",
+        "use todo/entities { Service }\n\n/// A server to let act as one of the member's services.\ntype NewServiceClient = Input {\n    name: Text\n    service_id: Service.id\n}\n",
+    ),
+    (
+        "domains/todo/types/service_client_view.jadpo",
+        "/// A registered server, and its secret, shown this once.\ntype ServiceClientView = Output {\n    client_id: Uuid\n    client_secret: ClientSecret?\n}\n",
+    ),
+    (
+        "domains/todo/types/gone_client.jadpo",
+        "/// A client to remove.\ntype GoneClient = Input {\n    client_id: Uuid\n}\n",
+    ),
+    (
+        "domains/todo/actions/add_service_client.jadpo",
+        "use todo/types { NewServiceClient, ServiceClientView }\n\n/// Registers a server that acts as one of the member's services.\naction add_service_client(input: NewServiceClient) -> ServiceClientView {\n    var registered: RegisteredClient = OAuthClient.register(input.name, [], confidential: true, service: input.service_id)\n    return ServiceClientView {\n        client_id: registered.client_id\n        client_secret: registered.client_secret\n    }\n}\n",
+    ),
+    (
+        "domains/todo/actions/remove_client.jadpo",
+        "use todo/types { GoneClient }\n\n/// Removes a client and ends its tokens.\naction remove_client(input: GoneClient) -> Unit {\n    OAuthClient.revoke(input.client_id)\n}\n",
+    ),
+    (
+        "domains/todo/actions/remove_service.jadpo",
+        "use todo/entities { Service, ServiceNotFound }\n\n/// Deletes one of the member's services for good.\naction remove_service(service_id: Service.id) fails ServiceNotFound -> Unit {\n    attempt Service.delete(service_id)\n}\n",
+    ),
+    (
+        "domains/todo/routes/service_clients.jadpo",
+        "use todo/actions { add_service_client, remove_client, remove_service }\nuse todo/entities { Service }\nuse todo/types { GoneClient, NewServiceClient, ServiceClientView }\n\nroutes ServiceClients {\n    prefix: /service-clients\n    POST / {\n        input: NewServiceClient\n        output: ServiceClientView\n        status: SuccessStatus.created\n        run: add_service_client(input)\n    }\n    POST /remove {\n        input: GoneClient\n        status: SuccessStatus.no_content\n        run: remove_client(input)\n    }\n    DELETE /services/{service_id: Service.id} {\n        status: SuccessStatus.no_content\n        run: remove_service(service_id)\n    }\n}\n",
     ),
     (
         "domains/todo/types/consent.jadpo",
@@ -54,7 +123,7 @@ const ADDED: [(&str, &str); 11] = [
     ),
     (
         "domains/todo/types/consent_view.jadpo",
-        "/// Who is asking, and what for.\ntype ConsentView = Output {\n    client_name: Text\n    scopes: List<Text>\n}\n",
+        "/// Who is asking, and what for.\ntype ConsentView = Output {\n    client_name: Text\n    redirect_host: Text\n    scopes: List<Text>\n}\n",
     ),
     (
         "domains/todo/types/consent_redirect.jadpo",
@@ -70,7 +139,7 @@ const ADDED: [(&str, &str); 11] = [
     ),
     (
         "domains/todo/actions/describe_consent.jadpo",
-        "use todo/types { Consent, ConsentView }\n\n/// What the consent page shows.\naction describe_consent(input: Consent) -> ConsentView {\n    var asked: OAuthRequest = oauth.request(input.request_id)\n    return ConsentView {\n        client_name: asked.client_name\n        scopes: list.map(asked.scopes, scope -> scope.description)\n    }\n}\n",
+        "use todo/types { Consent, ConsentView }\n\n/// What the consent page shows.\naction describe_consent(input: Consent) -> ConsentView {\n    var asked: OAuthRequest = oauth.request(input.request_id)\n    return ConsentView {\n        client_name: asked.client_name\n        redirect_host: asked.redirect_host\n        scopes: list.map(asked.scopes, scope -> scope.description)\n    }\n}\n",
     ),
     (
         "domains/todo/actions/allow_consent.jadpo",
@@ -99,6 +168,17 @@ fn project(name: &str) -> PathBuf {
 /// The golden todo with the provider, as [`project`] makes it, and
 /// `extra`'s files added too.
 pub(super) fn project_with(name: &str, extra: &[(&str, &str)]) -> PathBuf {
+    provider_project(name, extra, false)
+}
+
+/// The golden todo with the provider, as [`project`] makes it, but its
+/// `main` store, and with it the user and the provider's own tables, on
+/// D1.
+fn project_on_d1(name: &str) -> PathBuf {
+    provider_project(name, &[], true)
+}
+
+fn provider_project(name: &str, extra: &[(&str, &str)], on_d1: bool) -> PathBuf {
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/golden-todo");
     let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let root = target
@@ -108,7 +188,7 @@ pub(super) fn project_with(name: &str, extra: &[(&str, &str)]) -> PathBuf {
         .join(name);
     // What an earlier run added goes; its build stays, so this one
     // compiles only what changed.
-    for written in ["database", "domains", "api", "policy.jadpo"] {
+    for written in ["database", "domains", "api", "policy.jadpo", ".jadpo/d1"] {
         let path = root.join(written);
         let _ = std::fs::remove_dir_all(&path);
         let _ = std::fs::remove_file(&path);
@@ -133,7 +213,27 @@ pub(super) fn project_with(name: &str, extra: &[(&str, &str)]) -> PathBuf {
     edit(
         "config.jadpo",
         "    database_url: PostgresUrl\n",
-        "    database_url: PostgresUrl\n    field_encryption_key: EncryptionKey\n    oauth_issuer: Url {\n        test: \"https://item.example.test\"\n    }\n",
+        if on_d1 {
+            "    field_encryption_key: EncryptionKey\n    oauth_issuer: Url {\n        test: \"https://item.example.test\"\n    }\n"
+        } else {
+            "    database_url: PostgresUrl\n    field_encryption_key: EncryptionKey\n    oauth_issuer: Url {\n        test: \"https://item.example.test\"\n    }\n"
+        },
+    );
+    if on_d1 {
+        // The golden todo's migrations are PostgreSQL's; a D1 store's
+        // start again from its first.
+        std::fs::remove_dir_all(root.join("database/migrations")).expect("its migrations");
+        edit(
+            "app.jadpo",
+            "            driver: Driver.postgres\n            url: config.database_url\n",
+            "            driver: Driver.d1\n",
+        );
+    }
+    // Ann may change and delete her services, so tie a client to one.
+    edit(
+        "domains/todo/entities/service.jadpo",
+        "        read: [owner_id]\n",
+        "        read: [owner_id]\n        update: [owner_id]\n        delete: [owner_id]\n",
     );
     edit(
         "domains/todo/entities/todo.jadpo",
@@ -198,7 +298,8 @@ pub(super) fn settings() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
-/// Ann, and her browser session, started an hour ago.
+/// Ann, her browser session, started an hour ago, and two of her
+/// services.
 pub(super) fn seed(url: &str) {
     super::deployable::rows(
         url,
@@ -206,6 +307,12 @@ pub(super) fn seed(url: &str) {
             "WITH u AS (INSERT INTO \"user\" (\"id\", \"authentication_subject\", \"status\", \"email\") VALUES ('{ANN}', 'ann', 'active', 'ann@example.test') RETURNING 1) INSERT INTO \"jadpo_sessions\" (\"id\", \"principal_id\", \"verifier\", \"csrf_verifier\", \"started_at\", \"ends_at\") VALUES ('00000000-0000-4000-8000-00000000c0a1', '{ANN}', '{}', '{}', now() - interval '1 hour', now() + interval '1 day') RETURNING 1",
             jadpo_runtime::http::identity::verifier(SESSION),
             jadpo_runtime::http::identity::verifier(CSRF),
+        ),
+    );
+    super::deployable::rows(
+        url,
+        &format!(
+            "INSERT INTO \"service\" (\"id\", \"owner_id\", \"name\", \"status\") VALUES ('{ROBOT}', '{ANN}', 'robot', 'active'), ('{SPARE}', '{ANN}', 'spare', 'active') RETURNING 1"
         ),
     );
 }
@@ -384,9 +491,11 @@ fn signs_in_and_calls(send: Send<'_>) {
         discovered["revocation_endpoint"],
         format!("{SITE}/oauth/revoke")
     );
+    // `client_credentials` too, since the app declares a service a client
+    // may be tied to.
     assert_eq!(
         discovered["grant_types_supported"],
-        serde_json::json!(["authorization_code", "refresh_token"])
+        serde_json::json!(["authorization_code", "refresh_token", "client_credentials"])
     );
     assert_eq!(
         discovered["code_challenge_methods_supported"],
@@ -410,6 +519,62 @@ fn signs_in_and_calls(send: Send<'_>) {
         .as_str()
         .expect("a client id")
         .to_string();
+
+    // The consent page shows the host of the redirect URI the request
+    // goes back to, not the client's first: a client with two asks for
+    // its second, and the page shows that one's host, in lower case and
+    // without its port.
+    let two = send(
+        "POST",
+        "/clients",
+        &borrowed(&ann),
+        &format!(
+            r#"{{"name":"Todo desktop","redirect_uris":["{CALLBACK}","https://Desktop.Todo.Example:8443/back"]}}"#
+        ),
+    );
+    assert_eq!(two.status, 201, "{}", two.text());
+    let two = two.json()["client_id"]
+        .as_str()
+        .expect("a client id")
+        .to_string();
+    let started = send(
+        "GET",
+        &format!(
+            "/oauth/authorize?{}",
+            form(&[
+                ("response_type", "code"),
+                ("client_id", &two),
+                ("redirect_uri", "https://Desktop.Todo.Example:8443/back"),
+                ("scope", "todos:read"),
+                ("state", "af0ifjsldkj"),
+                (
+                    "code_challenge",
+                    "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+                ),
+                ("code_challenge_method", "S256"),
+            ])
+        ),
+        &[("cookie", &format!("todo_session={SESSION}"))],
+        "",
+    );
+    assert_eq!(started.status, 303, "{}", started.text());
+    let request_id = query_of(&started.header("location").join(","))["request"].clone();
+    let binding = started
+        .header("set-cookie")
+        .into_iter()
+        .find(|cookie| cookie.starts_with("todo_session_oauth="))
+        .and_then(|cookie| cookie.split(';').next())
+        .expect("a binding cookie")
+        .to_string();
+    let shown = send(
+        "POST",
+        "/consents/describe",
+        &borrowed(&browser(Some(&binding))),
+        &format!(r#"{{"request_id":"{request_id}"}}"#),
+    );
+    assert_eq!(shown.status, 200, "{}", shown.text());
+    assert_eq!(shown.json()["client_name"], "Todo desktop");
+    assert_eq!(shown.json()["redirect_host"], "desktop.todo.example");
 
     // A whole sign-in, and its tokens.
     let full = sign_in(
@@ -536,18 +701,187 @@ fn signs_in_and_calls(send: Send<'_>) {
         .expect("a client id")
         .to_string();
     refreshes_and_revokes(send, &client_id, &other);
-    // Client credentials aren't built.
-    let other = send(
+    acts_as_a_service(send, &client_id);
+}
+
+/// A confidential client's `client_credentials` request, by HTTP Basic,
+/// asking for `scope` when given (RFC 6749 §4.4.2).
+fn credentials(send: Send<'_>, client_id: &str, secret: &str, scope: Option<&str>) -> Got {
+    let basic = format!(
+        "Basic {}",
+        jadpo_value::encoding::to_base64(format!("{client_id}:{secret}").as_bytes())
+    );
+    let mut pairs = vec![("grant_type", "client_credentials")];
+    if let Some(scope) = scope {
+        pairs.push(("scope", scope));
+    }
+    send(
+        "POST",
+        "/oauth/token",
+        &[
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("authorization", &basic),
+        ],
+        &form(&pairs),
+    )
+}
+
+/// The token a `client_credentials` request gives: an access token for an
+/// hour with the scopes asked for, never kept, and no refresh token.
+fn service_token(send: Send<'_>, client_id: &str, secret: &str, scope: &str) -> String {
+    let got = credentials(send, client_id, secret, Some(scope));
+    assert_eq!(got.status, 200, "{}", got.text());
+    assert_eq!(got.header("cache-control"), ["no-store"]);
+    let body = got.json();
+    assert_eq!(body["token_type"], "Bearer");
+    assert_eq!(body["expires_in"], 3600);
+    assert_eq!(body["scope"], scope);
+    assert!(body.get("refresh_token").is_none(), "{body}");
+    assert!(body.get("id_token").is_none(), "{body}");
+    let token = body["access_token"].as_str().expect("a token").to_string();
+    assert!(token.starts_with("jadpo_oauth_"), "{token}");
+    token
+}
+
+/// Ann registers a confidential client tied to `service`: its id and its
+/// secret, shown this once.
+fn tied_client(send: Send<'_>, service: &str) -> (String, String) {
+    let ann = browser(None);
+    let registered = send(
+        "POST",
+        "/service-clients",
+        &borrowed(&ann),
+        &format!(r#"{{"name":"Report server","service_id":"{service}"}}"#),
+    );
+    assert_eq!(registered.status, 201, "{}", registered.text());
+    let body = registered.json();
+    let secret = body["client_secret"]
+        .as_str()
+        .expect("a secret")
+        .to_string();
+    assert!(secret.starts_with("jadpo_client_secret_"), "{secret}");
+    (
+        body["client_id"].as_str().expect("a client id").to_string(),
+        secret,
+    )
+}
+
+/// The `client_credentials` grant (area 8, "Client credentials"): a
+/// client tied to Ann's robot acts as the robot under policy, narrowed to
+/// the scopes it asked for, until its client is revoked or its service
+/// deleted; `public` is a public client's id, which is refused the grant.
+fn acts_as_a_service(send: Send<'_>, public: &str) {
+    let (client_id, secret) = tied_client(send, ROBOT);
+    let bearer = |token: &str| {
+        vec![
+            ("authorization".to_string(), format!("Bearer {token}")),
+            ("content-type".to_string(), "application/json".to_string()),
+        ]
+    };
+    // With both scopes it files and lists the robot's reports.
+    let whole = service_token(send, &client_id, &secret, "todos:read todos:write");
+    let filed = send(
+        "POST",
+        "/reports",
+        &borrowed(&bearer(&whole)),
+        r#"{"text":"All quiet"}"#,
+    );
+    assert_eq!(filed.status, 201, "{}", filed.text());
+    let listed = send("GET", "/reports", &borrowed(&bearer(&whole)), "");
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    assert!(listed.text().contains("All quiet"), "{}", listed.text());
+    // It is the robot, never Ann: her todos' routes take a person.
+    let todos = send(
+        "POST",
+        "/todos",
+        &borrowed(&bearer(&whole)),
+        r#"{"title":"x"}"#,
+    );
+    assert_eq!(todos.status, 403, "{}", todos.text());
+    // With `todos:read` alone it lists them, and can't file one.
+    let reading = service_token(send, &client_id, &secret, "todos:read");
+    let listed = send("GET", "/reports", &borrowed(&bearer(&reading)), "");
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    assert!(listed.text().contains("All quiet"), "{}", listed.text());
+    let refused = send(
+        "POST",
+        "/reports",
+        &borrowed(&bearer(&reading)),
+        r#"{"text":"Too much"}"#,
+    );
+    assert_eq!(refused.status, 403, "{}", refused.text());
+    assert_eq!(refused.json()["error"]["code"], "not_permitted");
+    // A scope not declared, `openid`, or none at all is refused.
+    for scope in [Some("todos:delete"), Some("openid todos:read"), None] {
+        let got = credentials(send, &client_id, &secret, scope);
+        assert_eq!(got.status, 400, "{scope:?}: {}", got.text());
+        assert_eq!(got.json()["error"], "invalid_scope", "{scope:?}");
+    }
+    // A wrong secret is no client; a public client is refused the grant.
+    let wrong = credentials(send, &client_id, &format!("{secret}0"), Some("todos:read"));
+    assert_eq!(wrong.status, 401, "{}", wrong.text());
+    assert_eq!(wrong.json()["error"], "invalid_client");
+    let public = send(
         "POST",
         "/oauth/token",
         &[("content-type", "application/x-www-form-urlencoded")],
         &form(&[
             ("grant_type", "client_credentials"),
-            ("client_id", &client_id),
+            ("client_id", public),
+            ("scope", "todos:read"),
         ]),
     );
-    assert_eq!(other.status, 400, "{}", other.text());
-    assert_eq!(other.json()["error"], "unsupported_grant_type");
+    assert_eq!(public.status, 400, "{}", public.text());
+    assert_eq!(public.json()["error"], "unauthorized_client");
+    // The revocation endpoint ends a token, which is refused after.
+    let basic = format!(
+        "Basic {}",
+        jadpo_value::encoding::to_base64(format!("{client_id}:{secret}").as_bytes())
+    );
+    let ended = send(
+        "POST",
+        "/oauth/revoke",
+        &[
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("authorization", &basic),
+        ],
+        &form(&[("token", &reading)]),
+    );
+    assert_eq!(ended.status, 200, "{}", ended.text());
+    let gone = send("GET", "/reports", &borrowed(&bearer(&reading)), "");
+    assert_eq!(gone.status, 401, "{}", gone.text());
+    // Revoking the client ends its tokens.
+    let ann = browser(None);
+    let removed = send(
+        "POST",
+        "/service-clients/remove",
+        &borrowed(&ann),
+        &format!(r#"{{"client_id":"{client_id}"}}"#),
+    );
+    assert_eq!(removed.status, 204, "{}", removed.text());
+    let gone = send("GET", "/reports", &borrowed(&bearer(&whole)), "");
+    assert_eq!(gone.status, 401, "{}", gone.text());
+    assert_eq!(gone.json()["error"]["code"], "invalid_credentials");
+    let unknown = credentials(send, &client_id, &secret, Some("todos:read"));
+    assert_eq!(unknown.status, 401, "{}", unknown.text());
+    // Deleting the service ends the tokens of a client tied to it.
+    let (spare_id, spare_secret) = tied_client(send, SPARE);
+    let spare = service_token(send, &spare_id, &spare_secret, "todos:read");
+    let listed = send("GET", "/reports", &borrowed(&bearer(&spare)), "");
+    assert_eq!(listed.status, 200, "{}", listed.text());
+    assert!(!listed.text().contains("All quiet"), "{}", listed.text());
+    let deleted = send(
+        "DELETE",
+        &format!("/service-clients/services/{SPARE}"),
+        &borrowed(&ann),
+        "",
+    );
+    assert_eq!(deleted.status, 204, "{}", deleted.text());
+    let gone = send("GET", "/reports", &borrowed(&bearer(&spare)), "");
+    assert_eq!(gone.status, 401, "{}", gone.text());
+    let orphan = credentials(send, &spare_id, &spare_secret, Some("todos:read"));
+    assert_eq!(orphan.status, 400, "{}", orphan.text());
+    assert_eq!(orphan.json()["error"], "unauthorized_client");
 }
 
 /// The authorize step in Ann's browser: the request's id, its binding
@@ -629,6 +963,18 @@ pub(super) fn approved_for(
     nonce: Option<&str>,
     resource: Option<&str>,
 ) -> (String, String) {
+    approved_as(send, client_id, scope, nonce, resource, "Todo desktop")
+}
+
+/// A request approved on a consent page that names the client `name`.
+pub(super) fn approved_as(
+    send: Send<'_>,
+    client_id: &str,
+    scope: &str,
+    nonce: Option<&str>,
+    resource: Option<&str>,
+    name: &str,
+) -> (String, String) {
     let (request_id, binding, verifier) = authorize_for(send, client_id, scope, nonce, resource);
     let ann = browser(Some(&binding));
     let shown = send(
@@ -638,7 +984,9 @@ pub(super) fn approved_for(
         &format!(r#"{{"request_id":"{request_id}"}}"#),
     );
     assert_eq!(shown.status, 200, "{}", shown.text());
-    assert_eq!(shown.json()["client_name"], "Todo desktop");
+    assert_eq!(shown.json()["client_name"], name);
+    // The host the browser will go back to, beside the name.
+    assert_eq!(shown.json()["redirect_host"], "127.0.0.1");
     let allowed = send(
         "POST",
         "/consents/allow",
@@ -967,8 +1315,113 @@ fn a_client_signs_in_through_the_golden_todo_built_as_a_deployable() {
             FIELD_KEY,
             "jadpo_oauth_",
             "jadpo_refresh_",
+            "jadpo_client_secret_",
         ] {
             assert!(!line.contains(secret), "{line}");
         }
     }
+}
+
+/// Runs `sql` on the local D1's database `url`, refusing an error.
+fn on_d1(url: &str, sql: &str) {
+    let body = serde_json::json!({ "sql": sql, "params": [] }).to_string();
+    let answer: Value = serde_json::from_str(&super::d1::local_d1(url, &body)).expect("an answer");
+    assert_eq!(answer[0]["success"], true, "{answer}");
+}
+
+/// The whole flow with the user and the provider's own tables on D1 (area
+/// 5, "Actions on D1"; area 8, "Acting as an OAuth provider"; chunk
+/// Q20e), run by the interpreter against workerd's local D1, where `jadpo
+/// migrate apply` made them: each authorization, token and refresh is an
+/// action's reads then one batch of writes.
+#[test]
+fn a_client_signs_in_through_the_golden_todo_with_its_users_on_d1() {
+    let root = project_on_d1("on-d1");
+    let applied = jadpo_cli::run(
+        &["migrate".to_string(), "apply".to_string()],
+        &super::deployable::at(&root, &super::deployable::shared_cache()),
+    );
+    assert_eq!(applied.code, 0, "{}{}", applied.stdout, applied.stderr);
+    let local = jadpo_test::local_d1::LocalD1::start(Some(&root.join(".jadpo/d1")))
+        .unwrap_or_else(|why| panic!("{why}"));
+    let main = local.url("main");
+    on_d1(
+        &main,
+        &format!(
+            "INSERT INTO \"user\" (\"id\", \"authentication_subject\", \"status\", \"email\") VALUES ('{ANN}', 'ann', 'active', 'ann@example.test')"
+        ),
+    );
+    on_d1(
+        &main,
+        &format!(
+            "INSERT INTO \"jadpo_sessions\" (\"id\", \"principal_id\", \"verifier\", \"csrf_verifier\", \"started_at\", \"ends_at\") VALUES ('00000000-0000-4000-8000-00000000c0a1', '{ANN}', '{}', '{}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day'))",
+            jadpo_runtime::http::identity::verifier(SESSION),
+            jadpo_runtime::http::identity::verifier(CSRF),
+        ),
+    );
+    on_d1(
+        &main,
+        &format!(
+            "INSERT INTO \"service\" (\"id\", \"owner_id\", \"name\", \"status\") VALUES ('{ROBOT}', '{ANN}', 'robot', 'active'), ('{SPARE}', '{ANN}', 'spare', 'active')"
+        ),
+    );
+    let loaded = jadpo_db::load(&root);
+    let prepared = Prepared::load(&loaded.db, loaded.project).expect("checks");
+    let variables: BTreeMap<String, String> = settings()
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+    let config = prepared
+        .config(
+            &variables,
+            jadpo_runtime::config::Mode::Environment,
+            &|bytes| NativeHost::new().random(bytes),
+        )
+        .expect("config");
+    let program = Program::new(prepared).with_config(&config);
+    let drivers = jadpo_host_native::Drivers::build(
+        program.runtime_plan().connections,
+        program.started(),
+        &jadpo_host_native::supplies().with_d1(std::rc::Rc::new(local.databases())),
+    );
+    assert!(drivers.unbuilt().is_empty(), "{:?}", drivers.unbuilt());
+    let host = NativeHost::new().with_drivers(drivers);
+    let app = program.app();
+    let runtime = Runtime::new().expect("a runtime");
+    let worker = Worker::default();
+    let send = |method: &str, target: &str, headers: &[(&str, &str)], body: &str| -> Got {
+        let (path, query) = match target.split_once('?') {
+            Some((path, query)) => (path, Some(query.to_string())),
+            None => (target, None),
+        };
+        let mut sent: Vec<(String, String)> = headers
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        sent.push(("host".to_string(), "item.example.test".to_string()));
+        let response = runtime.block_on(serve_request(
+            &app,
+            &program,
+            &host,
+            &worker,
+            &Request {
+                method: method.into(),
+                path: path.into(),
+                query,
+                headers: sent,
+                body: body.as_bytes().to_vec(),
+                ..Request::default()
+            },
+        ));
+        Got {
+            status: response.status,
+            headers: response
+                .headers
+                .into_iter()
+                .map(|(name, value)| (name.to_ascii_lowercase(), value))
+                .collect(),
+            body: response.body,
+        }
+    };
+    signs_in_and_calls(&send);
 }

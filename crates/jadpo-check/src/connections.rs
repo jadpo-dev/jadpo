@@ -2979,6 +2979,157 @@ pub fn hosts(db: &dyn Db, project: Project, domains: bool) -> Vec<Row> {
             domains: publishing_domains,
         });
     }
+    // Each Kafka connection's brokers (area 11, "The Kafka driver"; chunk
+    // L2g), reached for the topic it receives, publishes to or both.
+    let received = crate::receiving::receiving(db, project);
+    for topic in &crate::kafka::kafka_connections(db, project).list {
+        let (host, setting) = match &topic.brokers {
+            Some(crate::kafka::KafkaText::Written(brokers)) => (format!("`{brokers}`"), None),
+            Some(crate::kafka::KafkaText::Setting(name)) => (
+                format!("the brokers in `config.{name}`"),
+                Some(name.clone()),
+            ),
+            None => continue,
+        };
+        let receives = received
+            .queues
+            .iter()
+            .any(|queue| queue.connection == topic.name);
+        let publishes = publishing
+            .list
+            .iter()
+            .any(|published| published.connection == topic.name);
+        let mut reached_for = match (receives, publishes) {
+            (true, true) => "receiving and publishing",
+            (false, true) => "publishing",
+            _ => "receiving",
+        }
+        .to_string();
+        if topic.tls == crate::databases::DatabaseTls::Off {
+            reached_for.push_str(", without TLS");
+        }
+        rows.push(Row {
+            connection: topic.name.clone(),
+            host,
+            address: None,
+            setting,
+            image: None,
+            registered: None,
+            when: None,
+            reached_for,
+            domains: Vec::new(),
+        });
+    }
+    // Each socket a WebSocket connection holds open (area 11, "The
+    // WebSocket driver"; chunk WS4), reached for what it receives,
+    // publishes or both, beside whether it is on a private network and
+    // goes without TLS.
+    for socket in &crate::websocket::socket_connections(db, project).list {
+        let (host, address, setting) = match &socket.address {
+            Some(crate::websocket::SocketText::Written(url)) => {
+                (format!("`{url}`"), Some(url.clone()), None)
+            }
+            Some(crate::websocket::SocketText::Setting(name)) => (
+                format!("the address in `config.{name}`"),
+                None,
+                Some(name.clone()),
+            ),
+            None => continue,
+        };
+        let receives = received
+            .queues
+            .iter()
+            .any(|queue| queue.connection == socket.name);
+        let publishes = publishing
+            .list
+            .iter()
+            .any(|published| published.connection == socket.name);
+        let mut reached_for = match (receives, publishes) {
+            (true, true) => "receiving and publishing",
+            (false, true) => "publishing",
+            _ => "receiving",
+        }
+        .to_string();
+        if socket.private_network {
+            reached_for.push_str(", private network");
+        }
+        if socket.tls == crate::databases::DatabaseTls::Off {
+            reached_for.push_str(", without TLS");
+        }
+        rows.push(Row {
+            connection: socket.name.clone(),
+            host,
+            address,
+            setting,
+            image: None,
+            registered: None,
+            when: None,
+            reached_for,
+            domains: Vec::new(),
+        });
+    }
+    // The Matter connection's devices, found by mDNS on the local network
+    // and reached there (area 11, "The connection"; chunk MT1), for the
+    // domains it lists.
+    for matter in &crate::matter::matter_connections(db, project).list {
+        rows.push(Row {
+            connection: matter.name.clone(),
+            host: "the local network".to_string(),
+            address: None,
+            setting: None,
+            image: None,
+            registered: None,
+            when: None,
+            reached_for: "Matter devices".to_string(),
+            domains: matter.domains.clone(),
+        });
+    }
+    // Each broker an MQTT connection holds a session with (area 11, "The
+    // MQTT driver"; chunk WS5), listed as a socket is.
+    for broker in &crate::mqtt::broker_connections(db, project).list {
+        let (host, address, setting) = match &broker.address {
+            Some(crate::websocket::SocketText::Written(url)) => {
+                (format!("`{url}`"), Some(url.clone()), None)
+            }
+            Some(crate::websocket::SocketText::Setting(name)) => (
+                format!("the address in `config.{name}`"),
+                None,
+                Some(name.clone()),
+            ),
+            None => continue,
+        };
+        let receives = received
+            .queues
+            .iter()
+            .any(|queue| queue.connection == broker.name);
+        let publishes = publishing
+            .list
+            .iter()
+            .any(|published| published.connection == broker.name);
+        let mut reached_for = match (receives, publishes) {
+            (true, true) => "receiving and publishing",
+            (false, true) => "publishing",
+            _ => "receiving",
+        }
+        .to_string();
+        if broker.private_network {
+            reached_for.push_str(", private network");
+        }
+        if broker.tls == crate::databases::DatabaseTls::Off {
+            reached_for.push_str(", without TLS");
+        }
+        rows.push(Row {
+            connection: broker.name.clone(),
+            host,
+            address,
+            setting,
+            image: None,
+            registered: None,
+            when: None,
+            reached_for,
+            domains: Vec::new(),
+        });
+    }
     // The runtime-owned exception the addresses customers register are
     // reached through (area 16, "Outgoing webhooks"; chunk C1b), listed
     // once for each entity whose records register them (chunk C1c), by

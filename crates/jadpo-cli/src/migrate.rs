@@ -734,6 +734,7 @@ pub fn written(args: &NewArgs, purpose: &str, env: &Environment) -> crate::Outpu
             .collect(),
         cwd: Some(args.cwd.clone()),
         environment: env.clone(),
+        json: false,
     };
     crate::run::finish(
         Some("migrate"),
@@ -1393,6 +1394,29 @@ fn change_groups(
             ),
             // Refused before a screen is drawn.
             Change::ReviveTable { .. } => continue,
+            // A time series (chunk TS1): removing one or changing its
+            // `time:` is refused before a screen is drawn.
+            Change::TimeSeries { .. } => {
+                let Some(now) = table(after, store, name).and_then(|t| t.hypertable.clone()) else {
+                    continue;
+                };
+                let was = table(before, store, name).and_then(|t| t.hypertable.clone());
+                (
+                    if was.is_some() {
+                        ChangeMark::Changed
+                    } else {
+                        ChangeMark::Added
+                    },
+                    vec![
+                        "time series".into(),
+                        format!("({})", now.time),
+                        match was {
+                            Some(_) => format!("each new partition holds {}", now.partition),
+                            None => format!("a hypertable, a partition each {}", now.partition),
+                        },
+                    ],
+                )
+            }
             Change::AddColumn { column: c, .. } => (
                 ChangeMark::Added,
                 vec![
@@ -1789,6 +1813,49 @@ pub(crate) fn local_d1(loaded: &Loaded, store: &str) -> Option<Where> {
         folder: loaded.root.join(".jadpo").join("d1"),
         tables: jadpo_graph::sqlite::tables(held),
     })
+}
+
+/// The database of store `store` an operator's command reads and changes
+/// when it is kept in D1 (area 5, "Actions on D1"; chunk Q20e): its local
+/// D1, or with `--remote` its database on Cloudflare, reached as `jadpo
+/// migrate apply --remote` reaches it. `None` for a store not on D1, or
+/// when `--url` names the database.
+pub(crate) fn operated_d1(
+    call: &Call,
+    loaded: &Loaded,
+    store: &str,
+) -> Result<Option<Where>, Reply> {
+    let remote = call.flag("--remote");
+    if call.value("--url").is_some() {
+        url_alone(call)?;
+        return Ok(None);
+    }
+    match local_d1(loaded, store) {
+        Some(Where::LocalD1 { tables, .. }) if remote => {
+            cloudflare(call, loaded, store, tables).map(Some)
+        }
+        Some(local) => Ok(Some(local)),
+        None if remote => Err(Reply::failed(arguments(
+            format!("`{store}` isn't a D1 store, and `--remote` reaches D1 on Cloudflare"),
+            format!(
+                "`--remote` reads a D1 store's database on Cloudflare; `{store}` is a PostgreSQL store, whose database `--url` or its connection's setting names."
+            ),
+            "Leave out `--remote`".to_string(),
+        ))),
+        None => Ok(None),
+    }
+}
+
+/// Refuses `--url` beside `--remote`, which each name a database.
+pub(crate) fn url_alone(call: &Call) -> Result<(), Reply> {
+    if call.flag("--remote") && call.value("--url").is_some() {
+        return Err(Reply::failed(arguments(
+            "`--remote` and `--url` each name a database".to_string(),
+            "`--remote` reaches a D1 store's database on Cloudflare, and `--url` names a PostgreSQL database.".to_string(),
+            "Leave out one of them".to_string(),
+        )));
+    }
+    Ok(())
 }
 
 /// The store `apply` and `status` run against, with its URL: `--url` if
@@ -2252,6 +2319,7 @@ fn extension_purpose(extension: &str) -> String {
     match extension {
         "vector" => "`vector` is pgvector, which stores and searches the project's vectors; there is no fallback, since a search held anywhere else would behave differently from the one that was tested.".to_string(),
         "postgis" => "`postgis` is PostGIS, which keeps the project's geometries in `geography` columns; there is no fallback, since a geometry kept any other way would be measured and compared differently.".to_string(),
+        "timescaledb" => "`timescaledb` is TimescaleDB, which keeps the project's time-series entities in hypertables; there is no fallback, since their tables are made as hypertables.".to_string(),
         other => format!("`{other}` is a PostgreSQL extension the project's columns need."),
     }
 }
@@ -2291,6 +2359,7 @@ pub(crate) fn migrate_failed(store: &str, error: jadpo_runtime::MigrateError) ->
             match extension.as_str() {
                 "vector" => "Install pgvector on the database server, or use a server that has it (the major hosted services do), then run the command again".to_string(),
                 "postgis" => "Install PostGIS on the database server, or use a server that has it (the major hosted services do), then run the command again".to_string(),
+                "timescaledb" => "Install TimescaleDB on the database server, with `timescaledb` in its `shared_preload_libraries`, or use a server that has it (check your provider's list of extensions), then run the command again".to_string(),
                 other => format!("Install `{other}` on the database server, or use a server that has it, then run the command again"),
             },
             Decider::Human,
@@ -2491,6 +2560,20 @@ pub(crate) fn migrate_failed(store: &str, error: jadpo_runtime::MigrateError) ->
         ))
         .next_for(
             format!("Have a role allowed to create it run `CREATE EXTENSION {extension}` once in this database, then run the command again"),
+            Decider::Human,
+        ),
+        // TimescaleDB is offered and not loaded when the server starts
+        // (area 5, "Time-series entities on TimescaleDB"; chunk TS1).
+        MigrateError::ExtensionNotPreloaded { extension } => Diagnostic::new(
+            &rule::MIGRATION_EXTENSION_MISSING,
+            format!("`{store}`'s server doesn't preload `{extension}`"),
+        )
+        .reason(format!(
+            "{} The project's migrations create it, and its database server offers it, but the server must load it when it starts, through `shared_preload_libraries`, which it doesn't name, so nothing was applied. Only whoever runs the server can set it.",
+            extension_purpose(&extension)
+        ))
+        .next_for(
+            format!("Add `{extension}` to the server's `shared_preload_libraries` and restart it (on a hosted service, in its settings), then run the command again"),
             Decider::Human,
         ),
         MigrateError::Stopped { name } => Diagnostic::new(

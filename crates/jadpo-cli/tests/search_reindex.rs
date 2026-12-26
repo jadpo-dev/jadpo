@@ -19,16 +19,16 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_host_native::Runtime;
 use jadpo_interp::Program;
 use jadpo_runtime::runner::run_deferred;
 use jadpo_runtime::{Host, Outcome};
-use jadpo_term::Environment;
 use jadpo_test::host::Harness;
 use jadpo_value::Value;
 
 use crate::search_engines::{CONFIG, HOME, T0, act, id_of, package, through_open_search, write};
+use crate::support::cli::Jadpo;
 use crate::support::fake_provider::{FakeProvider, Request};
 
 /// Notes on shelves, some written by members, searched in OpenSearch:
@@ -91,12 +91,7 @@ fn files() -> Vec<(String, String)> {
 }
 
 fn jadpo(cwd: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
-    for (name, value) in vars {
-        env = env.with_var(name, value);
-    }
-    run(&args, &env.with_cwd(cwd))
+    Jadpo::default().dated().vars(vars).run(cwd, args)
 }
 
 fn project(name: &str, files: &[(String, String)]) -> PathBuf {

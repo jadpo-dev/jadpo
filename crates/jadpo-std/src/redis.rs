@@ -244,11 +244,6 @@ pub fn expiry_key(keyspace: &str, born: &str, digest: &str) -> String {
     format!("{PREFIX}{keyspace}:expiry:{born}:{digest}")
 }
 
-/// `expires_after:` written as Jadpo writes a duration: `2h`, `30m`.
-pub fn expiry_text(expires_ms: i64) -> String {
-    crate::caches::keep_text(u64::try_from(expires_ms).unwrap_or(0))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

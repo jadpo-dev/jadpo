@@ -355,6 +355,13 @@ pub fn graph(db: &dyn Db, project: Project) -> Arc<Graph> {
     for node in prompt_nodes(db, project) {
         builder.node(node.clone());
     }
+    let (nodes, edges) = channel_nodes(db, project);
+    for node in nodes {
+        builder.node(node.clone());
+    }
+    for (from, kind, to) in edges {
+        builder.edge(from.clone(), *kind, to.clone());
+    }
     let (nodes, edges) = policy_nodes(db, project);
     for node in nodes {
         builder.node(node.clone());
@@ -940,6 +947,84 @@ pub fn prompt_nodes(db: &dyn Db, project: Project) -> Vec<Node> {
         out.push(node);
     }
     out
+}
+
+/// Each channel that checks as a `channel` node under its type (area 12,
+/// "Channels"; chunk WS2): its key's entity, its message's type, its wire
+/// name and who may subscribe as its line under `channels:` writes it,
+/// with the `uses` edges to its key's entity and its message's type. The
+/// `sends` edges from each action that sends to it, and the `subscribes`
+/// edges from each route that hears it, are the action's and the route's.
+#[salsa::tracked(returns(ref))]
+pub fn channel_nodes(
+    db: &dyn Db,
+    project: Project,
+) -> (Vec<Node>, Vec<(Key, jadpo_graph::EdgeKind, Key)>) {
+    let registry = registry(db, project);
+    let lookup = crate::lookups::Lookup::new(db, project);
+    let root = crate::policy::root_policy(db, project);
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    for facts in &crate::channels::analysis(db, project).channels {
+        if !facts.sound {
+            continue;
+        }
+        let Some(file) = crate::lookups::file_at(
+            db,
+            project,
+            crate::lookups::Name::new(db, facts.path.clone()),
+        ) else {
+            continue;
+        };
+        let key = registry.key(Kind::Channel, &facts.born, None);
+        let mut node = Node::new(key.clone(), Kind::Channel, facts.born.clone());
+        let text = file.text(db);
+        let lines = LineIndex::new(text);
+        let span = &facts.name_span;
+        node.place = Some(jadpo_graph::Place {
+            file: facts.path.clone(),
+            start: span.start,
+            end: span.end,
+            lines: (
+                lines.line(span.start),
+                lines.line(span.end.saturating_sub(1).max(span.start)),
+            ),
+        });
+        let line = root.channel(&facts.born);
+        let who = line.map(|line| line.written_who.clone());
+        let entity = facts
+            .key
+            .as_ref()
+            .and_then(|entity| declaration_key(&lookup, entity));
+        let message = facts
+            .message
+            .as_ref()
+            .and_then(|message| declaration_key(&lookup, message));
+        node.digest = Some(jadpo_graph::Digest::of([
+            text.as_str(),
+            &who.as_ref().map(|who| who.join(",")).unwrap_or_default(),
+        ]));
+        node.domain = facts.ownership.domain().map(str::to_string);
+        node.parent = Some(item_key(
+            registry,
+            Kind::Type,
+            &ItemKind::Type(jadpo_db::Base::Channel),
+            &facts.name,
+            &facts.ownership,
+        ));
+        node.doc = facts.description.clone();
+        node.detail = jadpo_graph::Detail::Channel {
+            key: entity.clone(),
+            message: message.clone(),
+            wire_name: facts.wire_name.clone(),
+            who,
+        };
+        for used in entity.into_iter().chain(message) {
+            edges.push((key.clone(), jadpo_graph::EdgeKind::Uses, used));
+        }
+        nodes.push(node);
+    }
+    (nodes, edges)
 }
 
 /// Policy's nodes (area 9): each list of an entity's `policy:` as a

@@ -1,0 +1,22 @@
+Matter.SetupCode: every form its examples take (Standard library, "Changing a standard type's encoding")
+encoding 2
+
+example 34970112332
+text none
+json "<redacted Matter.SetupCode>"
+stored never
+
+example 3497-011-2332
+text none
+json "<redacted Matter.SetupCode>"
+stored never
+
+example 749701123365521327694
+text none
+json "<redacted Matter.SetupCode>"
+stored never
+
+example MT:Y.K9042C00KA0648G00
+text none
+json "<redacted Matter.SetupCode>"
+stored never

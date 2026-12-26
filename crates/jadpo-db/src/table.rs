@@ -117,7 +117,8 @@ pub fn domain_scope(
             | Base::Event
             | Base::Message
             | Base::Prompt
-            | Base::Document,
+            | Base::Document
+            | Base::Channel,
         ) => false,
         ItemKind::Type(_) => true,
         _ => false,
@@ -214,20 +215,6 @@ impl Symbols {
     /// The declaration called `name`, if there is exactly one or the first.
     pub fn get(&self, name: &str) -> Option<&Symbol> {
         self.declarations.get(name).and_then(|found| found.first())
-    }
-
-    /// The declaration the checker's tables know as `canonical`: a
-    /// project-wide name, or `<domain>.<name>` for a domain's contested
-    /// private name.
-    pub fn by_canonical(&self, canonical: &str) -> Option<&Symbol> {
-        if let Some(found) = self.declarations.get(canonical) {
-            return found.iter().find(|symbol| symbol.canonical == canonical);
-        }
-        let (domain, name) = canonical.split_once('.')?;
-        self.declarations
-            .get(name)?
-            .iter()
-            .find(|symbol| symbol.scope.as_deref() == Some(domain) && symbol.canonical == canonical)
     }
 
     /// The library called `name`.

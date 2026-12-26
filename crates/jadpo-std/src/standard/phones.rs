@@ -21,81 +21,13 @@
 //! the non-geographic codes (`+800`) among them.
 
 use super::phones_data::REGIONS;
+pub use super::phones_data::{NumberFormat, NumberKind, Region};
 use super::places::ClosedList;
 use super::{
     Examples, FIRST_RELEASE, Format, FormatKey, Holds, Json, NO_OPTIONS, StandardType, Storage,
     TextForm, Validator,
 };
 use crate::read::SqlType;
-
-/// One region's numbering plan as libphonenumber holds it: what validates,
-/// parses and formats a number of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Region {
-    /// Its ISO 3166-1 alpha-2 code, or `001` for a non-geographic code.
-    pub id: &'static str,
-    /// Its calling code's digits, `44`.
-    pub calling: &'static str,
-    /// Whether its formats are the code's: the main region of a code
-    /// regions share (`US` for `+1`).
-    pub main: bool,
-    /// For a region sharing its code, the national numbers that begin
-    /// with this are its own (`JE`'s); empty when its number types say.
-    pub leading: &'static str,
-    /// What is dialled to call abroad from it, a pattern: `00`, `011`.
-    pub idd: &'static str,
-    /// Its national prefix, written before a national number: `0`.
-    pub prefix: &'static str,
-    /// A pattern for the national prefix as it is read, with carrier
-    /// codes; empty where it is `prefix`.
-    pub parsing: &'static str,
-    /// What a number whose prefix `parsing` matched becomes, its groups
-    /// written `${1}`; empty where the prefix is just left out.
-    pub transform: &'static str,
-    /// The pattern every national number of it matches.
-    pub general: &'static str,
-    /// Each number type's pattern with its national lengths.
-    pub types: &'static [(&'static str, &'static [u8])],
-    /// Which number type each of `types` is, in the same order.
-    pub kinds: &'static [NumberKind],
-    /// How its numbers are written, the first that fits.
-    pub formats: &'static [NumberFormat],
-}
-
-/// One of libphonenumber's number types, as a region's metadata names it
-/// (`fixedLine`, `tollFree` ...). `FixedLineOrMobile` is a fixed-line
-/// pattern its mobile pattern is the same as, which libphonenumber marks
-/// `sameMobileAndFixedLinePattern`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NumberKind {
-    FixedLine,
-    Mobile,
-    FixedLineOrMobile,
-    Pager,
-    TollFree,
-    PremiumRate,
-    SharedCost,
-    PersonalNumber,
-    Voip,
-    Uan,
-    Voicemail,
-}
-
-/// One of libphonenumber's number formats.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NumberFormat {
-    /// The national numbers it writes, matched whole, its groups the
-    /// parts.
-    pub pattern: &'static str,
-    /// The start of the numbers it writes, a pattern; empty for any.
-    pub leading: &'static str,
-    /// The national form, with the national prefix where it is written:
-    /// `0${1} ${2}`.
-    pub national: &'static str,
-    /// The international form after the calling code, `${1} ${2}`; empty
-    /// for numbers not dialled from abroad.
-    pub international: &'static str,
-}
 
 /// A compiled pattern from the metadata: matched whole, or from the start
 /// (`lookingAt`), each compiled once.

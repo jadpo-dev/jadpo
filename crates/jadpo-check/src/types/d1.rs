@@ -48,14 +48,22 @@ fn reads(node: &Node) -> bool {
 }
 
 /// Whether each action and fixture reads a store, itself or through an
-/// action it calls, by key.
+/// action it calls, by key. A keyed batch start reads the run its key
+/// already started, but beside the action's held writes, so it counts as
+/// none (chunk Q20e).
 #[salsa::tracked(returns(ref))]
 fn reading(db: &dyn Db, project: Project) -> BTreeMap<Key, bool> {
     let mut own: BTreeMap<Key, (bool, Vec<Key>)> = BTreeMap::new();
     for &file in project.files(db) {
         for (key, body) in bodies(db, project, file) {
             let mut found = (false, Vec::new());
-            for site in &body.sites {
+            // A run's query and the actions it calls run after the action
+            // commits, not in it (chunk Q20e).
+            let runs = super::facts::runs_own(&body);
+            for (at, site) in body.sites.iter().enumerate() {
+                if runs.contains(&SiteId(at as u32)) {
+                    continue;
+                }
                 found.0 |= reads(&site.node);
                 if let Does::Joins(callee) = does(&site.node)
                     && !found.1.contains(callee)

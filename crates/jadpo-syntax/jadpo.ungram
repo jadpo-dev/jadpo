@@ -301,9 +301,10 @@ EmitStmt =
   'emit' Expr
 
 // `assert response.status == 422`, `assert complete(id) fails NotFound`,
-// `assert emitted ReminderDue { todo_id: todo.id }` (area 13).
+// `assert emitted ReminderDue { todo_id: todo.id }` (area 13), `assert
+// sent LampCommands(lamp.id)` (area 12, "Channels in tests").
 AssertStmt =
-  'assert' 'emitted'? Expr AssertFails?
+  'assert' ('emitted' | 'sent')? Expr AssertFails?
 
 AssertFails =
   'fails' Type

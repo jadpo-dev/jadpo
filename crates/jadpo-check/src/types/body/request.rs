@@ -27,6 +27,14 @@ use crate::tree::{self, dotted};
 /// The type a request gives: `Response`, carrying the route's output.
 pub(crate) const RESPONSE: &str = "Response";
 
+/// The type a route test's `socket { }` gives (area 7, "Sockets in a
+/// route test"): carrying the route's `input:` and `output:` types.
+pub(crate) const TEST_SOCKET: &str = "TestSocket";
+
+/// What a `socket` block holds: a `request`'s, but for its method, which
+/// is the socket's, its input and its key, which each message gives.
+const SOCKET_ITEMS: [&str; 6] = ["path", "params", "as", "sign_in", "strength", "scopes"];
+
 /// The output type a `request { link: }` carries in its `Response`: not a
 /// route's, so its members are the bytes it read (area 13, "Route tests").
 const DOWNLOADED: &str = "FileDownload";
@@ -78,9 +86,31 @@ impl Body<'_> {
     }
 
     pub(super) fn request(&mut self, record: &ast::RecordExpr) -> Ty {
+        self.request_like(record, false)
+    }
+
+    /// `socket { path: }` in a route test (area 7, "Sockets in a route
+    /// test"; chunk WS1): the `WEBSOCKET` route at `path:` opened as the
+    /// test's caller, as a request is sent. It gives a `TestSocket`, whose
+    /// `.send(message)` gives a `Response`.
+    pub(super) fn socket(&mut self, record: &ast::RecordExpr) -> Ty {
+        self.request_like(record, true)
+    }
+
+    fn request_like(&mut self, record: &ast::RecordExpr, socket: bool) -> Ty {
         let span = record
             .expr()
             .map_or_else(|| self.span(record), |head| self.span(&head));
+        if socket && !self.test {
+            self.out.push(
+                Diagnostic::new(&rule::SEMANTIC_REQUEST_INVALID, "`socket` is only for route tests")
+                    .at(span, "outside a test")
+                    .reason("A route test opens a WebSocket route through the real HTTP boundary; application code calls the action the route runs instead.")
+                    .next("Call the action itself"),
+            );
+            self.skip_members(record);
+            return Ty::Error;
+        }
         if !self.test {
             self.out.push(
                 Diagnostic::new(&rule::SEMANTIC_REQUEST_INVALID, "`request` is only for route tests")
@@ -91,15 +121,17 @@ impl Body<'_> {
             self.skip_members(record);
             return Ty::Error;
         }
-        if let Some((_, link)) = tree::members(record.member_list())
-            .into_iter()
-            .find(|(key, _)| tree::name_text(key).as_deref() == Some("link"))
+        if !socket
+            && let Some((_, link)) = tree::members(record.member_list())
+                .into_iter()
+                .find(|(key, _)| tree::name_text(key).as_deref() == Some("link"))
         {
             return self.download_request(record, &link);
         }
-        if let Some((_, slot)) = tree::members(record.member_list())
-            .into_iter()
-            .find(|(key, _)| tree::name_text(key).as_deref() == Some("upload"))
+        if !socket
+            && let Some((_, slot)) = tree::members(record.member_list())
+                .into_iter()
+                .find(|(key, _)| tree::name_text(key).as_deref() == Some("upload"))
         {
             return self.upload_request(record, &slot);
         }
@@ -123,14 +155,50 @@ impl Body<'_> {
                 continue;
             };
             let key_span = self.span(&key);
+            if socket && !SOCKET_ITEMS.contains(&item.as_str()) {
+                let near = jadpo_diag::nearest(&item, SOCKET_ITEMS.iter().copied());
+                let reason = match item.as_str() {
+                    "method" => {
+                        " A socket opens with a `GET` asking to upgrade, so it names no method."
+                            .to_string()
+                    }
+                    "input" | "idempotency_key" => {
+                        " Each message gives its own, through `.send(message)`.".to_string()
+                    }
+                    _ => near.map_or_else(String::new, |near| format!(" Did you mean `{near}`?")),
+                };
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::SEMANTIC_REQUEST_INVALID,
+                        format!("`{item}` isn't something a socket holds"),
+                    )
+                    .at(key_span, "not a socket's")
+                    .reason(format!(
+                        "A route test's socket holds `path:`, `params:`, `as:`, and with `as:` `sign_in:`, `strength:` and `scopes:`.{reason}"
+                    ))
+                    .next(match near {
+                        Some(near) if !matches!(item.as_str(), "method" | "input" | "idempotency_key") => {
+                            format!("Use `{near}` instead of `{item}`")
+                        }
+                        _ => format!("Remove `{item}:`"),
+                    }),
+                );
+                self.skip_member(&member);
+                return Ty::Error;
+            }
             if ITEMS.contains(&item.as_str()) {
                 if let Some((_, first)) = given.iter().find(|(seen, _)| *seen == item) {
                     repeated = true;
+                    let what = if socket {
+                        "A socket gives each of `path:`, `params:`, `as:`, `sign_in:`, `strength:` and `scopes:` once, so there is never a question of which counts."
+                    } else {
+                        "A request gives each of `method:`, `path:`, `params:`, `input:`, `idempotency_key:`, `as:`, `sign_in:`, `strength:` and `scopes:` once, so there is never a question of which counts."
+                    };
                     self.out.push(duplicate(
                         format!("`{item}:` is given twice"),
                         key_span,
                         first.clone(),
-                        "A request gives each of `method:`, `path:`, `params:`, `input:`, `idempotency_key:`, `as:`, `sign_in:`, `strength:` and `scopes:` once, so there is never a question of which counts.",
+                        what,
                         format!("Remove one `{item}:`"),
                     ));
                     self.skip_member(&member);
@@ -247,37 +315,62 @@ impl Body<'_> {
                 }
             }
         }
+        // A socket's `GET` is the socket's own (area 7, "Opening the
+        // socket").
+        let method = if socket {
+            Some(HttpMethod::Get)
+        } else {
+            method
+        };
         let (Some(method), Some((path, path_span))) = (method, path) else {
-            self.request_problem(span, "A request needs its `method:` and `path:`");
+            if socket {
+                self.request_problem(span, "A socket needs its `path:`");
+            } else {
+                self.request_problem(span, "A request needs its `method:` and `path:`");
+            }
             return Ty::Error;
         };
         // The one route it names, by label, so the test depends on that
         // route alone; only a mistake reads them all, to list the paths.
-        let label = format!("{} {path}", method.word());
+        let word = if socket {
+            jadpo_std::http::WEBSOCKET
+        } else {
+            method.word()
+        };
+        let label = format!("{word} {path}");
         let found = crate::routes::route_at(self.db, self.project, Name::new(self.db, label))
             .clone()
-            .or_else(|| generated_magic_link(self.db, self.project, method, &path))
-            .or_else(|| generated_privacy(self.db, self.project, method, &path))
-            .or_else(|| generated_unsubscribe(self.db, self.project, method, &path));
+            .filter(|route| route.socket == socket);
+        let found = match (found, socket) {
+            (Some(route), _) => Some(route),
+            (None, true) => None,
+            (None, false) => generated_magic_link(self.db, self.project, method, &path)
+                .or_else(|| generated_privacy(self.db, self.project, method, &path))
+                .or_else(|| generated_unsubscribe(self.db, self.project, method, &path)),
+        };
         let Some(route) = found else {
             let groups = crate::routes::groups(self.db, self.project);
             let paths: Vec<String> = groups
                 .routes()
-                .filter(|(_, route)| route.method == method)
+                .filter(|(_, route)| route.method == method && route.socket == socket)
                 .map(|(_, route)| format!("`{}`", route.path()))
                 .collect();
             self.out.push(
                 Diagnostic::new(
                     &rule::SEMANTIC_REQUEST_ROUTE_UNKNOWN,
-                    format!("No route answers `{} {path}`", method.word()),
+                    format!("No route answers `{word} {path}`"),
                 )
                 .at(path_span, "no such route")
                 .reason(if paths.is_empty() {
-                    format!("The project has no `{}` route.", method.word())
+                    format!("The project has no `{word}` route.")
+                } else if socket {
+                    format!(
+                        "A socket names a `WEBSOCKET` route by its path as `jadpo routes` prints it, placeholders by name; the `WEBSOCKET` routes are {}.",
+                        crate::and_list(&paths)
+                    )
                 } else {
                     format!(
-                        "A request names a route by its method and its path as `jadpo routes` prints it, placeholders by name; the `{}` routes are {}.",
-                        method.word(),
+                        "A request names a route by its method and its path as `jadpo routes` prints it, placeholders by name; the `{word}` routes are {}.",
                         crate::and_list(&paths)
                     )
                 })
@@ -323,7 +416,9 @@ impl Body<'_> {
                 );
             }
         }
-        match (&route.input, input) {
+        // A socket's input is each message's.
+        let input_of = if socket { None } else { route.input.clone() };
+        match (&input_of, input) {
             (Some(ty), Some(value)) => {
                 // A generated magic-link route's input is built in.
                 let expected = if jadpo_std::http::magic_link_input(ty) {
@@ -478,10 +573,25 @@ impl Body<'_> {
                 scopes: carried,
             },
         );
-        Ty::Opaque(
-            RESPONSE.to_string(),
-            vec![route.output.clone().unwrap_or(Ty::Prim(Prim::Unit))],
-        )
+        let output = route.output.clone().unwrap_or(Ty::Prim(Prim::Unit));
+        if socket {
+            // A socket the client only listens on takes no message (chunk
+            // WS2b): `Unit` stands for none.
+            let receives = match &route.input {
+                Some(input) => Ty::Named(input.clone()),
+                None if route.listens() => Ty::Prim(Prim::Unit),
+                None => Ty::Error,
+            };
+            // What it hears of its route's channel (chunk WS2).
+            let heard = match &route.subscribe {
+                Some(channel) => crate::channels::analysis(self.db, self.project)
+                    .get(channel)
+                    .map_or(Ty::Error, crate::channels::ChannelFacts::message_ty),
+                None => Ty::Prim(Prim::Unit),
+            };
+            return Ty::Opaque(TEST_SOCKET.to_string(), vec![receives, output, heard]);
+        }
+        Ty::Opaque(RESPONSE.to_string(), vec![output])
     }
 
     /// `scopes: [OAuthScope.todos_read]`'s scope-tokens (chunk N2): each a
@@ -835,6 +945,9 @@ fn generated_magic_link(
             .output()
             .map(|output| Ty::Opaque(output.to_string(), Vec::new())),
         needs_caller: false,
+        socket: false,
+        subscribe: None,
+        listens: false,
     })
 }
 
@@ -870,6 +983,9 @@ fn generated_unsubscribe(
         input: Some(jadpo_std::email::EMAIL_UNSUBSCRIBE.to_string()),
         output: None,
         needs_caller: false,
+        socket: false,
+        subscribe: None,
+        listens: false,
     })
 }
 
@@ -915,6 +1031,9 @@ fn generated_privacy(
             .output()
             .map(|output| Ty::Opaque(output.to_string(), Vec::new())),
         needs_caller: step.authentication().needs_caller(),
+        socket: false,
+        subscribe: None,
+        listens: false,
     })
 }
 

@@ -2,7 +2,8 @@
 //! what `authentication { oauth_provider: }` declares, the routes the
 //! runtime answers for it, and the names of what its operations give.
 //! OAuth 2.1's authorization-code flow with PKCE, refresh tokens that
-//! rotate, RFC 7009's revocation, and OpenID Connect's ID tokens,
+//! rotate, the `client_credentials` grant for a confidential client tied
+//! to a service, RFC 7009's revocation, and OpenID Connect's ID tokens,
 //! discovery document and key set; no implicit or password grants.
 
 use crate::http::Authentication;
@@ -28,6 +29,10 @@ pub const ACCESS_TOKEN_MS: i64 = 3_600_000;
 /// How long a refresh token lasts: 30 days, in milliseconds. Each use
 /// replaces it with a new one that lasts as long.
 pub const REFRESH_TOKEN_MS: i64 = 30 * 24 * 3_600_000;
+
+/// The grant a confidential client tied to a service record asks with, to
+/// act as that service (RFC 6749 §4.4).
+pub const CLIENT_CREDENTIALS: &str = "client_credentials";
 
 /// How many clients one address may register a minute (area 8, "Clients
 /// that register themselves").
@@ -198,6 +203,34 @@ pub struct OAuthProviderPlan {
     pub consent: String,
     /// Each declared scope, in the order written.
     pub scopes: Vec<OAuthScopePlan>,
+    /// How a client tied to a service record acts as it (area 8, "Client
+    /// credentials"): only when the app declares a service, kept in the
+    /// user entity's store.
+    #[serde(default)]
+    pub service: Option<OAuthServicePlan>,
+}
+
+/// What the `client_credentials` grant reads and writes, built from the
+/// principal's service entity.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OAuthServicePlan {
+    /// How a client-credentials token finds its service, `$1` the token's
+    /// verifier and `$2` the time now: one row of the token's `id`, the
+    /// service's `id`, whether its `active:` holds, when the token ends,
+    /// its scope-tokens, and the subject's columns; none when no live
+    /// token or visible record has it.
+    pub lookup: String,
+    /// The service record a client is tied to, `$1` its `id` and `$2` the
+    /// time now: its `id` and whether its `active:` holds, as the grant
+    /// checks before it gives a token.
+    pub check: String,
+    /// `OAuthClient.register(..., service:)` for a service the caller may
+    /// update, `$1` to `$6` the client's `id`, name, redirect URIs,
+    /// secret's verifier, when it was registered and the service, as
+    /// issuing the service a key is; `None` when nothing declares what it
+    /// needs.
+    #[serde(default)]
+    pub register: Option<crate::policy::Gated>,
 }
 
 /// One scope `oauth_provider: { scopes: }` declares.
@@ -238,9 +271,89 @@ pub fn redirect_allowed(uri: &str) -> bool {
     }
 }
 
+/// The host a browser sent to `uri`, a redirect URI
+/// [`redirect_allowed`] took, reaches: what `OAuthRequest.redirect_host`
+/// shows the person, so a lookalike stands out. Without its port, and an
+/// IPv6 address without its brackets; a name percent-decoded, in lower
+/// case and with each label beyond ASCII as its A-label
+/// (`xn--ggle-55da.example`), as UTS 46 gives it and a browser looks it up.
+/// A `\` ends the authority, as it does in a browser.
+pub fn redirect_host(uri: &str) -> String {
+    let rest = uri.split_once("://").map_or(uri, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '\\']).next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(inner) => {
+            return inner
+                .split(']')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+        }
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    let decoded = percent_decoded(host).unwrap_or_else(|| host.to_string());
+    idna::domain_to_ascii(&decoded).unwrap_or_else(|_| decoded.to_ascii_lowercase())
+}
+
+/// `text` with each `%` and two hexadecimal digits as the byte they name;
+/// `None` when the bytes aren't UTF-8.
+fn percent_decoded(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        let named = (byte == b'%')
+            .then(|| text.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match named {
+            Some(named) => {
+                out.push(named);
+                at += 3;
+            }
+            None => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_redirect_host_is_the_host_a_browser_reaches() {
+        for (uri, host) in [
+            ("http://127.0.0.1:8765/callback", "127.0.0.1"),
+            ("http://[::1]:8080/cb", "::1"),
+            ("http://localhost:3000/cb", "localhost"),
+            ("https://client.example/callback", "client.example"),
+            (
+                "https://Desktop.Client.Example:8443/cb?x=1",
+                "desktop.client.example",
+            ),
+            ("https://client.example?x=1", "client.example"),
+            // A lookalike shows as the A-label it is looked up by.
+            (
+                "https://g\u{043e}\u{043e}gle.example/cb",
+                "xn--ggle-55da.example",
+            ),
+            (
+                "https://g%D0%BE%D0%BEgle.example/cb",
+                "xn--ggle-55da.example",
+            ),
+            (
+                "https://client.example\\.attacker.example/cb",
+                "client.example",
+            ),
+        ] {
+            assert!(redirect_allowed(uri), "{uri}");
+            assert_eq!(redirect_host(uri), host, "{uri}");
+        }
+    }
 
     #[test]
     fn a_redirect_is_https_or_http_on_a_loopback_address() {

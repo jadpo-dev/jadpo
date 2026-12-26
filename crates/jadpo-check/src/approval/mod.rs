@@ -198,7 +198,9 @@ impl Section {
 /// A record entry's noun, from its heading's first word.
 fn noun(section: &str, heading: &str) -> &'static str {
     let word = heading.split(' ').next().unwrap_or("");
-    if jadpo_std::HttpMethod::ALL.iter().any(|m| m.word() == word) {
+    if word == jadpo_std::http::WEBSOCKET
+        || jadpo_std::HttpMethod::ALL.iter().any(|m| m.word() == word)
+    {
         return "route";
     }
     match (section, word) {

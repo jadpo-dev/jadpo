@@ -710,9 +710,11 @@ impl<'a> Known<'a> {
         jadpo_check::routes::GroupModel,
         jadpo_check::routes::RouteModel,
     )> {
+        // A socket's message isn't written as a `request { }` (area 7,
+        // "Sockets in a route test").
         self.groups
             .routes()
-            .find(|(_, route)| route.label() == label)
+            .find(|(_, route)| !route.socket && route.label() == label)
             .map(|(group, route)| (group.clone(), route.clone()))
     }
 
@@ -1883,7 +1885,7 @@ impl<'k> Writer<'k> {
                         out.push_str(&format!("{}}}", INDENT.repeat(2)));
                         Some(out)
                     }
-                    Def::Format { .. } => None,
+                    Def::Format { .. } | Def::Channel => None,
                 },
             },
             _ => None,

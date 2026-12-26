@@ -352,6 +352,7 @@ pub fn build(call: &Call) -> Reply {
                     jadpo_std::connections::queue_producers(plan.connections())
                         .cloned()
                         .collect();
+                let sockets = workers::holds_sockets(&plan);
                 let module = format!("{out}/{name}.wasm");
                 let wrangler = format!("{out}/{}", workers::WRANGLER);
                 let (bytes, gzip) = (bound.wasm.len(), gzipped(&bound.wasm));
@@ -360,7 +361,7 @@ pub fn build(call: &Call) -> Reply {
                     (format!("{out}/{name}.js"), bound.js.into_bytes()),
                     (
                         format!("{out}/{}", workers::SHIM),
-                        workers::shim(name).into_bytes(),
+                        workers::shim(name, sockets).into_bytes(),
                     ),
                     (
                         wrangler.clone(),
@@ -381,11 +382,20 @@ pub fn build(call: &Call) -> Reply {
                                 // And the addresses customers register for
                                 // outgoing webhooks, which only public
                                 // addresses may answer (chunk C1b).
-                                || !plan.events().webhooks.is_empty(),
+                                || !plan.events().webhooks.is_empty()
+                                // And the metadata documents clients name
+                                // themselves by while the app serves tools
+                                // (chunk V9b).
+                                || !plan.routes().mcp.is_empty(),
                             required: &required,
                             hyperdrive: &hyperdrive,
                             d1: &d1,
-                            ticks: plan.schedules().ticks(),
+                            // As often as the app ticks, when it has
+                            // anything to tick for (jadpo-dev/jadpo#768).
+                            tick_every_ms: plan
+                                .schedules()
+                                .ticks()
+                                .then(|| plan.schedules().tick_every_ms()),
                             rate_limits: plan
                                 .routes()
                                 .rate_limits
@@ -397,6 +407,9 @@ pub fn build(call: &Call) -> Reply {
                             // And the queues it publishes to, where its
                             // deliveries run (chunk J5).
                             producers: &producers,
+                            // Its sockets' Durable Objects, for a Worker
+                            // serving a `WEBSOCKET` route (chunk WS3).
+                            sockets,
                         })
                         .into_bytes(),
                     ),

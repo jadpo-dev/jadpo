@@ -5,7 +5,8 @@
 //!
 //! - A group is a field whose stored values are equal exactly when Jadpo's
 //!   are, or a time bucket: `temporal.year`, `temporal.month` or
-//!   `temporal.day` of a date, through its SQL form (area 19).
+//!   `temporal.day` of a date, or `temporal.bucket(F, every:)` of an
+//!   instant (chunk TS2), through its SQL form (area 19).
 //! - An aggregate is `count()`, `sum(F)`, `min(F)`, `max(F)` or
 //!   `average(F, scale:, rounding:)`, each giving what code working from
 //!   the records gives (`list.count`, `list.sum`, `money.sum`,
@@ -25,8 +26,14 @@ pub enum GroupKey {
     /// The entity's field.
     Field(String),
     /// A time bucket: a standard operation of a date field, through its
-    /// SQL form (`temporal.year`, `temporal.month`, `temporal.day`).
-    Bucket { op: Op, field: String },
+    /// SQL form (`temporal.year`, `temporal.month`, `temporal.day`), or
+    /// `temporal.bucket` of an instant field, with its `every:` in
+    /// milliseconds (area 6, "A time bucket of an instant"; chunk TS2).
+    Bucket {
+        op: Op,
+        field: String,
+        every: Option<i64>,
+    },
 }
 
 /// What an aggregate works out from a group's records.
@@ -109,8 +116,9 @@ pub struct Grouping {
 /// The aggregates, as written.
 const AGGREGATES: [&str; 5] = ["count", "sum", "min", "max", "average"];
 
-/// The time buckets a group can be, each a `temporal` operation of a date.
-const BUCKETS: [&str; 3] = ["year", "month", "day"];
+/// The time buckets a group can be, each a `temporal` operation of a date,
+/// and `bucket` of an instant.
+const BUCKETS: [&str; 4] = ["year", "month", "day", "bucket"];
 
 /// What `query` has worked out about an aggregate query before reading its
 /// sections.
@@ -501,11 +509,11 @@ impl Reader<'_> {
             .at(value_span.clone(), "not a group")
             .reason(reason)
             .next(format!(
-                "Group by a field of `{}`, or a time bucket of a date",
+                "Group by a field of `{}`, or a time bucket of a date or an instant",
                 entity.name
             ))
         };
-        let shape = "A group is a field, or a time bucket: `temporal.year`, `temporal.month` or `temporal.day` of a date field.".to_string();
+        let shape = "A group is a field, or a time bucket: `temporal.year`, `temporal.month` or `temporal.day` of a date field, or `temporal.bucket(F, every:)` of an instant field.".to_string();
         // A time bucket.
         if let Expr::CallExpr(call) = unparen(&value) {
             let bucket = call
@@ -528,6 +536,10 @@ impl Reader<'_> {
                 .arg_list()
                 .map(|list| list.args().collect())
                 .unwrap_or_default();
+            if bucket == "bucket" {
+                return self
+                    .instant_bucket(path, entity, entry_name, span, written, &args, value_span);
+            }
             let field_expr = match args.as_slice() {
                 [arg] if arg.name().is_none() => arg.expr(),
                 _ => None,
@@ -563,7 +575,7 @@ impl Reader<'_> {
                     )
                     .at(Self::span(path, &field_expr), "not a date")
                     .reason("A time bucket is worked out by the database, which gives exactly what code gives only for a date: an instant has a day only in a zone, and PostgreSQL's time zone database can differ from the one built into Jadpo.")
-                    .next("Keep the day as a `CalendarDate` field, and group by a time bucket of it"),
+                    .next(format!("Keep the day as a `CalendarDate` field and group by a time bucket of it, or group by spans of a fixed length with `temporal.bucket({field_written}, every: 1h)`")),
                 );
                 return None;
             }
@@ -577,6 +589,7 @@ impl Reader<'_> {
                 entry: Entry::Group(GroupKey::Bucket {
                     op,
                     field: field.name.clone(),
+                    every: None,
                 }),
                 ty: if field.nullable { out.nullable() } else { out },
                 span,
@@ -628,6 +641,109 @@ impl Reader<'_> {
             name: entry_name,
             entry: Entry::Group(GroupKey::Field(field.name.clone())),
             ty: if field.nullable { ty.nullable() } else { ty },
+            span,
+            written,
+            sortable: true,
+        })
+    }
+
+    /// `temporal.bucket(F, every:)` in `group:` (area 6, "A time bucket of
+    /// an instant"; chunk TS2): `F` one of the entity's `Instant` fields,
+    /// and `every:` a duration written out that divides a day. The group
+    /// is the start of each record's span, an `Instant`.
+    #[allow(clippy::too_many_arguments)]
+    fn instant_bucket(
+        &mut self,
+        path: &str,
+        entity: &EntityModel,
+        entry_name: String,
+        span: Span,
+        written: String,
+        args: &[ast::Arg],
+        value_span: Span,
+    ) -> Option<Read> {
+        let takes = format!(
+            "`temporal.bucket` here takes one `Instant` field of `{}` and `every:`, a duration that divides a day: `temporal.bucket({}.<field>, every: 1h)`.",
+            entity.name, entity.name
+        );
+        let (field_expr, every) = match args {
+            [field, every]
+                if field.name().is_none()
+                    && every
+                        .name()
+                        .and_then(|name| tree::name_text(&name))
+                        .as_deref()
+                        == Some("every") =>
+            {
+                (field.expr(), every.expr())
+            }
+            _ => (None, None),
+        };
+        let (Some(field_expr), Some(every)) = (field_expr.filter(|e| dotted(e).is_some()), every)
+        else {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::QUERY_GROUP_KEY,
+                    format!("`{written}` isn't a field or a time bucket"),
+                )
+                .at(value_span, "not a group")
+                .reason(takes)
+                .next(format!(
+                    "Write `temporal.bucket({}.<field>, every: 1h)`",
+                    entity.name
+                )),
+            );
+            return None;
+        };
+        let field = self.field_ref(path, entity, &field_expr)?;
+        if field.sealed.is_some() {
+            self.out.push(crate::data::sealed::used(
+                &entity.name,
+                &field.name,
+                "A group",
+                Self::span(path, &field_expr),
+                "Group by another field".to_string(),
+            ));
+            return None;
+        }
+        let ty = Ty::Field(entity.name.clone(), vec![field.name.clone()]);
+        if self.lookup.representation(&ty) != Some(Prim::Instant) {
+            let field_written = format!("{}.{}", entity.name, field.name);
+            let date = self.lookup.representation(&ty) == Some(Prim::CalendarDate);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::QUERY_GROUP_KEY,
+                    format!(
+                        "`temporal.bucket` groups by an instant, and `{field_written}` is `{}`",
+                        field_type_name(&field.ty)
+                    ),
+                )
+                .at(Self::span(path, &field_expr), "not an instant")
+                .reason("`temporal.bucket` groups records by spans of a fixed length of an `Instant` field, each the start of the span its time falls in.")
+                .next(if date {
+                    format!("Group a date with `temporal.year`, `temporal.month` or `temporal.day`, or by `{field_written}` itself")
+                } else {
+                    "Name an `Instant` field".to_string()
+                }),
+            );
+            return None;
+        }
+        let every_ms = match crate::bucket::every(&every, Self::span(path, &every)) {
+            Ok(ms) => ms,
+            Err(problem) => {
+                self.out.push(*problem);
+                return None;
+            }
+        };
+        let out = Ty::Prim(Prim::Instant);
+        Some(Read {
+            name: entry_name,
+            entry: Entry::Group(GroupKey::Bucket {
+                op: Op::TemporalBucket,
+                field: field.name.clone(),
+                every: Some(every_ms),
+            }),
+            ty: if field.nullable { out.nullable() } else { out },
             span,
             written,
             sortable: true,

@@ -138,6 +138,10 @@ pub const DECODE: &str = "decode";
 /// currency: "currency" }`.
 pub const WIRE_PARTS: &str = jadpo_std::provider::WIRE_PARTS;
 pub const ENCODE: &str = "encode";
+/// The unit a provider package's quantity field's bare number is in,
+/// beside `wire: Wire.number` or `wire: Wire.text` (area 11, "A quantity
+/// in a named unit"; chunk WR1): `unit: TemperatureUnit.celsius`.
+pub const UNIT: &str = jadpo_std::provider::UNIT;
 
 /// Whether `member` of a variant's block is its `wire_name:`, a setting
 /// rather than a field: the key `wire_name` with a value that isn't a
@@ -186,6 +190,12 @@ pub enum ShapeKind {
     /// A time format, `type ShortDate = TimeFormat { day: ... }`, with its
     /// components as written (area 10).
     Format {
+        settings: Vec<Setting>,
+    },
+    /// A channel, `type LampCommands = Channel { key: message: }` (area
+    /// 12, "Channels"): no values of its own, only its settings, which
+    /// `crate::channels` reads.
+    Channel {
         settings: Vec<Setting>,
     },
 }
@@ -302,6 +312,9 @@ impl Shape {
             ShapeKind::Format { settings } => ShapeKind::Format {
                 settings: settings.clone(),
             },
+            ShapeKind::Channel { settings } => ShapeKind::Channel {
+                settings: scoped_settings(settings, canonical),
+            },
         };
         Shape {
             name: canonical(&self.name),
@@ -334,6 +347,9 @@ pub fn shape(decl: &Decl) -> Option<Shape> {
                             variants: variants(list),
                         },
                         (super::ty::TIME_FORMAT, _) => ShapeKind::Format {
+                            settings: settings(list),
+                        },
+                        (super::ty::CHANNEL, _) => ShapeKind::Channel {
                             settings: settings(list),
                         },
                         (_, Some(FieldsBase::Failure)) => ShapeKind::Fields {

@@ -265,7 +265,9 @@ impl Walk<'_> {
             let shown = format!("`{owner}.{}`", field.name);
             let kind = self.kind(&field.declared, 0);
             match &field.coding {
-                Some(crate::types::WrittenCoding::Encoding(encoding)) if encoding == XML_TEXT => {
+                Some(crate::types::WrittenCoding::Encoding { name: encoding, .. })
+                    if encoding == XML_TEXT =>
+                {
                     if !matches!(kind, Kind::Single) {
                         self.out.problems.push(invalid(
                             format!("{shown} is an element's text but isn't one value"),
@@ -290,7 +292,7 @@ impl Walk<'_> {
                     }
                     continue;
                 }
-                Some(crate::types::WrittenCoding::Encoding(_)) => {
+                Some(crate::types::WrittenCoding::Encoding { .. }) => {
                     self.attribute(&spelled, &shown, at);
                     continue;
                 }
@@ -496,5 +498,5 @@ pub fn stray(
 }
 
 fn is_text(field: &crate::types::FieldDef) -> bool {
-    matches!(&field.coding, Some(crate::types::WrittenCoding::Encoding(encoding)) if encoding == XML_TEXT)
+    matches!(&field.coding, Some(crate::types::WrittenCoding::Encoding { name: encoding, .. }) if encoding == XML_TEXT)
 }

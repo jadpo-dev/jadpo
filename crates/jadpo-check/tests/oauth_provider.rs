@@ -137,6 +137,7 @@ const CONSENT: &str = r#"type Consent = Input {
 
 type ConsentView = Output {
     client_name: Text
+    redirect_host: Text
     scopes: List<Text>
 }
 
@@ -148,6 +149,7 @@ action describe(input: Consent) -> ConsentView {
     var asked: OAuthRequest = oauth.request(input.request_id)
     return ConsentView {
         client_name: asked.client_name
+        redirect_host: asked.redirect_host
         scopes: list.map(asked.scopes, scope -> scope.description)
     }
 }
@@ -475,8 +477,9 @@ fn a_route_at_the_revocation_endpoint_is_the_runtimes() {
     );
 }
 
+/// The user's store on D1 (chunk Q20e): the provider's tables go with it.
 #[test]
-fn a_d1_user_store_is_refused_for_now() {
+fn a_d1_user_store_is_accepted() {
     let found = support::problems(
         Layout::Loose,
         &[
@@ -488,8 +491,141 @@ fn a_d1_user_store_is_refused_for_now() {
         ],
     );
     assert!(
+        !found.iter().any(|line| line.contains("oauth_provider")),
+        "{found:#?}"
+    );
+}
+
+/// The principal with a service beside its user, a robot that writes
+/// notes for its owner.
+const WITH_SERVICE: &str = "principal {\n    user: {\n        subject: Writer.handle\n    }\n    service: {\n        subject: Robot.name\n    }\n}";
+
+/// The robot, which its owner may update and so tie a client to.
+const ROBOT: &str = r#"entity Robot {
+    id: Uuid
+    owner_id: Writer.id {
+        on_delete: OnDelete.cascade
+    }
+    name: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [owner_id]
+        update: [owner_id]
+    }
+}"#;
+
+/// An action that registers a client tied to a robot (area 8, "Client
+/// credentials"), and lists the clients with the service each acts as.
+const REGISTERS_SERVICE: &str = r#"type NewRobotClient = Input {
+    name: Text
+    robot_id: Robot.id
+}
+
+type RobotClient = Output {
+    client_id: Uuid
+    client_secret: ClientSecret?
+}
+
+type ClientService = Output {
+    client_id: Uuid
+    service_id: Robot.id?
+}
+
+action add_robot_client(input: NewRobotClient) -> RobotClient {
+    var registered: RegisteredClient = OAuthClient.register(input.name, [], confidential: true, service: input.robot_id)
+    return RobotClient {
+        client_id: registered.client_id
+        client_secret: registered.client_secret
+    }
+}
+
+action client_services() -> List<ClientService> {
+    var listed: List<IssuedClient> = OAuthClient.list()
+    return list.map(listed, client -> ClientService { client_id: client.client_id  service_id: client.service_id })
+}
+
+routes RobotClients {
+    prefix: /robot-clients
+    POST / {
+        input: NewRobotClient
+        output: RobotClient
+        run: add_robot_client(input)
+    }
+    GET / {
+        output: List<ClientService>
+        run: client_services()
+    }
+}"#;
+
+/// Root policy letting signed-in writers keep robot clients.
+const KEEPS_ROBOT_CLIENTS: &str = "policy {\n    actions: {\n        add_robot_client: [Access.authenticated]\n        client_services: [Access.authenticated]\n    }\n}";
+
+/// The project, with the robot as the principal's service when `service`.
+fn with_robot(code: &str, service: bool) -> Vec<String> {
+    let mut text = project(
+        KEY,
+        SESSION,
+        OAUTH,
+        NEEDS,
+        KEEPS_ROBOT_CLIENTS,
+        &format!("{ROBOT}\n\n{code}"),
+    );
+    if service {
+        let user = "principal {\n    user: {\n        subject: Writer.handle\n    }\n}";
+        assert!(text.contains(user));
+        text = text.replacen(user, WITH_SERVICE, 1);
+    }
+    support::problems(Layout::Loose, &[("main.jadpo", &text)])
+        .iter()
+        .map(|line| {
+            line.split_once(' ')
+                .map_or(line.as_str(), |(_, rest)| rest)
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn a_confidential_client_is_tied_to_a_service_by_its_id() {
+    let found = with_robot(REGISTERS_SERVICE, true);
+    assert_eq!(found, Vec::<String>::new(), "{found:#?}");
+}
+
+#[test]
+fn a_client_tied_to_a_service_needs_the_principals_service() {
+    let found = with_robot(REGISTERS_SERVICE, false);
+    assert!(
         found.iter().any(|line| line
-            .contains("toolchain.not_built_yet: `oauth_provider:` on a D1 store isn't built yet")),
+            == "semantic.auth_principal_required: `OAuthClient.register` ties a client to a service, but no `service:` is declared"),
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn a_client_is_tied_to_the_services_id_after_confidential() {
+    // `service:` comes after `confidential:`.
+    let found = with_robot(
+        &REGISTERS_SERVICE.replace(
+            "confidential: true, service: input.robot_id",
+            "service: input.robot_id, confidential: true",
+        ),
+        true,
+    );
+    assert!(
+        found
+            .iter()
+            .any(|line| line.starts_with("type.argument_count: `OAuthClient.register` takes")),
+        "{found:#?}"
+    );
+    // It is the service's `id`, never another record's.
+    let found = with_robot(
+        &REGISTERS_SERVICE.replace("robot_id: Robot.id\n}", "robot_id: Writer.id\n}"),
+        true,
+    );
+    assert!(
+        found.iter().any(|line| line.starts_with("type.")),
         "{found:#?}"
     );
 }

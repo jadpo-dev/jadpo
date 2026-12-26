@@ -65,6 +65,12 @@ pub(crate) fn sign_in_object_fields(
                 Ty::Named(jadpo_std::AuthenticationStrength::NAME.to_string()).nullable(),
             ),
         ]),
+        // How a socket ended, which `closed:` passes on (area 7, "When a
+        // socket opens and closes").
+        jadpo_std::http::SOCKET_CLOSE => Some(vec![
+            ("code", Ty::Prim(Prim::Int)),
+            ("reason", Ty::Prim(Prim::Text)),
+        ]),
         jadpo_std::http::FIRST_SIGN_IN => Some(vec![
             ("method", method()),
             ("address", Ty::Prim(Prim::Email).nullable()),
@@ -173,6 +179,7 @@ pub(crate) fn sign_in_object_fields(
             ("request_id", Ty::Prim(Prim::Uuid)),
             ("client_id", Ty::Prim(Prim::Uuid)),
             ("client_name", Ty::Prim(Prim::Text)),
+            ("redirect_host", Ty::Prim(Prim::Text)),
             (
                 "scopes",
                 Ty::List(Box::new(Ty::Opaque(
@@ -197,6 +204,7 @@ pub(crate) fn sign_in_object_fields(
             ("redirect_uris", Ty::List(Box::new(Ty::Prim(Prim::Url)))),
             ("confidential", Ty::Prim(Prim::Bool)),
             ("registered_at", Ty::Prim(Prim::Instant)),
+            ("service_id", service_id(identity).nullable()),
         ]),
         jadpo_std::http::MAGIC_LINK_REDEEMED => Some(vec![
             ("user_id", user_id(identity)),
@@ -262,6 +270,16 @@ pub(crate) fn sign_in_object_fields(
 fn user_id(identity: &crate::identity::Identity) -> Ty {
     identity
         .variant(PrincipalKind::User)
+        .map_or(Ty::Prim(Prim::Uuid), |variant| {
+            Ty::Field(variant.entity.clone(), vec!["id".to_string()])
+        })
+}
+
+/// The principal's service entity's `id`, or a `Uuid` when it declares
+/// none.
+fn service_id(identity: &crate::identity::Identity) -> Ty {
+    identity
+        .variant(PrincipalKind::Service)
         .map_or(Ty::Prim(Prim::Uuid), |variant| {
             Ty::Field(variant.entity.clone(), vec!["id".to_string()])
         })
@@ -590,7 +608,8 @@ impl Body<'_> {
             | SessionOp::OAuthDeny
             | SessionOp::RegisterClient
             | SessionOp::Clients
-            | SessionOp::RevokeClient => {
+            | SessionOp::RevokeClient
+            | SessionOp::RegisterServiceClient => {
                 return self.oauth_call(op, call, callee, written);
             }
             // The webhooks entity's, checked by [`Self::webhook_call`].
@@ -733,14 +752,26 @@ impl Body<'_> {
             return failed(self);
         }
         // A confidential client is said so by name, so a reader never
-        // guesses what a bare `true` means.
+        // guesses what a bare `true` means; the service it acts as with the
+        // `client_credentials` grant, when it is tied to one, after it
+        // (area 8, "Client credentials"). Each is written once, in that
+        // order, after the name and the redirect URIs.
         let mut confidential: Option<ast::Arg> = None;
-        if op == SessionOp::RegisterClient
-            && let Some(at) = args
-                .iter()
-                .position(|arg| Self::arg_name(arg).as_deref() == Some("confidential"))
-        {
-            confidential = Some(args.remove(at));
+        let mut service: Option<ast::Arg> = None;
+        let mut out_of_order = false;
+        if op == SessionOp::RegisterClient {
+            let named = |args: &[ast::Arg], name: &str| {
+                args.iter()
+                    .position(|arg| Self::arg_name(arg).as_deref() == Some(name))
+            };
+            if let Some(at) = named(&args, "service") {
+                out_of_order |= at + 1 != args.len();
+                service = Some(args.remove(at));
+            }
+            if let Some(at) = named(&args, "confidential") {
+                out_of_order |= at + 1 != args.len();
+                confidential = Some(args.remove(at));
+            }
         }
         type Param<'a> = (&'a str, &'a str, Ty);
         let redirect = || Ty::Opaque(OAUTH_REDIRECT.to_string(), Vec::new());
@@ -786,6 +817,7 @@ impl Body<'_> {
         if args.len() != params.len()
             || args.iter().any(|arg| arg.name().is_some())
             || (needs_confidential && confidential.is_none())
+            || out_of_order
         {
             let at = call
                 .arg_list()
@@ -797,6 +829,8 @@ impl Body<'_> {
             if needs_confidential {
                 takes.push("`confidential:`, a `Bool`".to_string());
             }
+            let given =
+                args.len() + usize::from(confidential.is_some()) + usize::from(service.is_some());
             let takes = if takes.is_empty() {
                 "nothing".to_string()
             } else {
@@ -807,9 +841,9 @@ impl Body<'_> {
                     &rule::TYPE_ARGUMENT_COUNT,
                     format!("`{written}` takes {takes}"),
                 )
-                .at(at, format!("{} given", args.len() + usize::from(confidential.is_some())))
+                .at(at, format!("{given} given"))
                 .reason(if needs_confidential {
-                    format!("`{written}` takes {takes}, in that order: `confidential: true` for a client that keeps a secret on its own server, `confidential: false` for one that runs where anyone can read it, such as an app on a phone.")
+                    format!("`{written}` takes {takes}, in that order: `confidential: true` for a client that keeps a secret on its own server, `confidential: false` for one that runs where anyone can read it, such as an app on a phone. A confidential client may be tied to a service after it, with `service:` and the service's `id`.")
                 } else {
                     format!("`{written}` takes {takes}, in that order.")
                 })
@@ -831,11 +865,67 @@ impl Body<'_> {
         if let Some(value) = confidential.as_ref().and_then(ast::Arg::expr) {
             self.check(&value, &Ty::Prim(Prim::Bool));
         }
+        let op = match service {
+            Some(service) => match self.service_client(&service, written) {
+                Some(()) => SessionOp::RegisterServiceClient,
+                None => return failed(self),
+            },
+            None => op,
+        };
         (
             result,
             CallKind::Effect(written.to_string()),
             Reach::Session(op),
         )
+    }
+
+    /// `service:` on `OAuthClient.register` (area 8, "Client
+    /// credentials"): the `id` of a record of the principal's service
+    /// entity, which needs `principal { service: }`, kept in the user
+    /// entity's store beside the clients; `None` once a mistake is
+    /// reported.
+    fn service_client(&mut self, service: &ast::Arg, written: &str) -> Option<()> {
+        let identity = self.identity();
+        let at = service
+            .name()
+            .map_or_else(|| self.span(service), |name| self.span(&name));
+        let Some(variant) = identity.variant(PrincipalKind::Service).cloned() else {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_AUTH_PRINCIPAL_REQUIRED,
+                    format!("`{written}` ties a client to a service, but no `service:` is declared"),
+                )
+                .at(at, "no service to act as")
+                .reason("A client tied to a service gets tokens that act as that service, a record of the entity the principal's `service:` names in `app.jadpo`, and nothing names one.")
+                .next("Declare `service: { subject: <Entity>.<field> }` in `principal { }`, or remove `service:`"),
+            );
+            return None;
+        };
+        if identity.oauth_service().is_none() {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TOOLCHAIN_NOT_BUILT_YET,
+                    format!("`{written}` for a service kept in another database isn't built yet"),
+                )
+                .at(at, "decided, not built")
+                .reason(format!(
+                    "A client's tokens are kept beside its service's records and the clients, in the store of the user entity; `{}` is kept in another.",
+                    variant.entity
+                ))
+                .next(format!(
+                    "Keep `{}` in the user entity's database for now, or leave `service:` out",
+                    variant.entity
+                )),
+            );
+            return None;
+        }
+        if let Some(value) = service.expr() {
+            self.check(
+                &value,
+                &Ty::Field(variant.entity.clone(), vec!["id".to_string()]),
+            );
+        }
+        Some(())
     }
 
     /// `scopes: [OAuthScope.notes_read]` on `sessions.issue_token` (area

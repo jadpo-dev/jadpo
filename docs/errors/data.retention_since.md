@@ -98,6 +98,53 @@ check failed: 1 error, 1 file
 next: jadpo fix  fixes this error for you, then checks again
 ```
 
+On a [time-series entity](../language/05-data.md#time-series-entities-on-timescaledb),
+whose records go a partition at a time, `since:` is the field its
+partitions are kept by:
+
+```jadpo check project=e-retention-since-series expect=data.retention_since
+config {
+    reading_retention: Duration {
+        default: 90d
+    }
+}
+
+entity Measurement {
+    id: Uuid
+    sampled_at: Instant
+    received_at: Instant
+    temperature: Temperature
+
+    time_series: {
+        time: sampled_at
+        partition: 1d
+    }
+    retention: {
+        after: config.reading_retention
+        since: received_at
+    }
+}
+```
+
+```text output
+error: `Measurement`'s retention counts from `received_at`, not `sampled_at`
+ --> main.jadpo:19:16
+   |
+19 |         since: received_at
+   |                ^^^^^^^^^^^ not the time field
+  reason: `Measurement`'s records go a partition at a time, each dropped once its whole span is longer ago than `after:`, so its retention counts from `sampled_at`, the field its partitions are kept by; counting from `received_at` would need its records deleted one by one.
+  next: Write `since: sampled_at` (agent)
+  fix:
+    19 - since: received_at
+    19 + since: sampled_at
+  rule: data.retention_since
+  help: https://jadpo.dev/docs/errors/data.retention_since
+
+check failed: 1 error, 1 file
+
+next: jadpo fix  fixes this error for you, then checks again
+```
+
 ## How to fix it
 
 **If the period counts from when the visitor was created**, name that
@@ -145,4 +192,5 @@ created longer ago than `visitor_retention`.
 
 - [Retention](../language/15-personal-data.md#retention)
 - [Where the periods come from](../language/15-personal-data.md#where-the-periods-come-from)
+- [On a time-series entity](../language/15-personal-data.md#on-a-time-series-entity)
 - [`data.retention_period`](../errors/data.retention_period.md)

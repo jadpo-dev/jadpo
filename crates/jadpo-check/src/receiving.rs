@@ -23,7 +23,11 @@
 //! Driver.cloudflare_queues` instead (chunk 7.7c2), naming the queue and
 //! its dead-letter queue as Cloudflare knows them ([`cloudflare_queues`]):
 //! Cloudflare pushes its messages to the Workers host's consumer in
-//! batches, so no package fetches it.
+//! batches, so no package fetches it. A Kafka topic is a connection with
+//! `driver: Driver.kafka` (chunk L2g, [`crate::kafka`]), read on the tick
+//! through the consumer group its `group:` names.
+
+pub(crate) mod topics;
 
 use std::collections::BTreeMap;
 
@@ -96,6 +100,10 @@ pub struct QueueEventModel {
     pub key: Key,
     pub name: String,
     pub wire_name: Option<String>,
+    /// Its fields, each with whether a message must give it: one neither
+    /// optional nor `?`. An MQTT filter's levels and `payload_field:` are
+    /// checked against them (chunk WS5).
+    pub fields: Vec<(String, bool)>,
 }
 
 /// A mapped input's value for one connection.
@@ -133,6 +141,27 @@ pub enum SourceModel {
     },
     /// Pushed by Cloudflare Queues to the consumer on Workers.
     Cloudflare(CloudflareQueueModel),
+    /// Read from a Kafka topic through the connection's consumer group.
+    Kafka,
+    /// Each text frame of a socket one server holds open (chunk WS4).
+    WebSocket,
+    /// The messages an MQTT broker sends for one of its connection's topic
+    /// filters (chunk WS5).
+    Mqtt(MqttFilterModel),
+}
+
+/// One topic filter an MQTT connection's `receiving:` entry maps under
+/// `topics:` (area 11, "The MQTT driver"; chunk WS5).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MqttFilterModel {
+    /// As written, each `{name}` level a field of every event it lists.
+    pub filter: String,
+    /// `qos:`, 1 when left out.
+    pub qos: u8,
+    /// `retained: false` asks the broker for no retained message.
+    pub retained: bool,
+    /// `payload_field:`, the field a bare payload is.
+    pub payload_field: Option<String>,
 }
 
 /// A connection with `driver: Driver.cloudflare_queues` (chunk 7.7c2).
@@ -423,6 +452,15 @@ pub fn receiving(db: &dyn Db, project: Project) -> Receiving {
                     continue;
                 };
                 let span = node_span(&found.path, name.syntax());
+                if let Some(broker) =
+                    crate::mqtt::broker_connections(db, project).named(&connection)
+                {
+                    // A connection that doesn't read is reported where it is.
+                    if broker.complete {
+                        out.queues.extend(reader.topics(&connection, span, &entry));
+                    }
+                    continue;
+                }
                 if let Some(queue) =
                     reader.queue(&connection, span, &entry, connections, mappings, cloudflare)
                 {
@@ -447,6 +485,8 @@ pub fn store(db: &dyn Db, project: Project) -> Option<String> {
 enum Via<'c> {
     Package(&'c PackageConnection, &'c Mapping),
     Cloudflare(&'c CloudflareQueueModel),
+    Kafka,
+    WebSocket,
 }
 
 struct Reader<'r, 'db> {
@@ -457,7 +497,7 @@ struct Reader<'r, 'db> {
     out: &'r mut Vec<Diagnostic>,
 }
 
-const REASON: &str = "A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.";
+const REASON: &str = "A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues`, `driver: Driver.kafka` or `driver: Driver.websocket`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.";
 
 impl Reader<'_, '_> {
     fn invalid(&mut self, span: Span, message: String, label: &str, next: &str) {
@@ -482,11 +522,38 @@ impl Reader<'_, '_> {
         mappings: &Mappings,
         cloudflare: &CloudflareQueues,
     ) -> Option<QueueModel> {
+        let kafka = crate::kafka::kafka_connections(self.db, self.project);
         let via = if let Some(queue) = cloudflare.list.iter().find(|known| known.name == name) {
             // A queue the app publishes to isn't received: `publishing:`
             // says so (chunk J5).
             queue.dead_letter_queue.as_ref()?;
             Via::Cloudflare(queue)
+        } else if let Some(topic) = kafka.named(name) {
+            if !topic.complete {
+                // A connection that doesn't read is reported where it is.
+                return None;
+            }
+            if topic.group.is_none() {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::CONNECTION_KEY_MISSING,
+                        format!("`{name}` doesn't say which consumer group reads its topic"),
+                    )
+                    .at(span, "no `group:`")
+                    .reason("Kafka hands each of a topic's partitions to one member of a consumer group and keeps the group's offsets, so the app's servers share the topic's messages and pick up where they left off: a connection `receiving:` reads gives `group:`, the group's name.")
+                    .next(format!("Add `group:` to `{name}` in `connections:`, such as `group: \"shop\"`")),
+                );
+                return None;
+            }
+            Via::Kafka
+        } else if let Some(socket) =
+            crate::websocket::socket_connections(self.db, self.project).named(name)
+        {
+            if !socket.complete {
+                // A connection that doesn't read is reported where it is.
+                return None;
+            }
+            Via::WebSocket
         } else if cloudflare.broken.iter().any(|broken| broken == name) {
             // A connection that doesn't read is reported where it is.
             return None;
@@ -505,7 +572,7 @@ impl Reader<'_, '_> {
                     span,
                     format!("`{name}` isn't a connection a queue is read through"),
                     "not a queue's connection",
-                    &format!("Add `{name}` to `connections:` with the `package:` its queue is read through, or `driver: Driver.cloudflare_queues`, or name one that is"),
+                    &format!("Add `{name}` to `connections:` with the `package:` its queue is read through, `driver: Driver.cloudflare_queues`, `driver: Driver.kafka` or `driver: Driver.websocket`, or name one that is"),
                 );
                 return None;
             };
@@ -578,6 +645,12 @@ impl Reader<'_, '_> {
             }
         }
         let head = span.clone();
+        // A device's socket may carry no id: each message then takes a new
+        // one, and a repeat can't be told apart (chunk WS4).
+        let id_at = match (id_at, &via) {
+            (None, Via::WebSocket) => Some(String::new()),
+            (id_at, _) => id_at,
+        };
         let Some(id_at) = id_at else {
             if ok {
                 self.invalid(
@@ -656,6 +729,8 @@ impl Reader<'_, '_> {
         };
         let source = match via {
             Via::Cloudflare(queue) => SourceModel::Cloudflare(queue.clone()),
+            Via::Kafka => SourceModel::Kafka,
+            Via::WebSocket => SourceModel::WebSocket,
             Via::Package(connection, mapping) => {
                 let inputs = |call: &MappedCall| -> Option<(String, Vec<(String, Input)>)> {
                     let mut out = Vec::new();
@@ -818,11 +893,24 @@ impl Reader<'_, '_> {
                     continue;
                 }
             };
+            let fields = self
+                .lookup
+                .fields(&event)
+                .unwrap_or(&[])
+                .iter()
+                .map(|field| {
+                    let required = !field.optional
+                        && field.default.is_none()
+                        && !matches!(field.declared, Ty::Nullable(_));
+                    (field.name.clone(), required)
+                })
+                .collect();
             out.push((
                 QueueEventModel {
                     key,
                     name: tree::written(expr.syntax()),
                     wire_name,
+                    fields,
                 },
                 at,
             ));

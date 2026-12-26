@@ -119,6 +119,36 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
+- [ ] **9.2 Password hashing off the request's core:** `opus · high` Argon2
+  verification and hashing (`jadpo-value/src/crypto.rs`) run inline and hold
+  the request's core for their whole cost; move them to a blocking pool on
+  native and measure sign-in throughput and p95 under concurrent sign-ins
+  before and after. Done when a sign-in burst no longer stalls other requests
+  on the same core and the measurement is in the pull request.
+- [ ] **9.3 Database connections kept across requests on Workers:** `opus · xhigh`
+  `host-workers` opens a PostgreSQL pool or Redis connection per request
+  (`host-workers/src/lib.rs`); keep them for the isolate's life where the
+  platform allows, and run cold start's database steps
+  (`host-workers/src/deployable.rs`) together rather than one after another.
+  Done when CPU time per request and cold start under workerd fall, measured
+  against the reference.
+- [ ] **9.4 Reads: includes and statements:** `opus · high` includes run one
+  after another and dedupe their keys in O(n²) (`jadpo-runtime/src/read.rs`);
+  PostgreSQL statements aren't prepared once and reused
+  (`jadpo-drivers/src/postgres/driver.rs`); rows allocate a name per field.
+  Done when the signed-in list and large-rows workloads improve with no
+  change in results.
+- [ ] **9.5 Incremental checking in `jadpo dev` and the LSP:** `opus · xhigh`
+  every save re-checks the project from scratch (`jadpo-cli/src/dev.rs`), a
+  node's byte offsets invalidate the whole graph (`jadpo-graph/src/node.rs`),
+  `Graph::children` is O(n), and the LSP checks synchronously. Done when an
+  edit to one file in the golden todo re-checks in a fraction of a full check,
+  measured.
+- [ ] **9.6 Smaller costs per request:** `sonnet · high` regexes compiled at
+  startup or on request paths (`jadpo-check/src/rules.rs` and the runtime's
+  callers), the per-request extension-type lookup on Workers, the native
+  pool's `MAX_OPEN` per thread, and the Wasm module's size. Done when each is
+  measured and the ones that pay are kept.
 
 ## Documentation and releases
 
@@ -137,7 +167,7 @@ D1 first: the site starts once D1 has merged.
 - [x] **10.4b Field writes the owner decides**: [Policy](language/09-policy.md) ("Who may set a field", "Copying a record the caller owns") and the decisions in [its notes](language/notes/09-policy.md).
 - [x] **10.4c Errors that cost agents attempts**: [Statements](language/03-logic.md#statements) and its decision in [the notes](language/notes/03-logic.md), the [primer](primer.md), and the error pages of [`semantic.not_callable`](errors/semantic.not_callable.md), [`naming.folded_collision`](errors/naming.folded_collision.md) and [`migration.out_of_date`](errors/migration.out_of_date.md).
 - [x] **10.4d Test data runs without policy**: [Data builders](language/13-testing.md#data-builders) and the [primer](primer.md).
-- [x] **10.4e What stopped agents in 10.5's first round**: the [agent skill](agent-skill/SKILL.md) and the `jadpo new` AGENTS.md, [Acceptances](language/18-records-and-manifest.md#acceptances) and [Checking a record](language/18-records-and-manifest.md#checking-a-record), [Fields shown by role](language/09-policy.md#fields-shown-by-role), [A change that may match nothing](language/09-policy.md#a-change-that-may-match-nothing), [An import that skips duplicates](language/06-reads-and-writes.md#an-import-that-skips-duplicates), [A report of counts](language/06-reads-and-writes.md#a-report-of-counts), and the decisions in the notes of areas 3, 4, 14 and 18.
+- [x] **10.4e What stopped agents in 10.5's first round**: the [agent skill](agent-skill/skills/jadpo/SKILL.md) and the `jadpo new` AGENTS.md, [Acceptances](language/18-records-and-manifest.md#acceptances) and [Checking a record](language/18-records-and-manifest.md#checking-a-record), [Fields shown by role](language/09-policy.md#fields-shown-by-role), [A change that may match nothing](language/09-policy.md#a-change-that-may-match-nothing), [An import that skips duplicates](language/06-reads-and-writes.md#an-import-that-skips-duplicates), [A report of counts](language/06-reads-and-writes.md#a-report-of-counts), and the decisions in the notes of areas 3, 4, 14 and 18.
 - [x] **10.5 A mid-size app where rules live elsewhere**: the helpdesk in both languages, its changes and sessions are in [agent-changes](../benchmarks/agent-changes/README.md).
 - [x] **10.6 The helpdesk again, on today's Jadpo**: the fresh changes H11–H20 and the owner's acceptance line are in [agent-changes](../benchmarks/agent-changes/README.md); the report is in the results pull request.
 - [x] **10.7a Bringing back a hidden record**: [Restoring a hidden record](language/05-data.md#restoring-a-hidden-record), [Transitions and deletes](language/09-policy.md#transitions-and-deletes), and the decisions in the notes of [area 5](language/notes/05-data.md) and [area 9](language/notes/09-policy.md).
@@ -147,15 +177,15 @@ D1 first: the site starts once D1 has merged.
 - [x] **10.7e Fewer docs reads and error loops**: the [primer](primer.md), the `jadpo new` AGENTS.md and [`jadpo new`](language/14-tooling.md#jadpo-new), [Files and names](language/01-project-layout-and-modules.md#files-and-names), and the error pages of [`type.mismatch`](errors/type.mismatch.md) and [`naming.folded_collision`](errors/naming.folded_collision.md).
 - [x] **10.8 The final measurement, on changes nothing tuned on**: the held-out changes H21–H30 are in [agent-changes](../benchmarks/agent-changes/README.md); the report is in the results pull request.
 - [x] **10.9a Shorter error loops**: [`jadpo fix`](language/14-tooling.md#jadpo-fix), [`jadpo check`](language/14-tooling.md#jadpo-check) and [Error messages](language/14-tooling.md#error-messages), the decisions in [the notes](language/notes/14-tooling.md), the [CLI design language](cli-design-language.md) and the error page of [`migration.out_of_date`](errors/migration.out_of_date.md).
-- [x] **10.9b A digest of the app**: [`jadpo explain`](language/14-tooling.md#jadpo-explain) and `jadpo help topic <id>` ([Commands for debugging, editors and help](language/14-tooling.md#commands-for-debugging-editors-and-help)), the `jadpo new` AGENTS.md and the [agent skill](agent-skill/SKILL.md), and the decisions in [the notes](language/notes/14-tooling.md).
+- [x] **10.9b A digest of the app**: [`jadpo explain`](language/14-tooling.md#jadpo-explain) and `jadpo help topic <id>` ([Commands for debugging, editors and help](language/14-tooling.md#commands-for-debugging-editors-and-help)), the `jadpo new` AGENTS.md and the [agent skill](agent-skill/skills/jadpo/SKILL.md), and the decisions in [the notes](language/notes/14-tooling.md).
 - [x] **10.9c A lookup isn't a copy**: [What else shows a field](language/09-policy.md#what-else-shows-a-field), the decision in [the notes](language/notes/09-policy.md), and the error page of [`policy.output_field_unproved`](errors/policy.output_field_unproved.md).
 - [x] **10.9d A field on a page's items**: [A field from a related record on a page's items](language/06-reads-and-writes.md#a-field-from-a-related-record-on-a-pages-items), and the error pages of [`query.result_field`](errors/query.result_field.md) and [`type.missing_field`](errors/type.missing_field.md).
 - [x] **10.9e Find-or-create and help fixes**: a find-or-create in [What else shows a field](language/09-policy.md#what-else-shows-a-field) and the decision in [the notes](language/notes/09-policy.md), records holding `none` under a unique rule in [Unique rules](language/05-data.md#unique-rules), the `jadpo fix` hint in [`jadpo check`](language/14-tooling.md#jadpo-check) and [the notes](language/notes/14-tooling.md), and the text form of a standard type built on `Text` in `jadpo help <Type>`.
 - [x] **10.10 A second final measurement, on changes nothing tuned on**: the held-out changes H31–H40 are in [agent-changes](../benchmarks/agent-changes/README.md); the report is in the results pull request.
-- [x] **10.11a Ask before choosing a rule**: the `jadpo new` AGENTS.md, the [agent skill](agent-skill/SKILL.md) and the [primer](primer.md), [`jadpo new`](language/14-tooling.md#jadpo-new), [`jadpo explain`](language/14-tooling.md#jadpo-explain) and [`jadpo fmt`](language/14-tooling.md#jadpo-fmt), [Acceptances](language/18-records-and-manifest.md#acceptances), the error page of [`format.changes_required`](errors/format.changes_required.md), and the decisions in [the notes](language/notes/14-tooling.md).
+- [x] **10.11a Ask before choosing a rule**: the `jadpo new` AGENTS.md, the [agent skill](agent-skill/skills/jadpo/SKILL.md) and the [primer](primer.md), [`jadpo new`](language/14-tooling.md#jadpo-new), [`jadpo explain`](language/14-tooling.md#jadpo-explain) and [`jadpo fmt`](language/14-tooling.md#jadpo-fmt), [Acceptances](language/18-records-and-manifest.md#acceptances), the error page of [`format.changes_required`](errors/format.changes_required.md), and the decisions in [the notes](language/notes/14-tooling.md).
 - [x] **10.11b A guard is one decision**: a guard in [What else shows a field](language/09-policy.md#what-else-shows-a-field) and [Acceptances](language/18-records-and-manifest.md#acceptances), the decision in [the notes](language/notes/09-policy.md), and the error pages of [`policy.output_field_unproved`](errors/policy.output_field_unproved.md) and [`acceptance.missing`](errors/acceptance.missing.md).
-- [x] **10.11c Filter by a related record**: [Filtering by a related record](language/06-reads-and-writes.md#filtering-by-a-related-record) and its decision in [the notes](language/notes/06-reads-and-writes.md), [What else shows a field](language/09-policy.md#what-else-shows-a-field), the [agent skill](agent-skill/SKILL.md), and the error pages of [`query.unknown_field`](errors/query.unknown_field.md) and [`query.condition_unsupported`](errors/query.condition_unsupported.md).
-- [x] **10.11d A query that sees the bin**: [Records a lifecycle hides](language/06-reads-and-writes.md#records-a-lifecycle-hides) and its decision in [the notes](language/notes/06-reads-and-writes.md), [Restoring a hidden record](language/05-data.md#restoring-a-hidden-record), [What else shows a field](language/09-policy.md#what-else-shows-a-field), the [agent skill](agent-skill/SKILL.md), and the error pages of [`query.include_hidden_unused`](errors/query.include_hidden_unused.md) and [`query.unknown_section`](errors/query.unknown_section.md).
+- [x] **10.11c Filter by a related record**: [Filtering by a related record](language/06-reads-and-writes.md#filtering-by-a-related-record) and its decision in [the notes](language/notes/06-reads-and-writes.md), [What else shows a field](language/09-policy.md#what-else-shows-a-field), the [agent skill](agent-skill/skills/jadpo/SKILL.md), and the error pages of [`query.unknown_field`](errors/query.unknown_field.md) and [`query.condition_unsupported`](errors/query.condition_unsupported.md).
+- [x] **10.11d A query that sees the bin**: [Records a lifecycle hides](language/06-reads-and-writes.md#records-a-lifecycle-hides) and its decision in [the notes](language/notes/06-reads-and-writes.md), [Restoring a hidden record](language/05-data.md#restoring-a-hidden-record), [What else shows a field](language/09-policy.md#what-else-shows-a-field), the [agent skill](agent-skill/skills/jadpo/SKILL.md), and the error pages of [`query.include_hidden_unused`](errors/query.include_hidden_unused.md) and [`query.unknown_section`](errors/query.unknown_section.md).
 - [x] **10.12 A third final measurement, on changes nothing tuned on**: the held-out changes H41–H50 are in [agent-changes](../benchmarks/agent-changes/README.md); the report is in the results pull request.
 - [x] **10.13 What building Selling found**: [Tenant proof across actions](language/09-policy.md#tenant-proof-across-actions), signing out everywhere under [Starting and ending a session](language/08-identity.md#starting-and-ending-a-session) and its naming in [the notes](language/notes/08-identity.md), `text.from` under [Values as text](language/19-standard-library.md#values-as-text-from-parse-and-format), [What can be sorted](language/06-reads-and-writes.md#what-can-be-sorted) and [`query.order_field`](errors/query.order_field.md), and the baseline under [`jadpo check`](language/14-tooling.md#jadpo-check) and [`acceptance.unmatched`](errors/acceptance.unmatched.md).
 - [x] **10.13b Exact-email lookup and scopes on issued tokens**: [Looking up one person by email](language/15-personal-data.md#looking-up-one-person-by-email) and [`policy.lookup_unchecked`](errors/policy.lookup_unchecked.md), [Narrowing an API token to scopes](language/08-identity.md#narrowing-an-api-token-to-scopes), [Deleting someone who signs in](language/08-identity.md#deleting-someone-who-signs-in), and their decisions in the notes of areas [8](language/notes/08-identity.md), [9](language/notes/09-policy.md) and [15](language/notes/15-personal-data.md).
@@ -186,6 +216,259 @@ D1 first: the site starts once D1 has merged.
   by pattern, with cost per correct-and-harmless change. Stop at the size
   that answers it. Codex usage isn't capped for this round. The report says
   the language was tuned on this product's gaps.
+
+## WebSockets, TimescaleDB and MQTT
+
+Richard, 2026-12-24: apps that control devices need to send events to the
+hardware that subscribes and receive the events it sends, and to keep
+its readings on TimescaleDB. WS1 to WS3 are taken in order; WR1, WS4
+and TS1 touch other crates and pages and may run beside them, and TS2
+follows TS1. Richard, 2026-12-24: devices and integrations send bare
+numbers, so WR1 lets a package read them into quantities, money and the
+other standard types with no code of its own. Richard, 2026-12-24: most
+off-the-shelf home automation devices and bridges publish to an MQTT
+broker on the local network, so WS5 adds an MQTT driver; it follows WS4,
+whose lock, reconnecting and private-network guard it reuses, and WR1,
+whose encodings read the devices' bare numbers. Each chunk turns the fragments of the topics it builds into checked
+examples.
+
+- [x] **WS1 WebSocket routes, natively**: [WebSockets](language/07-http.md#websockets), [Sockets in a route test](language/07-http.md#sockets-in-a-route-test), [A WebSocket stays signed in](language/08-identity.md#a-websocket-stays-signed-in), and "WebSocket routes" in [compiler-runtime](compiler-runtime.md).
+- [x] **WS2 Channels**: [Channels](language/12-jobs-and-events.md#channels), [Who may subscribe to a channel](language/09-policy.md#who-may-subscribe-to-a-channel), [WebSockets](language/07-http.md#websockets), and "Channels" in [compiler-runtime](compiler-runtime.md).
+- [x] **WS3 WebSockets on Workers**: [Where it runs](language/07-http.md#where-it-runs), [The Wrangler file](language/14-tooling.md#the-wrangler-file), and "WebSockets on Workers" in [compiler-runtime](compiler-runtime.md).
+- [x] **WS2b The rest of channels**: [A channel for each tenant](language/12-jobs-and-events.md#a-channel-for-each-tenant), [What a message carries](language/12-jobs-and-events.md#what-a-message-carries), [What a WebSocket route holds](language/07-http.md#what-a-websocket-route-holds), and "WebSocket routes" and "Channels" in [compiler-runtime](compiler-runtime.md).
+- [x] **WR1 Wire encodings for quantities and decimal money**: [The built-in encodings: `wire:`](language/11-integrations.md#the-built-in-encodings-wire), [Quantities and money sent as bare numbers](language/11-integrations.md#quantities-and-money-sent-as-bare-numbers), and "Quantities and money sent as bare numbers" in [compiler-runtime](compiler-runtime.md).
+- [x] **WS4 The WebSocket driver**: [The WebSocket driver](language/11-integrations.md#the-websocket-driver), and "The WebSocket driver" in [compiler-runtime](compiler-runtime.md).
+- [x] **WS5 The MQTT driver**: [The MQTT driver](language/11-integrations.md#the-mqtt-driver), and "The MQTT driver" in [compiler-runtime](compiler-runtime.md).
+- [x] **TS1 Time-series entities on TimescaleDB**: [Time-series entities on TimescaleDB](language/05-data.md#time-series-entities-on-timescaledb) and [`data.time_series_invalid`](errors/data.time_series_invalid.md).
+- [x] **TS2 Retention by partition, and buckets of an instant**: [On a time-series entity](language/15-personal-data.md#on-a-time-series-entity), [A time bucket of an instant](language/06-reads-and-writes.md#a-time-bucket-of-an-instant), [`query.bucket_invalid`](errors/query.bucket_invalid.md) and the `temporal` operations' table in [area 19](language/19-standard-library.md#time-and-calendar-additions).
+
+## Matter and Thread
+
+Richard, 2026-12-24: apps that control devices need a Matter controller
+built into Jadpo, with no Home Assistant, Matter server or other program
+between the app and its devices. It reaches Thread devices both through a
+border router already on the network and through a USB radio of Jadpo's
+own, as a Thread router and a border router. Device attestation is
+verified, never skipped outside tests. The controller is rs-matter,
+pinned, wrapped in a native-only crate behind Jadpo's own types; Jadpo's
+own Thread radio is OpenThread, embedded through esp-rs/openthread over
+Spinel. Neither the C++ SDK nor ot-br-posix is used. The stages are taken
+in order: devices on the network (MT1 to MT7), Bluetooth and Thread
+datasets (MT8 to MT11), a radio of Jadpo's own (MT12 to MT15), and Jadpo
+as a border router (MT16 to MT20). MT4 touches other crates and pages and
+may run beside MT2 and MT3; the rest follow the chunk before them. Each
+chunk turns the fragments of the topics it builds into checked examples,
+and designs each CLI screen it builds with the design skills first.
+Stage one covers the devices most homes have: lights, plug sockets with
+and without metering, thermostats, radiator valves, temperature and
+humidity sensors, and the batteries they run on. CI pairs virtual
+devices built on rs-matter's own device side, a plug, a metering plug, a
+thermostat and a radiator valve among them, and OpenThread's simulated
+radios.
+
+- [x] **MT1 The Matter connection and its fabric**: [Matter devices](language/11-integrations.md#matter-devices), [`jadpo matter`](language/14-tooling.md#jadpo-matter), [`connection.matter_repeated`](errors/connection.matter_repeated.md) and [`matter.unavailable`](errors/matter.unavailable.md).
+- [x] **MT2 Device attestation and the trust store**: [Attestation](language/11-integrations.md#attestation), [Test devices](language/11-integrations.md#test-devices), [The trust store](language/11-integrations.md#the-trust-store) and [`PolicyChange.matter_test_devices`](language/18-records-and-manifest.md#acceptances).
+- [x] **MT3 Pairing a device on the network, and removing it**: [Pairing Matter devices](language/11-integrations.md#pairing-matter-devices), [How the Matter controller works](language/11-integrations.md#how-the-matter-controller-works), [`jadpo matter`](language/14-tooling.md#jadpo-matter), [`deployable.matter_shared`](errors/deployable.matter_shared.md), [`type.matter_endpoint_made`](errors/type.matter_endpoint_made.md) and [`matter.remove_unreachable`](errors/matter.remove_unreachable.md).
+- [x] **MT4 Matter's types, generated**: [Matter types](language/19-standard-library.md#matter-types), generated by `crates/jadpo-std-data/tests/matter_model.rs`.
+- [ ] **MT5 Commands, reads and writes** `opus · xhigh` after MT3 and MT4:
+  area 11, "Controlling Matter devices" (commands, reads and writes, and
+  everything under it) and "Matter in development and tests"; area 9,
+  "Commands to a Matter device"; area 14, `jadpo matter log` and
+  `simulate`. Invoke, read and write over the device's session, with
+  Matter's acknowledgements and retries; each cluster's calls, checked
+  against the device's record first (`unsupported`, sent nowhere); the
+  failures; commands marked safe to repeat, the rest unkeyed and
+  `outcome_unknown` when their answer is lost; `timeout:`; `rate_limit:`
+  for each device; the command log written before sending, `audit:`,
+  `Matter.CommandRecorded` and erasure; a command as an update of the
+  record its endpoint came from, the lines for `home.devices`,
+  `policy.matter_devices_tenant` and the permissions report; a test's
+  simulated fabric, `make.Matter.Device`, the fake and `.requests`; `jadpo
+  dev`'s simulated devices of every device type. Done when, against the
+  test rig's virtual devices natively, a test switches a virtual plug its
+  caller may update and is refused one it may not with nothing sent,
+  reads the metering plug's power and energy as a `Power` and an
+  `Energy`, writes a virtual thermostat's heating setpoint and system
+  mode and makes a preset active, writes a virtual radiator valve's
+  setpoint and child lock and reads its battery as a `Percentage`; a lost
+  toggle's answer parks its delivery while a lost `on` is sent again; the
+  eleventh command in a second fails `rate_limited` unsent; and every
+  command sent has its entry. The same tests pass against the fake,
+  interpreted and compiled.
+  Rows: area 11, "Matter commands, reads and writes"; area 9, "Commands to a Matter device"; area 14,
+  "jadpo matter and jadpo thread".
+- [ ] **MT6 Device reports as events** `opus · xhigh` after MT5: area 11,
+  "What devices report" and "Subscriptions"; area 12, "Matter devices".
+  `receiving:` for a Matter connection and `receiving.invalid` for an
+  event that isn't one of its own; one subscription for each device,
+  over the clusters listed and its descriptor and basic information;
+  `min_interval:`, `max_interval:` and the device's own choice; the state
+  kept and the event written only on a change, in one transaction, its id
+  from the data version; subscribing again with a new session;
+  reachability, the backoff and its jitter, a fresh read when the device
+  returns, `ReachabilityChanged`; `DeviceChanged`. Done when the virtual
+  plug, switched by another controller, emits one `Matter.OnOff.Changed`;
+  the metering plug's power and energy, the thermostat's and radiator
+  valve's local temperature, the sensor's temperature and humidity and
+  the valve's battery each arrive as their cluster's `Changed`, and a
+  power reading is kept in a time-series entity; a renewed subscription
+  emits none; and a device stopped past its maximum interval emits
+  `ReachabilityChanged` and, started again in another state, emits the
+  change, natively.
+  Rows: area 11, "Matter device reports"; area 12, "Events from Matter
+  devices".
+- [ ] **MT7 Security review of the Matter controller** `opus · xhigh`
+  after MT6, **needs a maintainer** at the end, with real certified
+  devices: area 11, "Matter devices", "Pairing Matter devices" and
+  "Controlling Matter devices". Two reviewers go over MT1 to MT6 against
+  the pages: where the fabric's keys go and never go (the setting, memory,
+  logs, crash reports, `--json`), every attestation check and refusal,
+  the setup code's path, policy on every path to a command, the log's
+  completeness, the rate limit, node ids, removal, and the session and
+  subscription code against malformed and hostile messages, with a fuzz
+  target for the message decoder; and rs-matter's pinned version against
+  its advisories. Fixes go in the same pull request. Then a maintainer
+  shares certified devices from Apple Home or Google Home: a plug socket,
+  a metering one if they have it, on Wi-Fi, and a thermostat or radiator
+  valve on Thread behind a border router. They pair each, switch the plug,
+  set the thermostat's setpoint, hear the reports, and remove one. Done
+  when both reviews' findings are fixed or written on the pages, and the
+  maintainer's devices pair with production attestation, answer commands,
+  report, and stay in the other app's control.
+  Rows: area 11, "Pairing and removing a Matter device on the network",
+  "Matter device attestation".
+- [ ] **MT8 Bluetooth pairing, and Wi-Fi credentials** `opus · xhigh`
+  after MT7: area 11, "Pairing a new device". `wifi:` and its checks;
+  finding a device by its discriminator over Bluetooth through BlueZ on
+  Linux, Matter's transport over Bluetooth, the network commissioning
+  cluster's Wi-Fi commands, then finding the device on the network;
+  `no_network`; macOS's refusal named. Check what rs-matter's Bluetooth
+  transport gives a controller, and build the central's side through
+  `bluer` where it doesn't. Done when a device simulated over Linux's
+  virtual Bluetooth controller pairs from its code to `DeviceAdded` and
+  is handed the credentials `wifi:` gives, and a connection without
+  `wifi:` fails `no_network`, natively on Linux.
+  Rows: area 11, "Pairing a new Matter device over Bluetooth".
+- [ ] **MT9 Thread datasets, and pairing a Thread device** `opus · xhigh`
+  after MT8: area 11, "Through a border router on your network" and
+  "Pairing a new device" (`thread:`). `Matter.ThreadDataset`, read from
+  its hexadecimal TLVs and checked; `jadpo config set` and `--generate`,
+  a network key, ids, mesh-local prefix, key and channel of its own; the
+  network commissioning cluster's Thread commands over Bluetooth;
+  reaching the device once it joins. Done when a pasted dataset is
+  written back byte for byte, a generated one passes OpenThread's own
+  dataset check, and a Thread device simulated over the virtual
+  Bluetooth controller is given the dataset and then reached on the
+  address it advertises, natively on Linux.
+  Rows: area 11, "Thread through a border router on the network".
+- [ ] **MT10 Reading a border router's dataset** `opus · xhigh` after MT9:
+  area 11, "Through a border router on your network"; area 14, `jadpo
+  thread dataset fetch`. Finding border routers by mDNS; the secure session
+  a border router's one-time code opens, and reading its active dataset;
+  refusals named; the setting written only on success. Done when the
+  dataset is read from OpenThread's border agent, running simulated on
+  the CI machine, and a wrong code is refused without a setting written.
+  Rows: area 11, "Thread through a border router on the network"; area
+  14, "jadpo matter and jadpo thread".
+- [ ] **MT11 Sharing a device, and a fabric's new intermediate key**
+  `opus · xhigh` after MT10: area 11, "Sharing a device, and its access";
+  area 14, `jadpo matter share` and `fabric rotate`. Opening a device's
+  pairing window with a new passcode and its verifier, the code and the QR
+  code's text; `fabric rotate`'s new intermediate and operational
+  certificates, the setting written again, and every device still
+  answering. Done when a device Jadpo shares with a second Jadpo app is
+  commanded by both and removing it from one leaves it in the other, and
+  every device answers after `fabric rotate`, natively.
+  Rows: area 11, "Sharing a Matter device"; area 14, "jadpo matter and
+  jadpo thread".
+- [ ] **MT12 OpenThread over a dongle** `opus · xhigh` after MT11: area
+  11, "Through a radio of Jadpo's own" and "Radios Jadpo works with".
+  OpenThread in the native crate on a host platform layer: Spinel over USB
+  serial, its framing, the radio's capabilities and protocol version
+  checked, resets and recovery, timers and randomness from the host;
+  `thread: { radio: }` and its checks; forming a network from a dataset,
+  and joining one as a router. Before building, check that
+  esp-rs/openthread and what it needs are on crates.io under licences
+  `deny.toml` takes and run on a host with a Spinel radio; if not, stop and
+  ask with a recommendation. Done when two Jadpo processes, each on
+  OpenThread's simulated radio, form and join one network from one
+  dataset, and a radio on other firmware is refused naming what it found,
+  natively on Linux and macOS.
+  Rows: area 11, "A Thread radio of Jadpo's own".
+- [ ] **MT13 Matter over Jadpo's own Thread network** `opus · xhigh` after
+  MT12: area 11, "Through a radio of Jadpo's own". A service registration
+  server in-process, so devices register their Matter service with
+  Jadpo; Matter's messages over OpenThread's own UDP, so Jadpo needs no
+  network interface of the host for its own devices; pairing a Thread
+  device out of its box onto Jadpo's network over Bluetooth. Done when a
+  Matter device on OpenThread's simulated radio pairs onto Jadpo's
+  network, registers with it, answers commands and reports through the
+  radio, natively on Linux.
+  Rows: area 11, "A Thread radio of Jadpo's own".
+- [ ] **MT14 Reaching Thread devices both ways** `opus · high` after MT13:
+  area 11, "Both at once". Each device's route: the radio for one on
+  Jadpo's network, IP for the rest, and IP when the radio can't reach a
+  device found both ways. Done when one app reaches a device over IP and
+  another through its radio, and a device found both ways is reached over
+  IP once its radio route goes.
+  Rows: area 11, "A Thread radio of Jadpo's own".
+- [ ] **MT15 Radio checks, and `jadpo thread`** `opus · high` after MT14:
+  area 11, "Radios Jadpo works with" and "Where Thread runs"; area 14,
+  "`jadpo thread`". `jadpo thread` and its `--json`; the serial device
+  checked as the app starts (present, readable and writable, with the
+  `dialout` hint), its firmware named; a radio unplugged and plugged in
+  again recovered; `/health/ready`'s line for the radio. Done when each
+  refusal names its fix, a radio that returns is in use again within a
+  minute with no restart, and `jadpo thread` shows the simulated network.
+  Rows: area 11, "A Thread radio of Jadpo's own"; area 14, "jadpo matter
+  and jadpo thread".
+- [ ] **MT16 OpenThread's border router, built in** `opus · xhigh` after
+  MT15: area 11, "Jadpo as a border router". OpenThread's border-routing
+  features in the native crate; `border_router: true` and its checks;
+  `NetworkChange.border_router`; `CAP_NET_ADMIN`, `CAP_NET_RAW` and a TUN
+  device checked as the deployable starts and listed by `jadpo build`;
+  refused where it is written for a deployable that isn't Linux. Done
+  when a deployable lacking a permission stops naming it, one with them
+  brings up its interface, and a macOS build with `border_router: true` is
+  refused.
+  Rows: area 11, "Jadpo as a Thread border router".
+- [ ] **MT17 Router advertisements on the infrastructure link** `opus ·
+  xhigh` after MT16: area 11, "Jadpo as a border router". Announcing
+  routes to the Thread network and an address range when none exists,
+  neighbour discovery, and sharing one network with other border routers.
+  Done when another host in a Linux network namespace takes Jadpo's route
+  and reaches the Thread network's prefix, and two Jadpo border routers on
+  one network settle on one prefix.
+  Rows: area 11, "Jadpo as a Thread border router".
+- [ ] **MT18 The advertising proxy** `opus · xhigh` after MT17: area 11,
+  "Jadpo as a border router". Each Thread device's registration published
+  on the infrastructure link's mDNS, updated and withdrawn. Done when a
+  host on the link finds a Thread device's Matter service and loses it
+  when the device leaves.
+  Rows: area 11, "Jadpo as a Thread border router".
+- [ ] **MT19 Forwarding and NAT64** `opus · xhigh` after MT18: area 11,
+  "Jadpo as a border router". Packets between the Thread network and the
+  infrastructure link, held to the network's prefixes; NAT64 for an
+  address with no IPv6. Done when a host on the link commands a Matter
+  device on Jadpo's Thread network over IP, and a Thread device reaches an
+  IPv4-only host.
+  Rows: area 11, "Jadpo as a Thread border router".
+- [ ] **MT20 Security review of Thread and the border router** `opus ·
+  xhigh` after MT19, **needs a maintainer** at the end, with a real radio
+  and devices: area 11, "Pairing a new device", "Thread networks". Two
+  reviewers go over MT8 to MT19 against the pages: Wi-Fi and Thread
+  credentials (settings, memory, logs, Bluetooth), the dataset fetch's
+  session, the Spinel parser with a fuzz target, service registration,
+  what forwarding lets through and what the border router exposes, and the
+  permissions it holds. Fixes go in the same pull request. Then a
+  maintainer runs Jadpo on Linux with an nRF52840 or ESP32-H2 radio on
+  OpenThread's co-processor firmware, pairs a Thread device out of its box
+  over Bluetooth onto Jadpo's own network and a Wi-Fi device the same
+  way, and reaches the Thread device from a phone through Jadpo as the
+  border router. Done when both reviews' findings are fixed or written on
+  the pages, and the maintainer's devices work as the pages say.
+  Rows: area 11, "Pairing a new Matter device over Bluetooth", "A Thread
+  radio of Jadpo's own", "Jadpo as a Thread border router".
 
 ## What the 0.2.0 run found
 
@@ -312,16 +595,7 @@ work below (Richard, 2026-11-08).
    (area 19, "Encrypted fields" and "Language gaps this page depends on")
    and `crypto.verify_totp`: split by size (2026-10-31) into P1 to P12,
    taken in order.
-   - [ ] **P10 What keys held as data allow** `opus · high` after P9:
-     area 19, "Hashing and cryptography" and "Signed tokens".
-     `crypto.verify_totp` (RFC 6238's vectors, one step either side),
-     HS256 in `crypto.verify_jwt` with a shared secret held as data, and
-     signatures with a key per device. To settle with a maintainer
-     first: which HMAC `verify_totp` uses, since the page allows no
-     SHA-1, RFC 6238's default, and points two-factor codes at a package.
-     Done when each is checked against its standard's known answers on
-     both executors and built for WebAssembly.
-     Rows: area 19, "What keys held as data allow".
+   - [x] **P10 What keys held as data allow**: area 19, "One-time codes", "A key is never a value" and "A shared secret: HS256", and its notes, "Which HMAC `verify_totp` uses", "How `verify_totp` is called" and "HS256's shared secret".
    - [x] **P13 Retention on an event's or an email's field**: area 15, "On an event's or an email's field" and "When it runs", and its notes, "Retention on an event's or an email's field (chunk P13)"; area 12, "Where the event is kept" and "The purge schedule"; area 16, "Email and personal data".
 2. Remaining built-in services (area 16): files, flags, audit, search
    and monitoring thresholds, with the `ThresholdChange` acceptance for a
@@ -501,49 +775,21 @@ work below (Richard, 2026-11-08).
      each group's `jadpo incident` command explains it.
      Rows: area 17, "`jadpo incidents`".
    - [x] **V9 An app's actions as MCP tools**: [Actions as tools for agents](language/07-http.md#actions-as-tools-for-agents), [Clients that register themselves](language/08-identity.md#clients-that-register-themselves), and "Actions as tools for agents" in [compiler-runtime](compiler-runtime.md).
-   - [ ] **V9b Clients named by a metadata document** `opus · high` after V9:
-     area 8, "Clients that register themselves", and area 7's notes, "An
-     app's actions as MCP tools: the details". MCP's 2026-07-28 revision
-     prefers client ID metadata documents to RFC 7591: a client's
-     `client_id` is an `https` address whose JSON document names it and
-     its redirect URIs, which the app fetches when the client first asks.
-     The discovery document says `client_id_metadata_document_supported`;
-     the `client_id` must match the document's address exactly, and the
-     redirect URI one the document lists. The fetch goes to an address the
-     client chooses, so it is bounded and guarded against server-side
-     request forgery: `https` only, public addresses only (no loopback,
-     private, link-local or metadata ranges, checked on the address each
-     connection resolves to, so a DNS answer can't redirect it), no
-     redirects, a short timeout and a small size limit, and its answer kept
-     for a while under the document's cache headers. Done when an MCP
-     client that names itself by a metadata document signs in and calls a
-     golden todo tool, on the interpreter and a native deployable, and a
-     document at a private address is refused.
-     Rows: area 8, "Client ID metadata documents".
+   - [x] **V9b Clients named by a metadata document**: [Clients named by a metadata document](language/08-identity.md#clients-named-by-a-metadata-document), area 7's notes, and "Clients named by a metadata document" in [compiler-runtime](compiler-runtime.md).
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
    - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.batch_write_order.md and data.sqlite_unsupported.md; docs/compiler-runtime.md, "D1".
    - [x] **Q20c Events and schedules on D1**: area 5, "Actions on D1"; area 12, "When a provider keeps failing"; docs/compiler-runtime.md, "D1".
    - [x] **Q20d Table rebuilds and the rest of the runtime on D1**: area 5, "Actions on D1" ("Its migrations", "The rest of the runtime"); area 12, "What an operator sees"; area 16, "The log"; docs/compiler-runtime.md, "D1".
-   - [ ] **Q20e Refits and operator commands on Cloudflare's D1** `opus · high`
-     Area 5, "Actions on D1". What Q20d left: a migration on D1 whose
-     field's type allows less than it did, giving the stored values it no
-     longer allows new ones, and one whose type may no longer read every
-     value stored, each value checked, both refused when the migration is
-     written; and the operator's commands (`jadpo deliveries`, `jadpo
-     schedules`, `jadpo flags`, `jadpo batches`, `jadpo runs`, `jadpo
-     privacy`, `jadpo ai usage`) against a D1 store on Cloudflare, as
-     `jadpo migrate apply --remote` reaches it, where today they read only
-     the local D1; and an action on D1 that starts two keyed batch runs,
-     which today fails on the second because it reads a table it already
-     holds a write to; and `oauth_provider:` with the user entity on D1,
-     which `jadpo check` refuses with `toolchain.not_built_yet`. Done when
-     a migration that lowers an `Int` field's `max:` and refits the rows
-     above it applies to a D1 store on workerd's local D1, and `jadpo
-     deliveries --remote` lists a D1 store's deliveries through
-     Cloudflare's API, and an action on D1 starts two keyed batch runs,
-     and a client signs in through an app acting as an OAuth provider
-     whose users are on D1.
-     Rows: area 5, "D1"; area 8, "Acting as an OAuth provider".
+   - [x] **Q20e Refits and operator commands on Cloudflare's D1**: area 5, "Actions on D1" ("Its migrations", "On Cloudflare", "The rest of the runtime"); area 8, "What is built"; area 14, "Commands for background work"; docs/compiler-runtime.md, "D1".
+   - [ ] **N3c Client credentials for a service in another database**
+     `opus · high`, when an app needs it: area 8, "Client credentials".
+     A service whose records are kept in another database than the
+     person's record, with a client tied to it getting tokens by the
+     `client_credentials` grant: the client and its tokens kept beside the
+     service, the service's deletion ending them. Done when a client tied
+     to a service in a second store files and lists its reports on both
+     executors.
+     Rows: area 8, "Acting as an OAuth provider".
 7. Client consumption declarations: a frontend saying which routes and
    fields it uses, so a change to the API knows which clients it breaks.
    The contract and the generated TypeScript client are built
@@ -630,13 +876,8 @@ work below (Richard, 2026-11-08).
       Rows: area 8, "`Driver.apple`".
     - [x] **N2 Scopes**: area 9, "Scopes" and its notes; area 8, "`external_token`" and its notes; area 13, "Signing in for a route test"; compiler-runtime, "Scopes".
     - [x] **N3 Acting as an OAuth provider**: area 8, "Acting as an OAuth provider" and its notes; area 9, "Scopes"; compiler-runtime, "Acting as an OAuth provider".
-    - [ ] **N3b Refresh, revocation and client credentials for OAuth
-      clients** `opus · high` after N3: area 8, "Acting as an OAuth
-      provider". Refresh tokens that rotate, the revocation endpoint, and
-      client credentials for server-to-server clients. Done when a refreshed
-      token keeps its scopes and a revoked one is refused, on both
-      executors.
-      Rows: area 8, "Client credentials"; area 10, "Other members".
+    - [x] **N3b Refresh, revocation and client credentials for OAuth clients**: area 8, "Refresh tokens", "Revoking a token" and "Client credentials", and their notes; area 9, "Scopes"; compiler-runtime, "Acting as an OAuth provider".
+    - [x] **N3d The return address on a consent request**: area 8, "The consent page", and its notes, "The return address's host on a consent request".
 13. Telemetry other services can read (areas 16, 17 and 18), added
     2026-11-14. Apps chained across Jadpo and other services, traced end to
     end, with what a monitoring, analytics or backup service needs to read
@@ -661,7 +902,7 @@ work below (Richard, 2026-11-08).
     - [x] **L2d An XML byte format**: area 11, "Replies in XML" and its notes' decisions "Replies in XML" and "What a reply in XML refuses, and reading XML"; compiler-runtime, "Replies in XML".
     - [x] **L2e Two kinds of mail, and bulk mail**: area 16, "Bulk mail" and "The score's checks", and its notes' decisions of 2026-12-01; area 11, "How a package provides a capability"; area 15, "What erasure reaches"; compiler-runtime, "Bulk mail".
     - [x] **L2f A provider's own DNS records**: area 16, "`jadpo email check-domain`", and its notes' decision "A mail provider's own DNS records"; area 11, "How a package provides a capability"; area 14, "`jadpo email`".
-    - [ ] **L2g Kafka as a built-in driver** `opus · high`: area 11, "Queues".
+    - [x] **L2g Kafka as a built-in driver**: area 11, "The Kafka driver" and "Queues", and its notes' decisions on Kafka; area 12, "Publishing events outward"; area 14, "Its target, checked".
     - [x] **L2h Gemini's envelope**: area 21, "A package filling `ai`" and "Streams, embeddings and the model packages", and its notes' decisions "Gemini through `generateContent`" to "Gemini's embeddings and tools"; area 11, "How provider calls are made".
     - [x] **L3 Language questions the pages leave open**: each decision is written on its area page and as a row of its notes' Decisions: area 2, "A map literal"; area 5, "Rules across an entity's fields", "Totals the runtime keeps" and "What a change clears"; area 6, "A change made from an old copy"; area 7, "Conditional headers" and the notes' "A `GET` that counts what it serves"; area 4's notes, "A stream failing after its headers"; area 14, "Generated CI"; area 16, "A flag for each tenant", "Turning a limit off" and "What isn't built in"; area 11, "What package code may do" and "Names and publishers"; area 18, "Which packages have a newer release"; area 15, "What a package sends".
 

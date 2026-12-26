@@ -239,6 +239,27 @@ pub const RECEIVED_EVENTS: SystemTable = SystemTable {
     }],
 };
 
+/// A channel's message too long for PostgreSQL's `NOTIFY` (area 7, "Where
+/// it runs"; chunk WS2): kept in the sending action's transaction, the
+/// notification naming its `id`, so every server reads it once it
+/// commits, and deleted by the tick five minutes on. `frame` is the frame
+/// the client is sent.
+pub const CHANNEL_MESSAGES: SystemTable = SystemTable {
+    table: "jadpo_channel_messages",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("frame", SqlType::Text, false),
+        column("kept_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["kept_at"],
+        reason: "system channel messages",
+    }],
+};
+
 /// Queue messages parked for an operator (area 12, "Events from outside";
 /// chunk 7.7c): one whose type the queue doesn't list, or that can't be
 /// read as its event, kept whole so nothing is dropped, in the store its
@@ -270,6 +291,44 @@ pub const PARKED_MESSAGES: SystemTable = SystemTable {
         columns: &["status", "parked_at"],
         reason: "system parked messages",
     }],
+};
+
+/// The messages each MQTT connection kept without an id of their own
+/// (area 11, "Repeats"; chunk WS5): by the packet identifier the broker
+/// gave each on its session, with a digest of its topic and payload, in
+/// the same transaction as its event, until a message without MQTT's mark
+/// for a repeat takes that identifier again. A marked message matching
+/// one recorded is acknowledged and dropped.
+pub const MQTT_PACKETS: SystemTable = SystemTable {
+    table: "jadpo_mqtt_packets",
+    columns: &[
+        column("connection", SqlType::Text, false),
+        column("packet_id", SqlType::Int4, false),
+        column("digest", SqlType::Text, false),
+        column("kept_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["connection", "packet_id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// The topic filters each MQTT connection's session was last subscribed
+/// to (area 11, "The session"; chunk WS5), so a session the broker kept
+/// is subscribed only to filters a new build added, and unsubscribed from
+/// those it removed: each filter on a line of its own, with its quality
+/// of service and whether it asked for retained messages.
+pub const MQTT_SESSIONS: SystemTable = SystemTable {
+    table: "jadpo_mqtt_sessions",
+    columns: &[
+        column("connection", SqlType::Text, false),
+        column("filters", SqlType::Text, false),
+        column("subscribed_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["connection"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
 };
 
 /// What each poll last saw (area 11, "Polls"; chunk 7.6c), by its name,
@@ -374,6 +433,9 @@ pub const SCHEDULE_RUNS: SystemTable = SystemTable {
         // The items a run processed, for a run that counts them: the
         // records a purge deleted (area 5; chunk 6.2c).
         column("items", SqlType::Int4, true),
+        // The partitions a time-series entity's retention dropped, whose
+        // records `items` counts (area 15; chunk TS2).
+        column("partitions", SqlType::Int4, true),
     ],
     primary_key: &["id"],
     unique: &[],
@@ -721,8 +783,12 @@ pub const SESSIONS_OAUTH: [&str; 2] = ["client_id", "resource"];
 
 /// The client applications that may ask people for access (area 8,
 /// "Acting as an OAuth provider"), in the user store: each by its
-/// `client_id`, its redirect URIs separated by spaces, and for a
-/// confidential client its secret's verifier, never the secret.
+/// `client_id`, its redirect URIs separated by spaces, for a
+/// confidential client its secret's verifier, never the secret, and the
+/// service record a confidential client acts as with the
+/// `client_credentials` grant, when it was registered tied to one. A
+/// client named by a metadata document is kept by that document's
+/// address, with when what was read of it is to be read again.
 pub const OAUTH_CLIENTS: SystemTable = SystemTable {
     table: "jadpo_oauth_clients",
     columns: &[
@@ -731,9 +797,18 @@ pub const OAUTH_CLIENTS: SystemTable = SystemTable {
         column("redirect_uris", SqlType::Text, false),
         column("secret_verifier", SqlType::Text, true),
         column("registered_at", SqlType::Timestamp, false),
+        column("service_id", SqlType::Uuid, true),
+        // The address of the metadata document a client is named by (area
+        // 8, "Clients named by a metadata document"), its `client_id` as
+        // the client sends it, and until when the document read is kept.
+        column("metadata_address", SqlType::Text, true),
+        column("fresh_until", SqlType::Timestamp, true),
     ],
     primary_key: &["id"],
-    unique: &[],
+    unique: &[SystemUnique {
+        columns: &["metadata_address"],
+        rule: "system OAuth clients by metadata document",
+    }],
     foreign_keys: &[],
     indexes: &[SystemIndex {
         columns: &["registered_at"],
@@ -830,6 +905,45 @@ pub const OAUTH_REFRESH_TOKENS: SystemTable = SystemTable {
     ],
 };
 
+/// The access tokens the `client_credentials` grant gives (area 8,
+/// "Client credentials"), each kept as its verifier, never the token: the
+/// service it acts as, the client it was given to, and the scope-tokens
+/// it was asked for. Kept beside the service's record, in the user store
+/// with the clients, only where the app acts as an OAuth provider and
+/// declares a service; deleting the service takes them with it.
+pub const OAUTH_SERVICE_TOKENS: SystemTable = SystemTable {
+    table: "jadpo_oauth_service_tokens",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("principal_id", SqlType::Uuid, false),
+        column("client_id", SqlType::Uuid, false),
+        column("verifier", SqlType::Text, false),
+        column("scopes", SqlType::Text, false),
+        column("started_at", SqlType::Timestamp, false),
+        column("ends_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["verifier"],
+        rule: "system OAuth service tokens",
+    }],
+    foreign_keys: &[],
+    indexes: &[
+        SystemIndex {
+            columns: &["principal_id"],
+            reason: "system OAuth service tokens",
+        },
+        SystemIndex {
+            columns: &["client_id"],
+            reason: "system OAuth service tokens",
+        },
+        SystemIndex {
+            columns: &["ends_at"],
+            reason: "system OAuth service tokens",
+        },
+    ],
+};
+
 /// The key ID tokens are signed with: a P-256 key held as data, made once
 /// by the runtime and kept sealed with `field_encryption_key:`, by what it
 /// is for (`id_token`) and the `kid` the key set publishes it under.
@@ -881,9 +995,10 @@ pub const GRANTS: SystemTable = SystemTable {
 
 /// Connections under way (area 11, "Connecting"; chunk K12): each found by
 /// its `state`'s digest and taken once, for the owner and the connection
-/// it was started for, bound to the browser session or API token that
-/// started it, with its PKCE verifier sealed as a grant's tokens are. Ten
-/// minutes each.
+/// it was started for, bound to the caller who started it: their browser
+/// session or API token, their key (`user <id>`), and, for a start made
+/// in a browser, the digest of the binding cookie it set. Its PKCE
+/// verifier is sealed as a grant's tokens are. Ten minutes each.
 pub const GRANT_STARTS: SystemTable = SystemTable {
     table: "jadpo_grant_starts",
     columns: &[
@@ -894,6 +1009,10 @@ pub const GRANT_STARTS: SystemTable = SystemTable {
         column("verifier", SqlType::Bytes, false),
         column("session", SqlType::Uuid, true),
         column("expires_at", SqlType::Timestamp, false),
+        // The binding cookie's digest, for a start made in a browser; and
+        // the key of the caller who started it.
+        column("binding", SqlType::Text, true),
+        column("caller", SqlType::Text, true),
     ],
     primary_key: &["id"],
     unique: &[SystemUnique {
@@ -904,6 +1023,38 @@ pub const GRANT_STARTS: SystemTable = SystemTable {
     indexes: &[SystemIndex {
         columns: &["expires_at"],
         reason: "system grant starts",
+    }],
+};
+
+/// Connections waiting to be completed (area 11, "Connecting"): a start
+/// made with an API token or any credential but the browser session's,
+/// whose consent the callback took. Each is found by its completion
+/// code's digest and taken once, for the caller and credential that
+/// started it, with the provider's code and the PKCE verifier sealed as a
+/// grant's tokens are, so nothing here can be exchanged without the
+/// grants' key. Five minutes each.
+pub const GRANT_COMPLETIONS: SystemTable = SystemTable {
+    table: "jadpo_grant_completions",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("connection", SqlType::Text, false),
+        column("owner", SqlType::Uuid, false),
+        column("completion", SqlType::Text, false),
+        column("verifier", SqlType::Bytes, false),
+        column("code", SqlType::Bytes, false),
+        column("session", SqlType::Uuid, true),
+        column("caller", SqlType::Text, false),
+        column("expires_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["completion"],
+        rule: "system grant completions",
+    }],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["expires_at"],
+        reason: "system grant completions",
     }],
 };
 
@@ -1477,6 +1628,129 @@ pub const UNSUBSCRIBES: SystemTable = SystemTable {
     indexes: &[],
 };
 
+/// A Matter connection's fabric (area 11, "How the Matter controller
+/// works"; chunk MT1), in the events store: its id, as 16 hexadecimal
+/// digits in capitals, and the node id the next device paired is given,
+/// which only grows, so no two devices are ever given one.
+pub const MATTER_FABRIC: SystemTable = SystemTable {
+    table: "jadpo_matter_fabric",
+    columns: &[
+        column("fabric_id", SqlType::Text, false),
+        column("next_node_id", SqlType::Int8, false),
+        column("made_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["fabric_id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// Each device on a fabric (area 11, "What is kept"): its node id, its
+/// `Matter.DeviceId`, never given to another, the
+/// operational certificate Jadpo issued it, which is public, its record
+/// once it is read, and its state, `pairing`, `paired` or `removing`. No
+/// private key is kept here.
+pub const MATTER_DEVICES: SystemTable = SystemTable {
+    table: "jadpo_matter_devices",
+    columns: &[
+        column("fabric_id", SqlType::Text, false),
+        column("node_id", SqlType::Int8, false),
+        column("device_id", SqlType::Uuid, false),
+        column("state", SqlType::Text, false),
+        column("certificate", SqlType::Bytes, true),
+        column("record", SqlType::Json, true),
+        column("changed_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["fabric_id", "node_id"],
+    unique: &[SystemUnique {
+        columns: &["device_id"],
+        rule: "system matter devices",
+    }],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// Each subscribed endpoint's last state, by cluster, with the device's
+/// data version (area 11, "What is kept"): what a report is compared
+/// with.
+pub const MATTER_STATE: SystemTable = SystemTable {
+    table: "jadpo_matter_state",
+    columns: &[
+        column("fabric_id", SqlType::Text, false),
+        column("node_id", SqlType::Int8, false),
+        column("endpoint", SqlType::Int4, false),
+        column("cluster", SqlType::Int8, false),
+        column("state", SqlType::Json, false),
+        column("data_version", SqlType::Int8, true),
+        column("reported_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["fabric_id", "node_id", "endpoint", "cluster"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// The command log (area 11, "Commands, reads and writes"): each command,
+/// read and write sent to a device, with what it carried and how it
+/// ended.
+pub const MATTER_LOG: SystemTable = SystemTable {
+    table: "jadpo_matter_log",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("fabric_id", SqlType::Text, false),
+        column("node_id", SqlType::Int8, false),
+        column("endpoint", SqlType::Int4, false),
+        column("command", SqlType::Text, false),
+        column("fields", SqlType::Json, true),
+        column("outcome", SqlType::Text, true),
+        column("sent_at", SqlType::Timestamp, false),
+        column("answered_at", SqlType::Timestamp, true),
+    ],
+    primary_key: &["id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["fabric_id", "node_id", "sent_at"],
+        reason: "system matter log",
+    }],
+};
+
+/// Each pairing under way (area 11, "Pairing a device"): its id, the node
+/// id and device id it gives the device, the step it is at, who started
+/// it, the label it gives the device and when its fail-safe passes. Never
+/// its code.
+pub const MATTER_PAIRINGS: SystemTable = SystemTable {
+    table: "jadpo_matter_pairings",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("fabric_id", SqlType::Text, false),
+        column("node_id", SqlType::Int8, false),
+        column("device_id", SqlType::Uuid, false),
+        column("step", SqlType::Text, false),
+        column("started_by", SqlType::Text, false),
+        column("label", SqlType::Text, true),
+        column("started_at", SqlType::Timestamp, false),
+        column("fail_safe_until", SqlType::Timestamp, true),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["fabric_id", "node_id"],
+        rule: "system matter pairings",
+    }],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// A Matter connection's tables, in the events store (chunk MT1), in the
+/// order they are made: the fabric before the devices that name it.
+pub const MATTER: [&SystemTable; 5] = [
+    &MATTER_FABRIC,
+    &MATTER_DEVICES,
+    &MATTER_STATE,
+    &MATTER_LOG,
+    &MATTER_PAIRINGS,
+];
+
 /// What must commit with an action's own writes, in every store that
 /// holds an entity, since any of them can be written: the outbox, its
 /// deliveries, handled records and idempotency keys; the log of what
@@ -1503,7 +1777,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 44] = [
+pub const ALL: [&SystemTable; 54] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1522,9 +1796,11 @@ pub const ALL: [&SystemTable; 44] = [
     &OAUTH_CLIENTS,
     &OAUTH_REQUESTS,
     &OAUTH_REFRESH_TOKENS,
+    &OAUTH_SERVICE_TOKENS,
     &OAUTH_KEYS,
     &GRANTS,
     &GRANT_STARTS,
+    &GRANT_COMPLETIONS,
     &GRANT_REVOCATIONS,
     &PRIVACY_ADDRESS_CHECKS,
     &PRIVACY_REQUESTS,
@@ -1536,6 +1812,8 @@ pub const ALL: [&SystemTable; 44] = [
     &RECEIVED_EVENTS,
     &PARKED_MESSAGES,
     &POLLS,
+    &MQTT_PACKETS,
+    &MQTT_SESSIONS,
     &AI_USAGE,
     &AI_CONTENT,
     &AUDIT,
@@ -1548,6 +1826,12 @@ pub const ALL: [&SystemTable; 44] = [
     &WEBHOOK_ADDRESSES,
     &WEBHOOK_SENDS,
     &UNSUBSCRIBES,
+    &CHANNEL_MESSAGES,
+    &MATTER_FABRIC,
+    &MATTER_DEVICES,
+    &MATTER_STATE,
+    &MATTER_LOG,
+    &MATTER_PAIRINGS,
 ];
 
 /// The system table called `name`, without its prefix; `None` for a name

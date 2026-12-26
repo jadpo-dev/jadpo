@@ -30,6 +30,8 @@ use jadpo_runtime::http::{Request, Response, Worker, serve_request};
 use jadpo_runtime::{Database, Host, LocalFuture};
 use jadpo_value::Value;
 
+use crate::support::cli::Jadpo;
+
 /// The native host, with a wall clock the test sets, the `email`
 /// connection faked, and the provider the application's own sending
 /// calls faked too.
@@ -670,12 +672,7 @@ entity SignInNote {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let env = jadpo_term::Environment::empty()
-        .with_var("SOURCE_DATE_EPOCH", "1792504800")
-        .with_cwd(cwd);
-    let done = jadpo_cli::run(&args, &env);
-    assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
+    Jadpo::default().dated().succeeds(cwd, args);
 }
 
 /// One email the fake caught: its subject, its text, its HTML and who it

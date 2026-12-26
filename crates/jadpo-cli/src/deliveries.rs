@@ -58,7 +58,7 @@ use jadpo_term::{Block, Cell, Fact, Json, Outcome, Screen, Symbol, Table, Token}
 use crate::database::Address;
 use crate::migrate::Where;
 use crate::run::{Call, Reply, quoted};
-use crate::schedules::{clock, now, plural, tick_every, unreadable, url_of};
+use crate::schedules::{clock, now, plural, unreadable, url_of};
 
 /// What `jadpo deliveries` does besides listing.
 pub const ACTIONS: &[crate::table::Value] = &[
@@ -372,6 +372,7 @@ impl Project {
     /// Each store with its database's address: all of them, or with
     /// `--url`, the one it names.
     fn databases(&self, call: &Call) -> Result<Vec<(String, Holds, Where)>, Reply> {
+        crate::migrate::url_alone(call)?;
         if call.value("--url").is_some() {
             let chosen = match call.value("--store") {
                 Some(store) => match self.stores.iter().find(|(name, _)| name == store) {
@@ -419,8 +420,9 @@ impl Project {
         let mut out = Vec::new();
         for (store, holds) in &self.stores {
             // A D1 store's database is its local D1, under `.jadpo/d1/`
-            // (chunk Q20d).
-            if let Some(local) = crate::migrate::local_d1(&self.loaded, store) {
+            // (chunk Q20d), or with `--remote` its database on Cloudflare
+            // (chunk Q20e).
+            if let Some(local) = crate::migrate::operated_d1(call, &self.loaded, store)? {
                 out.push((store.clone(), *holds, local));
                 continue;
             }
@@ -467,17 +469,9 @@ impl Project {
         }
     }
 
+    /// How often the app ticks ([`crate::schedules::tick_period`]).
     fn period(&self) -> u64 {
-        let declared: Vec<Declared> = self
-            .schedules
-            .iter()
-            .map(|s| Declared {
-                key: s.key.as_str().to_string(),
-                name: s.name.clone(),
-                every_ms: s.every_ms,
-            })
-            .collect();
-        tick_every(&declared)
+        crate::schedules::tick_period(&self.loaded)
     }
 }
 

@@ -1,9 +1,10 @@
 // Jadpo's client runtime, protocol 1: one file per Jadpo release, the
 // same in every client `jadpo client ts` writes. It speaks the protocol
 // every Jadpo API speaks: the failure envelope, sign-in, CSRF, the
-// Idempotency-Key, X-Jadpo-Token renewal, Jadpo-Revision, uploads and
-// streamed answers. Plain ES2020, using only fetch, TextDecoder and
-// AbortSignal. Don't edit: `jadpo client ts` writes it again.
+// Idempotency-Key, X-Jadpo-Token renewal, Jadpo-Revision, uploads,
+// streamed answers and WebSockets. Plain ES2020, using only fetch,
+// TextDecoder, AbortSignal and WebSocket. Don't edit: `jadpo client ts`
+// writes it again.
 
 export const protocol = 1;
 
@@ -525,11 +526,136 @@ export function createRuntime(api, routes, options) {
     return { ok: true, value: slot.token };
   }
 
+  // A typed socket (area 7, "OpenAPI, the record and the client"): it
+  // opens the route's socket, sends each message with an `id` of its own
+  // and resolves with its reply or failure, hands each channel message to
+  // `onMessage`, pings every 30 seconds so the server never closes it for
+  // silence, and opens it again after it drops, waiting longer after
+  // each failed try. It stops for good once closed, or closed with 1008,
+  // which says the caller may no longer hold it. A browser's WebSocket
+  // sends no `Authorization`, so there it signs in with the session's
+  // cookie; elsewhere a token goes as a header, as Bun's and Node's
+  // WebSocket take one.
+  const Socket = options.WebSocket || (typeof WebSocket === "function" ? WebSocket : undefined);
+
+  function socket(route, args, handlers) {
+    if (typeof Socket !== "function") {
+      throw new TypeError("createClient() found no WebSocket: pass one as { WebSocket }.");
+    }
+    const asked = request(route, args);
+    if (asked.missing) throw new TypeError(`${route.name} needs ${asked.missing}.`);
+    const url = asked.url;
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const on = handlers || {};
+    const pending = new Map();
+    const waiting = [];
+    let live = null;
+    let closed = false;
+    let tries = 0;
+    let pinging = null;
+    let again = null;
+
+    function settle(failure) {
+      for (const resolve of pending.values()) resolve({ ok: false, failure });
+      pending.clear();
+    }
+
+    async function connect() {
+      if (closed) return;
+      let opened;
+      try {
+        const token = signIn && signIn.kind === "api_token" ? await signIn.store.get() : undefined;
+        opened = token
+          ? new Socket(url.toString(), { headers: { authorization: `Bearer ${token}` } })
+          : new Socket(url.toString());
+      } catch (cause) {
+        retry();
+        return;
+      }
+      live = opened;
+      opened.onopen = () => {
+        tries = 0;
+        pinging = setInterval(() => {
+          if (opened.readyState === 1) opened.send(JSON.stringify({ type: "ping" }));
+        }, 30000);
+        for (const text of waiting.splice(0)) opened.send(text);
+        if (on.onOpen) on.onOpen();
+      };
+      opened.onmessage = (event) => {
+        let message;
+        try {
+          message = JSON.parse(typeof event.data === "string" ? event.data : "");
+        } catch {
+          return;
+        }
+        if (!message || typeof message !== "object") return;
+        if (message.type === "reply" || message.type === "failure") {
+          const resolve = message.id !== undefined ? pending.get(message.id) : undefined;
+          if (typeof resolve !== "function") return;
+          pending.delete(message.id);
+          if (message.type === "reply") {
+            resolve({ ok: true, value: message.data });
+          } else {
+            const error = message.error && typeof message.error === "object" ? message.error : {};
+            resolve({ ok: false, failure: { ...error } });
+          }
+        } else if (route.channel && message.type === route.channel && on.onMessage) {
+          on.onMessage(message.data, message.id);
+        }
+      };
+      opened.onclose = (event) => {
+        clearInterval(pinging);
+        live = null;
+        settle(network(undefined, closed));
+        const stops = closed || event.code === 1008;
+        if (on.onClose) on.onClose({ code: event.code, reason: event.reason, reconnecting: !stops });
+        if (event.code === 1008 && onSignedOut && event.reason === "not_signed_in") {
+          onSignedOut({ code: event.reason, message: "The socket's caller is no longer signed in.", status: 401 });
+        }
+        if (!stops) retry();
+      };
+    }
+
+    function retry() {
+      if (closed) return;
+      const ms = Math.min(30000, 1000 * 2 ** tries) * (0.5 + Math.random() / 2);
+      tries += 1;
+      again = setTimeout(connect, ms);
+    }
+
+    connect();
+    return {
+      get open() {
+        return Boolean(live) && live.readyState === 1;
+      },
+      send(input, sendOptions) {
+        if (closed) {
+          return Promise.resolve({ ok: false, failure: network(undefined, true) });
+        }
+        const id = (sendOptions && sendOptions.id) || (createKey ? createKey() : String(Date.now()));
+        const text = JSON.stringify(input === undefined ? { id } : { id, data: input });
+        return new Promise((resolve) => {
+          pending.set(id, resolve);
+          if (live && live.readyState === 1) live.send(text);
+          else waiting.push(text);
+        });
+      },
+      close() {
+        closed = true;
+        clearTimeout(again);
+        clearInterval(pinging);
+        if (live) live.close(1000);
+        settle(network(undefined, true));
+      },
+    };
+  }
+
   return {
     call: (name) => {
       const route = routes[name];
       return route.cursor ? paged(route) : (args) => call(route, args);
     },
+    socket: (name) => (args, handlers) => socket(routes[name], args, handlers),
     uploadFile,
   };
 }

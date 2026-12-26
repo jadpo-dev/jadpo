@@ -174,6 +174,14 @@ pub enum RuleKey {
     OverBudget,
     /// The rendered prompt is longer than the model's context.
     TooLong,
+    /// The device a Matter call names is no longer on the fabric (area
+    /// 11, "Devices and endpoints"; chunk MT3): `home.devices.get`'s and
+    /// `remove`'s, a `not_found` failure.
+    DeviceGone,
+    /// The device a Matter call reaches didn't answer (area 11,
+    /// "Removing a device"; chunk MT3): `home.devices.remove`'s, an
+    /// `unavailable` failure.
+    Unreachable,
     /// A rule an object type names across its fields (area 2, "Rules
     /// across fields"): its name is carried beside the key, since an
     /// `attempt`'s arm names it by that. Never in [`RuleKey::ALL`], so no
@@ -206,7 +214,7 @@ impl RuleKey {
     /// Every key: a type's rules in the order its block lists them, then
     /// the conditions a temporal operation can fail on, each named by the
     /// option that would settle it.
-    pub const ALL: [RuleKey; 36] = [
+    pub const ALL: [RuleKey; 38] = [
         RuleKey::Min,
         RuleKey::Max,
         RuleKey::MinLength,
@@ -243,6 +251,8 @@ impl RuleKey {
         RuleKey::TimedOut,
         RuleKey::OverBudget,
         RuleKey::TooLong,
+        RuleKey::DeviceGone,
+        RuleKey::Unreachable,
     ];
 
     /// The key as written: `max`, `min_length`.
@@ -284,6 +294,8 @@ impl RuleKey {
             RuleKey::TimedOut => "timed_out",
             RuleKey::OverBudget => "over_budget",
             RuleKey::TooLong => "too_long",
+            RuleKey::DeviceGone => "device_gone",
+            RuleKey::Unreachable => "unreachable",
             RuleKey::Named => "rule",
         }
     }
@@ -312,21 +324,8 @@ impl RuleKey {
                 | RuleKey::TimedOut
                 | RuleKey::OverBudget
                 | RuleKey::TooLong
-        )
-    }
-
-    /// Whether it is a condition of an outside call rather than of a
-    /// value: a store with no room (`storage_full`), or how a model
-    /// answered (`ai.generate`'s five, chunk 5.5v3). Only an `unavailable`
-    /// failure maps one, and `invalid:` covers none of them.
-    pub fn of_a_call(self) -> bool {
-        matches!(
-            self,
-            RuleKey::StorageFull
-                | RuleKey::Refused
-                | RuleKey::TimedOut
-                | RuleKey::OverBudget
-                | RuleKey::TooLong
+                | RuleKey::DeviceGone
+                | RuleKey::Unreachable
         )
     }
 
@@ -728,7 +727,7 @@ pub fn compile_pattern(pattern: &str) -> Result<Pattern, String> {
 /// the reason it refuses `text`, completing "The value ...".
 pub fn check_builtin_text(builtin: Builtin, text: &str) -> Result<(), String> {
     match builtin {
-        Builtin::Uuid if uuid_version(text).is_none() => {
+        Builtin::Uuid | Builtin::SocketId if uuid_version(text).is_none() => {
             Err("isn't a UUID, written as 32 hexadecimal digits in groups of 8-4-4-4-12".into())
         }
         Builtin::Email if !is_email(text) => Err("isn't an email address".into()),
@@ -756,6 +755,10 @@ pub fn check_builtin_text(builtin: Builtin, text: &str) -> Result<(), String> {
             "isn't a key, which is {} random bytes written as {} characters of Base64url without padding",
             crate::builtin::KEY_SIZE,
             KEY_TEXT_LENGTH
+        )),
+        Builtin::MatterFabric if !crate::matter::fabric_text_ok(text) => Err(format!(
+            "isn't a Matter fabric, which starts `{}` and is made by `jadpo matter fabric new`",
+            crate::matter::FABRIC_PREFIX
         )),
         Builtin::IpAddress if !is_ip_address(text) => Err("isn't an IPv4 or IPv6 address".into()),
         Builtin::SignInCode if !is_sign_in_code(text) => {

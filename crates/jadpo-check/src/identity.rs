@@ -419,6 +419,18 @@ impl Identity {
             .filter(|_| self.sessions_store().is_some())
     }
 
+    /// The service a confidential client may be tied to, which its
+    /// `client_credentials` tokens act as (area 8, "Client credentials"):
+    /// the principal's `service:`, when the runtime answers for
+    /// `oauth_provider:` and the service's entity is kept in the user
+    /// entity's store, beside the clients and their tokens.
+    pub fn oauth_service(&self) -> Option<&Variant> {
+        self.oauth()?;
+        let user = self.variant(PrincipalKind::User)?;
+        self.variant(PrincipalKind::Service)
+            .filter(|service| service.store == user.store)
+    }
+
     /// The magic links the runtime answers for (area 8, "Magic links"),
     /// kept beside the sessions they start.
     pub fn magic_links(&self) -> Option<&MagicLink> {
@@ -2303,23 +2315,6 @@ impl Reader<'_> {
             );
             return;
         }
-        // The authorization's requests and clients are kept with a write
-        // inside a `WITH` a D1 store can't run yet.
-        let store = self
-            .out
-            .variant(PrincipalKind::User)
-            .map(|variant| variant.store.clone());
-        if let Some(store) = store
-            && crate::data::connections(self.db, self.project).kind(&store)
-                == Some(crate::data::ConnectionKind::D1)
-        {
-            self.later(
-                span,
-                "`oauth_provider:` on a D1 store",
-                "Acting as an OAuth provider keeps its clients, requests and keys in PostgreSQL; on D1 it comes later (Data and persistence)",
-            );
-            return;
-        }
         self.out.methods.push(Method {
             method: AuthenticationMethod::OauthToken,
             built: true,
@@ -3488,18 +3483,6 @@ impl Reader<'_> {
             return None;
         }
         Some(field_name)
-    }
-
-    fn later(&mut self, span: Span, what: &str, why: &str) {
-        self.out.problems.push(
-            Diagnostic::new(
-                &rule::TOOLCHAIN_NOT_BUILT_YET,
-                format!("{what} isn't built yet"),
-            )
-            .at(span, "decided, not built")
-            .reason(format!("{why}."))
-            .next(format!("Leave {what} out for now")),
-        );
     }
 }
 

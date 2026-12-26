@@ -273,16 +273,33 @@ pub fn document(
     let mut tags: BTreeMap<String, Option<String>> = BTreeMap::new();
     for (group, route) in &routes {
         let facts = facts(db, project, &lookup, route);
-        let mut operation = operation(
-            &wire,
-            &lookup,
-            route,
-            required,
-            &facts,
-            &methods,
-            &mut refs,
-            &mut failure_schemas,
-        );
+        let mut operation = if route.socket {
+            // The channel it hears, by its wire name and its message's
+            // type (chunk WS2).
+            let heard = route.subscribe.as_ref().and_then(|subscribe| {
+                let facts = crate::channels::analysis(db, project).get(&subscribe.channel)?;
+                Some((facts.wire_name.clone(), facts.message.clone()?))
+            });
+            socket_operation(
+                &wire,
+                &lookup,
+                (route, heard),
+                &methods,
+                &mut refs,
+                &mut failure_schemas,
+            )
+        } else {
+            operation(
+                &wire,
+                &lookup,
+                route,
+                required,
+                &facts,
+                &methods,
+                &mut refs,
+                &mut failure_schemas,
+            )
+        };
         if !route.authentication.needs_caller() {
             operation.set("security", Vec::<Value>::new());
         }
@@ -1675,7 +1692,8 @@ fn grant_operation(
         "description",
         match step {
             S::Start => "Starts connecting an owner's account at the provider: answers with the provider's consent address, which the browser goes to. The caller must be allowed to update the owner's record.",
-            S::Callback => "Where the provider sends the person back: keeps the owner's grant, once, and redirects to the connection's `return_to`, or to it with `?error=<code>`.",
+            S::Callback => "Where the provider sends the person back. A connection started in this browser keeps the owner's grant, once, and redirects to the connection's `return_to`, or to it with `?error=<code>`. One started with an API token or any other credential redirects there with `?completion=<code>`, for that credential to complete.",
+            S::Complete => "Completes a connection started with an API token or any credential but the browser session's: keeps the owner's grant, once, when the caller who started it sends the code the callback gave with the same credential.",
             S::Disconnect => "Deletes the owner's grant, revoking it at the provider where the provider takes a revocation. The caller must be allowed to update the owner's record.",
             S::Status => "Whether the owner is connected at the provider, with the scopes it granted and when it last connected. The caller must be allowed to read the owner's record.",
         },
@@ -1745,6 +1763,45 @@ fn grant_operation(
             responses.set("400", shared_response("InvalidRequest"));
             responses.set("413", shared_response("RequestTooLarge"));
             responses.set("422", shared_response("InvalidInput"));
+            responses.set("429", shared_response("RateLimited"));
+            responses.set("500", shared_response("InternalFault"));
+            responses.set("503", shared_response("Unavailable"));
+            responses.set("504", shared_response("DeadlineExceeded"));
+        }
+        S::Complete => {
+            let mut properties = Value::object();
+            properties.set(
+                jadpo_std::http::COMPLETION,
+                text("The code the callback's redirect gave after `?completion=`."),
+            );
+            let mut schema = Value::object();
+            schema.set("type", "object");
+            schema.set("properties", properties);
+            schema.set("required", vec![Value::from(jadpo_std::http::COMPLETION)]);
+            schema.set("additionalProperties", false);
+            let mut json = Value::object();
+            json.set("schema", schema);
+            let mut content = Value::object();
+            content.set("application/json", json);
+            let mut request = Value::object();
+            request.set("required", true);
+            request.set("content", content);
+            out.set("requestBody", request);
+            responses.set("204", response("The owner's grant is kept.", None));
+            failure_schemas.insert(
+                "GrantFailed".to_string(),
+                envelope(
+                    jadpo_std::http::GRANT_FAILED,
+                    "The code is unknown, used, expired or another caller's, or the provider refused it or couldn't be reached. Nothing is kept; start connecting again.",
+                    None,
+                ),
+            );
+            responses.set(
+                "403",
+                response("Fails with `grant_failed`.", Some(reference("GrantFailed"))),
+            );
+            responses.set("400", shared_response("InvalidRequest"));
+            responses.set("413", shared_response("RequestTooLarge"));
             responses.set("429", shared_response("RateLimited"));
             responses.set("500", shared_response("InternalFault"));
             responses.set("503", shared_response("Unavailable"));
@@ -1838,7 +1895,7 @@ fn grant_operation(
             responses.set(
                 "303",
                 response(
-                    "To the connection's `return_to`, connected, or to it with `?error=` and `grant_declined` or `grant_failed`.",
+                    "To the connection's `return_to`: connected; or with `?completion=<code>` for a connection started with any credential but the browser session's, to complete; or with `?error=` and `grant_declined`, `grant_other_browser` or `grant_failed`.",
                     None,
                 ),
             );
@@ -2366,6 +2423,9 @@ struct Facts {
     store: bool,
     /// What a write keeps for an `Idempotency-Key`.
     keys: Keys,
+    /// An OAuth access token may sign a service in: a client tied to one
+    /// acts as it (area 8, "Client credentials").
+    oauth_services: bool,
 }
 
 /// What a write keeps for an `Idempotency-Key` (area 7, "Idempotency
@@ -2386,25 +2446,40 @@ enum Keys {
 }
 
 fn facts(db: &dyn Db, project: Project, lookup: &Lookup<'_>, route: &RouteModel) -> Facts {
-    if route.run.query || route.run.generated.is_some() {
+    let oauth_services = crate::identity::identity(db, project)
+        .oauth_service()
+        .is_some();
+    // A socket the client only listens on runs nothing for a message
+    // (chunk WS2b): its refusals are its channel's.
+    let Some(run) = route.run.as_ref() else {
+        return Facts {
+            refuses: false,
+            store: false,
+            keys: Keys::Nothing,
+            oauth_services,
+        };
+    };
+    if run.query || run.generated.is_some() {
         // A listed query refuses a caller its line doesn't let in (area
         // 9, "Listing a query").
-        let listed = route.run.query
-            && route.run.generated.is_none()
+        let listed = run.query
+            && run.generated.is_none()
             && crate::policy::root_policy(db, project)
-                .query(&route.run.name)
+                .query(&run.name)
                 .is_some();
         return Facts {
             refuses: listed,
             store: true,
             keys: Keys::Nothing,
+            oauth_services,
         };
     }
-    let Some(key) = crate::graph::declaration_key(lookup, &route.run.name) else {
+    let Some(key) = crate::graph::declaration_key(lookup, &run.name) else {
         return Facts {
             refuses: false,
             store: false,
             keys: Keys::Nothing,
+            oauth_services,
         };
     };
     let name = key.name();
@@ -2432,6 +2507,7 @@ fn facts(db: &dyn Db, project: Project, lookup: &Lookup<'_>, route: &RouteModel)
             .get(name)
             .is_some_and(|stores| !stores.is_empty()),
         keys,
+        oauth_services,
     }
 }
 
@@ -3058,7 +3134,8 @@ fn operation(
                 M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
             )
         });
-        let services = methods.contains(&M::ServiceKey);
+        let services = methods.contains(&M::ServiceKey)
+            || (facts.oauth_services && methods.contains(&M::OauthToken));
         for (status, name, code, description, when) in SIGN_IN {
             let answers = match when {
                 When::Always => true,
@@ -3181,6 +3258,190 @@ fn operation(
     out.set("responses", responses);
     out
 }
+
+/// A `WEBSOCKET` route's operation (area 7, "OpenAPI, the record and the
+/// client"): a `GET` answering 101, with what each message is and its
+/// reply in `x-jadpo-websocket`'s `input` and `output`, and the channel it
+/// hears, `heard`, its wire name and message type, as its `channel`, since
+/// OpenAPI 3.1 has no field for a socket's messages. Its responses are the
+/// upgrade's: a message's own failures come back as frames on the open
+/// socket.
+fn socket_operation(
+    wire: &Wire<'_>,
+    lookup: &Lookup<'_>,
+    (route, heard): (&RouteModel, Option<(String, String)>),
+    methods: &[jadpo_std::AuthenticationMethod],
+    refs: &mut BTreeSet<Key>,
+    failure_schemas: &mut BTreeMap<String, Value>,
+) -> Value {
+    let mut out = Value::object();
+    let id: Vec<String> = std::iter::once(route.word().to_ascii_lowercase())
+        .chain(route.segments.iter().map(|segment| match segment {
+            Segment::Fixed(text) => text.replace('-', "_"),
+            Segment::Param { name, .. } => format!("by_{name}"),
+        }))
+        .collect();
+    out.set("operationId", id.join("_"));
+    out.set_some("description", route.doc.as_deref());
+    let mut parameters = Vec::new();
+    for (name, ty) in route.params() {
+        let mut parameter = Value::object();
+        parameter.set("name", name);
+        parameter.set("in", "path");
+        parameter.set("required", true);
+        parameter.set("schema", constrained(wire, &type_ref(lookup, ty), refs));
+        parameters.push(parameter);
+    }
+    out.set_some("parameters", parameters);
+    out.set("x-jadpo-changes", true);
+    let mut socket = Value::object();
+    if let Some(key) = route
+        .input
+        .as_ref()
+        .and_then(|input| declaration_key(lookup, input))
+    {
+        socket.set("input", reference(&wire.name(&key)));
+        refs.insert(key);
+    }
+    // `Unit`'s reply has no `data`, so it has no schema.
+    if let Some(output) = &route.output {
+        socket.set("output", constrained(wire, &type_ref(lookup, output), refs));
+    }
+    // Each channel message is `{"type": <wire name>, "id", "data"}`.
+    let hears = heard.is_some();
+    if let Some((wire_name, message)) = heard {
+        let mut channel = Value::object();
+        channel.set("type", wire_name);
+        if let Some(key) = declaration_key(lookup, &message) {
+            channel.set("data", reference(&wire.name(&key)));
+            refs.insert(key);
+        }
+        socket.set("channel", channel);
+    }
+    out.set("x-jadpo-websocket", socket);
+
+    let mut responses = Value::object();
+    responses.set(
+        "101",
+        response(
+            if route.listens() {
+                "Switching Protocols: the socket is open, and its client only listens: it sends no message but `{\"type\": \"ping\"}`, and one holding `data` is answered with `{\"type\": \"failure\", \"id\", \"error\"}`, `invalid_request`. Each message of its channel comes as `{\"type\", \"id\", \"data\"}`, `type` and `data` what `x-jadpo-websocket` gives as its `channel`."
+            } else if hears {
+                "Switching Protocols: the socket is open. Each message from the client is one JSON text frame `{\"id\", \"data\"}`, `data` what `x-jadpo-websocket` gives as its `input`; each is answered with `{\"type\": \"reply\", \"id\", \"data\"}`, `data` its reply, or `{\"type\": \"failure\", \"id\", \"error\"}`. Each message of its channel comes as `{\"type\", \"id\", \"data\"}`, `type` and `data` what `x-jadpo-websocket` gives as its `channel`."
+            } else {
+                "Switching Protocols: the socket is open. Each message from the client is one JSON text frame `{\"id\", \"data\"}`, `data` what `x-jadpo-websocket` gives as its `input`; each is answered with `{\"type\": \"reply\", \"id\", \"data\"}`, `data` its reply, or `{\"type\": \"failure\", \"id\", \"error\"}`."
+            },
+            None,
+        ),
+    );
+    let mut by_status: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    if route.authentication.needs_caller() {
+        use jadpo_std::AuthenticationMethod as M;
+        let users = methods.iter().any(|method| {
+            matches!(
+                method,
+                M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+            )
+        });
+        let services = methods.contains(&M::ServiceKey) || methods.contains(&M::OauthToken);
+        for (status, name, code, description, when) in SIGN_IN {
+            let answers = match when {
+                When::Always => true,
+                // A browser opens a socket with its session's cookie, and
+                // its `Origin` is checked as a write's is.
+                When::CookieWrite => methods.contains(&M::BrowserSession),
+                When::External => methods.contains(&M::ExternalToken),
+                When::Users => users,
+                When::Services => services,
+                When::OtherKind => match route.caller {
+                    Some(PrincipalKind::User) => services,
+                    Some(PrincipalKind::Service) => users,
+                    None => false,
+                },
+            };
+            if !answers {
+                continue;
+            }
+            failure_schemas.insert(name.to_string(), envelope(code, description, None));
+            by_status
+                .entry(status.to_string())
+                .or_default()
+                .push((code.to_string(), name.to_string()));
+        }
+    }
+    // A caller who may not hear its channel is refused the socket.
+    if hears {
+        failure_schemas.insert(
+            CHANNEL_NOT_PERMITTED.to_string(),
+            envelope(
+                "not_permitted",
+                "The caller may not hear the channel the socket subscribes to.",
+                None,
+            ),
+        );
+        by_status.entry("403".to_string()).or_default().push((
+            "not_permitted".to_string(),
+            CHANNEL_NOT_PERMITTED.to_string(),
+        ));
+    }
+    for (status, mut failures) in by_status {
+        failures.sort();
+        let mut schemas: Vec<Value> = failures.iter().map(|(_, name)| reference(name)).collect();
+        let codes: Vec<String> = failures
+            .iter()
+            .map(|(code, _)| format!("`{code}`"))
+            .collect();
+        let schema = if schemas.len() == 1 {
+            schemas.remove(0)
+        } else {
+            let mut any = Value::object();
+            any.set("oneOf", schemas);
+            any
+        };
+        responses.set(
+            &status,
+            response(
+                &format!("Fails with {}.", crate::and_list(&codes)),
+                Some(schema),
+            ),
+        );
+    }
+    failure_schemas.insert(
+        UPGRADE_REQUIRED.to_string(),
+        envelope(
+            jadpo_std::http::UPGRADE_REQUIRED,
+            UPGRADE_REQUIRED_WHEN,
+            None,
+        ),
+    );
+    responses.set("400", shared_response("InvalidRequest"));
+    responses.set(
+        "426",
+        response(UPGRADE_REQUIRED_WHEN, Some(reference(UPGRADE_REQUIRED))),
+    );
+    responses.set("429", shared_response("RateLimited"));
+    responses.set("500", shared_response("InternalFault"));
+    responses.set(
+        "503",
+        response(
+            "The server holds as many sockets as it can, or a store signing in needs can't be reached; try again after `Retry-After`.",
+            Some(reference("Unavailable")),
+        ),
+    );
+    out.set("responses", responses);
+    out
+}
+
+/// The schema name of a socket's refusal of a plain `GET` (area 7,
+/// "Opening the socket").
+const UPGRADE_REQUIRED: &str = "UpgradeRequired";
+
+/// The schema name of a socket's refusal of a caller who may not hear its
+/// channel (area 9, "Who may subscribe to a channel").
+const CHANNEL_NOT_PERMITTED: &str = "ChannelNotPermitted";
+
+/// When a `WEBSOCKET` route answers `upgrade_required`.
+const UPGRADE_REQUIRED_WHEN: &str = "A `GET` that doesn't ask to upgrade to a WebSocket, as RFC 6455 says: this path opens a socket.";
 
 /// A field's or placeholder's schema with `x-jadpo-constraints`: its type
 /// and rules as the API record writes them (`Text { min_length: 1,

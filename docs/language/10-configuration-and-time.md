@@ -1022,7 +1022,10 @@ The runtime writes a duration as ISO 8601 in hours, minutes and seconds:
 `"PT5M"`, `"PT1.5S"`, `"PT720H"` for `30d`, and `"-PT5M"` for a negative
 one. A request's JSON, query string, path and headers send it the same way,
 and days (`"P1DT2H"`) are accepted as 24 hours each. `5m` is the source's
-spelling, and a request that sends it is refused.
+spelling, and a request that sends it is refused. A provider that sends a
+number of seconds, as OAuth's `expires_in: 3600` does, is read by its
+package's `wire: Wire.seconds`
+([The built-in encodings](11-integrations.md#the-built-in-encodings-wire)).
 
 A setting is the exception. It is read as source writes it, `5m`, and also
 as the canonical ISO 8601 text, `PT5M`, as `text.parse` reads it, so a
@@ -3886,7 +3889,7 @@ is in [Personal data](15-personal-data.md#retention).
 | Unaccepted wording in the approval report | Built: [`jadpo approval`](17-debugging-and-review.md#wording-not-yet-accepted) lists it, as `jadpo translations missing` does. |
 | Moving a message to `shared/translations/` | Built: `layout.promotion_required` for a public message a second domain calls, whose edit moves its type, its wording, its record lines and its calls ([Where translations live](#where-translations-live)). |
 | `oauth.request`, `oauth.approve` and `oauth.deny` | Built: [Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider). |
-| Other members of `clock`, `translations`, `sessions` and `oauth` | Not built yet: a member these pages don't describe is `toolchain.not_built_yet` until its area is built. |
+| Other members of `clock`, `translations`, `sessions` and `oauth` | Built: every member the area pages describe, the `client_credentials` grant's among them. A name they don't describe is no member, and is `toolchain.not_built_yet` where it is written. |
 
 ## Errors
 

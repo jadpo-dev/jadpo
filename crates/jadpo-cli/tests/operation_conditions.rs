@@ -14,16 +14,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jadpo_cli::{Output, run};
+use jadpo_cli::Output;
 use jadpo_interp::Program;
 use jadpo_runtime::{Clock, Ctx, Database, Env, Executor, Outcome, SqlValue};
 use jadpo_std::Op;
 use jadpo_std::read::Source;
-use jadpo_term::Environment;
 use jadpo_test::host::Harness;
 use jadpo_value::Value;
 
-use crate::support;
+use crate::support::cli::Jadpo;
 
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -32,14 +31,11 @@ fn write(root: &Path, path: &str, text: &str) {
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
-    if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
-        env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
-    }
-    let mut output = run(&args, &env.with_cwd(cwd));
-    output.stdout = support::without_run_time(&output.stdout);
-    output
+    Jadpo::default()
+        .dated()
+        .test_database()
+        .without_run_time()
+        .run(cwd, args)
 }
 
 /// Each query: its name, parameters, `where:` line, and the index its
@@ -816,6 +812,13 @@ fn every_indexable_form_can_be_indexed() {
         (Op::TemporalYear, vec![Arg::Value("\"day\"", day)]),
         (Op::TemporalMonth, vec![Arg::Value("\"day\"", day)]),
         (Op::TemporalDay, vec![Arg::Value("\"day\"", day)]),
+        (
+            Op::TemporalBucket,
+            vec![
+                Arg::Value("\"at\"", held(Builtin::Instant)),
+                Arg::Duration(3_600_000),
+            ],
+        ),
         (Op::TextLength, vec![Arg::Value("\"t\"", t)]),
         (Op::TextTrim, vec![Arg::Value("\"t\"", t)]),
         (
@@ -939,7 +942,7 @@ fn every_indexable_form_can_be_indexed() {
     runtime.block_on(async {
         let mut transaction = store.begin().await.expect("begin");
         transaction
-            .batch("CREATE TABLE forms (t text, i bigint, d numeric, b bytea, day date, j jsonb, u uuid, f boolean, c text)")
+            .batch("CREATE TABLE forms (t text, i bigint, d numeric, b bytea, day date, at timestamptz, j jsonb, u uuid, f boolean, c text)")
             .await
             .expect("a table");
         transaction.commit().await.expect("commit");

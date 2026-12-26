@@ -3,9 +3,11 @@
 (docs/documentation.md, "Versions and releases").
 
 release-please writes the next version into the files
-release-please-config.json names: Cargo.toml's `[workspace.package]` and
-editors/vscode/package.json. This writes it into the files that repeat
-it: Cargo.lock's entry for each crate of the workspace, by
+release-please-config.json names: Cargo.toml's `[workspace.package]`,
+editors/vscode/package.json and the agent skill plugin's two manifests,
+docs/agent-skill/.claude-plugin/plugin.json for Claude Code and
+docs/agent-skill/plugin.json for Codex, which `--check` holds to it.
+This writes it into the files that repeat it: Cargo.lock's entry for each crate of the workspace, by
 `cargo update --workspace`, and editors/vscode/package-lock.json's own
 two. Nothing else in a lock file may change, or it fails.
 release-please.yml runs it on the release pull request's branch, and
@@ -28,6 +30,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTENSION = Path('editors/vscode')
+# The plugin's manifests: Claude Code's, then Codex's.
+PLUGINS = (Path('docs/agent-skill/.claude-plugin/plugin.json'), Path('docs/agent-skill/plugin.json'))
 
 
 def workspace_version(root: Path) -> str:
@@ -108,14 +112,25 @@ def sync_extension(root: Path, write: bool) -> list[str]:
     return []
 
 
+def plugin_problems(root: Path) -> list[str]:
+    """Whether each of the plugin's manifests is at the workspace's
+    version, as release-please writes them all."""
+    problems = []
+    for manifest in PLUGINS:
+        version = json.loads((root / manifest).read_text()).get('version')
+        if version != workspace_version(root):
+            problems.append(f'{manifest} is at {version}, Cargo.toml at {workspace_version(root)}')
+    return problems
+
+
 def check(root: Path) -> list[str]:
-    """Without writing anything: whether Cargo.lock and package-lock.json
-    are at the workspace's version."""
+    """Without writing anything: whether Cargo.lock, package-lock.json and
+    the plugin's manifests are at the workspace's version."""
     crates = members(root)
     entries = lock_entries(root)
     problems = [f'Cargo.lock: {name} is {entries.get((name, None))}, not {version}'
                 for name, version in sorted(crates.items()) if entries.get((name, None)) != [version]]
-    return problems + sync_extension(root, write=False)
+    return problems + sync_extension(root, write=False) + plugin_problems(root)
 
 
 def main() -> int:

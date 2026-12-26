@@ -201,6 +201,11 @@ impl Project {
         })
     }
 
+    /// How often the app ticks ([`tick_period`]).
+    fn period(&self) -> u64 {
+        tick_period(&self.loaded)
+    }
+
     /// What a schedule is called on screen: its name, or `domain.name`
     /// when another domain has a schedule of the same name.
     fn shown(&self, schedule: &ScheduleModel) -> String {
@@ -348,17 +353,16 @@ fn qualified(schedule: &ScheduleModel) -> String {
 /// setting, each secured as its connection says, else the one a running
 /// `jadpo dev` started for it.
 /// [`url_of`], but with no `--url` a D1 store's database is its local D1
-/// (chunk Q20d).
+/// (chunk Q20d), or with `--remote` its database on Cloudflare (chunk
+/// Q20e).
 pub(crate) fn where_of(
     call: &Call,
     root: &Path,
     loaded: &jadpo_db::Loaded,
     store: &str,
 ) -> Result<Option<Where>, Reply> {
-    if call.value("--url").is_none()
-        && let Some(local) = crate::migrate::local_d1(loaded, store)
-    {
-        return Ok(Some(local));
+    if let Some(d1) = crate::migrate::operated_d1(call, loaded, store)? {
+        return Ok(Some(d1));
     }
     Ok(url_of(call, root, loaded, store)?.map(Where::Postgres))
 }
@@ -376,6 +380,27 @@ pub(crate) fn url_of(
         return Ok(Some(url));
     }
     Ok(dev_stores(root).remove(store).map(Address::by_default))
+}
+
+/// How often the app `loaded` ticks (area 12, "The tick";
+/// jadpo-dev/jadpo#768), which a tick must reach a schedule within twice
+/// of: its deployable's that runs the schedules, the shortest where
+/// several do, else the whole app's. A native server's timer and a
+/// Worker's cron tick at it alike.
+pub(crate) fn tick_period(loaded: &jadpo_db::Loaded) -> u64 {
+    let (db, project) = (&loaded.db, loaded.project);
+    jadpo_check::deployables::deployables(db, project)
+        .list
+        .iter()
+        .filter_map(|deployable| jadpo_plan::Plan::for_deployable(db, project, deployable).ok())
+        .filter(|plan| plan.runtime().runs.schedules)
+        .map(|plan| plan.schedules().tick_every_ms())
+        .min()
+        .unwrap_or_else(|| {
+            jadpo_plan::Plan::build(db, project)
+                .schedules()
+                .tick_every_ms()
+        })
 }
 
 /// The databases a running `jadpo dev` started, by store.
@@ -407,16 +432,6 @@ pub(crate) fn now(call: &Call) -> i64 {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
         })
-}
-
-/// How often the host ticks: once a minute, or as often as the shortest
-/// `every:` when that is shorter, at least once a second.
-pub(crate) fn tick_every(declared: &[Declared]) -> u64 {
-    declared
-        .iter()
-        .map(|schedule| schedule.every_ms)
-        .min()
-        .map_or(60_000, |shortest| shortest.clamp(1_000, 60_000))
 }
 
 /// Runs `work` against the database at `url` on a runtime of its own; a
@@ -793,7 +808,7 @@ fn list(call: &Call, project: &Project) -> Reply {
     };
     let declared = project.declared();
     let now = now(call);
-    let period = tick_every(&declared);
+    let period = project.period();
     let watched = match with_database(&store, &url, |database| {
         let declared = declared.clone();
         Box::pin(async move { watch::watch(database, &declared, period, now).await })
@@ -1072,7 +1087,7 @@ fn history(call: &Call, project: &Project, schedule: &ScheduleModel) -> Reply {
         every_ms: schedule.every_ms,
     }];
     let now = now(call);
-    let period = tick_every(&declared);
+    let period = project.period();
     let read = with_database(&store, &url, |database| {
         let key = key.clone();
         let declared = declared.clone();
@@ -1285,7 +1300,7 @@ fn pause(call: &Call, project: &Project, schedule: &ScheduleModel, paused: bool)
         every_ms: schedule.every_ms,
     };
     let now = now(call);
-    let period = tick_every(std::slice::from_ref(&declared));
+    let period = project.period();
     let done = with_database(&store, &url, |database| {
         let declared = declared.clone();
         Box::pin(async move {
@@ -1528,7 +1543,7 @@ fn request(
         every_ms: schedule.every_ms,
     };
     // The application ticks for all its schedules at once.
-    let period = tick_every(&project.declared());
+    let period = project.period();
     ask_tick(&declared, period, now(call), store, url)
 }
 
@@ -1692,6 +1707,7 @@ fn due_of(record: &RunRecord) -> Due {
         trace: record.trace.clone(),
         items: record.items.map(|items| u64::try_from(items).unwrap_or(0)),
         batches: Vec::new(),
+        partitions: None,
         by_hand: record.by_hand_run(),
     }
 }
@@ -1841,7 +1857,7 @@ fn explain(call: &Call, project: &Project, schedule: &ScheduleModel) -> Reply {
         every_ms: schedule.every_ms,
     };
     let now = now(call);
-    let period = tick_every(std::slice::from_ref(&declared));
+    let period = project.period();
     // The answer is the runtime's, as data (chunk 6.9); this says it.
     let why = match with_database(&store, &url, |database| {
         Box::pin(async move { why::why(database, &declared, period, now).await })
@@ -2188,6 +2204,10 @@ pub(crate) fn dev_line(name: &str, due: &Due) -> (String, Json) {
                 "batches".to_string(),
                 Json::Array(due.batches.iter().copied().map(count_json).collect()),
             ));
+            // A time-series entity's retention drops partitions (chunk TS2).
+            if let Some(partitions) = due.partitions {
+                fields.push(("partitions".to_string(), count_json(partitions)));
+            }
             Json::Object(fields)
         }
         (json, _) => json,
@@ -2319,6 +2339,7 @@ mod tests {
             trace: Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".into()),
             items: None,
             batches: Vec::new(),
+            partitions: None,
             by_hand: false,
         };
         let (detail, json) = dev_line("census", &due);

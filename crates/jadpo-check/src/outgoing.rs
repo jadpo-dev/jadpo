@@ -125,6 +125,8 @@ pub fn webhooks(db: &dyn Db, project: Project) -> Webhooks {
             ownership: &ownership,
             reason: REASON,
             audit: false,
+            device: false,
+            broker: false,
             out: &mut out.problems,
         };
         if let Some(events) = read(&mut reader, &entity.name, &member, &span, &mut out.listed) {

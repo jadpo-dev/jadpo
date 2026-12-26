@@ -1927,6 +1927,7 @@ impl Publishes<'_> {
             type_name: EVENT_TYPE.to_string(),
             body: jadpo_std::publishing::body(EVENT_ID, EVENT_TYPE, EVENT_DATA),
             traceparent: Some(EVENT_TRACE.to_string()),
+            expires_at: None,
         }
     }
 

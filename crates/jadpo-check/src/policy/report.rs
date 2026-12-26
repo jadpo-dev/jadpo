@@ -393,6 +393,24 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
             ));
         }
     }
+    // Each channel, and who may hear it (area 9, "Who may subscribe to a
+    // channel"; chunk WS2), when there are any.
+    let channels = channel_rows(db, project, &lookup, access);
+    if !channels.is_empty() {
+        markdown.push_str(
+            "\n## Channels\n\n\
+             Who may hear each channel's messages, asked as a socket opens, at each of its \
+             messages and once a minute.\n\n\
+             | channel | key | who may subscribe |\n|---|---|---|\n",
+        );
+        for row in &channels {
+            let key = row
+                .key
+                .as_deref()
+                .map_or("none".to_string(), |key| format!("`{key}.id`"));
+            markdown.push_str(&format!("| `{}` | {key} | {} |\n", row.channel, row.who));
+        }
+    }
     // The roles whose membership says how each must be signed in to
     // (chunk A10), when any does.
     let roles = role_requirements(&lookup, access);
@@ -458,6 +476,24 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
             })
             .collect::<Vec<_>>(),
     );
+    if !channels.is_empty() {
+        json.set(
+            "channels",
+            channels
+                .iter()
+                .map(|row| {
+                    let mut entry = Value::object();
+                    entry.set("channel", row.channel.as_str());
+                    entry.set_some("key", row.key.as_deref());
+                    match &row.line {
+                        Some(who) => entry.set("who", who.clone()),
+                        None => entry.set("readers", row.key.as_deref().unwrap_or_default()),
+                    }
+                    entry
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
     if !queries.is_empty() {
         json.set(
             "queries",
@@ -473,4 +509,54 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
         );
     }
     Report { markdown, json }
+}
+
+/// One channel in the report: its domain and name, the entity whose `id`
+/// keys it, and who may hear it, as the table shows it and as its line
+/// under `channels:` writes it, when it has one.
+struct ChannelRow {
+    channel: String,
+    key: Option<String>,
+    who: String,
+    line: Option<Vec<String>>,
+}
+
+/// Every channel that checked, in name order: a keyed one without a line
+/// lets in its record's readers.
+fn channel_rows(
+    db: &dyn Db,
+    project: Project,
+    lookup: &Lookup<'_>,
+    access: &Access,
+) -> Vec<ChannelRow> {
+    let mut rows: Vec<ChannelRow> = crate::channels::analysis(db, project)
+        .channels
+        .iter()
+        .filter(|facts| facts.sound)
+        .map(|facts| {
+            let key = facts.key.as_deref().map(|key| qualified(lookup, key));
+            let line = access
+                .root
+                .channel(&facts.born)
+                .map(|line| line.written_who.clone());
+            let who = match (&line, &key) {
+                (Some(who), _) if who.is_empty() => "nobody".to_string(),
+                (Some(who), _) => who
+                    .iter()
+                    .map(|who| format!("`{who}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                (None, Some(key)) => format!("whoever may read the `{key}`"),
+                (None, None) => "nobody".to_string(),
+            };
+            ChannelRow {
+                channel: facts.born.clone(),
+                key,
+                who,
+                line,
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| a.channel.cmp(&b.channel));
+    rows
 }

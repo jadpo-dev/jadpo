@@ -12,13 +12,10 @@ use std::path::{Path, PathBuf};
 use jadpo_cli::{Output, run};
 use jadpo_term::Environment;
 
-use crate::support;
+use crate::support::cli::Jadpo;
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let mut output = run(&args, &Environment::empty().with_cwd(cwd));
-    output.stdout = support::without_run_time(&output.stdout);
-    output
+    Jadpo::default().without_run_time().run(cwd, args)
 }
 
 fn copy_folder(from: &Path, to: &Path) {
@@ -377,7 +374,7 @@ fn http(stream: &mut std::net::TcpStream) -> Option<(String, String, String)> {
 }
 
 /// Posts `body` to the local D1 at `url`, giving its answer.
-fn local_d1(url: &str, body: &str) -> String {
+pub(super) fn local_d1(url: &str, body: &str) -> String {
     use std::io::{Read, Write};
     let rest = url.trim_start_matches("http://");
     let (host, path) = rest.split_once('/').expect("a path");
@@ -822,5 +819,353 @@ fn a_d1_store_s_deliveries_are_listed_retried_and_dismissed_on_the_local_d1() {
                 "d1"
             ],
         ]
+    );
+}
+
+const D1_APP: &str = "application {\n    connections: {\n        main: {\n            driver: Driver.d1\n        }\n    }\n}\n";
+
+/// A project in `folder` with `files`, its `main` store on D1.
+fn d1_project(folder: &str, files: &[(&str, &str)]) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
+    let _ = fs::remove_dir_all(&root);
+    for (path, text) in [("app.jadpo", D1_APP)].iter().chain(files) {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+        fs::write(&file, text).expect("a file");
+    }
+    root
+}
+
+/// The folder of the migration whose name ends with `_<purpose>`.
+fn named_migration(root: &Path, purpose: &str) -> PathBuf {
+    let name = fs::read_dir(root.join("database/migrations"))
+        .expect("migrations")
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .find(|name| name.ends_with(&format!("_{purpose}")))
+        .expect("the migration");
+    root.join("database/migrations").join(name)
+}
+
+fn succeeded(out: Output) -> Output {
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    out
+}
+
+const SIZE: &str = "domains/shop/types/size.jadpo";
+const SIZE_UP_TO_10: &str = "type Size = Int {\n    min: 0\n    max: 10\n}\n";
+const SIZE_UP_TO_5: &str = "type Size = Int {\n    min: 0\n    max: 5\n}\n";
+const SIZED_ITEM: &str =
+    "use shop/types { Size }\n\nentity Item {\n    id: Uuid\n    size: Size\n}\n";
+
+/// A refit on D1 (area 5, "Changing what a field allows"; chunk Q20e): an
+/// `Int` field's `max:` lowered, and the rows above it given the
+/// backfill's value, each checked in Jadpo with the field's rules now and
+/// written in the migration's batch at the version it was read at; a row
+/// the field still allows is never touched.
+#[test]
+fn a_refit_lowers_an_int_s_max_and_replaces_the_rows_above_it_on_the_local_d1() {
+    let root = d1_project(
+        "d1-refit",
+        &[
+            (SIZE, SIZE_UP_TO_10),
+            ("domains/shop/entities/item.jadpo", SIZED_ITEM),
+        ],
+    );
+    succeeded(jadpo(&root, &["migrate", "new", "initial"]));
+    succeeded(jadpo(&root, &["migrate", "apply"]));
+    on_local_d1(
+        &root,
+        "INSERT INTO \"item\" (\"id\", \"size\", \"jadpo_version\") VALUES ('01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d21', 3, 1), ('01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d22', 8, 2), ('01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d23', 10, 1)",
+    );
+    fs::write(root.join(SIZE), SIZE_UP_TO_5).expect("the type");
+    let asked = jadpo(&root, &["migrate", "new", "smaller"]);
+    assert!(
+        !format!("{}{}", asked.stdout, asked.stderr).contains("isn't built"),
+        "{}{}",
+        asked.stdout,
+        asked.stderr
+    );
+    let folder = named_migration(&root, "smaller");
+    fs::write(
+        folder.join("changes.jadpo"),
+        "migration {\n    Item.size: {\n        backfill: 5\n    }\n}\n",
+    )
+    .expect("the decision");
+    succeeded(jadpo(&root, &["migrate", "new"]));
+    let sql = fs::read_to_string(folder.join("sqlite.sql")).expect("sqlite.sql");
+    for expected in [
+        "-- fill Item.size rewritten in Jadpo: each stored value read with its row version and checked with the field's rules now",
+        "SELECT \"id\", \"jadpo_version\", \"size\" FROM \"item\" WHERE \"size\" IS NOT NULL ORDER BY \"id\";\n",
+        "UPDATE \"item\" SET \"size\" = ?2, \"jadpo_version\" = \"jadpo_version\" + 1 WHERE \"id\" = ?1",
+    ] {
+        assert!(sql.contains(expected), "{expected}\n{sql}");
+    }
+    succeeded(jadpo(&root, &["records", "update"]));
+    succeeded(jadpo(&root, &["check"]));
+    succeeded(jadpo(&root, &["migrate", "apply"]));
+    assert_eq!(
+        on_local_d1(
+            &root,
+            "SELECT \"size\", \"jadpo_version\" FROM \"item\" ORDER BY \"id\""
+        ),
+        [["3", "1"], ["5", "3"], ["5", "2"]]
+    );
+}
+
+const TAG: &str = "domains/shipping/types/tag.jadpo";
+const LABELLED: &[(&str, &str)] = &[
+    (TAG, "type Tag = Text {\n    max_length: 20\n}\n"),
+    (
+        "domains/shipping/types/label.jadpo",
+        "use shipping/types { Tag }\n\n/// What is printed on a parcel.\ntype Label = Object {\n    line: Tag\n    note: Tag?\n}\n",
+    ),
+    (
+        "domains/shipping/entities/parcel.jadpo",
+        "use shipping/types { Label }\n\nentity Parcel {\n    id: Uuid\n    label: Label\n}\n",
+    ),
+];
+
+/// A structured field whose type may no longer read every value stored,
+/// on D1 (area 5, "Migrating structured values"; chunk Q20e): with no
+/// decision, each stored value is checked in Jadpo and the migration
+/// refused while one doesn't read, nothing of it applied; with a
+/// `backfill:`, those that don't read are rewritten and the rest left as
+/// they are.
+#[test]
+fn a_structured_field_s_stored_values_are_checked_and_rewritten_on_the_local_d1() {
+    let root = d1_project("d1-structured", LABELLED);
+    succeeded(jadpo(&root, &["migrate", "new", "initial"]));
+    succeeded(jadpo(&root, &["migrate", "apply"]));
+    on_local_d1(
+        &root,
+        "INSERT INTO \"parcel\" (\"id\", \"label\", \"jadpo_version\") VALUES ('01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d31', '{\"line\":\"Fragile\",\"note\":null}', 1), ('01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d32', '{\"line\":\"Keep this side up please\",\"note\":null}', 1)",
+    );
+    fs::write(root.join(TAG), "type Tag = Text {\n    max_length: 12\n}\n").expect("the type");
+    succeeded(jadpo(&root, &["migrate", "new", "shorten_tags"]));
+    let folder = named_migration(&root, "shorten_tags");
+    let sql = fs::read_to_string(folder.join("sqlite.sql")).expect("sqlite.sql");
+    assert!(
+        sql.contains("-- fill Parcel.label checked in Jadpo: each stored value read with its row version and checked with the field's type now, the migration refused while one doesn't read\nSELECT \"id\", \"jadpo_version\", \"label\" FROM \"parcel\" WHERE \"label\" IS NOT NULL ORDER BY \"id\";"),
+        "{sql}"
+    );
+    succeeded(jadpo(&root, &["records", "update"]));
+    succeeded(jadpo(&root, &["check"]));
+    let refused = jadpo(&root, &["migrate", "apply"]);
+    assert_ne!(refused.code, 0, "{}{}", refused.stdout, refused.stderr);
+    let said = format!("{}{}", refused.stdout, refused.stderr);
+    assert!(said.contains("max_length"), "{said}");
+    assert!(!said.contains("Keep this side"), "never a value: {said}");
+    // Nothing of it was applied.
+    assert_eq!(
+        on_local_d1(&root, "SELECT count(*) FROM \"jadpo_migrations\""),
+        [["1"]]
+    );
+    fs::write(
+        folder.join("changes.jadpo"),
+        "migration {\n    Parcel.label: {\n        backfill: Label {\n            line: \"Unlabelled\"\n            note: none\n        }\n    }\n}\n",
+    )
+    .expect("the decision");
+    succeeded(jadpo(&root, &["migrate", "new"]));
+    let sql = fs::read_to_string(folder.join("sqlite.sql")).expect("sqlite.sql");
+    assert!(
+        sql.contains("-- fill Parcel.label rewritten in Jadpo: each stored value read with its row version and checked with the field's type now"),
+        "{sql}"
+    );
+    succeeded(jadpo(&root, &["records", "update"]));
+    succeeded(jadpo(&root, &["check"]));
+    succeeded(jadpo(&root, &["migrate", "apply"]));
+    let rows = on_local_d1(
+        &root,
+        "SELECT json_extract(\"label\", '$.line'), \"jadpo_version\" FROM \"parcel\" ORDER BY \"id\"",
+    );
+    assert_eq!(rows, [["Fragile", "1"], ["Unlabelled", "2"]]);
+}
+
+/// Two keyed batch runs started by one action on D1 (area 5, "Actions on
+/// D1"; area 12, "Starting a run, and `key:`"; chunk Q20e): each its own
+/// run, the second's start reading what is committed beside the first's
+/// held insert, and a start with a key the action already started giving
+/// the same run.
+const TWO_RUNS: &[(&str, &str)] = &[
+    (
+        "domains/shelf/entities/packet.jadpo",
+        "/// A packet on the shelves.\nentity Packet {\n    id: Uuid\n    seen: Int\n\n    policy: {\n        read: [Access.system]\n        update: [Access.system]\n    }\n}\n",
+    ),
+    (
+        "domains/shelf/entities/count.jadpo",
+        "/// A count of the shelves.\nentity Count {\n    id: Uuid\n    counted: Int?\n\n    policy: {\n        update: [Access.system]\n    }\n}\n",
+    ),
+    (
+        "domains/shelf/types/packet_page.jadpo",
+        "/// Where a walk over the packets has got to.\ntype PacketPage = Input {\n    page_size: PageSize {\n        default: 50\n    }\n    after: PageCursor {\n        optional: true\n    }\n}\n",
+    ),
+    (
+        "domains/shelf/queries/all_packets.jadpo",
+        "use shelf/entities { Packet }\nuse shelf/types { PacketPage }\n\n/// Every packet, a page at a time.\nquery all_packets(page: PacketPage) -> Page<Packet> {\n    from: Packet\n    order: [Packet.id asc]\n    page: {\n        size: page.page_size\n        after: page.after\n    }\n}\n",
+    ),
+    (
+        "domains/shelf/actions/add_packet.jadpo",
+        "use shelf/entities { Packet }\n\n/// Puts a packet on the shelves.\naction add_packet() -> Packet {\n    return Packet.create {\n        set: {\n            seen: 0\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/shelf/actions/open_count.jadpo",
+        "use shelf/entities { Count }\n\n/// Opens a count.\naction open_count() -> Count {\n    return Count.create {\n        set: {\n            counted: none\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/shelf/actions/see_packet.jadpo",
+        "use shelf/entities { Packet }\n\n/// Counts a packet once more.\naction see_packet(packet: Packet) -> Unit {\n    var seen: Packet = Packet.update(packet) {\n        set: {\n            seen: packet.seen + 1\n        }\n    }\n    assert seen.seen > 0\n}\n",
+    ),
+    (
+        "domains/shelf/actions/record_count.jadpo",
+        "use shelf/entities { Count, CountNotFound }\n\n/// Keeps how many packets a walk went through.\naction record_count(summary: ImportSummary, count_id: Count.id) fails CountNotFound -> Unit {\n    attempt Count.update(count_id) {\n        set: {\n            counted: summary.items\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/shelf/actions/walk_once.jadpo",
+        "use shelf/entities { Count }\nuse shelf/types { PacketPage }\nuse shelf/actions { see_packet, record_count }\nuse shelf/queries { all_packets }\n\n/// Walks the shelves once for a count, keyed by it.\naction walk_once(count: Count) -> BatchRun {\n    return batches.each(\n        from: all_packets(PacketPage {}),\n        each: packet -> see_packet(packet),\n        finished: summary -> record_count(summary, count.id),\n        key: count.id\n    )\n}\n",
+    ),
+    (
+        "domains/shelf/actions/start_both.jadpo",
+        "use shelf/entities { Count }\nuse shelf/types { PacketPage }\nuse shelf/actions { see_packet, walk_once }\nuse shelf/queries { all_packets }\n\n/// Walks the shelves twice: once for the count, once more by itself.\naction start_both(count: Count) -> BatchRun {\n    var first: BatchRun = walk_once(count)\n    var again: BatchRun = walk_once(count)\n    assert again == first\n    var second: BatchRun = batches.each(\n        from: all_packets(PacketPage {}),\n        each: packet -> see_packet(packet),\n        key: count.id\n    )\n    assert second != first\n    return second\n}\n",
+    ),
+    (
+        "domains/shelf/actions/start_both.test.jadpo",
+        "use shelf/entities { Count, Packet }\nuse shelf/actions { add_packet, open_count }\n\ntest \"an action on D1 starts two keyed batch runs\" {\n    var one: Packet = add_packet()\n    var two: Packet = add_packet()\n    var count: Count = open_count()\n    var second: BatchRun = start_both(count)\n    var restarted: BatchRun = start_both(count)\n    assert restarted == second\n    var counted: Count = attempt Count.get(count.id)\n    assert counted.counted == 2\n    var one_now: Packet = attempt Packet.get(one.id)\n    var two_now: Packet = attempt Packet.get(two.id)\n    assert one_now.seen == 2\n    assert two_now.seen == 2\n}\n",
+    ),
+];
+
+#[test]
+fn an_action_starts_two_keyed_batch_runs_on_the_local_d1() {
+    let root = d1_project("d1-two-runs", TWO_RUNS);
+    succeeded(jadpo(&root, &["migrate", "new", "initial"]));
+    let tested = jadpo(&root, &["test"]);
+    assert_eq!(tested.code, 0, "{}{}", tested.stdout, tested.stderr);
+    assert!(tested.stdout.contains("1 passed"), "{}", tested.stdout);
+}
+
+/// `jadpo <args>` with `--remote`'s settings, as [`operating`] runs it.
+fn operating_remote(root: &Path, at: i64, args: &[&str], cloudflare: &Cloudflare) -> Output {
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    let env = Environment::empty()
+        .with_var("SOURCE_DATE_EPOCH", &at.to_string())
+        .with_var("USER", "sam")
+        .with_terminals(true, true, true)
+        .with_var("TERM", "xterm-256color")
+        .with_var("NO_COLOR", "1")
+        .with_var("CLOUDFLARE_API_TOKEN", TOKEN)
+        .with_var("JADPO_D1_MAIN", "db-1")
+        .with_var(
+            "CLOUDFLARE_API_BASE_URL",
+            &format!("http://127.0.0.1:{}/client/v4", cloudflare.port),
+        );
+    let mut output = run(&args, &env.with_cwd(root));
+    output.stdout = output.stdout.replace("\x1b[1m", "").replace("\x1b[0m", "");
+    output.stderr = output.stderr.replace("\x1b[1m", "").replace("\x1b[0m", "");
+    output
+}
+
+/// The rows `sql` gives on the database at `url`, each value as its JSON.
+fn rows_at(url: &str, sql: &str) -> Vec<Vec<String>> {
+    let body = serde_json::json!({ "sql": sql, "params": [] }).to_string();
+    let answer: serde_json::Value = serde_json::from_str(&local_d1(url, &body)).expect("an answer");
+    answer[0]["results"]["rows"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{answer}"))
+        .iter()
+        .map(|row| {
+            row.as_array()
+                .expect("a row")
+                .iter()
+                .map(|value| match value {
+                    serde_json::Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// `jadpo deliveries --remote` (area 14, "Operator commands"; chunk
+/// Q20e): a D1 store's deliveries listed and retried in its database on
+/// Cloudflare, reached through Cloudflare's API as `jadpo migrate apply
+/// --remote` reaches it, the local D1 left alone; `--remote` beside
+/// `--url` is refused.
+#[test]
+fn deliveries_remote_lists_and_retries_a_d1_store_s_deliveries_through_cloudflare_s_api() {
+    let root = golden_todo_on_d1("d1-deliveries-remote");
+    let local = jadpo_test::local_d1::LocalD1::start(None).unwrap_or_else(|why| panic!("{why}"));
+    let database = local.url("remote");
+    let cloudflare = Cloudflare::start(database.clone());
+    let applied = remote(&root, &["migrate", "apply", "--remote"], &cloudflare, TOKEN);
+    assert_eq!(applied.code, 0, "{}{}", applied.stdout, applied.stderr);
+    rows_at(
+        &database,
+        "INSERT INTO \"jadpo_outbox\" (\"id\", \"event\", \"payload\", \"emitted_at\", \"encoding\", \"depth\") VALUES ('01a26996-7dc0-7c1a-9d2e-0000000000e1', 'event todo.ReminderPrepared', '{}', '2026-01-15T12:00:00.000Z', 1, 0)",
+    );
+    rows_at(
+        &database,
+        "INSERT INTO \"jadpo_deliveries\" (\"id\", \"outbox_id\", \"subscriber\", \"status\", \"attempts\", \"last_failure\", \"last_tried_at\") VALUES ('01a26996-7dc0-7c1a-9d2e-00000000d001', '01a26996-7dc0-7c1a-9d2e-0000000000e1', 'subscriber todo.send_reminder', 'failed', 5, '{\"code\":\"mail_down\",\"kind\":\"failure\"}', '2026-01-15T12:30:00.000Z')",
+    );
+    // 2026-01-15T13:00:00Z.
+    let one = 1_768_482_000;
+    let listed = operating_remote(&root, one, &["deliveries", "--remote"], &cloudflare);
+    assert_eq!(listed.code, 0, "{}{}", listed.stdout, listed.stderr);
+    for line in [
+        "0000d001  ReminderPrepared → send_reminder  ✗ failed  12:30:00 · mail_down\n",
+        "✗ 1 failed\n",
+    ] {
+        assert!(listed.stdout.contains(line), "{line}\n{}", listed.stdout);
+    }
+    let retried = operating_remote(
+        &root,
+        one + 60,
+        &["deliveries", "retry", "0000d001", "--remote"],
+        &cloudflare,
+    );
+    assert_eq!(retried.code, 0, "{}{}", retried.stdout, retried.stderr);
+    assert!(
+        retried.stdout.starts_with("✓ Queued `0000d001` for retry"),
+        "{}",
+        retried.stdout
+    );
+    assert_eq!(
+        rows_at(
+            &database,
+            "SELECT \"status\", \"attempts\" FROM \"jadpo_deliveries\""
+        ),
+        [["pending", "0"]]
+    );
+    assert_eq!(
+        rows_at(
+            &database,
+            "SELECT \"action\", \"operator\", \"role\" FROM \"jadpo_operator_actions\""
+        ),
+        [["retry", "sam", "d1"]]
+    );
+    // Every statement went to the database's `raw` endpoint, and the
+    // local D1 under `.jadpo/d1/` was never made.
+    let seen = cloudflare.seen.lock().expect("the requests").clone();
+    assert!(
+        seen.iter().all(|line| line == "GET /client/v4/accounts"
+            || line == "POST /client/v4/accounts/acc-1/d1/database/db-1/raw"),
+        "{seen:?}"
+    );
+    assert!(!root.join(".jadpo/d1").exists());
+    let both = operating_remote(
+        &root,
+        one + 70,
+        &[
+            "deliveries",
+            "--remote",
+            "--url",
+            "postgresql://localhost/todo",
+        ],
+        &cloudflare,
+    );
+    assert_ne!(both.code, 0);
+    assert!(
+        both.stderr
+            .contains("`--remote` and `--url` each name a database"),
+        "{}",
+        both.stderr
     );
 }
