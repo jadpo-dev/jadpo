@@ -531,6 +531,8 @@ const BODY: &[&str] = &[
     "call batch each with key",
     "call batch status",
     "call batch cancel",
+    "call later run",
+    "call later cancel",
     "call batch read a file's rows",
     "call batch write rows into a file",
     "call files put",
@@ -941,6 +943,10 @@ fn body_features(
                             BatchOp::Read(_) => "call batch read a file's rows",
                             BatchOp::Write(_) => "call batch write rows into a file",
                         },
+                        Callee::Later {
+                            action: Some(_), ..
+                        } => "call later run",
+                        Callee::Later { action: None, .. } => "call later cancel",
                         Callee::Files { op, .. } => match op {
                             jadpo_std::files::FilesOp::Put => "call files put",
                             jadpo_std::files::FilesOp::Read => "call files read",

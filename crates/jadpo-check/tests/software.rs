@@ -68,7 +68,7 @@ fn a_version_is_ordered_and_read_by_its_parts() {
     );
     assert_eq!(
         rules(
-            "function later(a: VersionRange, b: VersionRange) -> Answer {\n    return Answer(a > b)\n}\n"
+            "function newer(a: VersionRange, b: VersionRange) -> Answer {\n    return Answer(a > b)\n}\n"
         ),
         ["type.ordering_operand"],
         "a range has no order"

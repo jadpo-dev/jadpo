@@ -5202,6 +5202,34 @@ nothing; `jadpo why`'s answer is decided by the runtime as data
 (`schedules::why`), which the CLI says in words. On Workers the minute's
 cron trigger calls the same function ("The cron on Workers").
 
+**Calendar schedules, schedules over records and later runs** (area 12,
+"At a time of day", "At times kept in records" and "Running an action
+later"). The checker reads `at:`, `on:` and `zone:` into
+`jadpo_std::schedule::Calendar`, and `each:` into `Each`, the entity's
+read of every record in `id` order (`Planner::every_record`, at most
+10,000) with each argument's path in the record and its tenant. A
+calendar schedule's `next_run_at` is its next time from
+`jadpo_value::temporal::next_calendar`, which runs a time in a
+spring-forward gap at the gap's end and a repeated one at its first
+occurrence; a changed time moves a run not yet due (`records::RETIME`).
+A schedule over records keeps `next_run_at` as the moment its runs are
+covered to: each tick reads the records as the system, takes the lease
+for the window up to now when any record's time falls in it, and runs
+each such record's action side by side, each recorded on its own
+(`schedules::records`). The tick runs every 15 minutes for `at:`, or as
+its minutes need, and every minute over records
+(`Calendar::tick_ms`). `later.run(after:, key:, run:)` lowers to
+`Callee::Later`; the plan gives each action it runs a subscriber keyed
+`later <domain>.<action>` and a `LaterPlan` of its parameters' JSON
+numbers. The asking action keeps each run and cancel on its boundary
+until it commits, then, in the store its events are kept in, withdraws
+the pending delivery under the key (`later::WITHDRAW`), writes an outbox
+row of the arguments and a pending delivery both due at the commit plus
+`after:`, and keeps the delivery under its key in `jadpo_later`. The
+tick's sweep finds it due as it finds a retry, natively on the server's
+timer and on Workers on the minute's cron, which a later run keeps at a
+minute since it is a subscriber.
+
 **Batch runs** (area 12's "How a run is kept"). The
 checker reads `batches.each(from:, each:, finished:, key:)`
 (`types::body::batches`) into a `Callee::Batch` call whose `from:` is

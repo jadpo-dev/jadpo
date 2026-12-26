@@ -206,6 +206,13 @@ runs at a time, ticks missed while the app was down become one run, and
 a run that fails is tried again at the next due time. The action is
 passed nothing, and `clock.now` stays the same for the whole run.
 
+A schedule can run at a time of day instead, with `at: "07:30"`, its
+`zone:` and the `on:` days, or at times kept in an entity's records,
+with `each:` ([At a time of day](../language/12-jobs-and-events.md#at-a-time-of-day-at-on-and-zone)).
+For one run of an action after a delay, such as switching a heater off
+in an hour, the action asking for it calls `later.run`
+([Running an action later](../language/12-jobs-and-events.md#running-an-action-later-laterrun)).
+
 ## React to the event: a subscriber
 
 `domains/loans/actions/send_reminder.jadpo`:
@@ -321,9 +328,9 @@ test "a borrower is reminded once, two days before the book is due" {
 
 test "a loan due later isn't reminded yet" {
     clock: "2099-11-02T10:00:00Z"
-    var later: Loan = loan_due("Emma", "2099-11-20T10:00:00Z")
+    var not_due: Loan = loan_due("Emma", "2099-11-20T10:00:00Z")
     due_reminders.run()
-    var reminders: List<Reminder> = reminders_for(later.id)
+    var reminders: List<Reminder> = reminders_for(not_due.id)
     assert list.count(reminders) == 0
 }
 ```

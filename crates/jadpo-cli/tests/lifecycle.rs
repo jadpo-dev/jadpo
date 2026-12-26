@@ -274,9 +274,9 @@ test \"a parent stays included when hidden, and children of a visible parent sho
 
 test \"a notice shows from its time\" {
     var earlier: Notice = post_notice(\"Earlier\", \"1999-12-31T00:00:00Z\")
-    var later: Notice = post_notice(\"Later\", \"2000-01-02T00:00:00Z\")
+    var next_day: Notice = post_notice(\"Later\", \"2000-01-02T00:00:00Z\")
     var draft: Notice = post_notice(\"Draft\", none)
-    assert later.published_at != none
+    assert next_day.published_at != none
     assert draft.published_at == none
     assert earlier.published_at != none
     assert list.map(notices(), n -> n.title) == [\"Earlier\"]

@@ -1526,7 +1526,15 @@ pub(super) fn inline_function(p: &mut Parser<'_>) -> bool {
         error = error.clean_recovery();
     }
     error.next = h::ARROW_FUNCTION.next_for(&written, &short(&jadpo));
-    p.replace_errors(start, arrow_end, error);
+    // `|x|`'s bars are the lexer's errors, one habit with this one. A
+    // clean form has none of its own, so an error already at its name is
+    // what came before it, such as an argument list's missing `,`, and
+    // stays: fixing the arrow alone wouldn't make the file whole.
+    if clean {
+        p.push_error(error);
+    } else {
+        p.replace_errors(start, arrow_end, error);
+    }
     let lambda = p.start();
     for _ in 0..before {
         p.skip_token();

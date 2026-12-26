@@ -1866,8 +1866,8 @@ test "an item goes on a list only by someone who may change both" {
 ## Policy and background work
 <!-- topic: policy-and-background-work (was background-work) -->
 
-Schedules and event subscribers are the work your app does without a
-request ([Background work](12-jobs-and-events.md)). They run as the system
+Schedules, event subscribers and later runs are the work your app does
+without a request ([Background work](12-jobs-and-events.md)). They run as the system
 caller, which gets exactly what `Access.system` grants. To let them read or
 change an entity's records, name `Access.system` in its lists, such as
 `update: [owner_id, Access.system]`.

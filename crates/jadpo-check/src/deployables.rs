@@ -995,6 +995,9 @@ fn reach(
     }
     let packages = &crate::connections::package_connections(db, project).connections;
     if deployable.runs.subscribers {
+        // A later run is delivered as a subscriber's action is (area 12,
+        // "Running an action later"; chunk SC1).
+        roots.extend(crate::later::targets(db, project).iter().cloned());
         for subscriber in crate::events::subscribers(db, project).iter() {
             roots.push(subscriber.run.clone());
             // A package's own subscriber hears each connection receiving

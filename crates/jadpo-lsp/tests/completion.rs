@@ -441,7 +441,10 @@ fn a_calls_named_arguments_are_offered_once() {
 
 #[test]
 fn type_names_are_offered_where_a_type_goes() {
-    let items = complete("lsp-completion-types", "    var later: |\n    return wait");
+    let items = complete(
+        "lsp-completion-types",
+        "    var upcoming: |\n    return wait",
+    );
     has(
         &items,
         &[
