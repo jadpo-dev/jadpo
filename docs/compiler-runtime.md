@@ -8341,7 +8341,11 @@ every other binary keeps libtest's default, since `compiler tests` is the
 longest step and mostly waits on the processes its tests start, and
 capping it as well makes the whole gate slower. The gate finds what cargo built, and the wasm32
 examples, where cargo says they are, so `CARGO_TARGET_DIR` holds.
-`--group lint|docs|tests|live|compiled|deployables|wasm32|release` runs one
+A run with a group that mostly checks projects (`docs`, `tests`, `live`,
+`release`) builds `jadpo` and the tests at `opt-level = 1`, with debug
+assertions and overflow checks still on: the build costs more and every
+check far less. The groups that mostly compile what Jadpo writes keep the
+dev profile. `--group lint|docs|tests|live|compiled|deployables|wasm32|release` runs one
 CI job's share (a run
 whose steps need fewer packages' tests than the workspace's builds only
 those: `--group compiled` builds `jadpo-cli`'s, and `jadpo-test`'s when

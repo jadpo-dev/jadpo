@@ -107,6 +107,9 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # The gate builds this job's `jadpo` optimised (OPTIMISED_GROUPS in
+          # tools/verify.py), so its libraries are not the other jobs'.
+          key: optimised
           # Only main saves: the repository's 10 GB of caches otherwise fill
           # with each pull request's own, which evicts main's.
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -194,7 +197,9 @@ jobs:
         with:
           # One cache for both groups, which build nearly the same crates:
           # two would pass the repository's 10 GB, and evict each other.
-          shared-key: tests
+          # The gate builds this job's `jadpo` optimised (OPTIMISED_GROUPS in
+          # tools/verify.py), so its libraries are not the other jobs'.
+          shared-key: tests-optimised
           # Only main saves: the repository's 10 GB of caches otherwise fill
           # with each pull request's own, which evicts main's.
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 'tests' }}
@@ -427,6 +432,9 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # The gate builds this job's `jadpo` optimised (OPTIMISED_GROUPS in
+          # tools/verify.py), so its libraries are not the other jobs'.
+          key: optimised
           # Only main saves: the repository's 10 GB of caches otherwise fill
           # with each pull request's own, which evicts main's.
           save-if: ${{ github.ref == 'refs/heads/main' }}
