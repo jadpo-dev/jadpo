@@ -358,10 +358,15 @@ fn argon2() -> Result<Argon2<'static>, Fault> {
 pub fn hash_password(password: &str, source: &mut Source<'_>) -> Result<String, Fault> {
     let mut salt = [0u8; ARGON2_SALT_BYTES];
     fill(source, &mut salt)?;
-    hash_salted(password, &salt)
+    let hash = argon2()?
+        .hash_password_with_salt(password.as_bytes(), &salt)
+        .map_err(|_| Fault::Shape)?;
+    Ok(hash.to_string())
 }
 
-/// [`hash_password`] with its salt already drawn.
+/// [`hash_password`] with its salt already drawn. `hash_password` doesn't
+/// call it: CodeQL can't see across the call that `fill` wrote over the
+/// zeros, and reports them as a hard-coded salt.
 fn hash_salted(password: &str, salt: &[u8; ARGON2_SALT_BYTES]) -> Result<String, Fault> {
     let hash = argon2()?
         .hash_password_with_salt(password.as_bytes(), salt)
