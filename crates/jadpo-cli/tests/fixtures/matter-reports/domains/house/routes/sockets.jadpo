@@ -1,0 +1,14 @@
+use house/entities { Socket }
+use house/actions { switch_on }
+
+/// The house's sockets.
+routes Sockets {
+    prefix: /sockets
+
+    /// Switches one on.
+    POST /{socket_id: Socket.id}/on {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: switch_on(socket_id)
+    }
+}

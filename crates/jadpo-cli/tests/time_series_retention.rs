@@ -96,7 +96,7 @@ fn rows(url: &str, sql: &str) -> Vec<Vec<SqlValue>> {
 
 /// A new database on the run's server that offers TimescaleDB preloaded,
 /// or `None`, saying so, where the server doesn't (a failure under CI).
-fn timescale_database(stem: &str) -> Option<String> {
+pub(super) fn timescale_database(stem: &str) -> Option<String> {
     let server = jadpo_test::database::server_for(true).unwrap_or_else(|e| panic!("{e}"));
     let url = server.create_database(stem).expect("database");
     let offered = rows(

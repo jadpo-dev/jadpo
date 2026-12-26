@@ -1,0 +1,7 @@
+use house/actions { note_device }
+
+/// Hears each device whose software or endpoints changed.
+subscriber hear_changed {
+    on: Matter.DeviceChanged
+    run: note_device(event.device.id)
+}

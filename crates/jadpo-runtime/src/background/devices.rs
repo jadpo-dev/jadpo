@@ -1,8 +1,9 @@
 //! The devices on the app's Matter fabric (area 11, "Pairing Matter
 //! devices" and "Devices and endpoints"; chunk MT3): an action's
 //! `home.devices.pair`, `get`, `list` and `remove`, and what the server
-//! holding the fabric does with each pairing's steps and each operator's
-//! request from `jadpo matter`.
+//! holding the fabric does with each pairing's steps, each device's reports
+//! ([`super::reports`], chunk MT6) and each operator's request from `jadpo
+//! matter`.
 //!
 //! What is kept is in the events store, beside the outbox
 //! ([`jadpo_std::system::MATTER`]): a device's row is written as `pairing`,
@@ -22,7 +23,8 @@ use jadpo_value::Value;
 use serde_json::{Value as Json, json};
 
 use crate::fabric::{
-    Asked, Controller, Happening, Next, Pairing, Removed, Report, ReportEndpoint, Request,
+    Asked, Controller, Description, Happening, Next, Pairing, Removed, Report, ReportEndpoint,
+    Request,
 };
 use crate::outbox::{Delivery, Sealed};
 use crate::runner::Deferred;
@@ -44,8 +46,8 @@ pub(crate) const STEP: &str = "UPDATE \"jadpo_matter_pairings\" SET \"step\" = $
 /// label it gives.
 pub(crate) const PAIRING: &str = "SELECT \"device_id\", \"started_by\", \"label\" FROM \"jadpo_matter_pairings\" WHERE \"id\" = $1";
 
-/// The device joined: its record and its certificate.
-pub(crate) const PAIRED: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'paired', \"certificate\" = $3, \"record\" = $4, \"changed_at\" = $5 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
+/// The device joined, answering: its record and its certificate.
+pub(crate) const PAIRED: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'paired', \"certificate\" = $3, \"record\" = $4, \"reachable\" = TRUE, \"changed_at\" = $5 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
 
 /// A pairing done with.
 pub(crate) const ENDED: &str = "DELETE FROM \"jadpo_matter_pairings\" WHERE \"id\" = $1";
@@ -71,9 +73,10 @@ pub(crate) const DEVICE: &str = "SELECT \"node_id\", \"record\" FROM \"jadpo_mat
 /// newest device has the largest.
 pub(crate) const DEVICES: &str = "SELECT \"node_id\", \"record\" FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"state\" = 'paired' AND ($2::bigint IS NULL OR \"node_id\" < $2) ORDER BY \"node_id\" DESC LIMIT $3";
 
-/// Every device, whatever its state, with the label a pairing gives, for
-/// `jadpo matter devices`.
-pub(crate) const EVERY_DEVICE: &str = "SELECT \"d\".\"node_id\", \"d\".\"device_id\", \"d\".\"state\", \"d\".\"record\", \"p\".\"label\", \"d\".\"changed_at\" FROM \"jadpo_matter_devices\" AS \"d\" LEFT JOIN \"jadpo_matter_pairings\" AS \"p\" ON \"p\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"p\".\"node_id\" = \"d\".\"node_id\" WHERE \"d\".\"fabric_id\" = $1 ORDER BY \"d\".\"node_id\" DESC LIMIT $2";
+/// Every device, whatever its state, with the label a pairing gives,
+/// whether it answers and when a report last changed what is kept of it,
+/// for `jadpo matter devices`.
+pub(crate) const EVERY_DEVICE: &str = "SELECT \"d\".\"node_id\", \"d\".\"device_id\", \"d\".\"state\", \"d\".\"record\", \"p\".\"label\", \"d\".\"reachable\", (SELECT max(\"s\".\"reported_at\") FROM \"jadpo_matter_state\" AS \"s\" WHERE \"s\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"s\".\"node_id\" = \"d\".\"node_id\") FROM \"jadpo_matter_devices\" AS \"d\" LEFT JOIN \"jadpo_matter_pairings\" AS \"p\" ON \"p\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"p\".\"node_id\" = \"d\".\"node_id\" WHERE \"d\".\"fabric_id\" = $1 ORDER BY \"d\".\"node_id\" DESC LIMIT $2";
 
 /// A paired device marked `removing` before it is told.
 pub(crate) const MARK_REMOVING: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'removing', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired' RETURNING \"node_id\"";
@@ -85,9 +88,8 @@ pub(crate) const UNMARK: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" =
 pub(crate) const DROP_STATE: &str =
     "DELETE FROM \"jadpo_matter_state\" WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
 
-/// How many devices the fabric has.
-pub(crate) const COUNT: &str =
-    "SELECT count(*) FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1";
+/// How many devices the fabric has, and how many of them answer.
+pub(crate) const COUNT: &str = "SELECT count(*), count(*) FILTER (WHERE \"reachable\") FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1";
 
 /// The tag of a page cursor `home.devices.list` gives.
 const CURSOR_TAG: u64 = 0x6d61_7474_6572_6476;
@@ -269,7 +271,7 @@ pub(crate) async fn call(
 pub(crate) const SIMULATED_FABRIC: &str = "INSERT INTO \"jadpo_matter_fabric\" (\"fabric_id\", \"next_node_id\", \"made_at\") VALUES ($1, 1, $2) ON CONFLICT (\"fabric_id\") DO NOTHING";
 
 /// A simulated device, paired as it is made.
-pub(crate) const SIMULATED_DEVICE: &str = "INSERT INTO \"jadpo_matter_devices\" (\"fabric_id\", \"node_id\", \"device_id\", \"state\", \"certificate\", \"record\", \"changed_at\") VALUES ($1, $2, $3, 'paired', NULL, $4, $5)";
+pub(crate) const SIMULATED_DEVICE: &str = "INSERT INTO \"jadpo_matter_devices\" (\"fabric_id\", \"node_id\", \"device_id\", \"state\", \"certificate\", \"record\", \"reachable\", \"changed_at\") VALUES ($1, $2, $3, 'paired', NULL, $4, TRUE, $5)";
 
 /// The test vendor and product a simulated device says it is.
 const SIMULATED_VENDOR: u16 = 0xFFF1;
@@ -508,15 +510,17 @@ fn report_of(
     }
     Some(Report {
         vendor_id: SIMULATED_VENDOR,
-        vendor_name: Some("Jadpo".to_string()),
         product_id: SIMULATED_PRODUCT,
-        product_name: Some("Simulated device".to_string()),
-        serial_number: None,
-        unique_id: None,
-        software_version: None,
         network: "wifi",
         attestation: "test",
-        endpoints,
+        description: Description {
+            vendor_name: Some("Jadpo".to_string()),
+            product_name: Some("Simulated device".to_string()),
+            serial_number: None,
+            unique_id: None,
+            software_version: None,
+            endpoints,
+        },
     })
 }
 
@@ -871,11 +875,13 @@ async fn forgotten(
     for work in mine {
         ctx.defer(work);
     }
+    held.controller.unwatch(node);
     count(ctx.host(), held).await;
     Ok(())
 }
 
-/// Tells the controller how many devices the fabric has now.
+/// Tells the controller how many devices the fabric has now, and how many
+/// answer.
 async fn count(host: &dyn Host, held: &Held<'_>) {
     let Some(database) = host.database(&held.store) else {
         return;
@@ -883,9 +889,10 @@ async fn count(host: &dyn Host, held: &Held<'_>) {
     if let Ok(rows) = database
         .query_once(COUNT, &[SqlValue::Text(held.fabric_id.clone())])
         .await
-        && let Some(devices) = rows.first().and_then(|row| int(row.first()))
+        && let Some(row) = rows.first()
+        && let (Some(devices), Some(reachable)) = (int(row.first()), int(row.get(1)))
     {
-        held.controller.counted(devices);
+        held.controller.counted(devices, reachable);
     }
 }
 
@@ -903,9 +910,11 @@ fn removal_value(name: &str) -> Value {
 
 /// An event the controller emits, read with its type.
 pub(crate) struct Emitted {
-    key: String,
-    payload: String,
-    value: Value,
+    /// Its id in the outbox: `None` draws one.
+    pub(crate) id: Option<[u8; 16]>,
+    pub(crate) key: String,
+    pub(crate) payload: String,
+    pub(crate) value: Value,
 }
 
 /// Event `key`'s value from `payload`, its JSON, for the subscribers that
@@ -926,6 +935,7 @@ pub(crate) fn emitted(
     let payload = payload.to_string();
     let value = events.json.read(number, &payload).ok()?;
     Some(Emitted {
+        id: None,
         key: key.clone(),
         payload,
         value,
@@ -941,7 +951,11 @@ fn failed_event(executor: &dyn Executor, pairing: &[u8; 16], reason: &str) -> Op
     )
 }
 
-fn removed_event(executor: &dyn Executor, device: &[u8; 16], reason: &str) -> Option<Emitted> {
+pub(crate) fn removed_event(
+    executor: &dyn Executor,
+    device: &[u8; 16],
+    reason: &str,
+) -> Option<Emitted> {
     let key = plan(executor).and_then(|plan| plan.events.removed.as_ref());
     emitted(
         executor,
@@ -952,7 +966,7 @@ fn removed_event(executor: &dyn Executor, device: &[u8; 16], reason: &str) -> Op
 
 /// Writes `events` in `transaction`, each with a delivery for each
 /// subscriber, and leaves the deliveries for once it commits.
-async fn seal(
+pub(crate) async fn seal(
     ctx: &mut Ctx<'_>,
     store: &str,
     transaction: &mut dyn Transaction,
@@ -971,7 +985,7 @@ async fn seal(
         deliveries: Vec::new(),
     };
     for event in events {
-        let Some(outbox) = ctx.new_id() else {
+        let Some(outbox) = event.id.or_else(|| ctx.new_id()) else {
             return Err(StoreError::Unavailable);
         };
         for subscriber in plan.plan.subscribers_of(&event.key) {
@@ -1028,7 +1042,8 @@ pub(crate) async fn publish(ctx: &mut Ctx<'_>, store: &str, event: Option<Emitte
 // --- the server holding the fabric ---------------------------------------------
 
 /// What the server holding the fabric does between its lock's checks:
-/// each pairing's steps and end, and each operator's request.
+/// each pairing's steps and end, each device's reports, and each
+/// operator's request.
 pub(crate) struct Work<'p> {
     executor: &'p dyn Executor,
     host: &'p dyn Host,
@@ -1040,6 +1055,10 @@ pub(crate) struct Work<'p> {
     /// Pairings a stopped server left whose device's fail-safe hasn't
     /// passed yet: deleted once it has, by id, node id and when.
     waiting: Vec<([u8; 16], i64, i64, bool)>,
+    /// Devices a report of which couldn't be kept, by node id: watched
+    /// afresh at the lock's next check, since a new subscription's first
+    /// report is the whole state.
+    missed: Vec<i64>,
 }
 
 impl<'p> Work<'p> {
@@ -1058,6 +1077,7 @@ impl<'p> Work<'p> {
             controller: Rc::clone(controller),
             watching: Vec::new(),
             waiting: Vec::new(),
+            missed: Vec::new(),
         }
     }
 
@@ -1161,9 +1181,64 @@ impl<'p> Work<'p> {
         }
     }
 
-    /// Deletes each waiting pairing whose fail-safe has passed: what the
-    /// lock's every check runs.
+    /// Has the controller watch every paired device, as this server takes
+    /// the fabric; a simulated one, which starts afresh with its server,
+    /// says what it now is.
+    pub(crate) async fn watch(&mut self) {
+        self.watched(None).await;
+    }
+
+    /// Watches the paired devices, or only those `only` names.
+    async fn watched(&mut self, only: Option<&[i64]>) {
+        let Some(held) = self.held() else {
+            return;
+        };
+        let Some(database) = self.host.database(&self.store) else {
+            return;
+        };
+        let Ok(rows) = database
+            .query_once(
+                super::reports::WATCHED,
+                &[SqlValue::Text(self.fabric_id.clone())],
+            )
+            .await
+        else {
+            return;
+        };
+        for row in rows {
+            let (Some(node), Some(record)) = (
+                int(row.first()),
+                json_text(row.get(1)).and_then(|record| serde_json::from_str(&record).ok()),
+            ) else {
+                continue;
+            };
+            if only.is_some_and(|only| !only.contains(&node)) {
+                continue;
+            }
+            if matches!(row.get(2), Some(SqlValue::Bool(true))) {
+                self.simulated(&held, node, &record).await;
+            } else {
+                super::reports::watch(&held, node, &record);
+            }
+        }
+    }
+
+    /// Reports what simulated device `node` is.
+    async fn simulated(&self, held: &Held<'_>, node: i64, record: &Json) {
+        let mut ctx = self.ctx();
+        let _ =
+            super::reports::simulated(&mut ctx, self.executor, held, (node, record), None).await;
+        self.deliver(ctx).await;
+    }
+
+    /// What the lock's every check runs: deletes each waiting pairing whose
+    /// fail-safe has passed, and watches afresh each device a report of
+    /// which was missed.
     pub(crate) async fn waited(&mut self) {
+        let missed = std::mem::take(&mut self.missed);
+        if !missed.is_empty() {
+            self.watched(Some(&missed)).await;
+        }
         if self.waiting.is_empty() {
             return;
         }
@@ -1266,6 +1341,7 @@ impl<'p> Work<'p> {
                 self.deliver(ctx).await;
                 match paired {
                     Ok(record) => {
+                        super::reports::watch(&held, node_id, &record);
                         self.say(&pairing, &json!({ "paired": record }), true);
                     }
                     Err(stop) => {
@@ -1328,6 +1404,78 @@ impl<'p> Work<'p> {
                     self.unfinished(&held).await;
                 }
             }
+            Happening::Reported {
+                node_id,
+                received_at,
+                clusters,
+                description,
+            } => {
+                let mut ctx = self.ctx();
+                let heard = super::reports::reported(
+                    &mut ctx,
+                    self.executor,
+                    &held,
+                    node_id,
+                    received_at,
+                    &clusters,
+                )
+                .await;
+                self.deliver(ctx).await;
+                match heard {
+                    Ok(Some(heard)) => {
+                        if heard.returned {
+                            count(self.host, &held).await;
+                        }
+                        if description
+                            .is_some_and(|said| super::reports::differs(&heard.record, &said))
+                        {
+                            self.described(&held, node_id).await;
+                        }
+                    }
+                    // Removed since it reported.
+                    Ok(None) => {}
+                    Err(_) => self.missed.push(node_id),
+                }
+            }
+            Happening::Unreachable { node_id } => {
+                let mut ctx = self.ctx();
+                let marked =
+                    super::reports::unreachable(&mut ctx, self.executor, &held, node_id).await;
+                self.deliver(ctx).await;
+                match marked {
+                    Ok(true) => count(self.host, &held).await,
+                    Ok(false) => {}
+                    Err(_) => self.missed.push(node_id),
+                }
+            }
+            Happening::Left { node_id } => {
+                let mut ctx = self.ctx();
+                let left = super::reports::left(&mut ctx, self.executor, &held, node_id).await;
+                self.deliver(ctx).await;
+                match left {
+                    Ok(true) => count(self.host, &held).await,
+                    Ok(false) => {}
+                    Err(_) => self.missed.push(node_id),
+                }
+            }
+        }
+    }
+
+    /// Reads device `node` afresh, since it says it isn't what its record
+    /// says, and keeps what it is, watched from then on for the clusters
+    /// it now has. One that doesn't answer is compared again when it next
+    /// subscribes.
+    async fn described(&mut self, held: &Held<'_>, node: i64) {
+        let Some(said) = self.controller.describe(node).await else {
+            return;
+        };
+        let mut ctx = self.ctx();
+        let kept = super::reports::described(&mut ctx, self.executor, held, node, &said).await;
+        self.deliver(ctx).await;
+        match kept {
+            Ok(Some(record)) => super::reports::watch(held, node, &record),
+            Ok(None) => {}
+            Err(_) => self.missed.push(node),
         }
     }
 
@@ -1478,6 +1626,11 @@ impl<'p> Work<'p> {
                         .await;
                         self.deliver(ctx).await;
                         count(self.host, &held).await;
+                        if let Ok(record) = &kept
+                            && let Some(node) = record["node_id"].as_i64()
+                        {
+                            self.simulated(&held, node, record).await;
+                        }
                         match kept {
                             Ok(record) => json!({ "simulated": record }),
                             Err(_) => json!({ "refused": "store" }),
@@ -1730,8 +1883,9 @@ async fn ended_as(
 }
 
 /// Every device on the fabric, as `jadpo matter devices` lists them: each
-/// paired device's record with its state, and the node id, id, state and
-/// label of one pairing or being removed.
+/// paired device's record with its state, whether it answers and when it
+/// last reported, and the node id, id, state and label of one pairing or
+/// being removed.
 async fn every(host: &dyn Host, held: &Held<'_>) -> Vec<Json> {
     let Some(database) = host.database(&held.store) else {
         return Vec::new();
@@ -1765,6 +1919,22 @@ async fn every(host: &dyn Host, held: &Held<'_>) -> Vec<Json> {
                 object.insert("node_id".into(), json!(node));
                 object.insert("device_id".into(), json!(crate::uuid_text(device)));
                 object.insert("state".into(), json!(state));
+                // `null` for one no report has come from since Jadpo
+                // began to keep it.
+                let reachable = match row.get(5) {
+                    Some(SqlValue::Bool(reachable)) => json!(reachable),
+                    _ => Json::Null,
+                };
+                object.insert("reachable".into(), reachable);
+                let kept = match row.get(6) {
+                    Some(SqlValue::Timestamp(at)) => Some(at.div_euclid(1000)),
+                    _ => None,
+                };
+                let heard = held.controller.heard(node).max(kept);
+                object.insert(
+                    "last_report_at".into(),
+                    json!(heard.map(jadpo_std::format_instant)),
+                );
             }
             Some(shown)
         })
@@ -1819,7 +1989,26 @@ pub fn record_json(
     paired_at: i64,
 ) -> Json {
     let id = crate::uuid_text(device);
-    let endpoints: Vec<Json> = report
+    let mut record = json!({
+        "id": id,
+        "node_id": node,
+        "label": label,
+        "vendor_id": report.vendor_id,
+        "product_id": report.product_id,
+        "network": report.network,
+        "attestation": report.attestation,
+        "paired_at": jadpo_std::format_instant(paired_at),
+    });
+    if let Some(fields) = record.as_object_mut() {
+        fields.extend(described(&id, &report.description));
+    }
+    record
+}
+
+/// The fields of the record of the device whose id is `id` that it gives
+/// itself, `said`.
+pub(crate) fn described(id: &str, said: &Description) -> serde_json::Map<String, Json> {
+    let endpoints: Vec<Json> = said
         .endpoints
         .iter()
         .map(|endpoint| {
@@ -1831,22 +2020,17 @@ pub fn record_json(
             })
         })
         .collect();
-    json!({
-        "id": id,
-        "node_id": node,
-        "label": label,
-        "vendor_id": report.vendor_id,
-        "vendor_name": report.vendor_name,
-        "product_id": report.product_id,
-        "product_name": report.product_name,
-        "serial_number": report.serial_number,
-        "unique_id": report.unique_id,
-        "software_version": report.software_version,
-        "endpoints": endpoints,
-        "network": report.network,
-        "attestation": report.attestation,
-        "paired_at": jadpo_std::format_instant(paired_at),
-    })
+    [
+        ("vendor_name", json!(said.vendor_name)),
+        ("product_name", json!(said.product_name)),
+        ("serial_number", json!(said.serial_number)),
+        ("unique_id", json!(said.unique_id)),
+        ("software_version", json!(said.software_version)),
+        ("endpoints", Json::Array(endpoints)),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_string(), value))
+    .collect()
 }
 
 fn other(value: u32) -> Json {
@@ -1928,20 +2112,22 @@ mod tests {
     fn report() -> Report {
         Report {
             vendor_id: 0xFFF1,
-            vendor_name: Some("Example".into()),
             product_id: 0x8000,
-            product_name: Some("Lamp".into()),
-            serial_number: None,
-            unique_id: None,
-            software_version: Some("1.0".into()),
             network: "wifi",
             attestation: "test",
-            endpoints: vec![ReportEndpoint {
-                number: 1,
-                device_types: vec![257, 0xFFF1_0001],
-                clusters: vec![6, 8, 0x0405_0000],
-                features: vec![(6, 0b1 | 1 << 20)],
-            }],
+            description: Description {
+                vendor_name: Some("Example".into()),
+                product_name: Some("Lamp".into()),
+                serial_number: None,
+                unique_id: None,
+                software_version: Some("1.0".into()),
+                endpoints: vec![ReportEndpoint {
+                    number: 1,
+                    device_types: vec![257, 0xFFF1_0001],
+                    clusters: vec![6, 8, 0x0405_0000],
+                    features: vec![(6, 0b1 | 1 << 20)],
+                }],
+            },
         }
     }
 

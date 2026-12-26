@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 
 use crate::http::Dev;
 
-const APP: &str = "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n        home: {\n            driver: Driver.matter\n            fabric: config.home_fabric\n            label: \"Jadpo tests\"\n            test_devices: true\n            domains: [lighting]\n        }\n    }\n    events: {\n        store: main\n    }\n}\n";
+const APP: &str = "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n        home: {\n            driver: Driver.matter\n            fabric: config.home_fabric\n            label: \"Jadpo tests\"\n            test_devices: true\n            domains: [lighting]\n        }\n    }\n    events: {\n        store: main\n    }\n    receiving: {\n        home: {\n            events: [Matter.DeviceAdded, Matter.DeviceRemoved, Matter.PairingFailed]\n        }\n    }\n}\n";
 
 const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n}\n";
 
@@ -257,9 +257,15 @@ impl Device {
     /// Makes the next `count` commands it is sent act and go unanswered,
     /// once it says it has taken that.
     pub(super) fn lose(&mut self, count: u32) {
+        assert_eq!(self.tell(&format!("lose {count}"), "losing"), count);
+    }
+
+    /// Sends it `command`, and gives what it says of `answer` once it has
+    /// taken it.
+    pub(super) fn tell(&mut self, command: &str, answer: &str) -> Value {
         use std::io::Write as _;
         let stdin = self.child.stdin.as_mut().expect("its input");
-        writeln!(stdin, "lose {count}").expect("the device reads its input");
+        writeln!(stdin, "{command}").expect("the device reads its input");
         stdin.flush().expect("the device reads its input");
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -267,11 +273,23 @@ impl Device {
             let line = self
                 .lines
                 .recv_timeout(left)
-                .expect("the device takes the losing");
-            if line["losing"] == count {
-                return;
+                .unwrap_or_else(|_| panic!("the device didn't take `{command}`"));
+            if !line[answer].is_null() {
+                return line[answer].clone();
             }
         }
+    }
+
+    /// Its passcode and discriminator, for a controller that isn't the
+    /// app's.
+    pub(super) fn code(&self) -> jadpo_matter::Code {
+        let number = |name: &str| self.ready[name].as_u64().expect("a number");
+        jadpo_matter::Code::new(
+            u32::try_from(number("passcode")).expect("27 bits"),
+            jadpo_matter::Discriminator::Long(
+                u16::try_from(number("discriminator")).expect("12 bits"),
+            ),
+        )
     }
 
     /// The fabrics it holds once they settle to what `wanted` accepts.
@@ -729,7 +747,7 @@ fn each_virtual_device_pairs_from_its_code_and_is_removed() {
     let shown = jadpo(&root, &["matter", "devices"], false);
     assert_eq!(shown.code, 0, "{}", shown.stderr);
     assert!(
-        shown.stdout.contains("6 devices: 6 paired"),
+        shown.stdout.contains("6 devices: 6 reachable"),
         "{}",
         shown.stdout
     );

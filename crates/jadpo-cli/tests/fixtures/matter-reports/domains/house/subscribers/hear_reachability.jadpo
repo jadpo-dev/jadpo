@@ -1,0 +1,7 @@
+use house/actions { note_device }
+
+/// Hears each device that stopped answering, or answers again.
+subscriber hear_reachability {
+    on: Matter.ReachabilityChanged
+    run: note_device(event.device_id)
+}

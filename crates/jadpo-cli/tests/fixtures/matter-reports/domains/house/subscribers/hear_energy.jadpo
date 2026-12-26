@@ -1,0 +1,7 @@
+use house/actions { note_part }
+
+/// Hears what each plug has used.
+subscriber hear_energy {
+    on: Matter.ElectricalEnergyMeasurement.Changed
+    run: note_part(event.endpoint)
+}

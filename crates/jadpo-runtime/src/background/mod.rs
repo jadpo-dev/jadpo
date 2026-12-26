@@ -17,6 +17,7 @@ pub mod outbox;
 pub mod polls;
 pub mod publishing;
 pub mod receiving;
+pub(crate) mod reports;
 pub mod schedules;
 pub(crate) mod simulated;
 pub mod sockets;

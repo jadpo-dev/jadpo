@@ -1,0 +1,7 @@
+use house/actions { note_device }
+
+/// Hears each device that left.
+subscriber hear_removed {
+    on: Matter.DeviceRemoved
+    run: note_device(event.device_id)
+}

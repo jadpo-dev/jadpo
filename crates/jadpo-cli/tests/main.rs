@@ -149,6 +149,7 @@ mod marked_logs;
 mod matter;
 mod matter_commands;
 mod matter_devices;
+mod matter_reports;
 mod mcp_tools;
 mod migrate;
 mod mqtt;

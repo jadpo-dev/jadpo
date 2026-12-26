@@ -1,0 +1,7 @@
+use house/actions { add_sockets }
+
+/// Adds the sockets of each device that joins.
+subscriber keep_sockets {
+    on: Matter.DeviceAdded
+    run: add_sockets(event.device)
+}
