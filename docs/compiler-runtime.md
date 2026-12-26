@@ -7371,6 +7371,29 @@ whose answers the connection's fake scripts; `jadpo dev`'s simulated
 devices are rows with no certificate, answered by
 `background::simulated`, which keeps their attributes in the process.
 
+**Reports** (area 11, "What devices report" and "Subscriptions"). The
+checker reads a Matter connection's entry in `receiving:`
+(`receiving::matter`) into `MatterPlan`'s `events` and its two intervals.
+The server holding the fabric asks its controller to watch each paired
+device (`background::reports::watch`, `fabric::Controller::watch`), and
+`jadpo_matter::controller::subscriptions` keeps one task for each, on the
+controller's thread: a subscription over the clusters listed that the
+device has, its descriptor and its basic information, whose reports are
+gathered whole before they are told; opened again, with a new session,
+after a wait drawn from a second doubling to a minute; and
+`Happening::Unreachable` once the interval the device granted has passed
+with no report and it can't be reached. `Happening::Left` is a device that
+said it was leaving this fabric and then refused a new session, or that
+answers it holds no such fabric. `reports::reported` locks the device's
+row, compares each attribute with `jadpo_matter_state` and writes the
+state, the reachability and the events in one transaction, each event's
+outbox id a version 8 UUID of the device, endpoint, cluster and data
+version; `reports::described` rewrites the device's record. A write that
+fails leaves the device to be watched afresh, so its whole state is
+compared again. A simulated device's calls report through the same
+`reports::reported` (`reports::simulated`). The rig,
+`crates/jadpo-matter/examples/virtual_device.rs`, stands in for devices.
+
 **Embeddings and recordings** (area 21). The checker reads `embedding_dimensions:` into
 `ai::AiSettings` and checks `ai.embed` and `ai.embed_all`
 (`types::body::embed`) as outside calls with three construction-style
