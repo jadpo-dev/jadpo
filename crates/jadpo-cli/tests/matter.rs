@@ -175,7 +175,11 @@ fn fabric_new_writes_a_chain_an_independent_parser_accepts_and_no_root_key() {
         .map(|tlv| MatterCertificate::from_tlv(&tlv).expect("matter-cert reads it"));
     let mut roots = TrustedRoots::new();
     roots.add(TrustAnchor::from_root_cert(&root_cert));
-    for at in [1_798_156_800, 1_798_156_800 + 20 * 365 * 24 * 60 * 60] {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    for at in [now, now + 20 * 365 * 24 * 60 * 60] {
         CertificateChain::new(&[noc.clone(), icac.clone()])
             .validate(&roots, MatterTime::from_unix_secs(at))
             .unwrap_or_else(|error| panic!("one chain at {at}: {error:?}"));
@@ -460,6 +464,19 @@ fn a_second_server_waits_as_a_standby_and_takes_the_fabric() {
     // A second server of the same app: its files, its fabric, its
     // database.
     let second_root = project("standby-second");
+    // The same migrations as the first, not its own written a minute later
+    // under another name, which the shared database would refuse.
+    let migrations = Path::new("database/migrations");
+    fs::remove_dir_all(second_root.join(migrations)).expect("its own migrations");
+    for entry in fs::read_dir(first_root.join(migrations)).expect("the first's migrations") {
+        let entry = entry.expect("a migration");
+        let to = second_root.join(migrations).join(entry.file_name());
+        fs::create_dir_all(&to).expect("a migration's folder");
+        for file in fs::read_dir(entry.path()).expect("a migration's files") {
+            let file = file.expect("a file");
+            fs::copy(file.path(), to.join(file.file_name())).expect("copied");
+        }
+    }
     write(
         &second_root,
         ".env.local",

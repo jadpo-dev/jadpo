@@ -561,7 +561,7 @@ fn each_virtual_device_pairs_from_its_code_and_is_removed() {
     let root = project("pairs", true);
     let server = jadpo_test::database::server().expect("a PostgreSQL server");
     let url = server.create_database("matter").expect("a database");
-    let dev = Dev::start_on(&root, &url);
+    let dev = holding(&root, &url);
 
     // A wrong code, and the device holding nothing after it.
     let plug = Device::start("plug", &[]);
@@ -785,6 +785,27 @@ fn each_virtual_device_pairs_from_its_code_and_is_removed() {
     assert_eq!(rows, [["3"]]);
 }
 
+/// `jadpo dev` on `root` and `url`, once it holds the fabric: until then
+/// it waits as a standby and answers nothing but its health checks (area
+/// 11, "Where it runs").
+fn holding(root: &Path, url: &str) -> Dev {
+    let dev = Dev::start_on(root, url);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let ready = dev.send("GET", "/health/ready", &[], "");
+        let fabric = ready.json()["integrations"]["home"]["fabric"].clone();
+        if fabric == "held" {
+            return dev;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the server didn't take the fabric: {fabric}\n{}",
+            dev.log()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Starts pairing `code` through the app's route: the pairing's id.
 fn pair(dev: &Dev, code: &str, label: Option<&str>) -> String {
     let body = json!({"code": code, "label": label}).to_string();
@@ -794,7 +815,7 @@ fn pair(dev: &Dev, code: &str, label: Option<&str>) -> String {
         &[("content-type", "application/json")],
         &body,
     );
-    assert_eq!(started.status, 202, "{}", started.text());
+    assert_eq!(started.status, 202, "{}\n{}", started.text(), dev.log());
     started.json()["pairing"]
         .as_str()
         .expect("a pairing id")
@@ -812,30 +833,20 @@ fn a_server_stopped_mid_pairing_leaves_no_certificate_jadpo_doesnt_know() {
     let root = project("stopped", true);
     let server = jadpo_test::database::server().expect("a PostgreSQL server");
     let url = server.create_database("matter").expect("a database");
-    let dev = Dev::start_on(&root, &url);
-    // Deaf for a while once it holds its certificate, so the server is
-    // stopped as it reads, before it can finish.
-    let light = Device::start("light", &["--deaf-after-pairing-ms", "1500"]);
+    let dev = holding(&root, &url);
+    // Deaf once it holds its certificate for longer than a server takes to
+    // stop, which it does as soon as the device holds it; the device drops
+    // the certificate when its fail-safe ends, a minute after it was armed.
+    let light = Device::start("light", &["--deaf-after-pairing-ms", "10000"]);
     let pairing = pair(&dev, &light.manual_code(), Some("Hall"));
-    let deadline = Instant::now() + Duration::from_secs(90);
-    loop {
-        let step = crate::deployable::rows(&url, "SELECT step FROM jadpo_matter_pairings");
-        if step.first().is_some_and(|row| row[0] == "reading") {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the pairing didn't reach its reading step: {step:?}"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    light.fabrics_until(|fabrics| !fabrics.is_empty(), Duration::from_secs(90));
     drop(dev);
     assert!(
         light
-            .fabrics_until(<[Value]>::is_empty, Duration::from_secs(20))
+            .fabrics_until(<[Value]>::is_empty, Duration::from_secs(90))
             .is_empty()
     );
-    let again = Dev::start_on(&root, &url);
+    let again = holding(&root, &url);
     let failed = events(&url, "PairingFailed", 1, Duration::from_secs(90));
     assert_eq!(
         failed,

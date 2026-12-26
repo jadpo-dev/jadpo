@@ -446,34 +446,22 @@ fn a_removed_device_holds_the_fabric_no_more() {
 #[test]
 fn a_controller_stopped_mid_pairing_leaves_the_device_without_its_certificate() {
     let mut controller = controller(true);
-    // Deaf for a while once it holds its certificate, so the controller is
-    // stopped as it reads, before it can finish.
+    // Deaf for a while once it holds its certificate, so the controller,
+    // stopped as soon as it does, can't finish first; then it hears the
+    // controller's disarm, which MRP sends again for longer than that.
     let device = Device::start("light", &["--deaf-after-pairing-ms", "1500"]);
     assert!(controller.pair(request(5, device.code())));
     let happenings = controller.happenings();
-    let deadline = Instant::now() + Duration::from_secs(90);
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let next = futures_lite::future::block_on(futures_lite::future::or(
-            async { happenings.recv().await.ok() },
-            async {
-                async_io::Timer::after(left).await;
-                None
-            },
-        ));
-        match next {
-            Some(Happening::Step {
-                step: Step::Reading,
-                ..
-            }) => break,
-            Some(Happening::Step { .. }) => {}
-            other => panic!("expected the pairing to reach its reading step, got {other:?}"),
-        }
-    }
     // The device holds its certificate, pending, now.
-    device.fabrics_until(has_node(5), Duration::from_secs(10));
+    device.fabrics_until(has_node(5), Duration::from_secs(90));
     controller.stop();
-    let failed = happenings.try_recv();
+    // The steps it reported before it stopped, then how it ended.
+    let failed = loop {
+        match happenings.try_recv() {
+            Ok(Happening::Step { .. }) => {}
+            other => break other,
+        }
+    };
     assert!(
         matches!(
             failed,

@@ -25,9 +25,10 @@
 //! ```
 //!
 //! `--deaf-after-pairing-ms <ms>` makes it ignore every message for that
-//! long once a new fabric's certificate is installed, as a device that
-//! drops off the network mid-pairing does, so a test can stop a server
-//! between the certificate and `CommissioningComplete`.
+//! long from the first that comes once a new fabric's certificate is
+//! installed, as a device that drops off the network mid-pairing does, so
+//! a test can stop a server between the certificate and
+//! `CommissioningComplete`.
 //!
 //! Built on rs-matter 0.5.1's own device side (Apache-2.0): the wiring of
 //! its `tests/src/bin/thermostat_tests.rs` (a `Matter`, an
@@ -97,8 +98,6 @@ use rs_matter::utils::sync::blocking::Mutex;
 use rs_matter::utils::timers::{Duration, Instant, Timer};
 use rs_matter::{BasicCommData, Matter, clusters, devices, root_endpoint, with};
 
-#[cfg(not(target_os = "macos"))]
-use socket2::{Domain, Protocol, Socket, Type};
 use static_cell::StaticCell;
 
 static MATTER: StaticCell<Matter> = StaticCell::new();
@@ -241,7 +240,11 @@ fn run(mut args: Args) -> Result<(), Error> {
         args.port,
         0,
         0,
-    )))?;
+    )))
+    .map_err(|error| {
+        eprintln!("virtual_device: its socket on port {}: {error}", args.port);
+        ErrorCode::StdIoError
+    })?;
     args.port = socket.get_ref().local_addr()?.port();
     let socket: &'static Async<UdpSocket> = Box::leak(Box::new(socket));
     let serial: &'static str =
@@ -609,6 +612,9 @@ impl<C: Crypto> Device<'_, C> {
         let socket = self.socket;
         let deaf = Deaf {
             socket,
+            matter,
+            deaf_ms: self.args.deaf_after_pairing_ms,
+            fabrics: Mutex::new(Cell::new(0)),
             until: Mutex::new(Cell::new(None)),
         };
 
@@ -619,11 +625,7 @@ impl<C: Crypto> Device<'_, C> {
         let mut mdns = pin!(run_mdns(matter, self.crypto, self.args.discriminator));
         let mut respond = pin!(responder.run::<4, 4>());
         let mut model = pin!(im.run());
-        let mut watch = pin!(watch_fabrics(
-            matter,
-            &deaf,
-            self.args.deaf_after_pairing_ms
-        ));
+        let mut watch = pin!(watch_fabrics(matter));
         futures_lite::future::block_on(
             select(
                 select4(&mut transport, &mut mdns, &mut respond, &mut model).coalesce(),
@@ -638,11 +640,30 @@ impl<C: Crypto> Device<'_, C> {
 /// fabric's certificate when the test asks for that.
 struct Deaf<'a> {
     socket: &'a Async<UdpSocket>,
+    matter: &'a Matter<'a>,
+    deaf_ms: u64,
+    fabrics: Mutex<Cell<usize>>,
     until: Mutex<Cell<Option<Instant>>>,
 }
 
 impl Deaf<'_> {
+    /// Whether to ignore what comes now: for `deaf_ms` from the first
+    /// message after a new fabric's certificate is installed. Checked as
+    /// each message comes, so the spell starts before the controller's
+    /// next step reaches the device, however busy the machine is.
     fn deaf(&self) -> bool {
+        if self.deaf_ms > 0 {
+            let count = self.matter.with_state(|state| state.fabrics.iter().count());
+            let grew = self.fabrics.lock(|seen| {
+                let grew = count > seen.get();
+                seen.set(count);
+                grew
+            });
+            if grew {
+                let until = Instant::now() + Duration::from_millis(self.deaf_ms);
+                self.until.lock(|spell| spell.set(Some(until)));
+            }
+        }
         self.until
             .lock(|until| until.get().is_some_and(|until| Instant::now() < until))
     }
@@ -664,9 +685,8 @@ impl NetworkReceive for &Deaf<'_> {
     }
 }
 
-/// Prints the fabric table each time it changes, and starts the deaf spell
-/// when a fabric is added.
-async fn watch_fabrics(matter: &Matter<'_>, deaf: &Deaf<'_>, deaf_ms: u64) -> Result<(), Error> {
+/// Prints the fabric table each time it changes.
+async fn watch_fabrics(matter: &Matter<'_>) -> Result<(), Error> {
     let mut shown: Option<Vec<serde_json::Value>> = None;
     loop {
         let fabrics = matter.with_state(|state| {
@@ -685,13 +705,6 @@ async fn watch_fabrics(matter: &Matter<'_>, deaf: &Deaf<'_>, deaf_ms: u64) -> Re
                 .collect::<Vec<_>>()
         });
         if shown.as_ref() != Some(&fabrics) {
-            let grew = shown
-                .as_ref()
-                .is_some_and(|shown| fabrics.len() > shown.len());
-            if grew && deaf_ms > 0 {
-                deaf.until
-                    .lock(|until| until.set(Some(Instant::now() + Duration::from_millis(deaf_ms))));
-            }
             println!("{}", serde_json::json!({ "fabrics": fabrics }));
             shown = Some(fabrics);
         }
@@ -699,9 +712,10 @@ async fn watch_fabrics(matter: &Matter<'_>, deaf: &Deaf<'_>, deaf_ms: u64) -> Re
     }
 }
 
-/// The mDNS responder: the system's Bonjour on a Mac, rs-matter's own on
-/// Linux, on the first interface with an IPv6 address (rs-matter's
-/// `tests/src/common/mdns.rs`).
+/// The mDNS responder: the system's Bonjour on a Mac; on Linux rs-matter's
+/// own, on the interface and socket the controller would choose
+/// (`jadpo_matter::mdns`), so the two meet on the same interface, with
+/// either family it has.
 #[cfg(target_os = "macos")]
 async fn run_mdns<C: Crypto>(
     matter: &Matter<'_>,
@@ -719,69 +733,23 @@ async fn run_mdns<C: Crypto>(
     crypto: C,
     discriminator: u16,
 ) -> Result<(), Error> {
-    use rs_matter::transport::network::mdns::builtin::{BuiltinMdns, Host};
-    use rs_matter::transport::network::mdns::{
-        MDNS_IPV4_BROADCAST_ADDR, MDNS_IPV6_BROADCAST_ADDR, MDNS_SOCKET_DEFAULT_BIND_ADDR,
-    };
-    use rs_matter::transport::network::{Ipv4Addr, Ipv6Addr};
-
-    let all = if_addrs::get_if_addrs().map_err(|_| ErrorCode::StdIoError)?;
-    let (name, ipv4, index) = all
-        .iter()
-        .filter(|ia| !ia.is_loopback())
-        .filter_map(|ia| match ia.addr {
-            if_addrs::IfAddr::V6(ref v6) if v6.ip.is_unicast_link_local() => {
-                Some((ia.name.clone(), ia.index.unwrap_or(0)))
-            }
-            _ => None,
+    let on = jadpo_matter::mdns::interfaces(None)
+        .and_then(|found| {
+            found
+                .into_iter()
+                .next()
+                .ok_or_else(|| "no network interface".to_string())
         })
-        .find_map(|(name, index)| {
-            all.iter()
-                .filter(|ia| ia.name == name)
-                .find_map(|ia| match ia.addr {
-                    if_addrs::IfAddr::V4(ref v4) => Some((name.clone(), v4.ip, index)),
-                    _ => None,
-                })
-        })
-        .ok_or(ErrorCode::StdIoError)?;
-    let ipv6: Vec<Ipv6Addr> = all
-        .iter()
-        .filter(|ia| ia.name == name)
-        .filter_map(|ia| match ia.addr {
-            if_addrs::IfAddr::V6(ref v6) if !v6.ip.is_loopback() => Some(v6.ip.octets().into()),
-            _ => None,
-        })
-        .collect();
-    let ipv4: Ipv4Addr = ipv4.octets().into();
-
-    let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
-    socket.set_reuse_address(true)?;
-    socket.set_only_v6(false)?;
-    socket.bind(&MDNS_SOCKET_DEFAULT_BIND_ADDR.into())?;
-    let socket = Async::<UdpSocket>::new_nonblocking(socket.into())?;
-    socket
-        .get_ref()
-        .join_multicast_v6(&MDNS_IPV6_BROADCAST_ADDR, index)?;
-    socket
-        .get_ref()
-        .join_multicast_v4(&MDNS_IPV4_BROADCAST_ADDR, &ipv4)?;
-
+        .map_err(|problem| {
+            eprintln!("virtual_device: mDNS: {problem}");
+            ErrorCode::StdIoError
+        })?;
+    let socket = jadpo_matter::mdns::socket(&on).map_err(|error| {
+        eprintln!("virtual_device: mDNS on {}: {error}", on.name);
+        ErrorCode::StdIoError
+    })?;
     let hostname = format!("JADPO{discriminator:07X}");
-    BuiltinMdns::new()
-        .run(
-            &socket,
-            &socket,
-            &Host {
-                hostname: &hostname,
-                ip: ipv4,
-                ipv6: &ipv6,
-            },
-            Some(ipv4),
-            Some(index),
-            matter,
-            crypto,
-        )
-        .await
+    jadpo_matter::mdns::respond(&socket, &on, &hostname, matter, crypto).await
 }
 
 /// An on/off switch: a light's, with the lighting feature, or a plug's.

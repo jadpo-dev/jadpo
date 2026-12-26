@@ -169,56 +169,86 @@ impl Mdns {
     #[cfg(not(target_os = "macos"))]
     pub async fn run<C: Crypto>(&self, matter: &Matter<'_>, crypto: C) -> Result<(), Error> {
         use rs_matter::error::ErrorCode;
-        use rs_matter::transport::network::mdns::builtin::{BuiltinMdns, Host};
-        use rs_matter::transport::network::mdns::{
-            MDNS_IPV4_BROADCAST_ADDR, MDNS_IPV6_BROADCAST_ADDR, MDNS_SOCKET_DEFAULT_BIND_ADDR,
-        };
-        use socket2::{Domain, Protocol, Socket, Type};
 
-        let on = &self.on;
-        let opened = || -> std::io::Result<async_io::Async<std::net::UdpSocket>> {
-            let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
-            socket.set_reuse_address(true)?;
-            socket.set_only_v6(false)?;
-            socket.bind(&MDNS_SOCKET_DEFAULT_BIND_ADDR.into())?;
-            let socket = async_io::Async::<std::net::UdpSocket>::new_nonblocking(socket.into())?;
-            // Either family will do; an interface may have only one.
-            let v6 = socket
-                .get_ref()
-                .join_multicast_v6(&MDNS_IPV6_BROADCAST_ADDR, on.index);
-            let v4 = match on.ipv4 {
-                Some((ipv4, _)) => socket
-                    .get_ref()
-                    .join_multicast_v4(&MDNS_IPV4_BROADCAST_ADDR, &ipv4),
-                None => Err(std::io::ErrorKind::AddrNotAvailable.into()),
-            };
-            if v6.is_err() && v4.is_err() {
-                return v6.map(|()| socket);
-            }
-            Ok(socket)
-        };
-        let socket = opened().map_err(|_| ErrorCode::StdIoError)?;
-        let ipv4 = on.ipv4.map(|(ip, _)| ip);
-        let ipv6: Vec<std::net::Ipv6Addr> = on.ipv6.iter().map(|(ip, _)| *ip).collect();
+        let socket = socket(&self.on).map_err(|error| {
+            log::warn!("matter: mDNS on {} can't start: {error}", self.on.name);
+            ErrorCode::StdIoError
+        })?;
         let mut suffix = [0u8; 4];
         let _ = getrandom::fill(&mut suffix);
         let hostname = format!("JADPO{:08X}", u32::from_le_bytes(suffix));
-        BuiltinMdns::new()
-            .run(
-                &socket,
-                &socket,
-                &Host {
-                    hostname: &hostname,
-                    ip: ipv4.unwrap_or(std::net::Ipv4Addr::UNSPECIFIED),
-                    ipv6: &ipv6,
-                },
-                ipv4,
-                Some(on.index),
-                matter,
-                crypto,
-            )
-            .await
+        respond(&socket, &self.on, &hostname, matter, crypto).await
     }
+}
+
+/// The socket rs-matter's own mDNS runs on, on Linux: port 5353 beside any
+/// other mDNS on the machine, in the multicast groups of either family the
+/// interface `on` has, since a machine may have only one. The virtual
+/// devices of the tests open theirs here too, so they meet the controller
+/// on the interface it chose (chunk MT3).
+#[cfg(not(target_os = "macos"))]
+pub fn socket(on: &Interface) -> std::io::Result<async_io::Async<std::net::UdpSocket>> {
+    use rs_matter::transport::network::mdns::{
+        MDNS_IPV4_BROADCAST_ADDR, MDNS_IPV6_BROADCAST_ADDR, MDNS_SOCKET_DEFAULT_BIND_ADDR,
+    };
+    use socket2::{Domain, Protocol, Socket, Type};
+
+    let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.set_reuse_address(true)?;
+    socket.set_only_v6(false)?;
+    socket.bind(&MDNS_SOCKET_DEFAULT_BIND_ADDR.into())?;
+    let socket = async_io::Async::<std::net::UdpSocket>::new_nonblocking(socket.into())?;
+    let v6 = if on.ipv6.is_empty() {
+        Err(std::io::ErrorKind::AddrNotAvailable.into())
+    } else {
+        socket
+            .get_ref()
+            .join_multicast_v6(&MDNS_IPV6_BROADCAST_ADDR, on.index)
+    };
+    let v4 = match on.ipv4 {
+        Some((ipv4, _)) => socket
+            .get_ref()
+            .join_multicast_v4(&MDNS_IPV4_BROADCAST_ADDR, &ipv4),
+        None => Err(std::io::ErrorKind::AddrNotAvailable.into()),
+    };
+    match (v6, v4) {
+        (Err(v6), Err(v4)) => Err(std::io::Error::new(
+            v6.kind(),
+            format!("joining mDNS's groups: IPv6 {v6}, IPv4 {v4}"),
+        )),
+        _ => Ok(socket),
+    }
+}
+
+/// rs-matter's own mDNS on `socket`, answering as `hostname` with the
+/// addresses of `on`, and sending only to the families `on` has.
+#[cfg(not(target_os = "macos"))]
+pub async fn respond<C: Crypto>(
+    socket: &async_io::Async<std::net::UdpSocket>,
+    on: &Interface,
+    hostname: &str,
+    matter: &Matter<'_>,
+    crypto: C,
+) -> Result<(), Error> {
+    use rs_matter::transport::network::mdns::builtin::{BuiltinMdns, Host};
+
+    let ipv4 = on.ipv4.map(|(ip, _)| ip);
+    let ipv6: Vec<std::net::Ipv6Addr> = on.ipv6.iter().map(|(ip, _)| *ip).collect();
+    BuiltinMdns::new()
+        .run(
+            socket,
+            socket,
+            &Host {
+                hostname,
+                ip: ipv4.unwrap_or(std::net::Ipv4Addr::UNSPECIFIED),
+                ipv6: &ipv6,
+            },
+            ipv4,
+            (!ipv6.is_empty()).then_some(on.index),
+            matter,
+            crypto,
+        )
+        .await
 }
 
 #[cfg(test)]
