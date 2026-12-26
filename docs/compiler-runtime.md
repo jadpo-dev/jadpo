@@ -8341,7 +8341,8 @@ every other binary keeps libtest's default, since `compiler tests` is the
 longest step and mostly waits on the processes its tests start, and
 capping it as well makes the whole gate slower. The gate finds what cargo built, and the wasm32
 examples, where cargo says they are, so `CARGO_TARGET_DIR` holds.
-`--group lint|docs|tests|compiled|wasm32` runs one CI job's share (a run
+`--group lint|docs|tests|live|compiled|deployables|wasm32|release` runs one
+CI job's share (a run
 whose steps need fewer packages' tests than the workspace's builds only
 those: `--group compiled` builds `jadpo-cli`'s, and `jadpo-test`'s when
 it starts the server), and
@@ -8376,13 +8377,15 @@ workerd") share the step's test file but are a step of the `wasm32`
 group, skipped by this one, since the `wasm32` job builds the runtime
 crates for wasm32 already.
 
-**CI.** GitHub Actions on Linux runs the gate's six groups as parallel
-jobs, each with the pinned toolchain and its own cargo cache: `lint`
+**CI.** GitHub Actions on Linux runs the gate's eight groups as parallel
+jobs, each with the pinned toolchain and a cargo cache, and the gate
+refuses to run if one of its groups has no job: `lint`
 (formatting, clippy, the name ban, the editor grammar), `docs` (the pages
-and the teaching examples), `tests` (every test, with the live PostgreSQL
-steps running at once on one PostgreSQL container named by
-`JADPO_TEST_DATABASE_URL`), `compiled` (the differential run above) and
-`wasm32` (the runtime crates for wasm32, their checks under Node, the
+and the teaching examples), `tests` (every test but the live PostgreSQL
+steps), `live` (those steps, running at once on one PostgreSQL container
+named by `JADPO_TEST_DATABASE_URL`), `compiled` (the differential run
+above), `deployables` (the golden todo's cases interpreted and native, and
+a released `jadpo` building outside the checkout), `wasm32` (the runtime crates for wasm32, their checks under Node, the
 Workers host, a Workers deployable and the route tests under workerd,
 which its tests install into `tools/fixtures/workers/` with `npm ci` the runner's
 Node provides) and `release` (the next release rehearsed:
@@ -8391,8 +8394,8 @@ minor version as release-please would, brings the lock files into step
 as `release-please.yml` does, then builds `jadpo` with `--locked` and runs
 the docs check and the teaching examples without PostgreSQL, reusing the
 build folder's dependencies; [documentation](documentation.md),
-"Versions and releases"); `docs`, `tests`, `compiled` and `wasm32` each build and
-start their own container from `tools/fixtures/postgres/Dockerfile`, PostgreSQL 16
+"Versions and releases"); `docs`, `tests`, `live`, `compiled`, `deployables`
+and `wasm32` each build and start their own container from `tools/fixtures/postgres/Dockerfile`, PostgreSQL 16
 with pgvector, PostGIS and TimescaleDB (Apache edition, preloaded) at
 pinned versions (area 21, "Without pgvector"), while the toolchain
 installs. A local run's disposable server comes from the machine's own
@@ -8402,8 +8405,10 @@ TimescaleDB where it is installed beside them, and the time-series tests
 and examples are skipped, saying so, where it isn't. The harness's workspace is kept under
 `target/`, so the `compiled` job's cache keeps the registry crates built
 in its target folder as well as the workspace's: the cache action keeps
-every registry crate's build in each target folder it finds there. The
-`supported-language` job needs all six and passes only when each did; it
+every registry crate's build in each target folder it finds there. `live`
+reads the `tests` job's cache and `deployables` the `compiled` job's, since
+a cache of their own would pass the 10 GB GitHub keeps. The
+`supported-language` job needs all of them and passes only when each did; it
 is the check branch protection requires. Beside the gate, the
 `commit-type` workflow checks a pull request's Conventional Commit title
 against what it changes, rerunning alone when the title is edited, and

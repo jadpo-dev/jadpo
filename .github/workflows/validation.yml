@@ -134,6 +134,14 @@ jobs:
   tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # Each group on a runner of its own. A failure leaves the other running,
+    # so one run shows both.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: tests
+          - group: live
     # The live PostgreSQL steps share one server, named by
     # JADPO_TEST_DATABASE_URL, and run at once; local runs start one
     # disposable server for the run instead.
@@ -160,7 +168,7 @@ jobs:
       # The tests build enough to fill the runner's disk, so make room first;
       # nothing here uses these toolchains.
       - name: Free the runner's disk
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > "$RUNNER_TEMP/free-disk.log" 2>&1 &
       # PostgreSQL 16 with pgvector, PostGIS and TimescaleDB (preloaded), built from
       # tools/fixtures/postgres/Dockerfile (chunk 5.5v1), with durability off, as the
       # disposable servers local runs start have it (docs/compiler-runtime.md
@@ -180,9 +188,12 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # One cache for both groups, which build nearly the same crates:
+          # two would pass the repository's 10 GB, and evict each other.
+          shared-key: tests
           # Only main saves: the repository's 10 GB of caches otherwise fill
           # with each pull request's own, which evicts main's.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 'tests' }}
           cache-on-failure: true
       - name: Wait for PostgreSQL
         timeout-minutes: 6
@@ -218,7 +229,7 @@ jobs:
           # Pull requests note a feature no example uses yet; a run started
           # by hand with require-examples fails on it.
           REQUIRE_EXAMPLES: ${{ inputs.require-examples && '--require-examples' || '' }}
-        run: python3 tools/verify.py --group tests $REQUIRE_EXAMPLES
+        run: python3 tools/verify.py --group ${{ matrix.group }} $REQUIRE_EXAMPLES
 
   # The differential run (docs/compiler-runtime.md §2.5 and §2.7, chunk
   # 8.1j): every page's project and teaching example compiled as modules
@@ -232,9 +243,18 @@ jobs:
   # in the `wasm32` job, which the 12 minutes couldn't hold.
   compiled:
     runs-on: ubuntu-24.04
-    # The corpus and the golden todo's native cases run side by side, each
-    # about 10 to 16 minutes, plus building and saving the cache.
+    # `compiled` is the differential run and a deployable; `deployables` the
+    # golden todo's native cases and a released `jadpo` building outside the
+    # checkout.
     timeout-minutes: 60
+    # Each group on a runner of its own. A failure leaves the other running,
+    # so one run shows both.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: compiled
+          - group: deployables
     # Redis for the tests that count rate limits in a real server (chunk
     # Q8), named by JADPO_TEST_REDIS_URL: a deployable's, a Worker's and the
     # native host's. The rest count in the in-process double.
@@ -258,7 +278,7 @@ jobs:
       # Unpacking this job's cache can fill the runner's disk before anything
       # runs, so make room first; nothing here uses these toolchains.
       - name: Free the runner's disk
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > "$RUNNER_TEMP/free-disk.log" 2>&1 &
       # PostgreSQL 16 with pgvector, PostGIS and TimescaleDB (preloaded), as the `tests` job has it:
       # the corpus's projects with vectors and geometries need both, and
       # teaching example 22 pgvector 0.8 or later.
@@ -280,9 +300,12 @@ jobs:
       # workspace's; the repository's own crates are built afresh.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # One cache for both groups, which build nearly the same crates:
+          # two would pass the repository's 10 GB, and evict each other.
+          shared-key: compiled
           # Only main saves: the repository's 10 GB of caches otherwise fill
           # with each pull request's own, which evicts main's.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 'compiled' }}
           cache-on-failure: true
       - name: Wait for PostgreSQL
         timeout-minutes: 6
@@ -306,7 +329,7 @@ jobs:
           done) &
           logger=$!
           trap 'kill "$logger"' EXIT
-          python3 tools/verify.py --group compiled
+          python3 tools/verify.py --group ${{ matrix.group }}
       # The projects the step wrote into target/tmp/ hold folders called
       # `tests`, which the cache action takes for cargo's own and fails to
       # clean, with an error for each; nothing needs them again.
@@ -343,7 +366,7 @@ jobs:
       # Unpacking this job's cache can fill the runner's disk before anything
       # runs, so make room first; nothing here uses these toolchains.
       - name: Free the runner's disk
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > "$RUNNER_TEMP/free-disk.log" 2>&1 &
       # PostgreSQL 16 with pgvector, PostGIS and TimescaleDB (preloaded), as the `tests` job has it,
       # built and started in the background while the toolchain installs.
       - name: Start PostgreSQL
