@@ -2270,7 +2270,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--since",
                 value: Some("when"),
-                description: "For log: from a while ago (2h) or a time in UTC",
+                description: "For log: since 2h ago, or a UTC time",
                 values: &[],
             },
             Flag {

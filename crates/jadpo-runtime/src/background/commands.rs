@@ -36,7 +36,7 @@ pub(crate) const LOG_OUTCOME: &str =
     "UPDATE \"jadpo_matter_log\" SET \"outcome\" = $2, \"answered_at\" = $3 WHERE \"id\" = $1";
 
 /// The device a call names, by its id: its node id and record.
-const DEVICE: &str = "SELECT \"node_id\", \"record\", \"certificate\" IS NULL FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired'";
+pub(crate) const DEVICE: &str = "SELECT \"node_id\", \"record\", \"certificate\" IS NULL FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired'";
 
 /// How a cluster call ended, for [`crate::calls::matter_call`].
 #[derive(Debug)]
@@ -1163,7 +1163,7 @@ fn least(cluster: &model::Cluster, of: &model::Value) -> Option<Value> {
 /// { retention: }`, a year when it doesn't say (area 11, "Every command is
 /// kept"), a thousand at a time on each tick: every instance's deletion,
 /// as the channel messages' is.
-const SWEEP: &str = "DELETE FROM \"jadpo_matter_log\" WHERE \"id\" IN (SELECT \"id\" FROM \"jadpo_matter_log\" WHERE \"sent_at\" < $1 ORDER BY \"sent_at\" LIMIT 1000)";
+pub(crate) const SWEEP: &str = "DELETE FROM \"jadpo_matter_log\" WHERE \"id\" IN (SELECT \"id\" FROM \"jadpo_matter_log\" WHERE \"sent_at\" < $1 ORDER BY \"sent_at\" LIMIT 1000)";
 
 /// Sweeps the command log of the app's Matter connection, if it has one.
 pub(crate) async fn sweep(

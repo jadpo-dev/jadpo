@@ -266,10 +266,10 @@ pub(crate) async fn call(
 }
 
 /// A test's fabric row, made with its first device.
-const SIMULATED_FABRIC: &str = "INSERT INTO \"jadpo_matter_fabric\" (\"fabric_id\", \"next_node_id\", \"made_at\") VALUES ($1, 1, $2) ON CONFLICT (\"fabric_id\") DO NOTHING";
+pub(crate) const SIMULATED_FABRIC: &str = "INSERT INTO \"jadpo_matter_fabric\" (\"fabric_id\", \"next_node_id\", \"made_at\") VALUES ($1, 1, $2) ON CONFLICT (\"fabric_id\") DO NOTHING";
 
 /// A simulated device, paired as it is made.
-const SIMULATED_DEVICE: &str = "INSERT INTO \"jadpo_matter_devices\" (\"fabric_id\", \"node_id\", \"device_id\", \"state\", \"certificate\", \"record\", \"changed_at\") VALUES ($1, $2, $3, 'paired', NULL, $4, $5)";
+pub(crate) const SIMULATED_DEVICE: &str = "INSERT INTO \"jadpo_matter_devices\" (\"fabric_id\", \"node_id\", \"device_id\", \"state\", \"certificate\", \"record\", \"changed_at\") VALUES ($1, $2, $3, 'paired', NULL, $4, $5)";
 
 /// The test vendor and product a simulated device says it is.
 const SIMULATED_VENDOR: u16 = 0xFFF1;
@@ -1492,7 +1492,7 @@ impl<'p> Work<'p> {
 
 /// The command log's entries on the fabric, newest first, as `jadpo matter
 /// log` lists them (area 14, chunk MT5).
-const LOGGED: &str = "SELECT \"device_id\", \"endpoint\", \"cluster\", \"command\", \"fields\", \"principal\", \"action\", \"request_id\", \"outcome\", \"sent_at\" FROM \"jadpo_matter_log\" WHERE \"fabric_id\" = $1 AND \"sent_at\" >= $2 AND ($3::uuid IS NULL OR \"device_id\" = $3) AND ($4::text IS NULL OR \"principal\" = $4) ORDER BY \"sent_at\" DESC, \"id\" DESC LIMIT 1000";
+pub(crate) const LOGGED: &str = "SELECT \"device_id\", \"endpoint\", \"cluster\", \"command\", \"fields\", \"principal\", \"action\", \"request_id\", \"outcome\", \"sent_at\" FROM \"jadpo_matter_log\" WHERE \"fabric_id\" = $1 AND \"sent_at\" >= $2 AND ($3::uuid IS NULL OR \"device_id\" = $3) AND ($4::text IS NULL OR \"principal\" = $4) ORDER BY \"sent_at\" DESC, \"id\" DESC LIMIT 1000";
 
 /// Each entry sent from `since`, as `--json` gives it, with its device's
 /// label from `devices` where it is still on the fabric.
