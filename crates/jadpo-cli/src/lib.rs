@@ -95,6 +95,7 @@ mod registry;
 mod releases;
 mod rename;
 mod replay;
+mod review_page;
 mod routes;
 mod run;
 mod runs;

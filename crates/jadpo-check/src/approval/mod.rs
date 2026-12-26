@@ -22,6 +22,7 @@
 //! writes [`Report::markdown`] and [`Report::json`] to `build/review/`.
 
 pub mod evidence;
+pub mod graph;
 pub mod markdown;
 pub mod paths;
 pub mod view;
@@ -35,6 +36,7 @@ use jadpo_graph::json::Value;
 use crate::acceptances::first::Notice;
 use crate::acceptances::{self, Need, access, files, network};
 pub use evidence::{Evidence, QueryCost, Traffic};
+pub use graph::{ChangeGraph, GraphEdge, GraphNode};
 pub use paths::{Paths, Reachable, Step};
 use view::{Node, View};
 
@@ -139,6 +141,8 @@ pub struct Line {
     /// Whether it says how things stand, whatever this change did, such
     /// as a type not reviewed: counted without a mark.
     pub stands: bool,
+    /// The key of the declaration it is about, when there is one.
+    pub key: Option<String>,
 }
 
 /// One part of the other behaviour.
@@ -166,6 +170,16 @@ impl Section {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.lines.is_empty()
+    }
+
+    /// Its label on the terminal and the review page: its key, but
+    /// `outside` for integrations and `personal` for personal data.
+    pub fn label(&self) -> &'static str {
+        match self.key {
+            "integrations" => "outside",
+            "personal_data" => "personal",
+            key => key,
+        }
     }
 
     /// What changed, counted by noun and mark: `1 route added`, `2 types
@@ -257,6 +271,8 @@ pub struct SourceChange {
     pub lines: (i64, i64),
     /// Its name before, when it was renamed.
     pub renamed_from: Option<String>,
+    /// Its key (area 18, "Keys").
+    pub key: String,
 }
 
 /// The approval report.
@@ -284,6 +300,8 @@ pub struct Report {
     pub queries: Vec<QueryCost>,
     pub other: Vec<Section>,
     pub source: Vec<SourceChange>,
+    /// The nodes it touches and what surrounds them, for the review page.
+    pub graph: ChangeGraph,
 }
 
 impl Report {
@@ -361,9 +379,9 @@ pub fn report(
         .filter(|acceptance| side.is_none_or(|side| side.text(&acceptance.path).is_none()))
         .collect();
     for need in acceptances::needs(db, project) {
-        let mut found = paths::paths(&now, need, &public_now);
+        let mut found = paths::paths(&now, &was, need, &public_now);
         if found.shown.is_empty() {
-            found = paths::paths(&was, need, &public_was);
+            found = paths::paths(&was, &now, need, &public_was);
         }
         decisions.push(Decision {
             acceptance: acceptance_of(need, &added),
@@ -412,6 +430,9 @@ pub fn report(
         prompts(&was, &now),
         wording(db, project),
     ];
+    let reachable = paths::newly_reachable(&was, &now);
+    let source = source(&was, &now);
+    let graph = graph::graph(&was, &now, &decisions, &reachable, &source);
     Report {
         base,
         base_errors: was.errors,
@@ -422,11 +443,12 @@ pub fn report(
             .into_iter()
             .map(str::to_string)
             .collect(),
-        reachable: paths::newly_reachable(&was, &now),
+        reachable,
         traffic,
         queries,
         other,
-        source: source(&was, &now),
+        source,
+        graph,
     }
 }
 
@@ -449,6 +471,7 @@ pub fn first_report(db: &dyn Db, project: Project, reason: &str) -> Report {
         queries: Vec::new(),
         other: Vec::new(),
         source: Vec::new(),
+        graph: ChangeGraph::default(),
     }
 }
 
@@ -736,6 +759,7 @@ fn sentence(mark: Mark, noun: &'static str, said: String, node: &Node<'_>) -> Li
         noun,
         place: node.place(),
         stands: false,
+        key: Some(node.id.to_string()),
     }
 }
 
@@ -1025,6 +1049,7 @@ fn unchecked_integrations(db: &dyn Db, project: Project) -> Vec<Line> {
                 noun: "type not reviewed",
                 place: None,
                 stands: true,
+                key: None,
             });
         }
         for call in review.unconfirmed() {
@@ -1034,6 +1059,7 @@ fn unchecked_integrations(db: &dyn Db, project: Project) -> Vec<Line> {
                 noun: "call not confirmed",
                 place: None,
                 stands: true,
+                key: None,
             });
         }
     }
@@ -1221,6 +1247,7 @@ fn declines(db: &dyn Db, project: Project, before: &Value) -> Section {
             noun: "decline",
             place: Some((decline.path.clone(), i64::from(decline.line))),
             stands: false,
+            key: None,
         });
     }
     section
@@ -1274,6 +1301,7 @@ fn wording(db: &dyn Db, project: Project) -> Section {
             noun: "translation not yet accepted",
             place: None,
             stands: true,
+            key: None,
         });
     }
     if section.lines.is_empty() {
@@ -1351,6 +1379,7 @@ fn source(was: &View<'_>, now: &View<'_>) -> Vec<SourceChange> {
                 renamed_from: old
                     .filter(|old| old.name != node.name)
                     .map(|old| old.name.to_string()),
+                key: node.id.to_string(),
             });
         }
     }
@@ -1367,6 +1396,22 @@ fn place_json(entry: &mut Value, place: &Option<(String, i64)>) {
         entry.set("file", file.as_str());
         entry.set("line", *line);
     }
+}
+
+/// A path as the JSON writes it: each step's name, kind, key and place.
+fn path_json(path: &[Step]) -> Value {
+    Value::Array(
+        path.iter()
+            .map(|step| {
+                let mut item = Value::object();
+                item.set("name", step.name.as_str());
+                item.set("kind", step.kind.as_str());
+                item.set_some("key", step.key.as_deref());
+                place_json(&mut item, &step.place);
+                item
+            })
+            .collect(),
+    )
 }
 
 fn json(report: &Report) -> Value {
@@ -1403,6 +1448,8 @@ fn json(report: &Report) -> Value {
                 if let Some(line) = notice.line {
                     entry.set("line", line);
                 }
+                entry.set_some("heading", notice.heading.as_deref());
+                entry.set_some("refused_from_next", notice.refused_next());
                 entry
             })
             .collect::<Vec<_>>(),
@@ -1431,6 +1478,7 @@ fn json(report: &Report) -> Value {
                 if let Some(line) = decision.record.1 {
                     record.set("line", line);
                 }
+                record.set_some("heading", decision.need.heading.as_deref());
                 entry.set("record", record);
                 entry.set(
                     "paths",
@@ -1438,19 +1486,7 @@ fn json(report: &Report) -> Value {
                         .paths
                         .shown
                         .iter()
-                        .map(|path| {
-                            Value::Array(
-                                path.iter()
-                                    .map(|step| {
-                                        let mut item = Value::object();
-                                        item.set("name", step.name.as_str());
-                                        item.set("kind", step.kind.as_str());
-                                        place_json(&mut item, &step.place);
-                                        item
-                                    })
-                                    .collect(),
-                            )
-                        })
+                        .map(|path| path_json(path))
                         .collect::<Vec<_>>(),
                 );
                 entry.set_some("more_paths", decision.paths.more);
@@ -1467,7 +1503,16 @@ fn json(report: &Report) -> Value {
                 let mut entry = Value::object();
                 entry.set("name", reachable.name.as_str());
                 entry.set("kind", reachable.kind.as_str());
+                entry.set("key", reachable.id.as_str());
                 place_json(&mut entry, &reachable.place);
+                entry.set_some(
+                    "paths",
+                    reachable
+                        .paths
+                        .iter()
+                        .map(|path| path_json(path))
+                        .collect::<Vec<_>>(),
+                );
                 entry.set(
                     "from",
                     reachable
@@ -1511,6 +1556,8 @@ fn json(report: &Report) -> Value {
             let mut item = Value::object();
             item.set("said", line.said.as_str());
             item.set("change", line.mark.word());
+            item.set_some("stands", line.stands);
+            item.set_some("key", line.key.as_deref());
             place_json(&mut item, &line.place);
             item
         }));
@@ -1534,9 +1581,11 @@ fn json(report: &Report) -> Value {
                     vec![Value::from(change.lines.0), Value::from(change.lines.1)],
                 );
                 entry.set_some("renamed_from", change.renamed_from.as_deref());
+                entry.set("key", change.key.as_str());
                 entry
             })
             .collect::<Vec<_>>(),
     );
+    out.set("graph", report.graph.json());
     out
 }
