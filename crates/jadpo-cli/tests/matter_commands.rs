@@ -187,7 +187,12 @@ fn commands_reads_and_writes_reach_the_rigs_virtual_devices() {
     assert_eq!(on.status, 204, "{}\n{}", on.text(), dev.log());
     let refused = dev.send("POST", &format!("/lamps/{unshared}/on"), &[], "");
     assert_eq!(refused.status, 403, "{}", refused.text());
-    assert_eq!(refused.json()["error"]["code"], "not_permitted", "{}", refused.text());
+    assert_eq!(
+        refused.json()["error"]["code"],
+        "not_permitted",
+        "{}",
+        refused.text()
+    );
     assert_eq!(outcomes(&url, &metering), []);
 
     // The metering plug's power and energy, as a `Power` and an `Energy`.
@@ -208,7 +213,11 @@ fn commands_reads_and_writes_reach_the_rigs_virtual_devices() {
     assert_eq!(mode.status, 204, "{}\n{}", mode.text(), dev.log());
     let shown = dev.send("GET", &format!("/heating/thermostat/{thermostat}"), &[], "");
     assert_eq!(shown.status, 200, "{}\n{}", shown.text(), dev.log());
-    assert!(same(kelvin(&shown.json()["heating_setpoint"]), 19.0), "{}", shown.text());
+    assert!(
+        same(kelvin(&shown.json()["heating_setpoint"]), 19.0),
+        "{}",
+        shown.text()
+    );
     assert_eq!(shown.json()["system_mode"], "heat", "{}", shown.text());
     let away = dev.send("POST", &format!("/heating/away/{thermostat}"), &[], "");
     assert_eq!(away.status, 204, "{}\n{}", away.text(), dev.log());
@@ -226,7 +235,11 @@ fn commands_reads_and_writes_reach_the_rigs_virtual_devices() {
     assert_eq!(locked.status, 204, "{}\n{}", locked.text(), dev.log());
     let shown = dev.send("GET", &format!("/heating/valve/{valve}"), &[], "");
     assert_eq!(shown.status, 200, "{}\n{}", shown.text(), dev.log());
-    assert!(same(kelvin(&shown.json()["heating_setpoint"]), 20.5), "{}", shown.text());
+    assert!(
+        same(kelvin(&shown.json()["heating_setpoint"]), 20.5),
+        "{}",
+        shown.text()
+    );
     assert_eq!(shown.json()["locked"], true, "{}", shown.text());
     assert_eq!(shown.json()["battery"], "80%", "{}", shown.text());
 
@@ -235,7 +248,12 @@ fn commands_reads_and_writes_reach_the_rigs_virtual_devices() {
     let asked = dev.send("POST", &format!("/lamps/{shared}/toggle-later"), &[], "");
     assert_eq!(asked.status, 204, "{}", asked.text());
     assert_eq!(
-        delivery(&url, "toggle_when_asked", "outcome_unknown", Duration::from_secs(60)),
+        delivery(
+            &url,
+            "toggle_when_asked",
+            "outcome_unknown",
+            Duration::from_secs(60)
+        ),
         "outcome_unknown",
         "{}",
         dev.log()
@@ -245,7 +263,12 @@ fn commands_reads_and_writes_reach_the_rigs_virtual_devices() {
     let asked = dev.send("POST", &format!("/lamps/{shared}/on-later"), &[], "");
     assert_eq!(asked.status, 204, "{}", asked.text());
     assert_eq!(
-        delivery(&url, "switch_on_when_asked", "succeeded", Duration::from_secs(120)),
+        delivery(
+            &url,
+            "switch_on_when_asked",
+            "succeeded",
+            Duration::from_secs(120)
+        ),
         "succeeded",
         "{}",
         dev.log()
@@ -255,17 +278,39 @@ fn commands_reads_and_writes_reach_the_rigs_virtual_devices() {
     std::thread::sleep(Duration::from_millis(1100));
     let statuses: Vec<u16> = std::thread::scope(|scope| {
         let sent: Vec<_> = (0..11)
-            .map(|_| scope.spawn(|| dev.send("POST", &format!("/lamps/{shared}/on"), &[], "").status))
+            .map(|_| {
+                scope.spawn(|| {
+                    dev.send("POST", &format!("/lamps/{shared}/on"), &[], "")
+                        .status
+                })
+            })
             .collect();
-        sent.into_iter().map(|one| one.join().expect("a request")).collect()
+        sent.into_iter()
+            .map(|one| one.join().expect("a request"))
+            .collect()
     });
-    assert_eq!(statuses.iter().filter(|status| **status == 204).count(), 10, "{statuses:?}");
-    assert_eq!(statuses.iter().filter(|status| **status == 429).count(), 1, "{statuses:?}");
+    assert_eq!(
+        statuses.iter().filter(|status| **status == 204).count(),
+        10,
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|status| **status == 429).count(),
+        1,
+        "{statuses:?}"
+    );
 
     // Every command sent has its entry; reads have none.
     let mut plug_log = outcomes(&url, &plug);
-    let rate_limited: Vec<_> = plug_log.iter().filter(|(_, outcome)| outcome == "rate_limited").cloned().collect();
-    assert_eq!(rate_limited, [("on".to_string(), "rate_limited".to_string())]);
+    let rate_limited: Vec<_> = plug_log
+        .iter()
+        .filter(|(_, outcome)| outcome == "rate_limited")
+        .cloned()
+        .collect();
+    assert_eq!(
+        rate_limited,
+        [("on".to_string(), "rate_limited".to_string())]
+    );
     plug_log.retain(|(_, outcome)| outcome != "rate_limited");
     let mut wanted = vec![
         ("on", "done"),
@@ -295,7 +340,10 @@ fn commands_reads_and_writes_reach_the_rigs_virtual_devices() {
     );
     assert_eq!(
         outcomes(&url, &valve),
-        done(&[("write_occupied_heating_setpoint", "done"), ("write_keypad_lockout", "done")])
+        done(&[
+            ("write_occupied_heating_setpoint", "done"),
+            ("write_keypad_lockout", "done")
+        ])
     );
 
     // `jadpo matter log` lists them, newest first.
@@ -303,11 +351,22 @@ fn commands_reads_and_writes_reach_the_rigs_virtual_devices() {
     let listed = jadpo(&root, &["matter", "log", "--device", &short], false);
     assert_eq!(listed.code, 0, "{}{}", listed.stdout, listed.stderr);
     assert!(listed.stdout.contains("on_off.toggle"), "{}", listed.stdout);
-    assert!(listed.stdout.contains("outcome unknown"), "{}", listed.stdout);
+    assert!(
+        listed.stdout.contains("outcome unknown"),
+        "{}",
+        listed.stdout
+    );
     assert!(listed.stdout.contains("15 commands"), "{}", listed.stdout);
-    let json_listed = jadpo(&root, &["matter", "log", "--device", &short, "--json"], false);
+    let json_listed = jadpo(
+        &root,
+        &["matter", "log", "--device", &short, "--json"],
+        false,
+    );
     let document: Value = serde_json::from_str(&json_listed.stdout).expect("JSON");
-    let entries = document["data"]["entries"].as_array().cloned().unwrap_or_default();
+    let entries = document["data"]["entries"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     assert_eq!(entries.len(), 15, "{}", json_listed.stdout);
     assert_eq!(entries[0]["command"], "on");
     assert_eq!(entries[0]["principal"], "system", "{}", entries[0]);
@@ -327,14 +386,31 @@ fn a_simulated_device_on_jadpo_dev_answers_as_its_clusters_say() {
     let dev = holding(&root, &url);
     let simulated = jadpo(
         &root,
-        &["matter", "simulate", "on_off_plug_in_unit", "--label", "Desk plug"],
+        &[
+            "matter",
+            "simulate",
+            "on_off_plug_in_unit",
+            "--label",
+            "Desk plug",
+        ],
         false,
     );
-    assert_eq!(simulated.code, 0, "{}{}", simulated.stdout, simulated.stderr);
-    assert!(simulated.stdout.contains("Desk plug"), "{}", simulated.stdout);
+    assert_eq!(
+        simulated.code, 0,
+        "{}{}",
+        simulated.stdout, simulated.stderr
+    );
+    assert!(
+        simulated.stdout.contains("Desk plug"),
+        "{}",
+        simulated.stdout
+    );
     let added = events(&url, "DeviceAdded", 1, Duration::from_secs(10));
     assert_eq!(added[0]["pairing"], Value::Null);
-    let plug = added[0]["device"]["id"].as_str().expect("an id").to_string();
+    let plug = added[0]["device"]["id"]
+        .as_str()
+        .expect("an id")
+        .to_string();
     let shared = lamp(&dev, &plug, true);
     for command in ["on", "toggle", "toggle"] {
         let sent = dev.send("POST", &format!("/lamps/{shared}/{command}"), &[], "");
@@ -347,9 +423,16 @@ fn a_simulated_device_on_jadpo_dev_answers_as_its_clusters_say() {
     );
     // The thermostat a simulated device of that type is keeps its writes.
     let simulated = jadpo(&root, &["matter", "simulate", "thermostat"], false);
-    assert_eq!(simulated.code, 0, "{}{}", simulated.stdout, simulated.stderr);
+    assert_eq!(
+        simulated.code, 0,
+        "{}{}",
+        simulated.stdout, simulated.stderr
+    );
     let added = events(&url, "DeviceAdded", 2, Duration::from_secs(10));
-    let thermostat = added[1]["device"]["id"].as_str().expect("an id").to_string();
+    let thermostat = added[1]["device"]["id"]
+        .as_str()
+        .expect("an id")
+        .to_string();
     let set = post(
         &dev,
         "/heating/setpoint",
@@ -358,7 +441,11 @@ fn a_simulated_device_on_jadpo_dev_answers_as_its_clusters_say() {
     assert_eq!(set.status, 204, "{}\n{}", set.text(), dev.log());
     let shown = dev.send("GET", &format!("/heating/thermostat/{thermostat}"), &[], "");
     assert_eq!(shown.status, 200, "{}\n{}", shown.text(), dev.log());
-    assert!(same(kelvin(&shown.json()["heating_setpoint"]), 18.0), "{}", shown.text());
+    assert!(
+        same(kelvin(&shown.json()["heating_setpoint"]), 18.0),
+        "{}",
+        shown.text()
+    );
 
     let listed = jadpo(&root, &["matter", "log"], false);
     assert_eq!(listed.code, 0, "{}{}", listed.stdout, listed.stderr);
@@ -366,9 +453,15 @@ fn a_simulated_device_on_jadpo_dev_answers_as_its_clusters_say() {
     assert!(listed.stdout.contains("on_off.toggle"), "{}", listed.stdout);
     let unknown = jadpo(&root, &["matter", "simulate", "on_off_plug"], false);
     assert_eq!(unknown.code, 2, "{}", unknown.stdout);
-    assert!(unknown.stderr.contains("cli.matter_arguments"), "{}", unknown.stderr);
     assert!(
-        unknown.stderr.contains("jadpo matter simulate on_off_plug_in_unit"),
+        unknown.stderr.contains("cli.matter_arguments"),
+        "{}",
+        unknown.stderr
+    );
+    assert!(
+        unknown
+            .stderr
+            .contains("jadpo matter simulate on_off_plug_in_unit"),
         "{}",
         unknown.stderr
     );
@@ -378,5 +471,9 @@ fn a_simulated_device_on_jadpo_dev_answers_as_its_clusters_say() {
         false,
     );
     assert_eq!(elsewhere.code, 2, "{}", elsewhere.stdout);
-    assert!(elsewhere.stderr.contains("takes no `--deployable`"), "{}", elsewhere.stderr);
+    assert!(
+        elsewhere.stderr.contains("takes no `--deployable`"),
+        "{}",
+        elsewhere.stderr
+    );
 }

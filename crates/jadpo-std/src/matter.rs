@@ -12,11 +12,11 @@
 
 pub mod setup_code;
 
-/// The clusters, features and device types Jadpo knows, from Matter 1.6.
-pub use jadpo_std_data::matter::model;
 /// The Matter data model Jadpo follows: each cluster's attributes,
 /// commands and types, and how a unit's values are typed.
 pub use jadpo_std_data::matter as data;
+/// The clusters, features and device types Jadpo knows, from Matter 1.6.
+pub use jadpo_std_data::matter::model;
 
 use serde::{Deserialize, Serialize};
 
@@ -359,7 +359,9 @@ impl ClusterCall {
     /// `thermostat.write_occupied_heating_setpoint`, `thermostat.read`;
     /// what `fakes:` scripts and `.requests` lists.
     pub fn operation(&self) -> String {
-        let snake = self.model().map_or(self.cluster.as_str(), |cluster| cluster.snake);
+        let snake = self
+            .model()
+            .map_or(self.cluster.as_str(), |cluster| cluster.snake);
         match &self.kind {
             CallKind::Command(name) => {
                 let command = self
@@ -535,8 +537,12 @@ pub const UNSUPPORTED_STATUSES: [u8; 5] = [0x81, 0x86, 0x88, 0xC3, 0x7F];
 /// among the type's variants; `other` past the named ones.
 pub fn status_variant(code: u8) -> (u32, &'static str) {
     let statuses = jadpo_std_data::matter::STATUSES;
-    match statuses.iter().position(|(known, _)| *known == u32::from(code)) {
-        Some(at) => (u32::try_from(at).unwrap_or(u32::MAX), statuses[at].1),
+    match statuses
+        .iter()
+        .enumerate()
+        .find(|(_, (known, _))| *known == u32::from(code))
+    {
+        Some((at, (_, name))) => (u32::try_from(at).unwrap_or(u32::MAX), name),
         None => (u32::try_from(statuses.len()).unwrap_or(u32::MAX), "other"),
     }
 }

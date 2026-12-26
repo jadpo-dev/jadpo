@@ -3677,7 +3677,7 @@ pub fn policy_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnos
     let root = root_read(db, project);
     if root.path.as_deref() == Some(path.as_str()) {
         out.extend(root.problems.iter().cloned());
-        out.extend(fabric_lines(db, project, &root));
+        out.extend(fabric_lines(db, project, root));
     }
     out
 }
@@ -3701,7 +3701,9 @@ fn fabric_lines(db: &dyn Db, project: Project, root: &RootRead) -> Vec<Diagnosti
         };
         for (who, text) in line.who.iter().zip(&line.written_who) {
             let held = match who {
-                ActionWho::Field { entity, .. } => Some(format!("the caller a `{entity}` points at")),
+                ActionWho::Field { entity, .. } => {
+                    Some(format!("the caller a `{entity}` points at"))
+                }
                 ActionWho::Role { membership, .. } => memberships
                     .iter()
                     .find(|m| m.entity == *membership && m.scope.is_some())

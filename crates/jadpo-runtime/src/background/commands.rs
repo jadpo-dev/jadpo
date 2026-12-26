@@ -32,7 +32,8 @@ use crate::{Ctx, Executor, Failure, SqlType, SqlValue, StoreError};
 pub(crate) const LOG_SENDING: &str = "INSERT INTO \"jadpo_matter_log\" (\"id\", \"fabric_id\", \"device_id\", \"node_id\", \"endpoint\", \"cluster\", \"command\", \"fields\", \"principal\", \"trace\", \"action\", \"request_id\", \"outcome\", \"sent_at\", \"answered_at\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)";
 
 /// How it ended, once it did.
-pub(crate) const LOG_OUTCOME: &str = "UPDATE \"jadpo_matter_log\" SET \"outcome\" = $2, \"answered_at\" = $3 WHERE \"id\" = $1";
+pub(crate) const LOG_OUTCOME: &str =
+    "UPDATE \"jadpo_matter_log\" SET \"outcome\" = $2, \"answered_at\" = $3 WHERE \"id\" = $1";
 
 /// The device a call names, by its id: its node id and record.
 const DEVICE: &str = "SELECT \"node_id\", \"record\", \"certificate\" IS NULL FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired'";
@@ -45,7 +46,7 @@ pub(crate) enum Ended {
     Broke(RuleKey),
     /// What the runtime raises in its place: `not_permitted`,
     /// `rate_limited`, `outcome_unknown`.
-    Failed(Failure),
+    Failed(Box<Failure>),
     Store(StoreError),
     Defect(String),
     /// Called while the action's transaction was open.
@@ -59,7 +60,10 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
         return Ended::Defect("a Matter call with no program".into());
     };
     let Some(cluster) = call.model() else {
-        return Ended::Defect(format!("a call to `{}`, a cluster Jadpo doesn't know", call.cluster));
+        return Ended::Defect(format!(
+            "a call to `{}`, a cluster Jadpo doesn't know",
+            call.cluster
+        ));
     };
     if call.changes() && ctx.running_read_only() {
         return Ended::Defect(crate::boundary::READ_ONLY_CHANGE.into());
@@ -104,7 +108,7 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
         };
         match permitted(ctx, store, gated, id).await {
             Ok(true) => {}
-            Ok(false) => return Ended::Failed(crate::not_permitted()),
+            Ok(false) => return Ended::Failed(Box::new(crate::not_permitted())),
             Err(error) => return Ended::Store(error),
         }
     }
@@ -121,27 +125,37 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
         let entry = Entry::of(ctx, executor, &held, &device, node, number, call, &given);
         // Past the device's rate limit: kept, and never sent.
         if !admitted(&held, &device, now) {
-            let kept = entry.keep(ctx, &held.store, matter::OUTCOME_RATE_LIMITED, now).await;
+            let kept = entry
+                .keep(ctx, &held.store, matter::OUTCOME_RATE_LIMITED, now)
+                .await;
             if let Err(error) = kept {
                 return Ended::Store(error);
             }
             recorded(ctx, executor, &held, &entry, matter::OUTCOME_RATE_LIMITED).await;
-            return Ended::Failed(rate_limited());
+            return Ended::Failed(Box::new(rate_limited()));
         }
-        if let Err(error) = entry.keep(ctx, &held.store, matter::OUTCOME_SENDING, now).await {
+        if let Err(error) = entry
+            .keep(ctx, &held.store, matter::OUTCOME_SENDING, now)
+            .await
+        {
             return Ended::Store(error);
         }
         Some(entry)
     } else {
         None
     };
-    let answered = send(ctx, site, &held, (node, simulated), ask, &given, &args[0]).await;
+    let Some(endpoint) = args.first() else {
+        return Ended::Defect("a cluster call with no endpoint".into());
+    };
+    let answered = send(ctx, site, &held, (node, simulated), ask, &given, endpoint).await;
     // A lost answer: a command safe to repeat surely changed nothing it
     // wouldn't change again, so it is `unreachable` and sent again as any
     // call that is (a delivery's retry); another may have acted, and is
     // `outcome_unknown` (area 11, "Commands that are safe to send again").
     let answered = match answered {
-        Sent::Answered(Answered::Lost) if call.repeatable() => Sent::Answered(Answered::Unreachable),
+        Sent::Answered(Answered::Lost) if call.repeatable() => {
+            Sent::Answered(Answered::Unreachable)
+        }
         other => other,
     };
     let outcome = match &answered {
@@ -178,7 +192,7 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
         }
         Sent::Answered(Answered::Status(_)) => Ended::Broke(RuleKey::Refused),
         Sent::Answered(Answered::Unreachable) => Ended::Broke(RuleKey::Unreachable),
-        Sent::Answered(Answered::Lost) => Ended::Failed(crate::outcome_unknown()),
+        Sent::Answered(Answered::Lost) => Ended::Failed(Box::new(crate::outcome_unknown())),
         Sent::Broke(rule) => Ended::Broke(rule),
     }
 }
@@ -241,7 +255,11 @@ async fn find(
 fn has_cluster(record: &Json, number: u16, snake: &str) -> bool {
     record["endpoints"].as_array().is_some_and(|endpoints| {
         endpoints.iter().any(|endpoint| {
-            endpoint["endpoint"]["number"].as_u64() == Some(u64::from(number))
+            endpoint
+                .get("endpoint")
+                .and_then(|endpoint| endpoint.get("number"))
+                .and_then(Json::as_u64)
+                == Some(u64::from(number))
                 && endpoint["clusters"]
                     .as_array()
                     .is_some_and(|clusters| clusters.iter().any(|cluster| cluster == snake))
@@ -256,12 +274,9 @@ async fn permitted(
     gated: &jadpo_std::policy::Gated,
     id: [u8; 16],
 ) -> Result<bool, StoreError> {
-    let Some((sql, params)) = crate::http::identity::policed(
-        ctx,
-        "SELECT 1",
-        Some(gated),
-        vec![SqlValue::Uuid(id)],
-    ) else {
+    let Some((sql, params)) =
+        crate::http::identity::policed(ctx, "SELECT 1", Some(gated), vec![SqlValue::Uuid(id)])
+    else {
         return Ok(false);
     };
     let Some(database) = ctx.host().database(store) else {
@@ -309,9 +324,9 @@ fn asked(
             cluster: cluster.id,
         }),
         CallKind::Write(name) => {
-            let attribute = cluster
-                .attribute(name)
-                .ok_or_else(|| Unsendable::Defect(format!("an attribute `{name}` Jadpo doesn't know")))?;
+            let attribute = cluster.attribute(name).ok_or_else(|| {
+                Unsendable::Defect(format!("an attribute `{name}` Jadpo doesn't know"))
+            })?;
             let value = given.first().map_or(&Value::None, |(_, value)| value);
             let value = encode(value, &attribute.value, attribute.nullable, cluster)
                 .ok_or(Unsendable::Value)?;
@@ -323,12 +338,13 @@ fn asked(
             })
         }
         CallKind::Command(name) => {
-            let command = cluster
-                .command(name)
-                .ok_or_else(|| Unsendable::Defect(format!("a command `{name}` Jadpo doesn't know")))?;
+            let command = cluster.command(name).ok_or_else(|| {
+                Unsendable::Defect(format!("a command `{name}` Jadpo doesn't know"))
+            })?;
             let mut fields = Vec::new();
             for field in command.fields {
-                let tag = u8::try_from(field.id).map_err(|_| Unsendable::Defect("a field's tag past 255".into()))?;
+                let tag = u8::try_from(field.id)
+                    .map_err(|_| Unsendable::Defect("a field's tag past 255".into()))?;
                 match given.iter().find(|(known, _)| known == field.name) {
                     Some((_, value)) => {
                         if matches!(value, Value::None) && field.optional && !field.nullable {
@@ -433,9 +449,12 @@ async fn faked(
         Answer::Value(value) if matches!(call.kind, CallKind::Read) => Sent::Read(value),
         Answer::Value(_) => Sent::Answered(Answered::Done),
         Answer::Failed(code) => match RuleKey::from_word(&code) {
-            Some(rule @ (RuleKey::Unreachable | RuleKey::Unsupported | RuleKey::Refused | RuleKey::DeviceGone)) => {
-                Sent::Broke(rule)
-            }
+            Some(
+                rule @ (RuleKey::Unreachable
+                | RuleKey::Unsupported
+                | RuleKey::Refused
+                | RuleKey::DeviceGone),
+            ) => Sent::Broke(rule),
             _ => Sent::Answered(Answered::Unreachable),
         },
         Answer::Unknown | Answer::TimedOut => Sent::Answered(Answered::Lost),
@@ -502,8 +521,9 @@ fn request_value(
 /// process by fabric.
 fn admitted(held: &Held<'_>, device: &[u8; 16], now: i64) -> bool {
     use std::sync::OnceLock;
-    static WINDOWS: OnceLock<std::sync::Mutex<HashMap<String, std::sync::Arc<crate::fabric::Window>>>> =
-        OnceLock::new();
+    static WINDOWS: OnceLock<
+        std::sync::Mutex<HashMap<String, std::sync::Arc<crate::fabric::Window>>>,
+    > = OnceLock::new();
     let limit = held.plan.rate_limit;
     if let Some(window) = held.controller.window() {
         return window.take(device, now, limit);
@@ -579,9 +599,10 @@ impl Entry {
             cluster: call.model().map_or("", |cluster| cluster.snake),
             command,
             fields,
-            principal: ctx
-                .caller()
-                .map_or_else(|| matter::PRINCIPAL_SYSTEM.to_string(), |caller| caller.key.clone()),
+            principal: ctx.caller().map_or_else(
+                || matter::PRINCIPAL_SYSTEM.to_string(),
+                |caller| caller.key.clone(),
+            ),
             trace: ctx.trace().map(|trace| hex(&trace.trace_id)),
             action: action_name(ctx, executor),
             request_id: ctx.request_id().map(str::to_string),
@@ -789,7 +810,9 @@ pub fn encode(
     }
     match (of, value) {
         (model::Value::Bool, Value::Bool(flag)) => Some(Element::Bool(*flag)),
-        (model::Value::Int { min, .. }, Value::Int(number)) => Some(int_element(i128::from(*number), *min)),
+        (model::Value::Int { min, .. }, Value::Int(number)) => {
+            Some(int_element(i128::from(*number), *min))
+        }
         (model::Value::EndpointNumber, Value::Int(number)) => {
             Some(Element::Unsigned(u64::try_from(*number).ok()?))
         }
@@ -834,7 +857,8 @@ pub fn encode(
                             _ => return None,
                         }
                     } else {
-                        let (_, name) = values.iter().find(|(_, known)| *known == &*variant.name)?;
+                        let (_, name) =
+                            values.iter().find(|(_, known)| *known == &*variant.name)?;
                         model::Variant::Named(name)
                     };
                     match data.kind.encode_enum(variant)? {
@@ -850,7 +874,10 @@ pub fn encode(
                         match record.get(field.name) {
                             None | Some(Value::None) if field.optional => {}
                             Some(value) => {
-                                out.push((tag, encode(value, &field.value, field.nullable, cluster)?));
+                                out.push((
+                                    tag,
+                                    encode(value, &field.value, field.nullable, cluster)?,
+                                ));
                             }
                             None => return None,
                         }
@@ -872,7 +899,9 @@ pub fn encode(
                 };
                 if &*variant.name == "other" {
                     match variant.get("value") {
-                        Some(Value::Int(bit)) => map |= 1u64.checked_shl(u32::try_from(*bit).ok()?)?,
+                        Some(Value::Int(bit)) => {
+                            map |= 1u64.checked_shl(u32::try_from(*bit).ok()?)?
+                        }
                         _ => return None,
                     }
                 } else {
@@ -938,7 +967,11 @@ pub fn decode(element: &Element, of: &model::Value, cluster: &model::Cluster) ->
             match &data.kind {
                 model::DataKind::Enum { values, .. } => {
                     let variant = data.kind.decode_enum(model::Raw::Int(raw()?))?;
-                    Some(enum_value(&ty, values.iter().map(|(_, name)| *name), variant))
+                    Some(enum_value(
+                        &ty,
+                        values.iter().map(|(_, name)| *name),
+                        variant,
+                    ))
                 }
                 model::DataKind::Struct { fields } => {
                     let Element::Struct(given) = element else {
@@ -982,11 +1015,18 @@ pub fn decode(element: &Element, of: &model::Value, cluster: &model::Cluster) ->
 
 /// An enum's variant, among the variants `names` gives in order and
 /// `other` after them.
-fn enum_value<'a>(ty: &str, names: impl Iterator<Item = &'a str>, variant: model::Variant) -> Value {
+fn enum_value<'a>(
+    ty: &str,
+    names: impl Iterator<Item = &'a str>,
+    variant: model::Variant,
+) -> Value {
     let names: Vec<&str> = names.collect();
     match variant {
         model::Variant::Named(name) => {
-            let at = names.iter().position(|known| *known == name).unwrap_or(names.len());
+            let at = names
+                .iter()
+                .position(|known| *known == name)
+                .unwrap_or(names.len());
             Value::variant(ty, u32::try_from(at).unwrap_or(u32::MAX), name, Vec::new())
         }
         model::Variant::Other(raw) => Value::variant(
@@ -1018,7 +1058,9 @@ fn typed(typed: model::Typed) -> Option<Value> {
             };
             Value::Quantity(Quantity { kind, amount })
         }
-        model::Typed::Percentage { mantissa, scale } => Value::Percentage(Decimal::new(mantissa, scale)),
+        model::Typed::Percentage { mantissa, scale } => {
+            Value::Percentage(Decimal::new(mantissa, scale))
+        }
         model::Typed::Duration { millis } => Value::Duration(i64::try_from(millis).ok()?),
         model::Typed::Instant { millis } => Value::Instant(i64::try_from(millis).ok()?),
     })
@@ -1117,7 +1159,6 @@ fn least(cluster: &model::Cluster, of: &model::Value) -> Option<Value> {
     }
 }
 
-
 /// Deletes the command log's entries older than the connection's `audit:
 /// { retention: }`, a year when it doesn't say (area 11, "Every command is
 /// kept"), a thousand at a time on each tick: every instance's deletion,
@@ -1141,7 +1182,11 @@ pub(crate) async fn sweep(
     };
     let kept = plan
         .retention
-        .and_then(|at| executor.started().and_then(|started| started.setting(at).cloned()))
+        .and_then(|at| {
+            executor
+                .started()
+                .and_then(|started| started.setting(at).cloned())
+        })
         .and_then(|value| match value {
             Value::Duration(millis) => Some(millis),
             _ => None,

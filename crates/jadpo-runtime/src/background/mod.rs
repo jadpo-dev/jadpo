@@ -5,9 +5,8 @@
 pub mod batches;
 pub mod breaker;
 pub mod brokers;
-pub mod commands;
-pub(crate) mod simulated;
 pub mod budget;
+pub mod commands;
 pub mod deliveries;
 pub mod devices;
 pub mod fabric;
@@ -18,6 +17,7 @@ pub mod polls;
 pub mod publishing;
 pub mod receiving;
 pub mod schedules;
+pub(crate) mod simulated;
 pub mod sockets;
 pub mod steps;
 pub mod unfinished;

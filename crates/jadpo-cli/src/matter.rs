@@ -142,7 +142,8 @@ pub fn matter(call: &Call) -> Reply {
         }
         None => Reply::failed(arguments(
             "`jadpo matter` needs something to do".to_string(),
-            "It makes a fabric's keys, `fabric new`, and shows the running app's, `fabric show`.".to_string(),
+            "It makes a fabric's keys, `fabric new`, and shows the running app's, `fabric show`."
+                .to_string(),
             "Run `jadpo matter fabric new <setting> --root-key <file>` to make one".to_string(),
         )),
     }

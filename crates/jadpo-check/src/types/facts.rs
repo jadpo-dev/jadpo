@@ -181,10 +181,9 @@ pub fn fact_of(node: &Node) -> Option<Fact> {
             Callee::Webhooks { entity, op } => Fact::Webhooks(entity.name().to_string(), *op),
             Callee::Batch(op @ (BatchOp::Status | BatchOp::Cancel)) => Fact::Runs(*op),
             Callee::ChannelSend { channel } => Fact::Sends(channel.clone()),
-            Callee::MatterCall { call, .. } if call.changes() => match &call.subject {
-                Some(entity) => Fact::Commands(entity.clone(), call.operation()),
-                None => return None,
-            },
+            Callee::MatterCall { call, .. } if call.changes() => {
+                Fact::Commands(call.subject.clone()?, call.operation())
+            }
             _ => return None,
         },
         Expr::Write {

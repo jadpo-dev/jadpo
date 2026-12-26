@@ -337,7 +337,9 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
         }
         entry.set_some("fixed", policy.fixed.clone());
         if !endpoints.is_empty() {
-            let sent: Vec<String> = sent.map(|s| s.iter().cloned().collect()).unwrap_or_default();
+            let sent: Vec<String> = sent
+                .map(|s| s.iter().cloned().collect())
+                .unwrap_or_default();
             entry.set("commands", sent);
         }
         if let Some(audit) = audit {

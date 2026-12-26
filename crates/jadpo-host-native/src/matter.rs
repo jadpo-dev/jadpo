@@ -610,7 +610,10 @@ fn answer(stream: std::os::unix::net::UnixStream, fabric: &MatterFabric) {
                 .get("device")
                 .and_then(Value::as_str)
                 .map(str::to_string),
-            by: request.get("by").and_then(Value::as_str).map(str::to_string),
+            by: request
+                .get("by")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         },
         Some("simulate") => {
             if !fabric.simulates.load(std::sync::atomic::Ordering::SeqCst) {
@@ -731,6 +734,97 @@ pub fn now_unix() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
+/// A cluster call, as the controller asks it (chunk MT5).
+fn asking(ask: jadpo_std::matter::Ask) -> jadpo_matter::Asking {
+    use jadpo_std::matter::Ask;
+    match ask {
+        Ask::Invoke {
+            endpoint,
+            cluster,
+            command,
+            fields,
+        } => jadpo_matter::Asking::Invoke {
+            endpoint,
+            cluster,
+            command,
+            fields: fields
+                .into_iter()
+                .map(|(tag, value)| (tag, tlv(value)))
+                .collect(),
+        },
+        Ask::Write {
+            endpoint,
+            cluster,
+            attribute,
+            value,
+        } => jadpo_matter::Asking::Write {
+            endpoint,
+            cluster,
+            attribute,
+            value: tlv(value),
+        },
+        Ask::Read { endpoint, cluster } => jadpo_matter::Asking::Read { endpoint, cluster },
+    }
+}
+
+fn tlv(element: jadpo_std::matter::Element) -> jadpo_matter::Tlv {
+    use jadpo_matter::Tlv;
+    use jadpo_std::matter::Element;
+    match element {
+        Element::Null => Tlv::Null,
+        Element::Bool(flag) => Tlv::Bool(flag),
+        Element::Signed(number) => Tlv::Signed(number),
+        Element::Unsigned(number) => Tlv::Unsigned(number),
+        Element::Float(number) => Tlv::Float(number),
+        Element::Text(text) => Tlv::Text(text),
+        Element::Bytes(bytes) => Tlv::Bytes(bytes),
+        Element::Struct(fields) => Tlv::Struct(
+            fields
+                .into_iter()
+                .map(|(tag, value)| (tag, tlv(value)))
+                .collect(),
+        ),
+        Element::List(items) => Tlv::List(items.into_iter().map(tlv).collect()),
+    }
+}
+
+fn element(tlv: jadpo_matter::Tlv) -> jadpo_std::matter::Element {
+    use jadpo_matter::Tlv;
+    use jadpo_std::matter::Element;
+    match tlv {
+        Tlv::Null => Element::Null,
+        Tlv::Bool(flag) => Element::Bool(flag),
+        Tlv::Signed(number) => Element::Signed(number),
+        Tlv::Unsigned(number) => Element::Unsigned(number),
+        Tlv::Float(number) => Element::Float(number),
+        Tlv::Text(text) => Element::Text(text),
+        Tlv::Bytes(bytes) => Element::Bytes(bytes),
+        Tlv::Struct(fields) => Element::Struct(
+            fields
+                .into_iter()
+                .map(|(tag, value)| (tag, element(value)))
+                .collect(),
+        ),
+        Tlv::List(items) => Element::List(items.into_iter().map(element).collect()),
+    }
+}
+
+fn answered(answered: jadpo_matter::Answered) -> jadpo_std::matter::Answered {
+    use jadpo_std::matter::Answered as Ended;
+    match answered {
+        jadpo_matter::Answered::Done => Ended::Done,
+        jadpo_matter::Answered::Attributes(attributes) => Ended::Attributes(
+            attributes
+                .into_iter()
+                .map(|(id, value)| (id, element(value)))
+                .collect(),
+        ),
+        jadpo_matter::Answered::Status(code) => Ended::Status(code),
+        jadpo_matter::Answered::Unreachable => Ended::Unreachable,
+        jadpo_matter::Answered::Lost => Ended::Lost,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -783,90 +877,5 @@ mod tests {
         );
         let error = refused.unwrap_err().to_string();
         assert!(!error.contains("AAAA"), "the error repeats the setting");
-    }
-}
-
-/// A cluster call, as the controller asks it (chunk MT5).
-fn asking(ask: jadpo_std::matter::Ask) -> jadpo_matter::Asking {
-    use jadpo_std::matter::Ask;
-    match ask {
-        Ask::Invoke {
-            endpoint,
-            cluster,
-            command,
-            fields,
-        } => jadpo_matter::Asking::Invoke {
-            endpoint,
-            cluster,
-            command,
-            fields: fields.into_iter().map(|(tag, value)| (tag, tlv(value))).collect(),
-        },
-        Ask::Write {
-            endpoint,
-            cluster,
-            attribute,
-            value,
-        } => jadpo_matter::Asking::Write {
-            endpoint,
-            cluster,
-            attribute,
-            value: tlv(value),
-        },
-        Ask::Read { endpoint, cluster } => jadpo_matter::Asking::Read { endpoint, cluster },
-    }
-}
-
-fn tlv(element: jadpo_std::matter::Element) -> jadpo_matter::Tlv {
-    use jadpo_matter::Tlv;
-    use jadpo_std::matter::Element;
-    match element {
-        Element::Null => Tlv::Null,
-        Element::Bool(flag) => Tlv::Bool(flag),
-        Element::Signed(number) => Tlv::Signed(number),
-        Element::Unsigned(number) => Tlv::Unsigned(number),
-        Element::Float(number) => Tlv::Float(number),
-        Element::Text(text) => Tlv::Text(text),
-        Element::Bytes(bytes) => Tlv::Bytes(bytes),
-        Element::Struct(fields) => {
-            Tlv::Struct(fields.into_iter().map(|(tag, value)| (tag, tlv(value))).collect())
-        }
-        Element::List(items) => Tlv::List(items.into_iter().map(tlv).collect()),
-    }
-}
-
-fn element(tlv: jadpo_matter::Tlv) -> jadpo_std::matter::Element {
-    use jadpo_matter::Tlv;
-    use jadpo_std::matter::Element;
-    match tlv {
-        Tlv::Null => Element::Null,
-        Tlv::Bool(flag) => Element::Bool(flag),
-        Tlv::Signed(number) => Element::Signed(number),
-        Tlv::Unsigned(number) => Element::Unsigned(number),
-        Tlv::Float(number) => Element::Float(number),
-        Tlv::Text(text) => Element::Text(text),
-        Tlv::Bytes(bytes) => Element::Bytes(bytes),
-        Tlv::Struct(fields) => Element::Struct(
-            fields
-                .into_iter()
-                .map(|(tag, value)| (tag, element(value)))
-                .collect(),
-        ),
-        Tlv::List(items) => Element::List(items.into_iter().map(element).collect()),
-    }
-}
-
-fn answered(answered: jadpo_matter::Answered) -> jadpo_std::matter::Answered {
-    use jadpo_std::matter::Answered as Ended;
-    match answered {
-        jadpo_matter::Answered::Done => Ended::Done,
-        jadpo_matter::Answered::Attributes(attributes) => Ended::Attributes(
-            attributes
-                .into_iter()
-                .map(|(id, value)| (id, element(value)))
-                .collect(),
-        ),
-        jadpo_matter::Answered::Status(code) => Ended::Status(code),
-        jadpo_matter::Answered::Unreachable => Ended::Unreachable,
-        jadpo_matter::Answered::Lost => Ended::Lost,
     }
 }

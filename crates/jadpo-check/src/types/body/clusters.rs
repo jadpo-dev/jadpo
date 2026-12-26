@@ -183,8 +183,7 @@ impl Body<'_> {
             .position(|arg| arg.name().is_some())
             .is_some_and(|first| args.iter().skip(first).any(|arg| arg.name().is_none()));
         // What each kind takes after the endpoint.
-        let (in_order, by_name, required): (Vec<Ty>, Vec<(String, Ty)>, Vec<String>) = match &kind
-        {
+        let (in_order, by_name, required): (Vec<Ty>, Vec<(String, Ty)>, Vec<String>) = match &kind {
             Kind::Read => (Vec::new(), Vec::new(), Vec::new()),
             Kind::Write(attribute) => {
                 let state = format!("Matter.{}.State", cluster.name);

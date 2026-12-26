@@ -2318,8 +2318,8 @@ pub static COMMANDS: &[Command] = &[
                 command: "jadpo matter log --device 4c1e77a0 --since 2h",
             },
             Example {
-                description: "Add a simulated plug to jadpo dev's fabric",
-                command: "jadpo matter simulate on_off_plug_in_unit --label \"Desk plug\"",
+                description: "Add a simulated light to jadpo dev's fabric",
+                command: "jadpo matter simulate dimmable_light --label \"Hall light\"",
             },
         ],
         arguments_rule: &rule::CLI_MATTER_ARGUMENTS,

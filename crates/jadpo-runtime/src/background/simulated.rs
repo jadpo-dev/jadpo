@@ -34,7 +34,10 @@ pub(crate) fn answer(fabric: &str, node: i64, ask: &Ask) -> Answered {
         }
         | Ask::Read { endpoint, cluster } => (*endpoint, *cluster),
     };
-    let Some(model) = model::model::CLUSTERS.iter().find(|known| known.id == cluster) else {
+    let Some(model) = model::model::CLUSTERS
+        .iter()
+        .find(|known| known.id == cluster)
+    else {
         // Status 0xC3, unsupported cluster.
         return Answered::Status(0xC3);
     };
@@ -76,7 +79,10 @@ fn acted(
     state: &mut BTreeMap<u32, Element>,
 ) {
     let field = |name: &str| {
-        let command = cluster.commands.iter().find(|known| known.snake == command)?;
+        let command = cluster
+            .commands
+            .iter()
+            .find(|known| known.snake == command)?;
         let id = command.fields.iter().find(|known| known.name == name)?.id;
         fields
             .iter()

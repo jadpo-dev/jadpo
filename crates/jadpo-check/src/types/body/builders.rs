@@ -582,19 +582,17 @@ impl Body<'_> {
                     format!("`{written}` is missing `device_types:`"),
                 )
                 .at(head_span, "no device types")
-                .reason("A simulated device is made from its device types, an endpoint for each, as `make.Matter.Device { device_types: [Matter.DeviceType.on_off_plug_in_unit] }`.")
+                .reason("A simulated device is made from its device types, an endpoint for each, as `make.Matter.Device { device_types: [Matter.DeviceType.dimmable_light] }`.")
                 .next("Give it `device_types: [...]`"),
             );
         }
-        self.facts
-            .device_makes
-            .insert(
-                node_key(record.syntax()),
-                DeviceMake {
-                    connection,
-                    feature_clusters,
-                },
-            );
+        self.facts.device_makes.insert(
+            node_key(record.syntax()),
+            DeviceMake {
+                connection,
+                feature_clusters,
+            },
+        );
         Ty::Named(self.table.canonical(jadpo_std::matter::DEVICE))
     }
 
@@ -611,7 +609,7 @@ impl Body<'_> {
                     "`features:` isn't a list of clusters' features".to_string(),
                 )
                 .at(span, "not a list")
-                .reason("`features:` lists the optional features a simulated device has, each a cluster's, written out as `[Matter.Thermostat.Feature.heating, Matter.PowerSource.Feature.battery]`.")
+                .reason("`features:` lists the optional features a simulated device has, each a cluster's, written out as `[Matter.Thermostat.Feature.cooling, Matter.PowerSource.Feature.battery]`.")
                 .next("Write `features: [Matter.<Cluster>.Feature.<feature>]`"),
             );
             return clusters;
@@ -638,7 +636,7 @@ impl Body<'_> {
                         format!("`features:` lists a `{ty}`, which isn't a cluster's feature"),
                     )
                     .at(self.span(&item), "not a feature")
-                    .reason("Each of `features:` is the feature of a cluster Jadpo knows, as `Matter.Thermostat.Feature.heating`.")
+                    .reason("Each of `features:` is the feature of a cluster Jadpo knows, as `Matter.Thermostat.Feature.cooling`.")
                     .next("Name a feature as `Matter.<Cluster>.Feature.<feature>`"),
                 ),
             }

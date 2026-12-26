@@ -179,7 +179,7 @@ pub async fn matter_call(
             )),
             at,
         ),
-        Ended::Failed(failure) => Called::Failed(ctx.fail(failure, at)),
+        Ended::Failed(failure) => Called::Failed(ctx.fail(*failure, at)),
         Ended::Store(error) => Called::store(ctx, error, at),
         Ended::Defect(what) => Called::defect(ctx, &what, at),
         Ended::InTransaction => Called::fault(

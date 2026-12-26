@@ -216,12 +216,16 @@ fn entry_cells(entry: &Value, now: i64) -> Vec<Cell> {
     let sent = entry["sent_at"]
         .as_str()
         .and_then(jadpo_std::instant_millis)
-        .map_or_else(|| "–".to_string(), |at| sent_text(at, now));
+        .map_or_else(|| "–".to_string(), |at| shown_time(at, now));
     vec![
         Cell::muted(sent),
         Cell::text(by_cell_text(entry["principal"].as_str().unwrap_or("–"))),
         Cell::text(entry["action"].as_str().unwrap_or("–")),
-        Cell::text(entry["endpoint"].as_i64().map_or_else(|| "–".to_string(), |n| n.to_string())),
+        Cell::text(
+            entry["endpoint"]
+                .as_i64()
+                .map_or_else(|| "–".to_string(), |n| n.to_string()),
+        ),
         Cell::text(format!(
             "{}.{}",
             entry["cluster"].as_str().unwrap_or_default(),
@@ -240,7 +244,7 @@ fn by_cell_text(principal: &str) -> String {
 }
 
 /// `18:22:04` today, in UTC, else `2026-12-24 18:22`.
-fn sent_text(at: i64, now: i64) -> String {
+fn shown_time(at: i64, now: i64) -> String {
     let shown = jadpo_std::format_instant(at);
     let (date, time) = shown.split_once('T').unwrap_or((&shown, ""));
     let today = jadpo_std::format_instant(now);
@@ -311,7 +315,11 @@ pub fn follow(args: &MatterArgs, query: &Query, env: &Environment) -> u8 {
         first = false;
         if let Some(newest) = fresh
             .iter()
-            .filter_map(|entry| entry["sent_at"].as_str().and_then(jadpo_std::instant_millis))
+            .filter_map(|entry| {
+                entry["sent_at"]
+                    .as_str()
+                    .and_then(jadpo_std::instant_millis)
+            })
             .max()
         {
             since = since.max(newest);
@@ -340,7 +348,8 @@ pub fn simulate(call: &Call) -> Reply {
     let (Some(device_type), 2) = (call.arguments.get(1), call.arguments.len()) else {
         return Reply::failed(arguments(
             "`jadpo matter simulate` needs one device type".to_string(),
-            "It adds a simulated device of a `Matter.DeviceType`, such as `on_off_plug_in_unit`.".to_string(),
+            "It adds a simulated device of a `Matter.DeviceType`, such as `dimmable_light`."
+                .to_string(),
             "Run `jadpo matter simulate <device type>`".to_string(),
         ));
     };
@@ -398,5 +407,7 @@ fn simulated_screen(device: &Value, device_type: &str) -> Screen {
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
+        .map_or(0, |since| {
+            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+        })
 }

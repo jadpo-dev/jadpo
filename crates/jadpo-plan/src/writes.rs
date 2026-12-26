@@ -3170,7 +3170,10 @@ pub(crate) fn granting_entities(
 /// own: `table`, the person's, names nothing here (area 16, "The log").
 /// The store holding the Matter command log, when the app has a Matter
 /// connection (chunk MT5).
-pub(crate) fn store_holding_commands(db: &dyn jadpo_db::Db, project: jadpo_db::Project) -> Option<String> {
+pub(crate) fn store_holding_commands(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+) -> Option<String> {
     jadpo_check::data::migrations::migrations(db, project)
         .latest_schema()
         .stores

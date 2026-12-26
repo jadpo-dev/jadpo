@@ -464,8 +464,13 @@ impl Body<'_> {
         written: &str,
         span: jadpo_diag::Span,
     ) {
-        let Some(found) = self.cluster_call_named(connection, cluster, call, &span, &rule::SEMANTIC_FAKE_INVALID)
-        else {
+        let Some(found) = self.cluster_call_named(
+            connection,
+            cluster,
+            call,
+            &span,
+            &rule::SEMANTIC_FAKE_INVALID,
+        ) else {
             return;
         };
         let Some(Expr::ListExpr(answers)) = entry.value() else {
@@ -473,9 +478,13 @@ impl Body<'_> {
                 .value()
                 .map_or_else(|| span.clone(), |value| self.span(&value));
             self.out.push(
-                invalid(format!("`{written}`'s answers aren't a list"), at, "not a list")
-                    .reason("A fake's answers are a list, taken in order by the calls the test makes.")
-                    .next(format!("Write `{written}: [<answer>]`")),
+                invalid(
+                    format!("`{written}`'s answers aren't a list"),
+                    at,
+                    "not a list",
+                )
+                .reason("A fake's answers are a list, taken in order by the calls the test makes.")
+                .next(format!("Write `{written}: [<answer>]`")),
             );
             return;
         };
@@ -580,7 +589,13 @@ impl Body<'_> {
             );
             return Some(Ty::Error);
         }
-        let found = self.cluster_call_named(connection, cluster, call, &span, &rule::SEMANTIC_UNKNOWN_NAME)?;
+        let found = self.cluster_call_named(
+            connection,
+            cluster,
+            call,
+            &span,
+            &rule::SEMANTIC_UNKNOWN_NAME,
+        )?;
         let jadpo_std::matter::CallKind::Command(command) = &found.kind else {
             self.out.push(
                 Diagnostic::new(
@@ -616,7 +631,9 @@ impl Body<'_> {
         let Some(known) = super::clusters::cluster_named(cluster) else {
             let near = nearest(
                 cluster,
-                jadpo_std::matter::model::CLUSTERS.iter().map(|known| known.snake),
+                jadpo_std::matter::model::CLUSTERS
+                    .iter()
+                    .map(|known| known.snake),
             );
             let mut problem = Diagnostic::new(
                 reported,

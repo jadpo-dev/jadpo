@@ -391,7 +391,10 @@ impl Reading<'_, '_> {
         let mut within = None;
         let mut fine = option.block().is_some();
         for (name, member) in tree::members(option.block()) {
-            match (name_text(&name).as_deref(), member.value().as_ref().map(Const::from_expr)) {
+            match (
+                name_text(&name).as_deref(),
+                member.value().as_ref().map(Const::from_expr),
+            ) {
                 (Some("commands"), _) => {
                     commands = crate::connections::whole(&member);
                     fine &= commands.is_some();

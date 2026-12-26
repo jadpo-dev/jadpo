@@ -158,11 +158,7 @@ pub fn ask(
 }
 
 /// The one answer to `request`; `Err` the refusal when it is refused.
-pub(crate) fn answer(
-    app: &App,
-    command: &str,
-    request: &Value,
-) -> Result<Value, Box<Diagnostic>> {
+pub(crate) fn answer(app: &App, command: &str, request: &Value) -> Result<Value, Box<Diagnostic>> {
     let mut answer = Value::Null;
     ask(app, command, request, &mut |value| {
         answer = value;
@@ -533,8 +529,12 @@ pub struct MatterArgs {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Doing {
-    Pair { label: Option<String> },
-    Forget { device: String },
+    Pair {
+        label: Option<String>,
+    },
+    Forget {
+        device: String,
+    },
     /// `jadpo matter log --follow`.
     Follow(crate::matter_log::Query),
 }

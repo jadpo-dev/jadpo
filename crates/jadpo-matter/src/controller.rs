@@ -1868,7 +1868,7 @@ impl<C: Crypto> Node<'_, C> {
     /// device's in the order asked, until the controller stops.
     async fn asks(&self) -> Result<(), Error> {
         let queue = Queue::new();
-        let intake = async {
+        let taking = async {
             while let Ok(ask) = self.lines.asks.recv().await {
                 queue.waiting.borrow_mut().push_back(ask);
                 let _ = queue.wake.0.try_send(());
@@ -1905,7 +1905,7 @@ impl<C: Crypto> Node<'_, C> {
             futures_lite::future::zip(worker(), worker()),
             futures_lite::future::zip(worker(), worker()),
         );
-        let _ = futures_lite::future::zip(intake, workers).await;
+        let _ = futures_lite::future::zip(taking, workers).await;
         Ok(())
     }
 

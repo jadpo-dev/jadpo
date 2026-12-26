@@ -275,7 +275,11 @@ impl Device {
     }
 
     /// The fabrics it holds once they settle to what `wanted` accepts.
-    pub(super) fn fabrics_until(&self, wanted: impl Fn(&[Value]) -> bool, within: Duration) -> Vec<Value> {
+    pub(super) fn fabrics_until(
+        &self,
+        wanted: impl Fn(&[Value]) -> bool,
+        within: Duration,
+    ) -> Vec<Value> {
         let deadline = Instant::now() + within;
         let mut last = Vec::new();
         loop {

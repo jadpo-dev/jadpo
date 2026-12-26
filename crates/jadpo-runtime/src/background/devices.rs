@@ -294,7 +294,9 @@ async fn made(
         ));
     };
     let report = simulated(args).ok_or_else(|| {
-        Stop::Defect("`make.Matter.Device` given what isn't a device type, cluster or feature".into())
+        Stop::Defect(
+            "`make.Matter.Device` given what isn't a device type, cluster or feature".into(),
+        )
     })?;
     let label = match args.get(3) {
         Some(Value::Text(text)) => Some(text.to_string()),
@@ -328,9 +330,14 @@ async fn kept_simulated(
     let before = ctx.take_deferred();
     let written = async {
         transaction
-            .execute(SIMULATED_FABRIC, &[fabric.clone(), crate::outbox::micros(now)])
+            .execute(
+                SIMULATED_FABRIC,
+                &[fabric.clone(), crate::outbox::micros(now)],
+            )
             .await?;
-        let rows = transaction.query(NEXT_NODE, &[fabric.clone()]).await?;
+        let rows = transaction
+            .query(NEXT_NODE, std::slice::from_ref(&fabric))
+            .await?;
         let Some(node) = rows.first().and_then(|row| int(row.first())) else {
             return Err(StoreError::Fault(
                 "the fabric has no row to take a node id from".into(),
@@ -443,7 +450,12 @@ fn report_of(
     clusters: &[String],
     features: &[(String, String)],
 ) -> Option<Report> {
-    let cluster_id = |pascal: &str| model::CLUSTERS.iter().find(|c| c.name == pascal).map(|c| c.id);
+    let cluster_id = |pascal: &str| {
+        model::CLUSTERS
+            .iter()
+            .find(|c| c.name == pascal)
+            .map(|c| c.id)
+    };
     let mut endpoints: Vec<ReportEndpoint> = Vec::new();
     for (number, name) in (1u16..).zip(types) {
         let ty = jadpo_std::matter::data::device_type(name)?;
@@ -1502,7 +1514,9 @@ async fn logged(
                 SqlValue::Text(held.fabric_id.clone()),
                 crate::outbox::micros(since),
                 device.map_or(SqlValue::Null(SqlType::Uuid), SqlValue::Uuid),
-                by.map_or(SqlValue::Null(SqlType::Text), |by| SqlValue::Text(by.to_string())),
+                by.map_or(SqlValue::Null(SqlType::Text), |by| {
+                    SqlValue::Text(by.to_string())
+                }),
             ],
         )
         .await?;
@@ -1910,7 +1924,6 @@ pub(crate) fn json_text(value: Option<&SqlValue>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     fn report() -> Report {
         Report {
