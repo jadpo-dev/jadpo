@@ -1,0 +1,7 @@
+/// What a person typed to pair a device.
+type DevicePairing = Input {
+    /// The pairing code the device or its app shows.
+    code: Matter.SetupCode
+    /// What to call it.
+    label: Matter.DeviceLabel?
+}

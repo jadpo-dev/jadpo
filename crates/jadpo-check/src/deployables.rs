@@ -1152,6 +1152,10 @@ fn reach(
                     connection: through,
                     ..
                 }
+                | Callee::MatterCall {
+                    connection: through,
+                    ..
+                }
                 | Callee::Pdf {
                     connection: through,
                 } => connection(&mut out, through, Via::Callable(key.clone())),

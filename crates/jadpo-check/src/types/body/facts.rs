@@ -78,6 +78,10 @@ pub(crate) enum Reach {
     /// `home.devices.pair`, `get`, `list` or `remove` on the Matter
     /// connection it names (area 11; chunk MT3).
     Devices(String, jadpo_std::matter::DevicesOp),
+    /// `home.<cluster>.<command>`, `write_<attribute>` or `read` on the
+    /// Matter connection it names (area 11, "Commands, reads and writes";
+    /// chunk MT5).
+    Cluster(String, Box<jadpo_std::matter::ClusterCall>),
     /// `connection.resource.operation(input)` (area 11, "Calling"; chunk
     /// 7.2c): the connection, the operation (`bookings.create`) and the
     /// package failures it answers with.
@@ -306,6 +310,8 @@ pub(crate) struct Facts {
     /// Each `make.Matter.<Cluster>.State { ... }`, by its record (area 19,
     /// "Matter types"; chunk MT4).
     pub state_makes: BTreeMap<NodeKey, super::builders::StateMake>,
+    /// Each `make.Matter.Device { ... }` in a test (chunk MT5).
+    pub device_makes: BTreeMap<NodeKey, super::builders::DeviceMake>,
     /// Each `assert emitted Event { ... }`'s record, with the event's type
     /// (area 13).
     pub emitted: BTreeMap<NodeKey, String>,

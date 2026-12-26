@@ -1,0 +1,7 @@
+/// What a metering plug measures.
+type MeterView = Output {
+    /// What it draws now.
+    power: Power?
+    /// What it has drawn.
+    energy: Energy?
+}

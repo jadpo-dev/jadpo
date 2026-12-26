@@ -1,0 +1,15 @@
+/// A lamp, and the part of a Matter device that switches it.
+entity Lamp {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+    /// Whether anyone may switch it.
+    shared: Bool
+
+    policy: {
+        read: [Access.public, Access.system]
+        create: [Access.public]
+        update: [Access.public(when: shared == true), Access.system]
+    }
+}

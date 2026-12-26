@@ -1,0 +1,479 @@
+//! Commands, reads and writes to Matter devices (area 11, "Commands, reads
+//! and writes" and "Matter in development and tests"; area 9, "Commands to
+//! a Matter device"; area 14, `jadpo matter log` and `simulate`; chunk
+//! MT5), on `jadpo dev` against the test rig's virtual devices and a
+//! simulated one. The app in `fixtures/matter-commands` keeps lamps, each
+//! the endpoint of a paired device, that a caller may switch when the lamp
+//! is shared, and reads and sets thermostats, a radiator valve and a
+//! metering plug through their device ids.
+//!
+//! A shared lamp's plug is switched and an unshared one's is refused with
+//! nothing sent; the metering plug's power and energy read as a `Power`
+//! and an `Energy`; the thermostat's heating setpoint and system mode are
+//! written and its away preset made active; the valve's setpoint and child
+//! lock are written and its battery read as a `Percentage`. A toggle whose
+//! answer is lost parks its delivery, while an `on` whose answer is lost
+//! is sent again; the eleventh command in a second is `rate_limited` and
+//! unsent; and every command sent has its entry in the log, which `jadpo
+//! matter log` lists.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::http::Dev;
+use crate::matter_devices::{Device, events, holding, jadpo, labelled, of_pairing};
+
+/// The app at a fresh folder called `name`, its migration written and a
+/// fabric made for it.
+fn project(name: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("matter-mt5-{name}"));
+    let _ = fs::remove_dir_all(&root);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/matter-commands");
+    copy(&fixture, &root);
+    let migrated = jadpo(&root, &["migrate", "new", "initial"], false);
+    assert_eq!(migrated.code, 0, "{}{}", migrated.stdout, migrated.stderr);
+    fs::create_dir_all(root.join("keys")).expect("keys");
+    let made = jadpo(
+        &root,
+        &[
+            "matter",
+            "fabric",
+            "new",
+            "home_fabric",
+            "--root-key",
+            "keys/root.pem",
+        ],
+        false,
+    );
+    assert_eq!(made.code, 0, "{}{}", made.stdout, made.stderr);
+    root
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("a folder");
+    for entry in fs::read_dir(from).expect("the fixture") {
+        let entry = entry.expect("an entry");
+        let path = entry.path();
+        let target = to.join(entry.file_name());
+        if path.is_dir() {
+            copy(&path, &target);
+        } else {
+            fs::copy(&path, &target).expect("a copy");
+        }
+    }
+}
+
+fn post(dev: &Dev, path: &str, body: &Value) -> crate::http::Reply {
+    dev.send(
+        "POST",
+        path,
+        &[("content-type", "application/json")],
+        &body.to_string(),
+    )
+}
+
+/// Pairs `device` through the app's route, as `label`: its pairing's id.
+fn pair(dev: &Dev, device: &Device, label: &str) -> String {
+    let started = post(
+        dev,
+        "/lamps/devices",
+        &json!({"code": device.manual_code(), "label": label}),
+    );
+    assert_eq!(started.status, 202, "{}\n{}", started.text(), dev.log());
+    started.json()["pairing"]
+        .as_str()
+        .expect("a pairing id")
+        .to_string()
+}
+
+/// Adds a lamp switched by `device_id`'s first endpoint: its id.
+fn lamp(dev: &Dev, device_id: &str, shared: bool) -> String {
+    let added = post(
+        dev,
+        "/lamps",
+        &json!({"device_id": device_id, "shared": shared}),
+    );
+    assert_eq!(added.status, 201, "{}\n{}", added.text(), dev.log());
+    added.json()["id"].as_str().expect("an id").to_string()
+}
+
+/// The log's outcomes for `device_id`, oldest first.
+fn outcomes(url: &str, device_id: &str) -> Vec<(String, String)> {
+    crate::deployable::rows(
+        url,
+        &format!(
+            "SELECT \"command\", \"outcome\" FROM \"jadpo_matter_log\" WHERE \"device_id\" = '{device_id}' ORDER BY \"sent_at\", \"id\""
+        ),
+    )
+    .into_iter()
+    .map(|row| (row[0].clone(), row[1].clone()))
+    .collect()
+}
+
+/// A temperature as JSON gives it, in kelvin, and `celsius` in kelvin.
+fn kelvin(value: &Value) -> f64 {
+    assert_eq!(value["unit"], "kelvin", "{value}");
+    value["value"]
+        .as_str()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or_else(|| panic!("a temperature: {value}"))
+}
+
+fn celsius(degrees: &str) -> Value {
+    json!({"value": degrees, "unit": "degC"})
+}
+
+fn same(kelvin: f64, celsius: f64) -> bool {
+    (kelvin - (celsius + 273.15)).abs() < 0.001
+}
+
+/// The status of the one delivery to `subscriber`, once `wanted` accepts
+/// it, within `within`.
+fn delivery(url: &str, subscriber: &str, wanted: &str, within: Duration) -> String {
+    let deadline = Instant::now() + within;
+    loop {
+        let rows = crate::deployable::rows(
+            url,
+            &format!(
+                "SELECT \"status\" FROM \"jadpo_deliveries\" WHERE \"subscriber\" LIKE '%{subscriber}' ORDER BY \"last_tried_at\" DESC NULLS LAST"
+            ),
+        );
+        let status = rows.first().map(|row| row[0].clone()).unwrap_or_default();
+        if status == wanted || Instant::now() >= deadline {
+            return status;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// The rig's plug, metering plug, thermostat and radiator valve, each
+/// commanded through the app on `jadpo dev`.
+#[test]
+fn commands_reads_and_writes_reach_the_rigs_virtual_devices() {
+    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+        return;
+    }
+    let root = project("rig");
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let dev = holding(&root, &url);
+
+    let kinds = ["plug", "metering_plug", "thermostat", "radiator_valve"];
+    let mut devices: Vec<Device> = kinds.iter().map(|kind| Device::start(kind, &[])).collect();
+    let pairings: Vec<String> = kinds
+        .iter()
+        .zip(&devices)
+        .map(|(kind, device)| pair(&dev, device, kind))
+        .collect();
+    let added = events(&url, "DeviceAdded", kinds.len(), Duration::from_secs(600));
+    let id = |at: usize| {
+        of_pairing(&added, &pairings[at])["device"]["id"]
+            .as_str()
+            .expect("a device id")
+            .to_string()
+    };
+    let (plug, metering, thermostat, valve) = (id(0), id(1), id(2), id(3));
+    for device in &devices {
+        device.fabrics_until(labelled, Duration::from_secs(10));
+    }
+
+    // A shared lamp is switched; an unshared one is refused, nothing sent.
+    let shared = lamp(&dev, &plug, true);
+    let unshared = lamp(&dev, &metering, false);
+    let on = dev.send("POST", &format!("/lamps/{shared}/on"), &[], "");
+    assert_eq!(on.status, 204, "{}\n{}", on.text(), dev.log());
+    let refused = dev.send("POST", &format!("/lamps/{unshared}/on"), &[], "");
+    assert_eq!(refused.status, 403, "{}", refused.text());
+    assert_eq!(
+        refused.json()["error"]["code"],
+        "not_permitted",
+        "{}",
+        refused.text()
+    );
+    assert_eq!(outcomes(&url, &metering), []);
+
+    // The metering plug's power and energy, as a `Power` and an `Energy`.
+    let meter = dev.send("GET", &format!("/heating/meter/{metering}"), &[], "");
+    assert_eq!(meter.status, 200, "{}\n{}", meter.text(), dev.log());
+    let read = meter.json();
+    assert_eq!(read["power"]["unit"], "W", "{read}");
+    assert_eq!(read["energy"]["unit"], "J", "{read}");
+
+    // The thermostat: its heating setpoint, its mode, and its away preset.
+    let set = post(
+        &dev,
+        "/heating/setpoint",
+        &json!({"device_id": thermostat, "setpoint": celsius("19")}),
+    );
+    assert_eq!(set.status, 204, "{}\n{}", set.text(), dev.log());
+    let mode = dev.send("POST", &format!("/heating/heat-only/{thermostat}"), &[], "");
+    assert_eq!(mode.status, 204, "{}\n{}", mode.text(), dev.log());
+    let shown = dev.send("GET", &format!("/heating/thermostat/{thermostat}"), &[], "");
+    assert_eq!(shown.status, 200, "{}\n{}", shown.text(), dev.log());
+    assert!(
+        same(kelvin(&shown.json()["heating_setpoint"]), 19.0),
+        "{}",
+        shown.text()
+    );
+    assert_eq!(shown.json()["system_mode"], "heat", "{}", shown.text());
+    let away = dev.send("POST", &format!("/heating/away/{thermostat}"), &[], "");
+    assert_eq!(away.status, 204, "{}\n{}", away.text(), dev.log());
+    let shown = dev.send("GET", &format!("/heating/thermostat/{thermostat}"), &[], "");
+    assert_eq!(shown.json()["preset"], "unoccupied", "{}", shown.text());
+
+    // The radiator valve: its setpoint, its child lock and its battery.
+    let set = post(
+        &dev,
+        "/heating/setpoint",
+        &json!({"device_id": valve, "setpoint": celsius("20.5")}),
+    );
+    assert_eq!(set.status, 204, "{}\n{}", set.text(), dev.log());
+    let locked = dev.send("POST", &format!("/heating/lock/{valve}"), &[], "");
+    assert_eq!(locked.status, 204, "{}\n{}", locked.text(), dev.log());
+    let shown = dev.send("GET", &format!("/heating/valve/{valve}"), &[], "");
+    assert_eq!(shown.status, 200, "{}\n{}", shown.text(), dev.log());
+    assert!(
+        same(kelvin(&shown.json()["heating_setpoint"]), 20.5),
+        "{}",
+        shown.text()
+    );
+    assert_eq!(shown.json()["locked"], true, "{}", shown.text());
+    assert_eq!(shown.json()["battery"], "80%", "{}", shown.text());
+
+    // A toggle whose answer is lost parks its delivery `outcome_unknown`.
+    devices[0].lose(1);
+    let asked = dev.send("POST", &format!("/lamps/{shared}/toggle-later"), &[], "");
+    assert_eq!(asked.status, 204, "{}", asked.text());
+    assert_eq!(
+        delivery(
+            &url,
+            "toggle_when_asked",
+            "outcome_unknown",
+            Duration::from_secs(60)
+        ),
+        "outcome_unknown",
+        "{}",
+        dev.log()
+    );
+    // An `on` whose answer is lost is `unreachable`, and sent again.
+    devices[0].lose(1);
+    let asked = dev.send("POST", &format!("/lamps/{shared}/on-later"), &[], "");
+    assert_eq!(asked.status, 204, "{}", asked.text());
+    assert_eq!(
+        delivery(
+            &url,
+            "switch_on_when_asked",
+            "succeeded",
+            Duration::from_secs(120)
+        ),
+        "succeeded",
+        "{}",
+        dev.log()
+    );
+
+    // The eleventh command in a second is `rate_limited`, and unsent.
+    std::thread::sleep(Duration::from_millis(1100));
+    let statuses: Vec<u16> = std::thread::scope(|scope| {
+        let sent: Vec<_> = (0..11)
+            .map(|_| {
+                scope.spawn(|| {
+                    dev.send("POST", &format!("/lamps/{shared}/on"), &[], "")
+                        .status
+                })
+            })
+            .collect();
+        sent.into_iter()
+            .map(|one| one.join().expect("a request"))
+            .collect()
+    });
+    assert_eq!(
+        statuses.iter().filter(|status| **status == 204).count(),
+        10,
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|status| **status == 429).count(),
+        1,
+        "{statuses:?}"
+    );
+
+    // Every command sent has its entry; reads have none.
+    let mut plug_log = outcomes(&url, &plug);
+    let rate_limited: Vec<_> = plug_log
+        .iter()
+        .filter(|(_, outcome)| outcome == "rate_limited")
+        .cloned()
+        .collect();
+    assert_eq!(
+        rate_limited,
+        [("on".to_string(), "rate_limited".to_string())]
+    );
+    plug_log.retain(|(_, outcome)| outcome != "rate_limited");
+    let mut wanted = vec![
+        ("on", "done"),
+        ("toggle", "outcome_unknown"),
+        ("on", "unreachable"),
+        ("on", "done"),
+    ];
+    wanted.extend(std::iter::repeat_n(("on", "done"), 10));
+    let wanted: Vec<(String, String)> = wanted
+        .into_iter()
+        .map(|(command, outcome)| (command.to_string(), outcome.to_string()))
+        .collect();
+    assert_eq!(plug_log, wanted);
+    let done = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(command, outcome)| (command.to_string(), outcome.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        outcomes(&url, &thermostat),
+        done(&[
+            ("write_occupied_heating_setpoint", "done"),
+            ("write_system_mode", "done"),
+            ("set_active_preset_request", "done"),
+        ])
+    );
+    assert_eq!(
+        outcomes(&url, &valve),
+        done(&[
+            ("write_occupied_heating_setpoint", "done"),
+            ("write_keypad_lockout", "done")
+        ])
+    );
+
+    // `jadpo matter log` lists them, newest first.
+    let short: String = plug.chars().take(8).collect();
+    let listed = jadpo(&root, &["matter", "log", "--device", &short], false);
+    assert_eq!(listed.code, 0, "{}{}", listed.stdout, listed.stderr);
+    assert!(listed.stdout.contains("on_off.toggle"), "{}", listed.stdout);
+    assert!(
+        listed.stdout.contains("outcome unknown"),
+        "{}",
+        listed.stdout
+    );
+    assert!(listed.stdout.contains("15 commands"), "{}", listed.stdout);
+    let json_listed = jadpo(
+        &root,
+        &["matter", "log", "--device", &short, "--json"],
+        false,
+    );
+    let document: Value = serde_json::from_str(&json_listed.stdout).expect("JSON");
+    let entries = document["data"]["entries"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(entries.len(), 15, "{}", json_listed.stdout);
+    assert_eq!(entries[0]["command"], "on");
+    assert_eq!(entries[0]["principal"], "system", "{}", entries[0]);
+}
+
+/// `jadpo matter simulate` adds a device to `jadpo dev`'s fabric that
+/// answers as its clusters say, and `jadpo matter log` lists what it was
+/// sent; a deployable takes none.
+#[test]
+fn a_simulated_device_on_jadpo_dev_answers_as_its_clusters_say() {
+    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+        return;
+    }
+    let root = project("simulated");
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let dev = holding(&root, &url);
+    let simulated = jadpo(
+        &root,
+        &[
+            "matter",
+            "simulate",
+            "on_off_plug_in_unit",
+            "--label",
+            "Desk plug",
+        ],
+        false,
+    );
+    assert_eq!(
+        simulated.code, 0,
+        "{}{}",
+        simulated.stdout, simulated.stderr
+    );
+    assert!(
+        simulated.stdout.contains("Desk plug"),
+        "{}",
+        simulated.stdout
+    );
+    let added = events(&url, "DeviceAdded", 1, Duration::from_secs(10));
+    assert_eq!(added[0]["pairing"], Value::Null);
+    let plug = added[0]["device"]["id"]
+        .as_str()
+        .expect("an id")
+        .to_string();
+    let shared = lamp(&dev, &plug, true);
+    for command in ["on", "toggle", "toggle"] {
+        let sent = dev.send("POST", &format!("/lamps/{shared}/{command}"), &[], "");
+        assert_eq!(sent.status, 204, "{}\n{}", sent.text(), dev.log());
+    }
+    assert_eq!(
+        outcomes(&url, &plug),
+        [("on", "done"), ("toggle", "done"), ("toggle", "done")]
+            .map(|(command, outcome)| (command.to_string(), outcome.to_string()))
+    );
+    // The thermostat a simulated device of that type is keeps its writes.
+    let simulated = jadpo(&root, &["matter", "simulate", "thermostat"], false);
+    assert_eq!(
+        simulated.code, 0,
+        "{}{}",
+        simulated.stdout, simulated.stderr
+    );
+    let added = events(&url, "DeviceAdded", 2, Duration::from_secs(10));
+    let thermostat = added[1]["device"]["id"]
+        .as_str()
+        .expect("an id")
+        .to_string();
+    let set = post(
+        &dev,
+        "/heating/setpoint",
+        &json!({"device_id": thermostat, "setpoint": celsius("18")}),
+    );
+    assert_eq!(set.status, 204, "{}\n{}", set.text(), dev.log());
+    let shown = dev.send("GET", &format!("/heating/thermostat/{thermostat}"), &[], "");
+    assert_eq!(shown.status, 200, "{}\n{}", shown.text(), dev.log());
+    assert!(
+        same(kelvin(&shown.json()["heating_setpoint"]), 18.0),
+        "{}",
+        shown.text()
+    );
+
+    let listed = jadpo(&root, &["matter", "log"], false);
+    assert_eq!(listed.code, 0, "{}{}", listed.stdout, listed.stderr);
+    assert!(listed.stdout.contains("4 commands"), "{}", listed.stdout);
+    assert!(listed.stdout.contains("on_off.toggle"), "{}", listed.stdout);
+    let unknown = jadpo(&root, &["matter", "simulate", "on_off_plug"], false);
+    assert_eq!(unknown.code, 2, "{}", unknown.stdout);
+    assert!(
+        unknown.stderr.contains("cli.matter_arguments"),
+        "{}",
+        unknown.stderr
+    );
+    assert!(
+        unknown
+            .stderr
+            .contains("jadpo matter simulate on_off_plug_in_unit"),
+        "{}",
+        unknown.stderr
+    );
+    let elsewhere = jadpo(
+        &root,
+        &["matter", "simulate", "thermostat", "--deployable", "server"],
+        false,
+    );
+    assert_eq!(elsewhere.code, 2, "{}", elsewhere.stdout);
+    assert!(
+        elsewhere.stderr.contains("takes no `--deployable`"),
+        "{}",
+        elsewhere.stderr
+    );
+}

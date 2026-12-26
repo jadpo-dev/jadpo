@@ -1,0 +1,5 @@
+/// A pairing under way.
+type PairingStarted = Output {
+    /// Its id, which its event carries.
+    pairing: Matter.PairingId
+}

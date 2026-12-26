@@ -557,6 +557,7 @@ impl Lower<'_> {
                     | Callee::Batch(_)
                     | Callee::Files { .. }
                     | Callee::Matter { .. }
+                    | Callee::MatterCall { .. }
                     | Callee::Provider { .. }
                     | Callee::PackageAction { .. }
                     | Callee::Pdf { .. }
@@ -1712,6 +1713,10 @@ impl Lower<'_> {
                 connection: connection.clone(),
                 op: *op,
             },
+            Reach::Cluster(connection, call) => Callee::MatterCall {
+                connection: connection.clone(),
+                call: call.clone(),
+            },
             Reach::Provider {
                 connection,
                 action: Some(action),
@@ -1995,6 +2000,26 @@ impl Lower<'_> {
                 }
                 args
             }
+            // A command to a record's endpoint takes the record last, whose
+            // `id` its policy check reads (area 9, "Commands to a Matter
+            // device"; chunk MT5).
+            (Reach::Cluster(_, found), _) if found.subject.is_some() => {
+                let mut args: Vec<Option<SiteId>> = arguments
+                    .iter()
+                    .map(|arg| arg.expr().map(|value| self.expr(&value)))
+                    .collect();
+                let record = arguments
+                    .iter()
+                    .find(|arg| arg.name().is_none())
+                    .and_then(ast::Arg::expr)
+                    .and_then(|endpoint| match endpoint {
+                        Expr::FieldExpr(field) => field.expr(),
+                        _ => None,
+                    })
+                    .map(|receiver| self.expr(&receiver));
+                args.push(record);
+                args
+            }
             // A call through a grant: its own arguments in order, then
             // `on_behalf_of:`'s owner last, which the runtime reads the
             // grant by (area 11, "Calling with a grant"; chunk K12b).
@@ -2221,6 +2246,7 @@ impl Lower<'_> {
             | Reach::Later(_)
             | Reach::Files(..)
             | Reach::Devices(..)
+            | Reach::Cluster(..)
             | Reach::Provider { .. }
             | Reach::GrantDisconnect(_)
             | Reach::AdvanceClock
@@ -2308,6 +2334,9 @@ impl Lower<'_> {
             }
             let set = self.fields_given(record.member_list(), &fact.entity, &[]);
             return self.builder(record.syntax(), fact, set);
+        }
+        if let Some(fact) = self.facts.device_makes.get(&key).cloned() {
+            return self.device_builder(record, &fact);
         }
         if let Some(fact) = self.facts.state_makes.get(&key).cloned() {
             if let Some(head) = record.expr()
@@ -2399,6 +2428,64 @@ impl Lower<'_> {
             callee,
             fields,
             fallible,
+        }
+    }
+
+    /// `make.Matter.Device { ... }` (chunk MT5): the connection's device
+    /// call that pairs a simulated one, given its fields in
+    /// [`super::builders::DEVICE_FIELDS`]'s order, `none` for each left
+    /// out.
+    fn device_builder(
+        &mut self,
+        record: &ast::RecordExpr,
+        fact: &super::builders::DeviceMake,
+    ) -> typed::Expr {
+        if let Some(head) = record.expr()
+            && let Some((_, rest)) = dotted(&head)
+        {
+            self.path_names(&rest);
+        }
+        let members = crate::tree::members(record.member_list());
+        let at = range(record.syntax());
+        let mut args = Vec::new();
+        for field in super::builders::DEVICE_FIELDS {
+            let value = members
+                .iter()
+                .find(|(key, _)| crate::tree::name_text(key).as_deref() == Some(field))
+                .and_then(|(_, member)| member.value());
+            args.push(Some(match value {
+                Some(value) => self.expr(&value),
+                None => self.made(
+                    at,
+                    TypeRef::Builtin(Prim::Unit),
+                    typed::Node::Expr(typed::Expr::Literal(Literal::None)),
+                ),
+            }));
+        }
+        // Each feature's cluster, which its value doesn't carry.
+        let items = fact
+            .feature_clusters
+            .iter()
+            .map(|cluster| {
+                self.made(
+                    at,
+                    TypeRef::Builtin(Prim::Text),
+                    typed::Node::Expr(typed::Expr::Literal(Literal::Text(cluster.clone()))),
+                )
+            })
+            .collect();
+        args.push(Some(self.made(
+            at,
+            TypeRef::List(Box::new(TypeRef::Builtin(Prim::Text))),
+            typed::Node::Expr(typed::Expr::List { items }),
+        )));
+        typed::Expr::Call {
+            callee: Callee::Matter {
+                connection: fact.connection.clone(),
+                op: jadpo_std::matter::DevicesOp::Make,
+            },
+            args,
+            fallible: typed::Fallible::Never,
         }
     }
 

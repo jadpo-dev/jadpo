@@ -1649,6 +1649,10 @@ pub struct Erase<'a> {
     /// two tables are in this store: each person it erases leaves them
     /// (area 16, "The log").
     pub flags: Option<&'a str>,
+    /// Whether the store holds the Matter command log, where the person's
+    /// id becomes [`jadpo_std::audit::ERASED`] in the entries they made
+    /// (area 11, "Every command is kept"; chunk MT5).
+    pub commanded: bool,
     /// The records it deletes that own OAuth grants (area 11, "OAuth
     /// grants"; chunk K12), whose grants go with them.
     pub grants: &'a [Granted<'a>],
@@ -1756,6 +1760,7 @@ pub fn erase(erasure: Erase<'_>) -> String {
         people,
         keys,
         flags,
+        commanded,
         grants,
     } = erasure;
     let mut parts = vec![walk(root, tables, follows)];
@@ -1901,6 +1906,19 @@ pub fn erase(erasure: Erase<'_>) -> String {
             ident(table),
             ident(column),
             erased(*entity)
+        ));
+    }
+    if commanded {
+        parts.push(format!(
+            "{} AS (\n  UPDATE {}\n  SET {} = {}\n  WHERE {} IN (SELECT 'user ' || {}::text FROM {} WHERE {} = 0)\n)",
+            ident("commanded"),
+            ident(jadpo_std::system::MATTER_LOG.table),
+            ident("principal"),
+            crate::text_literal(jadpo_std::audit::ERASED),
+            ident("principal"),
+            ident("id"),
+            ident("erased"),
+            ident("entity"),
         ));
     }
     // Each record's OAuth grants go with it, those a provider revokes
@@ -2081,6 +2099,17 @@ fn out_of_the_flags(people: &[usize], now: &str) -> [String; 2] {
 
 /// Which of `$1`'s `id`s either of the feature flags' two tables names: what
 /// an erasure's replay asks of the store they are in (area 16, "The log").
+/// Which of `$1`'s `id`s the Matter command log still names as who sent
+/// a command: the `present` of an erasure's share in its store.
+pub fn commands_naming() -> String {
+    let asked = ident("asked");
+    format!(
+        "SELECT {asked}.{asked} FROM unnest($1::uuid[]) AS {asked} WHERE EXISTS (SELECT 1 FROM {} WHERE {} = 'user ' || {asked}.{asked}::text)",
+        ident(jadpo_std::system::MATTER_LOG.table),
+        ident("principal"),
+    )
+}
+
 pub fn flags_naming() -> String {
     let asked = ident("asked");
     let among = |users: &str| format!("{users} ? {asked}.{asked}::text");

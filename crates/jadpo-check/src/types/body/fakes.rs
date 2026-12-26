@@ -111,6 +111,24 @@ impl Body<'_> {
                 self.bot_check_fakes(&entry, span);
                 continue;
             }
+            // A Matter cluster's call (area 11, "Matter in development and
+            // tests"; chunk MT5).
+            if let [connection, cluster, call] = names.as_slice()
+                && crate::data::connections(self.db, self.project).kind(connection)
+                    == Some(crate::data::ConnectionKind::Matter)
+            {
+                if seen.contains(&written) {
+                    self.out.push(
+                        invalid(format!("`{written}` is scripted twice"), span, "scripted again")
+                            .reason("A test lists each call's answers once, in the order the calls take them.")
+                            .next(format!("Put every answer of `{written}` in one list")),
+                    );
+                    continue;
+                }
+                seen.push(written.clone());
+                self.cluster_fakes(&entry, connection, cluster, call, &written, span);
+                continue;
+            }
             let [connection, resource, name] = names.as_slice() else {
                 self.out.push(
                     invalid(
@@ -432,6 +450,256 @@ impl Body<'_> {
                 },
             );
         }
+    }
+
+    /// `fakes: { home.<cluster>.<call>: [answers] }`: each a condition the
+    /// device raises, `lost` for an answer that never came, or for a read a
+    /// state of the cluster's.
+    fn cluster_fakes(
+        &mut self,
+        entry: &ast::Member,
+        connection: &str,
+        cluster: &str,
+        call: &str,
+        written: &str,
+        span: jadpo_diag::Span,
+    ) {
+        let Some(found) = self.cluster_call_named(
+            connection,
+            cluster,
+            call,
+            &span,
+            &rule::SEMANTIC_FAKE_INVALID,
+        ) else {
+            return;
+        };
+        let Some(Expr::ListExpr(answers)) = entry.value() else {
+            let at = entry
+                .value()
+                .map_or_else(|| span.clone(), |value| self.span(&value));
+            self.out.push(
+                invalid(
+                    format!("`{written}`'s answers aren't a list"),
+                    at,
+                    "not a list",
+                )
+                .reason("A fake's answers are a list, taken in order by the calls the test makes.")
+                .next(format!("Write `{written}: [<answer>]`")),
+            );
+            return;
+        };
+        let reads = matches!(found.kind, jadpo_std::matter::CallKind::Read);
+        let state = self
+            .table
+            .canonical(&format!("Matter.{}.State", found.cluster));
+        let words: Vec<&str> = jadpo_std::matter::CALL_CONDITIONS
+            .iter()
+            .map(|(word, _)| *word)
+            .chain(std::iter::once(FakeCondition::Lost.word()))
+            .collect();
+        for answer in answers.exprs() {
+            let fact = |answer: FakeAnswer| FakeFact {
+                connection: connection.to_string(),
+                operation: found.operation(),
+                answer,
+            };
+            if let Expr::NameRef(named) = &answer {
+                let word = super::text(named);
+                let given = if word == FakeCondition::Lost.word() {
+                    Some(FakeAnswer::Condition(FakeCondition::Lost))
+                } else if words.contains(&word.as_str()) {
+                    Some(FakeAnswer::Failed(word.clone()))
+                } else {
+                    None
+                };
+                match given {
+                    Some(given) => {
+                        self.facts
+                            .fakes
+                            .insert(node_key(answer.syntax()), fact(given));
+                    }
+                    None => {
+                        let near = nearest(&word, words.iter().copied());
+                        let mut problem = invalid(
+                            format!("`{word}` isn't an answer `{written}` gives"),
+                            self.span(&answer),
+                            "not a condition",
+                        )
+                        .reason(format!(
+                            "A device's call answers {}with a condition: `unreachable`, `unsupported`, `refused` or `device_gone`, or `lost` for an answer that never came.",
+                            if reads {
+                                format!("with a `{state}`, or ")
+                            } else {
+                                String::new()
+                            }
+                        ));
+                        problem = match near {
+                            Some(near) => problem
+                                .next(format!("Use `{near}` instead of `{word}`"))
+                                .edit(self.span(&answer), near),
+                            None => problem.next(format!("Remove `{word}`")),
+                        };
+                        self.out.push(problem);
+                    }
+                }
+                continue;
+            }
+            if !reads {
+                self.out.push(
+                    invalid(
+                        format!("`{written}` gives nothing, and this answer is a value"),
+                        self.span(&answer),
+                        "a value",
+                    )
+                    .reason("A command or a write answers done, or with a condition; only a read answers with the cluster's state.")
+                    .next("Script a condition, or `lost`"),
+                );
+                continue;
+            }
+            self.check(&answer, &Ty::Named(state.clone()));
+            self.facts
+                .fakes
+                .insert(node_key(answer.syntax()), fact(FakeAnswer::Value));
+        }
+    }
+
+    /// `home.<cluster>.<command>.requests` in a test: the commands the
+    /// code sent, each its command's type with its endpoint and fields.
+    pub(super) fn cluster_requests(
+        &mut self,
+        expr: &Expr,
+        connection: &str,
+        rest: &[String],
+    ) -> Option<Ty> {
+        let [cluster, call, _requests] = rest else {
+            return None;
+        };
+        let cluster_known = super::clusters::cluster_named(cluster)?;
+        let span = self.span(expr);
+        let written = crate::tree::written(expr.syntax());
+        if self.context != Context::Test || !self.test {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_NOT_CALLABLE,
+                    format!("Only a test reads `{written}`"),
+                )
+                .at(span, "what a fake was sent")
+                .reason("`.requests` lists what the code sent a device, which only a test's fake keeps; a running app never sees what another call sent.")
+                .next(format!("Read `{written}` in a test")),
+            );
+            return Some(Ty::Error);
+        }
+        let found = self.cluster_call_named(
+            connection,
+            cluster,
+            call,
+            &span,
+            &rule::SEMANTIC_UNKNOWN_NAME,
+        )?;
+        let jadpo_std::matter::CallKind::Command(command) = &found.kind else {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_UNKNOWN_NAME,
+                    format!("`{connection}.{cluster}.{call}` isn't a command, so it has no `.requests`"),
+                )
+                .at(span, "not a command")
+                .reason("`.requests` lists the commands the code sent a cluster, each with its endpoint and fields; a write or a read is checked by what the code does with its answer.")
+                .next(format!("Read the `.requests` of one of `{}`'s commands", cluster_known.snake)),
+            );
+            return Some(Ty::Error);
+        };
+        self.facts.operation_requests.insert(
+            node_key(expr.syntax()),
+            (connection.to_string(), found.operation()),
+        );
+        let request = self
+            .table
+            .canonical(&format!("Matter.{}.{command}", found.cluster));
+        Some(Ty::List(Box::new(Ty::Named(request))))
+    }
+
+    /// The call `cluster.call` names on Matter connection `connection`,
+    /// or `None` with the problem reported.
+    fn cluster_call_named(
+        &mut self,
+        connection: &str,
+        cluster: &str,
+        call: &str,
+        span: &jadpo_diag::Span,
+        reported: &'static jadpo_diag::Rule,
+    ) -> Option<jadpo_std::matter::ClusterCall> {
+        let Some(known) = super::clusters::cluster_named(cluster) else {
+            let near = nearest(
+                cluster,
+                jadpo_std::matter::model::CLUSTERS
+                    .iter()
+                    .map(|known| known.snake),
+            );
+            let mut problem = Diagnostic::new(
+                reported,
+                format!("`{connection}` has no cluster `{cluster}`"),
+            )
+            .at(span.clone(), "not a cluster Jadpo knows")
+            .reason("A Matter connection's calls are its clusters', each named in snake case: `home.on_off.toggle`.");
+            problem = match near {
+                Some(near) => problem.next(format!("Use `{near}` instead of `{cluster}`")),
+                None => problem.next("Name a cluster Jadpo knows"),
+            };
+            self.out.push(problem);
+            return None;
+        };
+        let kind = if call == "read" {
+            Some(jadpo_std::matter::CallKind::Read)
+        } else if let Some(attribute) = call.strip_prefix("write_") {
+            known
+                .attributes
+                .iter()
+                .find(|known| known.name == attribute && known.writable)
+                .map(|_| jadpo_std::matter::CallKind::Write(attribute.to_string()))
+        } else {
+            known
+                .commands
+                .iter()
+                .find(|command| command.snake == call)
+                .map(|command| jadpo_std::matter::CallKind::Command(command.name.to_string()))
+        };
+        let Some(kind) = kind else {
+            let calls: Vec<String> = known
+                .commands
+                .iter()
+                .map(|command| command.snake.to_string())
+                .chain(
+                    known
+                        .attributes
+                        .iter()
+                        .filter(|attribute| attribute.writable)
+                        .map(|attribute| format!("write_{}", attribute.name)),
+                )
+                .chain(std::iter::once("read".to_string()))
+                .collect();
+            let near = nearest(call, calls.iter().map(String::as_str));
+            let mut problem = Diagnostic::new(
+                reported,
+                format!("`{connection}.{cluster}` has no `{call}`"),
+            )
+            .at(span.clone(), "no such call")
+            .reason(format!(
+                "`{cluster}`'s calls are its commands, a write of each attribute a client writes, and `read`."
+            ));
+            problem = match near {
+                Some(near) => problem.next(format!("Use `{near}` instead of `{call}`")),
+                None => problem.next(format!("Name one of `{cluster}`'s calls")),
+            };
+            self.out.push(problem);
+            return None;
+        };
+        Some(jadpo_std::matter::ClusterCall {
+            cluster: known.name.to_string(),
+            kind,
+            given: Vec::new(),
+            subject: None,
+            mapped: Vec::new(),
+        })
     }
 
     /// `connection.resource.operation.requests` in a test: what the code

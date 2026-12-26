@@ -1,0 +1,21 @@
+use house/entities { Lamp }
+use house/types { LampView, NewLamp }
+use house/failures { DeviceMissing, LampTaken }
+use house/actions { first_endpoint }
+
+/// Adds a lamp switched by a paired device.
+action add_lamp(lamp: NewLamp) fails DeviceMissing, LampTaken -> LampView {
+    var endpoint: Matter.Endpoint = attempt first_endpoint(lamp.device_id)
+    var made: Lamp = attempt Lamp.create {
+        set: {
+            endpoint: endpoint
+            shared: lamp.shared
+        }
+        conflict: {
+            Lamp.endpoint: LampTaken
+        }
+    }
+    return LampView {
+        id: made.id
+    }
+}

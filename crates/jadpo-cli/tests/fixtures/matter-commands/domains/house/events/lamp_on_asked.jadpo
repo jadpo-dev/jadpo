@@ -1,0 +1,7 @@
+use house/entities { Lamp }
+
+/// Someone asked for a lamp to be switched on, later.
+type LampOnAsked = Event {
+    /// The lamp.
+    lamp_id: Lamp.id
+}

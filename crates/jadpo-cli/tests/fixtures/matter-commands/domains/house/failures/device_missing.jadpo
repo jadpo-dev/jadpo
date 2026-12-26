@@ -1,0 +1,5 @@
+/// The device isn't on the fabric.
+type DeviceMissing = Failure {
+    kind: FailureKind.not_found
+    message: "That device isn't paired."
+}

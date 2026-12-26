@@ -40,6 +40,9 @@ pub struct MatterFabric {
     /// The controller, running while this server holds the fabric.
     running: Mutex<Option<jadpo_matter::Controller>>,
     handle: Mutex<Option<jadpo_matter::Handle>>,
+    /// Whether `jadpo matter simulate` may add devices: `jadpo dev`'s
+    /// fabric alone (chunk MT5).
+    simulates: std::sync::atomic::AtomicBool,
     /// What operators ask through `jadpo matter`, for the worker holding
     /// the fabric.
     asked: (
@@ -107,12 +110,20 @@ impl MatterFabric {
             next_node_id: AtomicI64::new(jadpo_std::matter::FIRST_DEVICE_NODE_ID),
             devices: AtomicI64::new(0),
             running: Mutex::new(None),
+            simulates: std::sync::atomic::AtomicBool::new(false),
             handle: Mutex::new(None),
             asked: async_channel::unbounded(),
         }
     }
 
     /// The connection's name.
+    /// Lets `jadpo matter simulate` add simulated devices to this fabric,
+    /// as `jadpo dev`'s is.
+    pub fn simulating(&self) {
+        self.simulates
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
     pub fn connection(&self) -> &str {
         &self.connection
     }
@@ -295,6 +306,21 @@ impl Controller for Shared {
                 jadpo_matter::Removal::Left => Removed::Left,
                 jadpo_matter::Removal::Unreachable => Removed::Unreachable,
             }
+        })
+    }
+
+    fn ask(
+        &self,
+        node_id: i64,
+        ask: jadpo_std::matter::Ask,
+        timeout_ms: u64,
+    ) -> jadpo_runtime::LocalFuture<'_, jadpo_std::matter::Answered> {
+        let handle = self.0.handle();
+        Box::pin(async move {
+            let Some(handle) = handle else {
+                return jadpo_std::matter::Answered::Unreachable;
+            };
+            answered(handle.ask(node_id, asking(ask), timeout_ms).await)
         })
     }
 
@@ -578,6 +604,45 @@ fn answer(stream: std::os::unix::net::UnixStream, fabric: &MatterFabric) {
             Asked::Pair { code, label }
         }
         Some("devices") => Asked::Devices,
+        Some("log") => Asked::Log {
+            since: request.get("since").and_then(Value::as_i64).unwrap_or(0),
+            device: request
+                .get("device")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            by: request
+                .get("by")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        },
+        Some("simulate") => {
+            if !fabric.simulates.load(std::sync::atomic::Ordering::SeqCst) {
+                return say(json!({
+                    "refused": "not_dev",
+                    "message": "Only `jadpo dev`'s fabric takes simulated devices",
+                }));
+            }
+            let Some(device_type) = request.get("device_type").and_then(Value::as_str) else {
+                return say(json!({
+                    "refused": "request_unknown",
+                    "message": "The request names no device type",
+                }));
+            };
+            let label = request
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if label.as_deref().is_some_and(|label| !label_ok(label)) {
+                return say(json!({
+                    "refused": "label_invalid",
+                    "message": format!("A device's label is 1 to {} characters, with no control characters", jadpo_std::matter::DEVICE_LABEL_MAX),
+                }));
+            }
+            Asked::Simulate {
+                device_type: device_type.to_string(),
+                label,
+            }
+        }
         Some(action @ ("device" | "remove")) => {
             let Some(device) = request.get("device").and_then(Value::as_str) else {
                 return say(json!({
@@ -667,6 +732,97 @@ pub fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
+}
+
+/// A cluster call, as the controller asks it (chunk MT5).
+fn asking(ask: jadpo_std::matter::Ask) -> jadpo_matter::Asking {
+    use jadpo_std::matter::Ask;
+    match ask {
+        Ask::Invoke {
+            endpoint,
+            cluster,
+            command,
+            fields,
+        } => jadpo_matter::Asking::Invoke {
+            endpoint,
+            cluster,
+            command,
+            fields: fields
+                .into_iter()
+                .map(|(tag, value)| (tag, tlv(value)))
+                .collect(),
+        },
+        Ask::Write {
+            endpoint,
+            cluster,
+            attribute,
+            value,
+        } => jadpo_matter::Asking::Write {
+            endpoint,
+            cluster,
+            attribute,
+            value: tlv(value),
+        },
+        Ask::Read { endpoint, cluster } => jadpo_matter::Asking::Read { endpoint, cluster },
+    }
+}
+
+fn tlv(element: jadpo_std::matter::Element) -> jadpo_matter::Tlv {
+    use jadpo_matter::Tlv;
+    use jadpo_std::matter::Element;
+    match element {
+        Element::Null => Tlv::Null,
+        Element::Bool(flag) => Tlv::Bool(flag),
+        Element::Signed(number) => Tlv::Signed(number),
+        Element::Unsigned(number) => Tlv::Unsigned(number),
+        Element::Float(number) => Tlv::Float(number),
+        Element::Text(text) => Tlv::Text(text),
+        Element::Bytes(bytes) => Tlv::Bytes(bytes),
+        Element::Struct(fields) => Tlv::Struct(
+            fields
+                .into_iter()
+                .map(|(tag, value)| (tag, tlv(value)))
+                .collect(),
+        ),
+        Element::List(items) => Tlv::List(items.into_iter().map(tlv).collect()),
+    }
+}
+
+fn element(tlv: jadpo_matter::Tlv) -> jadpo_std::matter::Element {
+    use jadpo_matter::Tlv;
+    use jadpo_std::matter::Element;
+    match tlv {
+        Tlv::Null => Element::Null,
+        Tlv::Bool(flag) => Element::Bool(flag),
+        Tlv::Signed(number) => Element::Signed(number),
+        Tlv::Unsigned(number) => Element::Unsigned(number),
+        Tlv::Float(number) => Element::Float(number),
+        Tlv::Text(text) => Element::Text(text),
+        Tlv::Bytes(bytes) => Element::Bytes(bytes),
+        Tlv::Struct(fields) => Element::Struct(
+            fields
+                .into_iter()
+                .map(|(tag, value)| (tag, element(value)))
+                .collect(),
+        ),
+        Tlv::List(items) => Element::List(items.into_iter().map(element).collect()),
+    }
+}
+
+fn answered(answered: jadpo_matter::Answered) -> jadpo_std::matter::Answered {
+    use jadpo_std::matter::Answered as Ended;
+    match answered {
+        jadpo_matter::Answered::Done => Ended::Done,
+        jadpo_matter::Answered::Attributes(attributes) => Ended::Attributes(
+            attributes
+                .into_iter()
+                .map(|(id, value)| (id, element(value)))
+                .collect(),
+        ),
+        jadpo_matter::Answered::Status(code) => Ended::Status(code),
+        jadpo_matter::Answered::Unreachable => Ended::Unreachable,
+        jadpo_matter::Answered::Lost => Ended::Lost,
+    }
 }
 
 #[cfg(test)]

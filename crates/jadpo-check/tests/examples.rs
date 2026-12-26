@@ -956,6 +956,12 @@ fn body_features(
                             jadpo_std::matter::DevicesOp::Get => "read a Matter device",
                             jadpo_std::matter::DevicesOp::List => "list the Matter devices",
                             jadpo_std::matter::DevicesOp::Remove => "remove a Matter device",
+                            jadpo_std::matter::DevicesOp::Make => "make a simulated Matter device",
+                        },
+                        Callee::MatterCall { call, .. } => match call.kind {
+                            jadpo_std::matter::CallKind::Command(_) => "send a Matter command",
+                            jadpo_std::matter::CallKind::Write(_) => "write a Matter attribute",
+                            jadpo_std::matter::CallKind::Read => "read a Matter cluster",
                         },
                         Callee::Provider { .. } => "call provider operation",
                         Callee::GrantDisconnect { .. } => "disconnect an OAuth grant",

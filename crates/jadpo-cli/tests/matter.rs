@@ -393,7 +393,12 @@ fn fabric_new_names_a_fabric_setting_and_a_vendor() {
             &["matter", "fabric", "rotate"][..],
             "toolchain.not_built_yet",
         ),
-        (&["matter", "log"][..], "toolchain.not_built_yet"),
+        (
+            &["matter", "share", "4c1e77a0"][..],
+            "toolchain.not_built_yet",
+        ),
+        // Nothing running answers `log`.
+        (&["matter", "log"][..], "matter.unavailable"),
         // A pairing code is typed at a hidden prompt, never piped in.
         (&["matter", "pair"][..], "cli.matter_arguments"),
     ] {

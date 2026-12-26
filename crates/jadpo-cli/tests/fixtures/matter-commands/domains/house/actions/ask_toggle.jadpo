@@ -1,0 +1,9 @@
+use house/entities { Lamp }
+use house/events { LampToggleAsked }
+
+/// Asks for a lamp to be switched the other way, later.
+action ask_toggle(lamp_id: Lamp.id) -> Unit {
+    emit LampToggleAsked {
+        lamp_id: lamp_id
+    }
+}

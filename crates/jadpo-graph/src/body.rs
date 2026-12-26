@@ -598,6 +598,14 @@ pub enum Callee {
         connection: String,
         op: jadpo_std::matter::DevicesOp,
     },
+    /// `connection.<cluster>.<command>(endpoint, ...)`, `write_<attribute>`
+    /// or `read` (area 11, "Commands, reads and writes"; chunk MT5): an
+    /// outside call to one of a device's endpoints through the Matter
+    /// connection named.
+    MatterCall {
+        connection: String,
+        call: Box<jadpo_std::matter::ClusterCall>,
+    },
     /// `connection.resource.operation(input)` in an action (area 11,
     /// "Calling"; chunk 7.2c): an outside call of a provider package's
     /// operation through the connection named, `bookings.create`. In a
@@ -812,6 +820,7 @@ impl Callee {
             | Callee::Batch(_)
             | Callee::Files { .. }
             | Callee::Matter { .. }
+            | Callee::MatterCall { .. }
             | Callee::Provider { .. }
             | Callee::Pdf { .. }
             | Callee::Fake { .. }

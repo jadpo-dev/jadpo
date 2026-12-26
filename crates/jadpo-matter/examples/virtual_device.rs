@@ -24,6 +24,16 @@
 //! {"fabrics":[{"index":1,"fabric_id":"5A3C9E01D2F4B687","node_id":"0000000000000002","vendor_id":65521,"label":"…"}]}
 //! ```
 //!
+//! The thermostat also serves two built-in presets, `home` (heating to
+//! 21 °C) and `away` (16 °C), which rs-matter's own handler doesn't, and the
+//! radiator valve a child lock, the user interface configuration cluster's
+//! writable `keypad_lockout`.
+//!
+//! It reads commands on stdin, a line each: `lose <n>` makes the next `n`
+//! commands it is sent act and then go unanswered for a minute, as a reply
+//! lost on the network is, holding only their own exchanges. It prints
+//! `{"losing":n}` once it has taken that.
+//!
 //! `--deaf-after-pairing-ms <ms>` makes it ignore every message for that
 //! long from the first that comes once a new fabric's certificate is
 //! installed, as a device that drops off the network mid-pairing does, so
@@ -41,6 +51,7 @@ use core::cell::Cell;
 use core::pin::pin;
 
 use std::net::UdpSocket;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use async_io::Async;
 
@@ -67,7 +78,12 @@ use rs_matter::dm::clusters::decl::power_source::{
 };
 use rs_matter::dm::clusters::decl::relative_humidity_measurement as humidity_cluster;
 use rs_matter::dm::clusters::decl::temperature_measurement as temperature_cluster;
-use rs_matter::dm::clusters::decl::thermostat as thermostat_cluster;
+use rs_matter::dm::clusters::decl::thermostat::{
+    self as thermostat_cluster, ClusterHandler as _, PresetScenarioEnum,
+};
+use rs_matter::dm::clusters::decl::thermostat_user_interface_configuration::{
+    self as controls_cluster, KeypadLockoutEnum, TemperatureDisplayModeEnum,
+};
 use rs_matter::dm::clusters::desc::{self, ClusterHandler as _};
 use rs_matter::dm::devices::test::{DAC_PRIVKEY, TEST_DEV_ATT, TEST_DEV_DET};
 use rs_matter::dm::devices::{
@@ -78,7 +94,9 @@ use rs_matter::dm::devices::{
 use rs_matter::dm::endpoints;
 use rs_matter::dm::networks::SysNetifs;
 use rs_matter::dm::{
-    Async as AsyncHandler, Cluster, DataModel, Dataver, Endpoint, Node, ReadContext,
+    Async as AsyncHandler, AsyncHandler as Handles, Cluster, Dataver, Endpoint, HandlerContext,
+    InvokeContext, InvokeReply, LifecycleOp, MatchContext, Metadata, Node, ReadContext, ReadReply,
+    Reply, WriteContext,
 };
 use rs_matter::error::{Error, ErrorCode};
 use rs_matter::im::{InteractionModel, InteractionModelState};
@@ -89,7 +107,7 @@ use rs_matter::respond::DefaultResponder;
 use rs_matter::sc::pase::{
     MAX_COMM_WINDOW_TIMEOUT_SECS, Spake2pVerifierPassword, Spake2pVerifierPasswordRef,
 };
-use rs_matter::tlv::{Nullable, TLVBuilderParent, Utf8StrBuilder};
+use rs_matter::tlv::{Nullable, TLVBuilderParent, TLVTag, TLVWrite, Utf8StrBuilder};
 use rs_matter::transport::MatterBuffers;
 use rs_matter::transport::network::{Address, NetworkReceive};
 use rs_matter::utils::futures::{Coalesce, select, select4};
@@ -103,6 +121,12 @@ use static_cell::StaticCell;
 static MATTER: StaticCell<Matter> = StaticCell::new();
 static BUFFERS: StaticCell<MatterBuffers> = StaticCell::new();
 static STATE: StaticCell<InteractionModelState> = StaticCell::new();
+
+/// How many of the commands it is sent next go unanswered: `lose <n>`.
+static LOSE: AtomicU32 = AtomicU32::new(0);
+
+/// How long a command it loses holds its exchange.
+const LOST_FOR: Duration = Duration::from_secs(60);
 
 /// The endpoint each device's first part is on; the sensor's humidity is on
 /// the next.
@@ -457,13 +481,14 @@ fn run(mut args: Args) -> Result<(), Error> {
                 rs_matter::persist::VENDOR_KEYS_START,
                 Climate { room: &room },
             );
+            let presetting = Presetting::new(&handler);
             let node = Node {
                 endpoints: &[
                     root_endpoint!(eth),
                     Endpoint::new(
                         PART,
                         devices!(DEV_TYPE_THERMOSTAT),
-                        clusters!(desc::DescHandler::CLUSTER, Climate::CLUSTER),
+                        clusters!(desc::DescHandler::CLUSTER, CLIMATE_WITH_PRESETS),
                     ),
                 ],
             };
@@ -477,8 +502,8 @@ fn run(mut args: Args) -> Result<(), Error> {
                         AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
                     )
                     .chain(
-                        |e, c| e == PART && c == Climate::CLUSTER.id,
-                        AsyncHandler(thermostat::HandlerAdaptor(&handler)),
+                        |e, c| e == PART && c == CLIMATE_WITH_PRESETS.id,
+                        &presetting,
                     ),
             );
             device.serve(model, &ready)
@@ -500,6 +525,7 @@ fn run(mut args: Args) -> Result<(), Error> {
                         clusters!(
                             desc::DescHandler::CLUSTER,
                             Valve::CLUSTER,
+                            <Controls as controls_cluster::ClusterHandler>::CLUSTER,
                             <Battery as power_source_cluster::ClusterHandler>::CLUSTER
                         ),
                     ),
@@ -517,6 +543,15 @@ fn run(mut args: Args) -> Result<(), Error> {
                     .chain(
                         |e, c| e == PART && c == Valve::CLUSTER.id,
                         AsyncHandler(thermostat::HandlerAdaptor(&handler)),
+                    )
+                    .chain(
+                        |e, c| {
+                            e == PART
+                                && c == <Controls as controls_cluster::ClusterHandler>::CLUSTER.id
+                        },
+                        AsyncHandler(controls_cluster::HandlerAdaptor(Controls::new(
+                            Dataver::new_rand(&mut rand),
+                        ))),
                     )
                     .chain(
                         |e, c| {
@@ -601,7 +636,12 @@ struct Device<'a, C: Crypto> {
 }
 
 impl<C: Crypto> Device<'_, C> {
-    fn serve<D: DataModel>(self, model: D, ready: &serde_json::Value) -> Result<(), Error> {
+    fn serve<M: Metadata, H: Handles>(
+        self,
+        (node, handler): (M, H),
+        ready: &serde_json::Value,
+    ) -> Result<(), Error> {
+        let model = (node, Losing(handler));
         let matter = self.matter;
         let buffers = BUFFERS.uninit().init_with(MatterBuffers::init());
         let state = STATE.init(InteractionModelState::new());
@@ -620,6 +660,7 @@ impl<C: Crypto> Device<'_, C> {
 
         matter.open_basic_comm_window(MAX_COMM_WINDOW_TIMEOUT_SECS, self.crypto, &())?;
         println!("{ready}");
+        listen();
 
         let mut transport = pin!(matter.run(self.crypto, socket, &deaf, socket));
         let mut mdns = pin!(run_mdns(matter, self.crypto, self.args.discriminator));
@@ -940,6 +981,294 @@ impl ElecEnergyMeasHooks for EnergyMeter<'_> {
 
 /// The room a thermostat or a valve is in: 18 °C, and warming while it
 /// heats.
+/// Reads its commands on stdin, a line each, until stdin closes.
+fn listen() {
+    std::thread::spawn(|| {
+        for line in std::io::stdin().lines() {
+            let Ok(line) = line else { return };
+            let mut words = line.split_whitespace();
+            match (words.next(), words.next().map(str::parse::<u32>)) {
+                (Some("lose"), Some(Ok(count))) => {
+                    LOSE.store(count, Ordering::SeqCst);
+                    println!("{}", serde_json::json!({ "losing": count }));
+                }
+                (None, _) => {}
+                _ => eprintln!("virtual_device: no command `{line}`"),
+            }
+        }
+    });
+}
+
+/// The device's handlers, the commands `lose <n>` names done and then held
+/// unanswered for [`LOST_FOR`].
+struct Losing<H>(H);
+
+impl<H: Handles> Handles for Losing<H> {
+    fn read(
+        &self,
+        ctx: impl ReadContext,
+        reply: impl ReadReply,
+    ) -> impl Future<Output = Result<(), Error>> {
+        self.0.read(ctx, reply)
+    }
+
+    fn write(&self, ctx: impl WriteContext) -> impl Future<Output = Result<(), Error>> {
+        self.0.write(ctx)
+    }
+
+    async fn invoke(&self, ctx: impl InvokeContext, reply: impl InvokeReply) -> Result<(), Error> {
+        let losing = LOSE
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok();
+        let done = self.0.invoke(ctx, reply).await;
+        if losing {
+            Timer::after(LOST_FOR).await;
+        }
+        done
+    }
+
+    fn bump_dataver(&self, ctx: impl MatchContext) {
+        self.0.bump_dataver(ctx)
+    }
+
+    fn lifecycle(&self, ctx: impl HandlerContext, op: LifecycleOp) -> Result<(), Error> {
+        self.0.lifecycle(ctx, op)
+    }
+
+    fn run(&self, ctx: impl HandlerContext) -> impl Future<Output = Result<(), Error>> {
+        self.0.run(ctx)
+    }
+}
+
+/// A preset the thermostat has built in.
+struct Preset {
+    handle: &'static [u8],
+    scenario: PresetScenarioEnum,
+    name: &'static str,
+    heating: i16,
+    cooling: i16,
+}
+
+/// The thermostat's presets: home and away.
+const PRESETS: [Preset; 2] = [
+    Preset {
+        handle: b"home",
+        scenario: PresetScenarioEnum::Occupied,
+        name: "Home",
+        heating: 2100,
+        cooling: 2500,
+    },
+    Preset {
+        handle: b"away",
+        scenario: PresetScenarioEnum::Unoccupied,
+        name: "Away",
+        heating: 1600,
+        cooling: 2800,
+    },
+];
+
+/// The thermostat as its endpoint lists it: [`Climate`]'s cluster with
+/// presets, which rs-matter 0.5.1's handler refuses to be built with, so
+/// [`Presetting`] serves them in front of it.
+const CLIMATE_WITH_PRESETS: Cluster<'static> = thermostat_cluster::FULL_CLUSTER
+    .with_revision(11)
+    .with_features(
+        thermostat_cluster::Feature::HEATING.bits()
+            | thermostat_cluster::Feature::COOLING.bits()
+            | thermostat_cluster::Feature::PRESETS.bits(),
+    )
+    .with_attrs(with!(
+        required;
+        thermostat_cluster::AttributeId::AbsMinHeatSetpointLimit
+            | thermostat_cluster::AttributeId::AbsMaxHeatSetpointLimit
+            | thermostat_cluster::AttributeId::AbsMinCoolSetpointLimit
+            | thermostat_cluster::AttributeId::AbsMaxCoolSetpointLimit
+            | thermostat_cluster::AttributeId::OccupiedHeatingSetpoint
+            | thermostat_cluster::AttributeId::OccupiedCoolingSetpoint
+            | thermostat_cluster::AttributeId::MinHeatSetpointLimit
+            | thermostat_cluster::AttributeId::MaxHeatSetpointLimit
+            | thermostat_cluster::AttributeId::MinCoolSetpointLimit
+            | thermostat_cluster::AttributeId::MaxCoolSetpointLimit
+            | thermostat_cluster::AttributeId::ThermostatRunningState
+            | thermostat_cluster::AttributeId::PresetTypes
+            | thermostat_cluster::AttributeId::NumberOfPresets
+            | thermostat_cluster::AttributeId::ActivePresetHandle
+            | thermostat_cluster::AttributeId::Presets
+    ))
+    .with_cmds(with!(
+        thermostat_cluster::CommandId::SetpointRaiseLower
+            | thermostat_cluster::CommandId::SetActivePresetRequest
+    ))
+    .with_events(with!());
+
+/// A thermostat with [`PRESETS`]: their attributes and
+/// `SetActivePresetRequest` served here, everything else by rs-matter's
+/// handler. Choosing a preset takes its setpoints.
+struct Presetting<'a, H: ThermostatHooks> {
+    thermostat: &'a thermostat::ThermostatHandler<H>,
+    inner: AsyncHandler<thermostat::HandlerAdaptor<&'a thermostat::ThermostatHandler<H>>>,
+    active: Mutex<Cell<Option<usize>>>,
+}
+
+impl<'a, H: ThermostatHooks> Presetting<'a, H> {
+    fn new(thermostat: &'a thermostat::ThermostatHandler<H>) -> Self {
+        Presetting {
+            thermostat,
+            inner: AsyncHandler(thermostat::HandlerAdaptor(thermostat)),
+            active: Mutex::new(Cell::new(None)),
+        }
+    }
+
+    fn presets(attr: u32) -> bool {
+        use thermostat_cluster::AttributeId;
+        [
+            AttributeId::PresetTypes,
+            AttributeId::NumberOfPresets,
+            AttributeId::ActivePresetHandle,
+            AttributeId::Presets,
+        ]
+        .iter()
+        .any(|id| *id as u32 == attr)
+    }
+
+    /// One of the preset attributes, the item `index` names of a list.
+    fn read_presets(
+        &self,
+        attr: u32,
+        index: Option<Nullable<u16>>,
+        mut reply: impl Reply,
+    ) -> Result<(), Error> {
+        use thermostat_cluster::AttributeId;
+        let tag = reply.tag().clone();
+        let mut w = reply.writer();
+        if attr == AttributeId::NumberOfPresets as u32 {
+            w.u8(&tag, PRESETS.len() as u8)?;
+        } else if attr == AttributeId::ActivePresetHandle as u32 {
+            match self.active.lock(Cell::get).and_then(|at| PRESETS.get(at)) {
+                Some(preset) => w.str(&tag, preset.handle)?,
+                None => w.null(&tag)?,
+            }
+        } else if attr == AttributeId::PresetTypes as u32 {
+            // One type a scenario, one preset each, named.
+            listed(&mut w, &tag, index, PRESETS.len(), |w, tag, at| {
+                w.start_struct(tag)?;
+                w.u8(&TLVTag::Context(0), PRESETS[at].scenario as u8)?;
+                w.u8(&TLVTag::Context(1), 1)?;
+                w.u16(
+                    &TLVTag::Context(2),
+                    thermostat_cluster::PresetTypeFeaturesBitmap::SUPPORTS_NAMES.bits(),
+                )?;
+                Ok(w.end_container()?)
+            })?;
+        } else {
+            listed(&mut w, &tag, index, PRESETS.len(), |w, tag, at| {
+                let preset = &PRESETS[at];
+                w.start_struct(tag)?;
+                w.str(&TLVTag::Context(0), preset.handle)?;
+                w.u8(&TLVTag::Context(1), preset.scenario as u8)?;
+                w.utf8(&TLVTag::Context(2), preset.name)?;
+                w.i16(&TLVTag::Context(3), preset.cooling)?;
+                w.i16(&TLVTag::Context(4), preset.heating)?;
+                w.bool(&TLVTag::Context(5), true)?;
+                Ok(w.end_container()?)
+            })?;
+        }
+        drop(w);
+        reply.complete()
+    }
+}
+
+/// A list attribute of `len` items, written by `item`: the whole list, an
+/// empty one, or the one item `index` names, as rs-matter reads a list too
+/// long for one message.
+fn listed<W: TLVWrite>(
+    w: &mut W,
+    tag: &TLVTag,
+    index: Option<Nullable<u16>>,
+    len: usize,
+    item: impl Fn(&mut W, &TLVTag, usize) -> Result<(), Error>,
+) -> Result<(), Error> {
+    match index.map(Nullable::into_option) {
+        None => {
+            w.start_array(tag)?;
+            for at in 0..len {
+                item(w, &TLVTag::Anonymous, at)?;
+            }
+            w.end_container()?;
+        }
+        Some(None) => {
+            w.start_array(tag)?;
+            w.end_container()?;
+        }
+        Some(Some(at)) if usize::from(at) < len => item(w, tag, usize::from(at))?,
+        Some(Some(_)) => return Err(ErrorCode::ConstraintError.into()),
+    }
+    Ok(())
+}
+
+impl<H: ThermostatHooks> Handles for Presetting<'_, H> {
+    async fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), Error> {
+        let attr = ctx.attr().attr_id;
+        if !Self::presets(attr) {
+            return self.inner.read(ctx, reply).await;
+        }
+        let index = ctx.attr().list_index.clone();
+        match reply.with_dataver(self.thermostat.dataver())? {
+            Some(reply) => self.read_presets(attr, index, reply),
+            None => Ok(()),
+        }
+    }
+
+    fn write(&self, ctx: impl WriteContext) -> impl Future<Output = Result<(), Error>> {
+        self.inner.write(ctx)
+    }
+
+    async fn invoke(&self, ctx: impl InvokeContext, reply: impl InvokeReply) -> Result<(), Error> {
+        let cmd = ctx.cmd();
+        if cmd.cmd_id != thermostat_cluster::CommandId::SetActivePresetRequest as u32 {
+            return self.inner.invoke(ctx, reply).await;
+        }
+        let (endpoint, cluster) = (cmd.endpoint_id, cmd.cluster_id);
+        let request = thermostat_cluster::SetActivePresetRequestRequest::new(ctx.data().clone());
+        let chosen = match request.preset_handle()?.into_option() {
+            None => None,
+            Some(handle) => Some(
+                PRESETS
+                    .iter()
+                    .position(|preset| preset.handle == handle.0)
+                    .ok_or(ErrorCode::ConstraintError)?,
+            ),
+        };
+        self.active.lock(|active| active.set(chosen));
+        if let Some(preset) = chosen.and_then(|at| PRESETS.get(at)) {
+            self.thermostat
+                .out_of_band_message(OutOfBandMessage::OccupiedHeatingSetpoint(preset.heating));
+            self.thermostat
+                .out_of_band_message(OutOfBandMessage::OccupiedCoolingSetpoint(preset.cooling));
+        }
+        ctx.notify_attr_changed(
+            endpoint,
+            cluster,
+            thermostat_cluster::AttributeId::ActivePresetHandle as u32,
+        );
+        Ok(())
+    }
+
+    fn bump_dataver(&self, ctx: impl MatchContext) {
+        self.inner.bump_dataver(ctx)
+    }
+
+    fn lifecycle(&self, ctx: impl HandlerContext, op: LifecycleOp) -> Result<(), Error> {
+        self.inner.lifecycle(ctx, op)
+    }
+
+    fn run(&self, ctx: impl HandlerContext) -> impl Future<Output = Result<(), Error>> {
+        self.inner.run(ctx)
+    }
+}
+
 struct Room {
     temperature: Mutex<Cell<i16>>,
     heating: Mutex<Cell<bool>>,
@@ -1059,6 +1388,75 @@ impl ThermostatHooks for Valve<'_> {
 
     async fn run<F: Fn(OutOfBandMessage)>(&self, _notify: F) {
         core::future::pending::<()>().await
+    }
+}
+
+/// The valve's own controls: its child lock (`keypad_lockout`), and the
+/// unit it shows, both writable.
+struct Controls {
+    dataver: Dataver,
+    lockout: Mutex<Cell<KeypadLockoutEnum>>,
+    display: Mutex<Cell<TemperatureDisplayModeEnum>>,
+}
+
+impl Controls {
+    fn new(dataver: Dataver) -> Self {
+        Controls {
+            dataver,
+            lockout: Mutex::new(Cell::new(KeypadLockoutEnum::NoLockout)),
+            display: Mutex::new(Cell::new(TemperatureDisplayModeEnum::Celsius)),
+        }
+    }
+}
+
+impl controls_cluster::ClusterHandler for Controls {
+    const CLUSTER: Cluster<'static> = controls_cluster::FULL_CLUSTER
+        .with_revision(2)
+        .with_attrs(with!(
+            required;
+            controls_cluster::AttributeId::TemperatureDisplayMode
+                | controls_cluster::AttributeId::KeypadLockout
+        ))
+        .with_cmds(with!())
+        .with_events(with!());
+
+    fn dataver(&self) -> u32 {
+        self.dataver.get()
+    }
+
+    fn dataver_changed(&self) {
+        self.dataver.changed();
+    }
+
+    fn temperature_display_mode(
+        &self,
+        _ctx: impl ReadContext,
+    ) -> Result<TemperatureDisplayModeEnum, Error> {
+        Ok(self.display.lock(Cell::get))
+    }
+
+    fn keypad_lockout(&self, _ctx: impl ReadContext) -> Result<KeypadLockoutEnum, Error> {
+        Ok(self.lockout.lock(Cell::get))
+    }
+
+    fn set_temperature_display_mode(
+        &self,
+        ctx: impl WriteContext,
+        value: TemperatureDisplayModeEnum,
+    ) -> Result<(), Error> {
+        self.display.lock(|display| display.set(value));
+        ctx.notify_changed();
+        Ok(())
+    }
+
+    fn set_keypad_lockout(
+        &self,
+        ctx: impl WriteContext,
+        value: KeypadLockoutEnum,
+    ) -> Result<(), Error> {
+        self.lockout.lock(|lockout| lockout.set(value));
+        ctx.notify_changed();
+        Ok(())
     }
 }
 

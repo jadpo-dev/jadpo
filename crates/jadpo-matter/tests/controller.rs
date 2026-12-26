@@ -10,8 +10,8 @@
 //! fabric; and a controller stopped mid-pairing leaves the device holding
 //! no certificate of the fabric's.
 
-use std::io::{BufRead as _, BufReader};
-use std::process::{Child, Command, Stdio};
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -25,19 +25,27 @@ use serde_json::Value;
 const TEST_VENDOR: u16 = 0xFFF1;
 
 /// A virtual device, stopped when dropped.
-struct Device {
+pub(crate) struct Device {
     child: Child,
+    short: usize,
+    stdin: Option<ChildStdin>,
     lines: mpsc::Receiver<Value>,
     ready: Value,
 }
 
 impl Device {
-    fn start(kind: &str, extra: &[&str]) -> Device {
-        Device::start_at(kind, discriminator(), extra)
+    pub(crate) fn start(kind: &str, extra: &[&str]) -> Device {
+        let short = hold(None);
+        Device::spawn(kind, discriminator(short), short, extra)
     }
 
-    /// A device of `kind` advertising `discriminator`.
+    /// A device of `kind` advertising `discriminator`, another's.
     fn start_at(kind: &str, discriminator: u16, extra: &[&str]) -> Device {
+        let short = hold(Some(usize::from(discriminator >> 8)));
+        Device::spawn(kind, discriminator, short, extra)
+    }
+
+    fn spawn(kind: &str, discriminator: u16, short: usize, extra: &[&str]) -> Device {
         let path = examples_dir().join(format!("virtual_device{}", std::env::consts::EXE_SUFFIX));
         // A manual code names four bits of the discriminator, so the
         // devices of tests running beside each other differ by passcode.
@@ -47,10 +55,12 @@ impl Device {
             .arg("--passcode")
             .arg(passcode().to_string())
             .args(extra)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
             .unwrap_or_else(|error| panic!("{} starts: {error}", path.display()));
+        let stdin = child.stdin.take();
         let stdout = child.stdout.take().expect("its output");
         let (send, lines) = mpsc::channel();
         std::thread::spawn(move || {
@@ -69,13 +79,32 @@ impl Device {
         assert_eq!(ready["ready"], true, "{ready}");
         Device {
             child,
+            short,
+            stdin,
             lines,
             ready,
         }
     }
 
+    /// Sends it `command` on stdin and waits for the line saying it took
+    /// it, the one with `answer` in it.
+    pub(crate) fn tell(&mut self, command: &str, answer: &str) -> Value {
+        let stdin = self.stdin.as_mut().expect("its stdin");
+        writeln!(stdin, "{command}").expect("it reads its stdin");
+        stdin.flush().expect("its stdin flushes");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) if !line[answer].is_null() => return line,
+                Ok(_) => {}
+                Err(_) => panic!("the device didn't take `{command}`"),
+            }
+        }
+    }
+
     /// Its pairing code, read as `Matter.SetupCode` is.
-    fn code(&self) -> Code {
+    pub(crate) fn code(&self) -> Code {
         let text = self.ready["manual_code"].as_str().expect("a manual code");
         let parts = jadpo_std::matter::setup_code::parse(text).expect("the device's code reads");
         let discriminator = match parts.discriminator {
@@ -97,7 +126,11 @@ impl Device {
     }
 
     /// The fabrics it holds once they settle to what `wanted` accepts.
-    fn fabrics_until(&self, wanted: impl Fn(&[Value]) -> bool, within: Duration) -> Vec<Value> {
+    pub(crate) fn fabrics_until(
+        &self,
+        wanted: impl Fn(&[Value]) -> bool,
+        within: Duration,
+    ) -> Vec<Value> {
         let deadline = Instant::now() + within;
         let mut last = Vec::new();
         loop {
@@ -119,24 +152,53 @@ impl Device {
 
 impl Drop for Device {
     fn drop(&mut self) {
+        drop(self.stdin.take());
         let _ = self.child.kill();
         let _ = self.child.wait();
+        HELD.lock().expect("the held discriminators")[self.short] -= 1;
     }
 }
 
-/// A discriminator no other run on the network is likely to be using,
-/// and no other device this run starts shares the four bits a manual code
-/// names, so tests running at once don't find each other's devices: each
-/// takes the next of the short discriminators 1 to 14, from a place the
-/// process id picks. Below 0x100 the short discriminator 0 is everyone's
-/// default.
-fn discriminator() -> u16 {
-    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+/// How many of this run's devices hold each short discriminator, 1 to 14,
+/// the four bits a manual code names.
+static HELD: std::sync::Mutex<[u32; 15]> = std::sync::Mutex::new([0; 15]);
+
+/// Holds a short discriminator for a device: `shared`, another device's, or
+/// one no device of this run holds, so tests running at once don't find
+/// each other's devices. Free ones are taken in turn from a place the
+/// process id picks, so runs beside each other differ too; below 0x100 the
+/// short discriminator 0 is everyone's default, and 15 is for a device no
+/// one advertises.
+fn hold(shared: Option<usize>) -> usize {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        {
+            let mut held = HELD.lock().expect("the held discriminators");
+            if let Some(short) = shared {
+                held[short] += 1;
+                return short;
+            }
+            for _ in 0..14 {
+                let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let short = 1 + (next + std::process::id() as usize) % 14;
+                if held[short] == 0 {
+                    held[short] = 1;
+                    return short;
+                }
+            }
+        }
+        assert!(Instant::now() < deadline, "no discriminator came free");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A discriminator whose short form is `short`, the rest at random, so
+/// another run on the network is unlikely to be using it.
+fn discriminator(short: usize) -> u16 {
     let mut bytes = [0u8; 1];
     getrandom::fill(&mut bytes).expect("randomness");
-    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let short = 1 + (next.wrapping_add(std::process::id() as u16)) % 14;
-    (short << 8) | u16::from(bytes[0])
+    (u16::try_from(short).expect("four bits") << 8) | u16::from(bytes[0])
 }
 
 /// A passcode Matter allows, at random.
@@ -165,7 +227,7 @@ fn examples_dir() -> std::path::PathBuf {
         .join("examples")
 }
 
-fn controller(test_devices: bool) -> Controller {
+pub(crate) fn controller(test_devices: bool) -> Controller {
     let (fabric, _root) =
         new_fabric(TEST_VENDOR, jadpo_matter::controller::now_unix()).expect("a fabric");
     Controller::start(Config {
@@ -210,7 +272,7 @@ fn ended(controller: &Controller, within: Duration) -> (Vec<Step>, Happening) {
     }
 }
 
-fn paired(controller: &Controller, device: &Device, node_id: u64) -> DeviceReport {
+pub(crate) fn paired(controller: &Controller, device: &Device, node_id: u64) -> DeviceReport {
     assert!(controller.pair(request(node_id, device.code())));
     match ended(controller, Duration::from_secs(120)) {
         (
@@ -241,7 +303,7 @@ fn paired(controller: &Controller, device: &Device, node_id: u64) -> DeviceRepor
     }
 }
 
-fn has_node(node_id: u64) -> impl Fn(&[Value]) -> bool {
+pub(crate) fn has_node(node_id: u64) -> impl Fn(&[Value]) -> bool {
     move |fabrics| {
         fabrics
             .iter()
@@ -419,9 +481,8 @@ fn a_device_no_one_advertises_is_not_found() {
 #[test]
 fn a_device_sharing_its_discriminator_with_another_still_pairs() {
     let controller = controller(true);
-    let shared = discriminator();
-    let other = Device::start_at("plug", shared, &[]);
-    let meant = Device::start_at("plug", shared, &[]);
+    let other = Device::start("plug", &[]);
+    let meant = Device::start_at("plug", other.discriminator(), &[]);
     paired(&controller, &meant, 11);
     meant.fabrics_until(has_node(11), Duration::from_secs(10));
     // The other is untouched, and pairs from its own code.

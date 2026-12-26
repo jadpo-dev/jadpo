@@ -804,6 +804,9 @@ pub struct Faked<H> {
     /// The MQTT sessions a test holds, each through the driver it gives
     /// (chunk WS5). Never the wrapped host's, as for sockets.
     brokers: Vec<(String, Rc<dyn crate::brokers::Broker>)>,
+    /// The Matter fabric a test runs, by its connection (chunk MT5). Never
+    /// the wrapped host's, as for sockets.
+    fabrics: Vec<(String, Rc<dyn crate::fabric::Controller>)>,
 }
 
 #[cfg(feature = "testing")]
@@ -833,6 +836,7 @@ impl<H: Host> Faked<H> {
             consumers: Vec::new(),
             sockets: Vec::new(),
             brokers: Vec::new(),
+            fabrics: Vec::new(),
         }
     }
 
@@ -902,6 +906,17 @@ impl<H: Host> Faked<H> {
     /// Gives `fake` in place of connection `connection`'s driver.
     pub fn with(mut self, connection: &str, fake: Rc<dyn Capability>) -> Faked<H> {
         self.fakes.push((connection.to_string(), fake));
+        self
+    }
+
+    /// Runs the Matter connection `connection` on `fabric`, a test's
+    /// simulated fabric (chunk MT5).
+    pub fn with_fabric(
+        mut self,
+        connection: &str,
+        fabric: Rc<dyn crate::fabric::Controller>,
+    ) -> Faked<H> {
+        self.fabrics.push((connection.to_string(), fabric));
         self
     }
 
@@ -984,6 +999,9 @@ impl<H: Host> Host for Faked<H> {
     }
 
     fn matter(&self, connection: &str) -> Option<Rc<dyn crate::fabric::Controller>> {
+        if let Some((_, fabric)) = self.fabrics.iter().find(|(name, _)| name == connection) {
+            return Some(Rc::clone(fabric));
+        }
         self.host.matter(connection)
     }
 

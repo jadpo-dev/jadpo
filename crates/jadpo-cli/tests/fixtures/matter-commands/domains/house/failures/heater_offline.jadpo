@@ -1,0 +1,5 @@
+/// The device didn't answer.
+type HeaterOffline = Failure {
+    kind: FailureKind.unavailable
+    message: "That device didn't answer."
+}

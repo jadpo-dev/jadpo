@@ -1,0 +1,5 @@
+/// A lamp, as clients see it.
+type LampView = Output {
+    /// Its id.
+    id: Uuid
+}

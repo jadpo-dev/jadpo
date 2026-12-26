@@ -1707,29 +1707,44 @@ pub const MATTER_STATE: SystemTable = SystemTable {
     indexes: &[],
 };
 
-/// The command log (area 11, "Commands, reads and writes"): each command,
-/// read and write sent to a device, with what it carried and how it
-/// ended.
+/// The command log (area 11, "Every command is kept"): each command and
+/// write sent to a device, written as `sending` before it goes out and
+/// completed with how it ended; who sent it, from which action and
+/// request; the device, endpoint, cluster and command; its fields as
+/// canonical text. Reads aren't kept. Never a setup code or a secret: a
+/// command's fields are a cluster's, and no cluster's field is one.
 pub const MATTER_LOG: SystemTable = SystemTable {
     table: "jadpo_matter_log",
     columns: &[
         column("id", SqlType::Uuid, false),
         column("fabric_id", SqlType::Text, false),
+        column("device_id", SqlType::Uuid, false),
         column("node_id", SqlType::Int8, false),
         column("endpoint", SqlType::Int4, false),
+        column("cluster", SqlType::Text, false),
         column("command", SqlType::Text, false),
-        column("fields", SqlType::Json, true),
-        column("outcome", SqlType::Text, true),
+        column("fields", SqlType::Text, true),
+        column("principal", SqlType::Text, false),
+        column("trace", SqlType::Text, true),
+        column("action", SqlType::Text, true),
+        column("request_id", SqlType::Text, true),
+        column("outcome", SqlType::Text, false),
         column("sent_at", SqlType::Timestamp, false),
         column("answered_at", SqlType::Timestamp, true),
     ],
     primary_key: &["id"],
     unique: &[],
     foreign_keys: &[],
-    indexes: &[SystemIndex {
-        columns: &["fabric_id", "node_id", "sent_at"],
-        reason: "system matter log",
-    }],
+    indexes: &[
+        SystemIndex {
+            columns: &["fabric_id", "device_id", "sent_at"],
+            reason: "system matter log",
+        },
+        SystemIndex {
+            columns: &["sent_at"],
+            reason: "system matter log retention",
+        },
+    ],
 };
 
 /// Each pairing under way (area 11, "Pairing a device"): its id, the node

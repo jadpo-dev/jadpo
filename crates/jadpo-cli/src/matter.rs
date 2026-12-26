@@ -2,9 +2,8 @@
 //! matter`"; chunk MT1): `fabric new` makes a fabric's keys on this
 //! machine, with no network, and `fabric show` asks the running app how
 //! its fabric stands, through the socket it listens on
-//! ([`jadpo_host_native::matter`]). The other actions come with the
-//! chunks that build pairing and commands, and are `toolchain.not_built_yet`
-//! until then.
+//! ([`jadpo_host_native::matter`]). `share` comes with a later chunk, and
+//! is `toolchain.not_built_yet` until then.
 //!
 //! Designed before it was built (impeccable's shape pass against the CLI
 //! design language, run unattended, so its assumptions are marked):
@@ -114,14 +113,16 @@ pub fn matter(call: &Call) -> Reply {
         Some("devices") => crate::matter_devices::devices(call),
         Some("pair") => crate::matter_devices::pair(call),
         Some("remove") => crate::matter_devices::remove(call),
-        Some(command @ ("share" | "log" | "simulate")) => Reply::failed(
+        Some("log") => crate::matter_log::log(call),
+        Some("simulate") => crate::matter_log::simulate(call),
+        Some("share") => Reply::failed(
             Diagnostic::new(
                 &rule::TOOLCHAIN_NOT_BUILT_YET,
-                format!("`jadpo matter {command}` isn't built yet"),
+                "`jadpo matter share` isn't built yet",
             )
-            .reason("Sharing a device, the command log and simulated devices come with the Matter controller's later chunks; this one makes a fabric and pairs, lists and removes devices.")
+            .reason("Sharing a device comes with a later chunk of the Matter controller.")
             .next_for(
-                "Run `jadpo matter pair`, `jadpo matter devices` or `jadpo matter remove` for now",
+                "Pair the device from its own app's pairing window for now",
                 Decider::Agent,
             ),
         ),
@@ -141,7 +142,8 @@ pub fn matter(call: &Call) -> Reply {
         }
         None => Reply::failed(arguments(
             "`jadpo matter` needs something to do".to_string(),
-            "It makes a fabric's keys, `fabric new`, and shows the running app's, `fabric show`.".to_string(),
+            "It makes a fabric's keys, `fabric new`, and shows the running app's, `fabric show`."
+                .to_string(),
             "Run `jadpo matter fabric new <setting> --root-key <file>` to make one".to_string(),
         )),
     }

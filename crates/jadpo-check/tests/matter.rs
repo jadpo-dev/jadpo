@@ -105,7 +105,6 @@ fn a_matter_connections_settings_are_checked() {
 #[test]
 fn the_keys_later_chunks_build_are_not_built_yet() {
     for key in [
-        "timeout: 5s",
         "wifi: config.home_interface",
         "thread: config.home_interface",
     ] {

@@ -1210,6 +1210,9 @@ impl Plan {
         });
         let lookup_gates =
             policy::lookup_gates(db, project, &mut types, &json_types, &found, &gates);
+        // Who may send each Matter command to a record's endpoint (area 9;
+        // chunk MT5).
+        let matter_gates = policy::matter_gates(db, project, &mut types, &json_types, &found);
         let model = jadpo_check::data::data_model(db, project);
         // An entity's purge and retentions run where schedules run.
         let mut purges: Vec<PurgePlan> = if pruning.is_none_or(|pruning| pruning.runs().schedules) {
@@ -1327,6 +1330,7 @@ impl Plan {
                 backfill_lines: &backfills.lines,
                 gates: &gates,
                 lookup_gates: &lookup_gates,
+                matter_gates: &matter_gates,
                 overrides: &overrides,
                 clocks: &clocks,
                 test_flags: &test_flags,
@@ -2056,6 +2060,7 @@ fn matter_codecs(
         failed: name(jadpo_std::matter::PAIRING_FAILED),
         changed: name(jadpo_std::matter::DEVICE_CHANGED),
         removed: name(jadpo_std::matter::DEVICE_REMOVED),
+        recorded: name(jadpo_std::matter::COMMAND_RECORDED),
     };
 }
 

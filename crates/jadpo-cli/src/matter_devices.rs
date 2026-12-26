@@ -158,7 +158,7 @@ pub fn ask(
 }
 
 /// The one answer to `request`; `Err` the refusal when it is refused.
-fn answer(app: &App, command: &str, request: &Value) -> Result<Value, Box<Diagnostic>> {
+pub(crate) fn answer(app: &App, command: &str, request: &Value) -> Result<Value, Box<Diagnostic>> {
     let mut answer = Value::Null;
     ask(app, command, request, &mut |value| {
         answer = value;
@@ -251,7 +251,7 @@ pub fn devices(call: &Call) -> Reply {
     }
 }
 
-fn given_flags(call: &Call) -> impl Iterator<Item = &'static str> + '_ {
+pub(crate) fn given_flags(call: &Call) -> impl Iterator<Item = &'static str> + '_ {
     call.flags
         .iter()
         .copied()
@@ -529,8 +529,14 @@ pub struct MatterArgs {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Doing {
-    Pair { label: Option<String> },
-    Forget { device: String },
+    Pair {
+        label: Option<String>,
+    },
+    Forget {
+        device: String,
+    },
+    /// `jadpo matter log --follow`.
+    Follow(crate::matter_log::Query),
 }
 
 /// `jadpo matter pair [--label <label>]`.
@@ -690,6 +696,7 @@ pub fn serve(args: &MatterArgs, env: &Environment) -> u8 {
             let _ = std::io::stdout().write_all(ran.stdout.as_bytes());
             ran.code
         }
+        Doing::Follow(query) => crate::matter_log::follow(args, query, env),
     }
 }
 
@@ -710,7 +717,7 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     let err_style = Style::detect(env, false, args.choice, Stream::Stderr);
     let label = match &args.doing {
         Doing::Pair { label } => label.clone(),
-        Doing::Forget { .. } => None,
+        Doing::Forget { .. } | Doing::Follow(_) => None,
     };
     let mut stderr = String::new();
     let status = |outcome: Outcome, text: String| {

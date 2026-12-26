@@ -12,6 +12,9 @@
 
 pub mod setup_code;
 
+/// The Matter data model Jadpo follows: each cluster's attributes,
+/// commands and types, and how a unit's values are typed.
+pub use jadpo_std_data::matter as data;
 /// The clusters, features and device types Jadpo knows, from Matter 1.6.
 pub use jadpo_std_data::matter::model;
 
@@ -45,17 +48,40 @@ pub struct MatterPlan {
     /// events name them (chunk MT3).
     #[serde(default)]
     pub events: MatterEvents,
+    /// `timeout:`, how long a call waits for its device, in milliseconds
+    /// (chunk MT5).
+    #[serde(default = "default_timeout")]
+    pub timeout_ms: u64,
+    /// `rate_limit: { commands: within: }`: how many commands and writes
+    /// each device takes in how many milliseconds.
+    #[serde(default = "default_rate")]
+    pub rate_limit: (u32, u64),
+    /// `audit: { retention: { after: } }`: the `Duration` setting the
+    /// command log's entries are kept for, by number; `None` for a year.
+    #[serde(default)]
+    pub retention: Option<u32>,
+}
+
+fn default_timeout() -> u64 {
+    TIMEOUT_MS
+}
+
+fn default_rate() -> (u32, u64) {
+    (RATE_COMMANDS, RATE_WITHIN_MS)
 }
 
 /// The identity keys of `Matter.DeviceAdded`, `Matter.PairingFailed`,
 /// `Matter.DeviceChanged` and `Matter.DeviceRemoved`, each `None` where the
-/// app's code names none (chunk MT3).
+/// app's code names none (chunk MT3), and of `Matter.CommandRecorded`
+/// (chunk MT5).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatterEvents {
     pub added: Option<String>,
     pub failed: Option<String>,
     pub changed: Option<String>,
     pub removed: Option<String>,
+    #[serde(default)]
+    pub recorded: Option<String>,
 }
 
 /// Who started a pairing, as `jadpo_matter_pairings` keeps it: an
@@ -181,6 +207,10 @@ pub enum DevicesOp {
     List,
     /// `remove(device_id, forget:)`: takes the device off the fabric.
     Remove,
+    /// A test's `make.Matter.Device { ... }`: pairs a simulated device on
+    /// the test's fabric (chunk MT5). Never a call code makes, so not in
+    /// [`DevicesOp::ALL`].
+    Make,
 }
 
 impl DevicesOp {
@@ -197,6 +227,7 @@ impl DevicesOp {
             DevicesOp::Get => "get",
             DevicesOp::List => "list",
             DevicesOp::Remove => "remove",
+            DevicesOp::Make => "make",
         }
     }
 
@@ -233,6 +264,160 @@ pub const DEVICE_REMOVED: &str = "Matter.DeviceRemoved";
 
 /// How many devices one page of `home.devices.list()` holds.
 pub const PAGE_SIZE: usize = 100;
+
+// --- commands, reads and writes (chunk MT5) ---------------------------------------
+
+/// What one of a cluster's calls does (area 11, "Commands, reads and
+/// writes"): `home.on_off.toggle(...)`, `home.thermostat.write_<attribute>(...)`
+/// or `home.thermostat.read(...)`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum CallKind {
+    /// One of the cluster's commands, by its name in Pascal case, as its
+    /// request type is named: `MoveToLevel`.
+    Command(String),
+    /// `write_<attribute>`: the attribute, in snake case.
+    Write(String),
+    /// `read`: every attribute of the cluster, as a `State`.
+    Read,
+}
+
+/// A call to one of an endpoint's clusters, as the checker types it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ClusterCall {
+    /// The cluster, in Pascal case: `OnOff`.
+    pub cluster: String,
+    pub kind: CallKind,
+    /// A command's fields given, by name, in the order their arguments
+    /// follow the endpoint; a write's one value follows it unnamed.
+    pub given: Vec<String>,
+    /// The entity whose record the endpoint was read from, when it was:
+    /// a command to it is an update of that record (area 9, "Commands to
+    /// a Matter device"), checked before it is sent. Its record is the
+    /// call's last argument.
+    pub subject: Option<String>,
+    /// The conditions the call's `attempt` maps, by their words; one it
+    /// doesn't is a fault when it comes, never passed on.
+    pub mapped: Vec<String>,
+}
+
+/// The conditions a cluster's call fails on, as an `attempt` maps them,
+/// each with the kind of the failure it maps to (area 11, "Commands,
+/// reads and writes").
+pub const CALL_CONDITIONS: [(&str, &str); 4] = [
+    ("unreachable", "unavailable"),
+    ("unsupported", "rejected"),
+    ("refused", "rejected"),
+    ("device_gone", "not_found"),
+];
+
+/// The kind of failure a cluster call's condition maps to.
+pub fn call_condition_kind(condition: &str) -> Option<&'static str> {
+    CALL_CONDITIONS
+        .iter()
+        .find(|(word, _)| *word == condition)
+        .map(|(_, kind)| *kind)
+}
+
+impl ClusterCall {
+    /// The cluster Jadpo knows by its name.
+    pub fn model(&self) -> Option<&'static jadpo_std_data::matter::Cluster> {
+        jadpo_std_data::matter::cluster(&self.cluster)
+    }
+
+    /// The command it sends, for a command.
+    pub fn command(&self) -> Option<&'static jadpo_std_data::matter::Command> {
+        match &self.kind {
+            CallKind::Command(name) => self.model()?.command(name),
+            _ => None,
+        }
+    }
+
+    /// The attribute it writes, for a write.
+    pub fn attribute(&self) -> Option<&'static jadpo_std_data::matter::Attribute> {
+        match &self.kind {
+            CallKind::Write(name) => self.model()?.attribute(name),
+            _ => None,
+        }
+    }
+
+    /// Whether it changes something at the device: a command or a write.
+    pub fn changes(&self) -> bool {
+        !matches!(self.kind, CallKind::Read)
+    }
+
+    /// Whether it does the same however often it arrives (area 11,
+    /// "Commands that are safe to send again"): a read, a write, and a
+    /// command Jadpo's definitions mark repeatable.
+    pub fn repeatable(&self) -> bool {
+        match &self.kind {
+            CallKind::Command(_) => self.command().is_some_and(|command| command.repeatable),
+            CallKind::Write(_) | CallKind::Read => true,
+        }
+    }
+
+    /// The call as code writes it after the connection: `on_off.toggle`,
+    /// `thermostat.write_occupied_heating_setpoint`, `thermostat.read`;
+    /// what `fakes:` scripts and `.requests` lists.
+    pub fn operation(&self) -> String {
+        let snake = self
+            .model()
+            .map_or(self.cluster.as_str(), |cluster| cluster.snake);
+        match &self.kind {
+            CallKind::Command(name) => {
+                let command = self
+                    .command()
+                    .map_or(name.clone(), |command| command.snake.to_string());
+                format!("{snake}.{command}")
+            }
+            CallKind::Write(attribute) => format!("{snake}.write_{attribute}"),
+            CallKind::Read => format!("{snake}.read"),
+        }
+    }
+}
+
+/// A cluster call's site, as the runtime runs it (chunk MT5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatterCall {
+    /// The connection's name: `home`.
+    pub connection: String,
+    pub call: ClusterCall,
+    /// The statement that says whether the caller may update the record
+    /// the endpoint was read from, with the store it runs in: the
+    /// record's `update:` grants, or the action's line under `actions:`
+    /// (area 9). `None` for an endpoint read from no record.
+    pub gate: Option<(String, crate::policy::Gated)>,
+}
+
+/// How long a call waits for its device when the connection's
+/// `timeout:` doesn't say, and the most it may say (area 11, "How long a
+/// call waits, and how often").
+pub const TIMEOUT_MS: u64 = 5_000;
+pub const TIMEOUT_MAX_MS: u64 = 30_000;
+
+/// How many commands and writes each device takes in `RATE_WITHIN_MS`
+/// when `rate_limit:` doesn't say.
+pub const RATE_COMMANDS: u32 = 10;
+pub const RATE_WITHIN_MS: u64 = 1_000;
+
+/// How long the command log's entries are kept when `audit: { retention:
+/// }` doesn't say: a year.
+pub const LOG_RETENTION_MS: i64 = 365 * 24 * 60 * 60 * 1000;
+
+/// How a command log entry ended, as `jadpo_matter_log` keeps it, beside
+/// a device's status by its `Matter.Status` name.
+pub const OUTCOME_SENDING: &str = "sending";
+pub const OUTCOME_DONE: &str = "done";
+pub const OUTCOME_UNREACHABLE: &str = "unreachable";
+pub const OUTCOME_RATE_LIMITED: &str = "rate_limited";
+pub const OUTCOME_UNKNOWN: &str = "outcome_unknown";
+
+/// Who sent a command no caller made, a subscriber's or a schedule's, as
+/// an audit trail names it; a caller's is `user <id>` or `service <id>`.
+pub const PRINCIPAL_SYSTEM: &str = "system";
+
+/// The built-in event each command log entry is emitted as, when
+/// something subscribes to it or `publishing:` lists it.
+pub const COMMAND_RECORDED: &str = "Matter.CommandRecorded";
 
 #[cfg(test)]
 mod tests {
@@ -286,5 +471,78 @@ mod tests {
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
         assert_ne!(lock_key("home"), i64::from_ne_bytes(hash.to_ne_bytes()));
+    }
+}
+
+/// A value as Matter's TLV carries it, between the runtime, which types it
+/// by Jadpo's definitions, and the controller, which sends it (chunk MT5).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Element {
+    Null,
+    Bool(bool),
+    Signed(i64),
+    Unsigned(u64),
+    Float(f64),
+    Text(String),
+    Bytes(Vec<u8>),
+    /// Each field by its context tag.
+    Struct(Vec<(u8, Element)>),
+    List(Vec<Element>),
+}
+
+/// What a call asks one of a device's endpoints.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    Invoke {
+        endpoint: u16,
+        cluster: u32,
+        command: u32,
+        fields: Vec<(u8, Element)>,
+    },
+    Write {
+        endpoint: u16,
+        cluster: u32,
+        attribute: u32,
+        value: Element,
+    },
+    Read {
+        endpoint: u16,
+        cluster: u32,
+    },
+}
+
+/// How a device answered.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answered {
+    /// A command or write it took.
+    Done,
+    /// A read's attributes, by id.
+    Attributes(Vec<(u32, Element)>),
+    /// Its status for one it refused, as the specification numbers it.
+    Status(u8),
+    /// No session could be opened, or nothing went out in time: the
+    /// device surely did nothing.
+    Unreachable,
+    /// It was sent and no answer came: the device may have acted.
+    Lost,
+}
+
+/// The statuses that say the endpoint has no such command, attribute or
+/// cluster, which a call fails `unsupported` on: `UNSUPPORTED_COMMAND`,
+/// `UNSUPPORTED_ATTRIBUTE`, `UNSUPPORTED_WRITE`, `UNSUPPORTED_CLUSTER` and
+/// `UNSUPPORTED_ENDPOINT`.
+pub const UNSUPPORTED_STATUSES: [u8; 5] = [0x81, 0x86, 0x88, 0xC3, 0x7F];
+
+/// `Matter.Status`'s variant for status `code`: its name, and its place
+/// among the type's variants; `other` past the named ones.
+pub fn status_variant(code: u8) -> (u32, &'static str) {
+    let statuses = jadpo_std_data::matter::STATUSES;
+    match statuses
+        .iter()
+        .enumerate()
+        .find(|(_, (known, _))| *known == u32::from(code))
+    {
+        Some((at, (_, name))) => (u32::try_from(at).unwrap_or(u32::MAX), name),
+        None => (u32::try_from(statuses.len()).unwrap_or(u32::MAX), "other"),
     }
 }

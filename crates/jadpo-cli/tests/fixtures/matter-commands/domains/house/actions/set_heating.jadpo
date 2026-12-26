@@ -1,0 +1,13 @@
+use app { home }
+use house/types { HeatTo }
+use house/failures { DeviceMissing, HeaterOffline, SettingRefused }
+use house/actions { first_endpoint }
+
+/// Sets what a thermostat heats to.
+action set_heating(heat: HeatTo) fails DeviceMissing, HeaterOffline, SettingRefused -> Unit {
+    var endpoint: Matter.Endpoint = attempt first_endpoint(heat.device_id)
+    attempt home.thermostat.write_occupied_heating_setpoint(endpoint, heat.setpoint) {
+        unreachable: HeaterOffline
+        refused: SettingRefused
+    }
+}
