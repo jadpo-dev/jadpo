@@ -1450,6 +1450,18 @@ pub async fn files(
     called(calls::files(cx, connection, op, args, at).await)
 }
 
+/// `home.devices.<op>(args)`, `home` being Matter connection
+/// `connection`, at site `at` (area 11; chunk MT3).
+pub async fn matter(
+    cx: &mut Ctx<'_>,
+    connection: &str,
+    op: jadpo_std::matter::DevicesOp,
+    args: &[Value],
+    at: u32,
+) -> Ran {
+    called(calls::matter(cx, connection, op, args, at).await)
+}
+
 /// `documents.pdf(document, locale:)` given `html`, the HTML its
 /// template gave, at site `at` (area 16; chunk C6b), the connection's
 /// package's functions run by the compiled program.

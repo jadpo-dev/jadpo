@@ -1239,6 +1239,18 @@ impl Emitter<'_> {
                     false,
                 )
             }
+            // A Matter connection's devices (area 11, chunk MT3).
+            Callee::Matter { connection, op } => {
+                let (lets, names) = self.arguments(args, id);
+                let op = format_ident!("{}", format!("{op:?}"));
+                let (connection, at) = (text(connection), number(id.0));
+                self.waited(
+                    id,
+                    lets,
+                    quote!(rt::matter(cx, #connection, jadpo_std::matter::DevicesOp::#op, &[#(#names),*], #at).await),
+                    false,
+                )
+            }
             // A PDF made from the HTML its one value is (area 16, chunk
             // C6b).
             Callee::Pdf { .. } => {

@@ -1895,6 +1895,7 @@ class TypeReference(unittest.TestCase):
         self.assertEqual(docs.type_id('H3Cell'), 'type-h3-cell')
         self.assertEqual(docs.type_id('Ean13'), 'type-ean13')
         self.assertEqual(docs.type_id('Money'), 'type-money')
+        self.assertEqual(docs.type_id('Matter.SetupCode'), 'type-matter-setup-code')
 
     def test_the_types_follow_the_topics_index_first_then_a_to_z(self):
         index, files, bundle = self.build()

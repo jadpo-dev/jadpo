@@ -174,6 +174,14 @@ pub enum RuleKey {
     OverBudget,
     /// The rendered prompt is longer than the model's context.
     TooLong,
+    /// The device a Matter call names is no longer on the fabric (area
+    /// 11, "Devices and endpoints"; chunk MT3): `home.devices.get`'s and
+    /// `remove`'s, a `not_found` failure.
+    DeviceGone,
+    /// The device a Matter call reaches didn't answer (area 11,
+    /// "Removing a device"; chunk MT3): `home.devices.remove`'s, an
+    /// `unavailable` failure.
+    Unreachable,
     /// A rule an object type names across its fields (area 2, "Rules
     /// across fields"): its name is carried beside the key, since an
     /// `attempt`'s arm names it by that. Never in [`RuleKey::ALL`], so no
@@ -206,7 +214,7 @@ impl RuleKey {
     /// Every key: a type's rules in the order its block lists them, then
     /// the conditions a temporal operation can fail on, each named by the
     /// option that would settle it.
-    pub const ALL: [RuleKey; 36] = [
+    pub const ALL: [RuleKey; 38] = [
         RuleKey::Min,
         RuleKey::Max,
         RuleKey::MinLength,
@@ -243,6 +251,8 @@ impl RuleKey {
         RuleKey::TimedOut,
         RuleKey::OverBudget,
         RuleKey::TooLong,
+        RuleKey::DeviceGone,
+        RuleKey::Unreachable,
     ];
 
     /// The key as written: `max`, `min_length`.
@@ -284,6 +294,8 @@ impl RuleKey {
             RuleKey::TimedOut => "timed_out",
             RuleKey::OverBudget => "over_budget",
             RuleKey::TooLong => "too_long",
+            RuleKey::DeviceGone => "device_gone",
+            RuleKey::Unreachable => "unreachable",
             RuleKey::Named => "rule",
         }
     }
@@ -312,6 +324,8 @@ impl RuleKey {
                 | RuleKey::TimedOut
                 | RuleKey::OverBudget
                 | RuleKey::TooLong
+                | RuleKey::DeviceGone
+                | RuleKey::Unreachable
         )
     }
 

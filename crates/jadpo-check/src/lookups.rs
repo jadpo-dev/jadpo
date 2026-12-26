@@ -546,11 +546,16 @@ impl NameView for Lookup<'_> {
             let own = self.domain.clone().unwrap_or_default();
             if let Some((package, rest)) = self.identified(name) {
                 // A built-in cluster's package, `Matter.Thermostat`, also
-                // reads the `Matter` package it sits in (area 19).
-                let parent = own
-                    .strip_prefix(package)
-                    .is_some_and(|rest| rest.starts_with('.'));
-                return if package == own || parent {
+                // reads the `Matter` package it sits in, and the `Matter`
+                // package the clusters inside it (area 19).
+                let within = |outer: &str, inner: &str| {
+                    inner
+                        .strip_prefix(outer)
+                        .is_some_and(|rest| rest.starts_with('.'))
+                };
+                let parent = within(package, &own);
+                let child = own == crate::naming::MATTER && within(&own, package);
+                return if package == own || parent || child {
                     self.in_domain(rest, package)
                 } else {
                     &[]
@@ -587,14 +592,19 @@ impl NameView for Lookup<'_> {
 
     fn is_package(&self, name: &str) -> bool {
         // A built-in cluster's package names the `Matter` package it sits
-        // in, `Matter.Endpoint` (area 19).
-        let parent = self.in_package
-            && self
-                .domain
-                .as_deref()
-                .and_then(|own| own.strip_prefix(name))
-                .is_some_and(|rest| rest.starts_with('.'));
-        (!self.in_package || parent) && self.facts(name).package
+        // in, `Matter.Endpoint`; and the `Matter` package names itself and
+        // the clusters inside it, `Matter.OnOff.Feature` (area 19).
+        let within = |outer: &str, inner: &str| {
+            inner
+                .strip_prefix(outer)
+                .is_some_and(|rest| rest.starts_with('.'))
+        };
+        let related = self.in_package
+            && self.domain.as_deref().is_some_and(|own| {
+                within(name, own)
+                    || (own == crate::naming::MATTER && (own == name || within(own, name)))
+            });
+        (!self.in_package || related) && self.facts(name).package
     }
 
     fn versions(&self, name: &str) -> Vec<String> {

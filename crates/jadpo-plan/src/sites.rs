@@ -1150,6 +1150,7 @@ impl Decoder<'_> {
                 | Callee::Webhooks { .. }
                 | Callee::Batch(_)
                 | Callee::Files { .. }
+                | Callee::Matter { .. }
                 | Callee::Pdf { .. }
                 | Callee::Fake { .. }
                 | Callee::GrantDisconnect { .. }

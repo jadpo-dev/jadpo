@@ -125,6 +125,7 @@ pub use background::breaker;
 pub use background::brokers;
 pub use background::budget;
 pub use background::deliveries;
+pub use background::devices;
 pub use background::fabric;
 pub use background::instance;
 pub use background::lease;

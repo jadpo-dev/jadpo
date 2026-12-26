@@ -36,6 +36,130 @@ pub struct Kept {
     pub devices: i64,
 }
 
+/// A pairing the controller is given (chunk MT3): its id, the node id
+/// the device is given, and the code's passcode and discriminator, which
+/// nothing logs or keeps.
+pub struct Pairing {
+    pub pairing: [u8; 16],
+    pub node_id: i64,
+    pub code: jadpo_std::matter::setup_code::SetupCodeParts,
+}
+
+impl std::fmt::Debug for Pairing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pairing")
+            .field("node_id", &self.node_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a device said of itself as it paired, by Matter's numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    pub vendor_id: u16,
+    pub vendor_name: Option<String>,
+    pub product_id: u16,
+    pub product_name: Option<String>,
+    pub serial_number: Option<String>,
+    pub unique_id: Option<String>,
+    pub software_version: Option<String>,
+    /// `Matter.Network`'s value: `ethernet`, `wifi` or `thread`.
+    pub network: &'static str,
+    /// `Matter.Attestation`'s value: `production` or `test`.
+    pub attestation: &'static str,
+    /// Every endpoint but the root.
+    pub endpoints: Vec<ReportEndpoint>,
+}
+
+/// One endpoint a device reported.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReportEndpoint {
+    pub number: u16,
+    pub device_types: Vec<u32>,
+    pub clusters: Vec<u32>,
+    /// Each of its clusters' feature map, by cluster id.
+    pub features: Vec<(u32, u32)>,
+}
+
+/// What happened to a pairing the controller was given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Happening {
+    /// It began `step` (`finding`, `opening`, `attesting`, `issuing`,
+    /// `reading` or `completing`); the device's fail-safe, once armed,
+    /// passes at `fail_safe_until`, in milliseconds.
+    Step {
+        pairing: [u8; 16],
+        step: &'static str,
+        fail_safe_until: Option<i64>,
+    },
+    /// The device joined, holding `certificate`, Matter TLV.
+    Paired {
+        pairing: [u8; 16],
+        node_id: i64,
+        report: Report,
+        certificate: Vec<u8>,
+    },
+    /// It didn't, for `refusal`, a `Matter.PairingRefusal`'s value. `holds`:
+    /// the device may hold the fabric's certificate even so. `route`: its
+    /// addresses were all on a network this machine has no route to.
+    Failed {
+        pairing: [u8; 16],
+        node_id: i64,
+        refusal: &'static str,
+        holds: bool,
+        route: bool,
+    },
+}
+
+/// How a removal went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removed {
+    /// The device forgot the fabric when told to.
+    Removed,
+    /// It no longer held it.
+    Left,
+    /// It didn't answer.
+    Unreachable,
+}
+
+/// What an operator asks of the fabric through `jadpo matter`.
+#[derive(Debug)]
+pub enum Asked {
+    /// `jadpo matter pair`: pair the device whose code this is.
+    Pair {
+        code: jadpo_std::matter::setup_code::SetupCodeParts,
+        label: Option<String>,
+    },
+    /// `jadpo matter devices`.
+    Devices,
+    /// `jadpo matter devices show <device>`.
+    Device { device: String },
+    /// `jadpo matter remove <device>`, `--forget` or not.
+    Remove { device: String, forget: bool },
+}
+
+/// One request from an operator, with where to say what happens: a JSON
+/// object a line, until `say` gives `false`, when no one listens.
+pub struct Request {
+    pub asked: Asked,
+    pub say: Box<dyn Fn(String) -> bool + Send>,
+}
+
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Request")
+            .field("asked", &self.asked)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What the controller has next for the server that holds the fabric.
+#[derive(Debug)]
+pub enum Next {
+    Happened(Happening),
+    Asked(Request),
+}
+
 /// A Matter connection's controller, as the native host runs it: one a
 /// process, shared by its workers.
 pub trait Controller {
@@ -55,6 +179,33 @@ pub trait Controller {
     /// How many of the fabric's devices answer now, and how many it has:
     /// what `/health/ready` lists, never failing for a device that is off.
     fn devices(&self) -> (u64, u64);
+
+    /// Says the fabric has `devices` now.
+    fn counted(&self, _devices: i64) {}
+
+    /// Starts `pairing`, after those before it; `false` when the
+    /// controller isn't running, as on a standby or `jadpo dev`'s
+    /// stand-in.
+    fn pair(&self, _pairing: Pairing) -> bool {
+        false
+    }
+
+    /// Takes the device with node id `node_id` off the fabric.
+    fn remove(&self, _node_id: i64) -> crate::LocalFuture<'_, Removed> {
+        Box::pin(async { Removed::Unreachable })
+    }
+
+    /// Whether this machine has a route to the device with node id
+    /// `node_id`: `None` when it can't be found.
+    fn route(&self, _node_id: i64) -> crate::LocalFuture<'_, Option<bool>> {
+        Box::pin(async { None })
+    }
+
+    /// What it has next: a pairing's step or end, or an operator's
+    /// request; never ends while the controller runs.
+    fn next(&self) -> crate::LocalFuture<'_, Next> {
+        Box::pin(std::future::pending())
+    }
 }
 
 /// What `/health/ready` lists for the Matter connection `controller`
@@ -82,6 +233,23 @@ pub fn standby(executor: &dyn Executor, host: &dyn Host) -> bool {
         .is_some_and(|controller| controller.standing() == Standing::Standby)
 }
 
+/// The events store, where the fabric's tables are, as a device's socket
+/// finds it (chunk WS4): the one `events: { store: }` names, or else the
+/// one the app's queues and outbox are kept in.
+pub fn store(executor: &dyn Executor) -> Option<String> {
+    let plan = executor.plan();
+    plan.events()
+        .and_then(|events| events.plan.store.clone())
+        .or_else(|| {
+            plan.receiving()
+                .and_then(|receiving| receiving.queues.first().map(|queue| queue.store.clone()))
+        })
+        .or_else(|| {
+            plan.schedules()
+                .and_then(|schedules| schedules.stores.first().cloned())
+        })
+}
+
 /// Holds the fabric of `executor`'s Matter connection whenever this server
 /// has its lock, on `host`, until it begins to shut down.
 pub async fn hold(executor: &dyn Executor, host: &dyn Host) {
@@ -94,22 +262,7 @@ pub async fn hold(executor: &dyn Executor, host: &dyn Host) {
     let Some(fabric_id) = controller.fabric_id() else {
         return;
     };
-    let plan = executor.plan();
-    // The events store, as a device's socket finds it (chunk WS4): the
-    // one `events: { store: }` names, or else the one the app's queues
-    // and outbox are kept in.
-    let Some(store) = plan
-        .events()
-        .and_then(|events| events.plan.store.clone())
-        .or_else(|| {
-            plan.receiving()
-                .and_then(|receiving| receiving.queues.first().map(|queue| queue.store.clone()))
-        })
-        .or_else(|| {
-            plan.schedules()
-                .and_then(|schedules| schedules.stores.first().cloned())
-        })
-    else {
+    let Some(store) = store(executor) else {
         return;
     };
     let key = jadpo_std::matter::lock_key(name);
@@ -125,7 +278,7 @@ pub async fn hold(executor: &dyn Executor, host: &dyn Host) {
         if let Some(held) = held {
             match race(
                 host.stopping(),
-                holding(host, &store, &fabric_id, &controller, &*held),
+                holding(executor, host, &store, &fabric_id, &controller, &*held),
             )
             .await
             {
@@ -147,10 +300,13 @@ pub async fn hold(executor: &dyn Executor, host: &dyn Host) {
     }
 }
 
-/// While `held` is: the fabric's row made and read, then its lock checked
-/// every few seconds. Ends when the lock is lost, or the store can't say
-/// what it keeps of the fabric.
+/// While `held` is: the fabric's row made and read, the pairings a
+/// stopped server left tidied, then its lock checked every few seconds,
+/// and between checks each pairing's steps and each operator's request
+/// handled ([`crate::devices`]). Ends when the lock is lost, or the store
+/// can't say what it keeps of the fabric.
 async fn holding(
+    executor: &dyn Executor,
     host: &dyn Host,
     store: &str,
     fabric_id: &str,
@@ -194,10 +350,22 @@ async fn holding(
         next_node_id,
         devices,
     });
+    let mut work = crate::devices::Work::new(executor, host, store, fabric_id, controller);
+    work.clean_up().await;
+    let check = jadpo_std::matter::LOCK_CHECK_MS;
+    let mut due = host.now_ms().unwrap_or_default() + i64::try_from(check).unwrap_or(5000);
     loop {
-        host.sleep(jadpo_std::matter::LOCK_CHECK_MS).await;
-        if !held.still_held().await {
-            return;
+        let now = host.now_ms().unwrap_or_default();
+        let wait = u64::try_from(due - now).unwrap_or(0);
+        match race(host.sleep(wait), controller.next()).await {
+            First::Left(()) => {
+                if !held.still_held().await {
+                    return;
+                }
+                work.waited().await;
+                due = host.now_ms().unwrap_or_default() + i64::try_from(check).unwrap_or(5000);
+            }
+            First::Right(next) => work.handle(next).await,
         }
     }
 }

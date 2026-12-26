@@ -346,6 +346,37 @@ rs-matter-cert = { version = "=0.5.1", default-features = false, features = ["st
 rs-matter-crypto = { version = "=0.5.1", default-features = false, features = ["std", "rustcrypto", "log"] }
 rs-matter-tlv = { version = "=0.5.1", default-features = false, features = ["std", "log"] }
 rs-matter-utils = { version = "=0.5.1", default-features = false, features = ["std", "log"] }
+# The controller itself (chunk MT3) and the test rig's virtual devices:
+# rs-matter whole, through its umbrella crate, so the controller names its
+# node, transport, secure channel, commissioner's certificate maker,
+# cluster clients and onboarding payloads by the paths rs-matter's own
+# examples use. The controller drives the commissioning one step at a
+# time, so Jadpo's own attestation check and its device record come
+# between rs-matter's steps; it runs no device side, though the crate
+# carries one. Its cluster code is generated as it builds, by
+# rs-matter-codegen, whose error reports (miette) wrap text with textwrap:
+# the lock keeps textwrap at 0.16.2, whose line breaking is the
+# `unicode-linebreak` crate's, since from 0.16.3 it is ICU4X's segmenter,
+# whose data a deployable's build doesn't carry (`ICU4X_DATA_DIR`, the
+# locale data of jadpo-cldr), so a native deployable wouldn't build.
+# crates/jadpo-cli/tests/matter_devices.rs builds one.
+rs-matter = { version = "=0.5.1", default-features = false, features = ["os", "rustcrypto", "log", "async-io"] }
+# What rs-matter's std transport runs on (jadpo-matter only): async-io's
+# sockets and reactor, futures-lite's `block_on` on the controller's own
+# thread, embassy-time's std clock with a generic timer queue (rs-matter's
+# timers), and socket2 for the dual-stack UDP socket.
+async-io = { version = "=2.7.0", default-features = false }
+futures-lite = { version = "=2.7.0", default-features = false, features = ["std"] }
+embassy-time = { version = "=0.5.2", default-features = false, features = ["std"] }
+embassy-time-queue-utils = { version = "=0.3.2", default-features = false, features = ["generic-queue-64"] }
+async-channel = { version = "=2.5.0", default-features = false, features = ["std"] }
+if-addrs = { version = "=0.16.0", default-features = false }
+socket2 = { version = "=0.6.5", default-features = false }
+# rs-matter's own log lines, which the controller passes to the server's
+# log (jadpo-matter only).
+log = { version = "=0.4.34", default-features = false }
+# The virtual devices' own state, made once a process (dev-dependency).
+static_cell = { version = "=2.1.1", default-features = false }
 # The generator rs-matter-crypto's back end draws from (jadpo-matter only):
 # rand_core 0.10's traits, which `getrandom`'s `sys_rng` gives the
 # operating system's generator through.
@@ -451,6 +482,32 @@ todo = "deny"
 opt-level = 3
 
 [profile.dev.package.blake2]
+opt-level = 3
+
+# A Matter pairing's PASE and CASE sessions are P-256 and SHA-256 work
+# (PBKDF2, SPAKE2+, ECDH and ECDSA), on both the controller's side and a
+# virtual device's, which unoptimised take seconds a step and, with the
+# gate's other tests running, can outlast a step's wait, so those crates
+# are optimised in test builds too (chunk MT3).
+[profile.dev.package.p256]
+opt-level = 3
+
+[profile.dev.package.primeorder]
+opt-level = 3
+
+[profile.dev.package.elliptic-curve]
+opt-level = 3
+
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
 opt-level = 3
 
 # A Workers deployable's module is bound by wasm-bindgen's library and its

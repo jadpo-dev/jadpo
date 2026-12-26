@@ -1808,9 +1808,10 @@ CITED_AREA = re.compile(r'\(area (\d+)')
 
 def type_id(name):
     """A standard type's page ID: `type-` and its name in kebab case,
-    `type-uk-sort-code` for `UkSortCode`."""
+    `type-uk-sort-code` for `UkSortCode`, and a dot a word's end,
+    `type-matter-setup-code` for `Matter.SetupCode`."""
     words = re.sub(r'(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])', '-', name)
-    return TYPE_PREFIX + words.lower()
+    return TYPE_PREFIX + words.replace('.', '-').lower()
 
 
 def type_page_links(markdown):

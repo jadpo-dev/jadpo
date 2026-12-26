@@ -983,6 +983,14 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "crates/jadpo-cli/src/package_import/answer.rs",
         "tells whether a provider's text is written as an instant or a date, by the contract's own readers, to write a type from its answer (chunk K5); it sends nothing",
     ),
+    (
+        "crates/jadpo-runtime/src/background/devices.rs",
+        "reads a `Matter.DeviceId` argument as its 16 bytes, and writes when a device paired into its `Matter.Device` record, the device's own time and never an app's value, which only the runtime reads back (chunk MT3)",
+    ),
+    (
+        "crates/jadpo-cli/src/matter_devices.rs",
+        "shows how long ago a device paired to an operator, a report read by people and never read back as data (chunk MT3)",
+    ),
 ];
 
 /// The function `name` of `code`: from its signature to the first line

@@ -24,3 +24,7 @@ Category
 
 # `Matter`, the namespace of the Matter types (area 19, "Matter types")
 Matter
+
+# `Matter.DeviceId`, the id Jadpo gives a paired device (area 11, "Devices
+# and endpoints"), which `home.devices.get` and `remove` take (chunk MT3)
+DeviceId

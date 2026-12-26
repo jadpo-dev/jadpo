@@ -1857,6 +1857,15 @@ impl Reader<'_> {
             return None;
         }
         let type_span = self.span(&written);
+        // Only Jadpo makes a `Matter.Endpoint` (area 11; chunk MT3).
+        if crate::types::decl::holds_endpoint(self.lookup, &ty, &mut Vec::new()) {
+            self.out.push(crate::types::decl::endpoint_taken(
+                &format!("Placeholder `{name}`"),
+                "a request",
+                type_span,
+            ));
+            return None;
+        }
         // Only the runtime builds a batch type, so no request carries one
         // (area 12; chunk 6.6b).
         if let Some(batch) = crate::types::decl::holds_batch(self.lookup, &ty, &mut Vec::new()) {
