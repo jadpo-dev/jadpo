@@ -94,8 +94,9 @@ and keeps the input.
   No workflow runs on `pull_request_target` or `workflow_run`, and no
   checkout keeps its credentials.
 - A pull request from a fork gets a read-only token and no secrets; the
-  secrets (release-please's token, the extension's publishing tokens) are
-  read only on a push to `main` or a release started by hand, and the
+  secrets (release-please's token, the extension's publishing tokens, the
+  site's deploy token, which can start the site's workflows and nothing
+  else) are read only on a push to `main` or a release started by hand, and the
   issue agent's model key only beside a read-only token ("The issue
   agent", below).
 - The verifier's image runs code from anyone's repository, so the job that
