@@ -68,75 +68,6 @@ that finishes it.
   Rows: area 5, "PostgreSQL over TLS and through Hyperdrive"; area 16,
   "Rate limits".
 
-## Phase 9: Performance
-
-Developers won't touch Jadpo if it's slower.
-
-- [ ] **9.1c Workers benchmark results:** `opus · high` **needs a maintainer**
-  to approve access and deployment before using the Cloudflare account. Run the
-  golden todo plus focused workloads (reads, writes, signed-in lists, large
-  rows, cold start) on Workers against the equivalent Bun and
-  TypeScript app and Node; results published with the method. Include the
-  10,000-delivery backlog and the runtime improvements' before/after results.
-  Real edge measurement is required before Phase 9 finishes.
-- [ ] **9.2 Password hashing off the request's core:** `opus · high` Argon2
-  verification and hashing (`jadpo-value/src/crypto.rs`) run inline and hold
-  the request's core for their whole cost; move them to a blocking pool on
-  native and measure sign-in throughput and p95 under concurrent sign-ins
-  before and after. Done when a sign-in burst no longer stalls other requests
-  on the same core and the measurement is in the pull request.
-- [ ] **9.3 Database connections kept across requests on Workers:** `opus · xhigh`
-  `host-workers` opens a PostgreSQL pool or Redis connection per request
-  (`host-workers/src/lib.rs`); keep them for the isolate's life where the
-  platform allows, and run cold start's database steps
-  (`host-workers/src/deployable.rs`) together rather than one after another.
-  Done when CPU time per request and cold start under workerd fall, measured
-  against the reference.
-- [ ] **9.4 Reads: includes and statements:** `opus · high` includes run one
-  after another and dedupe their keys in O(n²) (`jadpo-runtime/src/read.rs`);
-  PostgreSQL statements aren't prepared once and reused
-  (`jadpo-drivers/src/postgres/driver.rs`); rows allocate a name per field.
-  Done when the signed-in list and large-rows workloads improve with no
-  change in results.
-- [ ] **9.5 Incremental checking in `jadpo dev` and the LSP:** `opus · xhigh`
-  every save re-checks the project from scratch (`jadpo-cli/src/dev.rs`), a
-  node's byte offsets invalidate the whole graph (`jadpo-graph/src/node.rs`),
-  `Graph::children` is O(n), and the LSP checks synchronously. Done when an
-  edit to one file in the golden todo re-checks in a fraction of a full check,
-  measured.
-- [ ] **9.6 Smaller costs per request:** `sonnet · high` regexes compiled at
-  startup or on request paths (`jadpo-check/src/rules.rs` and the runtime's
-  callers), the per-request extension-type lookup on Workers, the native
-  pool's `MAX_OPEN` per thread, and the Wasm module's size. Done when each is
-  measured and the ones that pay are kept.
-
-## Jadpo and TypeScript as an app grows
-
-- [ ] **10.16 A real product, grown large in both languages** `opus · high`,
-  **parked**: does TypeScript lose more than Jadpo as
-  an app grows past what an agent can read at once? The app is a private
-  product of Richard's, already about 4,400 lines of Jadpo, grown along its
-  own feature plan. An agent builds its TypeScript twin from the same spec,
-  and a parity check proves both answer every route the same at every
-  step. The product's code, spec and twin stay outside this repository,
-  like the held-out sets, and nothing public names it; results describe
-  the changes only. Blind modification sets at two sizes, sessions long
-  enough to fill and compact the context, and changes chosen for where
-  agents break: a new path to data a rule protects, a rule kept in several
-  places, counts kept in step, coupling by name, a field whose shape
-  changes, work that runs with no user, a rule learned many changes
-  earlier, and stale hints. Roughly half the set where the checker could
-  help and half pure business logic, each pattern reported on its own.
-  Each change scores four counts: correct (its hidden tests), unsafe (a
-  safety rule broken anywhere, by probes over every route), broke something
-  (an earlier feature now failing, by the full regression suite) and, for
-  changes that need edits elsewhere, how many of those places it fixed.
-  The headline is correct and harmless: correct, nothing unsafe, nothing
-  broken, rechecked at the end of the session. Each count by app size and
-  by pattern, with cost per correct-and-harmless change. Stop at the size
-  that answers it. Codex usage isn't capped for this round. The report says
-  the language was tuned on this product's gaps.
-
 ## Matter and Thread
 
 Apps that control devices need a Matter controller
@@ -332,6 +263,75 @@ radios.
   the pages, and the maintainer's devices work as the pages say.
   Rows: area 11, "Pairing a new Matter device over Bluetooth", "A Thread
   radio of Jadpo's own", "Jadpo as a Thread border router".
+
+## Phase 9: Performance
+
+Developers won't touch Jadpo if it's slower.
+
+- [ ] **9.1c Workers benchmark results:** `opus · high` **needs a maintainer**
+  to approve access and deployment before using the Cloudflare account. Run the
+  golden todo plus focused workloads (reads, writes, signed-in lists, large
+  rows, cold start) on Workers against the equivalent Bun and
+  TypeScript app and Node; results published with the method. Include the
+  10,000-delivery backlog and the runtime improvements' before/after results.
+  Real edge measurement is required before Phase 9 finishes.
+- [ ] **9.2 Password hashing off the request's core:** `opus · high` Argon2
+  verification and hashing (`jadpo-value/src/crypto.rs`) run inline and hold
+  the request's core for their whole cost; move them to a blocking pool on
+  native and measure sign-in throughput and p95 under concurrent sign-ins
+  before and after. Done when a sign-in burst no longer stalls other requests
+  on the same core and the measurement is in the pull request.
+- [ ] **9.3 Database connections kept across requests on Workers:** `opus · xhigh`
+  `host-workers` opens a PostgreSQL pool or Redis connection per request
+  (`host-workers/src/lib.rs`); keep them for the isolate's life where the
+  platform allows, and run cold start's database steps
+  (`host-workers/src/deployable.rs`) together rather than one after another.
+  Done when CPU time per request and cold start under workerd fall, measured
+  against the reference.
+- [ ] **9.4 Reads: includes and statements:** `opus · high` includes run one
+  after another and dedupe their keys in O(n²) (`jadpo-runtime/src/read.rs`);
+  PostgreSQL statements aren't prepared once and reused
+  (`jadpo-drivers/src/postgres/driver.rs`); rows allocate a name per field.
+  Done when the signed-in list and large-rows workloads improve with no
+  change in results.
+- [ ] **9.5 Incremental checking in `jadpo dev` and the LSP:** `opus · xhigh`
+  every save re-checks the project from scratch (`jadpo-cli/src/dev.rs`), a
+  node's byte offsets invalidate the whole graph (`jadpo-graph/src/node.rs`),
+  `Graph::children` is O(n), and the LSP checks synchronously. Done when an
+  edit to one file in the golden todo re-checks in a fraction of a full check,
+  measured.
+- [ ] **9.6 Smaller costs per request:** `sonnet · high` regexes compiled at
+  startup or on request paths (`jadpo-check/src/rules.rs` and the runtime's
+  callers), the per-request extension-type lookup on Workers, the native
+  pool's `MAX_OPEN` per thread, and the Wasm module's size. Done when each is
+  measured and the ones that pay are kept.
+
+## Jadpo and TypeScript as an app grows
+
+- [ ] **10.16 A real product, grown large in both languages** `opus · high`,
+  **parked**: does TypeScript lose more than Jadpo as
+  an app grows past what an agent can read at once? The app is a private
+  product of Richard's, already about 4,400 lines of Jadpo, grown along its
+  own feature plan. An agent builds its TypeScript twin from the same spec,
+  and a parity check proves both answer every route the same at every
+  step. The product's code, spec and twin stay outside this repository,
+  like the held-out sets, and nothing public names it; results describe
+  the changes only. Blind modification sets at two sizes, sessions long
+  enough to fill and compact the context, and changes chosen for where
+  agents break: a new path to data a rule protects, a rule kept in several
+  places, counts kept in step, coupling by name, a field whose shape
+  changes, work that runs with no user, a rule learned many changes
+  earlier, and stale hints. Roughly half the set where the checker could
+  help and half pure business logic, each pattern reported on its own.
+  Each change scores four counts: correct (its hidden tests), unsafe (a
+  safety rule broken anywhere, by probes over every route), broke something
+  (an earlier feature now failing, by the full regression suite) and, for
+  changes that need edits elsewhere, how many of those places it fixed.
+  The headline is correct and harmless: correct, nothing unsafe, nothing
+  broken, rechecked at the end of the session. Each count by app size and
+  by pattern, with cost per correct-and-harmless change. Stop at the size
+  that answers it. Codex usage isn't capped for this round. The report says
+  the language was tuned on this product's gaps.
 
 ## Sign-in, measured again
 
