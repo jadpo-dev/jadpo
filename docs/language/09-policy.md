@@ -4237,8 +4237,6 @@ to its endpoints and who may send them, and every command, whoever sent
 it, is in the connection's command log
 ([Every command is kept](11-integrations.md#every-command-is-kept)).
 
-Commands to a Matter device aren't built yet, with the Matter controller.
-
 ## Field restrictions
 <!-- topic: field-restrictions -->
 
@@ -6119,7 +6117,7 @@ Everything on this page is built except the features below. Each is
 | [Scopes](#scopes): `scopes:`, with the tokens `external_token` narrows | Built. |
 | Scopes on `oauth_token` tokens | Built: an OAuth access token is narrowed to the scopes its person approved, or a client credentials token to those its client asked for ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)). |
 | [Who may subscribe to a channel](#who-may-subscribe-to-a-channel) | Built: a key's record's `read:` grants and tenant, `channels:` lines in place of them, and `policy.channel_ungranted`, asked as a socket opens, at each message and once a minute, the permissions report's channels, and a message held to what everyone who may subscribe may read. |
-| [Commands to a Matter device](#commands-to-a-matter-device) | Not built yet: a command or write to an endpoint read from a record checked as an update of that record, or by the action's line; lines for actions that reach `home.devices`, and `policy.matter_devices_tenant`; the permissions report's commands for each entity with an endpoint. |
+| [Commands to a Matter device](#commands-to-a-matter-device) | Built: a command or write to an endpoint read from a record is checked as an update of that record, or by the action's line, before it is sent; actions that reach `home.devices` need a line, which in a tenant app names only callers that depend on no record (`policy.matter_devices_tenant`); the permissions report lists the commands sent to each entity's endpoints. |
 | An acceptance for a change that widens access, with `access.jadpo_record` ([Acceptances](18-records-and-manifest.md#acceptances)) | Built. |
 | A field copy a person approves, `PolicyChange.field_copied` ([What else shows a field](#what-else-shows-a-field)) | Built. |
 | The approval report that shows the report's changes in plain terms ([Reviewing a change](17-debugging-and-review.md#reviewing-a-change)) | Built. |
@@ -6163,6 +6161,7 @@ beside the entities they name; a project keeps them in `app.jadpo` and
 - [`policy.batch_tenant_missing`](../errors/policy.batch_tenant_missing.md)
 - [`policy.public_grant_missing`](../errors/policy.public_grant_missing.md)
 - [`policy.lookup_unchecked`](../errors/policy.lookup_unchecked.md)
+- [`policy.matter_devices_tenant`](../errors/policy.matter_devices_tenant.md)
 - [`policy.grant_condition_invalid`](../errors/policy.grant_condition_invalid.md)
 - [`policy.grant_chained`](../errors/policy.grant_chained.md)
 ### Fields

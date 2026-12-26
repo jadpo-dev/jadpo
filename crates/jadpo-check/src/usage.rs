@@ -159,6 +159,7 @@ pub fn mentions(db: &dyn Db, project: Project, file: File) -> Mentions {
                 | Callee::Batch(_)
                 | Callee::Files { .. }
                 | Callee::Matter { .. }
+                | Callee::MatterCall { .. }
                 | Callee::Provider { .. }
                 | Callee::Pdf { .. }
                 | Callee::Fake { .. }

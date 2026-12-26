@@ -1,0 +1,10 @@
+/// A heating setpoint for a thermostat.
+type HeatTo = Input {
+    /// The thermostat.
+    device_id: Matter.DeviceId
+    /// What to heat to.
+    setpoint: Temperature {
+        min: 5degC
+        max: 30degC
+    }
+}

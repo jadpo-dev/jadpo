@@ -231,6 +231,12 @@ pub(crate) fn table(
                         // Filled in once the JSON codecs are numbered.
                         device_json: None,
                         events: jadpo_std::matter::MatterEvents::default(),
+                        timeout_ms: found.timeout_ms,
+                        rate_limit: found.rate_limit,
+                        retention: match &found.retention {
+                            Some(field) => Some(setting(field)?),
+                            None => None,
+                        },
                     }))
                 }
                 ConnectionKind::WebSocket => {

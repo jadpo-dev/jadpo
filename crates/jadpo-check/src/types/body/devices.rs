@@ -71,7 +71,7 @@ impl Body<'_> {
         };
         let does = match op {
             DevicesOp::Pair => "pairs a device onto the fabric",
-            DevicesOp::Get => "reads a device's record from the events store",
+            DevicesOp::Get | DevicesOp::Make => "reads a device's record from the events store",
             DevicesOp::List => "reads the fabric's devices from the events store",
             DevicesOp::Remove => "takes a device off the fabric",
         };
@@ -123,7 +123,7 @@ impl Body<'_> {
                     Ty::Nullable(Box::new(Ty::Named(DEVICE_LABEL.to_string()))),
                 )],
             ),
-            DevicesOp::Get => (&[Ty::Named(DEVICE_ID.to_string())], &[]),
+            DevicesOp::Get | DevicesOp::Make => (&[Ty::Named(DEVICE_ID.to_string())], &[]),
             DevicesOp::List => (
                 &[],
                 &[("page", Ty::Nullable(Box::new(Ty::Prim(Prim::PageCursor))))],
@@ -149,7 +149,7 @@ impl Body<'_> {
             let at = self.arg_list_span(call);
             let takes = match op {
                 DevicesOp::Pair => "the device's `Matter.SetupCode`, then `label:` if you name it",
-                DevicesOp::Get => "the device's `Matter.DeviceId`",
+                DevicesOp::Get | DevicesOp::Make => "the device's `Matter.DeviceId`",
                 DevicesOp::List => "nothing, or `page:` for the next page",
                 DevicesOp::Remove => {
                     "the device's `Matter.DeviceId`, then `forget:` if you give it"
@@ -157,7 +157,7 @@ impl Body<'_> {
             };
             let example = match op {
                 DevicesOp::Pair => format!("Write `{written}(pairing.code, label: pairing.label)`"),
-                DevicesOp::Get => format!("Write `{written}(device_id)`"),
+                DevicesOp::Get | DevicesOp::Make => format!("Write `{written}(device_id)`"),
                 DevicesOp::List => format!("Write `{written}()`"),
                 DevicesOp::Remove => format!("Write `{written}(device_id)`"),
             };
@@ -192,7 +192,7 @@ impl Body<'_> {
         let key = node_key(call.syntax());
         let conditions: Vec<RuleKey> = match op {
             DevicesOp::Pair | DevicesOp::List => Vec::new(),
-            DevicesOp::Get => vec![RuleKey::DeviceGone],
+            DevicesOp::Get | DevicesOp::Make => vec![RuleKey::DeviceGone],
             // A device forgotten is never asked, so it can't be
             // unreachable (area 11, "Removing a device").
             DevicesOp::Remove if forgets => vec![RuleKey::DeviceGone],
@@ -211,7 +211,7 @@ impl Body<'_> {
         }
         let result = match op {
             DevicesOp::Pair => named(PAIRING_ID),
-            DevicesOp::Get => named(DEVICE),
+            DevicesOp::Get | DevicesOp::Make => named(DEVICE),
             DevicesOp::List => Ty::Opaque(super::expr::PAGE.to_string(), vec![named(DEVICE)]),
             DevicesOp::Remove => named(REMOVAL_REASON),
         };
@@ -226,7 +226,7 @@ impl Body<'_> {
     /// `connection`: only the domains its `domains:` lists do (area 11,
     /// "The connection"), so a new caller is a one-line change a reviewer
     /// sees.
-    fn reaches_matter(&mut self, connection: &str, span: jadpo_diag::Span) -> bool {
+    pub(super) fn reaches_matter(&mut self, connection: &str, span: jadpo_diag::Span) -> bool {
         let matter = crate::matter::matter_connections(self.db, self.project);
         let Some(found) = matter.named(connection) else {
             return true;

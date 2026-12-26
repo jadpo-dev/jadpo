@@ -65,6 +65,7 @@ mod manifest;
 pub mod manifest_protocol;
 pub mod matter;
 pub mod matter_devices;
+pub mod matter_log;
 mod matter_page;
 pub mod migrate;
 mod new;

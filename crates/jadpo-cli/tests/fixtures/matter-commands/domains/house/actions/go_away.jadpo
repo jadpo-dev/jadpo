@@ -1,0 +1,32 @@
+use app { home }
+use house/failures { DeviceMissing, HeaterOffline, SettingRefused }
+use house/actions { first_endpoint }
+
+/// Makes a thermostat's away preset active.
+action go_away(
+    device_id: Matter.DeviceId
+) fails DeviceMissing, HeaterOffline, SettingRefused -> Unit {
+    var endpoint: Matter.Endpoint = attempt first_endpoint(device_id)
+    var state: Matter.Thermostat.State = attempt home.thermostat.read(endpoint) {
+        unreachable: HeaterOffline
+    }
+    var presets: List<Matter.Thermostat.Preset> = match state.presets {
+        some(listed) -> listed
+        none -> []
+    }
+    match list.find(
+        presets,
+        preset -> preset.preset_scenario == Matter.Thermostat.PresetScenario.unoccupied
+    ) {
+        some(away) -> {
+            attempt home.thermostat.set_active_preset_request(
+                endpoint,
+                preset_handle: away.preset_handle
+            ) {
+                unreachable: HeaterOffline
+                refused: SettingRefused
+            }
+        }
+        none -> {}
+    }
+}

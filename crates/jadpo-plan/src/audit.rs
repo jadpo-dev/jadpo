@@ -298,6 +298,7 @@ pub(crate) fn histories(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        command_store: None,
         granting_entities: Default::default(),
         apart: Default::default(),
     };

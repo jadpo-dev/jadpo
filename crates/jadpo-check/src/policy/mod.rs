@@ -3677,8 +3677,89 @@ pub fn policy_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnos
     let root = root_read(db, project);
     if root.path.as_deref() == Some(path.as_str()) {
         out.extend(root.problems.iter().cloned());
+        out.extend(fabric_lines(db, project, &root));
     }
     out
+}
+
+/// In an app with a `tenant:`, each line listing an action that pairs,
+/// lists, gets or removes the fabric's devices names only callers that
+/// depend on no record, since the fabric's devices belong to no tenant
+/// (area 9, "Commands to a Matter device"; `policy.matter_devices_tenant`).
+fn fabric_lines(db: &dyn Db, project: Project, root: &RootRead) -> Vec<Diagnostic> {
+    let Some(tenant) = &root.model.tenant else {
+        return Vec::new();
+    };
+    let memberships = memberships(db, project);
+    let mut out = Vec::new();
+    for line in &root.model.actions {
+        if !reaches_fabric(db, project, &line.action) {
+            continue;
+        }
+        let Some((_, at)) = root.places.iter().find(|(name, _)| *name == line.action) else {
+            continue;
+        };
+        for (who, text) in line.who.iter().zip(&line.written_who) {
+            let held = match who {
+                ActionWho::Field { entity, .. } => Some(format!("the caller a `{entity}` points at")),
+                ActionWho::Role { membership, .. } => memberships
+                    .iter()
+                    .find(|m| m.entity == *membership && m.scope.is_some())
+                    .map(|m| {
+                        format!(
+                            "a role held in one `{}`",
+                            m.scope_entity.as_deref().unwrap_or(tenant)
+                        )
+                    }),
+                ActionWho::Signed | ActionWho::Public | ActionWho::System => None,
+            };
+            let Some(held) = held else {
+                continue;
+            };
+            out.push(
+                Diagnostic::new(
+                    &rule::POLICY_MATTER_DEVICES_TENANT,
+                    format!(
+                        "`{}` reaches the fabric's devices for `{text}`, which a `{tenant}`'s record decides",
+                        line.written
+                    ),
+                )
+                .at(at.clone(), "the fabric belongs to no tenant")
+                .reason(format!(
+                    "`{}` pairs, lists, gets or removes the devices of a Matter connection's fabric, which every `{tenant}` shares: no device is any one `{tenant}`'s. `{text}` is {held}, which would let a member of one `{tenant}` reach every `{tenant}`'s devices.",
+                    line.written
+                ))
+                .next(format!(
+                    "Name `Access.authenticated` or a role held across the whole application for `{}`, and keep which devices are whose in your own records, each with its `Matter.Endpoint`",
+                    line.written
+                )),
+            );
+        }
+    }
+    out
+}
+
+/// Whether the action called `action` reaches the fabric's devices itself:
+/// `home.devices.pair`, `list`, `get` or `remove` on a Matter connection.
+fn reaches_fabric(db: &dyn Db, project: Project, action: &str) -> bool {
+    use jadpo_graph::body::{Callee, Expr, Node};
+    crate::types::named(db, project, action)
+        .into_iter()
+        .any(|callable| {
+            crate::types::typed_body(db, project, callable)
+                .body
+                .sites
+                .iter()
+                .any(|site| {
+                    matches!(
+                        &site.node,
+                        Node::Expr(Expr::Call {
+                            callee: Callee::Matter { .. },
+                            ..
+                        })
+                    )
+                })
+        })
 }
 
 /// Whether every policy, membership and root `policy { }` read without a

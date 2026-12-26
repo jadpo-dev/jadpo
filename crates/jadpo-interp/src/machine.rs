@@ -123,6 +123,9 @@ pub(crate) enum Target {
     /// `home.devices.<op>(...)` through the Matter connection its site
     /// names (area 11, chunk MT3).
     Matter(jadpo_std::matter::DevicesOp),
+    /// A Matter cluster's command, write or read, as its site's plan says
+    /// (area 11, chunk MT5).
+    MatterCall,
     /// `connection.resource.operation(input)` through the connection its
     /// site names (area 11, chunk 7.2c): an outside call.
     Provider,
@@ -801,6 +804,14 @@ impl<'p> Machine<'p> {
         }
     }
 
+    /// The Matter cluster call at `at`, as the plan runs it (chunk MT5).
+    pub fn matter_site(&self, at: SiteId) -> Option<&'p jadpo_std::matter::MatterCall> {
+        match self.decoded(at)? {
+            Decoded::Matter(site) => Some(site),
+            _ => None,
+        }
+    }
+
     /// What the provider call at `at` reads of its answer, and whether it
     /// maps `timed_out:` (chunk 7.2c2).
     pub fn provider_site(&self, at: SiteId) -> Option<&'p jadpo_std::provider::CallSite> {
@@ -1463,6 +1474,7 @@ impl<'p> Machine<'p> {
                     | Target::Batch(..)
                     | Target::Files(..)
                     | Target::Matter(..)
+                    | Target::MatterCall
                     | Target::Provider
                     | Target::Grant
                     | Target::Pdf
@@ -2761,6 +2773,17 @@ impl<'p> Machine<'p> {
             Callee::Matter { op, .. } => {
                 self.tasks.push(Task::Invoke {
                     target: Target::Matter(*op),
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
+            }
+            // A Matter cluster's command, write or read (area 11, chunk
+            // MT5).
+            Callee::MatterCall { .. } => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::MatterCall,
                     count: args.len(),
                     at: id,
                     then: None,

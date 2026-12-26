@@ -26,6 +26,7 @@ pub(crate) mod backfill;
 mod batches;
 mod builders;
 mod calls;
+mod clusters;
 mod contract;
 mod currency;
 mod devices;

@@ -136,6 +136,18 @@ pub enum Asked {
     Device { device: String },
     /// `jadpo matter remove <device>`, `--forget` or not.
     Remove { device: String, forget: bool },
+    /// `jadpo matter log`: the entries sent from `since`, in milliseconds
+    /// since 1970, newest first, of one device or one principal's.
+    Log {
+        since: i64,
+        device: Option<String>,
+        by: Option<String>,
+    },
+    /// `jadpo matter simulate <device type>`, on `jadpo dev` alone.
+    Simulate {
+        device_type: String,
+        label: Option<String>,
+    },
 }
 
 /// One request from an operator, with where to say what happens: a JSON
@@ -199,6 +211,32 @@ pub trait Controller {
     /// `node_id`: `None` when it can't be found.
     fn route(&self, _node_id: i64) -> crate::LocalFuture<'_, Option<bool>> {
         Box::pin(async { None })
+    }
+
+    /// Asks the device with node id `node_id` `ask` over its session,
+    /// Matter sending it again until the device acknowledges it, waiting
+    /// at most `timeout_ms` in all (area 11, "Commands, reads and
+    /// writes"; chunk MT5).
+    fn ask(
+        &self,
+        _node_id: i64,
+        _ask: jadpo_std::matter::Ask,
+        _timeout_ms: u64,
+    ) -> crate::LocalFuture<'_, jadpo_std::matter::Answered> {
+        Box::pin(async { jadpo_std::matter::Answered::Unreachable })
+    }
+
+    /// The commands it has sent each device lately, for `rate_limit:`;
+    /// `None` keeps them for the whole process, by fabric.
+    fn window(&self) -> Option<&Window> {
+        None
+    }
+
+    /// Whether it is a test's simulated fabric, whose devices a test makes
+    /// with `make.Matter.Device` and whose calls answer through the
+    /// connection's fake (area 11, "Matter in development and tests").
+    fn simulated(&self) -> bool {
+        false
     }
 
     /// What it has next: a pairing's step or end, or an operator's
@@ -367,5 +405,85 @@ async fn holding(
             }
             First::Right(next) => work.handle(next).await,
         }
+    }
+}
+
+/// The fabric id a test's simulated fabric has: no fabric's but its own.
+pub const SIMULATED_FABRIC_ID: &str = "0000000000005e57";
+
+/// When each device's latest commands were sent, for the connection's
+/// `rate_limit:` (area 11, "Commands, reads and writes").
+#[derive(Debug, Default)]
+pub struct Window {
+    sent: std::sync::Mutex<std::collections::HashMap<[u8; 16], std::collections::VecDeque<i64>>>,
+}
+
+impl Window {
+    /// Takes a place for a command to `device` at `now`, in milliseconds:
+    /// `false` when it has had `limit.0` within the last `limit.1`.
+    pub fn take(&self, device: &[u8; 16], now: i64, limit: (u32, u64)) -> bool {
+        let (commands, within) = limit;
+        let within = i64::try_from(within).unwrap_or(i64::MAX);
+        let mut sent = match self.sent.lock() {
+            Ok(sent) => sent,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let times = sent.entry(*device).or_default();
+        while times
+            .front()
+            .is_some_and(|at| now.saturating_sub(*at) >= within)
+        {
+            times.pop_front();
+        }
+        if times.len() >= commands as usize {
+            return false;
+        }
+        times.push_back(now);
+        true
+    }
+}
+
+/// A test's simulated fabric (area 11, "Matter in development and
+/// tests"): held from the start, with no devices but those the test makes
+/// with `make.Matter.Device`, whose calls answer through the connection's
+/// fake; its rate limit is its own, so one test's commands never count
+/// against another's.
+#[derive(Debug, Default)]
+pub struct SimulatedFabric {
+    window: Window,
+}
+
+impl Controller for SimulatedFabric {
+    fn standing(&self) -> Standing {
+        Standing::Held
+    }
+
+    fn fabric_id(&self) -> Option<String> {
+        Some(SIMULATED_FABRIC_ID.to_string())
+    }
+
+    fn took(&self, _kept: Kept) {}
+
+    fn lost(&self) {}
+
+    fn devices(&self) -> (u64, u64) {
+        (0, 0)
+    }
+
+    /// A simulated device leaves when it is asked to.
+    fn remove(&self, _node_id: i64) -> crate::LocalFuture<'_, Removed> {
+        Box::pin(async { Removed::Removed })
+    }
+
+    fn route(&self, _node_id: i64) -> crate::LocalFuture<'_, Option<bool>> {
+        Box::pin(async { Some(true) })
+    }
+
+    fn window(&self) -> Option<&Window> {
+        Some(&self.window)
+    }
+
+    fn simulated(&self) -> bool {
+        true
     }
 }

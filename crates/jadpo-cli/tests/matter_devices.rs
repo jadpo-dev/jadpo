@@ -153,7 +153,7 @@ fn project(name: &str, fabric: bool) -> PathBuf {
     root
 }
 
-fn environment(cwd: &Path) -> Environment {
+pub(super) fn environment(cwd: &Path) -> Environment {
     Environment::empty()
         .with_var("SOURCE_DATE_EPOCH", "1798156800")
         .with_var("NO_COLOR", "1")
@@ -161,7 +161,7 @@ fn environment(cwd: &Path) -> Environment {
         .with_cwd(cwd)
 }
 
-fn jadpo(cwd: &Path, args: &[&str], stdin_terminal: bool) -> Output {
+pub(super) fn jadpo(cwd: &Path, args: &[&str], stdin_terminal: bool) -> Output {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     run(
         &args,
@@ -181,14 +181,14 @@ fn local(root: &Path, variable: &str) -> Option<String> {
 // --- the virtual devices ----------------------------------------------------------
 
 /// A virtual device, stopped when dropped.
-struct Device {
+pub(super) struct Device {
     child: Child,
     lines: mpsc::Receiver<Value>,
     ready: Value,
 }
 
 impl Device {
-    fn start(kind: &str, extra: &[&str]) -> Device {
+    pub(super) fn start(kind: &str, extra: &[&str]) -> Device {
         let path = virtual_device();
         let mut child = Command::new(&path)
             .args(["--device", kind, "--port", "0", "--discriminator"])
@@ -196,6 +196,7 @@ impl Device {
             .arg("--passcode")
             .arg(passcode().to_string())
             .args(extra)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -224,7 +225,7 @@ impl Device {
     }
 
     /// Its manual pairing code.
-    fn manual_code(&self) -> String {
+    pub(super) fn manual_code(&self) -> String {
         self.ready["manual_code"]
             .as_str()
             .expect("a manual code")
@@ -253,8 +254,28 @@ impl Device {
         manual_code(passcode + 1, discriminator)
     }
 
+    /// Makes the next `count` commands it is sent act and go unanswered,
+    /// once it says it has taken that.
+    pub(super) fn lose(&mut self, count: u32) {
+        use std::io::Write as _;
+        let stdin = self.child.stdin.as_mut().expect("its input");
+        writeln!(stdin, "lose {count}").expect("the device reads its input");
+        stdin.flush().expect("the device reads its input");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line = self
+                .lines
+                .recv_timeout(left)
+                .expect("the device takes the losing");
+            if line["losing"] == count {
+                return;
+            }
+        }
+    }
+
     /// The fabrics it holds once they settle to what `wanted` accepts.
-    fn fabrics_until(&self, wanted: impl Fn(&[Value]) -> bool, within: Duration) -> Vec<Value> {
+    pub(super) fn fabrics_until(&self, wanted: impl Fn(&[Value]) -> bool, within: Duration) -> Vec<Value> {
         let deadline = Instant::now() + within;
         let mut last = Vec::new();
         loop {
@@ -395,7 +416,7 @@ fn a_manual_code_is_made_as_matter_reads_it() {
 
 /// The outbox's events of type `Matter.<name>`, their payloads, once
 /// `count` of them are there, within `within`.
-fn events(url: &str, name: &str, count: usize, within: Duration) -> Vec<Value> {
+pub(super) fn events(url: &str, name: &str, count: usize, within: Duration) -> Vec<Value> {
     let deadline = Instant::now() + within;
     loop {
         let rows = crate::deployable::rows(
@@ -427,7 +448,7 @@ fn events(url: &str, name: &str, count: usize, within: Duration) -> Vec<Value> {
 }
 
 /// The event among `events` whose `pairing` is `pairing`.
-fn of_pairing<'a>(events: &'a [Value], pairing: &str) -> &'a Value {
+pub(super) fn of_pairing<'a>(events: &'a [Value], pairing: &str) -> &'a Value {
     events
         .iter()
         .find(|event| event["pairing"] == pairing)
@@ -473,7 +494,7 @@ fn features(device: &Value, cluster: &str) -> Vec<String> {
 }
 
 /// Whether a device holds the one fabric, under the connection's label.
-fn labelled(fabrics: &[Value]) -> bool {
+pub(super) fn labelled(fabrics: &[Value]) -> bool {
     fabrics.len() == 1 && fabrics[0]["label"] == "Jadpo tests"
 }
 
@@ -672,7 +693,10 @@ fn each_virtual_device_pairs_from_its_code_and_is_removed() {
     );
     let thermostat = record(2);
     assert_eq!(device_types(&thermostat), [["thermostat"]]);
-    assert_eq!(features(&thermostat, "thermostat"), ["heating", "cooling"]);
+    assert_eq!(
+        features(&thermostat, "thermostat"),
+        ["heating", "cooling", "presets"]
+    );
     let valve = record(3);
     assert!(has(&device_types(&valve), "power_source"), "{valve}");
     assert_eq!(features(&valve, "thermostat"), ["heating"]);
@@ -788,7 +812,7 @@ fn each_virtual_device_pairs_from_its_code_and_is_removed() {
 /// `jadpo dev` on `root` and `url`, once it holds the fabric: until then
 /// it waits as a standby and answers nothing but its health checks (area
 /// 11, "Where it runs").
-fn holding(root: &Path, url: &str) -> Dev {
+pub(super) fn holding(root: &Path, url: &str) -> Dev {
     let dev = Dev::start_on(root, url);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {

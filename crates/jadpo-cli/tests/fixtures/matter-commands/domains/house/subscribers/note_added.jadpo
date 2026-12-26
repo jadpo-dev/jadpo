@@ -1,0 +1,7 @@
+use house/actions { note_joined }
+
+/// Hears each device that joins.
+subscriber note_added {
+    on: Matter.DeviceAdded
+    run: note_joined(event.device)
+}

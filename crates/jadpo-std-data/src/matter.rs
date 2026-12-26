@@ -225,6 +225,45 @@ pub enum Typed {
     Instant { millis: i128 },
 }
 
+/// Interaction Model status codes (Matter Core Specification 1.6, 8.10.1),
+/// the `Matter.Status` a device refuses with.
+pub const STATUSES: &[(u32, &str)] = &[
+    (0x00, "success"),
+    (0x01, "failure"),
+    (0x7d, "invalid_subscription"),
+    (0x7e, "unsupported_access"),
+    (0x7f, "unsupported_endpoint"),
+    (0x80, "invalid_action"),
+    (0x81, "unsupported_command"),
+    (0x85, "invalid_command"),
+    (0x86, "unsupported_attribute"),
+    (0x87, "constraint_error"),
+    (0x88, "unsupported_write"),
+    (0x89, "resource_exhausted"),
+    (0x8b, "not_found"),
+    (0x8c, "unreportable_attribute"),
+    (0x8d, "invalid_data_type"),
+    (0x8f, "unsupported_read"),
+    (0x92, "data_version_mismatch"),
+    (0x94, "timeout"),
+    (0x9c, "busy"),
+    (0x9d, "access_restricted"),
+    (0xc3, "unsupported_cluster"),
+    (0xc5, "no_upstream_subscription"),
+    (0xc6, "needs_timed_interaction"),
+    (0xc7, "unsupported_event"),
+    (0xc8, "paths_exhausted"),
+    (0xc9, "timed_request_mismatch"),
+    (0xca, "failsafe_required"),
+    (0xcb, "invalid_in_state"),
+    (0xcc, "no_command_response"),
+    (0xcd, "term_and_conditions_changed"),
+    (0xce, "maintenance_required"),
+    (0xcf, "dynamic_constraint_error"),
+    (0xd0, "already_exists"),
+    (0xd1, "invalid_transport_type"),
+];
+
 /// Milliseconds from the Unix epoch to Matter's, 2000-01-01 00:00:00 UTC.
 pub const MATTER_EPOCH_MILLIS: i128 = 946_684_800_000;
 

@@ -1,0 +1,32 @@
+use app { home }
+use house/types { HeatingView }
+use house/failures { DeviceMissing, HeaterOffline }
+use house/actions { first_endpoint }
+
+/// How a thermostat is set.
+action read_thermostat(
+    device_id: Matter.DeviceId
+) fails DeviceMissing, HeaterOffline -> HeatingView {
+    var endpoint: Matter.Endpoint = attempt first_endpoint(device_id)
+    var state: Matter.Thermostat.State = attempt home.thermostat.read(endpoint) {
+        unreachable: HeaterOffline
+    }
+    var presets: List<Matter.Thermostat.Preset> = match state.presets {
+        some(listed) -> listed
+        none -> []
+    }
+    var active: Matter.Thermostat.PresetScenario? = match list.find(
+        presets,
+        preset -> preset.preset_handle == state.active_preset_handle
+    ) {
+        some(preset) -> preset.preset_scenario
+        none -> none
+    }
+    return HeatingView {
+        heating_setpoint: state.occupied_heating_setpoint
+        system_mode: state.system_mode
+        preset: active
+        locked: false
+        battery: none
+    }
+}

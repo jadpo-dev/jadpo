@@ -1,0 +1,11 @@
+use app { home }
+use house/entities { Lamp, LampNotFound }
+use house/failures { LampOffline }
+
+/// Switches a lamp the other way.
+action toggle(lamp_id: Lamp.id) fails LampNotFound, LampOffline -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    attempt home.on_off.toggle(lamp.endpoint) {
+        unreachable: LampOffline
+    }
+}

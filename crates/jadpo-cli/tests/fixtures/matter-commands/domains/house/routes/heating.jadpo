@@ -1,0 +1,65 @@
+use house/types { HeatTo, HeatingView, MeterView }
+use house/actions {
+    go_away,
+    heat_only,
+    lock_valve,
+    read_meter,
+    read_thermostat,
+    read_valve,
+    set_heating
+}
+
+/// The house's heating and meters.
+routes Heating {
+    prefix: /heating
+
+    /// What a metering plug measures.
+    GET /meter/{device_id: Matter.DeviceId} {
+        authentication: RouteAuthentication.none
+        output: MeterView
+        run: read_meter(device_id)
+    }
+
+    /// How a thermostat is set.
+    GET /thermostat/{device_id: Matter.DeviceId} {
+        authentication: RouteAuthentication.none
+        output: HeatingView
+        run: read_thermostat(device_id)
+    }
+
+    /// How a radiator valve is set.
+    GET /valve/{device_id: Matter.DeviceId} {
+        authentication: RouteAuthentication.none
+        output: HeatingView
+        run: read_valve(device_id)
+    }
+
+    /// Sets what a thermostat heats to.
+    POST /setpoint {
+        authentication: RouteAuthentication.none
+        input: HeatTo
+        status: SuccessStatus.no_content
+        run: set_heating(input)
+    }
+
+    /// Sets a thermostat to heat only.
+    POST /heat-only/{device_id: Matter.DeviceId} {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: heat_only(device_id)
+    }
+
+    /// Makes a thermostat's away preset active.
+    POST /away/{device_id: Matter.DeviceId} {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: go_away(device_id)
+    }
+
+    /// Locks a radiator valve's buttons.
+    POST /lock/{device_id: Matter.DeviceId} {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: lock_valve(device_id)
+    }
+}

@@ -953,6 +953,8 @@ rules! {
         "An entity with `invitation:` is kept in D1 or Redis, where redeeming it and creating the membership it lets in can't run in one transaction";
     POLICY_LOOKUP_UNCHECKED: "policy.lookup_unchecked", area 9, Error, Human,
         "An action looks a person up by email with no permission check of its own before it: it isn't listed under `actions:`, its line names `Access.public`, or its line can't be checked before the lookup";
+    POLICY_MATTER_DEVICES_TENANT: "policy.matter_devices_tenant", area 9, Error, Human,
+        "An app with a `tenant:` lists an action that reaches the fabric's devices for someone a tenant's record decides, though the fabric's devices belong to no tenant";
     POLICY_MEMBERSHIP_DUPLICATE: "policy.membership_duplicate", area 9, Error, Agent,
         "An entity declares `membership:` twice, or gives its `member:`, `role:` or `requires:` twice";
     POLICY_MEMBERSHIP_MEMBER_REQUIRED: "policy.membership_member_required", area 9, Error, Agent,

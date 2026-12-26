@@ -389,6 +389,9 @@ impl<'a> Canon<'a> {
             Callee::Matter { connection, op } => {
                 format!("{connection}.{}.{}", jadpo_std::matter::DEVICES, op.name())
             }
+            Callee::MatterCall { connection, call } => {
+                format!("{connection}.{}", call.operation())
+            }
             Callee::Pdf { .. } => "documents.pdf".into(),
             Callee::AdvanceClock => "clock.advance".into(),
             Callee::Telemetry(jadpo_std::telemetry::Recording::Note { .. }) => {

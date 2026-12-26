@@ -169,6 +169,16 @@ async fn walked(
                             .await,
                         )
                     }
+                    Target::MatterCall => match machine.matter_site(at).cloned() {
+                        Some(site) => called(
+                            jadpo_runtime::boxed(|| calls::matter_call(ctx, &site, &args, at.0))
+                                .await,
+                        ),
+                        None => called(jadpo_runtime::calls::Called::Fault(ctx.fault(
+                            jadpo_runtime::FaultKind::Defect("a Matter call with no plan".into()),
+                            at.0,
+                        ))),
+                    },
                     Target::Provider => {
                         // The operation by its number; a package action's
                         // own through the connection its action was called
@@ -400,6 +410,7 @@ fn store<'a, 'p: 'a>(
             | Target::Batch(..)
             | Target::Files(..)
             | Target::Matter(..)
+            | Target::MatterCall
             | Target::Provider
             | Target::Grant
             | Target::Pdf
@@ -428,6 +439,7 @@ fn store<'a, 'p: 'a>(
                 | Target::Batch(..)
                 | Target::Files(..)
                 | Target::Matter(..)
+                | Target::MatterCall
                 | Target::Provider
                 | Target::Grant
                 | Target::Pdf

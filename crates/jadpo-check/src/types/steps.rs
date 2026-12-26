@@ -248,6 +248,15 @@ impl Calls {
             } else {
                 (Call::Reads, false)
             }),
+            // A command that sets a value, or a write, does the same
+            // however often it arrives; one that steps a value is a
+            // changing call with no key; a read changes nothing (area 11,
+            // "Commands that are safe to send again"; chunk MT5).
+            Callee::MatterCall { call, .. } => Some(match (call.changes(), call.repeatable()) {
+                (false, _) => (Call::Reads, false),
+                (true, true) => (Call::Safe, false),
+                (true, false) => (Call::Unkeyed, false),
+            }),
             // A model asked changes nothing (area 21; chunk 5.5v3).
             Callee::Generate { .. } | Callee::Stream { .. } | Callee::Embed { .. } => {
                 Some((Call::Reads, false))

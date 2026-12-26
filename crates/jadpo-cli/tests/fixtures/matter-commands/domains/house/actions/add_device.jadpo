@@ -1,0 +1,10 @@
+use app { home }
+use house/types { DevicePairing, PairingStarted }
+
+/// Starts pairing the device whose code a person typed.
+action add_device(pairing: DevicePairing) -> PairingStarted {
+    var started: Matter.PairingId = home.devices.pair(pairing.code, label: pairing.label)
+    return PairingStarted {
+        pairing: started
+    }
+}

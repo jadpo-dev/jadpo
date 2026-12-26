@@ -1,0 +1,27 @@
+use app { home }
+use house/types { HeatingView }
+use house/failures { DeviceMissing, HeaterOffline }
+use house/actions { first_endpoint }
+
+/// How a radiator valve is set, and its battery.
+action read_valve(device_id: Matter.DeviceId) fails DeviceMissing, HeaterOffline -> HeatingView {
+    var endpoint: Matter.Endpoint = attempt first_endpoint(device_id)
+    var state: Matter.Thermostat.State = attempt home.thermostat.read(endpoint) {
+        unreachable: HeaterOffline
+    }
+    var lockout: Matter.ThermostatUserInterfaceConfiguration.State = attempt home.thermostat_user_interface_configuration.read(
+        endpoint
+    ) {
+        unreachable: HeaterOffline
+    }
+    var power: Matter.PowerSource.State = attempt home.power_source.read(endpoint) {
+        unreachable: HeaterOffline
+    }
+    return HeatingView {
+        heating_setpoint: state.occupied_heating_setpoint
+        system_mode: state.system_mode
+        preset: none
+        locked: lockout.keypad_lockout != Matter.ThermostatUserInterfaceConfiguration.KeypadLockout.no_lockout
+        battery: power.bat_percent_remaining
+    }
+}

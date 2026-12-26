@@ -1052,6 +1052,7 @@ pub(crate) fn uploads(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        command_store: None,
         granting_entities: Default::default(),
         apart: Default::default(),
     };
@@ -1116,6 +1117,7 @@ pub(crate) fn lookup_gate(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        command_store: None,
         granting_entities: Default::default(),
         apart: Default::default(),
     };
@@ -1187,6 +1189,7 @@ pub(crate) fn tenant_member(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        command_store: None,
         granting_entities: Default::default(),
         apart: Default::default(),
     };
@@ -1243,6 +1246,7 @@ pub(crate) fn gates(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        command_store: None,
         granting_entities: Default::default(),
         apart: Default::default(),
     };
@@ -1298,4 +1302,77 @@ pub(crate) fn lookup_gates(
         }
     }
     lookup_gates
+}
+
+/// The statement that says whether the caller may update a record of an
+/// entity a Matter command's endpoint was read from, for each action in
+/// `found` that sends one (area 9, "Commands to a Matter device"; chunk
+/// MT5), by the action's name and the entity's: the entity's `update:`
+/// grants, or the action's line under `actions:`, which replaces them as
+/// it does for the action's own writes. Each holds the record's `id` as
+/// its first parameter, with the store the entity lives in.
+pub(crate) fn matter_gates(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    types: &mut crate::types::Types,
+    json: &std::cell::RefCell<Vec<jadpo_graph::TypeRef>>,
+    found: &[crate::declared::Found],
+) -> std::collections::HashMap<(String, String), (String, jadpo_std::policy::Gated)> {
+    use jadpo_graph::Kind;
+    let mut out = std::collections::HashMap::new();
+    let model = jadpo_check::data::data_model(db, project);
+    let lookup = jadpo_check::lookups::Lookup::new(db, project);
+    let access = jadpo_check::policy::access(db, project);
+    let mut planner = Planner {
+        model,
+        lookup: &lookup,
+        types,
+        access,
+        action: None,
+        json,
+        sign_in: Default::default(),
+        provider_keys: Default::default(),
+        retired: Default::default(),
+        flag_stores: Default::default(),
+        command_store: None,
+        granting_entities: Default::default(),
+        apart: Default::default(),
+    };
+    let holder = jadpo_sql::identity::grant_owner();
+    for (key, kind, _, body) in found {
+        if *kind != Kind::Action {
+            continue;
+        }
+        let subjects: Vec<String> = body
+            .calls()
+            .filter_map(|(_, callee)| match callee {
+                jadpo_graph::body::Callee::MatterCall { call, .. } if call.changes() => {
+                    call.subject.clone()
+                }
+                _ => None,
+            })
+            .collect();
+        if subjects.is_empty() {
+            continue;
+        }
+        planner.action = Some(key.name().to_string());
+        for subject in subjects {
+            let Some(entity) = model.entity(&subject) else {
+                continue;
+            };
+            let Some(store) = entity.store.clone() else {
+                continue;
+            };
+            if let Some(gated) = planner.gated(
+                entity,
+                Effect::Update,
+                1,
+                &holder,
+                jadpo_sql::identity::may_update,
+            ) {
+                out.insert((key.name().to_string(), subject), (store, gated));
+            }
+        }
+    }
+    out
 }

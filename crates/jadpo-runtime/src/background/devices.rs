@@ -21,7 +21,9 @@ use jadpo_std::matter::{self, MatterPlan, model};
 use jadpo_value::Value;
 use serde_json::{Value as Json, json};
 
-use crate::fabric::{Asked, Controller, Happening, Next, Pairing, Removed, Report, Request};
+use crate::fabric::{
+    Asked, Controller, Happening, Next, Pairing, Removed, Report, ReportEndpoint, Request,
+};
 use crate::outbox::{Delivery, Sealed};
 use crate::runner::Deferred;
 use crate::{Ctx, Executor, Host, SqlType, SqlValue, StoreError, Transaction};
@@ -105,20 +107,24 @@ pub(crate) enum Ended {
 }
 
 /// The fabric this server holds, as a call or the hold loop reaches it.
-struct Held<'a> {
-    controller: Rc<dyn Controller>,
-    fabric_id: String,
-    store: String,
-    plan: &'a MatterPlan,
+pub(crate) struct Held<'a> {
+    pub(crate) controller: Rc<dyn Controller>,
+    pub(crate) fabric_id: String,
+    pub(crate) store: String,
+    pub(crate) plan: &'a MatterPlan,
 }
 
 /// The connection's plan, whether or not this server holds the fabric.
-fn plan(executor: &dyn Executor) -> Option<&MatterPlan> {
+pub(crate) fn plan(executor: &dyn Executor) -> Option<&MatterPlan> {
     jadpo_std::connections::matter_plan(executor.plan().connections).map(|(_, plan)| plan)
 }
 
 /// The fabric of connection `connection`, when this server holds it.
-fn held<'a>(executor: &'a dyn Executor, host: &dyn Host, connection: &str) -> Option<Held<'a>> {
+pub(crate) fn held<'a>(
+    executor: &'a dyn Executor,
+    host: &dyn Host,
+    connection: &str,
+) -> Option<Held<'a>> {
     let controller = host.matter(connection)?;
     if controller.standing() != jadpo_std::matter::Standing::Held {
         return None;
@@ -143,6 +149,13 @@ pub(crate) async fn call(
     let Some(executor) = ctx.executor() else {
         return Ended::Defect("a Matter call with no program".into());
     };
+    if op == matter::DevicesOp::Make {
+        return match made(ctx, executor, connection, args).await {
+            Ok(value) => Ended::Value(value),
+            Err(Stop::Store(error)) => Ended::Store(error),
+            Err(Stop::Defect(what)) => Ended::Defect(what),
+        };
+    }
     if op.changes() {
         // What a `GET` runs was proved to make no changing call (chunk G2).
         if ctx.running_read_only() {
@@ -252,6 +265,256 @@ pub(crate) async fn call(
     }
 }
 
+/// A test's fabric row, made with its first device.
+const SIMULATED_FABRIC: &str = "INSERT INTO \"jadpo_matter_fabric\" (\"fabric_id\", \"next_node_id\", \"made_at\") VALUES ($1, 1, $2) ON CONFLICT (\"fabric_id\") DO NOTHING";
+
+/// A simulated device, paired as it is made.
+const SIMULATED_DEVICE: &str = "INSERT INTO \"jadpo_matter_devices\" (\"fabric_id\", \"node_id\", \"device_id\", \"state\", \"certificate\", \"record\", \"changed_at\") VALUES ($1, $2, $3, 'paired', NULL, $4, $5)";
+
+/// The test vendor and product a simulated device says it is.
+const SIMULATED_VENDOR: u16 = 0xFFF1;
+const SIMULATED_PRODUCT: u16 = 0x8000;
+
+/// `make.Matter.Device { device_types:, clusters:, features:, label: }`
+/// in a test (area 11, "Matter in development and tests"; chunk MT5): a
+/// device paired on the test's simulated fabric, an endpoint for each
+/// device type from 1 with the clusters and features it requires; the
+/// clusters given join the first endpoint, and each feature given every
+/// endpoint with its cluster, or the first with it when none has it.
+async fn made(
+    ctx: &mut Ctx<'_>,
+    executor: &dyn Executor,
+    connection: &str,
+    args: &[Value],
+) -> Result<Value, Stop> {
+    let host = ctx.host();
+    let Some(held) = held(executor, host, connection) else {
+        return Err(Stop::Defect(
+            "`make.Matter.Device` with no simulated fabric".into(),
+        ));
+    };
+    let report = simulated(args).ok_or_else(|| {
+        Stop::Defect("`make.Matter.Device` given what isn't a device type, cluster or feature".into())
+    })?;
+    let label = match args.get(3) {
+        Some(Value::Text(text)) => Some(text.to_string()),
+        _ => None,
+    };
+    let record = kept_simulated(ctx, executor, &held, label.as_deref(), &report, false).await?;
+    read_record(executor, &held, &record.to_string())
+}
+
+/// A simulated device's row, paired as it is made on the fabric `held`,
+/// with `Matter.DeviceAdded` in the same transaction when `announce`, as
+/// `jadpo matter simulate` adds one: its record's JSON.
+async fn kept_simulated(
+    ctx: &mut Ctx<'_>,
+    executor: &dyn Executor,
+    held: &Held<'_>,
+    label: Option<&str>,
+    report: &Report,
+    announce: bool,
+) -> Result<Json, Stop> {
+    let host = ctx.host();
+    let Some(device) = device_id(ctx) else {
+        return Err(Stop::Store(StoreError::Unavailable));
+    };
+    let Some(database) = host.database(&held.store) else {
+        return Err(Stop::Store(StoreError::Unavailable));
+    };
+    let now = ctx.now();
+    let fabric = SqlValue::Text(held.fabric_id.clone());
+    let mut transaction = database.begin().await?;
+    let before = ctx.take_deferred();
+    let written = async {
+        transaction
+            .execute(SIMULATED_FABRIC, &[fabric.clone(), crate::outbox::micros(now)])
+            .await?;
+        let rows = transaction.query(NEXT_NODE, &[fabric.clone()]).await?;
+        let Some(node) = rows.first().and_then(|row| int(row.first())) else {
+            return Err(StoreError::Fault(
+                "the fabric has no row to take a node id from".into(),
+            ));
+        };
+        let record = record_json(&device, node, label, report, now);
+        transaction
+            .execute(
+                SIMULATED_DEVICE,
+                &[
+                    fabric.clone(),
+                    SqlValue::Int8(node),
+                    SqlValue::Uuid(device),
+                    SqlValue::Json(record.to_string()),
+                    crate::outbox::micros(now),
+                ],
+            )
+            .await?;
+        if announce {
+            let event = emitted(
+                executor,
+                held.plan.events.added.as_ref(),
+                &json!({ "device": record, "pairing": Json::Null }),
+            );
+            seal(
+                ctx,
+                &held.store,
+                transaction.as_mut(),
+                event.into_iter().collect(),
+            )
+            .await?;
+        }
+        Ok(record)
+    }
+    .await;
+    let kept = match written {
+        Ok(record) => transaction.commit().await.map(|()| record),
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            Err(error)
+        }
+    };
+    let mine = ctx.take_deferred();
+    for work in before {
+        ctx.defer(work);
+    }
+    let record = kept?;
+    for work in mine {
+        ctx.defer(work);
+    }
+    Ok(record)
+}
+
+/// What a simulated device made from `args` reports of itself.
+fn simulated(args: &[Value]) -> Option<Report> {
+    let variants = |value: Option<&Value>| -> Option<Vec<(String, String)>> {
+        match value {
+            None | Some(Value::None) => Some(Vec::new()),
+            Some(Value::List(items) | Value::Set(items)) => items
+                .iter()
+                .map(|item| match item {
+                    Value::Variant(variant) => {
+                        Some((variant.ty.to_string(), variant.name.to_string()))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            _ => None,
+        }
+    };
+    let types: Vec<String> = variants(args.first())?
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    let clusters: Vec<String> = variants(args.get(1))?
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    // Each feature's cluster comes beside it, as its value names only
+    // the feature.
+    let of: Vec<String> = match args.get(4) {
+        Some(Value::List(items)) => items
+            .iter()
+            .map(|item| match item {
+                Value::Text(text) => Some(text.to_string()),
+                _ => None,
+            })
+            .collect::<Option<_>>()?,
+        _ => Vec::new(),
+    };
+    let given = variants(args.get(2))?;
+    if given.len() != of.len() {
+        return None;
+    }
+    let features: Vec<(String, String)> = of
+        .into_iter()
+        .zip(given)
+        .map(|(cluster, (_, feature))| (cluster, feature))
+        .collect();
+    report_of(&types, &clusters, &features)
+}
+
+/// What a simulated device reports of itself: an endpoint for each of
+/// `types`, device types by their snake-case names, from 1, with the
+/// clusters and features each requires; `clusters`, by snake-case name,
+/// joining the first; and each of `features`, its cluster's Pascal-case
+/// name and its own, every endpoint with that cluster, or the first.
+fn report_of(
+    types: &[String],
+    clusters: &[String],
+    features: &[(String, String)],
+) -> Option<Report> {
+    let cluster_id = |pascal: &str| model::CLUSTERS.iter().find(|c| c.name == pascal).map(|c| c.id);
+    let mut endpoints: Vec<ReportEndpoint> = Vec::new();
+    for (number, name) in (1u16..).zip(types) {
+        let ty = jadpo_std::matter::data::device_type(name)?;
+        let clusters: Vec<u32> = ty
+            .clusters
+            .iter()
+            .filter(|(_, must)| *must)
+            .filter_map(|(cluster, _)| cluster_id(cluster))
+            .collect();
+        let mut maps: Vec<(u32, u32)> = Vec::new();
+        for required in ty.features {
+            let (cluster, feature) = required.split_once('.')?;
+            let cluster = model::CLUSTERS.iter().find(|c| c.name == cluster)?;
+            let bit = cluster.features.iter().find(|f| f.name == feature)?.bit;
+            add_bit(&mut maps, cluster.id, bit);
+        }
+        endpoints.push(ReportEndpoint {
+            number,
+            device_types: vec![ty.id],
+            clusters,
+            features: maps,
+        });
+    }
+    let first = endpoints.first_mut()?;
+    for name in clusters {
+        let cluster = model::CLUSTERS.iter().find(|c| c.snake == name)?;
+        if !first.clusters.contains(&cluster.id) {
+            first.clusters.push(cluster.id);
+        }
+    }
+    let mut placing: Vec<(u32, u32)> = Vec::new();
+    for (pascal, name) in features {
+        let cluster = model::CLUSTERS.iter().find(|c| c.name == *pascal)?;
+        let bit = cluster.features.iter().find(|f| f.name == *name)?.bit;
+        placing.push((cluster.id, bit));
+    }
+    for (cluster, bit) in placing {
+        let mut placed = false;
+        for endpoint in endpoints.iter_mut() {
+            if endpoint.clusters.contains(&cluster) {
+                add_bit(&mut endpoint.features, cluster, bit);
+                placed = true;
+            }
+        }
+        if !placed {
+            let first = endpoints.first_mut()?;
+            first.clusters.push(cluster);
+            add_bit(&mut first.features, cluster, bit);
+        }
+    }
+    Some(Report {
+        vendor_id: SIMULATED_VENDOR,
+        vendor_name: Some("Jadpo".to_string()),
+        product_id: SIMULATED_PRODUCT,
+        product_name: Some("Simulated device".to_string()),
+        serial_number: None,
+        unique_id: None,
+        software_version: None,
+        network: "wifi",
+        attestation: "test",
+        endpoints,
+    })
+}
+
+fn add_bit(maps: &mut Vec<(u32, u32)>, cluster: u32, bit: u32) {
+    match maps.iter_mut().find(|(id, _)| *id == cluster) {
+        Some((_, map)) => *map |= 1 << bit,
+        None => maps.push((cluster, 1 << bit)),
+    }
+}
+
 /// A new device's id: random, not ordered by time as a record's is, so
 /// the first eight characters `jadpo matter` names a device by tell two
 /// paired the same minute apart (area 14, "`jadpo matter`").
@@ -290,7 +553,7 @@ fn setup_code(value: &Value) -> Option<jadpo_std::matter::setup_code::SetupCodeP
     }
 }
 
-fn uuid(value: &Value) -> Option<[u8; 16]> {
+pub(crate) fn uuid(value: &Value) -> Option<[u8; 16]> {
     match value {
         Value::Uuid(text) => crate::http::magic_links::parse_uuid(text),
         _ => None,
@@ -311,6 +574,9 @@ async fn start(
     label: Option<String>,
     by_action: bool,
 ) -> Result<Option<i64>, StoreError> {
+    // A test's simulated fabric pairs nothing: its devices are made
+    // (area 11, "Matter in development and tests").
+    let held = held.filter(|held| !held.controller.simulated());
     let Some(held) = held else {
         if by_action && let Some(store) = crate::fabric::store(executor) {
             let failed = failed_event(executor, &pairing, "not_found");
@@ -624,7 +890,7 @@ fn removal_value(name: &str) -> Value {
 // --- events -------------------------------------------------------------------
 
 /// An event the controller emits, read with its type.
-struct Emitted {
+pub(crate) struct Emitted {
     key: String,
     payload: String,
     value: Value,
@@ -632,7 +898,11 @@ struct Emitted {
 
 /// Event `key`'s value from `payload`, its JSON, for the subscribers that
 /// hear it; `None` when none does, or the app names no such event.
-fn emitted(executor: &dyn Executor, key: Option<&String>, payload: &Json) -> Option<Emitted> {
+pub(crate) fn emitted(
+    executor: &dyn Executor,
+    key: Option<&String>,
+    payload: &Json,
+) -> Option<Emitted> {
     let key = key?;
     let events = executor.plan().events()?;
     events.plan.subscribers_of(key).next()?;
@@ -719,7 +989,7 @@ async fn seal(
 }
 
 /// Publishes `event` in a transaction of its own in `store`.
-async fn publish(ctx: &mut Ctx<'_>, store: &str, event: Option<Emitted>) {
+pub(crate) async fn publish(ctx: &mut Ctx<'_>, store: &str, event: Option<Emitted>) {
     let Some(event) = event else {
         return;
     };
@@ -1153,8 +1423,119 @@ impl<'p> Work<'p> {
                 };
                 let _ = (request.say)(answer.to_string());
             }
+            Asked::Log {
+                since,
+                ref device,
+                ref by,
+            } => {
+                let devices = every(self.host, &held).await;
+                let answer = match device.as_deref().map(|device| named(&devices, device)) {
+                    Some(Named::None) => json!({ "refused": "device_unknown" }),
+                    Some(Named::Several) => json!({ "refused": "device_ambiguous" }),
+                    named => {
+                        let one = match named {
+                            Some(Named::One(found)) => found["device_id"]
+                                .as_str()
+                                .and_then(crate::http::magic_links::parse_uuid),
+                            _ => None,
+                        };
+                        match logged(self.host, &held, since, one, by.as_deref(), &devices).await {
+                            Ok(entries) => json!({ "entries": entries }),
+                            Err(_) => json!({ "refused": "store" }),
+                        }
+                    }
+                };
+                let _ = (request.say)(answer.to_string());
+            }
+            Asked::Simulate {
+                ref device_type,
+                ref label,
+            } => {
+                let answer = match report_of(std::slice::from_ref(device_type), &[], &[]) {
+                    None => json!({ "refused": "device_type_unknown" }),
+                    Some(report) => {
+                        let mut ctx = self.ctx();
+                        let kept = kept_simulated(
+                            &mut ctx,
+                            self.executor,
+                            &held,
+                            label.as_deref(),
+                            &report,
+                            true,
+                        )
+                        .await;
+                        self.deliver(ctx).await;
+                        count(self.host, &held).await;
+                        match kept {
+                            Ok(record) => json!({ "simulated": record }),
+                            Err(_) => json!({ "refused": "store" }),
+                        }
+                    }
+                };
+                let _ = (request.say)(answer.to_string());
+            }
         }
     }
+}
+
+/// The command log's entries on the fabric, newest first, as `jadpo matter
+/// log` lists them (area 14, chunk MT5).
+const LOGGED: &str = "SELECT \"device_id\", \"endpoint\", \"cluster\", \"command\", \"fields\", \"principal\", \"action\", \"request_id\", \"outcome\", \"sent_at\" FROM \"jadpo_matter_log\" WHERE \"fabric_id\" = $1 AND \"sent_at\" >= $2 AND ($3::uuid IS NULL OR \"device_id\" = $3) AND ($4::text IS NULL OR \"principal\" = $4) ORDER BY \"sent_at\" DESC, \"id\" DESC LIMIT 1000";
+
+/// Each entry sent from `since`, as `--json` gives it, with its device's
+/// label from `devices` where it is still on the fabric.
+async fn logged(
+    host: &dyn Host,
+    held: &Held<'_>,
+    since: i64,
+    device: Option<[u8; 16]>,
+    by: Option<&str>,
+    devices: &[Json],
+) -> Result<Vec<Json>, StoreError> {
+    let Some(database) = host.database(&held.store) else {
+        return Err(StoreError::Unavailable);
+    };
+    let rows = database
+        .query_once(
+            LOGGED,
+            &[
+                SqlValue::Text(held.fabric_id.clone()),
+                crate::outbox::micros(since),
+                device.map_or(SqlValue::Null(SqlType::Uuid), SqlValue::Uuid),
+                by.map_or(SqlValue::Null(SqlType::Text), |by| SqlValue::Text(by.to_string())),
+            ],
+        )
+        .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let Some(SqlValue::Uuid(device)) = row.first() else {
+                return None;
+            };
+            let device = crate::uuid_text(device);
+            let label = devices
+                .iter()
+                .find(|known| known["device_id"] == device.as_str())
+                .and_then(|known| known["label"].as_str().map(str::to_string));
+            let sent_at = match row.get(9) {
+                Some(SqlValue::Timestamp(micros)) => micros.div_euclid(1000),
+                _ => return None,
+            };
+            Some(json!({
+                "sent_at": jadpo_std::format_instant(sent_at),
+                "principal": text(row.get(5)),
+                "action": text(row.get(6)),
+                "request_id": text(row.get(7)),
+                "device_id": device,
+                "label": label,
+                "endpoint": int(row.get(1)),
+                "cluster": text(row.get(2)),
+                "command": text(row.get(3)),
+                "fields": text(row.get(4)),
+                "outcome": text(row.get(8)),
+            }))
+        })
+        .collect())
 }
 
 /// The device's record kept as `paired`, its pairing deleted and
@@ -1503,7 +1884,7 @@ fn features(maps: &[(u32, u32)]) -> Json {
     Json::Object(out)
 }
 
-fn int(value: Option<&SqlValue>) -> Option<i64> {
+pub(crate) fn int(value: Option<&SqlValue>) -> Option<i64> {
     match value? {
         SqlValue::Int8(value) => Some(*value),
         SqlValue::Int4(value) => Some(i64::from(*value)),
@@ -1519,7 +1900,7 @@ fn text(value: Option<&SqlValue>) -> Option<String> {
     }
 }
 
-fn json_text(value: Option<&SqlValue>) -> Option<String> {
+pub(crate) fn json_text(value: Option<&SqlValue>) -> Option<String> {
     match value? {
         SqlValue::Json(text) | SqlValue::Text(text) => Some(text.clone()),
         _ => None,
@@ -1529,7 +1910,7 @@ fn json_text(value: Option<&SqlValue>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fabric::ReportEndpoint;
+
 
     fn report() -> Report {
         Report {

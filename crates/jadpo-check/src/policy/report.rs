@@ -222,6 +222,7 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
     if entities.is_empty() {
         markdown.push_str("This project declares no entities yet.\n\n");
     }
+    let commands = endpoint_commands(db, project);
     let mut json_entities = Vec::new();
     for (name, policy) in &entities {
         markdown.push_str(&format!(
@@ -274,6 +275,28 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
             }
             remarks.push_str(&line);
         }
+        // The Matter commands sent to its endpoints, and who may send
+        // them (area 9, "Commands to a Matter device"; chunk MT5).
+        let endpoints = endpoint_fields(db, project, &policy.entity);
+        let sent = commands.get(&policy.entity);
+        if !endpoints.is_empty() {
+            let fields: Vec<String> = endpoints.iter().map(|f| format!("`{f}`")).collect();
+            let line = match sent {
+                Some(sent) => {
+                    let calls: Vec<String> = sent.iter().map(|c| format!("`{c}`")).collect();
+                    format!(
+                        "Commands to its {}, {}, update the record: whoever may update it may send them, or an action's line under `actions:`.",
+                        and_list(&fields),
+                        and_list(&calls)
+                    )
+                }
+                None => format!("Nothing sends a command to its {}.", and_list(&fields)),
+            };
+            if !remarks.is_empty() {
+                remarks.push(' ');
+            }
+            remarks.push_str(&line);
+        }
         if !remarks.is_empty() {
             markdown.push_str(&format!("\n{remarks}\n"));
         }
@@ -313,6 +336,10 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
             entry.set("membership", held);
         }
         entry.set_some("fixed", policy.fixed.clone());
+        if !endpoints.is_empty() {
+            let sent: Vec<String> = sent.map(|s| s.iter().cloned().collect()).unwrap_or_default();
+            entry.set("commands", sent);
+        }
         if let Some(audit) = audit {
             let mut kept = Value::object();
             kept.set_some(
@@ -509,6 +536,44 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
         );
     }
     Report { markdown, json }
+}
+
+/// The fields of `entity` holding a `Matter.Endpoint`, in order.
+fn endpoint_fields(db: &dyn Db, project: Project, entity: &str) -> Vec<String> {
+    crate::data::data_model(db, project)
+        .entity(entity)
+        .map(|model| {
+            model
+                .fields
+                .iter()
+                .filter(|field| {
+                    matches!(&field.ty, crate::types::Ty::Named(name) if name == jadpo_std::matter::ENDPOINT)
+                })
+                .map(|field| field.name.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The Matter commands and writes the app's actions send to each entity's
+/// endpoints, by entity, each as written after the connection:
+/// `on_off.toggle`.
+fn endpoint_commands(
+    db: &dyn Db,
+    project: Project,
+) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+    let mut out: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    for &file in project.files(db) {
+        for callable in crate::types::callables_of(db, file) {
+            for fact in &crate::types::body_facts(db, project, callable).facts {
+                if let crate::types::Fact::Commands(entity, call) = fact {
+                    out.entry(entity.clone()).or_default().insert(call.clone());
+                }
+            }
+        }
+    }
+    out
 }
 
 /// One channel in the report: its domain and name, the entity whose `id`

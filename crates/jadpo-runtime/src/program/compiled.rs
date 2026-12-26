@@ -1478,6 +1478,28 @@ fn provider_site(p: &Program, call: Option<u32>) -> Option<&jadpo_std::provider:
     }
 }
 
+/// A Matter cluster's command, write or read, outside call `call` in the
+/// plan, with `args`, at site `at` (area 11; chunk MT5).
+pub async fn matter_call(
+    cx: &mut Ctx<'_>,
+    p: &Program,
+    call: Option<u32>,
+    args: Vec<Value>,
+    at: u32,
+) -> Ran {
+    let site = call.and_then(|call| match p.runtime().sites.calls.get(call as usize)? {
+        jadpo_std::compiled::CallPlan::Matter(site) => Some(site),
+        _ => None,
+    });
+    let Some(site) = site else {
+        return called(calls::Called::Fault(cx.fault(
+            crate::FaultKind::Defect("a Matter call with no plan".into()),
+            at,
+        )));
+    };
+    called(calls::matter_call(cx, site, &args, at).await)
+}
+
 /// A provider operation's call, outside call `call` in the plan, with
 /// `args`, its input and, through a grant, its owner last, at site `at`
 /// (area 11), its package's functions run by the compiled program.

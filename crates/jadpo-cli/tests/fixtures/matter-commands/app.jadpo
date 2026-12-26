@@ -1,0 +1,17 @@
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            label: "Jadpo tests"
+            test_devices: true
+            domains: [house]
+        }
+    }
+    events: {
+        store: main
+    }
+}

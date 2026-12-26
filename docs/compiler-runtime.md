@@ -7316,6 +7316,26 @@ release-please's pull request. The connection's `test_devices:` is
 access record's `matter <connection>` entry, compared for
 `PolicyChange.matter_test_devices`.
 
+**Commands, reads and writes** (area 11, "Commands, reads and writes").
+The checker reads `home.<cluster>.<call>` against the generated data
+model (`types::body::clusters`) into a `jadpo_std::matter::ClusterCall`,
+lowered to `Callee::MatterCall` with the record the endpoint was read from
+as its subject, which policy counts as an update of that record
+(`Fact::Commands`); a command marked repeatable in the model is safe to
+send again, and any other is an unkeyed changing call.
+`jadpo_runtime::commands::call` checks the endpoint against the device's
+record and the caller against the record's update grant, takes a place in
+the device's rate window, writes the log entry as `sending`, asks the
+`fabric::Controller` (`jadpo_host_native::matter` turns the ask into
+`jadpo_matter` TLV), writes the outcome and emits `Matter.CommandRecorded`;
+a lost answer to a repeatable command is `unreachable`, to any other
+`outcome_unknown`. Each tick deletes entries past the connection's
+`audit:` retention (`commands::sweep`). A test's fabric is
+`fabric::SimulatedFabric`, whose devices `make.Matter.Device` pairs and
+whose answers the connection's fake scripts; `jadpo dev`'s simulated
+devices are rows with no certificate, answered by
+`background::simulated`, which keeps their attributes in the process.
+
 **Embeddings and recordings** (area 21). The checker reads `embedding_dimensions:` into
 `ai::AiSettings` and checks `ai.embed` and `ai.embed_all`
 (`types::body::embed`) as outside calls with three construction-style

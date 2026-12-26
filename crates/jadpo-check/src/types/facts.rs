@@ -69,6 +69,11 @@ pub enum Fact {
     /// F3): the invitation entity's name. It deletes one record behind its
     /// token, never the entity's `delete:`.
     Redeems(String),
+    /// A Matter command or write to an endpoint read from a record (area
+    /// 9, "Commands to a Matter device"; chunk MT5): the record's entity,
+    /// and the call as written after the connection, `on_off.toggle`. It
+    /// updates the record, for policy, though no table changes.
+    Commands(String, String),
 }
 
 /// A batch an action starts, without positions.
@@ -176,6 +181,10 @@ pub fn fact_of(node: &Node) -> Option<Fact> {
             Callee::Webhooks { entity, op } => Fact::Webhooks(entity.name().to_string(), *op),
             Callee::Batch(op @ (BatchOp::Status | BatchOp::Cancel)) => Fact::Runs(*op),
             Callee::ChannelSend { channel } => Fact::Sends(channel.clone()),
+            Callee::MatterCall { call, .. } if call.changes() => match &call.subject {
+                Some(entity) => Fact::Commands(entity.clone(), call.operation()),
+                None => return None,
+            },
             _ => return None,
         },
         Expr::Write {

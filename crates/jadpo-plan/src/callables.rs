@@ -35,6 +35,9 @@ pub(crate) struct Given<'a> {
     pub(crate) backfill_lines: &'a HashMap<Key, (String, u32)>,
     pub(crate) gates: &'a HashMap<String, jadpo_std::policy::Gate>,
     pub(crate) lookup_gates: &'a HashMap<String, jadpo_std::policy::Gate>,
+    /// Who may send a Matter command to a record's endpoint, by the action
+    /// and the record's entity (chunk MT5).
+    pub(crate) matter_gates: &'a HashMap<(String, String), (String, jadpo_std::policy::Gated)>,
     pub(crate) overrides: &'a HashMap<Key, Vec<(String, String)>>,
     pub(crate) clocks: &'a HashMap<Key, i64>,
     pub(crate) test_flags: &'a HashMap<Key, Vec<(u32, u32)>>,
@@ -129,6 +132,12 @@ pub(crate) fn plans(
             batches: &mut batch_sites,
             called: &|connection: &str, operation: &str| {
                 (numbers.called)(&file, connection, operation)
+            },
+            matter_gate: &|entity: &str| {
+                given
+                    .matter_gates
+                    .get(&(key.name().to_string(), entity.to_string()))
+                    .cloned()
             },
         }
         .body(&body, text);

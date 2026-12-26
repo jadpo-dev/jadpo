@@ -1,0 +1,54 @@
+use house/entities { Lamp }
+use house/types { DevicePairing, LampView, NewLamp, PairingStarted }
+use house/actions { add_device, add_lamp, ask_on, ask_toggle, switch_on, toggle }
+
+/// The house's lamps.
+routes Lamps {
+    prefix: /lamps
+
+    /// Starts pairing a device.
+    POST /devices {
+        authentication: RouteAuthentication.none
+        input: DevicePairing
+        output: PairingStarted
+        status: SuccessStatus.accepted
+        run: add_device(input)
+    }
+
+    /// Adds a lamp.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: NewLamp
+        output: LampView
+        status: SuccessStatus.created
+        run: add_lamp(input)
+    }
+
+    /// Switches one on.
+    POST /{lamp_id: Lamp.id}/on {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: switch_on(lamp_id)
+    }
+
+    /// Switches one the other way.
+    POST /{lamp_id: Lamp.id}/toggle {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: toggle(lamp_id)
+    }
+
+    /// Asks for one to be switched on, later.
+    POST /{lamp_id: Lamp.id}/on-later {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: ask_on(lamp_id)
+    }
+
+    /// Asks for one to be switched the other way, later.
+    POST /{lamp_id: Lamp.id}/toggle-later {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: ask_toggle(lamp_id)
+    }
+}

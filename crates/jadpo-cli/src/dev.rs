@@ -1111,6 +1111,7 @@ pub fn serve_unwatched_to(
         let folder = jadpo_host_native::matter::folder(&|name| env.var(name).map(str::to_string));
         let socket =
             jadpo_host_native::matter::socket(&folder, &crate::dev_services::network_name(&root));
+        fabric.simulating();
         jadpo_host_native::matter::listen(&socket, fabric).ok()
     });
     let make_fabric = fabric.clone();

@@ -154,6 +154,10 @@ pub enum Decoded {
     /// output its code reads, the only ones decoded, and whether its
     /// `attempt` maps `timed_out:`.
     Provider(jadpo_std::provider::CallSite),
+    /// A Matter cluster's command, write or read (area 11; chunk MT5):
+    /// the call, and the statement that checks the caller may update the
+    /// record its endpoint was read from.
+    Matter(Box<jadpo_std::matter::MatterCall>),
     /// `ai.generate` (area 21, chunk 5.5v3): the prompt it renders, the
     /// type its answer is decoded into and that type's schema, and its
     /// options.
@@ -429,6 +433,11 @@ pub(crate) struct Decoder<'a> {
     /// and its own name: by its number in the plan's provider operations,
     /// or its place among its package's (chunk 8.1d2).
     pub called: &'a dyn Fn(&str, &str) -> jadpo_std::provider::Called,
+    /// The statement that checks the caller may update a record of the
+    /// entity named, with the store it runs in, as this body's grants
+    /// decide: the entity's own, or its action's line (area 9, "Commands
+    /// to a Matter device"; chunk MT5).
+    pub matter_gate: &'a dyn Fn(&str) -> Option<(String, jadpo_std::policy::Gated)>,
 }
 
 impl Decoder<'_> {
@@ -1142,6 +1151,16 @@ impl Decoder<'_> {
                     called: (self.called)(connection, operation),
                     ..provider_site(self.types, body, SiteId(index))
                 }),
+                Callee::MatterCall { connection, call } => {
+                    Decoded::Matter(Box::new(jadpo_std::matter::MatterCall {
+                        connection: connection.clone(),
+                        call: (**call).clone(),
+                        gate: call
+                            .subject
+                            .as_deref()
+                            .and_then(|entity| (self.matter_gate)(entity)),
+                    }))
+                }
                 Callee::Std(_)
                 | Callee::Object(_)
                 | Callee::Variant(_)

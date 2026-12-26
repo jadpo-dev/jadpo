@@ -2199,7 +2199,11 @@ pub static COMMANDS: &[Command] = &[
                       at a hidden prompt, `--label` naming it; `devices` lists the fabric's devices \
                       and `devices show <device>` one's endpoints and clusters; `remove <device>` \
                       tells a device to forget the fabric, and `--forget` deletes the record of one \
-                      that can't be reached, which asks first unless `--yes`.",
+                      that can't be reached, which asks first unless `--yes`; `log` lists the \
+                      commands sent, newest first, the last day's unless `--since`, one device's \
+                      with `--device`, one caller's with `--by`, and `--follow` each as it is \
+                      written; `simulate <device type>` adds a simulated device to `jadpo dev`'s \
+                      fabric, `--label` naming it.",
         arguments: &[
             Argument {
                 name: "command",
@@ -2263,6 +2267,30 @@ pub static COMMANDS: &[Command] = &[
                 description: "For remove --forget: don't ask first",
                 values: &[],
             },
+            Flag {
+                name: "--since",
+                value: Some("when"),
+                description: "For log: from a while ago (2h) or a time in UTC",
+                values: &[],
+            },
+            Flag {
+                name: "--device",
+                value: Some("device"),
+                description: "For log: one device's entries",
+                values: &[],
+            },
+            Flag {
+                name: "--by",
+                value: Some("id"),
+                description: "For log: one person's or service's entries",
+                values: &[],
+            },
+            Flag {
+                name: "--follow",
+                value: None,
+                description: "For log: each entry as it is written",
+                values: &[],
+            },
         ],
         examples: &[
             Example {
@@ -2284,6 +2312,14 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "Take a device off the fabric",
                 command: "jadpo matter remove 4c1e77a0",
+            },
+            Example {
+                description: "The commands sent to one device in the last two hours",
+                command: "jadpo matter log --device 4c1e77a0 --since 2h",
+            },
+            Example {
+                description: "Add a simulated plug to jadpo dev's fabric",
+                command: "jadpo matter simulate on_off_plug_in_unit --label \"Desk plug\"",
             },
         ],
         arguments_rule: &rule::CLI_MATTER_ARGUMENTS,

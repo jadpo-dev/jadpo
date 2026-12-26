@@ -194,6 +194,9 @@ pub(crate) struct Planner<'a> {
     /// The stores holding the feature flags' two tables, by the latest
     /// migration, which a person's erasure takes them out of.
     pub flag_stores: Vec<String>,
+    /// The store holding the Matter command log, where a person's erasure
+    /// writes `<erased>` for them (chunk MT5).
+    pub command_store: Option<String>,
     /// The entities owning OAuth grants and the stores they are kept in,
     /// which a person's erasure deletes and revokes with their records
     /// (chunk K12).
@@ -2147,6 +2150,7 @@ pub(crate) fn plans(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        command_store: None,
         granting_entities: Default::default(),
         apart: Default::default(),
     };
@@ -2221,6 +2225,7 @@ pub(crate) fn redeem_plans(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        command_store: None,
         granting_entities: Default::default(),
         apart: Default::default(),
     };
@@ -2257,6 +2262,7 @@ pub(crate) fn lookup_plans(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        command_store: None,
         granting_entities: Default::default(),
         apart: Default::default(),
     };
@@ -2321,6 +2327,7 @@ pub(crate) fn channel_plans(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        command_store: None,
         granting_entities: Default::default(),
         apart: Default::default(),
     };

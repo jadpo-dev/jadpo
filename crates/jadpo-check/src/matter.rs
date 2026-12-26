@@ -39,10 +39,7 @@ pub const MATTER_KEYS: [&str; 11] = [
 
 /// The keys the language decides and this compiler doesn't build yet,
 /// each with what comes with it.
-const LATER: [(&str, &str); 5] = [
-    ("timeout", "commands to devices"),
-    ("rate_limit", "commands to devices"),
-    ("audit", "commands to devices"),
+const LATER: [(&str, &str); 2] = [
     ("wifi", "pairing a new device over Bluetooth"),
     ("thread", "Thread networks"),
 ];
@@ -68,6 +65,15 @@ pub struct MatterConnection {
     /// `test_devices: true`: devices whose certificates are the CSA's
     /// test authorities' may join (area 11, "Test devices").
     pub test_devices: bool,
+    /// `timeout:`, how long a call waits for its device, in milliseconds
+    /// (area 11, "How long a call waits, and how often"; chunk MT5).
+    pub timeout_ms: u64,
+    /// `rate_limit: { commands: within: }`: how many commands and writes
+    /// each device takes in how many milliseconds.
+    pub rate_limit: (u32, u64),
+    /// `audit: { retention: { after: } }`: the `Duration` setting the
+    /// command log's entries are kept for, by name; a year without it.
+    pub retention: Option<String>,
     /// Where its name is written.
     pub at: Span,
     /// Whether every part it gives read, so the controller can be built.
@@ -93,6 +99,12 @@ pub(crate) const REASON: &str = "A connection with `driver: Driver.matter` gives
 const TEST_DEVICES_REASON: &str = "`test_devices: true` lets in devices whose certificates are the CSA's test authorities', which anyone can sign with, so nobody certified them; their certificates are still checked in full. Left out, such a device is refused `test_device`.";
 
 const LABEL_REASON: &str = "`label:` is the name other apps show for this one among a device's controllers, such as \"Connected services\" in Apple Home: text of at most 32 characters, written out. Without it the app's name is shown.";
+
+const TIMEOUT_REASON: &str = "`timeout:` is how long a call waits for its device, Matter sending each message again until the device acknowledges it: a duration written out, at most 30 seconds, 5 seconds without it.";
+
+const RATE_REASON: &str = "`rate_limit:` caps the commands and writes each device takes from the app, `commands:` of them, from 1, `within:` a duration of at most a minute; without it a device takes 10 each second.";
+
+const AUDIT_REASON: &str = "`audit: { retention: { after: } }` says how long the connection's command log keeps its entries, read from a `Duration` setting; without it they are kept a year.";
 
 const INTERFACE_REASON: &str = "`interface:` names the network interface devices are found on, such as `eth0`, as the machine names it: 1 to 15 letters, digits, `.`, `_`, `-` and `:`, written out or read from a `Text` setting. Without it every interface but loopback and those a container engine or VPN made is used.";
 
@@ -216,6 +228,12 @@ impl Reading<'_, '_> {
             label: default_label.to_string(),
             interface: None,
             test_devices: false,
+            timeout_ms: jadpo_std::matter::TIMEOUT_MS,
+            rate_limit: (
+                jadpo_std::matter::RATE_COMMANDS,
+                jadpo_std::matter::RATE_WITHIN_MS,
+            ),
+            retention: None,
             at: head.clone(),
             complete: false,
         };
@@ -254,6 +272,17 @@ impl Reading<'_, '_> {
                 "test_devices" => {
                     found.test_devices = self.test_devices(&option, span).unwrap_or(false);
                 }
+                "timeout" => {
+                    if let Some(timeout) = self.timeout(&option, span) {
+                        found.timeout_ms = timeout;
+                    }
+                }
+                "rate_limit" => {
+                    if let Some(limit) = self.rate_limit(&option, span) {
+                        found.rate_limit = limit;
+                    }
+                }
+                "audit" => found.retention = self.audit(&option, span),
                 other => {
                     let near = nearest(other, MATTER_KEYS.iter().copied())
                         .filter(|near| *near != "driver");
@@ -318,6 +347,114 @@ impl Reading<'_, '_> {
             format!("Declare `{field}: Matter.Fabric` in `config.jadpo`"),
         );
         None
+    }
+
+    /// `timeout:`, a duration written out, at most 30 seconds.
+    fn timeout(&mut self, option: &ast::Member, span: Span) -> Option<u64> {
+        let connection = self.connection;
+        let given = match option.value().as_ref().map(Const::from_expr) {
+            Some(Const::Duration(text)) => jadpo_std::Dur::parse(&text)
+                .and_then(|dur| u64::try_from(dur.millis).ok())
+                .filter(|millis| *millis > 0),
+            _ => None,
+        };
+        match given {
+            Some(millis) if millis <= jadpo_std::matter::TIMEOUT_MAX_MS => Some(millis),
+            Some(_) => {
+                self.invalid(
+                    format!("`{connection}`'s `timeout:` is longer than 30 seconds"),
+                    span,
+                    "longer than 30 seconds",
+                    TIMEOUT_REASON,
+                    "Write a `timeout:` of at most `30s`".to_string(),
+                );
+                None
+            }
+            None => {
+                self.invalid(
+                    format!("`{connection}`'s `timeout:` must be a duration"),
+                    span,
+                    "not a duration",
+                    TIMEOUT_REASON,
+                    "Write `timeout: 5s`, or remove it to wait 5 seconds".to_string(),
+                );
+                None
+            }
+        }
+    }
+
+    /// `rate_limit: { commands: 10 within: 1s }`: a count from 1, and a
+    /// duration up to a minute.
+    fn rate_limit(&mut self, option: &ast::Member, span: Span) -> Option<(u32, u64)> {
+        let connection = self.connection;
+        let mut commands = None;
+        let mut within = None;
+        let mut fine = option.block().is_some();
+        for (name, member) in tree::members(option.block()) {
+            match (name_text(&name).as_deref(), member.value().as_ref().map(Const::from_expr)) {
+                (Some("commands"), _) => {
+                    commands = crate::connections::whole(&member);
+                    fine &= commands.is_some();
+                }
+                (Some("within"), Some(Const::Duration(text))) => {
+                    within = jadpo_std::Dur::parse(&text)
+                        .and_then(|dur| u64::try_from(dur.millis).ok())
+                        .filter(|millis| *millis > 0 && *millis <= 60_000);
+                    fine &= within.is_some();
+                }
+                _ => fine = false,
+            }
+        }
+        match (fine, commands, within) {
+            (true, Some(commands), Some(within)) => Some((commands, within)),
+            _ => {
+                self.invalid(
+                    format!("`{connection}`'s `rate_limit:` must give `commands:` and `within:`"),
+                    span,
+                    "not a rate",
+                    RATE_REASON,
+                    "Write `rate_limit: { commands: 10 within: 1s }`, or remove it".to_string(),
+                );
+                None
+            }
+        }
+    }
+
+    /// `audit: { retention: { after: config.<name> } }`, a `Duration`
+    /// setting.
+    fn audit(&mut self, option: &ast::Member, span: Span) -> Option<String> {
+        let connection = self.connection;
+        let after = tree::members(option.block())
+            .into_iter()
+            .find(|(name, _)| name_text(name).as_deref() == Some("retention"))
+            .and_then(|(_, retention)| {
+                tree::members(retention.block())
+                    .into_iter()
+                    .find(|(name, _)| name_text(name).as_deref() == Some("after"))
+            })
+            .and_then(|(_, after)| after.value().as_ref().and_then(reads));
+        let setting = after
+            .as_ref()
+            .and_then(|field| config(self.db, self.project).setting(field));
+        match (after, setting) {
+            (Some(field), Some(found))
+                if self.lookup.base_prim(&found.ty) == Some(Prim::Duration) =>
+            {
+                Some(field)
+            }
+            _ => {
+                self.invalid(
+                    format!("`{connection}`'s `audit:` must keep its log for a `Duration` setting"),
+                    span,
+                    "not a retention",
+                    AUDIT_REASON,
+                    format!(
+                        "Write `audit: {{ retention: {{ after: config.{connection}_log_retention }} }}`, declaring `{connection}_log_retention: Duration` in `config.jadpo`"
+                    ),
+                );
+                None
+            }
+        }
     }
 
     /// `test_devices:`, `true` or `false` written out.

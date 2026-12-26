@@ -12171,19 +12171,149 @@ before it uses it.
   failure or a state, as for any connection's operation
   ([Fakes for integrations](13-testing.md#fakes-for-integrations)).
   `home.on_off.toggle.requests` lists what the code sent, each with its
-  endpoint and fields. A test of a subscriber emits the event the device
-  would send, such as a `Matter.OnOff.Changed`.
+  endpoint and fields, as a list of the command's type, such as
+  `Matter.OnOff.Toggle`; a write or a read has none. A test of a
+  subscriber emits the event the device would send, such as a
+  `Matter.OnOff.Changed`.
 
-The Matter controller is built as far as the fabric and its devices:
-`jadpo matter fabric new` makes a fabric, `jadpo dev` and a native server
-hold it, a standby taking over, and a device on the network pairs, is
-listed and is removed, from `jadpo matter` or your app's
-`home.devices` calls. Commands, reports, `jadpo matter simulate` and a
-test's simulated devices aren't built yet, so a paired device can't be
-commanded and a test's fabric has no devices. Until then a device with
-its maker's cloud API is reached through a provider package, and a hub
-on your network that speaks WebSocket or MQTT through [the WebSocket
-driver](#the-websocket-driver) or [the MQTT driver](#the-mqtt-driver).
+A lamp switched through the plug it is plugged into, and its test:
+
+```jadpo check project=matter-lamps file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+        }
+    }
+    events: {
+        store: main
+    }
+}
+```
+
+```jadpo check project=matter-lamps file=config.jadpo
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+}
+```
+
+```jadpo check project=matter-lamps file=domains/lighting/entities/lamp.jadpo migrate=initial
+/// A lamp, and the part of a Matter device that switches it.
+entity Lamp {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+
+    policy: {
+        read: [Access.authenticated]
+        update: [Access.authenticated]
+    }
+}
+```
+
+```jadpo check project=matter-lamps file=domains/lighting/failures/lamp_offline.jadpo
+/// The lamp's plug didn't answer.
+type LampOffline = Failure {
+    kind: FailureKind.unavailable
+    message: "That lamp didn't answer."
+}
+```
+
+```jadpo check project=matter-lamps file=domains/lighting/actions/switch_on.jadpo
+use app { home }
+use lighting/entities { Lamp, LampNotFound }
+use lighting/failures { LampOffline }
+
+/// Switches a lamp on.
+action switch_on(lamp_id: Lamp.id) fails LampNotFound, LampOffline -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    attempt home.on_off.on(lamp.endpoint) {
+        unreachable: LampOffline
+    }
+}
+```
+
+```jadpo check project=matter-lamps file=domains/lighting/actions/switch_on.test.jadpo
+use app { home }
+use lighting/entities { Lamp }
+use lighting/failures { LampOffline }
+
+test "a lamp switches on through its plug" {
+    var plug: Matter.Device = make.Matter.Device {
+        device_types: [Matter.DeviceType.on_off_plug_in_unit]
+        label: "Desk lamp"
+    }
+    match list.first(plug.endpoints) {
+        some(part) -> {
+            var lamp: Lamp = make.Lamp {
+                endpoint: part.endpoint
+            }
+            attempt switch_on(lamp.id)
+            assert home.on_off.on.requests == [
+                Matter.OnOff.On {
+                    endpoint: part.endpoint
+                }
+            ]
+        }
+        none -> {
+            assert list.count(plug.endpoints) == 1
+        }
+    }
+}
+
+test "a lamp whose plug doesn't answer is offline" {
+    fakes: {
+        home.on_off.on: [unreachable]
+    }
+    var plug: Matter.Device = make.Matter.Device {
+        device_types: [Matter.DeviceType.on_off_plug_in_unit]
+    }
+    match list.first(plug.endpoints) {
+        some(part) -> {
+            var lamp: Lamp = make.Lamp {
+                endpoint: part.endpoint
+            }
+            assert switch_on(lamp.id) fails LampOffline
+        }
+        none -> {
+            assert list.count(plug.endpoints) == 1
+        }
+    }
+}
+```
+
+A fake's script for a cluster call takes `unreachable`, `unsupported`,
+`refused` and `device_gone`, and `lost` for an answer that never came;
+a read's also takes a state, a `Matter.<Cluster>.State`. A simulated
+device's endpoints are numbered from 1, one for each device type in
+order; `clusters:` join the first, and each of `features:` every
+endpoint with its cluster, or the first when none has it.
+
+On `jadpo dev`, `jadpo matter simulate <device type>` adds a device with
+no certificate to the development fabric, and `Matter.DeviceAdded` is
+emitted for it as for a device paired. It keeps its clusters' attributes
+in the running app, each from the specification's default: a write sets
+its attribute, a read gives them all, and `on`, `off`, `toggle`,
+`move_to_level` and `set_active_preset_request` change the attributes
+they name; any other command answers done. A restart starts them afresh.
+It needs a fabric `jadpo matter fabric new` made, as pairing does: the
+empty stand-in has none to add it to.
+
+The Matter controller is built as far as the fabric, its devices and
+their commands: `jadpo matter fabric new` makes a fabric, `jadpo dev` and
+a native server hold it, a standby taking over, a device on the network
+pairs, is listed and is removed, from `jadpo matter` or your app's
+`home.devices` calls, and each cluster's commands, writes and reads reach
+it. Reports and the events they emit aren't built yet, so a device's own
+changes don't arrive as events, and an app reads a device's state with
+`read`.
 
 ## Pairing Matter devices
 <!-- topic: pairing-matter-devices -->
@@ -12377,7 +12507,8 @@ fabric a new intermediate key, signed by the root key, and Jadpo a new
 certificate, writing the setting again as `fabric new` does. Devices
 already paired keep working, since they trust the root.
 
-Pairing isn't built yet, with the rest of the Matter controller.
+Sharing a device, `jadpo matter share`, and `fabric rotate` aren't built
+yet.
 
 ## Controlling Matter devices
 <!-- topic: controlling-matter-devices -->
@@ -12454,8 +12585,8 @@ Reads change nothing, and are retried freely.
 Jadpo keeps a log of every command and write sent through the
 connection, as an [audit trail](16-built-in-services.md#audit-trail)
 keeps a record's changes. Each entry has when it was sent; who sent it,
-the caller or the application with the trace of the request that led to
-it; the action and request; the device and endpoint; the command or
+the caller, or `system` for a subscriber's or a schedule's command, with
+the trace of the request that led to it; the action and request; the device and endpoint; the command or
 attribute and its fields, as canonical text; and how it ended: `done`, the
 device's status, `unreachable`, `rate_limited` or `outcome_unknown`.
 Reads aren't kept, since they change nothing.
@@ -12597,8 +12728,7 @@ from each `Matter.ElectricalPowerMeasurement.Changed`, and a plug's
 energy arrives the same way from `Matter.ElectricalEnergyMeasurement`, as
 an `Energy`.
 
-Commands, reads, writes and reports aren't built yet, with the rest of the
-Matter controller.
+Reports, and the events they emit, aren't built yet.
 
 ## Thread networks
 <!-- topic: thread-networks -->
@@ -13443,7 +13573,7 @@ package's name, as its types are.
 | Matter device attestation | Partly built: the controller's check of a device's certificate chain, its revocation, its signature of a fresh challenge and its product's certification against the trust store each release carries, run as each device pairs, each failure refused with its reason and the result kept as the device's `attestation`; the store's production half read from the CSA's ledger as a release step and its test half from the CSA's published test credentials, with the check that fails a release whose store is stale; test devices only with `test_devices: true`, and `PolicyChange.matter_test_devices` ([Attestation](#attestation), [The trust store](#the-trust-store)). Not built yet: a certified device's attestation checked against the production half with the device in hand. |
 | Pairing a new Matter device over Bluetooth | Not built yet: `wifi:`, finding a device out of its box over Bluetooth through BlueZ on Linux, and giving it the network's credentials before it pairs ([Pairing a new device](#pairing-a-new-device)). |
 | Sharing a Matter device, and a fabric's new intermediate key | Not built yet: `jadpo matter share`, opening a device's pairing window for another app, and `jadpo matter fabric rotate` ([Sharing a device, and its access](#sharing-a-device-and-its-access)). |
-| Matter commands, reads and writes | Not built yet: each cluster's calls on the connection; the Matter failures; commands that set a value marked safe to repeat, and those that step one unkeyed; `timeout:` and `rate_limit:`; the command log, `audit:` and `Matter.CommandRecorded` ([Controlling Matter devices](#controlling-matter-devices)); `jadpo dev`'s development fabric and `jadpo matter simulate`, and a test's simulated fabric, `make.Matter.Device`, the connection's fake and `.requests` ([Matter in development and tests](#matter-in-development-and-tests)). |
+| Matter commands, reads and writes | Built: each cluster's calls on the connection; the Matter failures; commands that set a value marked safe to repeat, and those that step one unkeyed; `timeout:` and `rate_limit:`; the command log, written before each command is sent, `audit:` and `Matter.CommandRecorded` ([Controlling Matter devices](#controlling-matter-devices)); `jadpo dev`'s development fabric and `jadpo matter simulate`, and a test's simulated fabric, `make.Matter.Device`, the connection's fake and `.requests` ([Matter in development and tests](#matter-in-development-and-tests)). |
 | Matter device reports | Not built yet: one subscription for each device covering the clusters `receiving:` lists, `min_interval:` and `max_interval:`, each change emitted as its cluster's `Changed` event against the state kept, and reachability with `Matter.ReachabilityChanged` ([What devices report](#what-devices-report)). |
 | Thread through a border router on the network | Not built yet: `thread: { dataset: }` and `Matter.ThreadDataset` settings, pasted, made with `--generate` or read from a border router by `jadpo thread dataset fetch`, and pairing a Thread device out of its box with them ([Through a border router on your network](#through-a-border-router-on-your-network)). |
 | A Thread radio of Jadpo's own | Not built yet: `thread: { radio: }`, OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset, devices registering their addresses with Jadpo, the firmware check, Matter devices reached through the radio, and each device reached through the radio or over IP, whichever finds it ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |

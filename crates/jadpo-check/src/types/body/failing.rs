@@ -210,6 +210,7 @@ impl Body<'_> {
                 | Reach::Batch(_)
                 | Reach::Files(..)
                 | Reach::Devices(..)
+                | Reach::Cluster(..)
                 | Reach::AdvanceClock
                 | Reach::SocketSend
                 | Reach::SocketClose
@@ -416,6 +417,25 @@ impl Body<'_> {
             }
             // A device's call (area 11; chunk MT3): whether the device is
             // still on the fabric, and answers, shows only when it runs.
+            // A cluster's call (area 11, "Commands, reads and writes";
+            // chunk MT5): mapped at the call as a provider's failures are,
+            // one left out a fault when it comes.
+            Fallible::Construction(_)
+                if matches!(
+                    self.facts.reaches.get(&node_key(call.syntax())),
+                    Some(Reach::Cluster(..))
+                ) =>
+            {
+                Diagnostic::new(
+                    &rule::FAILURE_ATTEMPT_REQUIRED,
+                    format!("`{written}(...)` can fail at runtime, and nothing handles it"),
+                )
+                .at(span, "reaches a device")
+                .reason("A Matter call fails `unreachable`, `unsupported`, `refused` or `device_gone`, which only shows when it runs; the call maps those it means something by to the app's own failures, and one left unmapped is a fault when it comes.")
+                .next(format!(
+                    "Write `attempt {written}(...) {{ unreachable: SomeFailure }}`, naming an `unavailable` failure, and map the others you handle"
+                ))
+            }
             Fallible::Construction(breakable)
                 if matches!(
                     self.facts.reaches.get(&node_key(call.syntax())),
@@ -1096,7 +1116,7 @@ impl Body<'_> {
             }
             // A device gone from the fabric, or one that doesn't answer
             // (area 11; chunk MT3): the conditions its call recorded.
-            Some(Reach::Devices(..)) => {
+            Some(Reach::Devices(..) | Reach::Cluster(..)) => {
                 match self.facts.constructions.get(&node_key(call.syntax())) {
                     Some(Fallible::Construction(conditions)) => conditions
                         .iter()
@@ -1393,6 +1413,17 @@ impl Body<'_> {
         ));
         self.rendering = renders;
         let generates = generates || renders;
+        // A cluster's call maps each of its conditions by its own kind,
+        // and may leave any out (area 11, "Commands, reads and writes";
+        // chunk MT5).
+        let cluster = match attempt.expr() {
+            Some(Expr::CallExpr(call)) => matches!(
+                self.facts.reaches.get(&node_key(call.syntax())),
+                Some(Reach::Cluster(..))
+            )
+            .then(|| node_key(call.syntax())),
+            _ => None,
+        };
         let own: Vec<&str> = arms
             .iter()
             .filter(|arm| arm.key != "invalid")
@@ -1425,7 +1456,11 @@ impl Body<'_> {
                 self.leave(failure, span.clone(), "mapped here");
                 // A store with no room for a file isn't the value's fault
                 // (area 16, chunk 6.4b).
-                let kind = if let Some(kind) = super::devices::condition_kind(&arm.key) {
+                let kind = if cluster.is_some()
+                    && let Some(kind) = jadpo_std::matter::call_condition_kind(&arm.key)
+                {
+                    kind
+                } else if let Some(kind) = super::devices::condition_kind(&arm.key) {
                     kind
                 } else if arm.key == jadpo_std::RuleKey::StorageFull.word() || generates {
                     "unavailable"
@@ -1442,6 +1477,11 @@ impl Body<'_> {
                 continue;
             }
             seen.insert(arm.key.clone(), arm.key_span.clone());
+            if arm.key == "invalid" && cluster.is_some() {
+                unsure = true;
+                self.unknown_mapping(arm, written, Some(rules));
+                continue;
+            }
             if arm.key == "invalid" {
                 invalid = Some(arm);
             } else if let Some((_, rule)) = rules.iter().find(|(k, _)| *k == arm.key) {
@@ -1474,6 +1514,16 @@ impl Body<'_> {
                 let key = (arm.key != "invalid").then(|| arm.key.clone());
                 mapped.push((key, failure));
             }
+        }
+        if let Some(call) = cluster {
+            let words: Vec<String> = mapped.iter().filter_map(|(key, _)| key.clone()).collect();
+            if let Some(Reach::Cluster(_, found)) = self.facts.reaches.get_mut(&call) {
+                found.mapped = words;
+            }
+            if unsure {
+                self.flow.open = true;
+            }
+            return mapped;
         }
         if unsure {
             self.flow.open = true;

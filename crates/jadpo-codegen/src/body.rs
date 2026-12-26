@@ -1251,6 +1251,18 @@ impl Emitter<'_> {
                     false,
                 )
             }
+            // A Matter cluster's command, write or read (area 11, chunk
+            // MT5).
+            Callee::MatterCall { .. } => {
+                let (lets, names) = self.arguments(args, id);
+                let (call, at) = (self.call_number(id), number(id.0));
+                self.waited(
+                    id,
+                    lets,
+                    quote!(rt::matter_call(cx, p, #call, vec![#(#names),*], #at).await),
+                    false,
+                )
+            }
             // A PDF made from the HTML its one value is (area 16, chunk
             // C6b).
             Callee::Pdf { .. } => {
