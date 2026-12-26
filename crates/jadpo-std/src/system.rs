@@ -1662,7 +1662,8 @@ pub const MATTER_FABRIC: SystemTable = SystemTable {
     indexes: &[],
 };
 
-/// Each device on a fabric (area 11, "What is kept"): its node id, the
+/// Each device on a fabric (area 11, "What is kept"): its node id, its
+/// `Matter.DeviceId`, never given to another, the
 /// operational certificate Jadpo issued it, which is public, its record
 /// once it is read, and its state, `pairing`, `paired` or `removing`. No
 /// private key is kept here.
@@ -1671,13 +1672,17 @@ pub const MATTER_DEVICES: SystemTable = SystemTable {
     columns: &[
         column("fabric_id", SqlType::Text, false),
         column("node_id", SqlType::Int8, false),
+        column("device_id", SqlType::Uuid, false),
         column("state", SqlType::Text, false),
         column("certificate", SqlType::Bytes, true),
         column("record", SqlType::Json, true),
         column("changed_at", SqlType::Timestamp, false),
     ],
     primary_key: &["fabric_id", "node_id"],
-    unique: &[],
+    unique: &[SystemUnique {
+        columns: &["device_id"],
+        rule: "system matter devices",
+    }],
     foreign_keys: &[],
     indexes: &[],
 };
@@ -1728,15 +1733,19 @@ pub const MATTER_LOG: SystemTable = SystemTable {
 };
 
 /// Each pairing under way (area 11, "Pairing a device"): its id, the node
-/// id it gives the device, the step it is at and when its fail-safe
-/// passes. Never its code.
+/// id and device id it gives the device, the step it is at, who started
+/// it, the label it gives the device and when its fail-safe passes. Never
+/// its code.
 pub const MATTER_PAIRINGS: SystemTable = SystemTable {
     table: "jadpo_matter_pairings",
     columns: &[
         column("id", SqlType::Uuid, false),
         column("fabric_id", SqlType::Text, false),
         column("node_id", SqlType::Int8, false),
+        column("device_id", SqlType::Uuid, false),
         column("step", SqlType::Text, false),
+        column("started_by", SqlType::Text, false),
+        column("label", SqlType::Text, true),
         column("started_at", SqlType::Timestamp, false),
         column("fail_safe_until", SqlType::Timestamp, true),
     ],

@@ -234,7 +234,7 @@ jobs:
     runs-on: ubuntu-24.04
     # The corpus and the golden todo's native cases run side by side, each
     # about 10 to 16 minutes, plus building and saving the cache.
-    timeout-minutes: 45
+    timeout-minutes: 60
     # Redis for the tests that count rate limits in a real server (chunk
     # Q8), named by JADPO_TEST_REDIS_URL: a deployable's, a Worker's and the
     # native host's. The rest count in the in-process double.

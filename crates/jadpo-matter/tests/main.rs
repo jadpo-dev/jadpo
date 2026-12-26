@@ -2,5 +2,6 @@
 //! §2.7).
 
 mod attestation;
+mod controller;
 mod dcl;
 mod fabric;

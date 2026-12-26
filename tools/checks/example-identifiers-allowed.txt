@@ -51,6 +51,21 @@ var
 # name (`dac_product_id`; chunk MT2)
 product_id
 
+# Words the language itself defines: `Matter.Device`'s `product_name` and
+# `Matter.Endpoint`'s `device_id` (area 11, "Devices and endpoints"), and
+# the Matter clusters whose names hold `measurement` and `humidity`
+# (`Matter.Cluster.relative_humidity_measurement`; area 19, "Matter
+# types"), which the controller reads as it pairs a device (chunk MT3)
+device_id
+product_name
+measurement
+humidity
+
+# mDNS's own word for looking up the services on a network, which the
+# Matter controller's search for a device uses, as rs-matter names it
+# (`MdnsBrowseQuery`; chunk MT3)
+browse
+
 # Words the language itself defines: a feature flag's `owner:` (area 16,
 # "Feature flags")
 owner

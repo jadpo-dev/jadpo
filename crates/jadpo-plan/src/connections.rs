@@ -228,6 +228,9 @@ pub(crate) fn table(
                             None => None,
                         },
                         test_devices: found.test_devices,
+                        // Filled in once the JSON codecs are numbered.
+                        device_json: None,
+                        events: jadpo_std::matter::MatterEvents::default(),
                     }))
                 }
                 ConnectionKind::WebSocket => {

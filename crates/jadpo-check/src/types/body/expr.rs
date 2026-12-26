@@ -1838,6 +1838,13 @@ impl Body<'_> {
             return Ty::Error;
         }
         let head_span = self.span(&head);
+        // Only Jadpo makes a `Matter.Endpoint` (area 11, "Devices and
+        // endpoints"; chunk MT3).
+        if self.table.canonical(&name) == jadpo_std::matter::ENDPOINT {
+            self.walk(|walk| walk.member_values(record.member_list()));
+            self.out.push(super::devices::endpoint_made(head_span));
+            return Ty::Named(jadpo_std::matter::ENDPOINT.to_string());
+        }
         match (rest.as_slice(), self.table.def(&name)) {
             ([], Some(Def::Fields { base, fields, .. })) => {
                 if matches!(base, FieldsBase::Entity | FieldsBase::Failure) {

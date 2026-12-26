@@ -580,6 +580,14 @@ impl Body<'_> {
                 };
                 return (Ty::Error, CallKind::Effect(written), reach);
             }
+            // A Matter connection's devices (area 11; chunk MT3).
+            if let [group, member] = rest.as_slice()
+                && group == jadpo_std::matter::DEVICES
+                && crate::data::connections(self.db, self.project).kind(&head)
+                    == Some(crate::data::ConnectionKind::Matter)
+            {
+                return self.devices_call(member, &head, call, callee, &written);
+            }
             // A driver's other operations come with their areas.
             let span = self.span(callee);
             self.not_built_yet(span, &written);

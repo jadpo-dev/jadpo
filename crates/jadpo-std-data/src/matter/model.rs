@@ -1042,9 +1042,10 @@ pub static DEVICE_TYPES: &[DeviceType] = &[
 ];
 
 /// The built-in `Matter` package's source, by its path under
-/// `@jadpo/matter/`: the controller's types, then each cluster's event
-/// and types.
+/// `@jadpo/matter/`: the controller's events and types, then each
+/// cluster's.
 pub static SOURCES: &[(&str, &str)] = &[
+    ("events.jadpo", include_str!("jadpo/events.jadpo")),
     ("types.jadpo", include_str!("jadpo/types.jadpo")),
     ("on_off/events.jadpo", include_str!("jadpo/on_off/events.jadpo")),
     ("on_off/types.jadpo", include_str!("jadpo/on_off/types.jadpo")),

@@ -951,6 +951,12 @@ fn body_features(
                             jadpo_std::files::FilesOp::Put => "call files put",
                             jadpo_std::files::FilesOp::Read => "call files read",
                         },
+                        Callee::Matter { op, .. } => match op {
+                            jadpo_std::matter::DevicesOp::Pair => "pair a Matter device",
+                            jadpo_std::matter::DevicesOp::Get => "read a Matter device",
+                            jadpo_std::matter::DevicesOp::List => "list the Matter devices",
+                            jadpo_std::matter::DevicesOp::Remove => "remove a Matter device",
+                        },
                         Callee::Provider { .. } => "call provider operation",
                         Callee::GrantDisconnect { .. } => "disconnect an OAuth grant",
                         Callee::FakeGrant { .. } => "give a fixture's record a fake grant",

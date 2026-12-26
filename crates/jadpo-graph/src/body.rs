@@ -591,6 +591,13 @@ pub enum Callee {
         connection: String,
         op: jadpo_std::files::FilesOp,
     },
+    /// `home.devices.pair`, `get`, `list` or `remove` in an action (area
+    /// 11, "Pairing Matter devices"; chunk MT3): an outside call on the
+    /// Matter connection named.
+    Matter {
+        connection: String,
+        op: jadpo_std::matter::DevicesOp,
+    },
     /// `connection.resource.operation(input)` in an action (area 11,
     /// "Calling"; chunk 7.2c): an outside call of a provider package's
     /// operation through the connection named, `bookings.create`. In a
@@ -804,6 +811,7 @@ impl Callee {
             | Callee::Session(_)
             | Callee::Batch(_)
             | Callee::Files { .. }
+            | Callee::Matter { .. }
             | Callee::Provider { .. }
             | Callee::Pdf { .. }
             | Callee::Fake { .. }

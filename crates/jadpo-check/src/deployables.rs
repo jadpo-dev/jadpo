@@ -222,6 +222,69 @@ pub fn deployable_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(unserved(db, project, deployables));
         out.extend(settle_problems(db, project, deployables));
         out.extend(target_problems(db, project));
+        out.extend(matter_shared(db, project));
+    }
+    out
+}
+
+/// `deployable.matter_shared` (area 11, "Where it runs"; chunk MT3): of
+/// an app's deployables, one reaches a Matter connection, since one
+/// server holds its fabric and keeps the devices' sessions.
+fn matter_shared(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let deployables = deployables(db, project);
+    let kinds = crate::data::connections(db, project);
+    let mut holders: BTreeMap<String, Vec<(&Deployable, &Via)>> = BTreeMap::new();
+    for (deployable, reached) in deployables.list.iter().zip(reaches(db, project)) {
+        for (name, via) in &reached.connections {
+            if kinds.kind(name) == Some(ConnectionKind::Matter) {
+                holders
+                    .entry(name.clone())
+                    .or_default()
+                    .push((deployable, via));
+            }
+        }
+    }
+    let declared = connection_spans(db, project);
+    let mut out = Vec::new();
+    for (name, held) in holders {
+        if held.len() < 2 {
+            continue;
+        }
+        let Some(span) = declared.get(&name) else {
+            continue;
+        };
+        let names: Vec<String> = held
+            .iter()
+            .map(|(deployable, _)| format!("`{}`", deployable.name))
+            .collect();
+        let ways: Vec<String> = held
+            .iter()
+            .map(|(deployable, via)| format!("`{}` {}", deployable.name, via.words()))
+            .collect();
+        let each = if held.len() == 2 { "both" } else { "each" };
+        let mut problem = Diagnostic::new(
+            &rule::DEPLOYABLE_MATTER_SHARED,
+            format!(
+                "{} {each} reach `{name}`, whose fabric one deployable holds",
+                crate::and_list(&names)
+            ),
+        )
+        .at(span.clone(), "one fabric");
+        for (deployable, _) in &held {
+            if let Some(at) = &deployable.at {
+                problem = problem.also(at.clone(), "reaches it");
+            }
+        }
+        out.push(
+            problem
+                .reason(format!(
+                    "One server holds a Matter connection's fabric, by a lock in the events store, and keeps each device's session, so only one deployable may reach it: {}.",
+                    crate::and_list(&ways)
+                ))
+                .next(format!(
+                    "Serve the routes that reach `{name}` and run the subscribers and schedules that do from one deployable"
+                )),
+        );
     }
     out
 }
@@ -1082,6 +1145,10 @@ fn reach(
                     ..
                 }
                 | Callee::Files {
+                    connection: through,
+                    ..
+                }
+                | Callee::Matter {
                     connection: through,
                     ..
                 }

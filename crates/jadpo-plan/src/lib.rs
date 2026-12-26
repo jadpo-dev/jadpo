@@ -1258,7 +1258,7 @@ impl Plan {
         // Every connection, with its driver and the targets it runs on
         // (area 11; chunk 8.1d), and each provider operation's number, which
         // a call's site names it by (chunk 8.1d2).
-        let connections = connections::table(db, project, &setting_number, &|name, kind| {
+        let mut connections = connections::table(db, project, &setting_number, &|name, kind| {
             pruning.is_none_or(|pruning| pruning.keeps_connection(name, kind))
         });
         let numbering = providers::Numbering::new(db, project, &connections);
@@ -1376,6 +1376,7 @@ impl Plan {
         } else {
             Vec::new()
         };
+        matter_codecs(&graph, &mut connections, &mut json_types);
         let mut json = routes::json_table(db, project, &mut types, &json_types);
         json.events = events;
         let mut routes =
@@ -2019,6 +2020,43 @@ fn project_types(db: &dyn Db, project: Project, graph: &Arc<jadpo_graph::Graph>)
         .with_hashed_failure_fields(
             jadpo_check::policy::flow::exits::failure_fields_holding(db, project).clone(),
         )
+}
+
+/// The Matter connection's codec for a device's record, and its events'
+/// keys (area 11, "Devices and endpoints"; chunk MT3), once the app names
+/// a Matter type, whose types the graph then holds.
+fn matter_codecs(
+    graph: &jadpo_graph::Graph,
+    connections: &mut [jadpo_std::connections::Connection],
+    json_types: &mut Vec<TypeRef>,
+) {
+    let Some(plan) = connections
+        .iter_mut()
+        .find_map(|connection| match &mut connection.driver {
+            jadpo_std::connections::ConnectionDriver::Matter(plan) => Some(plan),
+            _ => None,
+        })
+    else {
+        return;
+    };
+    let key = |written: &str| {
+        graph
+            .nodes()
+            .iter()
+            .find(|node| node.kind == Kind::Type && node.key.written() == written)
+            .map(|node| node.key.clone())
+    };
+    if let Some(device) = key(jadpo_std::matter::DEVICE) {
+        let number = json_number(json_types, TypeRef::Node(device));
+        plan.device_json = u32::try_from(number).ok();
+    }
+    let name = |written: &str| key(written).map(|key| key.as_str().to_string());
+    plan.events = jadpo_std::matter::MatterEvents {
+        added: name(jadpo_std::matter::DEVICE_ADDED),
+        failed: name(jadpo_std::matter::PAIRING_FAILED),
+        changed: name(jadpo_std::matter::DEVICE_CHANGED),
+        removed: name(jadpo_std::matter::DEVICE_REMOVED),
+    };
 }
 
 /// The place of `ty` in the JSON table's types, added at the end when

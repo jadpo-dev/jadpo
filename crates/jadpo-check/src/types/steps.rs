@@ -241,6 +241,13 @@ impl Calls {
                 FilesOp::Put => (Call::Safe, false),
                 FilesOp::Read => (Call::Reads, false),
             }),
+            // Pairing and removing change the fabric; reading it changes
+            // nothing (area 11; chunk MT3).
+            Callee::Matter { op, .. } => Some(if op.changes() {
+                (Call::Safe, false)
+            } else {
+                (Call::Reads, false)
+            }),
             // A model asked changes nothing (area 21; chunk 5.5v3).
             Callee::Generate { .. } | Callee::Stream { .. } | Callee::Embed { .. } => {
                 Some((Call::Reads, false))

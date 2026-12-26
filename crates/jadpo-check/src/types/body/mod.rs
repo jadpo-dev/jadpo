@@ -28,6 +28,7 @@ mod builders;
 mod calls;
 mod contract;
 mod currency;
+mod devices;
 mod embed;
 mod exports;
 mod expr;
@@ -811,7 +812,7 @@ fn variants_line(host: &str, names: &[String]) -> String {
     )
 }
 
-fn capital(text: &str) -> String {
+pub(super) fn capital(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),

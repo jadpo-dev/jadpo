@@ -822,6 +822,7 @@ impl Part<'_> {
                 }
                 jadpo_graph::body::Callee::PackageAction { connection, .. }
                 | jadpo_graph::body::Callee::Files { connection, .. }
+                | jadpo_graph::body::Callee::Matter { connection, .. }
                 | jadpo_graph::body::Callee::Pdf { connection } => {
                     connections.insert(connection.clone());
                 }

@@ -641,6 +641,8 @@ rules! {
         "A deployable serves nothing and runs nothing";
     DEPLOYABLE_INVALID: "deployable.invalid", area 14, Error, Agent,
         "A deployable is written in a form `deployables:` doesn't take";
+    DEPLOYABLE_MATTER_SHARED: "deployable.matter_shared", area 11, Error, Agent,
+        "More than one deployable reaches the Matter connection, whose fabric one server holds";
     DEPLOYABLE_SETTLE_UNRUN: "deployable.settle_unrun", area 14, Error, Agent,
         "A route waits for follow-on work its deployable doesn't run";
     DEPLOYABLE_TARGET_UNKNOWN: "deployable.target_unknown", area 14, Error, Agent,
@@ -843,6 +845,8 @@ rules! {
         "A monitoring product's endpoint answers the manifest protocol's requests differently from the protocol";
     MANIFEST_SEND_FAILED: "manifest.send_failed", area 14, Error, Human,
         "A build's manifest had nowhere to go, or the endpoint `jadpo manifest send` gives it to couldn't be reached or refused it";
+    MATTER_REMOVE_UNREACHABLE: "matter.remove_unreachable", area 14, Error, Human,
+        "A device couldn't be reached to take it off the fabric, and `jadpo matter remove` wasn't told to forget it";
     MATTER_UNAVAILABLE: "matter.unavailable", area 14, Error, Human,
         "The running app couldn't be asked about its Matter devices, because it isn't running on this machine, has no Matter connection, or couldn't do what was asked";
     MIGRATION_APPLY_FAILED: "migration.apply_failed", area 14, Error, Human,
@@ -1769,6 +1773,8 @@ rules! {
         "A `match` on an enum, a `Bool` or a value that may be `none` has a `_` arm instead of an arm for each case";
     TYPE_MATCH_WILDCARD_REQUIRED: "type.match_wildcard_required", area 3, Error, Agent,
         "A `match` on text or a number lists some values but has no `_` arm for all the others";
+    TYPE_MATTER_ENDPOINT_MADE: "type.matter_endpoint_made", area 11, Error, Agent,
+        "Code builds a `Matter.Endpoint` from its parts, or a request, a setting or a constant holds one, where only Jadpo makes one";
     TYPE_MISMATCH: "type.mismatch", area 2, Error, Agent,
         "A value of one type is used where a different type is required";
     TYPE_MISSING_FIELD: "type.missing_field", area 2, Error, Agent,

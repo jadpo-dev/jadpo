@@ -254,6 +254,18 @@ fn a_devices_socket_is_received_once_published_to_and_held_again() {
             until(&server, |state| state.connections == 2).await;
             server.send_text(&pressed("b-2", "porch"));
             until(&server, |state| state.received.len() == 2).await;
+            // The hub hears a frame before its delivery is marked sent.
+            for _ in 0..250 {
+                let sent = deliveries(&host).await;
+                if sent.len() == 2
+                    && sent
+                        .iter()
+                        .all(|row| row[0] == SqlValue::Text("succeeded".into()))
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
         })
         .await;
         socket.release();
