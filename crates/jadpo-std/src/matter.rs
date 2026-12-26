@@ -60,10 +60,26 @@ pub struct MatterPlan {
     /// command log's entries are kept for, by number; `None` for a year.
     #[serde(default)]
     pub retention: Option<u32>,
+    /// `receiving: { <connection>: { min_interval: max_interval: } }`: the
+    /// least time between two of a device's reports and the longest it may
+    /// go without one, in milliseconds (area 11, "What devices report";
+    /// chunk MT6).
+    #[serde(default = "default_min_interval")]
+    pub min_interval_ms: u64,
+    #[serde(default = "default_max_interval")]
+    pub max_interval_ms: u64,
 }
 
 fn default_timeout() -> u64 {
     TIMEOUT_MS
+}
+
+fn default_min_interval() -> u64 {
+    MIN_INTERVAL_MS
+}
+
+fn default_max_interval() -> u64 {
+    MAX_INTERVAL_MS
 }
 
 fn default_rate() -> (u32, u64) {
@@ -71,9 +87,11 @@ fn default_rate() -> (u32, u64) {
 }
 
 /// The identity keys of `Matter.DeviceAdded`, `Matter.PairingFailed`,
-/// `Matter.DeviceChanged` and `Matter.DeviceRemoved`, each `None` where the
-/// app's code names none (chunk MT3), and of `Matter.CommandRecorded`
-/// (chunk MT5).
+/// `Matter.DeviceChanged`, `Matter.DeviceRemoved` and
+/// `Matter.ReachabilityChanged`, each `None` where the connection's entry
+/// in `receiving:` doesn't list it (chunks MT3 and MT6), of
+/// `Matter.CommandRecorded` (chunk MT5), `None` where the app's code names
+/// it nowhere, and of the cluster reports the entry lists.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatterEvents {
     pub added: Option<String>,
@@ -82,7 +100,30 @@ pub struct MatterEvents {
     pub removed: Option<String>,
     #[serde(default)]
     pub recorded: Option<String>,
+    #[serde(default)]
+    pub reachability: Option<String>,
+    /// Each `Matter.<Cluster>.Changed` listed: its cluster's id, and its
+    /// identity key, in the clusters' order.
+    #[serde(default)]
+    pub reports: Vec<(u32, String)>,
 }
+
+impl MatterEvents {
+    /// The identity key of the report of the cluster `id`, where it is
+    /// listed.
+    pub fn report(&self, id: u32) -> Option<&String> {
+        self.reports
+            .iter()
+            .find(|(cluster, _)| *cluster == id)
+            .map(|(_, key)| key)
+    }
+}
+
+/// `min_interval:` and `max_interval:` without them, and the longest
+/// either may be (area 11, "What devices report").
+pub const MIN_INTERVAL_MS: u64 = 1_000;
+pub const MAX_INTERVAL_MS: u64 = 60_000;
+pub const INTERVAL_MAX_MS: u64 = 60 * 60 * 1_000;
 
 /// Who started a pairing, as `jadpo_matter_pairings` keeps it: an
 /// action's `home.devices.pair`, whose `Matter.PairingFailed` it hears, or
@@ -261,6 +302,7 @@ pub const DEVICE_ADDED: &str = "Matter.DeviceAdded";
 pub const PAIRING_FAILED: &str = "Matter.PairingFailed";
 pub const DEVICE_CHANGED: &str = "Matter.DeviceChanged";
 pub const DEVICE_REMOVED: &str = "Matter.DeviceRemoved";
+pub const REACHABILITY_CHANGED: &str = "Matter.ReachabilityChanged";
 
 /// How many devices one page of `home.devices.list()` holds.
 pub const PAGE_SIZE: usize = 100;
