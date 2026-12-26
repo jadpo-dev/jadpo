@@ -228,6 +228,7 @@ impl Project {
                 key: schedule.key.as_str().to_string(),
                 name: self.shown(schedule),
                 every_ms: schedule.every_ms,
+                per_record: schedule.each.is_some(),
             })
             .collect()
     }
@@ -939,13 +940,19 @@ fn last_run_cell(schedule: &Watched, now: i64) -> Cell {
 }
 
 /// The next cell: when it is next due, that it is paused, that it is late
-/// because no tick has taken it, or nothing before a tick has seen it.
+/// because no tick has taken it, `per record` for a schedule over records,
+/// or nothing before a tick has seen it.
 fn next_cell(schedule: &Watched, period: u64, now: i64) -> Cell {
     let Some(state) = &schedule.state else {
         return Cell::state(Symbol::Skipped, "");
     };
     if state.paused {
         return Cell::state(Symbol::Paused, "paused");
+    }
+    // Each record keeps its own time, so there is no one next run (area
+    // 14, "`jadpo schedules`"; chunk SC1).
+    if schedule.declared.per_record {
+        return Cell::text("per record");
     }
     let missed = now.saturating_sub(state.next_run_at)
         > i64::try_from(period).unwrap_or(i64::MAX).saturating_mul(2);
@@ -1085,6 +1092,7 @@ fn history(call: &Call, project: &Project, schedule: &ScheduleModel) -> Reply {
         key: key.clone(),
         name: name.clone(),
         every_ms: schedule.every_ms,
+        per_record: schedule.each.is_some(),
     }];
     let now = now(call);
     let period = project.period();
@@ -1298,6 +1306,7 @@ fn pause(call: &Call, project: &Project, schedule: &ScheduleModel, paused: bool)
         key: schedule.key.as_str().to_string(),
         name: name.clone(),
         every_ms: schedule.every_ms,
+        per_record: schedule.each.is_some(),
     };
     let now = now(call);
     let period = project.period();
@@ -1541,6 +1550,7 @@ fn request(
         key: schedule.key.as_str().to_string(),
         name: name.clone(),
         every_ms: schedule.every_ms,
+        per_record: schedule.each.is_some(),
     };
     // The application ticks for all its schedules at once.
     let period = project.period();
@@ -1855,6 +1865,7 @@ fn explain(call: &Call, project: &Project, schedule: &ScheduleModel) -> Reply {
         key: schedule.key.as_str().to_string(),
         name: name.clone(),
         every_ms: schedule.every_ms,
+        per_record: schedule.each.is_some(),
     };
     let now = now(call);
     let period = project.period();

@@ -68,7 +68,7 @@ fn a_conversion_needs_both_the_constant_and_the_name() {
 
 #[test]
 fn a_value_already_of_the_type_is_left_alone() {
-    let text = "/// A wait.\ntype Wait = Duration {}\n\n/// Longer.\nfunction later(timeout_ms: Wait) -> Wait {\n    return Wait(timeout_ms * 1000)\n}\n";
+    let text = "/// A wait.\ntype Wait = Duration {}\n\n/// Longer.\nfunction longer(timeout_ms: Wait) -> Wait {\n    return Wait(timeout_ms * 1000)\n}\n";
     assert_eq!(rows(text), Vec::<String>::new());
 }
 

@@ -153,7 +153,7 @@ fn a_schedule_holds_every_and_run_once_each_and_nothing_else() {
     assert_eq!(
         problems(&[(PATH, missing.as_str())]),
         [format!(
-            "{PATH} schedule.item_invalid: `tidy_up` has no `every:`"
+            "{PATH} schedule.item_invalid: `tidy_up` has no `every:` or `at:`"
         )]
     );
     let twice = schedule("    every: 15m\n    every: 1h\n    run: tidy()\n");
@@ -353,5 +353,154 @@ fn a_schedule_reaching_what_only_access_public_grants_is_refused() {
     assert_eq!(
         problems(&[("domains/planning/entities/todo.jadpo", both.as_str())]),
         Vec::<String>::new()
+    );
+}
+
+/// `at:` with `zone:` and `on:` (area 12, "At a time of day"; chunk SC1):
+/// a clock time to the minute, in a zone, on days of the week.
+#[test]
+fn a_schedule_at_a_time_of_day_reads_its_time_days_and_zone() {
+    use jadpo_std::schedule::{At, On, ZoneOf};
+    let at = schedule(
+        "    at: \"23:10\"\n    on: [Weekday.monday, Weekday.friday]\n    zone: Zone.europe_london\n    run: tidy()\n",
+    );
+    assert_eq!(problems(&[(PATH, at.as_str())]), Vec::<String>::new());
+    let db = Database::default();
+    let project = support::project(&db, Layout::Project, &files(&[(PATH, at.as_str())]));
+    let schedules = jadpo_check::schedules::schedules(&db, project);
+    let [found] = schedules.as_slice() else {
+        panic!("one schedule: {schedules:?}");
+    };
+    let calendar = found.calendar.as_ref().expect("a calendar");
+    assert_eq!(calendar.at, At::Time(23 * 3600 + 10 * 60));
+    assert_eq!(calendar.on, On::Days(0b1_0001));
+    assert_eq!(calendar.zone, ZoneOf::Zone("europe_london".into()));
+    // Every five minutes: `:10` is on a five-minute grid.
+    assert_eq!(calendar.tick_ms(), 5 * 60 * 1000);
+    let every_day = schedule("    at: \"07:30\"\n    zone: Zone.utc\n    run: tidy()\n");
+    assert_eq!(
+        problems(&[(PATH, every_day.as_str())]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_schedule_at_a_time_refuses_what_isnt_a_time_day_or_zone() {
+    let cases = [
+        (
+            "    at: \"25:00\"\n    zone: Zone.utc\n    run: tidy()\n",
+            "schedule.at_invalid",
+        ),
+        (
+            "    at: \"23:00:30\"\n    zone: Zone.utc\n    run: tidy()\n",
+            "schedule.at_invalid",
+        ),
+        (
+            "    at: \"23:00\"\n    on: [Weekday.monday, Weekday.monday]\n    zone: Zone.utc\n    run: tidy()\n",
+            "schedule.on_invalid",
+        ),
+        (
+            "    at: \"23:00\"\n    on: []\n    zone: Zone.utc\n    run: tidy()\n",
+            "schedule.on_invalid",
+        ),
+        (
+            "    at: \"23:00\"\n    zone: \"Europe/London\"\n    run: tidy()\n",
+            "schedule.zone_invalid",
+        ),
+        (
+            "    every: 15m\n    on: [Weekday.monday]\n    run: tidy()\n",
+            "schedule.item_invalid",
+        ),
+        (
+            "    every: 15m\n    at: \"23:00\"\n    zone: Zone.utc\n    run: tidy()\n",
+            "schedule.item_invalid",
+        ),
+        (
+            "    at: \"23:00\"\n    run: tidy()\n",
+            "schedule.item_invalid",
+        ),
+    ];
+    for (items, rule) in cases {
+        let text = schedule(items);
+        assert_eq!(rules(&[(PATH, text.as_str())]), [rule], "{items}");
+    }
+}
+
+const TIMER: &str = r#"/// When the todos are tidied.
+entity TidyTimer {
+    id: Uuid
+    time: LocalTime
+    days: Set<Weekday>
+    zone: Zone
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
+}
+"#;
+
+const TIDY_TIMER: &str = r#"use planning/entities { TidyTimer, Todo }
+
+action tidy_at(timer: TidyTimer) -> Unit {
+    var todo: Todo = Todo.create {
+        set: {
+            done: false
+        }
+    }
+    assert todo.done == false
+}
+"#;
+
+/// `each:` (area 12, "At times kept in records"; chunk SC1): the records
+/// are read as the schedule runs, each bound by the last word of its
+/// entity's name, its times read from its fields.
+#[test]
+fn a_schedule_over_records_reads_its_times_from_each_record() {
+    let over = r#"use planning/actions { tidy_at }
+use planning/entities { TidyTimer }
+
+/// Tidies at each timer's time.
+schedule tidy_up {
+    each: TidyTimer
+    at: timer.time
+    on: timer.days
+    zone: timer.zone
+    run: tidy_at(timer)
+}
+"#;
+    let changed = [
+        ("domains/planning/entities/tidy_timer.jadpo", TIMER),
+        ("domains/planning/actions/tidy_at.jadpo", TIDY_TIMER),
+        (PATH, over),
+    ];
+    assert_eq!(problems(&changed), Vec::<String>::new());
+    let db = Database::default();
+    let project = support::project(&db, Layout::Project, &files(&changed));
+    let schedules = jadpo_check::schedules::schedules(&db, project);
+    let [found] = schedules.as_slice() else {
+        panic!("one schedule: {schedules:?}");
+    };
+    let each = found.each.as_ref().expect("over records");
+    assert_eq!(each.entity, "TidyTimer");
+    assert_eq!(each.args, [Vec::<String>::new()]);
+    // An unknown name is that; a type that isn't an entity has no records.
+    let unknown = over.replace("each: TidyTimer", "each: TidyTimers");
+    let found = rules(&[changed[0], changed[1], (PATH, unknown.as_str())]);
+    assert!(
+        found.contains(&"semantic.unknown_name".to_string()),
+        "{found:?}"
+    );
+    let not_entity = over.replace("each: TidyTimer", "each: Weekday");
+    let found = rules(&[changed[0], changed[1], (PATH, not_entity.as_str())]);
+    assert!(
+        found.contains(&"schedule.each_invalid".to_string()),
+        "{found:?}"
+    );
+    // A time kept in a field that isn't a `LocalTime` isn't one.
+    let wrong = over.replace("at: timer.time", "at: timer.zone");
+    assert_eq!(
+        rules(&[changed[0], changed[1], (PATH, wrong.as_str())]),
+        ["schedule.at_invalid"]
     );
 }

@@ -696,7 +696,7 @@ rules! {
     EVENT_SETTINGS_INVALID: "event.settings_invalid", area 12, Error, Agent,
         "The application's `events:` holds something other than a `store:` that names one of its databases";
     EVENT_STORE_REQUIRED: "event.store_required", area 12, Error, Human,
-        "An action emits an event but writes no database, and the app names no database to keep its events in";
+        "An action emits an event, or asks for a later run, but writes no database, and the app names no database to keep its events in";
     FAILURE_ATTEMPT_INFALLIBLE: "failure.attempt_infallible", area 3, Error, Agent,
         "An `attempt` is on something that can't fail";
     FAILURE_ATTEMPT_REQUIRED: "failure.attempt_required", area 3, Error, Agent,
@@ -813,6 +813,14 @@ rules! {
         "The package you are installing has code that offers something different from its committed `surface.jadpo_record`";
     INSTALL_YANKED: "install.yanked", area 14, Error, Human,
         "The release you asked for has been yanked, so it can't be newly installed";
+    LATER_AFTER_INVALID: "later.after_invalid", area 12, Error, Agent,
+        "A later run's `after:` is written as a duration of zero or less";
+    LATER_CONTEXT: "later.context", area 12, Error, Agent,
+        "Code outside an action calls `later.run` or `later.cancel`";
+    LATER_NOT_STORABLE: "later.not_storable", area 12, Error, Agent,
+        "A value `later.run` saves with its run, an argument of `run:`'s action or its `key:`, has no stored form, such as a request's `Input`";
+    LATER_RUN_INVALID: "later.run_invalid", area 12, Error, Agent,
+        "A later run's `run:` isn't one call of an action in the calling action's own domain, or `later.run` is given no `after:` or no `run:`";
     LAYOUT_ASSET_UNREFERENCED: "layout.asset_unreferenced", area 1, Error, Agent,
         "A file that isn't Jadpo sits in a code folder, and no declaration uses it";
     LAYOUT_CALL_DIRECTION: "layout.call_direction", area 1, Error, Human,
@@ -1207,16 +1215,24 @@ rules! {
         "A `WEBSOCKET` route takes no message and hears no channel, takes something other than an `Input` or a message with no `output:`, runs something other than an action in `run:`, `opened:` or `closed:`, passes `input` to `opened:` or `closed:` or `close` to `opened:`, or holds an item a socket doesn't take";
     RUNS_UNAVAILABLE: "runs.unavailable", area 14, Error, Human,
         "The app's unfinished runs couldn't be read from their database, because it can't be reached or has no table for them yet";
+    SCHEDULE_AT_INVALID: "schedule.at_invalid", area 12, Error, Agent,
+        "A schedule's `at:` isn't a clock time to the minute, or, over records, a `LocalTime` field of the record";
+    SCHEDULE_EACH_INVALID: "schedule.each_invalid", area 12, Error, Agent,
+        "A schedule's `each:` isn't an entity of the schedule's own domain that is kept in a store";
     SCHEDULE_EVERY_INVALID: "schedule.every_invalid", area 12, Error, Agent,
         "A schedule's `every:` says how often it runs in something other than a whole number of seconds, minutes, hours or days";
     SCHEDULE_ITEM_INVALID: "schedule.item_invalid", area 12, Error, Agent,
-        "A schedule holds an item it doesn't take, gives one twice or leaves out `every:` or `run:`";
+        "A schedule holds an item it doesn't take or gives one twice, leaves out `run:`, gives both or neither of `every:` and `at:`, or gives `at:` without `zone:`";
+    SCHEDULE_ON_INVALID: "schedule.on_invalid", area 12, Error, Agent,
+        "A schedule's `on:` isn't a list of `Weekday`s each given once, or, over records, a `List<Weekday>` or `Set<Weekday>` field of the record";
     SCHEDULE_RUN_INVALID: "schedule.run_invalid", area 12, Error, Agent,
-        "A schedule's `run:` isn't a call, with no arguments, of an action in the schedule's own domain";
+        "A schedule's `run:` isn't a call of an action in the schedule's own domain, with no arguments, or, over records, with the record or fields read through it";
     SCHEDULE_SETTINGS_INVALID: "schedule.settings_invalid", area 12, Error, Agent,
         "The application's `schedules:` holds a `store:` that isn't one of its databases, a `trigger:` that isn't a `ScheduleTrigger`, or a setting it doesn't take";
     SCHEDULE_STORE_REQUIRED: "schedule.store_required", area 12, Error, Human,
         "An app has a schedule but no database named to keep its state in, because it has several databases or none";
+    SCHEDULE_ZONE_INVALID: "schedule.zone_invalid", area 12, Error, Agent,
+        "A schedule's `zone:` isn't a `Zone`, or, over records, a `Zone` field of the record";
     SCHEDULES_LEASE_HELD: "schedules.lease_held", area 14, Error, Human,
         "A schedule was run by hand while another run of it still holds its lease, so it wasn't run again";
     SCHEDULES_NO_TICK: "schedules.no_tick", area 14, Error, Human,

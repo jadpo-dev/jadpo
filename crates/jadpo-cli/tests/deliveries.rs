@@ -448,6 +448,7 @@ fn deliveries_and_schedule_runs_are_listed_retried_dismissed_cancelled_and_resol
         key: "schedule chore_census".into(),
         name: "chore_census".into(),
         every_ms: 15 * MINUTE as u64,
+        per_record: false,
     };
     let run = match runtime
         .block_on(jadpo_runtime::schedules::watch::request_run(

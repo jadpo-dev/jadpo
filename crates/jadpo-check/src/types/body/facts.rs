@@ -68,6 +68,10 @@ pub(crate) enum Reach {
     /// `batches.each(...)`, `batches.status(run)` or `batches.cancel(run)`
     /// (area 12).
     Batch(jadpo_std::batch::BatchOp),
+    /// `later.run(...)`, by the canonical name of the action its `run:`
+    /// calls once that checks, or `later.cancel(key)` with none (area 12,
+    /// "Running an action later"; chunk SC1).
+    Later(Option<String>),
     /// `store.put(bytes, type)` or `store.read(file)` through the `files`
     /// connection it names (area 16; chunk 6.4b).
     Files(String, jadpo_std::files::FilesOp),

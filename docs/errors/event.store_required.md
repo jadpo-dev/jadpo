@@ -1,6 +1,6 @@
 # `event.store_required`
 
-An action emits an event but writes no database, and the app names no database to keep its events in.
+An action emits an event, or asks for a later run, but writes no database, and the app names no database to keep its events in.
 
 ## Why Jadpo refuses it
 
@@ -9,7 +9,9 @@ subscribers has it. It is written in the same transaction as the
 action's own writes, so it is delivered only if they commit. An action
 that writes no database has no transaction to put it in, and Jadpo won't
 choose a database for it: `application { events: { store: } }` names
-the one that keeps such events, even when the action reads another.
+the one that keeps such events, even when the action reads another. A
+run `later.run` asks for is kept the same way, so it needs a database
+too.
 
 ## What it looks like
 
