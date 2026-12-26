@@ -18,13 +18,13 @@ jadpo-std.workspace = true
 # The values the disk driver is sent and answers (chunk 6.4b).
 jadpo-value.workspace = true
 # The Matter fabric a native server holds, read from its setting (area 11,
-# "Matter devices"; chunk MT1).
-jadpo-matter.workspace = true
+# "Matter devices"; chunk MT1). Only with `matter`, below.
+jadpo-matter = { workspace = true, optional = true }
 # The controller's pairings and operators' requests, read by the worker
 # holding the fabric (chunk MT3); the controller's own channels.
-async-channel.workspace = true
+async-channel = { workspace = true, optional = true }
 # Wipes the request line that carried a pairing code once it is read.
-zeroize.workspace = true
+zeroize = { workspace = true, optional = true }
 # Every driver a native deployable may reach; Redis since chunk Q8, Kafka
 # since chunk L2g.
 jadpo-drivers = { workspace = true, features = ["postgres", "package", "smtp", "redis", "d1", "kafka", "websocket", "mqtt"] }
@@ -71,6 +71,13 @@ jadpo-drivers = { workspace = true, features = ["redis-testing", "kafka-testing"
 # section (chunk 8.1e), for `jadpo test` and `jadpo dev`: a deployable is
 # built without it.
 testing = ["jadpo-runtime/testing"]
+# The Matter controller (area 11, "Where it runs"): rs-matter, through
+# jadpo-matter, is the largest thing a deployable could compile, so it is
+# built only into one whose plan keeps the Matter connection, as
+# `jadpo build` writes its manifest (jadpo-codegen's `deployable`), and
+# into `jadpo` itself. Without it, a plan holding a Matter connection
+# stops the start (src/matter_absent.rs).
+matter = ["dep:jadpo-matter", "dep:async-channel", "dep:zeroize"]
 # A test's server on this machine standing in for AWS's SNS host
 # (`fetch::Outward::reaching`, chunk 7.7b): never built outside a test.
 test-outbound = []

@@ -8,7 +8,8 @@ then reads the binary's symbols: none may name the fakes, the recordings,
 the crash points, the outcome-and-effect record, the delivery between a
 test's steps, the test authenticator, the local issuer, `jadpo dev`'s
 account-chooser page or the Redis double, nor OpenSSL or `webauthn-rs` (area 8,
-"Passkeys"), while the runtime's HTTP component, its passkey ceremonies and
+"Passkeys"), nor Matter's controller, which only a deployable reaching
+Matter is built with (area 11, "Where it runs"), while the runtime's HTTP component, its passkey ceremonies and
 the driver factory must be there, so the check reads a real deployable.
 
   python3 tools/checks/deployable.py
@@ -51,6 +52,11 @@ ABSENT = {
     # The Redis double and the finder of a run's real server (chunk Q8),
     # which only tests turn on.
     'the Redis double': path('redis', 'testing'),
+    # Matter's controller (area 11, "Where it runs"), built only into a
+    # deployable whose plan keeps the Matter connection: the example keeps
+    # none, so it is built without the host's `matter` feature.
+    'Matter\'s controller': path('jadpo_matter'),
+    'rs-matter': path('rs_matter'),
 }
 
 PRESENT = {
