@@ -1,0 +1,17 @@
+use app { home }
+use house/failures { DeviceMissing, HeaterOffline, SettingRefused }
+use house/actions { first_endpoint }
+
+/// Locks a radiator valve's buttons.
+action lock_valve(
+    device_id: Matter.DeviceId
+) fails DeviceMissing, HeaterOffline, SettingRefused -> Unit {
+    var endpoint: Matter.Endpoint = attempt first_endpoint(device_id)
+    attempt home.thermostat_user_interface_configuration.write_keypad_lockout(
+        endpoint,
+        Matter.ThermostatUserInterfaceConfiguration.KeypadLockout.lockout1
+    ) {
+        unreachable: HeaterOffline
+        refused: SettingRefused
+    }
+}

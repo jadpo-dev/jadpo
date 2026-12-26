@@ -19,6 +19,7 @@ pub(crate) fn calls(callables: &[CallablePlan]) -> (Vec<CallPlan>, HashMap<(u32,
                 Decoded::Generate(generate) => CallPlan::Generate((**generate).clone()),
                 Decoded::Stream(stream) => CallPlan::Stream((**stream).clone()),
                 Decoded::Embed(embed) => CallPlan::Embed((**embed).clone()),
+                Decoded::Matter(call) => CallPlan::Matter((**call).clone()),
                 _ => continue,
             };
             let key = (

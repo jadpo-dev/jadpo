@@ -451,6 +451,9 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
     ticked
         .problems
         .extend(sweep_channel_messages(executor, host, now).await);
+    ticked
+        .problems
+        .extend(super::commands::sweep(executor, host, now).await);
     let Some(plan) = executor.plan().schedules() else {
         return ticked;
     };

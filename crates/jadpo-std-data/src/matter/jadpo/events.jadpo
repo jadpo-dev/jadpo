@@ -30,3 +30,27 @@ public type DeviceRemoved = Event {
     /// Why.
     reason: Matter.RemovalReason
 }
+
+/// A command or write the app sent a device, once it ended: an entry of the connection's command log.
+public type CommandRecorded = Event {
+    /// When it was sent.
+    sent_at: Instant
+    /// Who sent it: `user` or `service` and their id, `system` for one no caller made, or `<erased>`.
+    principal: Text
+    /// The action that sent it, by its domain and name.
+    action: Text?
+    /// The request that led to it.
+    request_id: Text?
+    /// The device it went to.
+    device_id: Matter.DeviceId
+    /// The endpoint it went to.
+    endpoint: Matter.Endpoint
+    /// The cluster, in snake case.
+    cluster: Text
+    /// The command, or `write_` and the attribute.
+    command: Text
+    /// Its fields, as canonical text.
+    fields: Text?
+    /// How it ended: `done`, the device's status, `unreachable`, `rate_limited` or `outcome_unknown`.
+    outcome: Text
+}

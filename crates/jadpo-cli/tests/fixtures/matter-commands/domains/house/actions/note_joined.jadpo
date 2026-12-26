@@ -1,0 +1,2 @@
+/// Hears a device that joined.
+action note_joined(device: Matter.Device) -> Unit {}

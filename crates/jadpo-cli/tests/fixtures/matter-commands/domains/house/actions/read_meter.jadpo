@@ -1,0 +1,27 @@
+use app { home }
+use house/types { MeterView }
+use house/failures { DeviceMissing, HeaterOffline }
+use house/actions { first_endpoint }
+
+/// What a metering plug measures.
+action read_meter(device_id: Matter.DeviceId) fails DeviceMissing, HeaterOffline -> MeterView {
+    var endpoint: Matter.Endpoint = attempt first_endpoint(device_id)
+    var power: Matter.ElectricalPowerMeasurement.State = attempt home.electrical_power_measurement.read(
+        endpoint
+    ) {
+        unreachable: HeaterOffline
+    }
+    var energy: Matter.ElectricalEnergyMeasurement.State = attempt home.electrical_energy_measurement.read(
+        endpoint
+    ) {
+        unreachable: HeaterOffline
+    }
+    var drawn: Energy? = match energy.cumulative_energy_imported {
+        some(measured) -> measured.energy
+        none -> none
+    }
+    return MeterView {
+        power: power.active_power
+        energy: drawn
+    }
+}

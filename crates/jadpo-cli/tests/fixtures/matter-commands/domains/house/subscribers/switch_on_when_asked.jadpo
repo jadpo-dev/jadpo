@@ -1,0 +1,8 @@
+use house/actions { switch_on }
+use house/events { LampOnAsked }
+
+/// Switches on each lamp someone asked for.
+subscriber switch_on_when_asked {
+    on: LampOnAsked
+    run: switch_on(event.lamp_id)
+}

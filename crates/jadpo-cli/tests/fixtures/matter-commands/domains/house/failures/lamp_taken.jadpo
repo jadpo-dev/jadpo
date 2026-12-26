@@ -1,0 +1,5 @@
+/// A lamp already uses that device.
+type LampTaken = Failure {
+    kind: FailureKind.conflict
+    message: "A lamp already uses that device."
+}

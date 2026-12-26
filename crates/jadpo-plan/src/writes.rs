@@ -77,6 +77,9 @@ struct EraseParts<'m> {
     /// The parameter holding the operation's time, when the feature flags'
     /// two tables are in this store.
     flags: Option<String>,
+    /// Whether this store holds the Matter command log and the person
+    /// signs in, so their id in it becomes `<erased>` (chunk MT5).
+    commanded: bool,
     /// Each record it deletes that owns OAuth grants here (chunk K12): its
     /// entity's number, the connections, those whose provider revokes, and
     /// the parameter holding the operation's time.
@@ -107,6 +110,7 @@ impl EraseParts<'_> {
             people: &people,
             keys: &self.keys,
             flags: self.flags.as_deref(),
+            commanded: self.commanded,
             grants: &grants,
         })
     }
@@ -130,10 +134,11 @@ fn erase_parts<'m>(
     (store, part): (&str, &jadpo_check::erasure::Erasure),
     writing: &mut Writing,
     own: bool,
-    (provider_keys, flags, granting_entities): (
+    (provider_keys, flags, granting_entities, commands): (
         &'m [jadpo_check::provider_erasure::ProviderKey],
         &[String],
         &'m [GrantOwner],
+        Option<&str>,
     ),
 ) -> Option<EraseParts<'m>> {
     let retired_in = |table: &str| {
@@ -338,6 +343,12 @@ fn erase_parts<'m>(
         .iter()
         .any(|held| held == store)
         .then(|| writing.param(WriteSource::Now, SqlType::Timestamp));
+    // The person's id in the Matter command log becomes `<erased>`, in the
+    // store that keeps it (area 11, "Every command is kept").
+    let commanded = commands == Some(store)
+        && deleted
+            .first()
+            .is_some_and(|person| sign_in.contains_key(&person.name));
     // Each record it deletes that owns OAuth grants here takes them with it
     // (area 11, "Disconnecting"; chunk K12).
     let mut grants = Vec::new();
@@ -363,6 +374,7 @@ fn erase_parts<'m>(
         audited,
         own: kept_people,
         flags,
+        commanded,
         people,
         keys,
         grants,
@@ -388,6 +400,7 @@ pub(crate) fn erasure_plan(
     let sign_in = crate::purge::sign_in_state(db, project);
     let retired = retired_columns(db, project);
     let flags_held = stores_holding_flags(db, project);
+    let commands_held = store_holding_commands(db, project);
     let granting_held = granting_entities(db, project);
     let log =
         jadpo_check::privacy::privacy(db, project)
@@ -418,7 +431,12 @@ pub(crate) fn erasure_plan(
             (store, part),
             &mut writing,
             own,
-            (&provider_keys, &flags_held, &granting_held),
+            (
+                &provider_keys,
+                &flags_held,
+                &granting_held,
+                commands_held.as_deref(),
+            ),
         )?;
         let sql = if own {
             let by_id = text::equal("id", &id);
@@ -477,7 +495,12 @@ pub(crate) fn erasure_plan(
             .filter(|(name, _)| name.as_str() != store)
             .filter_map(|(name, part)| part_of(person, part, name))
             .collect();
-        let flags = flags_erasures(&flags_held, &person.table);
+        let mut flags = flags_erasures(&flags_held, &person.table);
+        if let Some(store) = commands_held.as_deref()
+            && sign_in.contains_key(&person.name)
+        {
+            flags.push(commands_erasure(store, &person.table));
+        }
         let mut subscribers = apps.clone();
         subscribers.extend(
             elsewhere
@@ -2354,6 +2377,7 @@ impl Planner<'_> {
                 &self.provider_keys,
                 &self.flag_stores,
                 &self.granting_entities,
+                self.command_store.as_deref(),
             ),
         )?;
         let by_id = text::equal("id", &id);
@@ -3144,6 +3168,53 @@ pub(crate) fn granting_entities(
 
 /// A person's erasure from the feature flags in each of `stores`, on its
 /// own: `table`, the person's, names nothing here (area 16, "The log").
+/// The store holding the Matter command log, when the app has a Matter
+/// connection (chunk MT5).
+pub(crate) fn store_holding_commands(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+) -> Option<String> {
+    jadpo_check::data::migrations::migrations(db, project)
+        .latest_schema()
+        .stores
+        .iter()
+        .find(|(_, store)| {
+            store
+                .tables
+                .contains_key(jadpo_std::system::MATTER_LOG.table)
+        })
+        .map(|(name, _)| name.clone())
+}
+
+/// A person's share of an erasure in the store holding the Matter command
+/// log: their id written `<erased>` in the entries they made, and nothing
+/// else, as a store with none of their records needs, and as a replay does.
+fn commands_erasure(store: &str, table: &str) -> jadpo_std::erasure::StoreErasure {
+    let mut writing = Writing::default();
+    let id = writing.param(WriteSource::Input(0), SqlType::Uuid);
+    let sql = text::erase(text::Erase {
+        root: text::EraseRoot::Given(&id),
+        tables: &[table],
+        follows: &[],
+        keeps: &[],
+        signed_in: &[],
+        audited: &[],
+        own: &[],
+        people: &[],
+        keys: &[],
+        flags: None,
+        commanded: true,
+        grants: &[],
+    });
+    jadpo_std::erasure::StoreErasure {
+        store: store.to_string(),
+        sql,
+        params: writing.params.clone(),
+        present: text::commands_naming(),
+        people: Vec::new(),
+    }
+}
+
 fn flags_erasures(stores: &[String], table: &str) -> Vec<jadpo_std::erasure::StoreErasure> {
     stores
         .iter()
@@ -3162,6 +3233,7 @@ fn flags_erasures(stores: &[String], table: &str) -> Vec<jadpo_std::erasure::Sto
                 people: &[],
                 keys: &[],
                 flags: Some(&now),
+                commanded: false,
                 grants: &[],
             });
             jadpo_std::erasure::StoreErasure {
@@ -3281,6 +3353,7 @@ pub(crate) fn plans(
         sign_in: crate::purge::sign_in_state(db, project),
         retired: retired_columns(db, project),
         flag_stores: stores_holding_flags(db, project),
+        command_store: store_holding_commands(db, project),
         granting_entities: granting_entities(db, project),
         apart: crate::caches::apart_columns(db, project),
         provider_keys: jadpo_check::provider_erasure::provider_keys(db, project),
@@ -3332,6 +3405,7 @@ pub(crate) fn erasure_tests(
         sign_in: crate::purge::sign_in_state(db, project),
         retired: retired_columns(db, project),
         flag_stores: stores_holding_flags(db, project),
+        command_store: store_holding_commands(db, project),
         granting_entities: granting_entities(db, project),
         apart: crate::caches::apart_columns(db, project),
         provider_keys: jadpo_check::provider_erasure::provider_keys(db, project),

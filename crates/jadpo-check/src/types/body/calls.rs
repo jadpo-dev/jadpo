@@ -588,6 +588,15 @@ impl Body<'_> {
             {
                 return self.devices_call(member, &head, call, callee, &written);
             }
+            // A cluster's command, write or read (area 11, "Commands,
+            // reads and writes"; chunk MT5).
+            if let [group, member] = rest.as_slice()
+                && crate::data::connections(self.db, self.project).kind(&head)
+                    == Some(crate::data::ConnectionKind::Matter)
+                && let Some(cluster) = super::clusters::cluster_named(group)
+            {
+                return self.cluster_call(cluster, member, &head, call, callee, &written);
+            }
             // A driver's other operations come with their areas.
             let span = self.span(callee);
             self.not_built_yet(span, &written);

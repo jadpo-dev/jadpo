@@ -124,6 +124,7 @@ pub use background::batches;
 pub use background::breaker;
 pub use background::brokers;
 pub use background::budget;
+pub use background::commands;
 pub use background::deliveries;
 pub use background::devices;
 pub use background::fabric;

@@ -1,0 +1,17 @@
+use house
+
+policy {
+    actions: {
+        house.add_device: [Access.public]
+        house.add_lamp: [Access.public]
+        house.ask_on: [Access.public]
+        house.ask_toggle: [Access.public]
+        house.read_meter: [Access.public]
+        house.read_thermostat: [Access.public]
+        house.read_valve: [Access.public]
+        house.set_heating: [Access.public]
+        house.heat_only: [Access.public]
+        house.go_away: [Access.public]
+        house.lock_valve: [Access.public]
+    }
+}

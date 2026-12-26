@@ -390,44 +390,9 @@ mod spec {
     ];
 }
 
-/// Interaction Model status codes (Matter Core Specification 1.6, 8.10.1),
-/// the `Matter.Status` a device refuses with.
-const STATUSES: &[(u32, &str)] = &[
-    (0x00, "success"),
-    (0x01, "failure"),
-    (0x7d, "invalid_subscription"),
-    (0x7e, "unsupported_access"),
-    (0x7f, "unsupported_endpoint"),
-    (0x80, "invalid_action"),
-    (0x81, "unsupported_command"),
-    (0x85, "invalid_command"),
-    (0x86, "unsupported_attribute"),
-    (0x87, "constraint_error"),
-    (0x88, "unsupported_write"),
-    (0x89, "resource_exhausted"),
-    (0x8b, "not_found"),
-    (0x8c, "unreportable_attribute"),
-    (0x8d, "invalid_data_type"),
-    (0x8f, "unsupported_read"),
-    (0x92, "data_version_mismatch"),
-    (0x94, "timeout"),
-    (0x9c, "busy"),
-    (0x9d, "access_restricted"),
-    (0xc3, "unsupported_cluster"),
-    (0xc5, "no_upstream_subscription"),
-    (0xc6, "needs_timed_interaction"),
-    (0xc7, "unsupported_event"),
-    (0xc8, "paths_exhausted"),
-    (0xc9, "timed_request_mismatch"),
-    (0xca, "failsafe_required"),
-    (0xcb, "invalid_in_state"),
-    (0xcc, "no_command_response"),
-    (0xcd, "term_and_conditions_changed"),
-    (0xce, "maintenance_required"),
-    (0xcf, "dynamic_constraint_error"),
-    (0xd0, "already_exists"),
-    (0xd1, "invalid_transport_type"),
-];
+/// Interaction Model status codes, the `Matter.Status` a device refuses
+/// with.
+const STATUSES: &[(u32, &str)] = jadpo_std_data::matter::STATUSES;
 
 // ---------------------------------------------------------------------
 // The IDL, as read.
@@ -1600,7 +1565,8 @@ fn write_controller_events() -> String {
          /// A device joined the fabric.\npublic type DeviceAdded = Event {\n    /// Its record.\n    device: Matter.Device\n    /// The id the action's pairing gave, or none for one `jadpo matter pair` paired.\n    pairing: Matter.PairingId?\n}\n\n\
          /// A pairing an action started didn't finish.\npublic type PairingFailed = Event {\n    /// The id the pairing gave.\n    pairing: Matter.PairingId\n    /// Why.\n    reason: Matter.PairingRefusal\n}\n\n\
          /// A device's endpoints, label or software changed.\npublic type DeviceChanged = Event {\n    /// Its record, as it now is.\n    device: Matter.Device\n}\n\n\
-         /// A device left the fabric.\npublic type DeviceRemoved = Event {\n    /// Jadpo's id for it.\n    device_id: Matter.DeviceId\n    /// Why.\n    reason: Matter.RemovalReason\n}\n",
+         /// A device left the fabric.\npublic type DeviceRemoved = Event {\n    /// Jadpo's id for it.\n    device_id: Matter.DeviceId\n    /// Why.\n    reason: Matter.RemovalReason\n}\n\n\
+         /// A command or write the app sent a device, once it ended: an entry of the connection's command log.\npublic type CommandRecorded = Event {\n    /// When it was sent.\n    sent_at: Instant\n    /// Who sent it: `user` or `service` and their id, `system` for one no caller made, or `<erased>`.\n    principal: Text\n    /// The action that sent it, by its domain and name.\n    action: Text?\n    /// The request that led to it.\n    request_id: Text?\n    /// The device it went to.\n    device_id: Matter.DeviceId\n    /// The endpoint it went to.\n    endpoint: Matter.Endpoint\n    /// The cluster, in snake case.\n    cluster: Text\n    /// The command, or `write_` and the attribute.\n    command: Text\n    /// Its fields, as canonical text.\n    fields: Text?\n    /// How it ended: `done`, the device's status, `unreachable`, `rate_limited` or `outcome_unknown`.\n    outcome: Text\n}\n",
     )
 }
 

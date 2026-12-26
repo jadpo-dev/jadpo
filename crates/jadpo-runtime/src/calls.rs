@@ -152,6 +152,44 @@ pub async fn matter(
     }
 }
 
+/// A Matter cluster's command, write or read at site `at`, as `site`
+/// says (area 11, "Commands, reads and writes"; chunk MT5): a condition
+/// its `attempt` maps is the call's, and one it doesn't is a fault, never
+/// passed on, as a provider's failure is.
+pub async fn matter_call(
+    ctx: &mut Ctx<'_>,
+    site: &jadpo_std::matter::MatterCall,
+    args: &[Value],
+    at: u32,
+) -> Called {
+    use crate::commands::Ended;
+    ctx.at(at);
+    match crate::commands::call(ctx, site, args).await {
+        Ended::Value(value) => Called::Value(value),
+        Ended::Broke(rule) if site.call.mapped.iter().any(|word| word == rule.word()) => {
+            Called::broke(rule, None)
+        }
+        Ended::Broke(rule) => Called::fault(
+            ctx,
+            FaultKind::Provider(format!(
+                "`{}.{}` was refused with `{}`, which its call maps to nothing",
+                site.connection,
+                site.call.operation(),
+                rule.word()
+            )),
+            at,
+        ),
+        Ended::Failed(failure) => Called::Failed(ctx.fail(*failure, at)),
+        Ended::Store(error) => Called::store(ctx, error, at),
+        Ended::Defect(what) => Called::defect(ctx, &what, at),
+        Ended::InTransaction => Called::fault(
+            ctx,
+            FaultKind::CallInTransaction(format!("{}.{}", site.connection, site.call.operation())),
+            at,
+        ),
+    }
+}
+
 /// `Entity.field_upload()` at site `at` (area 16, "Uploading"): a slot
 /// for `plan`'s field, to whoever `plan`'s grants let ask, signed for the
 /// next fifteen minutes. Nothing is asked of the store.
@@ -422,7 +460,7 @@ impl<'s> Asked<'s> {
             CallPlan::Generate(site) => Some(Asked::Generate(Some(site))),
             CallPlan::Stream(site) => Some(Asked::Stream(Some(site))),
             CallPlan::Embed(site) => Some(Asked::Embed(Some(site))),
-            CallPlan::Provider(_) => None,
+            CallPlan::Provider(_) | CallPlan::Matter(_) => None,
         }
     }
 }
@@ -606,6 +644,36 @@ pub fn fake(
             Called::Value(Value::Unit)
         } else {
             Called::defect(ctx, "a bot check no test's local driver stands in for", at)
+        };
+    }
+    // A Matter cluster's call, answered by its connection's fake as it
+    // is scripted, a read's state as written (chunk MT5).
+    if ctx
+        .executor()
+        .and_then(crate::fabric::connection)
+        .is_some_and(|matter| matter == connection)
+    {
+        ctx.at(at);
+        let answer = match answer {
+            FakeAnswer::Value(value) => Answer::Value(value),
+            FakeAnswer::Failed(code) => Answer::Failed(code),
+            FakeAnswer::Lost => Answer::Unknown,
+            FakeAnswer::Unavailable => Answer::Failed("unreachable".to_string()),
+            FakeAnswer::Misconfigured => {
+                return Called::defect(ctx, "a Matter call told something it can't answer", at);
+            }
+        };
+        let Some(frame) = ctx.frames().first().copied() else {
+            return Called::defect(ctx, "a Matter call scripted outside a test", at);
+        };
+        let told = ctx
+            .host()
+            .capability(connection)
+            .is_some_and(|fake| fake.script(connection, operation, answer, frame));
+        return if told {
+            Called::Value(Value::Unit)
+        } else {
+            Called::defect(ctx, "a Matter call no test's fake stands in for", at)
         };
     }
     let given = match answer {

@@ -61,6 +61,8 @@ pub enum CallPlan {
     Stream(StreamSite),
     /// `ai.embed(text, as: V)` or `ai.embed_all(texts, as: V)`.
     Embed(EmbedSite),
+    /// A Matter cluster's command, write or read (chunk MT5).
+    Matter(crate::matter::MatterCall),
 }
 
 /// What the runtime's action boundary needs of an action or a fixture

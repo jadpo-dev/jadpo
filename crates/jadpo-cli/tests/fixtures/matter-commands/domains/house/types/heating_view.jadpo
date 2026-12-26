@@ -1,0 +1,13 @@
+/// How a thermostat or valve is set.
+type HeatingView = Output {
+    /// What it heats to.
+    heating_setpoint: Temperature?
+    /// Its mode.
+    system_mode: Matter.Thermostat.SystemMode
+    /// Its active preset's scenario, when one is active.
+    preset: Matter.Thermostat.PresetScenario?
+    /// Whether its buttons are locked.
+    locked: Bool
+    /// Its battery, when it has one.
+    battery: Percentage?
+}

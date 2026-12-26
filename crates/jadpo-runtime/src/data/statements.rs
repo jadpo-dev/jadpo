@@ -23,6 +23,25 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         ("fabric::MAKE", crate::fabric::MAKE.to_string()),
         ("fabric::READ", crate::fabric::READ.to_string()),
         ("devices::NEXT_NODE", crate::devices::NEXT_NODE.to_string()),
+        (
+            "devices::SIMULATED_FABRIC",
+            crate::devices::SIMULATED_FABRIC.to_string(),
+        ),
+        (
+            "devices::SIMULATED_DEVICE",
+            crate::devices::SIMULATED_DEVICE.to_string(),
+        ),
+        ("devices::LOGGED", crate::devices::LOGGED.to_string()),
+        (
+            "commands::LOG_SENDING",
+            crate::commands::LOG_SENDING.to_string(),
+        ),
+        (
+            "commands::LOG_OUTCOME",
+            crate::commands::LOG_OUTCOME.to_string(),
+        ),
+        ("commands::DEVICE", crate::commands::DEVICE.to_string()),
+        ("commands::SWEEP", crate::commands::SWEEP.to_string()),
         ("devices::START", crate::devices::START.to_string()),
         (
             "devices::KEEP_PAIRING",

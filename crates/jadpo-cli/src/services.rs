@@ -677,7 +677,7 @@ fn line_json(line: &Value) -> Json {
 
 /// `--since` in seconds since 1970: a while before `now`, or a time in
 /// UTC.
-fn since_seconds(written: &str, now: SystemTime) -> Option<f64> {
+pub(crate) fn since_seconds(written: &str, now: SystemTime) -> Option<f64> {
     if let Some(at) = jadpo_host_native::services::seconds(written) {
         return Some(at);
     }

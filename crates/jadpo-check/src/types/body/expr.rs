@@ -944,6 +944,13 @@ impl Body<'_> {
                 // What a test's code sent a provider's fake (area 13, "What
                 // the code sent").
                 let names: Vec<String> = rest.iter().map(text).collect();
+                // What it sent a Matter device's cluster (chunk MT5).
+                if crate::data::connections(self.db, self.project).kind(&head)
+                    == Some(crate::data::ConnectionKind::Matter)
+                    && let Some(ty) = self.cluster_requests(expr, &head, &names)
+                {
+                    return ty;
+                }
                 return self.operation_requests(expr, &head, &names);
             } else {
                 let written = tree::written(expr.syntax());
@@ -1735,6 +1742,16 @@ impl Body<'_> {
             && self.find("socket").is_none()
         {
             return self.socket(record);
+        }
+        // `make.Matter.Device { ... }`, a test's simulated device (area
+        // 11, "Matter in development and tests").
+        if let Some(head) = record.expr()
+            && let Some((first, rest)) = dotted(&head)
+            && text(&first) == super::builders::MAKE
+            && self.find(super::builders::MAKE).is_none()
+            && rest.iter().map(text).collect::<Vec<_>>().join(".") == jadpo_std::matter::DEVICE
+        {
+            return self.make_device(record);
         }
         // `make.Matter.Thermostat.State { ... }`, a cluster's state (area
         // 19, "Matter types").

@@ -225,7 +225,8 @@ pub struct PersonPlan {
     /// In each store that holds the feature flags' two tables: taking the
     /// person out of them and nothing else, as a store with nothing of
     /// theirs but the flags needs, and as a replay does whether or not
-    /// their record is still there.
+    /// their record is still there; and in the store holding the Matter
+    /// command log, their id there written `<erased>`.
     #[serde(default)]
     pub flags: Vec<StoreErasure>,
 }

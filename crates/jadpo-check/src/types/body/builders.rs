@@ -55,6 +55,21 @@ pub struct StateMake {
     pub filled: Vec<(String, StateFill)>,
 }
 
+/// What checking one `make.Matter.Device { ... }` decided: the Matter
+/// connection whose simulated fabric the device joins (area 11, "Matter in
+/// development and tests"; chunk MT5).
+#[derive(Clone, Debug)]
+pub struct DeviceMake {
+    pub connection: String,
+    /// The cluster of each of `features:`, in order, by its Pascal name:
+    /// a feature's value names its feature, and this its cluster.
+    pub feature_clusters: Vec<String>,
+}
+
+/// The fields `make.Matter.Device` takes, in the order its call is given
+/// them.
+pub(crate) const DEVICE_FIELDS: [&str; 4] = ["device_types", "clusters", "features", "label"];
+
 /// What fills an attribute `make.` leaves out of a cluster's state.
 #[derive(Clone, Debug)]
 pub enum StateFill {
@@ -473,6 +488,160 @@ impl Body<'_> {
             },
         );
         Ty::Named(self.table.canonical(&state))
+    }
+
+    /// `make.Matter.Device { device_types: [...], clusters: [...],
+    /// features: [...], label: ... }`: a device paired on a test's
+    /// simulated fabric, with an endpoint for each device type holding the
+    /// clusters and features it requires, and on the first the clusters
+    /// and features given besides (area 11, "Matter in development and
+    /// tests").
+    pub(super) fn make_device(&mut self, record: &ast::RecordExpr) -> Ty {
+        let written = format!("{MAKE}.{}", jadpo_std::matter::DEVICE);
+        let head_span = record
+            .expr()
+            .map_or_else(|| self.span(record), |head| self.span(&head));
+        let walked = |body: &mut Self| {
+            body.walk(|walk| walk.member_values(record.member_list()));
+            Ty::Error
+        };
+        if self.context != Context::Test {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_NOT_CALLABLE,
+                    format!("`{written}` is used outside a test, fixture or seed"),
+                )
+                .at(head_span, "not in a test")
+                .reason(format!(
+                    "`{written}` pairs a simulated device on a test's fabric, so only tests, fixtures and seeds use it; a running app's devices pair from their codes."
+                ))
+                .next("Pair a device with `home.devices.pair(code)`, or move this into a test, fixture or seed"),
+            );
+            return walked(self);
+        }
+        let connection = crate::matter::matter_connections(self.db, self.project)
+            .list
+            .first()
+            .map(|connection| connection.name.clone());
+        let Some(connection) = connection else {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_UNKNOWN_CALLEE,
+                    format!("`{written}` makes a device on the app's Matter connection, and it has none"),
+                )
+                .at(head_span, "no Matter connection")
+                .reason("A test's devices join the simulated fabric of the app's Matter connection, the one with `driver: Driver.matter`.")
+                .next("Add a connection with `driver: Driver.matter` to `application`"),
+            );
+            return walked(self);
+        };
+        let named = |name: &str| Ty::Named(name.to_string());
+        let mut given: Vec<String> = Vec::new();
+        let mut feature_clusters: Vec<String> = Vec::new();
+        for (key, member) in tree::members(record.member_list()) {
+            let Some(field) = tree::name_text(&key) else {
+                continue;
+            };
+            let Some(value) = member.value() else {
+                continue;
+            };
+            let expected = match field.as_str() {
+                "device_types" => Some(Ty::List(Box::new(named("Matter.DeviceType")))),
+                "clusters" => Some(Ty::List(Box::new(named("Matter.Cluster")))),
+                "label" => Some(named(jadpo_std::matter::DEVICE_LABEL)),
+                "features" => None,
+                _ => {
+                    let near = jadpo_diag::nearest(&field, DEVICE_FIELDS.iter().copied());
+                    let mut problem = Diagnostic::new(
+                        &rule::TYPE_UNKNOWN_FIELD,
+                        format!("`{written}` has no field `{field}`"),
+                    )
+                    .at(self.span(&key), "not one of its fields")
+                    .reason("`make.Matter.Device` is given its `device_types:`, and may be given `clusters:` and `features:` it has besides those its device types require, and a `label:`.");
+                    problem = match near {
+                        Some(near) => problem
+                            .next(format!("Use `{near}` instead of `{field}`"))
+                            .edit(self.span(&key), near),
+                        None => problem.next(format!("Remove `{field}:`")),
+                    };
+                    self.out.push(problem);
+                    self.walk(|walk| walk.expr(&value));
+                    continue;
+                }
+            };
+            given.push(field.clone());
+            match expected {
+                Some(ty) => self.check(&value, &ty),
+                None => feature_clusters = self.device_features(&value),
+            }
+        }
+        if !given.iter().any(|field| field == "device_types") {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TYPE_MISSING_FIELD,
+                    format!("`{written}` is missing `device_types:`"),
+                )
+                .at(head_span, "no device types")
+                .reason("A simulated device is made from its device types, an endpoint for each, as `make.Matter.Device { device_types: [Matter.DeviceType.dimmable_light] }`.")
+                .next("Give it `device_types: [...]`"),
+            );
+        }
+        self.facts.device_makes.insert(
+            node_key(record.syntax()),
+            DeviceMake {
+                connection,
+                feature_clusters,
+            },
+        );
+        Ty::Named(self.table.canonical(jadpo_std::matter::DEVICE))
+    }
+
+    /// `features: [Matter.Thermostat.Feature.heating, ...]`: each a
+    /// feature of a cluster Jadpo knows; the cluster of each, in order.
+    fn device_features(&mut self, value: &Expr) -> Vec<String> {
+        let mut clusters = Vec::new();
+        let Expr::ListExpr(list) = value else {
+            let span = self.span(value);
+            self.infer(value);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TYPE_MISMATCH,
+                    "`features:` isn't a list of clusters' features".to_string(),
+                )
+                .at(span, "not a list")
+                .reason("`features:` lists the optional features a simulated device has, each a cluster's, written out as `[Matter.Thermostat.Feature.cooling, Matter.PowerSource.Feature.battery]`.")
+                .next("Write `features: [Matter.<Cluster>.Feature.<feature>]`"),
+            );
+            return clusters;
+        };
+        for item in list.exprs() {
+            let ty = self.infer(&item);
+            if ty.has_error() {
+                continue;
+            }
+            let cluster = match &ty {
+                Ty::Named(name) => {
+                    let name = self.table.canonical(name);
+                    name.strip_prefix("Matter.")
+                        .and_then(|rest| rest.strip_suffix(".Feature"))
+                        .and_then(jadpo_std_data::matter::cluster)
+                }
+                _ => None,
+            };
+            match cluster {
+                Some(cluster) => clusters.push(cluster.name.to_string()),
+                None => self.out.push(
+                    Diagnostic::new(
+                        &rule::TYPE_MISMATCH,
+                        format!("`features:` lists a `{ty}`, which isn't a cluster's feature"),
+                    )
+                    .at(self.span(&item), "not a feature")
+                    .reason("Each of `features:` is the feature of a cluster Jadpo knows, as `Matter.Thermostat.Feature.cooling`.")
+                    .next("Name a feature as `Matter.<Cluster>.Feature.<feature>`"),
+                ),
+            }
+        }
+        clusters
     }
 
     /// What fills each field of `entity` a builder doesn't name in `given`;

@@ -1,0 +1,5 @@
+/// The device refused the setting.
+type SettingRefused = Failure {
+    kind: FailureKind.rejected
+    message: "That device refused the setting."
+}

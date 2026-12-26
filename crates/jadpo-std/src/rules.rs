@@ -182,6 +182,11 @@ pub enum RuleKey {
     /// "Removing a device"; chunk MT3): `home.devices.remove`'s, an
     /// `unavailable` failure.
     Unreachable,
+    /// The endpoint a Matter call names has no such cluster, command,
+    /// attribute or feature, as Jadpo's record of its device says, so
+    /// nothing was sent (area 11, "Commands, reads and writes"; chunk
+    /// MT5): a `rejected` failure.
+    Unsupported,
     /// A rule an object type names across its fields (area 2, "Rules
     /// across fields"): its name is carried beside the key, since an
     /// `attempt`'s arm names it by that. Never in [`RuleKey::ALL`], so no
@@ -214,7 +219,7 @@ impl RuleKey {
     /// Every key: a type's rules in the order its block lists them, then
     /// the conditions a temporal operation can fail on, each named by the
     /// option that would settle it.
-    pub const ALL: [RuleKey; 38] = [
+    pub const ALL: [RuleKey; 39] = [
         RuleKey::Min,
         RuleKey::Max,
         RuleKey::MinLength,
@@ -253,6 +258,7 @@ impl RuleKey {
         RuleKey::TooLong,
         RuleKey::DeviceGone,
         RuleKey::Unreachable,
+        RuleKey::Unsupported,
     ];
 
     /// The key as written: `max`, `min_length`.
@@ -296,6 +302,7 @@ impl RuleKey {
             RuleKey::TooLong => "too_long",
             RuleKey::DeviceGone => "device_gone",
             RuleKey::Unreachable => "unreachable",
+            RuleKey::Unsupported => "unsupported",
             RuleKey::Named => "rule",
         }
     }
@@ -326,6 +333,7 @@ impl RuleKey {
                 | RuleKey::TooLong
                 | RuleKey::DeviceGone
                 | RuleKey::Unreachable
+                | RuleKey::Unsupported
         )
     }
 

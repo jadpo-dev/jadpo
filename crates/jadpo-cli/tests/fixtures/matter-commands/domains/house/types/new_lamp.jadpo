@@ -1,0 +1,7 @@
+/// A lamp to add.
+type NewLamp = Input {
+    /// The device that switches it.
+    device_id: Matter.DeviceId
+    /// Whether anyone may switch it.
+    shared: Bool
+}

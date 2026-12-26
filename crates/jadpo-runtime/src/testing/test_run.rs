@@ -319,6 +319,15 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         Some(record) => faked.with_record(Rc::clone(record)),
         None => faked,
     };
+    // The Matter connection is a simulated fabric, its calls answered by
+    // its fake (area 11, "Matter in development and tests"; chunk MT5).
+    let faked = match crate::fabric::connection(executor) {
+        Some(connection) => faked.with(connection, Rc::clone(&answering)).with_fabric(
+            connection,
+            Rc::new(crate::fabric::SimulatedFabric::default()),
+        ),
+        None => faked,
+    };
     // Every cache in memory of its own, empty at first (area 13, "Events
     // and caches in tests"; chunk Q9).
     let faked = faked.with_caches(plan.cache_connections());

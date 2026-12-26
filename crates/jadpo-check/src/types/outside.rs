@@ -76,6 +76,7 @@ pub(super) fn does(node: &Node) -> Does<'_> {
             Callee::Provider { .. }
             | Callee::Files { .. }
             | Callee::Matter { .. }
+            | Callee::MatterCall { .. }
             | Callee::Pdf { .. }
             | Callee::Generate { .. }
             | Callee::Stream { .. }

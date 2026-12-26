@@ -999,6 +999,18 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "crates/jadpo-cli/src/matter_devices.rs",
         "shows how long ago a device paired to an operator, a report read by people and never read back as data (chunk MT3)",
     ),
+    (
+        "crates/jadpo-check/src/matter.rs",
+        "reads a Matter connection's `timeout:` and `rate_limit: { within: }` as durations in milliseconds, by the contract's own reader (chunk MT5)",
+    ),
+    (
+        "crates/jadpo-cli/src/matter_log.rs",
+        "reads a command log entry's `sent_at` by the contract's own reader and shows it to an operator, a report read by people and never read back as data (chunk MT5)",
+    ),
+    (
+        "crates/jadpo-runtime/src/background/commands.rs",
+        "turns a command's arguments into the values of Matter's own data model, and a device's answer back, the Matter protocol's form and never JSON or SQL, and writes them as the command log's canonical text, read by people (chunk MT5)",
+    ),
 ];
 
 /// The function `name` of `code`: from its signature to the first line

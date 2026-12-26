@@ -1,0 +1,13 @@
+use app { home }
+use house/failures { DeviceMissing }
+
+/// A paired device's first endpoint.
+action first_endpoint(device_id: Matter.DeviceId) fails DeviceMissing -> Matter.Endpoint {
+    var device: Matter.Device = attempt home.devices.get(device_id) {
+        device_gone: DeviceMissing
+    }
+    return match list.first(device.endpoints) {
+        some(part) -> part.endpoint
+        none -> reject DeviceMissing
+    }
+}

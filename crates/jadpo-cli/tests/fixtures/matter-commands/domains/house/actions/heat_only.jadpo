@@ -1,0 +1,14 @@
+use app { home }
+use house/failures { DeviceMissing, HeaterOffline, SettingRefused }
+use house/actions { first_endpoint }
+
+/// Sets a thermostat to heat only.
+action heat_only(
+    device_id: Matter.DeviceId
+) fails DeviceMissing, HeaterOffline, SettingRefused -> Unit {
+    var endpoint: Matter.Endpoint = attempt first_endpoint(device_id)
+    attempt home.thermostat.write_system_mode(endpoint, Matter.Thermostat.SystemMode.heat) {
+        unreachable: HeaterOffline
+        refused: SettingRefused
+    }
+}

@@ -165,6 +165,9 @@ pub fn acts_of<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> BTree
                 Fact::Gets(entity) => Act::Entity(entity.clone(), Effect::Read),
                 Fact::Uploads(entity) => Act::Uploads(entity.clone()),
                 Fact::Queries(query) => Act::Queries(query.clone()),
+                // A command to a record's endpoint updates the record
+                // (area 9, "Commands to a Matter device"; chunk MT5).
+                Fact::Commands(entity, _) => Act::Entity(entity.clone(), Effect::Update),
                 // An outgoing webhook's address is its record's: listing
                 // them reads the record, registering or removing one
                 // changes it (area 16; chunk C1b).
