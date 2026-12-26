@@ -14,6 +14,7 @@
 use jadpo_graph::Kind;
 use jadpo_graph::body::SiteId;
 use jadpo_runtime::calls::{self, Asked, Called};
+use jadpo_runtime::effects;
 use jadpo_runtime::{
     ActionBody, Ctx, Fault, FaultKind, Isolation, LocalFuture, Outcome, StoreOp, Stored,
 };
@@ -62,7 +63,7 @@ async fn walked(
     } else {
         None
     };
-    let mut machine = Machine::new(program);
+    let mut machine = Machine::waiting(program);
     let mut step = machine.start(ctx, callee, args, SiteId(at));
     loop {
         match step {
@@ -236,6 +237,13 @@ async fn walked(
                             jadpo_runtime::http::socket_close(&app, program, ctx, socket)
                         });
                         closed.await.map_err(Stop::Fault)
+                    }
+                    // No step of a test: nothing it emits or brings due.
+                    Target::Aside(op) => {
+                        let ran = jadpo_runtime::boxed(|| effects::aside(ctx, op, &args)).await;
+                        let ran = ran.map_err(|refused| machine.refused(ctx, refused, at));
+                        step = machine.resume(ctx, ran);
+                        continue;
                     }
                     effect => store(program, ctx, effect, args, at.0).await,
                 };
@@ -431,7 +439,8 @@ fn store<'a, 'p: 'a>(
             | Target::Schedule(_)
             | Target::AdvanceClock
             | Target::SocketSend
-            | Target::SocketClose => None,
+            | Target::SocketClose
+            | Target::Aside(_) => None,
         };
         let Some(op) = op else {
             let what = match target {
@@ -460,7 +469,8 @@ fn store<'a, 'p: 'a>(
                 | Target::Schedule(_)
                 | Target::AdvanceClock
                 | Target::SocketSend
-                | Target::SocketClose => "a call run as a read",
+                | Target::SocketClose
+                | Target::Aside(_) => "a call run as a read",
             };
             return Err(Stop::Fault(
                 ctx.fault(FaultKind::Defect(what.to_string()), at),

@@ -159,6 +159,9 @@ pub(crate) enum Target {
     /// `socket.close()` on a route test's socket, which runs its route's
     /// `closed:`.
     SocketClose,
+    /// A standard operation slow enough to stall its thread, which the
+    /// host runs off it ([`Op::runs_aside`]; chunk 9.2).
+    Aside(Op),
 }
 
 /// Where a run of the machine stopped.
@@ -529,6 +532,9 @@ pub(crate) struct Machine<'p> {
     values: Vec<Value>,
     /// Tasks run since the deadline was last checked.
     steps: u32,
+    /// Whether whoever runs it can wait at the task it is on: not for a
+    /// function run by itself, nor in an inline function.
+    waits: bool,
 }
 
 /// How many tasks run between looks at the request's deadline: work that
@@ -544,6 +550,16 @@ impl<'p> Machine<'p> {
             tasks: Vec::new(),
             values: Vec::new(),
             steps: 0,
+            waits: false,
+        }
+    }
+
+    /// One whose caller waits wherever it pauses, so a slow operation
+    /// pauses it too ([`Target::Aside`]).
+    pub fn waiting(program: &'p Program) -> Machine<'p> {
+        Machine {
+            waits: true,
+            ..Machine::new(program)
         }
     }
 
@@ -913,6 +929,14 @@ impl<'p> Machine<'p> {
     /// operation running on this machine: an inline function is pure, so
     /// it never pauses.
     fn nested(&mut self, ctx: &mut Ctx<'_>, body: SiteId) -> Result<Value, Stop> {
+        let waits = std::mem::replace(&mut self.waits, false);
+        let result = self.walk_nested(ctx, body);
+        self.waits = waits;
+        result
+    }
+
+    /// [`Machine::nested`]'s walk.
+    fn walk_nested(&mut self, ctx: &mut Ctx<'_>, body: SiteId) -> Result<Value, Stop> {
         self.tasks.push(Task::Nested {
             base: self.values.len(),
         });
@@ -1122,7 +1146,7 @@ impl<'p> Machine<'p> {
 
     /// What the runtime refused an operation at `at` with, as what stops
     /// the body: a condition for its call's `attempt` to map, or a fault.
-    fn refused(&self, ctx: &mut Ctx<'_>, refused: Refused, at: SiteId) -> Stop {
+    pub fn refused(&self, ctx: &mut Ctx<'_>, refused: Refused, at: SiteId) -> Stop {
         match refused {
             Refused::Broke {
                 rule,
@@ -1502,7 +1526,8 @@ impl<'p> Machine<'p> {
                     | Target::Schedule(_)
                     | Target::AdvanceClock
                     | Target::SocketSend
-                    | Target::SocketClose => {
+                    | Target::SocketClose
+                    | Target::Aside(_) => {
                         return Ok(Flow::Pause { target, args, at });
                     }
                 }
@@ -1514,6 +1539,13 @@ impl<'p> Machine<'p> {
                 at,
             } => {
                 let values = self.take(count);
+                if self.waits && op.runs_aside() {
+                    return Ok(Flow::Pause {
+                        target: Target::Aside(op),
+                        args: values,
+                        at,
+                    });
+                }
                 let value = self.standard(ctx, op, &values, inline, at)?;
                 self.values.push(value);
             }

@@ -15,7 +15,7 @@ use crate::support;
 
 use jadpo_interp::{Executor, Outcome, Program, Value};
 use jadpo_runtime::config::{Mode, ProblemKind};
-use jadpo_runtime::{Clock, Ctx, Env, MemoryHost};
+use jadpo_runtime::{Aside, Clock, Ctx, Env, Host, LocalFuture, MemoryHost};
 use support::{failure, main, text, value};
 
 const SOURCE: &str = "type Note = Text {\n    max_length: 2000\n}\n\ntype RecordId = Text {}\n\ntype Sealed = Bytes {}\n\ntype Opened = Bytes {}\n\ntype Mac = Bytes {}\n\ntype Genuine = Bool {}\n\ntype PasswordText = Password {}\n\ntype NoteUnreadable = Failure {\n    kind: FailureKind.invalid_value\n}\n\nconfig {\n    notes_key: EncryptionKey\n    receipt_key: PrivateKey\n    webhook_secret: SigningKey\n}\n\naction seal(note: Note, record: RecordId) -> Sealed {\n    return Sealed(crypto.encrypt(note, key: config.notes_key, context: record))\n}\n\nfunction open(sealed: Sealed, record: RecordId) fails NoteUnreadable -> Opened {\n    var raw: Bytes = attempt crypto.decrypt(sealed, key: config.notes_key, context: record) {\n        unreadable: NoteUnreadable\n    }\n    return Opened(raw)\n}\n\naction register(password: PasswordText) -> PasswordHash {\n    return crypto.hash_password(password)\n}\n\nfunction signs_in(password: PasswordText, stored: PasswordHash) -> PasswordCheck {\n    return crypto.verify_password(password, stored)\n}\n\nfunction mac(body: Note) -> Mac {\n    return Mac(crypto.hmac(body, key: config.webhook_secret))\n}\n\nfunction genuine(body: Note, given: Mac) -> Genuine {\n    return Genuine(crypto.verify_hmac(body, given, key: config.webhook_secret))\n}\n\nfunction signed(body: Note) -> Mac {\n    return Mac(crypto.sign(body, key: config.receipt_key))\n}\n\nfunction verified(body: Note, signature: Mac, signer: PublicKey) -> Genuine {\n    return Genuine(crypto.verify_signature(body, signature, signer))\n}\n\nfunction published() -> PublicKey {\n    return crypto.public_key(key: config.receipt_key)\n}\n";
@@ -425,4 +425,62 @@ fn a_test_run_makes_its_own_keys() {
         Some(&b"seen on Monday"[..])
     );
     assert_eq!(bytes(&value(&program, "signed", vec![text("r")])).len(), 64);
+}
+
+/// A host that counts the work it is given to run aside.
+#[derive(Default)]
+struct Counting(std::cell::Cell<u32>);
+
+impl Host for Counting {
+    fn database(&self, _store: &str) -> Option<&dyn jadpo_runtime::Database> {
+        None
+    }
+
+    fn random(&self, bytes: &mut [u8]) -> bool {
+        bytes.fill(7);
+        true
+    }
+
+    fn aside(&self, work: Aside) -> LocalFuture<'_, ()> {
+        self.0.set(self.0.get() + 1);
+        work();
+        Box::pin(std::future::ready(()))
+    }
+}
+
+/// Chunk 9.2: an action, and a function it calls, give the host a password
+/// to hash or check; an inline function, where nothing waits, runs it where
+/// it is.
+#[test]
+fn a_password_is_hashed_and_checked_aside_wherever_the_body_may_wait() {
+    let program = main(
+        "type PasswordText = Password {}\n\ntype Hashes = List<PasswordHash> {}\n\ntype Matches = Int {}\n\naction register(password: PasswordText) -> PasswordHash {\n    return crypto.hash_password(password)\n}\n\naction signs_in(password: PasswordText, stored: PasswordHash) -> PasswordCheck {\n    return crypto.verify_password(password, stored)\n}\n\nfunction checked(password: PasswordText, stored: PasswordHash) -> PasswordCheck {\n    return crypto.verify_password(password, stored)\n}\n\naction signs_in_through(password: PasswordText, stored: PasswordHash) -> PasswordCheck {\n    return checked(password, stored)\n}\n\naction matches(password: PasswordText, stored: Hashes) -> Matches {\n    return Matches(list.count(list.filter(stored, kept -> checked(password, kept) == PasswordCheck.correct)))\n}\n",
+    );
+    let host = Counting::default();
+    let run = |name: &str, args: Vec<Value>| {
+        let id = program.plan().find(name).expect("callable");
+        let env = Env {
+            seed: None,
+            clock: Clock::TEST,
+        };
+        let mut ctx = Ctx::of(&program, &host, env);
+        let before = host.0.get();
+        let outcome = jadpo_runtime::block_on(program.run(&mut ctx, id, args)).expect("ran");
+        let Outcome::Value(value) = outcome else {
+            panic!("{name}: {outcome:?}");
+        };
+        (value, host.0.get() - before)
+    };
+    let password = || text("correct horse battery staple");
+    let (hash, aside) = run("register", vec![password()]);
+    assert_eq!(aside, 1, "hashed aside");
+    for name in ["signs_in", "signs_in_through"] {
+        let (check, aside) = run(name, vec![password(), hash.clone()]);
+        let Value::Variant(check) = check else {
+            panic!("a PasswordCheck");
+        };
+        assert_eq!((&*check.name, aside), ("correct", 1), "{name}");
+    }
+    let (found, aside) = run("matches", vec![password(), Value::list(vec![hash])]);
+    assert_eq!((found, aside), (Value::Int(1), 0), "in an inline function");
 }

@@ -119,12 +119,6 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
-- [ ] **9.2 Password hashing off the request's core:** `opus · high` Argon2
-  verification and hashing (`jadpo-value/src/crypto.rs`) run inline and hold
-  the request's core for their whole cost; move them to a blocking pool on
-  native and measure sign-in throughput and p95 under concurrent sign-ins
-  before and after. Done when a sign-in burst no longer stalls other requests
-  on the same core and the measurement is in the pull request.
 - [ ] **9.3 Database connections kept across requests on Workers:** `opus · xhigh`
   `host-workers` opens a PostgreSQL pool or Redis connection per request
   (`host-workers/src/lib.rs`); keep them for the isolate's life where the

@@ -7172,6 +7172,13 @@ string and never leaves the server (`type.password_hash_exposed`).
 `PasswordCheck` is a standard enum, written and stored as its variant's
 name.
 
+Hashing or checking a password takes a core tens of milliseconds, by
+design. On a native server it runs beside the thread that serves your
+requests, so a burst of sign-ins doesn't hold up the others there. That
+covers an action and the functions it calls. Inside an inline function,
+such as a `list.filter`'s, it runs where it is, and so does all of it on
+Cloudflare Workers, where an isolate has one thread.
+
 ### Signatures
 
 A `PublicKey` is an Ed25519 key's 32 bytes as unpadded Base64url, the

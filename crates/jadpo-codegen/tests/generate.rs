@@ -511,3 +511,54 @@ action confirm_discount(reduction: DiscountRate) -> PresentationText {
         "{module}"
     );
 }
+
+/// A password is hashed or checked aside wherever the body may wait (chunk
+/// 9.2): in an action, and in a function it calls, written a second time as
+/// one that waits; an inline function calls the plain one.
+#[test]
+fn a_password_is_checked_aside_wherever_the_body_may_wait() {
+    let planned = plan(&[(
+        "main.jadpo",
+        r#"type PasswordText = Password {}
+
+type Hashes = List<PasswordHash> {}
+
+type Matches = Int {}
+
+type Right = Bool {}
+
+function checked(password: PasswordText, stored: PasswordHash) -> PasswordCheck {
+    return crypto.verify_password(password, stored)
+}
+
+function right(password: PasswordText, stored: PasswordHash) -> Right {
+    return Right(checked(password, stored) == PasswordCheck.correct)
+}
+
+action register(password: PasswordText) -> PasswordHash {
+    return crypto.hash_password(password)
+}
+
+action signs_in(password: PasswordText, stored: PasswordHash) -> Right {
+    return right(password, stored)
+}
+
+action matches(password: PasswordText, stored: Hashes) -> Matches {
+    return Matches(list.count(list.filter(stored, kept -> right(password, kept))))
+}
+"#,
+    )]);
+    let generated = generate(&planned, &options()).expect("it compiles");
+    let module = text(&generated, "src/app.rs");
+    let count = |what: &str| module.matches(what).count();
+    for (expected, times) in [
+        ("rt::aside(cx, jadpo_std::Op::CryptoHashPassword", 1),
+        ("rt::aside(cx, jadpo_std::Op::CryptoVerifyPassword", 1),
+        ("jadpo_std::Op::CryptoVerifyPassword", 2),
+        ("_function_checked_aside(", 2),
+        ("_function_right_aside(", 2),
+        ("async fn", 5),
+    ] {
+        assert_eq!(count(expected), times, "{expected}:\n{module}");
+    }
+}

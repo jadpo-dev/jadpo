@@ -1393,6 +1393,10 @@ impl<H: Host> Host for AtClock<H> {
         self.host.yield_now()
     }
 
+    fn aside(&self, work: crate::Aside) -> LocalFuture<'_, ()> {
+        self.host.aside(work)
+    }
+
     fn monotonic_ms(&self) -> Option<u64> {
         self.host.monotonic_ms()
     }

@@ -49,6 +49,7 @@ use jadpo_std::standard::security::{
 };
 use jadpo_std::{KEY_SIZE, RuleKey};
 use sha2::Sha256;
+use zeroize::Zeroizing;
 
 use crate::random::Source;
 use crate::{Fault, Op, Value};
@@ -357,8 +358,13 @@ fn argon2() -> Result<Argon2<'static>, Fault> {
 pub fn hash_password(password: &str, source: &mut Source<'_>) -> Result<String, Fault> {
     let mut salt = [0u8; ARGON2_SALT_BYTES];
     fill(source, &mut salt)?;
+    hash_salted(password, &salt)
+}
+
+/// [`hash_password`] with its salt already drawn.
+fn hash_salted(password: &str, salt: &[u8; ARGON2_SALT_BYTES]) -> Result<String, Fault> {
     let hash = argon2()?
-        .hash_password_with_salt(password.as_bytes(), &salt)
+        .hash_password_with_salt(password.as_bytes(), salt)
         .map_err(|_| Fault::Shape)?;
     Ok(hash.to_string())
 }
@@ -409,6 +415,84 @@ pub fn verify_password(password: &str, hash: &str) -> PasswordCheck {
         Ok(()) if phc.is_current() => PasswordCheck::Correct,
         Ok(()) => PasswordCheck::CorrectOutdated,
         Err(_) => PasswordCheck::Wrong,
+    }
+}
+
+/// A password to hash or check, holding all it needs, so it can run on
+/// another thread, where no [`Value`] goes. Its copy of the password is
+/// wiped when it is dropped, run or not.
+pub struct PasswordWork(Work);
+
+enum Work {
+    Hash {
+        password: Zeroizing<String>,
+        salt: [u8; ARGON2_SALT_BYTES],
+    },
+    Verify {
+        password: Zeroizing<String>,
+        hash: String,
+    },
+}
+
+/// What [`PasswordWork`] gave, to turn into its operation's value on the
+/// thread that asked.
+#[derive(Debug)]
+pub struct PasswordDone(Result<Done, Fault>);
+
+#[derive(Debug)]
+enum Done {
+    Hashed(String),
+    Checked(PasswordCheck),
+}
+
+/// The work of `op`, one that [runs aside](Op::runs_aside), on `values`, a new hash's salt
+/// drawn from `source` now, so the invocation's random bytes come in the
+/// order its code asks for them wherever the work then runs.
+pub fn password_work(
+    op: Op,
+    values: &[Value],
+    source: &mut Source<'_>,
+) -> Result<PasswordWork, Fault> {
+    let copied = |value| secret_of(value).map(|text| Zeroizing::new(text.to_string()));
+    match (op, values) {
+        (Op::CryptoHashPassword, [password]) => {
+            let password = copied(password)?;
+            let mut salt = [0u8; ARGON2_SALT_BYTES];
+            fill(source, &mut salt)?;
+            Ok(PasswordWork(Work::Hash { password, salt }))
+        }
+        (Op::CryptoVerifyPassword, [password, hash]) => Ok(PasswordWork(Work::Verify {
+            password: copied(password)?,
+            hash: text_of(hash)?.to_string(),
+        })),
+        _ => Err(Fault::Shape),
+    }
+}
+
+/// Never what it holds.
+impl fmt::Debug for PasswordWork {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PasswordWork(<redacted>)")
+    }
+}
+
+impl PasswordWork {
+    /// Hashes or checks the password, holding its thread until it is done.
+    pub fn run(self) -> PasswordDone {
+        PasswordDone(match &self.0 {
+            Work::Hash { password, salt } => hash_salted(password, salt).map(Done::Hashed),
+            Work::Verify { password, hash } => Ok(Done::Checked(verify_password(password, hash))),
+        })
+    }
+}
+
+impl PasswordDone {
+    /// The operation's value, as [`run`] gives it.
+    pub fn value(self) -> Result<Value, Fault> {
+        self.0.map(|done| match done {
+            Done::Hashed(hash) => Value::text(&hash),
+            Done::Checked(check) => check.value(),
+        })
     }
 }
 
@@ -1074,6 +1158,36 @@ mod tests {
             ),
             PasswordCheck::Wrong
         );
+        // Run on another thread, each gives what it gives here, its salt
+        // the next of the same bytes.
+        let password = || Value::text("correct horse battery staple");
+        let elsewhere = |work: PasswordWork| {
+            std::thread::spawn(move || work.run())
+                .join()
+                .expect("ran")
+                .value()
+        };
+        let work = password_work(Op::CryptoHashPassword, &[password()], &mut seeded(1));
+        assert_eq!(elsewhere(work.expect("work")), Ok(Value::text(&hash)));
+        for (given, check) in [
+            (password(), PasswordCheck::Correct),
+            (Value::text("wrong"), PasswordCheck::Wrong),
+        ] {
+            let work = password_work(
+                Op::CryptoVerifyPassword,
+                &[given, Value::text(&hash)],
+                &mut |_: &mut [u8]| false,
+            );
+            assert_eq!(elsewhere(work.expect("work")), Ok(check.value()));
+        }
+        assert!(matches!(
+            password_work(
+                Op::CryptoHashPassword,
+                &[password()],
+                &mut |_: &mut [u8]| false
+            ),
+            Err(Fault::NoRandomness)
+        ));
         // Without randomness there is no salt, and no weaker one.
         assert_eq!(
             hash_password("x", &mut |_: &mut [u8]| false),
