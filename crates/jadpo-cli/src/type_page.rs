@@ -23,11 +23,16 @@ const JSON_SHOWN: usize = 3;
 const ALL_TYPES_TOPIC: &str = "every-standard-type-meets-one-contract";
 
 /// A standard type's page ID: `type-` and its name in kebab case,
-/// `type-uk-sort-code`, `type-h3-cell`, `type-o-auth-scope`.
+/// `type-uk-sort-code`, `type-h3-cell`, `type-o-auth-scope`, and a dot a
+/// word's end, `type-matter-setup-code`.
 pub fn type_id(name: &str) -> String {
     let chars: Vec<char> = name.chars().collect();
     let mut id = String::from("type-");
     for (i, c) in chars.iter().enumerate() {
+        if *c == '.' {
+            id.push('-');
+            continue;
+        }
         let after_word =
             i > 0 && (chars[i - 1].is_ascii_lowercase() || chars[i - 1].is_ascii_digit());
         let starts_word = i > 0
@@ -1334,6 +1339,7 @@ mod tests {
         assert_eq!(type_id("Ean13"), "type-ean13");
         assert_eq!(type_id("Money"), "type-money");
         assert_eq!(type_id("OAuthScope"), "type-o-auth-scope");
+        assert_eq!(type_id("Matter.SetupCode"), "type-matter-setup-code");
     }
 
     #[test]

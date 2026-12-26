@@ -812,6 +812,13 @@ fn every_indexable_form_can_be_indexed() {
         (Op::TemporalYear, vec![Arg::Value("\"day\"", day)]),
         (Op::TemporalMonth, vec![Arg::Value("\"day\"", day)]),
         (Op::TemporalDay, vec![Arg::Value("\"day\"", day)]),
+        (
+            Op::TemporalBucket,
+            vec![
+                Arg::Value("\"at\"", held(Builtin::Instant)),
+                Arg::Duration(3_600_000),
+            ],
+        ),
         (Op::TextLength, vec![Arg::Value("\"t\"", t)]),
         (Op::TextTrim, vec![Arg::Value("\"t\"", t)]),
         (
@@ -935,7 +942,7 @@ fn every_indexable_form_can_be_indexed() {
     runtime.block_on(async {
         let mut transaction = store.begin().await.expect("begin");
         transaction
-            .batch("CREATE TABLE forms (t text, i bigint, d numeric, b bytea, day date, j jsonb, u uuid, f boolean, c text)")
+            .batch("CREATE TABLE forms (t text, i bigint, d numeric, b bytea, day date, at timestamptz, j jsonb, u uuid, f boolean, c text)")
             .await
             .expect("a table");
         transaction.commit().await.expect("commit");

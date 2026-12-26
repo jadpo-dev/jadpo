@@ -141,6 +141,10 @@ pub(crate) fn no_json_form(
                     found.to_string(),
                     "a format for showing times, which holds no values".to_string(),
                 )),
+                Some(Def::Channel) => Some((
+                    found.to_string(),
+                    "a channel, which holds no values".to_string(),
+                )),
                 // A standard-library enum (`Rounding`, `Zone`) is its
                 // variant's name.
                 None if jadpo_std::enums()

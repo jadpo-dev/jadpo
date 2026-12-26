@@ -7,7 +7,10 @@
 //! - `/health/ready` asks each store the application's entities live in to
 //!   run `SELECT 1`, all within two seconds, and answers 200 when every one
 //!   did, 503 otherwise; integrations are reported as unchecked, by name,
-//!   when area 11 builds them. A worker reuses its last answer for a
+//!   but for a device's socket, `connected` or `reconnecting` (chunk WS4),
+//!   and the Matter connection, with where this server stands with its
+//!   fabric and how many devices answer; a standby is not ready (chunk
+//!   MT1). A worker reuses its last answer for a
 //!   second ([`Readiness`]), so probes, which no rate limit counts, cost
 //!   each store at most one statement a second on each worker.
 //!
@@ -134,7 +137,31 @@ async fn readiness(table: &RouteTable, host: &dyn Host) -> Response {
             integrations.push(',');
         }
         write_string(integration, &mut integrations);
-        integrations.push_str(":\"unchecked\"");
+        // A device's socket says whether it is open, and never fails the
+        // check, since a device that is off isn't the server's fault
+        // (area 11, "The WebSocket driver"; chunk WS4).
+        // The Matter connection says where this server stands with the
+        // fabric and how many devices answer; a standby isn't ready, since
+        // it serves nothing (area 11, "Where it runs"; chunk MT1).
+        if let Some(controller) = host.matter(integration) {
+            integrations.push(':');
+            integrations.push_str(&crate::fabric::health(controller.as_ref()));
+            ready &= controller.standing() != jadpo_std::matter::Standing::Standby;
+            continue;
+        }
+        // An MQTT broker's session says the same (chunk WS5).
+        let state = host
+            .socket(integration)
+            .map(|socket| socket.state())
+            .or_else(|| host.broker(integration).map(|broker| broker.state()));
+        match state {
+            Some(state) => {
+                integrations.push_str(":\"");
+                integrations.push_str(state);
+                integrations.push('"');
+            }
+            None => integrations.push_str(":\"unchecked\""),
+        }
     }
     integrations.push('}');
     let status = if ready { "ready" } else { "not_ready" };

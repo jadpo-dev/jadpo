@@ -92,103 +92,119 @@
     )
 )]
 
-pub mod ai;
-pub mod ai_budget;
-pub mod ai_keep;
-mod apart;
-mod audit;
-pub mod batches;
-pub mod bot_check;
+mod access;
+mod background;
 mod boundary;
-pub mod breaker;
-pub mod budget;
-pub mod caches;
-pub mod call;
-pub mod call_log;
 pub mod calls;
 pub mod capability;
-pub mod compiled;
-pub mod config;
-#[cfg(feature = "testing")]
-pub mod crashes;
+pub mod channel;
 mod ctx;
-pub mod deliveries;
-pub mod deployable;
-pub mod documents;
+mod data;
 pub mod effects;
-pub mod email;
-pub mod embed;
 mod env;
-pub mod erasure;
+mod errors;
 mod executor;
-pub mod export;
-mod failure;
-#[cfg(feature = "testing")]
-pub mod fakes;
-mod fault;
-pub mod files;
-pub mod flags;
-pub mod grant_calls;
 mod host;
 pub mod http;
-pub mod instance;
-pub mod lease;
+mod integrations;
 mod limits;
-pub mod logging;
-mod migrate;
-pub mod operators;
-pub mod outbox;
-mod outcome;
-pub mod outgoing;
-mod outside;
-pub mod path_ids;
-pub mod paths;
-mod places;
-mod plan;
-mod policy;
-pub mod polls;
-#[cfg(feature = "testing")]
-pub mod prompt_recordings;
-pub mod provider;
-pub mod publishing;
-mod purge;
-mod race;
-pub mod ratelimit;
-mod read;
-pub mod receiving;
-#[cfg(feature = "testing")]
-pub mod record;
-#[cfg(feature = "testing")]
-pub mod recorded;
-pub mod recording;
-pub mod redis;
-mod report;
-pub mod rows;
+mod llm;
+mod observability;
+mod program;
 pub mod runner;
-pub mod schedules;
-pub mod sealed;
-pub mod search;
-pub mod serve;
-pub mod sigv4;
-pub mod slots;
-pub mod spans;
-mod started;
-pub mod statements;
-pub mod steps;
-mod store;
-pub mod stream;
-pub mod telemetry;
+pub mod socket;
+mod testing;
+
+pub use access::bot_check;
+pub use access::grant_calls;
+use access::policy;
+pub use access::ratelimit;
+pub use access::webauthn;
+pub use background::batches;
+pub use background::breaker;
+pub use background::brokers;
+pub use background::budget;
+pub use background::deliveries;
+pub use background::devices;
+pub use background::fabric;
+pub use background::instance;
+pub use background::lease;
+pub use background::outbox;
+pub use background::polls;
+pub use background::publishing;
+pub use background::receiving;
+pub use background::schedules;
+pub use background::sockets;
+pub use background::steps;
+pub use background::unfinished;
+use data::apart;
+use data::audit;
+pub use data::caches;
+pub use data::documents;
+pub use data::erasure;
+pub use data::export;
+pub use data::files;
+use data::migrate;
+use data::purge;
+use data::read;
+pub use data::redis;
+pub use data::rows;
+pub use data::sealed;
+pub use data::search;
+pub use data::statements;
+use data::store;
+use data::write;
+use errors::failure;
+use errors::fault;
+use errors::outcome;
+use errors::places;
+use errors::report;
+pub use integrations::call;
+pub use integrations::email;
+pub use integrations::outgoing;
+use integrations::outside;
+pub use integrations::provider;
+pub use integrations::sigv4;
+pub use integrations::slots;
+pub use integrations::webhooks;
+pub use llm::ai;
+pub use llm::ai_budget;
+pub use llm::ai_keep;
+pub use llm::embed;
+pub use llm::stream;
+pub use observability::call_log;
+pub use observability::logging;
+pub use observability::path_ids;
+pub use observability::paths;
+pub use observability::recording;
+pub use observability::spans;
+pub use observability::telemetry;
+pub use observability::timeline;
+pub use program::compiled;
+pub use program::config;
+pub use program::deployable;
+pub use program::flags;
+pub use program::operators;
+use program::plan;
+use program::race;
+pub use program::serve;
+use program::started;
 #[cfg(feature = "testing")]
-pub mod test_authenticator;
+pub use testing::crashes;
 #[cfg(feature = "testing")]
-pub mod test_run;
+pub use testing::fakes;
 #[cfg(feature = "testing")]
-pub mod test_steps;
-pub mod timeline;
-pub mod unfinished;
-pub mod webauthn;
-pub mod webhooks;
-mod write;
+pub use testing::prompt_recordings;
+#[cfg(feature = "testing")]
+pub use testing::record;
+#[cfg(feature = "testing")]
+pub use testing::recorded;
+#[cfg(feature = "testing")]
+pub use testing::test_authenticator;
+#[cfg(feature = "testing")]
+pub use testing::test_run;
+#[cfg(feature = "testing")]
+pub use testing::test_steps;
 
 pub(crate) use boundary::committed as boundary_committed;
 pub use boundary::{
@@ -204,9 +220,10 @@ pub use executor::{Executor, Stalled, YieldNow, block_on, yield_now};
 pub use failure::Failure;
 pub use fault::{BUG_REPORT_URL, Fault, FaultKind, LOGGED_FRAMES, RUNTIME_FRAME, cut_stack};
 pub use host::{
-    Database, Document, Event, Host, LocalFuture, MemoryHost, NoStore, Outbound, PasskeyAnswer,
-    PasskeyError, PasskeyParts, Passkeys, RELEASE_SAVEPOINT, ROLLBACK_TO_SAVEPOINT, Row, SAVEPOINT,
-    SqlType, SqlValue, StoreError, TestAuthenticators, Transaction, boxed, public_address,
+    Database, Document, Event, HeldLock, Host, LocalFuture, MemoryHost, NoStore, Outbound,
+    PasskeyAnswer, PasskeyError, PasskeyParts, Passkeys, RELEASE_SAVEPOINT, ROLLBACK_TO_SAVEPOINT,
+    Row, SAVEPOINT, SqlType, SqlValue, StoreError, TestAuthenticators, Transaction, boxed,
+    public_address,
 };
 pub use jadpo_std::Isolation;
 pub use jadpo_std::geography;

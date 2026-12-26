@@ -1041,7 +1041,9 @@ fn route_target(
     let Some((group, route)) = found else {
         let ours: Vec<String> = groups
             .routes()
-            .filter(|(group, route)| group.domain.as_deref() == domain && route.method == method)
+            .filter(|(group, route)| {
+                group.domain.as_deref() == domain && route.method == method && !route.socket
+            })
             .map(|(_, route)| format!("`{}`", route.path()))
             .collect();
         out.push(

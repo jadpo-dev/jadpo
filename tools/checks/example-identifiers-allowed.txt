@@ -45,6 +45,27 @@ true
 type
 use
 var
+# Words the language itself defines: `Matter.Device`'s `product_id` (area
+# 11, "Devices and endpoints"), a Matter product's id, which device
+# attestation reads from each certificate and rs-matter's attestation types
+# name (`dac_product_id`; chunk MT2)
+product_id
+
+# Words the language itself defines: `Matter.Device`'s `product_name` and
+# `Matter.Endpoint`'s `device_id` (area 11, "Devices and endpoints"), and
+# the Matter clusters whose names hold `measurement` and `humidity`
+# (`Matter.Cluster.relative_humidity_measurement`; area 19, "Matter
+# types"), which the controller reads as it pairs a device (chunk MT3)
+device_id
+product_name
+measurement
+humidity
+
+# mDNS's own word for looking up the services on a network, which the
+# Matter controller's search for a device uses, as rs-matter names it
+# (`MdnsBrowseQuery`; chunk MT3)
+browse
+
 # Words the language itself defines: a feature flag's `owner:` (area 16,
 # "Feature flags")
 owner
@@ -761,3 +782,46 @@ issued_at
 heartbeat
 leader
 leaders
+
+# Words the language itself defines: what a `WEBSOCKET` route's `opened:` and
+# `closed:` pass, the socket's `socket_id` (a built-in `SocketId`) and its
+# `close` (area 7, "When a socket opens and closes")
+socket_id
+
+# Ordinary words the device examples (WebSockets, MQTT, TimescaleDB, Matter) declare
+endpoint
+pairing
+report
+wanted
+battery
+device
+off
+power
+reading
+taken_at
+online
+
+# Words the language itself defines: `temporal.hour`, a local time's hour,
+# which a time bucket of an instant also names (area 6, chunk TS2)
+hour
+
+# Words the language itself defines: a Matter connection's `devices`
+# (`home.devices.list()`), and the times the fabric's tables keep, when a
+# device changed, reported and was sent a command (area 11, chunk MT1)
+devices
+changed_at
+reported_at
+sent_at
+
+# rs-matter's `SigningSecretKey`, the trait its signing keys sign with
+# (chunk MT1)
+signing_secret
+
+# MQTT's own vocabulary, which the MQTT driver speaks (chunk WS5)
+acknowledgement
+packet
+subscriptions
+
+# Words the language itself defines: `Matter`, the namespace every Matter type
+# is under and a name an app can't take (area 19, "Matter types")
+matter

@@ -253,6 +253,13 @@ POSTGRES = [
     # needs PostGIS: CI's image has it (tools/fixtures/postgres/Dockerfile).
     ('live PostgreSQL: geography',
      [('jadpo-cli', 'geography'), ('jadpo-cli', 'geo_queries'), ('jadpo-cli', 'geo_layers')], []),
+    # Time-series entities in TimescaleDB hypertables: the migration that
+    # makes one, moves a table's rows into one or changes its partitions,
+    # what a hypertable can't keep refused, and a server without
+    # TimescaleDB, or not preloading it, refused (area 5, chunk TS1). The
+    # server needs TimescaleDB preloaded: CI's image has it
+    # (tools/fixtures/postgres/Dockerfile); elsewhere those tests skip.
+    ('live PostgreSQL: time series', [('jadpo-cli', 'time_series')], []),
 ]
 
 # Phase 8 (docs/compiler-runtime.md §2.5 and §2.7): the differential run.
@@ -549,6 +556,13 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # runs after everything else, by itself.
         checks.append(Step('the next release rehearsed: --locked build, docs and examples', 'release',
                            [python, 'tools/release/rehearsal.py'], alone=True, show=True))
+        # The Matter trust store a release carries (area 11, "The trust
+        # store") was read from the CSA's ledger at most 30 days ago. It
+        # reads nothing from the network; it fails only on release-please's
+        # pull request (JADPO_RELEASE_PULL_REQUEST, which validation.yml
+        # sets), and otherwise says how old the store is.
+        checks.append(Step('the Matter trust store fresh enough to release', 'release',
+                           [python, 'tools/release/matter_trust_store.py', '--check'], show=True))
         checks.append(Step('a deployable built without testing', 'tests',
                            [python, 'tools/checks/deployable.py'], lane='cargo'))
         # Every OpenAPI document the golden todo and the teaching examples

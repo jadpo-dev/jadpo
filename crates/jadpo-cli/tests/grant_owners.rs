@@ -431,7 +431,8 @@ impl Served<'_> {
     }
 
     /// `token`'s caller connects `owner` on `connection`: the start, the
-    /// provider's consent and the callback.
+    /// provider's consent, the callback and, since the start was made with
+    /// an API token, the completion the same token posts.
     fn connect(&self, connection: &str, token: &str, owner: &str, code: &str) {
         let started = self.post(
             &format!("/connections/{connection}/start"),
@@ -457,11 +458,16 @@ impl Served<'_> {
             ..Request::default()
         });
         assert_eq!(back.status, 303, "{:?}", back.code);
-        assert!(
-            !header(&back, "location").join(",").contains("error="),
-            "{:?}",
-            header(&back, "location")
+        let location = header(&back, "location").join(",");
+        let (_, completion) = location
+            .split_once("?completion=")
+            .unwrap_or_else(|| panic!("a completion code: {location}"));
+        let completed = self.post(
+            &format!("/connections/{connection}/complete"),
+            token,
+            json!({ "completion": completion }),
         );
+        assert_eq!(completed.status, 204, "{:?}", completed.code);
     }
 }
 

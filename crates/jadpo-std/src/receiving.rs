@@ -18,7 +18,9 @@ pub struct QueuePlan {
     /// event.
     pub type_at: Option<String>,
     /// Where each message's id is in its body, dotted: a repeat of an id
-    /// already received is dropped.
+    /// already received is dropped. Empty for a device's socket whose
+    /// messages carry no id (`Driver.websocket` without `id_at:`; chunk
+    /// WS4): each message then takes a new id, so a repeat can't be told.
     pub id_at: String,
     /// The events its messages may be, each by the type it is named by.
     pub events: Vec<QueueEvent>,
@@ -46,12 +48,31 @@ pub enum QueueSource {
     /// consumer group, each partition's offset committed once its
     /// messages are kept (`Driver.kafka`, chunk L2g).
     Kafka,
+    /// Each text frame of a socket one server holds open, kept as it comes,
+    /// in order (`Driver.websocket`, chunk WS4).
+    WebSocket,
+    /// The messages an MQTT broker sends for one of its connection's topic
+    /// filters, each kept in order and acknowledged once its event commits
+    /// (`Driver.mqtt`, chunk WS5): a connection has a queue for each
+    /// filter.
+    Mqtt(Box<crate::mqtt::FilterPlan>),
 }
 
 impl QueuePlan {
     /// Where its ids are recorded as received, `queue warehouse_queue`.
     pub fn source(&self) -> String {
         format!("queue {}", self.connection)
+    }
+
+    /// What its parked messages are listed under: its connection, and for
+    /// an MQTT broker's filter the connection and the filter,
+    /// `broker zigbee2mqtt/{device}`, so a message retried is read by the
+    /// filter it came on (chunk WS5).
+    pub fn parked_as(&self) -> String {
+        match &self.source {
+            QueueSource::Mqtt(filter) => format!("{} {}", self.connection, filter.filter),
+            _ => self.connection.clone(),
+        }
     }
 }
 
@@ -167,7 +188,10 @@ pub fn wrangler_queues(queues: &[QueuePlan]) -> Option<serde_json::Value> {
                     "max_retries": DEAD_LETTER_RETRIES,
                 }),
             ],
-            QueueSource::Package { .. } | QueueSource::Kafka => Vec::new(),
+            QueueSource::Package { .. }
+            | QueueSource::Kafka
+            | QueueSource::WebSocket
+            | QueueSource::Mqtt(_) => Vec::new(),
         })
         .collect();
     (!consumers.is_empty()).then(|| serde_json::json!({ "consumers": consumers }))

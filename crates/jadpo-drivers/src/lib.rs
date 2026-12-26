@@ -58,6 +58,8 @@ pub mod d1;
 pub mod factory;
 #[cfg(feature = "kafka")]
 pub mod kafka;
+#[cfg(feature = "mqtt")]
+pub mod mqtt;
 #[cfg(feature = "package")]
 pub mod package;
 pub mod postgres;
@@ -70,5 +72,7 @@ pub mod smtp;
 mod transport;
 #[cfg(feature = "package")]
 pub mod webhook;
+#[cfg(feature = "websocket")]
+pub mod websocket;
 
 pub use transport::{Endpoint, Stream, Transport, Trust, within};

@@ -143,6 +143,7 @@ kinds! {
     Route: "route", Triggers, Built, 7;
     Schedule: "schedule", Triggers, Built, 12;
     Subscriber: "subscriber", Triggers, Built, 12;
+    Channel: "channel", Triggers, Built, 12;
     GeneratedRoute: "generated_route", Triggers, Built, 8;
 
     Principal: "principal", Access, Built, 8;
@@ -238,7 +239,8 @@ edges! {
     Reads: "reads", Built, "A query or an entity's `get` reads an entity";
     Writes: "writes", Built, "An action or fixture creates, updates or deletes an entity's records; a purge schedule deletes them";
     Emits: "emits", Built, "A callable emits an event";
-    Subscribes: "subscribes", Built, "A subscriber listens for an event";
+    Subscribes: "subscribes", Built, "A subscriber listens for an event; a WebSocket route hears a channel";
+    Sends: "sends", Built, "An action sends messages to a channel";
     Runs: "runs", Built, "A trigger (a route, schedule or subscriber) runs an action or query";
     Raises: "raises", Built, "A failure can leave the callable";
     Maps: "maps", Reserved, "One failure becomes another";

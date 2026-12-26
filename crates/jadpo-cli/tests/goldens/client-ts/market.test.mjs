@@ -380,6 +380,84 @@ test("an upload's refusal is its failure", async () => {
   assert.equal(refused.failure.code, "file_too_large");
 });
 
+/** A WebSocket the test drives: it keeps what the client sends, and opens, answers and drops when told. */
+class FakeSocket {
+  static made = [];
+  constructor(url, init) {
+    this.url = new URL(url);
+    this.init = init;
+    this.sent = [];
+    this.readyState = 0;
+    FakeSocket.made.push(this);
+  }
+  send(text) {
+    this.sent.push(JSON.parse(text));
+  }
+  close(code) {
+    this.dropped(code || 1000, "");
+  }
+  opened() {
+    this.readyState = 1;
+    this.onopen();
+  }
+  hear(message) {
+    this.onmessage({ data: JSON.stringify(message) });
+  }
+  dropped(code, reason) {
+    this.readyState = 3;
+    this.onclose({ code, reason });
+  }
+}
+
+test("a typed socket sends, hears its channel and opens again after it drops", async () => {
+  FakeSocket.made = [];
+  const { api } = client(() => json(500, {}), { WebSocket: FakeSocket });
+  const heard = [];
+  const closes = [];
+  const live = api.stalls.get_live(
+    { params: { stall_id: stall.id } },
+    {
+      onMessage: (message, id) => heard.push([message, id]),
+      onClose: (closed) => closes.push(closed),
+    },
+  );
+  const [first] = FakeSocket.made;
+  assert.equal(first.url.toString(), `wss://market.example/v1/stalls/${stall.id}/live`);
+  // A message sent while it opens goes once it is open.
+  const replied = live.send({ stock: "12" });
+  assert.deepEqual(first.sent, []);
+  first.opened();
+  assert.equal(live.open, true);
+  assert.deepEqual(first.sent[0].data, { stock: "12" });
+  first.hear({ type: "reply", id: first.sent[0].id, data: { stock: "12" } });
+  assert.deepEqual(await replied, { ok: true, value: { stock: "12" } });
+  // The channel's messages, by the `type` they carry.
+  const id = "0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1d2e";
+  first.hear({ type: "market.StockChanges", id, data: { stock: "11" } });
+  first.hear({ type: "something.Else", id, data: {} });
+  assert.deepEqual(heard, [[{ stock: "11" }, id]]);
+  // A failure is the message's.
+  const failing = live.send({ stock: "-1" });
+  first.hear({ type: "failure", id: first.sent[1].id, error: { code: "invalid_input", message: "No.", request_id: "req_2" } });
+  const failed = await failing;
+  assert.equal(failed.ok, false);
+  assert.equal(failed.failure.code, "invalid_input");
+  // Dropped, it opens again within a second; a reply it was owed fails.
+  const owed = live.send({ stock: "10" });
+  first.dropped(1006, "");
+  assert.equal((await owed).failure.code, "network");
+  assert.deepEqual(closes[0], { code: 1006, reason: "", reconnecting: true });
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  assert.equal(FakeSocket.made.length, 2);
+  // Closed with 1008, it isn't opened again.
+  FakeSocket.made[1].opened();
+  FakeSocket.made[1].dropped(1008, "not_permitted");
+  assert.equal(closes[1].reconnecting, false);
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  assert.equal(FakeSocket.made.length, 2);
+  live.close();
+});
+
 let failed = 0;
 for (const { name, run } of tests) {
   try {

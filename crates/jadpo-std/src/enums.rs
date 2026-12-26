@@ -455,6 +455,33 @@ std_enum! {
         /// group and the `publishing` capability, natively (area 11, "The
         /// Kafka driver"; chunk L2g).
         Kafka: "kafka",
+        /// Matter devices on the local network, which Jadpo controls as
+        /// one fabric's controller, natively (area 11, "Matter devices";
+        /// chunk MT1).
+        Matter: "matter",
+        /// A WebSocket the app holds open to a device or another server,
+        /// the `receiving` capability for the frames it sends and the
+        /// `publishing` capability for the events it is sent, natively
+        /// (area 11, "The WebSocket driver"; chunk WS4).
+        Websocket: "websocket",
+        /// An MQTT broker, the `receiving` capability for the messages its
+        /// topic filters bring and the `publishing` capability for the
+        /// events published to its topics, natively (area 11, "The MQTT
+        /// driver"; chunk WS5).
+        Mqtt: "mqtt",
+    }
+}
+
+std_enum! {
+    /// Which version of MQTT a connection with `driver: Driver.mqtt`
+    /// speaks, its `version:` (area 11, "MQTT 5 and 3.1.1"; chunk WS5):
+    /// without it, 5, falling back to 3.1.1 for a broker that doesn't
+    /// speak 5.
+    MqttVersion: "MqttVersion" {
+        /// MQTT 5.0.
+        V5: "v5",
+        /// MQTT 3.1.1.
+        V311: "v3_1_1",
     }
 }
 
@@ -1015,6 +1042,7 @@ pub fn enums() -> Vec<(&'static str, Vec<&'static str>)> {
         (EntityChange::NAME, EntityChange::NAMES.to_vec()),
         (Driver::NAME, Driver::NAMES.to_vec()),
         (SaslMechanism::NAME, SaslMechanism::NAMES.to_vec()),
+        (MqttVersion::NAME, MqttVersion::NAMES.to_vec()),
         (DeployTarget::NAME, DeployTarget::NAMES.to_vec()),
         (Trigger::NAME, Trigger::NAMES.to_vec()),
         (ScheduleTrigger::NAME, ScheduleTrigger::NAMES.to_vec()),

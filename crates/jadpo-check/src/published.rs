@@ -6,12 +6,18 @@
 //! one with `driver: Driver.webhook`, which names one address, `url:`, and
 //! the secret each delivery is signed with, `secret:`
 //! ([`webhook_connections`]), or one with `driver: Driver.kafka`, which
-//! names a topic ([`crate::kafka`]; chunk L2g). Each listed event is a `public` event of one
+//! names a topic ([`crate::kafka`]; chunk L2g), or one with `driver:
+//! Driver.websocket`, a device's socket ([`crate::websocket`]; chunk WS4),
+//! whose entry also says how long an event stays worth sending,
+//! `expires_after:`, and may list a package's public event, written in the
+//! device's spelling. Each listed event is a `public` event of one
 //! of the app's own domains, or the built-in `AuditEntryRecorded` while an
 //! entity keeps an audit trail; it holds no `File` or `FileContents`,
 //! whose store and key mean nothing outside the app; and each is named
 //! outside by its `wire_name:`, or its domain and name
 //! (`planning.TodoCompleted`), no two alike through one connection.
+
+mod topics;
 
 use std::collections::BTreeMap;
 
@@ -31,8 +37,9 @@ use crate::types::{Const, FieldsBase, Prim, Ty, TypeRef, TypeView};
 /// What a connection with `driver: Driver.webhook` gives.
 pub const WEBHOOK_KEYS: [&str; 3] = ["driver", "url", "secret"];
 
-/// What each connection in `publishing:` gives.
-pub const PUBLISHING_KEYS: [&str; 1] = ["events"];
+/// What each connection in `publishing:` gives: a device's connection
+/// also `expires_after:` (chunk WS4).
+pub const PUBLISHING_KEYS: [&str; 2] = ["events", "expires_after"];
 
 /// Where a connection with `driver: Driver.webhook` posts.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -277,6 +284,25 @@ pub struct PublishedEvent {
     pub name: String,
     /// The type it is named by outside.
     pub type_name: String,
+    /// Its fields' names, which an MQTT topic's levels and
+    /// `payload_field:` are checked against (chunk WS5).
+    pub fields: Vec<String>,
+}
+
+/// A topic an MQTT connection publishes to, `cmnd/{device}/POWER` (area
+/// 11, "The MQTT driver", "Publishing"; chunk WS5).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PublishedTopic {
+    /// As written, each `{name}` level filled from the event's field.
+    pub topic: String,
+    /// The events sent there, by their keys.
+    pub events: Vec<Key>,
+    /// `payload_field:`, the one field the payload is.
+    pub payload_field: Option<String>,
+    /// `qos:`, 1 when left out.
+    pub qos: u8,
+    /// `retain: true`.
+    pub retain: bool,
 }
 
 /// One connection in `publishing:`, read.
@@ -287,6 +313,12 @@ pub struct Published {
     /// How its package publishes an event, when it is a connection to a
     /// package that provides `publishing` (chunk J5b).
     pub package: Option<PackagePublish>,
+    /// `expires_after:`, in milliseconds: how long from when it was
+    /// emitted an event stays worth sending through a device's socket
+    /// (chunk WS4).
+    pub expires_ms: Option<u64>,
+    /// An MQTT connection's topics, each event under one (chunk WS5).
+    pub topics: Vec<PublishedTopic>,
 }
 
 /// A package's `provide publishing` for one connection (chunk J5b): the
@@ -369,7 +401,7 @@ impl Publishing {
     }
 }
 
-const REASON: &str = "`publishing:` names each connection events leave the app through, one with `driver: Driver.webhook`, natively one with `driver: Driver.kafka`, on Workers one with `driver: Driver.cloudflare_queues`, or one to a package that provides `publishing`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.";
+const REASON: &str = "`publishing:` names each connection events leave the app through, one with `driver: Driver.webhook`, natively one with `driver: Driver.kafka`, `driver: Driver.websocket` or `driver: Driver.mqtt`, on Workers one with `driver: Driver.cloudflare_queues`, or one to a package that provides `publishing`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail; a device's socket or broker may also take a package's public events, and says how long an event stays worth sending, `expires_after:`; a broker lists its events under the topics they are published to, `topics:`. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.";
 
 /// The connections `publishing:` names, read.
 #[salsa::tracked(returns(ref))]
@@ -394,6 +426,8 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
                 ownership: &Ownership::Root,
                 reason: REASON,
                 audit: true,
+                device: false,
+                broker: false,
                 out: &mut out.problems,
             };
             let Some(block) = member.block() else {
@@ -450,6 +484,8 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
                 } else if !queue
                     && !hooks.list.iter().any(|hook| hook.name == connection)
                     && kinds.kind(&connection) != Some(ConnectionKind::Kafka)
+                    && kinds.kind(&connection) != Some(ConnectionKind::WebSocket)
+                    && kinds.kind(&connection) != Some(ConnectionKind::Mqtt)
                 {
                     // A connection to a package that doesn't read is
                     // reported where it is written.
@@ -458,9 +494,9 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
                     }
                     let next = match kinds.kind(&connection) {
                         None => format!(
-                            "Add `{connection}` to `connections:` with `driver: Driver.webhook`, `driver: Driver.kafka`, `driver: Driver.cloudflare_queues` or a `package:` that provides `publishing`, or name one that has it"
+                            "Add `{connection}` to `connections:` with `driver: Driver.webhook`, `driver: Driver.kafka`, `driver: Driver.websocket`, `driver: Driver.mqtt`, `driver: Driver.cloudflare_queues` or a `package:` that provides `publishing`, or name one that has it"
                         ),
-                        Some(_) => "Name a connection with `driver: Driver.webhook`, `driver: Driver.kafka`, `driver: Driver.cloudflare_queues` or a `package:` that provides `publishing`".to_string(),
+                        Some(_) => "Name a connection with `driver: Driver.webhook`, `driver: Driver.kafka`, `driver: Driver.websocket`, `driver: Driver.mqtt`, `driver: Driver.cloudflare_queues` or a `package:` that provides `publishing`".to_string(),
                     };
                     reader.invalid(
                         span,
@@ -473,6 +509,17 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
                 if out.list.iter().any(|known| known.connection == connection) {
                     continue;
                 }
+                reader.broker = kinds.kind(&connection) == Some(ConnectionKind::Mqtt);
+                // A connection that doesn't read is reported where it is.
+                if reader.broker
+                    && !crate::mqtt::broker_connections(db, project)
+                        .named(&connection)
+                        .is_some_and(|broker| broker.complete)
+                {
+                    continue;
+                }
+                reader.device =
+                    reader.broker || kinds.kind(&connection) == Some(ConnectionKind::WebSocket);
                 if let Some(mut published) = reader.connection(&connection, span, &entry) {
                     published.package = through;
                     out.list.push(published);
@@ -515,6 +562,13 @@ pub(crate) struct Reader<'r, 'db> {
     pub(crate) reason: &'static str,
     /// Whether `AuditEntryRecorded` may be listed.
     pub(crate) audit: bool,
+    /// Whether the list is a device connection's (`Driver.websocket`;
+    /// chunk WS4): it gives `expires_after:`, and may list a package's
+    /// public event, written in the device's spelling.
+    pub(crate) device: bool,
+    /// Whether the list is an MQTT connection's (`Driver.mqtt`; chunk
+    /// WS5): its events are listed under the topics they are published to.
+    pub(crate) broker: bool,
     pub(crate) out: &'r mut Vec<Diagnostic>,
 }
 
@@ -545,14 +599,53 @@ impl Reader<'_, '_> {
         let mut events = None;
         let mut listed = false;
         let mut ok = true;
+        let mut expires_ms = None;
+        let mut expires_given = false;
+        let mut topics = Vec::new();
         for (key, member) in tree::members(Some(block)) {
             let written = name_text(&key).unwrap_or_default();
+            if written == "events" && self.broker {
+                ok = false;
+                self.invalid(
+                    self.span(&key),
+                    format!("`{name}` publishes to topics, so its events are listed under `topics:`"),
+                    "not under a topic",
+                    "Write `topics: { \"<topic>\": { events: [<Event>] } }`, each event under the topic it is published to",
+                );
+                continue;
+            }
             if written == "events" {
                 listed = true;
                 events = self.events(&member);
                 continue;
             }
+            if written == "topics" && self.broker {
+                listed = true;
+                match self.topics(name, &member) {
+                    Some((read, listed)) => {
+                        topics = read;
+                        events = Some(listed);
+                    }
+                    None => ok = false,
+                }
+                continue;
+            }
+            if written == "expires_after" && self.device {
+                expires_given = true;
+                expires_ms = self.expires_after(&member);
+                ok &= expires_ms.is_some();
+                continue;
+            }
             ok = false;
+            if written == "expires_after" {
+                self.invalid(
+                    self.span(&key),
+                    format!("`{name}` isn't a device's connection, so it takes no `expires_after:`"),
+                    "not a device's connection",
+                    "Remove `expires_after:`: a webhook, a topic or a queue keeps each event until it is delivered",
+                );
+                continue;
+            }
             let near = nearest(&written, PUBLISHING_KEYS.iter().copied());
             self.invalid(
                 self.span(&key),
@@ -565,7 +658,14 @@ impl Reader<'_, '_> {
             );
         }
         let Some(events) = events else {
-            if ok && !listed {
+            if ok && !listed && self.broker {
+                self.invalid(
+                    span,
+                    format!("`{name}` doesn't list the topics it publishes to"),
+                    "no `topics:`",
+                    "Add `topics: { \"<topic>\": { events: [<Event>] } }`, each event under the topic it is published to",
+                );
+            } else if ok && !listed {
                 self.invalid(
                     span,
                     format!("`{name}` doesn't list the events it publishes"),
@@ -576,6 +676,18 @@ impl Reader<'_, '_> {
             return None;
         };
         if !ok {
+            return None;
+        }
+        // A command a device gets an hour late, to open a door or start a
+        // heater, can do harm, so every socket's entry says how long an
+        // event stays worth sending (chunk WS4).
+        if self.device && !expires_given {
+            self.invalid(
+                span,
+                format!("`{name}` doesn't say how long an event stays worth sending"),
+                "no `expires_after:`",
+                "Add `expires_after:` with how long after it is emitted an event may still reach the device, such as `expires_after: 30s`",
+            );
             return None;
         }
         let mut named: BTreeMap<String, String> = BTreeMap::new();
@@ -597,7 +709,41 @@ impl Reader<'_, '_> {
             connection: name.to_string(),
             events: events.into_iter().map(|(event, _)| event).collect(),
             package: None,
+            expires_ms,
+            topics,
         })
+    }
+
+    /// `expires_after:`, a duration written out, more than none and at
+    /// most 24 hours, in milliseconds.
+    fn expires_after(&mut self, member: &ast::Member) -> Option<u64> {
+        let millis = match member.value().as_ref().map(Const::from_expr) {
+            Some(Const::Duration(text)) => jadpo_std::Dur::parse(&text)
+                .and_then(|dur| u64::try_from(dur.millis).ok())
+                .filter(|millis| *millis > 0),
+            _ => None,
+        };
+        match millis {
+            Some(millis) if millis <= jadpo_std::websocket::EXPIRES_MAX_MS => Some(millis),
+            Some(_) => {
+                self.invalid(
+                    self.span(member),
+                    "`expires_after:` is longer than 24 hours".to_string(),
+                    "over 24 hours",
+                    "Write a duration of at most `24h`: a delivery is tried for 24 hours, then waits for an operator",
+                );
+                None
+            }
+            None => {
+                self.invalid(
+                    self.span(member),
+                    "`expires_after:` isn't a duration".to_string(),
+                    "not a duration",
+                    "Write how long an event stays worth sending, such as `expires_after: 30s`",
+                );
+                None
+            }
+        }
     }
 
     /// `events: [...]`: each a public event, with where it is written.
@@ -689,6 +835,7 @@ impl Reader<'_, '_> {
                 key: Key::from_text(jadpo_std::audit::AUDIT_EVENT_KEY),
                 name: written.to_string(),
                 type_name: jadpo_std::publishing::default_type(jadpo_std::audit::AUDIT_EVENT_KEY),
+                fields: Vec::new(),
             });
         }
         // An audit entry is the runtime's own, naming no customer's record.
@@ -718,7 +865,21 @@ impl Reader<'_, '_> {
             }
         };
         let symbol = self.lookup.declared(&event).first().cloned()?;
-        if !matches!(symbol.ownership, Ownership::Domain(_)) {
+        // A device's connection may list a package's public event, a
+        // command declared in the device's package, written in its
+        // spelling, and named by its text `wire_name:` (chunk WS4).
+        let packaged = matches!(symbol.ownership, Ownership::Package(_));
+        if packaged && self.device {
+            if !symbol.public {
+                self.invalid(
+                    at.clone(),
+                    format!("`{written}` isn't one of its package's public events"),
+                    "not public",
+                    "List a public event of the package, or the app's own",
+                );
+                return None;
+            }
+        } else if !matches!(symbol.ownership, Ownership::Domain(_)) {
             self.invalid(
                 at.clone(),
                 format!("`{written}` isn't one of the app's own events"),
@@ -757,6 +918,15 @@ impl Reader<'_, '_> {
         let key = crate::graph::declaration_key(self.lookup, &event)?;
         let type_name = match crate::receiving::wire_name_of(self.db, self.project, &symbol) {
             Ok(Some(wire_name)) => wire_name,
+            Ok(None) if packaged => {
+                self.invalid(
+                    at.clone(),
+                    format!("`{written}` doesn't give `wire_name:`"),
+                    "no `wire_name:`",
+                    "Add `wire_name:` to the package's event with the type the device reads it as, such as `wire_name: \"device.switched\"`",
+                );
+                return None;
+            }
             Ok(None) => jadpo_std::publishing::default_type(key.as_str()),
             Err(span) => {
                 self.invalid(
@@ -769,10 +939,18 @@ impl Reader<'_, '_> {
             }
         };
         let _ = expr;
+        let fields = self
+            .lookup
+            .fields(&event)
+            .unwrap_or(&[])
+            .iter()
+            .map(|field| field.name.clone())
+            .collect();
         Some(PublishedEvent {
             key,
             name: written.to_string(),
             type_name,
+            fields,
         })
     }
 }

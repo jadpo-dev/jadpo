@@ -33,11 +33,18 @@ jadpo-graph.workspace = true
 # `jadpo dev` serves its fakes in front of the drivers (chunk 8.1e).
 jadpo-host-native = { workspace = true, features = ["testing"] }
 jadpo-interp.workspace = true
+# `jadpo matter fabric new` makes a fabric's keys and certificates (area
+# 11, "Making a fabric"; chunk MT1).
+jadpo-matter.workspace = true
+# Wipes a pairing code typed at `jadpo matter pair`'s prompt once it is sent.
+zeroize.workspace = true
 # The fakes, recordings, crash points, the test authenticator and the
 # plan's dev and test section (chunk 8.1e), which `jadpo test` and `jadpo
 # dev` run with.
 jadpo-runtime = { workspace = true, features = ["testing"] }
 jadpo-std.workspace = true
+# Matter's types, for `jadpo help Matter.<Type>` (area 19; chunk MT4).
+jadpo-std-data.workspace = true
 jadpo-lsp.workspace = true
 jadpo-plan.workspace = true
 # The registry's protocol, log and archives, for the registry commands
@@ -91,9 +98,14 @@ jadpo-host-native = { workspace = true, features = ["test-outbound"] }
 # in by a deployable and a Worker under test (chunk Q8).
 # And the Kafka double a topic is received from and published to (chunk
 # L2g).
-jadpo-drivers = { workspace = true, features = ["redis-testing", "kafka-testing"] }
+jadpo-drivers = { workspace = true, features = ["redis-testing", "kafka-testing", "websocket-testing", "mqtt-testing"] }
 regex.workspace = true
 tokio = { workspace = true, features = ["net"] }
+# A parser of Matter's certificates written apart from rs-matter, which
+# checks the chain `jadpo matter fabric new` writes (chunk MT1), and the
+# Base64url its setting is read with.
+matter-cert.workspace = true
+base64ct.workspace = true
 
 [lints]
 workspace = true

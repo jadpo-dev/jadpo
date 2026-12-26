@@ -37,9 +37,9 @@ pub use lock::{
     write_pinned_lock,
 };
 pub use places::{
-    Folder, Location, Ownership, PACKAGE_INDEX, PACKAGES, PROVIDER_FILE, PROVIDERS, PackageHome,
-    Place, RootFile, Stray, is_package_data, is_version_label, locate, name_words, package_at,
-    to_snake, to_upper_camel,
+    Folder, Location, MATTER_ROOT, Ownership, PACKAGE_INDEX, PACKAGES, PROVIDER_FILE, PROVIDERS,
+    PackageHome, Place, RootFile, Stray, is_builtin, is_package_data, is_version_label, locate,
+    matter_at, name_words, package_at, to_snake, to_upper_camel,
 };
 pub use table::{Contested, Symbol, Symbols, contested, domain_scope, identity_name, symbols};
 pub use texts::source_texts;

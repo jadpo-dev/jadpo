@@ -591,6 +591,13 @@ pub enum Callee {
         connection: String,
         op: jadpo_std::files::FilesOp,
     },
+    /// `home.devices.pair`, `get`, `list` or `remove` in an action (area
+    /// 11, "Pairing Matter devices"; chunk MT3): an outside call on the
+    /// Matter connection named.
+    Matter {
+        connection: String,
+        op: jadpo_std::matter::DevicesOp,
+    },
     /// `connection.resource.operation(input)` in an action (area 11,
     /// "Calling"; chunk 7.2c): an outside call of a provider package's
     /// operation through the connection named, `bookings.create`. In a
@@ -645,6 +652,31 @@ pub enum Callee {
     /// `clock.advance(duration)` in a test (area 13, "Controlling time"):
     /// the test's clock moved on.
     AdvanceClock,
+    /// `socket.send(message)` on a route test's socket (area 7, "Sockets
+    /// in a route test"; chunk WS1): its two values the `TestSocket` and
+    /// the message, answered as the socket's route answers a message.
+    SocketSend,
+    /// `socket.close()` on a route test's socket: its one value the
+    /// `TestSocket`, closed as its client would close it, with 1000, its
+    /// route's `closed:` run.
+    SocketClose,
+    /// `socket.received` on a route test's socket (area 7, "Sockets in a
+    /// route test"; chunk WS2): its one value the `TestSocket`, giving
+    /// every message of its channel it heard so far, in order.
+    SocketReceived,
+    /// `<Channel>.send(key, message)` (area 12, "Sending to a channel";
+    /// chunk WS2), by the channel's type: its values the key, for a
+    /// channel with one, then the message, sent once the action commits.
+    ChannelSend {
+        channel: Key,
+    },
+    /// `assert sent <Channel>(key)` in a test (area 12, "Channels in
+    /// tests"): whether an action that committed so far sent to the
+    /// channel at that key, its values the key, for a channel with one,
+    /// then the message it is compared with, when it is.
+    ChannelSent {
+        channel: Key,
+    },
     /// `schedule.run()` in a test (area 13, "Kinds of test"; chunk 6.2c):
     /// the schedule run once at the test's clock, its action called with
     /// nothing as the system with no tenant.
@@ -761,6 +793,7 @@ impl Callee {
             | Callee::Variant(key) => Some(key),
             Callee::Entity { entity, .. } | Callee::Webhooks { entity, .. } => Some(entity),
             Callee::Schedule { schedule, .. } => Some(schedule),
+            Callee::ChannelSend { channel } | Callee::ChannelSent { channel } => Some(channel),
             Callee::PackageAction { action, .. } => Some(action),
             Callee::Std(_)
             | Callee::Construct(_)
@@ -768,12 +801,16 @@ impl Callee {
             | Callee::Session(_)
             | Callee::Batch(_)
             | Callee::Files { .. }
+            | Callee::Matter { .. }
             | Callee::Provider { .. }
             | Callee::Pdf { .. }
             | Callee::Fake { .. }
             | Callee::GrantDisconnect { .. }
             | Callee::FakeGrant { .. }
             | Callee::AdvanceClock
+            | Callee::SocketSend
+            | Callee::SocketClose
+            | Callee::SocketReceived
             | Callee::Translation(_)
             | Callee::Prompt(_)
             | Callee::Generate { .. }

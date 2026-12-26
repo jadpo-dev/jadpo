@@ -2183,6 +2183,121 @@ pub static COMMANDS: &[Command] = &[
         run: commands::services,
     },
     Command {
+        name: "matter",
+        synonyms: &[],
+        group: "Production",
+        summary: "Make the Matter fabric and pair devices",
+        description: "Makes and shows the fabric of the app's Matter connection, and pairs, lists and \
+                      removes its devices (External services, \"Matter devices\"). `fabric new \
+                      <setting> --root-key <file>` makes its keys on this machine, with no network: \
+                      the setting goes to `.env.local`, or with `--stdout` into a pipe, and the root \
+                      key to its own file, readable by you only and never written over. \
+                      `--vendor-id` gives your company's vendor ID. The rest ask the running app, \
+                      `jadpo dev` or with `--deployable` a native deployable on this machine: `fabric \
+                      show` for the fabric's id, vendor, root fingerprint, next node id and devices, \
+                      never a key; `pair` pairs a device on the network from the code it shows, typed \
+                      at a hidden prompt, `--label` naming it; `devices` lists the fabric's devices \
+                      and `devices show <device>` one's endpoints and clusters; `remove <device>` \
+                      tells a device to forget the fabric, and `--forget` deletes the record of one \
+                      that can't be reached, which asks first unless `--yes`.",
+        arguments: &[
+            Argument {
+                name: "command",
+                description: "What to do: fabric, devices, pair, remove, share, log or simulate",
+                required: true,
+                values: Values::Fixed(crate::matter::COMMANDS),
+            },
+            Argument {
+                name: "action",
+                description: "For fabric: new, rotate or show; for devices: list or show; for remove: the device",
+                required: false,
+                values: Values::Id,
+            },
+            Argument {
+                name: "setting",
+                description: "For fabric new: the Matter.Fabric setting to write; for devices show: the device",
+                required: false,
+                values: Values::Id,
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--root-key",
+                value: Some("file"),
+                description: "Write the fabric's root key to this new file",
+                values: &[],
+            },
+            Flag {
+                name: "--vendor-id",
+                value: Some("id"),
+                description: "Your company's vendor ID, in place of 0xFFF1",
+                values: &[],
+            },
+            Flag {
+                name: "--stdout",
+                value: None,
+                description: "Write the setting to a pipe, not .env.local",
+                values: &[],
+            },
+            Flag {
+                name: "--deployable",
+                value: Some("name"),
+                description: "Ask this deployable running here",
+                values: &[],
+            },
+            Flag {
+                name: "--label",
+                value: Some("label"),
+                description: "For pair: a label of up to 32 characters",
+                values: &[],
+            },
+            Flag {
+                name: "--forget",
+                value: None,
+                description: "For remove: forget an unreachable device",
+                values: &[],
+            },
+            Flag {
+                name: "--yes",
+                value: None,
+                description: "For remove --forget: don't ask first",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Make a fabric's keys, keeping the root key apart",
+                command: "jadpo matter fabric new home_fabric --root-key ~/keys/home-fabric-root.pem",
+            },
+            Example {
+                description: "Show the fabric the running app holds",
+                command: "jadpo matter fabric show",
+            },
+            Example {
+                description: "Pair a device on the network, typing the code it shows",
+                command: "jadpo matter pair --label \"Hall light\"",
+            },
+            Example {
+                description: "List the fabric's devices",
+                command: "jadpo matter devices",
+            },
+            Example {
+                description: "Take a device off the fabric",
+                command: "jadpo matter remove 4c1e77a0",
+            },
+        ],
+        arguments_rule: &rule::CLI_MATTER_ARGUMENTS,
+        raises: &[
+            &rule::CLI_CONFIG_GENERATE_REFUSED,
+            &rule::MATTER_REMOVE_UNREACHABLE,
+            &rule::MATTER_UNAVAILABLE,
+            &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
+            &rule::TOOLCHAIN_NOT_BUILT_YET,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::matter,
+    },
+    Command {
         name: "deliveries",
         synonyms: &["delivery"],
         group: "Production",

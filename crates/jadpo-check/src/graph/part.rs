@@ -488,10 +488,25 @@ impl Part<'_> {
                 deadline_ms: route.deadline_ms,
             };
             self.out.nodes.push(node);
-            if let Some(callee) = declaration_key(self.lookup, &route.run.name) {
+            // Its `run:`, and a socket's `opened:` and `closed:`.
+            for run in route.runs() {
+                if let Some(callee) = declaration_key(self.lookup, &run.name) {
+                    self.out
+                        .edges
+                        .push((route.key.clone(), EdgeKind::Runs, callee));
+                }
+            }
+            // The channel a socket hears (chunk WS2).
+            if let Some(subscribe) = &route.subscribe
+                && let Some(channel) = declaration_key(self.lookup, &subscribe.channel)
+            {
+                let heard = self
+                    .lookup
+                    .registry()
+                    .key(Kind::Channel, channel.name(), None);
                 self.out
                     .edges
-                    .push((route.key.clone(), EdgeKind::Runs, callee));
+                    .push((route.key.clone(), EdgeKind::Subscribes, heard));
             }
             // The query it answers with once its work settles (chunk 6.3).
             if let Some(settle) = &route.settle
@@ -509,8 +524,8 @@ impl Part<'_> {
             for (_, ty) in route.params() {
                 uses.extend(type_ref(self.lookup, ty).keys().into_iter().cloned());
             }
-            // The flags its `run:` passes on (area 16).
-            for arg in &route.run.args {
+            // The flags what it runs is passed (area 16).
+            for arg in route.runs().flat_map(|run| &run.args) {
                 if let crate::routes::ArgRoot::Flag(name) = &arg.root {
                     uses.insert(self.lookup.registry().key(Kind::Flag, name, None));
                 }
@@ -807,6 +822,7 @@ impl Part<'_> {
                 }
                 jadpo_graph::body::Callee::PackageAction { connection, .. }
                 | jadpo_graph::body::Callee::Files { connection, .. }
+                | jadpo_graph::body::Callee::Matter { connection, .. }
                 | jadpo_graph::body::Callee::Pdf { connection } => {
                     connections.insert(connection.clone());
                 }
@@ -849,6 +865,17 @@ impl Part<'_> {
         self.edges(key, EdgeKind::Reads, reads);
         self.edges(key, EdgeKind::Writes, writes);
         self.edges(key, EdgeKind::Emits, emits);
+        // The channels it sends to (area 12; chunk WS2).
+        let sends: BTreeSet<Key> = body
+            .calls()
+            .filter_map(|(_, callee)| match callee {
+                jadpo_graph::body::Callee::ChannelSend { channel } => {
+                    Some(registry.key(Kind::Channel, channel.name(), None))
+                }
+                _ => None,
+            })
+            .collect();
+        self.edges(key, EdgeKind::Sends, sends);
         if let Some((_, set)) = &checked.set {
             let raises: BTreeSet<Key> = set
                 .failures
@@ -908,6 +935,7 @@ impl Part<'_> {
             }
             Some(Def::Fields { base, .. }) => fields_base(*base),
             Some(Def::Enum { .. }) => Base::Enum,
+            Some(Def::Channel) => Base::Channel,
             _ => match written_base.as_str() {
                 "Object" => Base::Object,
                 "Enum" => Base::Enum,
@@ -1413,9 +1441,13 @@ impl Part<'_> {
     ) -> Option<jadpo_graph::FieldCoding> {
         self.ownership.package()?;
         match def.coding.as_ref()? {
-            crate::types::WrittenCoding::Encoding(name) => {
-                jadpo_std::provider::WireEncoding::from_name(name)
-                    .map(|_| jadpo_graph::FieldCoding::Encoding(name.clone()))
+            crate::types::WrittenCoding::Encoding { name, unit } => {
+                jadpo_std::provider::WireEncoding::from_name(name).map(|_| {
+                    jadpo_graph::FieldCoding::Encoding {
+                        name: name.clone(),
+                        unit: unit.as_ref().map(|(_, unit)| unit.clone()),
+                    }
+                })
             }
             // Its parts in the standard type's own order, once checked to
             // be all of them (chunk 7.2e).

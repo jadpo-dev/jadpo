@@ -379,6 +379,7 @@ pub fn run(
             | Op::TemporalAddMonths
             | Op::TemporalAddYears
             | Op::TemporalBetween
+            | Op::TemporalBucket
             | Op::TemporalDate
             | Op::TemporalDay
             | Op::TemporalDayBounds
@@ -829,6 +830,9 @@ fn run_temporal(op: Op, args: &[Value]) -> Result<Value, Fault> {
         }
         (Op::TemporalBetween, [Value::Instant(start), Value::Instant(end)]) => {
             temporal::between(*start, *end).map(Value::Duration)
+        }
+        (Op::TemporalBucket, [Value::Instant(at), Value::Duration(every)]) => {
+            temporal::bucket(*at, *every).map(Value::Instant)
         }
         (Op::TemporalDate, [value]) => temporal::local_date(zoned(value)?).map(Value::Date),
         (Op::TemporalDay, [value]) => part(value, 2),
@@ -1323,6 +1327,7 @@ mod tests {
                     vec![zoned.clone(), Value::Int(1), Value::None, Value::None]
                 }
                 Op::TemporalBetween => vec![Value::Instant(0), Value::Instant(1000)],
+                Op::TemporalBucket => vec![Value::Instant(5_400_000), Value::Duration(3_600_000)],
                 Op::TemporalPeriodBetween => vec![date.clone(), date.clone()],
                 Op::TemporalOccurrences => vec![
                     Value::text(

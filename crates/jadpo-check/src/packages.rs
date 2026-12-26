@@ -205,7 +205,11 @@ fn packages(db: &dyn Db, project: Project) -> BTreeMap<String, Package> {
     // A resource the app doesn't call into yet is still the package's
     // (chunk 7.1c2), though it isn't compiled.
     for &file in project.files(db).iter().chain(project.lazy(db)) {
-        if let Ownership::Package(home) = &location(db, project, file).ownership {
+        // The built-in `Matter` package is Jadpo's, never installed
+        // (area 19, "Matter types").
+        if let Ownership::Package(home) = &location(db, project, file).ownership
+            && !home.builtin
+        {
             out.entry(home.folder.clone())
                 .or_insert_with(|| Package {
                     home: home.clone(),

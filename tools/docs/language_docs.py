@@ -18,9 +18,12 @@ A `check` project that declares tests is also run (docs/compiler-runtime.md
 `expect=test.<code>`, the project must check cleanly and exactly one test
 must fail with that code, and the ```text output block after it holds
 `jadpo test`'s exact plain output. Both run with `--seed 1`, so the order
-and the rerun commands are the same every time. `--export-corpus` writes
-each such project and its `jadpo test --json` document to
-build/spec-corpus/<page>/<project>/ for the differential run.
+and the rerun commands are the same every time. A project whose tests stop
+on `migration.extension_missing` for TimescaleDB, which a machine's own
+PostgreSQL may lack, is reported as skipped, except under CI, whose server
+has it. `--export-corpus` writes each such project and its `jadpo test
+--json` document to build/spec-corpus/<page>/<project>/ for the
+differential run.
 
 Every other ```jadpo block is a `fragment`, shown and not compiled: code
 the compiler doesn't check yet. A block that is neither fails the check.
@@ -160,6 +163,11 @@ COMMAND_AREA = 14
 # a project with migrations is checked and formatted, and its `jadpo test`
 # run is reported as skipped.
 SKIP_POSTGRES = os.environ.get('JADPO_SKIP_POSTGRES') == '1'
+# Extensions a machine's own PostgreSQL may lack, so a project needing one
+# has its `jadpo test` reported as skipped there, and fails under CI, whose
+# server has each (tools/fixtures/postgres/Dockerfile): a time-series
+# entity's TimescaleDB, which the server must also preload.
+OPTIONAL_EXTENSIONS = ('timescaledb',)
 # Seconds rendering one page may take; each takes well under one.
 RENDER_LIMIT = 10
 # Seconds a ```sh run block's commands may take; each takes well under one.
@@ -387,6 +395,9 @@ class Page:
         self.skipped = []
         # ```sh run database blocks not run under JADPO_SKIP_POSTGRES.
         self.skipped_runs = []
+        # Projects whose tests weren't run, since the server lacks an
+        # extension in OPTIONAL_EXTENSIONS.
+        self.skipped_extension = []
 
     def collect_blocks(self):
         lines = self.body.splitlines()
@@ -647,6 +658,13 @@ class Page:
             self.problems.append(f'{name}: jadpo test exits {test_code} but --json exits {test_json_code}')
         tests = (document.get('data') or {}).get('tests') or []
         codes = [t['failure']['code'] for t in tests if t.get('outcome') == 'failed']
+        stopped = document.get('diagnostics') or []
+        if (not tests and not os.environ.get('CI') and len(stopped) == 1
+                and stopped[0].get('rule') == 'migration.extension_missing'
+                and any(f'`{extension}`' in stopped[0].get('message', '') for extension in OPTIONAL_EXTENSIONS)):
+            self.skipped_extension.append(name)
+            self.results[name] = {'expected': expected, 'ok': ok, 'output': '', 'rules': [], 'check': True}
+            return
         if expected == 'pass':
             if test_json_code != 0 or codes or not tests:
                 ok = False
@@ -1790,9 +1808,10 @@ CITED_AREA = re.compile(r'\(area (\d+)')
 
 def type_id(name):
     """A standard type's page ID: `type-` and its name in kebab case,
-    `type-uk-sort-code` for `UkSortCode`."""
+    `type-uk-sort-code` for `UkSortCode`, and a dot a word's end,
+    `type-matter-setup-code` for `Matter.SetupCode`."""
     words = re.sub(r'(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])', '-', name)
-    return TYPE_PREFIX + words.lower()
+    return TYPE_PREFIX + words.replace('.', '-').lower()
 
 
 def type_page_links(markdown):
@@ -3354,6 +3373,10 @@ def main():
         if skipped:
             print(f'skipped: {len(skipped)} command example(s) that need PostgreSQL '
                   f'(JADPO_SKIP_POSTGRES is set): {", ".join(skipped)}')
+        skipped = [f'{page.path.name} {name}' for page in everything for name in page.skipped_extension]
+        if skipped:
+            print(f'skipped: jadpo test for {len(skipped)} project(s) whose PostgreSQL lacks '
+                  f'{" or ".join(OPTIONAL_EXTENSIONS)}, which CI\'s has: {", ".join(skipped)}')
         if args.export_corpus:
             export_corpus(corpus)
     if args.bundle:

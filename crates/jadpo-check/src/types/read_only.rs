@@ -17,6 +17,8 @@
 //!   a query, `sessions.tokens`, `<Service>.keys` and `batches.status` read.
 //! - **An emit** is `emit` of an email. An event is kept beside the
 //!   action, as a model's budget is.
+//! - **A send to a channel**, since a message can make a device act
+//!   (area 12, "Sending to a channel"; chunk WS2).
 //! - **A changing call** is what [`super::steps`] says: a provider
 //!   operation with `changes: true`, idempotent or not, and a store's `put`.
 //!   A provider operation with `changes: false`, a store's `read` and the
@@ -57,6 +59,10 @@ pub enum Change {
     /// A changing call, as written where it is made:
     /// `couriers.bookings.create`.
     Calls(String),
+    /// A send to a channel, as written: `LampCommands.send` (area 12,
+    /// "Sending to a channel"; chunk WS2). A message can make a device
+    /// act, and a read mustn't.
+    Sends(String),
     /// A call of an action no body was found for, so nothing is proved.
     Unread(String),
 }
@@ -68,6 +74,7 @@ impl Change {
             Change::Writes(what) => format!("writes with `{what}`"),
             Change::Emits(what) => format!("emits `{what}`"),
             Change::Calls(what) => format!("makes the changing call `{what}`"),
+            Change::Sends(what) => format!("sends to a channel with `{what}`"),
             Change::Unread(what) => format!("calls `{what}`, which can't be read"),
         }
     }
@@ -78,6 +85,7 @@ impl Change {
             Change::Writes(what)
             | Change::Emits(what)
             | Change::Calls(what)
+            | Change::Sends(what)
             | Change::Unread(what) => what,
         }
     }
@@ -130,6 +138,13 @@ fn change_of(
         ));
     }
     let name = || names.name(body, id);
+    if let Node::Expr(jadpo_graph::body::Expr::Call {
+        callee: jadpo_graph::body::Callee::ChannelSend { .. },
+        ..
+    }) = node
+    {
+        return Some((Change::Sends(name()), names.span(body, id)));
+    }
     match does(node) {
         Does::Writes | Does::Attaches => Some((Change::Writes(name()), names.span(body, id))),
         Does::Calls if !calls.reads(node, package) => {
@@ -228,25 +243,38 @@ pub fn read_only_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diag
             continue;
         };
         for route in &group.routes {
-            if route.method != HttpMethod::Get || route.run.query || route.run.generated.is_some() {
+            let Some(run) = &route.run else {
+                continue;
+            };
+            if route.method != HttpMethod::Get
+                || route.socket
+                || run.query
+                || run.generated.is_some()
+            {
                 continue;
             }
             let label = route.label();
             let Some((_, span)) = read.run_spans.iter().find(|(known, _)| *known == label) else {
                 continue;
             };
-            let why = match crate::graph::declaration_key(&lookup, &route.run.name) {
+            let why = match crate::graph::declaration_key(&lookup, &run.name) {
                 Some(key) => not_read_only(db, project, &key),
                 // Nothing to read, so nothing is proved.
                 None => Some(NotReadOnly {
-                    change: Change::Unread(route.run.name.clone()),
+                    change: Change::Unread(run.name.clone()),
                     at: span.clone(),
                     through: Vec::new(),
                 }),
             };
             if let Some(why) = why {
                 let at = where_written(db, project, &why.at, file.path(db));
-                out.push(problem(&label, route, &why, at.as_deref(), span.clone()));
+                out.push(problem(
+                    (&label, &route.path()),
+                    &run.name,
+                    &why,
+                    at.as_deref(),
+                    span.clone(),
+                ));
             }
         }
     }
@@ -276,13 +304,12 @@ fn where_written(db: &dyn Db, project: Project, at: &Span, here: &str) -> Option
 /// The message for `route`, whose action `why` says isn't read-only; `at`
 /// where, when that is in another file.
 fn problem(
-    label: &str,
-    route: &crate::routes::RouteModel,
+    (label, path): (&str, &str),
+    action: &str,
     why: &NotReadOnly,
     at: Option<&str>,
     span: Span,
 ) -> Diagnostic {
-    let action = &route.run.name;
     let mut does = why.change.describe();
     if let Some(at) = at {
         does.push_str(&format!(" at `{at}`"));
@@ -309,8 +336,7 @@ fn problem(
             "A `GET` is safe to repeat, so it runs a named query, or an action the graph proves writes nothing, emits no email and makes no changing call; {chain} {does}."
         ))
         .next(format!(
-            "Answer `{}` with another method, or leave `{}` out of what `{action}` does",
-            route.path(),
+            "Answer `{path}` with another method, or leave `{}` out of what `{action}` does",
             why.change.written()
         ))
 }

@@ -7,7 +7,7 @@ resolver = "3"
 # tools/verify.py, which builds the shared and runtime crates for wasm32. A
 # crate listed before it exists takes its place when it is created.
 [workspace.metadata.layers]
-shared = ["jadpo-std"]
+shared = ["jadpo-std", "jadpo-std-data"]
 compiler = [
     "jadpo-diag",
     "jadpo-syntax",
@@ -26,6 +26,7 @@ runtime = [
     "jadpo-drivers",
     "jadpo-host-native",
     "jadpo-host-workers",
+    "jadpo-matter",
 ]
 tooling = [
     "jadpo-term",
@@ -43,7 +44,7 @@ tooling = [
 # jadpo-host-workers is built for wasm32 there, and natively too, where
 # its bindings to Workers' JavaScript compile but are never called.
 [workspace.metadata.targets]
-native_only = ["jadpo-host-native"]
+native_only = ["jadpo-host-native", "jadpo-matter"]
 
 [workspace.package]
 version = "0.9.0"
@@ -65,6 +66,7 @@ jadpo-runtime = { path = "crates/jadpo-runtime" }
 jadpo-interp = { path = "crates/jadpo-interp" }
 jadpo-plan = { path = "crates/jadpo-plan" }
 jadpo-std = { path = "crates/jadpo-std" }
+jadpo-std-data = { path = "crates/jadpo-std-data" }
 jadpo-graph = { path = "crates/jadpo-graph" }
 jadpo-sql = { path = "crates/jadpo-sql" }
 jadpo-lsp = { path = "crates/jadpo-lsp" }
@@ -76,6 +78,7 @@ jadpo-codegen = { path = "crates/jadpo-codegen" }
 jadpo-cldr = { path = "crates/jadpo-cldr" }
 jadpo-registry = { path = "crates/jadpo-registry" }
 jadpo-verifier = { path = "crates/jadpo-verifier" }
+jadpo-matter = { path = "crates/jadpo-matter" }
 rowan = "=0.16.1"
 ungrammar = "=1.16.1"
 serde_json = "1"
@@ -329,6 +332,78 @@ sigstore-trust-root = { version = "=0.15.1", default-features = false }
 sigstore-crypto = { version = "=0.15.1", default-features = false }
 sigstore-types = { version = "=0.15.1", default-features = false }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+# The Matter controller (area 11, "Matter devices"; jadpo-matter only,
+# chunk MT1 on): the CSA's own Rust stack, project-chip/rs-matter,
+# Apache-2.0, every crate of it pinned to one release, 0.5.1, which
+# follows Matter 1.6. It is wrapped behind Jadpo's own types in a
+# native-only crate so it can be replaced. MT1 takes its certificate
+# encoding (`rs-matter-cert`: the Matter TLV form of the fabric's root,
+# intermediate and operational certificates, signed over their X.509
+# form) and its RustCrypto back end (`rs-matter-crypto`, over the `p256`
+# and `sha2` above); no OpenSSL or mbedTLS. Default features off, so no
+# Bluetooth (BlueZ) or D-Bus is linked.
+rs-matter-cert = { version = "=0.5.1", default-features = false, features = ["std", "log"] }
+rs-matter-crypto = { version = "=0.5.1", default-features = false, features = ["std", "rustcrypto", "log"] }
+rs-matter-tlv = { version = "=0.5.1", default-features = false, features = ["std", "log"] }
+rs-matter-utils = { version = "=0.5.1", default-features = false, features = ["std", "log"] }
+# The controller itself (chunk MT3) and the test rig's virtual devices:
+# rs-matter whole, through its umbrella crate, so the controller names its
+# node, transport, secure channel, commissioner's certificate maker,
+# cluster clients and onboarding payloads by the paths rs-matter's own
+# examples use. The controller drives the commissioning one step at a
+# time, so Jadpo's own attestation check and its device record come
+# between rs-matter's steps; it runs no device side, though the crate
+# carries one. Its cluster code is generated as it builds, by
+# rs-matter-codegen, whose error reports (miette) wrap text with textwrap:
+# the lock keeps textwrap at 0.16.2, whose line breaking is the
+# `unicode-linebreak` crate's, since from 0.16.3 it is ICU4X's segmenter,
+# whose data a deployable's build doesn't carry (`ICU4X_DATA_DIR`, the
+# locale data of jadpo-cldr), so a native deployable wouldn't build.
+# crates/jadpo-cli/tests/matter_devices.rs builds one.
+rs-matter = { version = "=0.5.1", default-features = false, features = ["os", "rustcrypto", "log", "async-io"] }
+# What rs-matter's std transport runs on (jadpo-matter only): async-io's
+# sockets and reactor, futures-lite's `block_on` on the controller's own
+# thread, embassy-time's std clock with a generic timer queue (rs-matter's
+# timers), and socket2 for the dual-stack UDP socket.
+async-io = { version = "=2.7.0", default-features = false }
+futures-lite = { version = "=2.7.0", default-features = false, features = ["std"] }
+embassy-time = { version = "=0.5.2", default-features = false, features = ["std"] }
+embassy-time-queue-utils = { version = "=0.3.2", default-features = false, features = ["generic-queue-64"] }
+async-channel = { version = "=2.5.0", default-features = false, features = ["std"] }
+if-addrs = { version = "=0.16.0", default-features = false }
+socket2 = { version = "=0.6.5", default-features = false }
+# rs-matter's own log lines, which the controller passes to the server's
+# log (jadpo-matter only).
+log = { version = "=0.4.34", default-features = false }
+# The virtual devices' own state, made once a process (dev-dependency).
+static_cell = { version = "=2.1.1", default-features = false }
+# The generator rs-matter-crypto's back end draws from (jadpo-matter only):
+# rand_core 0.10's traits, which `getrandom`'s `sys_rng` gives the
+# operating system's generator through.
+rand_core = { version = "=0.10.1", default-features = false }
+# Wipes each copy of a fabric's private keys and group key when it is
+# dropped (jadpo-matter only): RustCrypto's, already in the lock under the
+# ciphers above.
+zeroize = { version = "=1.9.1", default-features = false, features = ["alloc"] }
+# The fabric setting's text (jadpo-matter only): RustCrypto's
+# constant-time Base64url, already in the lock under the PEM readers, so
+# decoding the keys a setting holds takes the same time whatever they are.
+base64ct = { version = "=1.8.3", default-features = false, features = ["alloc"] }
+# An independent reader of Matter's certificate format (jadpo-matter's
+# tests only, a dev-dependency): phunapps/matter-rust's `matter-cert`,
+# Apache-2.0, a second implementation that parses Matter TLV
+# certificates and validates a chain, written without rs-matter, so the
+# fabric `jadpo matter fabric new` makes is checked by code Jadpo's
+# generator doesn't share.
+matter-cert = { version = "=0.3.2", default-features = false }
+# The X.509 certificates and revocation lists of device attestation
+# (jadpo-matter only, chunk MT2): RustCrypto's `x509-cert`, Apache-2.0 or
+# MIT, over the strict DER reader `der`, already in the lock under the
+# Sigstore verifier. rs-matter-cert reads each certificate's Matter
+# profile; this reads the signed bytes, serial numbers and names its
+# checks need and a revocation list whole, so each signature is checked
+# over exactly the bytes signed. No default features: no PEM.
+x509-cert = { version = "=0.2.5", default-features = false }
 # TLS for the native host (jadpo-host-native only; chunk 8.1b): the one
 # stack every connection a deployable makes is secured with, rustls, so no
 # OpenSSL on the request path. Its cryptography is aws-lc-rs (AWS-LC, the
@@ -407,6 +482,32 @@ todo = "deny"
 opt-level = 3
 
 [profile.dev.package.blake2]
+opt-level = 3
+
+# A Matter pairing's PASE and CASE sessions are P-256 and SHA-256 work
+# (PBKDF2, SPAKE2+, ECDH and ECDSA), on both the controller's side and a
+# virtual device's, which unoptimised take seconds a step and, with the
+# gate's other tests running, can outlast a step's wait, so those crates
+# are optimised in test builds too (chunk MT3).
+[profile.dev.package.p256]
+opt-level = 3
+
+[profile.dev.package.primeorder]
+opt-level = 3
+
+[profile.dev.package.elliptic-curve]
+opt-level = 3
+
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
 opt-level = 3
 
 # A Workers deployable's module is bound by wasm-bindgen's library and its

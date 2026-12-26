@@ -58,7 +58,7 @@ use jadpo_term::{Block, Cell, Fact, Json, Outcome, Screen, Symbol, Table, Token}
 use crate::database::Address;
 use crate::migrate::Where;
 use crate::run::{Call, Reply, quoted};
-use crate::schedules::{clock, now, plural, tick_every, unreadable, url_of};
+use crate::schedules::{clock, now, plural, unreadable, url_of};
 
 /// What `jadpo deliveries` does besides listing.
 pub const ACTIONS: &[crate::table::Value] = &[
@@ -469,17 +469,9 @@ impl Project {
         }
     }
 
+    /// How often the app ticks ([`crate::schedules::tick_period`]).
     fn period(&self) -> u64 {
-        let declared: Vec<Declared> = self
-            .schedules
-            .iter()
-            .map(|s| Declared {
-                key: s.key.as_str().to_string(),
-                name: s.name.clone(),
-                every_ms: s.every_ms,
-            })
-            .collect();
-        tick_every(&declared)
+        crate::schedules::tick_period(&self.loaded)
     }
 }
 

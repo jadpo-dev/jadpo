@@ -341,6 +341,7 @@ topics = [
   "computed-backfills",
   "seeds",
   "entities-in-redis",
+  "time-series-entities",
   "where-things-live",
 ]
 details = [
@@ -449,6 +450,9 @@ topics = [
   "time-limits",
   "waiting-for-follow-on-work",
   "streaming-a-model-s-answer",
+  "websockets",
+  "websocket-route-tests",
+  "channels",
   "how-failures-reach-the-client",
   "idempotent-writes",
   "generated-routes",
@@ -784,6 +788,7 @@ topics = [
   "connecting-in-app-jadpo",
   "calling",
   "decoding",
+  "quantities-and-money-sent-as-bare-numbers",
   "a-providers-failures",
   "several-changing-provider-calls",
   "packages-from-other-jadpo-apps",
@@ -805,12 +810,28 @@ topics = [
   "receiving-from-outside",
   "the-cloudflare-queues-driver",
   "the-kafka-driver",
+  "the-websocket-driver",
+  "the-mqtt-driver",
 ]
 details = [
   "how-webhooks-are-received",
   "webhook-replies-handshakes-and-further-signature-schemes",
   "how-queues-are-received",
+  "how-the-mqtt-driver-holds-its-session",
   "how-polls-and-max-concurrent-run",
+]
+
+[[group.page]]
+title = "Matter devices and Thread"
+topics = [
+  "matter-devices",
+  "pairing-matter-devices",
+  "controlling-matter-devices",
+  "thread-networks",
+  "matter-types",
+]
+details = [
+  "how-the-matter-controller-works",
 ]
 
 [[group.page]]
@@ -1019,6 +1040,11 @@ title = "Commands for services run beside the app"
 commands = ["services"]
 
 [[group.page.section]]
+id = "commands-for-matter-devices-and-thread"
+title = "Commands for Matter devices and Thread"
+commands = ["matter"]
+
+[[group.page.section]]
 id = "commands-for-debugging-editors-and-help"
 title = "Commands for debugging, editors and help"
 commands = ["why", "watch", "lsp", "help", "completions", "version", "toolchain"]
@@ -1133,6 +1159,43 @@ topics = [
 
 # A topic whose rows are its own: wholly unbuilt, or a different story from its page.
 [topic_status]
+websockets = [
+  "07-http: WebSocket routes",
+  "07-http: WebSockets on Workers",
+  "07-http: Typed sockets in the TypeScript client",
+]
+websocket-route-tests = ["07-http: WebSocket routes", "12-jobs-and-events: Channels"]
+channels = ["12-jobs-and-events: Channels"]
+the-websocket-driver = ["11-integrations: The WebSocket driver"]
+the-mqtt-driver = ["11-integrations: The MQTT driver"]
+how-the-mqtt-driver-holds-its-session = ["11-integrations: The MQTT driver"]
+counts-sums-and-groups = ["06-reads-and-writes: Everything else on this page", "06-reads-and-writes: Time buckets of an instant"]
+retention = ["15-personal-data: `retention:` on a field or an entity", "15-personal-data: Retention on a time-series entity"]
+action-permissions = ["09-policy: Grants, user fields", "09-policy: Who may subscribe to a channel", "09-policy: Commands to a Matter device"]
+events-from-outside = ["12-jobs-and-events: Everything else on this page", "12-jobs-and-events: Events from Matter devices"]
+matter-devices = ["11-integrations: The Matter connection and its fabric", "11-integrations: Matter commands, reads and writes"]
+pairing-matter-devices = [
+  "11-integrations: Pairing and removing a Matter device on the network",
+  "11-integrations: Matter device attestation",
+  "11-integrations: Pairing a new Matter device over Bluetooth",
+  "11-integrations: Sharing a Matter device",
+]
+controlling-matter-devices = ["11-integrations: Matter commands, reads and writes", "11-integrations: Matter device reports"]
+thread-networks = [
+  "11-integrations: Thread through a border router on the network",
+  "11-integrations: A Thread radio of Jadpo's own",
+  "11-integrations: Jadpo as a Thread border router",
+]
+how-the-matter-controller-works = [
+  "11-integrations: The Matter connection and its fabric",
+  "11-integrations: Pairing and removing a Matter device on the network",
+  "11-integrations: Matter device attestation",
+  "11-integrations: Matter commands, reads and writes",
+  "11-integrations: Matter device reports",
+]
+matter-types = ["19-standard-library: Matter types"]
+commands-for-matter-devices-and-thread = ["14-tooling: `jadpo matter` and `jadpo thread`"]
+routes-signed-in-by-default = ["08-identity: Everything else on this page", "08-identity: A WebSocket stays signed in"]
 logging = ["04-failures: Logging"]
 entities-in-redis = ["05-data: Entities in Redis"]
 queries-on-entities-in-redis = ["06-reads-and-writes: Entities in Redis"]

@@ -202,6 +202,19 @@ OneTimeCode("287082")
 
 - It is text, so a leading zero is kept.
 
+# Matter.SetupCode
+
+A Matter device's pairing code: the 11 or 21 digits it or an app shows, or its QR code's text.
+
+Use it for the code a person types or scans to pair a device, and pass it straight to
+`home.devices.pair`. Spaces and dashes between the digits are fine.
+
+```jadpo
+Matter.SetupCode("3497-011-2332")
+```
+
+- It is never stored, logged, put in an event or shown.
+
 # ApiKey
 
 A key for an API: up to 512 characters with no spaces.

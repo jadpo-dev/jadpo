@@ -724,7 +724,7 @@ The encodings each release writes, as its release notes list them:
 | Encoding | Release | What it changed |
 |---|---|---|
 | 1 | 0.1.0 | The first: every standard type's forms as its golden file holds them |
-| 2 | the next | `Jwk` holds `key_ops`, sent as RFC 7517's member and stored in a `text[]` column of its own; encoding 1's `Jwk` reads as `none` there; `PhoneKind` is new, written as its variant's name |
+| 2 | the next | `Jwk` holds `key_ops`, sent as RFC 7517's member and stored in a `text[]` column of its own; encoding 1's `Jwk` reads as `none` there; `PhoneKind` is new, written as its variant's name; `Matter.SetupCode` is new, a secret value written only redacted and never stored |
 
 - **What a golden file pins.** For each valid example of the type: its
   canonical text (`none` for a type with no single text form, or for a
@@ -1017,6 +1017,7 @@ names each release adds, as its release notes list them:
 |---|---|
 | 0.1.0 | `AbaRoutingNumber`, `Allergen`, `AltText`, `Angle`, `ApiKey`, `Area`, `AspectRatio`, `AudioCodec`, `BankAccount`, `Barcode`, `BasisPoints`, `BearerToken`, `Bearing`, `Bic`, `Bitrate`, `BloodGlucose`, `BloodPressure`, `BloodType`, `BookingReference`, `BoundingBox`, `CabinClass`, `CalendarDate`, `CalendarEvent`, `CalendarPeriod`, `CallingCode`, `CardBin`, `CardBrand`, `CardExpiry`, `Carrier`, `CefrLevel`, `Certificate`, `ChatMessage`, `ChatRole`, `Cidr`, `Circle`, `ClothingSize`, `ClothingSizeSystem`, `Colour`, `Concentration`, `ContainerImage`, `ContainerNumber`, `ContentRating`, `ContentRatingScheme`, `Continent`, `Cookie`, `Country`, `CountrySubdivision`, `Crs`, `Currency`, `Current`, `Cve`, `DataSize`, `DateRange`, `Digest`, `Dimensions`, `Discount`, `Doi`, `DomainName`, `DosageInstruction`, `Dose`, `DrivingLicenceNumber`, `Duration`, `Ean13`, `EastingNorthing`, `Email`, `EmailWithName`, `Embedding`, `Emoji`, `EncryptedValue`, `Energy`, `EpcRating`, `ExchangeRate`, `ExifOrientation`, `FamilyName`, `Feature`, `FeatureCollection`, `FileName`, `FilePath`, `FileType`, `FlightNumber`, `Fraction`, `FrameRate`, `Frequency`, `Geohash`, `Geometry`, `GitRef`, `GivenName`, `H3Cell`, `Hash`, `HeartRate`, `Hmac`, `Hostname`, `HsCode`, `Html`, `HttpHeaderName`, `HttpMethod`, `HttpStatus`, `IataAirline`, `IataAirport`, `Iban`, `IcaoAirport`, `Icd10Code`, `IdempotencyKey`, `IdentityDocument`, `IdentityDocumentKind`, `Illuminance`, `ImageDimensions`, `Imei`, `Incoterm`, `Insets`, `Instant`, `InstantRange`, `InterestRate`, `InterestRateBasis`, `InvoiceNumber`, `IpAddress`, `Isbn`, `Isin`, `IsoWeek`, `JsonPointer`, `Jurisdiction`, `Jwk`, `Jwt`, `JwtClaims`, `Language`, `Latitude`, `LawfulBasis`, `Lei`, `Length`, `LineString`, `LocalDateTime`, `LocalTime`, `Locale`, `LocalisedText`, `LogLevel`, `Longitude`, `LotNumber`, `MacAddress`, `MapTile`, `Markdown`, `MaskedCardNumber`, `Mass`, `ModelId`, `Money`, `Month`, `Mpan`, `Mprn`, `MultiLineString`, `MultiPoint`, `MultiPolygon`, `Nationality`, `NetworkPort`, `NhsNumber`, `OAuthScope`, `OidcClaims`, `OneTimeCode`, `OpeningHours`, `Orcid`, `PackageUrl`, `PaperSize`, `PassportNumber`, `Password`, `PasswordCheck`, `PasswordHash`, `PasswordPolicy`, `PaymentCardNumber`, `PaymentReference`, `Percentage`, `PersonName`, `PhoneExtension`, `PhoneNumber`, `Point`, `Polygon`, `PostalAddress`, `PostalCode`, `Power`, `Pressure`, `Price`, `ProblemDetails`, `PublicKey`, `PushToken`, `Quarter`, `Range`, `Rating`, `Ratio`, `Rect`, `RecurrenceRule`, `RegularExpression`, `RelativeUrl`, `RichText`, `RichTextBlock`, `RichTextMark`, `RichTextSpan`, `RouteOfAdministration`, `SecretText`, `SemanticVersion`, `SerialNumber`, `ShoeSize`, `ShoeSizeSystem`, `Sku`, `Slug`, `SnomedConcept`, `SoundLevel`, `SpanId`, `SpdxLicence`, `Speed`, `Sscc`, `SubtitleCue`, `TaxId`, `TaxRate`, `Temperature`, `TemperatureDifference`, `Tenure`, `TextDirection`, `Timecode`, `TokenCount`, `TokenUsage`, `TotpSecret`, `TraceId`, `TraceParent`, `TrackingNumber`, `UkAccountNumber`, `UkCompanyNumber`, `UkNationalInsuranceNumber`, `UkSortCode`, `UkUtr`, `Ulid`, `UnLocode`, `UnNumber`, `UnitPrice`, `UnitQuantity`, `UpcA`, `Uprn`, `Url`, `UrlPath`, `UsEin`, `UsSsn`, `UserAgent`, `Username`, `UtcOffset`, `UtmParameters`, `Uuid`, `VatNumber`, `Vector`, `VehicleRegistration`, `VersionRange`, `VideoCodec`, `VideoResolution`, `Vin`, `Voltage`, `Volume`, `WebAuthnCredential`, `WebOrigin`, `Weekday`, `WritingScript`, `Year`, `YearMonth`, `Zone`, `ZonedTime` |
 | 0.8.0 | `PhoneKind` |
+| 0.10.0 | `Matter.SetupCode` |
 
 The example of `type.standard_clash` is under [Errors](#errors). The
 editor's quick fix is titled "Swap for the standard ...". It is
@@ -1344,7 +1345,10 @@ hold.
   write `20 %`; anything else is `malformed`. On the wire it is that
   text, `"20%"`, rather than the fraction a `Decimal` would send, so no
   client reads 0.2 as 0.2%. A JSON number is the problem `type`, text
-  without `%` is `format`, and OpenAPI shows a string with its pattern.
+  without `%` is `format`, and OpenAPI shows a string with its pattern. A
+  provider that sends a bare number says which it means in its package's
+  `wire:`, `Wire.percent` for `85` or `Wire.decimal_fraction` for `0.85`
+  ([The built-in encodings](11-integrations.md#the-built-in-encodings-wire)).
 - **A percentage in storage** is one `numeric` column holding the
   fraction, 0.15 for 15%, at whatever places the value has.
 - **A percentage for people.** `text.format` is ICU4X's percent formatter
@@ -1541,7 +1545,8 @@ places:
 - **Aggregate queries.** An aggregate query
   ([Counts, sums and groups](06-reads-and-writes.md#counts-sums-and-groups))
   is always one statement. It writes its time buckets (`temporal.year`,
-  `temporal.month` and `temporal.day` of a date) and its averages
+  `temporal.month` and `temporal.day` of a date, and `temporal.bucket`
+  of an instant) and its averages
   (`decimal.divide`) with their SQL forms.
 - **Conditions.** A query's condition may compare an operation of a field
   that has a SQL form, with its other arguments written out, through an
@@ -3423,8 +3428,10 @@ Stripe sends it: `{"amount": 1050, "currency": "GBP"}`. `json.read` and
   type: an object of `amount`, with the type's bounds, and `currency`, an
   `enum` of the one code when the type fixes it.
 
-A provider that uses another shape, such as `"10.50"`, is mapped in its
-package's `wire:`.
+A provider that uses another shape is mapped in its package's `wire:`:
+`Wire.minor_units` for a bare `1050`, and `Wire.number` or `Wire.text`
+for `10.50` or `"10.50"` in major units
+([Money in major units](11-integrations.md#money-in-major-units)).
 
 ### Showing money to people
 
@@ -4426,6 +4433,11 @@ number for `value` fails as `type`, and another kind's unit as
 `unknown_unit`. `json.read` and `json.write` use the same shape, and
 OpenAPI lists the kind's units as the unit's `enum`.
 
+A provider or a device that sends a bare number, `21.5` for degrees
+Celsius, is read by its package's `wire:` with the unit the number is in
+named by `unit:`
+([A quantity in a named unit](11-integrations.md#a-quantity-in-a-named-unit-unit)).
+
 ### `units` operations
 
 | Operation | Gives | Fails | SQL form |
@@ -4535,11 +4547,14 @@ defined here.
 
 The 21 `temporal` operations of the time types still apply;
 three of them have SQL forms, so an aggregate query can group by time
-buckets. The types here add three operations:
+buckets. The types here add three operations, and `temporal.bucket`
+groups instants by spans of a fixed length
+([A time bucket of an instant](06-reads-and-writes.md#a-time-bucket-of-an-instant)):
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
 | `temporal.year(value)`, `temporal.month(value)`, `temporal.day(value)` | `Int`, of a date or a local time's date ([Zones and local times](10-configuration-and-time.md#zones-and-local-times)) | | of a date: `extract`, as `bigint`, with PostgreSQL's 1 BC counted as the year 0; none of a local time, whose zone PostgreSQL's time zone database may not see as Jadpo's does |
+| `temporal.bucket(instant, every:)` | `Instant`, the start of the span of `every:` that `instant` falls in, the spans counted from 1970-01-01 00:00 UTC; `every:` is a duration written out that divides a day exactly, `1s` to `1d` | | `date_bin(every, instant, '1970-01-01 00:00:00+00')`, and on a [time-series entity](05-data.md#time-series-entities-on-timescaledb) TimescaleDB's `time_bucket(every, instant, origin => '1970-01-01 00:00:00+00')`, each `every` in seconds |
 | `temporal.occurrences(rule, from:, count:)` | `List<ZonedTime>`, the next `count` occurrences of a `RecurrenceRule` (RFC 5545) at or after `from`, an `Instant`, in the rule's zone; from a `CalendarDate`, `List<CalendarDate>`, the days they fall on, which a rule on dates gives; `count` 1 to 1000 | | none |
 | `temporal.open_at(hours, at)` | `Bool`: an `OpeningHours` is open at the `Instant`, in its zone, across midnight and its exceptions | | none |
 | `temporal.period_between(start, end)` | `CalendarPeriod` in whole years, months and days from one `CalendarDate` to another, so adding it to `start` gives `end`; negative parts when `end` is earlier | | the months between the two months, one fewer or more by the day of the month, stepped once toward zero where adding them clamps past the end, and the days left; not `age`, which borrows days from the start's month |
@@ -4659,7 +4674,9 @@ interval (`P1Y-2M3D`). A period of nothing is `P0D`. Weeks (`P1W`), a
 
 Each type's JSON is its canonical text, as a `Duration`'s is, except a
 `DateRange`, which is an object of its two dates, as an `InstantRange`
-is.
+is. A provider that sends a time to the minute, `"07:30"`, is read
+by its package's `wire: Wire.hours_minutes`
+([The built-in encodings](11-integrations.md#the-built-in-encodings-wire)).
 
 Each is stored natively where PostgreSQL has the type: a `LocalTime` in
 `time`, a `LocalDateTime` in `timestamp` without a zone, a `Year` and a
@@ -7759,7 +7776,7 @@ email, else its subject.
 A secret value is a password, key, token or code that your app receives
 and checks, but never sends, logs, stores or shows. It arrives in a
 request's `Input`, or through `text.parse` or `json.read`, and the
-compiler keeps it from going any further. There are seven:
+compiler keeps it from going any further. There are eight:
 
 | Type | What it holds |
 |---|---|
@@ -7770,6 +7787,7 @@ compiler keeps it from going any further. There are seven:
 | `TotpSecret` | RFC 4648 Base32 in upper case without padding, in its one spelling, holding 16 to 64 bytes (at least RFC 4226's 128 bits) |
 | `SecretText` | 1 to 8,192 characters of anything, line breaks included, so it has room for a PEM key |
 | `OneTimeCode` | The code a person types: six to eight ASCII digits (at least RFC 4226's six, at most RFC 6238's eight), a leading zero kept |
+| `Matter.SetupCode` | A Matter device's pairing code: its 11- or 21-digit manual code, plain or with spaces or hyphens between its groups and its check digit right, or its QR code's text, `MT:` and Base38 ([Pairing a device](11-integrations.md#pairing-a-device)) |
 
 None of them is ordered: your code can't compare one with `<` or sort
 by it. Sets and maps still keep secrets in an order of their own, which
@@ -10147,7 +10165,7 @@ message, an entity, `Unit`, a secret (`ApiToken`, `ServiceKey`,
 `PostgresUrl`, `RedisUrl`, `SigningKey`), a magic link's `SignInCode` or
 `SignInToken` ([Magic links](08-identity.md#magic-links)), a
 `PluralCount`, and the built-in types other pages define (`Page`,
-`File`, `IssuedToken`, `DecodeProblem`). An entity reaches a client only
+`File`, `IssuedToken`, `DecodeProblem`, `SocketClose`). An entity reaches a client only
 through an `Output` that picks what it sends, and a secret only through
 a route's `Output` or its setting.
 
@@ -14204,6 +14222,241 @@ test "an embedding has its model's length" {
 [What is built: AI](21-ai.md#what-is-built) says which parts of AI work
 are built.
 
+## Matter types
+<!-- topic: matter-types -->
+
+The Matter types are the values a Matter device holds and takes, typed
+as your app's own data: a thermostat's setpoint is a `Temperature`, a
+lamp's transition a `Duration`, a plug's draw a `Power`, a system mode an
+enum. They are generated
+from the Matter specification, so they say what the standard says, and
+your code never handles a raw number in hundredths of a degree.
+
+Here a sensor's report is compared with the temperature a room is kept
+at, as any two temperatures are:
+
+```jadpo check project=matter-room-temperature
+type RoomTemperature = Temperature {
+    min: 5degC
+    max: 30degC
+}
+
+/// Whether a sensor reads colder than its room is kept.
+type Chilly = Bool {}
+
+function reads_below(
+    state: Matter.TemperatureMeasurement.State,
+    wanted: RoomTemperature
+) -> Chilly {
+    return match state.measured_value {
+        some(temperature) -> Chilly(temperature < wanted)
+        none -> Chilly(false)
+    }
+}
+```
+
+```jadpo check project=matter-room-temperature file=main.test.jadpo
+test "18 °C is too cold for a room kept at 20 °C" {
+    var state: Matter.TemperatureMeasurement.State = make.Matter.TemperatureMeasurement.State {
+        measured_value: 18degC
+    }
+    assert reads_below(state, 20degC)
+}
+
+test "a sensor with no reading isn't too cold" {
+    var state: Matter.TemperatureMeasurement.State = make.Matter.TemperatureMeasurement.State {}
+    assert not reads_below(state, 20degC)
+}
+```
+
+`Matter.TemperatureMeasurement.State` is built in: what a temperature
+sensor reports, its `measured_value` a `Temperature?`, `none` while the
+sensor has no reading. `make.` gives one in a test, each attribute you
+leave out at the specification's default, as a data builder fills a
+record's: `none` for one the specification gives no default and that may
+be `none`, and otherwise a value of its type. `RoomTemperature`, `Chilly`
+and `reads_below` are your own.
+
+A thermostat's defaults are the specification's, so a state made with
+nothing given has the heating setpoint and limits a new thermostat has:
+
+```jadpo check project=matter-thermostat-defaults file=main.test.jadpo
+test "a thermostat starts at the specification's defaults" {
+    var heater: Matter.Thermostat.State = make.Matter.Thermostat.State {}
+    assert heater.occupied_heating_setpoint == 20degC
+    assert heater.abs_min_heat_setpoint_limit == 7degC
+    assert heater.thermostat_running_mode == Matter.Thermostat.ThermostatRunningMode.off
+    var dimmer: Matter.LevelControl.State = make.Matter.LevelControl.State {
+        current_level: 128
+    }
+    assert dimmer.max_level == 254
+    assert dimmer.on_off_transition_time == 0s
+}
+```
+
+### How they are named
+
+Every Matter type is under `Matter.`, as a package's types are under the
+package's name, since the specification's names, `Thermostat`, `Device`,
+`OnOff`, are names your app may use for its own. So adding a cluster never
+clashes with your code, and `Matter` is a name your app can't give a type,
+domain or package (`type.standard_clash`):
+
+```jadpo check project=matter-name-taken expect=type.standard_clash
+/// What a household calls its devices.
+type Matter = Text {
+    max_length: 40
+}
+```
+
+```text output
+error: `Matter` is the name of Jadpo's Matter types
+ --> main.jadpo:2:6
+  |
+2 | type Matter = Text {
+  |      ^^^^^^ the Matter types' name
+  reason: Every Matter type is written under `Matter.`, as `Matter.Thermostat.State` is, so the application's own type can't be called `Matter`, or `Matter.` would mean two things.
+  next: Give this type a name of its own (agent)
+  rule: type.standard_clash
+  help: https://jadpo.dev/docs/errors/type.standard_clash
+
+check failed: 1 error, 1 file
+```
+
+- **The controller's own types** are under `Matter.` directly:
+  `Matter.Device`, `Matter.Endpoint`, `Matter.DeviceType`,
+  `Matter.Cluster`, `Matter.SetupCode`, `Matter.Status`, and the device
+  events ([Matter devices](11-integrations.md#matter-devices)).
+- **Each cluster's types** are under its name as the specification writes
+  it, in Pascal case: `Matter.OnOff`, `Matter.LevelControl`,
+  `Matter.TemperatureMeasurement`, `Matter.Thermostat`. A cluster has:
+
+| Type | Is |
+|---|---|
+| `Matter.<Cluster>.State` | Every attribute, as a record with a field each, in snake case |
+| `Matter.<Cluster>.Attribute` | An enum naming each attribute, for `Changed`'s `changed` |
+| `Matter.<Cluster>.Feature` | An enum naming each optional feature, as `Matter.Thermostat.Feature.presets` |
+| `Matter.<Cluster>.Changed` | The event a report of the cluster becomes |
+| `Matter.<Cluster>.<Command>` | Each command's fields, as `.requests` in a test holds them, with the `endpoint` |
+| `Matter.<Cluster>.<Enum>`, `<Bitmap>`, `<Struct>` | Each enum, bitmap and struct the cluster defines, as `Matter.Thermostat.SystemMode` |
+
+The connection's call groups are the clusters' names in snake case,
+`home.level_control`, and its calls their commands', `move_to_level`.
+
+### What each value becomes
+
+| In the specification | In Jadpo |
+|---|---|
+| `bool` | `Bool` |
+| An integer with no unit | `Int`, or a type with the attribute's bounds, such as `Matter.LevelControl.Level`, an `Int` from 0 to 254 |
+| A temperature, in hundredths of a degree Celsius | `Temperature` |
+| A temperature difference, such as a calibration or a dead band, in tenths or hundredths of a degree | `TemperatureDifference` |
+| A percentage, whole, in halves or in hundredths, as a battery's charge or a relative humidity | `Percentage` |
+| A time in tenths of a second, seconds, minutes or milliseconds | `Duration` |
+| A time since the epoch | `Instant` |
+| A power in milliwatts, an energy in milliwatt-hours, a voltage in millivolts, a current in milliamperes, a frequency in hertz or millihertz, a pressure or an illuminance | `Power`, `Energy`, `Voltage`, `Current`, `Frequency`, `Pressure`, `Illuminance`, converted from the unit the specification gives |
+| A reactive or apparent power or energy, in millivolt-amperes (reactive) or their hours | `Int`, in the specification's unit, which Jadpo has no quantity for |
+| An endpoint's number | `Matter.EndpointNumber`, an `Int` from 0 to 65534 |
+| A character string | `Text`, with its maximum length |
+| An octet string | `Bytes`, or a type of its own when it names something, as `Matter.Thermostat.PresetHandle` |
+| An enum | An `Enum`, its values in snake case |
+| A bitmap | A `Set` of an enum of its bits |
+| A struct | A record type of its fields |
+| A list | A `List` |
+| A nullable value, or an attribute the endpoint doesn't have | The type with `?` |
+
+A value the specification gives a meaning when it is null is a variant
+instead: `Matter.OnOff.StartUpOnOff` has `previous` for null, the state
+the device had before it lost power. Each enum also has `other: { value:
+Int }`, for a value the device sends that the specification Jadpo follows
+doesn't name, so a newer device never fails to report.
+
+### The devices
+
+Jadpo follows Matter 1.6, and knows these device types, the lights,
+plugs, sensors, thermostats and radiator valves most homes have:
+
+| Device | Device type | Its clusters |
+|---|---|---|
+| A light | `on_off_light`, `dimmable_light` | `OnOff`, and `LevelControl` for a dimmable one |
+| A plug socket | `on_off_plug_in_unit`, `dimmable_plug_in_unit` | `OnOff`, and `LevelControl` for a dimmable one |
+| A plug that meters what it powers | `electrical_sensor`, beside the plug's own | `ElectricalPowerMeasurement`, `ElectricalEnergyMeasurement` or both, and `PowerTopology` |
+| A thermostat, or a radiator valve | `thermostat` | `Thermostat`, and often `ThermostatUserInterfaceConfiguration` |
+| A temperature or humidity sensor | `temperature_sensor`, `humidity_sensor` | `TemperatureMeasurement`, `RelativeHumidityMeasurement` |
+| Anything on batteries | `power_source` | `PowerSource` |
+
+A device has a type for each thing it is, on the endpoint that does it,
+so a metering plug is both a plug and an electrical sensor, and a battery
+sensor both a sensor and a power source. A device whose other device
+types Jadpo doesn't know still pairs, and its known clusters are reached.
+
+**A radiator valve.** Matter has no device type for a thermostatic
+radiator valve, up to 1.6: a valve is a `thermostat`, usually one whose
+`Thermostat` cluster has the heating feature and no cooling, its
+`control_sequence_of_operation` `heating_only`. It usually runs on
+batteries, so it has `PowerSource` too, and on Thread. Your app tells a
+valve from a wall thermostat by its own records, or by the device's
+product. The specification gives no attribute for how far a valve is
+open: `pi_heating_demand`, the heating demand in percent that devices
+built to earlier versions report, is deprecated since 1.5.1, and is still
+read from a device that sends it ([When the specification grows](#when-the-specification-grows)).
+A valve's child lock is `ThermostatUserInterfaceConfiguration`'s
+`keypad_lockout`.
+
+### The clusters
+
+| Cluster | Attributes | Commands and writes |
+|---|---|---|
+| `Matter.OnOff` | `on_off`, `global_scene_control`, `on_time`, `off_wait_time`, `start_up_on_off` | `off`, `on`, `toggle`, `off_with_effect`, `on_with_recall_global_scene`, `on_with_timed_off`; writes `on_time`, `off_wait_time` and `start_up_on_off` |
+| `Matter.LevelControl` | `current_level`, `remaining_time`, `min_level`, `max_level`, `options`, `on_off_transition_time`, `on_level`, `on_transition_time`, `off_transition_time`, `default_move_rate`, `start_up_current_level` | `move_to_level`, `move`, `step` and `stop`, each with its `_with_on_off` form; writes `options`, `on_level`, the transition times, `default_move_rate` and `start_up_current_level` |
+| `Matter.ElectricalPowerMeasurement` | `power_mode`, `number_of_measurement_types`, `accuracy`, `ranges`; `active_power` and `rms_power` as a `Power`, `voltage` and `rms_voltage` as a `Voltage`, `active_current`, `reactive_current`, `apparent_current`, `rms_current` and `neutral_current` as a `Current`, `frequency` as a `Frequency`; `reactive_power` and `apparent_power` as an `Int`; `harmonic_currents`, `harmonic_phases`, `power_factor` | None |
+| `Matter.ElectricalEnergyMeasurement` | `accuracy`; `cumulative_energy_imported` and `exported`, `periodic_energy_imported` and `exported`, each an `Energy` with the times it covers; `cumulative_energy_reset` | None |
+| `Matter.PowerTopology` | `available_endpoints`, `active_endpoints`: which endpoints a meter measures | None |
+| `Matter.Thermostat` | `local_temperature`, `outdoor_temperature`, `occupancy`; the heating and cooling setpoints, occupied and unoccupied, their limits and `min_setpoint_dead_band`; `local_temperature_calibration`, `remote_sensing`, `control_sequence_of_operation`, `system_mode`, `thermostat_running_mode`, `thermostat_running_state`; `temperature_setpoint_hold` and its duration; `setpoint_change_source`, `setpoint_change_amount` and its timestamp; `emergency_heat_delta`; the `ac_` attributes of an air conditioner; with presets, `presets`, `preset_types`, `number_of_presets` and `active_preset_handle`; with schedules, `schedules`, `schedule_types`, their counts and `active_schedule_handle`; `setpoint_hold_expiry_timestamp`; and, deprecated, `pi_cooling_demand`, `pi_heating_demand`, `hvac_system_type_configuration`, `thermostat_programming_operation_mode` and the setbacks | `setpoint_raise_lower`, `set_active_schedule_request`, `set_active_preset_request`; writes the setpoints and their limits, `min_setpoint_dead_band`, `local_temperature_calibration`, `remote_sensing`, `control_sequence_of_operation`, `system_mode`, the hold and its duration, `emergency_heat_delta` and the `ac_` settings |
+| `Matter.ThermostatUserInterfaceConfiguration` | `temperature_display_mode`, `keypad_lockout`, `schedule_programming_visibility` | Writes each |
+| `Matter.TemperatureMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value` as a `Temperature`, `tolerance` as a `TemperatureDifference` | None |
+| `Matter.RelativeHumidityMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value` and `tolerance` as a `Percentage` | None |
+| `Matter.PowerSource` | `status`, `order`, `description`, `endpoint_list`; when wired, `wired_present`, the `wired_` voltages, frequency and currents, `wired_current_type` and `active_wired_faults`; on batteries, `bat_percent_remaining` as a `Percentage`, `bat_voltage` as a `Voltage`, `bat_time_remaining`, `bat_charge_level`, `bat_present`, the replacement attributes, the designations and chemistry, `bat_capacity`, `bat_quantity`, the charging attributes and the faults | None |
+
+A thermostat's presets and schedules, which Matter added in 1.4, are read,
+and one is made active with `set_active_preset_request` or
+`set_active_schedule_request`. Changing what a preset or schedule holds
+takes an atomic write of the whole list, which Jadpo doesn't send, so a
+person edits them in the device's own app. The weekly schedule commands
+of earlier versions, removed by 1.6, aren't reached, and nor are 1.6's
+thermostat suggestions and the cluster's own events, which are partly
+provisional in 1.6. Each meter reading
+is a quantity, so it goes straight into a
+[time-series entity](05-data.md#time-series-entities-on-timescaledb).
+
+Each type has a page of its own in `jadpo help`, as every standard type
+does, with its attributes' units, limits and defaults as the specification
+gives them: `jadpo help Matter.Thermostat.State` lists every attribute
+above, and `jadpo help Matter.Thermostat.SystemMode` each mode with its
+number. A device's attribute that its maker defines outside the
+specification isn't reached.
+
+### When the specification grows
+
+The Matter types are generated from the data model of the Matter
+version the controller follows, 1.6, which each release names. A
+release that follows a newer version adds clusters, attributes, commands
+and enum values; none is removed before a major release. An attribute
+an earlier version defined and the version Jadpo follows deprecates,
+such as `pi_heating_demand`, stays as an optional field, read from the
+devices that still send it and marked deprecated in `jadpo help`. A value
+newly named in an enum was `other` before, so a `match` that names every
+variant stops compiling until it handles the new one, as adding a
+variant to your own enum does, and the release notes list each. Other
+clusters are added the same way, a cluster at a time, each with its
+device types.
+
+The Matter types are generated by `crates/jadpo-std-data/tests/matter_model.rs`
+from the Matter 1.6 data model the pinned rs-matter generates its own
+clusters from, with what the specification adds: each value's unit, the
+defaults, and what 1.6 deprecated and removed. Its check fails when the
+types differ from what it writes.
+
 ## Coming from TypeScript
 <!-- topic: coming-from-typescript (was how-the-five-languages-compare) -->
 
@@ -14231,6 +14484,7 @@ what Jadpo took from each, is in the
 | Feature | Status |
 |---|---|
 | Everything on this page not listed below | Built |
+| [Matter types](#matter-types) | Built: the `Matter.` types generated from Matter 1.6's data model for the clusters and device types it lists, their values as quantities, `Duration`, `Percentage` and enums with `other`, `make.` for a cluster's state and a `jadpo help` page for each. |
 | A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Built: the migration converts each one where it is and rewrites the value in place ([Swap to the standard type](#swap-to-the-standard-type)) |
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Built: each stored text is read by the standard type's own reader, with no `backfill:` to write ([Swap to the standard type](#swap-to-the-standard-type)) |
 | A backfill of a new required amount of money | Built: worked out in Jadpo, filling both its columns, with the amount `jadpo migrate new` suggests where the type fixes the currency ([Storing money](#storing-money)) |

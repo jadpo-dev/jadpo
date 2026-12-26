@@ -1178,6 +1178,38 @@ impl Emitter<'_> {
                 )
             }
             Callee::Batch(op) => self.batch(id, *op, args),
+            // A message on a route test's socket (area 7, "Sockets in a
+            // route test"; chunk WS1).
+            Callee::SocketSend => {
+                let [Some(socket), Some(message)] = args else {
+                    let defect = self.defect("a socket's message with no socket", id);
+                    return quote!({ #defect });
+                };
+                let socket = self.expr(*socket);
+                let message = self.expr(*message);
+                self.waited(
+                    id,
+                    vec![
+                        quote!(let socket = #socket;),
+                        quote!(let message = #message;),
+                    ],
+                    quote!(rt::socket_send(cx, p, socket, message).await),
+                    false,
+                )
+            }
+            Callee::SocketClose => {
+                let [Some(socket)] = args else {
+                    let defect = self.defect("a socket's close with no socket", id);
+                    return quote!({ #defect });
+                };
+                let socket = self.expr(*socket);
+                self.waited(
+                    id,
+                    vec![quote!(let socket = #socket;)],
+                    quote!(rt::socket_close(cx, p, socket).await),
+                    false,
+                )
+            }
             Callee::AdvanceClock => {
                 let [Some(arg)] = args else {
                     let defect = self.defect("a clock moved by nothing", id);
@@ -1204,6 +1236,18 @@ impl Emitter<'_> {
                     id,
                     lets,
                     quote!(rt::files(cx, #connection, jadpo_std::files::FilesOp::#op, &[#(#names),*], #at).await),
+                    false,
+                )
+            }
+            // A Matter connection's devices (area 11, chunk MT3).
+            Callee::Matter { connection, op } => {
+                let (lets, names) = self.arguments(args, id);
+                let op = format_ident!("{}", format!("{op:?}"));
+                let (connection, at) = (text(connection), number(id.0));
+                self.waited(
+                    id,
+                    lets,
+                    quote!(rt::matter(cx, #connection, jadpo_std::matter::DevicesOp::#op, &[#(#names),*], #at).await),
                     false,
                 )
             }
@@ -1329,6 +1373,31 @@ impl Emitter<'_> {
                     #(#lets)*
                     static RECORDING: ::std::sync::OnceLock<jadpo_std::telemetry::Recording> =
                         ::std::sync::OnceLock::new();
+                    #ran
+                })
+            }
+            // A channel's send, a test's `assert sent` and a test socket's
+            // `.received` (area 12, "Channels"; chunk WS2).
+            Callee::ChannelSend { channel } | Callee::ChannelSent { channel } => {
+                let (lets, names) = self.arguments(args, id);
+                let key = text(channel.as_str());
+                let at = number(id.0);
+                let ran = if matches!(callee, Callee::ChannelSend { .. }) {
+                    self.tri(quote!(rt::channel_send(cx, p, #key, &[#(#names),*], #at)))
+                } else {
+                    self.tri(quote!(rt::channel_sent(cx, p, #key, &[#(#names),*], #at)))
+                };
+                quote!({
+                    #(#lets)*
+                    #ran
+                })
+            }
+            Callee::SocketReceived => {
+                let (lets, names) = self.arguments(args, id);
+                let at = number(id.0);
+                let ran = self.tri(quote!(rt::socket_received(cx, p, &[#(#names),*], #at)));
+                quote!({
+                    #(#lets)*
                     #ran
                 })
             }

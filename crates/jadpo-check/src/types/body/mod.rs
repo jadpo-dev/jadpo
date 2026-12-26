@@ -28,6 +28,7 @@ mod builders;
 mod calls;
 mod contract;
 mod currency;
+mod devices;
 mod embed;
 mod exports;
 mod expr;
@@ -810,7 +811,7 @@ fn variants_line(host: &str, names: &[String]) -> String {
     )
 }
 
-fn capital(text: &str) -> String {
+pub(super) fn capital(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -1514,9 +1515,11 @@ impl Body<'_> {
                 });
                 let ty = match (declared, var.expr()) {
                     // `var response: Response = request { ... }`: the response
-                    // carries the route's output type (area 13).
+                    // carries the route's output type (area 13), and a
+                    // `TestSocket` its route's message and reply types.
                     (Some(Ty::Opaque(name, args)), Some(value))
-                        if name == request::RESPONSE && args.is_empty() =>
+                        if (name == request::RESPONSE || name == request::TEST_SOCKET)
+                            && args.is_empty() =>
                     {
                         let actual = self.infer(&value);
                         match &actual {
@@ -1617,6 +1620,10 @@ impl Body<'_> {
                 if assert.emitted_kw_token().is_some() {
                     if let Some(expr) = assert.expr() {
                         self.assert_emitted(&expr);
+                    }
+                } else if assert.sent_kw_token().is_some() {
+                    if let Some(expr) = assert.expr() {
+                        self.assert_sent(&expr);
                     }
                 } else if let Some(expr) = assert.expr() {
                     self.infer(&expr);

@@ -40,6 +40,9 @@ pub enum Session {
     Dev(Box<crate::dev::DevArgs>),
     /// `jadpo config set`, which asks for the value at a prompt.
     ConfigSet(Box<crate::config::SetArgs>),
+    /// `jadpo matter pair`, which asks for the pairing code at a hidden
+    /// prompt, or `jadpo matter remove --forget`, which asks first.
+    Matter(Box<crate::matter_devices::MatterArgs>),
     /// `jadpo config push`, which asks for each value a Worker lacks at a
     /// prompt, then stores them on Cloudflare.
     ConfigPush(Box<crate::config_push::PushArgs>),
@@ -77,6 +80,9 @@ pub struct Call {
     pub cwd: Option<PathBuf>,
     /// What it runs under: the process's variables and terminals.
     pub environment: Environment,
+    /// Whether `--json` was given, for a command that must refuse it
+    /// before it makes anything (`jadpo matter fabric new --stdout`).
+    pub json: bool,
 }
 
 /// Whether the command runs in CI: the `CI` variable set to anything but
@@ -200,7 +206,7 @@ pub fn run(args: &[String], env: &Environment) -> Output {
     let started = std::time::Instant::now();
     let (json, choice) = presentation(args);
     let (name, reply) = match parse(args) {
-        Ok(parsed) => dispatch(parsed, env),
+        Ok(parsed) => dispatch(parsed, env, json),
         Err(diagnostic) => (None, Reply::Failed(diagnostic)),
     };
     let asked = Asked {
@@ -324,6 +330,16 @@ pub(crate) fn finish(
                 stderr: String::new(),
                 code: 0,
                 session: Some(Session::ConfigSet(args)),
+            };
+        }
+        Reply::Session(Session::Matter(mut args)) => {
+            args.choice = choice;
+            args.json = json;
+            return Output {
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 0,
+                session: Some(Session::Matter(args)),
             };
         }
         Reply::Session(Session::ConfigPush(mut args)) => {
@@ -849,7 +865,7 @@ fn parse(args: &[String]) -> Result<Parsed, Box<Diagnostic>> {
     Ok(parsed)
 }
 
-fn dispatch(parsed: Parsed, env: &Environment) -> (Option<&'static str>, Reply) {
+fn dispatch(parsed: Parsed, env: &Environment, json: bool) -> (Option<&'static str>, Reply) {
     let Some(command) = parsed.command else {
         if parsed.version && !parsed.help {
             let version = table::find("version").expect("version is built");
@@ -861,6 +877,7 @@ fn dispatch(parsed: Parsed, env: &Environment) -> (Option<&'static str>, Reply) 
                     values: Vec::new(),
                     cwd: env.cwd.clone(),
                     environment: env.clone(),
+                    json,
                 }),
             );
         }
@@ -906,6 +923,7 @@ fn dispatch(parsed: Parsed, env: &Environment) -> (Option<&'static str>, Reply) 
             values: parsed.values,
             cwd: env.cwd.clone(),
             environment: env.clone(),
+            json,
         }),
     )
 }

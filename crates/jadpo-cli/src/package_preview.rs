@@ -201,6 +201,7 @@ fn page(folder: &Path) -> String {
         values: Vec::new(),
         cwd: Some(folder.to_path_buf()),
         environment: Environment::empty().with_cwd(folder),
+        json: false,
     };
     let reply = package::bar(
         &call,

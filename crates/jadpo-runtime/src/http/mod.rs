@@ -98,6 +98,7 @@ use jadpo_value::json::{Codecs, Doc, Members, Path, Problem, write_string};
 
 use crate::race::{First, race};
 use crate::ratelimit::Allowed;
+use crate::socket::{Socket, Socketed};
 use crate::{Clock, Ctx, Env, Executor, Failure, Fault, Frame, Host, Outcome, StoreOp, Stored};
 use idempotency::{Claim, Guard};
 pub use trie::{Found, Methods, Routes};
@@ -122,6 +123,10 @@ pub struct Request {
     /// The body, unread, handed over a piece at a time, for an upload
     /// (area 16, "Uploading"), which `body` never holds.
     pub stream: Option<BodyStream>,
+    /// Whether the host can hold a socket this request opens, or that it
+    /// is a socket's message (area 7, "WebSockets"; chunk WS1): a host's
+    /// or the runtime's to say, never the wire's.
+    pub socket: crate::socket::Socket,
 }
 
 /// What a host streams an upload's body from.
@@ -223,6 +228,9 @@ pub struct Response {
     pub outside: Option<Box<crate::telemetry::incoming::Outward>>,
     /// What its code recorded through `telemetry.` (chunk O1); never sent.
     pub recorded: crate::telemetry::Recorded,
+    /// A socket it opened, or closes (area 7, "WebSockets"; chunk WS1),
+    /// for its host; never sent.
+    pub socket: Option<Box<crate::socket::Socketed>>,
 }
 
 impl Response {
@@ -331,6 +339,13 @@ const KEY_REQUIRED: (u16, &str, &str) = (
     "invalid_request",
     "This request needs an Idempotency-Key header.",
 );
+/// A socket's message with no `id` where its API requires idempotency
+/// (area 7, "The messages").
+const ID_REQUIRED: (u16, &str, &str) = (
+    400,
+    "invalid_request",
+    "This message needs an `id`, since its API requires idempotency.",
+);
 const KEY_INVALID: (u16, &str, &str) = (
     400,
     "invalid_request",
@@ -404,6 +419,18 @@ pub fn unavailable(host: &dyn Host) -> Response {
     unserved(host, UNAVAILABLE)
 }
 
+/// What a host that can hold no more sockets answers an upgrade the
+/// runtime let through (area 7, "Where it runs"; chunk WS3): 503
+/// `unavailable` with `Retry-After`, as an upgrade to a full server is, for
+/// a Durable Object holding as many as Cloudflare lets it.
+pub fn sockets_full(host: &dyn Host) -> Response {
+    let mut response = unserved(host, SOCKETS_FULL);
+    response
+        .headers
+        .push(("retry-after".to_string(), SOCKETS_RETRY_S.to_string()));
+    response
+}
+
 /// What a host answers itself for a request whose body it couldn't read:
 /// 400 `invalid_request` with a new request id (chunk 8.2d).
 pub fn unreadable(host: &dyn Host) -> Response {
@@ -467,7 +494,52 @@ pub fn serve_request<'a>(
     worker: &'a Worker,
     request: &'a Request,
 ) -> crate::LocalFuture<'a, Response> {
-    Box::pin(served(app, executor, host, worker, request))
+    Box::pin(served(app, executor, host, worker, request, None))
+}
+
+/// An open socket's `opened:` or `closed:`, `request`, served as
+/// [`serve_request`] serves a request, but answered as `caller`, whom the
+/// socket's upgrade signed in, rather than one signed in now (area 7,
+/// "When a socket opens and closes").
+pub fn serve_hook<'a>(
+    app: &'a App<'_>,
+    executor: &'a dyn Executor,
+    host: &'a dyn Host,
+    worker: &'a Worker,
+    request: &'a Request,
+    caller: Option<crate::Caller>,
+) -> crate::LocalFuture<'a, Response> {
+    Box::pin(served(app, executor, host, worker, request, caller))
+}
+
+/// Readies `ctx` to answer `request`, a socket's `opened:` or `closed:`:
+/// answered as `caller`, whom the socket's upgrade signed in, and its
+/// failures logged with the socket's id. Nothing for any other request.
+fn hooked(ctx: &mut Ctx<'_>, request: &Request, caller: Option<crate::Caller>) {
+    if !request.socket.hook() {
+        return;
+    }
+    if let Some(caller) = caller {
+        ctx.admit(caller);
+    }
+    ctx.set_socket_id(crate::socket::hook_id(request));
+}
+
+/// A route test's socket's `opened:` or `closed:`, `request`, answered as
+/// `caller` on the test's own `ctx`, which is left as it was.
+async fn test_hook(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    caller: Option<crate::Caller>,
+) -> Response {
+    hooked(ctx, request, caller);
+    let id = request_id(ctx, u64::from(ctx.actions()));
+    let response = handle(app, executor, ctx, request, &id).await;
+    let _ = ctx.take_admitted();
+    ctx.set_socket_id(None);
+    response
 }
 
 /// [`serve_request`]'s answer.
@@ -477,6 +549,7 @@ async fn served(
     host: &dyn Host,
     worker: &Worker,
     request: &Request,
+    admitted: Option<crate::Caller>,
 ) -> Response {
     let answered = worker.answered.get().wrapping_add(1);
     worker.answered.set(answered);
@@ -498,6 +571,7 @@ async fn served(
         clock: Clock::fixed(now),
     };
     let mut ctx = Ctx::of(executor, host, env);
+    hooked(&mut ctx, request, admitted);
     // What replaying it needs, kept when the deployment records its
     // failing requests (chunk E1b).
     if worker.records(host) {
@@ -520,6 +594,81 @@ async fn served(
         hand_on_timeline(&ctx, host, &id, response.path());
     }
     response
+}
+
+/// Whether the caller of a socket opened with `request`, its messages'
+/// request, is still signed in (area 7, "Staying signed in"): its
+/// credential looked up as a request's is, once a minute for a socket
+/// that sends nothing. `None` while it is, and when it can't be told, a
+/// store that can't be reached or a deadline passed, which the next check
+/// tries again; the close otherwise. Its route is found by the socket's
+/// path, so a version of the program `jadpo dev` loaded since checks it
+/// as its messages are answered.
+pub fn socket_check<'a>(
+    app: &'a App<'_>,
+    executor: &'a dyn Executor,
+    host: &'a dyn Host,
+    request: &'a Request,
+) -> crate::LocalFuture<'a, Option<crate::socket::Close>> {
+    Box::pin(socket_checked(app, executor, host, request))
+}
+
+async fn socket_checked(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    host: &dyn Host,
+    request: &Request,
+) -> Option<crate::socket::Close> {
+    let Found::Route {
+        route: Some(number),
+        ..
+    } = app.routes.find("GET", &request.path)
+    else {
+        return Some(crate::socket::Close::GOING_AWAY);
+    };
+    let route = app.table.routes.get(number as usize)?;
+    if !route.socket {
+        return Some(crate::socket::Close::GOING_AWAY);
+    }
+    let subscribes = executor
+        .plan()
+        .events
+        .is_some_and(|events| events.channels.subscription(&route.key).is_some());
+    if !route.authentication.needs_caller() && !subscribes {
+        return None;
+    }
+    let now = host.now_ms()?;
+    let env = Env {
+        seed: None,
+        clock: Clock::fixed(now),
+    };
+    let mut ctx = Ctx::of(executor, host, env);
+    let client = ctx.started().client().of(request);
+    ctx.set_client(client);
+    let mut deadline = host.sleep(u64::from(route.deadline_ms));
+    let caller = if route.authentication.needs_caller() {
+        let checked =
+            crate::boxed(|| identity::authenticate(app, executor, &mut ctx, request, route));
+        match race(checked, &mut deadline).await {
+            First::Left(Ok(admitted)) => Some(admitted.caller),
+            First::Right(()) => return None,
+            First::Left(Err(refused)) => {
+                return crate::socket::Close::for_refusal(refused.failure.0, refused.failure.1);
+            }
+        }
+    } else {
+        None
+    };
+    // And whether it may still hear its channel (area 7, "Staying signed
+    // in"; chunk WS2).
+    let heard =
+        crate::boxed(|| may_hear(app, executor, &mut ctx, request, number, caller.as_ref()));
+    let heard = race(heard, &mut deadline).await;
+    ctx.set_caller(None);
+    match heard {
+        First::Left(Ok(Hearing::Refused)) => Some(crate::socket::Close::NOT_PERMITTED),
+        First::Left(Ok(_) | Err(())) | First::Right(()) => None,
+    }
 }
 
 /// Hands what answering request `id` did in full to `host`, which keeps
@@ -727,6 +876,16 @@ async fn respond(
     request_id: &str,
     ready: Option<&health::Readiness>,
 ) -> Response {
+    // A standby serves nothing but its health checks while another server
+    // holds the app's Matter fabric (area 11, "Where it runs"; chunk MT1).
+    if crate::fabric::standby(executor, ctx.host())
+        && !matches!(
+            app.routes.find(&request.method, &request.path),
+            Found::Health { .. }
+        )
+    {
+        return runtime_failure(UNAVAILABLE, request_id, None);
+    }
     // A file's signed link (area 16, "Downloading"), or an upload's
     // address ("Uploading"), when the path's store is one that keeps
     // files; `/files/...` is any other route's otherwise.
@@ -969,6 +1128,16 @@ async fn route_request(
         }
         _ => {}
     }
+    // A socket's `GET` that doesn't ask to upgrade rightly, or that the
+    // host can't hold, is answered before anyone signs in (area 7,
+    // "Opening the socket").
+    if route.socket
+        && !request.socket.on_socket()
+        && let Some(mut refused) = socket_refused(request, request_id)
+    {
+        refused.route = app.routes.label(number);
+        return refused;
+    }
     // Work that never waits checks the deadline as it runs.
     ctx.set_deadline(Some(u64::from(route.deadline_ms)));
     // A `HEAD` serves nothing, so it keeps none of the events what it runs
@@ -1100,23 +1269,7 @@ pub fn read_request(app: &App<'_>, number: u32, request: &Request) -> Read {
     };
     let entry = app.entry(number);
     let mut reading = Reading::new(app.codecs, Vec::new());
-    // Placeholders, each decoded once and checked.
-    let mut params = Vec::new();
-    for (segment, written) in route.segments.iter().zip(trie::segments(&request.path)) {
-        if let Segment::Param { name, codec } = segment {
-            let written = decoded(written);
-            let value = match entry.and_then(|entry| entry.params.get(params.len())) {
-                Some(read) => read(&mut reading, &written, &At::Member(&At::Top, name)),
-                None => app.codecs.read_text(
-                    *codec,
-                    &written,
-                    &Path::field(name),
-                    reading.problems_mut(),
-                ),
-            };
-            params.push(value);
-        }
-    }
+    let params = placeholders(app, number, request, &mut reading);
     // A query string or a body the route doesn't read is refused, as an
     // unknown field is: the query's keys each, the body as a whole.
     let reads_query = route.input.as_ref().is_some_and(|plan| plan.query);
@@ -1375,6 +1528,17 @@ async fn run_route(
                 Some(admitted.caller)
             }
             First::Left(Err(refused)) => {
+                // A socket's message, or its `opened:`, whose caller is no
+                // longer signed in closes it with 1008 (area 8, "A
+                // WebSocket stays signed in").
+                if request.socket.on_socket() {
+                    let mut response = identity::refusal(app.table, &refused, request_id);
+                    response.socket =
+                        crate::socket::Close::for_refusal(response.status, refused.failure.1)
+                            .map(|close| Box::new(Socketed::Closes(close)));
+                    response.fault = refused.fault;
+                    return response;
+                }
                 if refused.credential
                     && let Some(limited) = by_address(ctx, request_id).await
                 {
@@ -1392,7 +1556,7 @@ async fn run_route(
         // credential counts against its address before it runs, as every
         // other does: against the route's own limit if it counts callers,
         // whom this one isn't, unless that has counted it already.
-        if identity::carries_credential(app.table, request) {
+        if identity::carries_credential(app.table, request) && !request.socket.hook() {
             let limited = match &route.rate_limit {
                 None => by_address(ctx, request_id).await,
                 Some(RouteLimit::Own(own)) if own.by == RateLimitKey::Caller => {
@@ -1412,7 +1576,9 @@ async fn run_route(
     if let Some(caller) = &caller {
         continue_trusted(executor, ctx, caller);
     }
-    if let Some(caller) = &caller {
+    // A socket's `opened:` and `closed:` count as its upgrade, which was
+    // counted.
+    if let Some(caller) = caller.as_ref().filter(|_| !request.socket.hook()) {
         let limited = match &route.rate_limit {
             None => counted(ctx, &caller.key, CALLER_LIMIT, request_id).await,
             Some(RouteLimit::Own(own)) if own.by == RateLimitKey::Caller => {
@@ -1499,7 +1665,14 @@ async fn run_route(
         // is used once, and disconnecting twice leaves none.
         (None, Run::Grant(at, step)) => {
             let answered = crate::boxed(|| {
-                grants::answer(app, ctx, request, request_id, (*at, *step), caller.as_ref())
+                grants::answer(
+                    app,
+                    ctx,
+                    request,
+                    request_id,
+                    (*at, *step),
+                    (caller.as_ref(), browser),
+                )
             });
             match race(answered, &mut deadline).await {
                 First::Left(response) => response,
@@ -1575,6 +1748,100 @@ async fn run_route(
             ctx.set_caller(caller.clone());
             crate::boxed(|| client_flags(ctx, request, request_id, numbers, member.as_ref())).await
         }
+        // A socket's `opened:` or `closed:` (area 7, "WebSockets"): its
+        // action run as a message's is, with no input and no reply.
+        (None, _) if route.socket && request.socket.hook() => {
+            let hook = match request.socket {
+                Socket::Opened => route.opened.as_ref(),
+                _ => route.closed.as_ref(),
+            };
+            let Some(hooked) = hook.map(|hook| hook_route(route, hook)) else {
+                return Response {
+                    status: 204,
+                    ..Response::default()
+                };
+            };
+            let mut response = crate::boxed(|| {
+                run_with_caller(
+                    app,
+                    executor,
+                    ctx,
+                    request,
+                    request_id,
+                    (number, &hooked),
+                    (deadline, ends_at),
+                    within,
+                    caller,
+                    scope,
+                    reissued,
+                )
+            })
+            .await;
+            // An `opened:` that didn't run to the end closes the socket.
+            if request.socket == Socket::Opened
+                && !(200..300).contains(&response.status)
+                && response.socket.is_none()
+            {
+                response.socket = Some(Box::new(Socketed::Closes(
+                    crate::socket::Close::OPEN_FAILED,
+                )));
+            }
+            response
+        }
+        // A socket's upgrade, signed in and counted, opens it (area 7,
+        // "Opening the socket"): its messages run the action. One whose
+        // caller may not hear its channel opens nothing (chunk WS2).
+        (None, _) if route.socket && !request.socket.on_socket() => {
+            let heard =
+                crate::boxed(|| may_hear(app, executor, ctx, request, number, caller.as_ref()));
+            let hears = match race(heard, &mut deadline).await {
+                First::Left(Ok(Hearing::Hears(channel, key))) => Some((channel, key)),
+                First::Left(Ok(Hearing::Nothing)) => None,
+                First::Left(Ok(Hearing::Refused)) => {
+                    ctx.set_caller(None);
+                    return runtime_failure(NOT_HEARD, request_id, None);
+                }
+                First::Left(Err(())) => {
+                    ctx.set_caller(None);
+                    return runtime_failure(UNHEARD, request_id, None);
+                }
+                First::Right(()) => return runtime_failure(DEADLINE_EXCEEDED, request_id, None),
+            };
+            let id = ctx
+                .new_id()
+                .map(|id| crate::uuid_text(&id))
+                .unwrap_or_default();
+            let mut response = upgraded(app, request, request_id, number, (id, caller));
+            if let Some(Socketed::Opened(opened)) = response.socket.as_deref_mut() {
+                opened.hears = hears.map(Box::new);
+            }
+            response
+        }
+        // A socket's message whose caller may no longer hear its channel
+        // closes it with 1008 `not_permitted` (area 7, "Staying signed in";
+        // chunk WS2); one that can't be told runs, as the minute's check
+        // asks again.
+        (None, _)
+            if route.socket
+                && request.socket == Socket::Message
+                && matches!(
+                    crate::boxed(|| may_hear(app, executor, ctx, request, number, caller.as_ref()))
+                        .await,
+                    Ok(Hearing::Refused)
+                ) =>
+        {
+            ctx.set_caller(None);
+            let mut response = runtime_failure(NOT_HEARD, request_id, None);
+            response.socket = Some(Box::new(Socketed::Closes(
+                crate::socket::Close::NOT_PERMITTED,
+            )));
+            response
+        }
+        // A message on a socket the client only listens on, holding
+        // `data`, is answered with a failure, and the socket stays open
+        // (area 7, "The messages"; chunk WS2b, Richard's decision of
+        // 2026-12-24). A `{"type": "ping"}` never reaches a route.
+        (None, Run::Listens) => runtime_failure(LISTENS_ONLY, request_id, None),
         (None, _) => {
             crate::boxed(|| {
                 run_with_caller(
@@ -1597,6 +1864,290 @@ async fn run_route(
     response.counted = response.counted || was_counted || ctx.caller().is_some();
     ctx.set_caller(None);
     response
+}
+
+/// What a host can't hold, or a `GET` to a socket's path that doesn't ask
+/// to upgrade rightly, is answered with (area 7, "Opening the socket"):
+/// 426 `upgrade_required` for a plain `GET`, with what it would ask for;
+/// 400 for a handshake RFC 6455 can't read; 503 `unavailable` when the
+/// host holds no more sockets. `None` once it may be signed in.
+fn socket_refused(request: &Request, request_id: &str) -> Option<Response> {
+    use crate::socket::Handshake;
+    let mut refused = match crate::socket::handshake(request) {
+        Handshake::Plain => runtime_failure(UPGRADE_REQUIRED, request_id, None),
+        Handshake::Version => {
+            let mut response = runtime_failure(UPGRADE_REQUIRED, request_id, None);
+            response
+                .headers
+                .push(("sec-websocket-version".to_string(), "13".to_string()));
+            response
+        }
+        Handshake::Unreadable => runtime_failure(HANDSHAKE_UNREADABLE, request_id, None),
+        Handshake::Accept(_) => {
+            return match request.socket {
+                Socket::Room | Socket::Message | Socket::Opened | Socket::Closed => None,
+                Socket::Full | Socket::Unheld => {
+                    let mut response = runtime_failure(SOCKETS_FULL, request_id, None);
+                    response
+                        .headers
+                        .push(("retry-after".to_string(), SOCKETS_RETRY_S.to_string()));
+                    Some(response)
+                }
+            };
+        }
+    };
+    if refused.status == 426 {
+        refused
+            .headers
+            .push(("upgrade".to_string(), "websocket".to_string()));
+        refused
+            .headers
+            .push(("connection".to_string(), "Upgrade".to_string()));
+    }
+    Some(refused)
+}
+
+/// A `GET` to a socket's path that doesn't ask to upgrade.
+const UPGRADE_REQUIRED: (u16, &str, &str) = (
+    426,
+    jadpo_std::http::UPGRADE_REQUIRED,
+    "This path opens a WebSocket: ask to upgrade, as RFC 6455 says.",
+);
+
+/// An upgrade RFC 6455 can't read.
+const HANDSHAKE_UNREADABLE: (u16, &str, &str) = (
+    400,
+    "invalid_request",
+    "A WebSocket upgrade sends `Connection: Upgrade` and a `Sec-WebSocket-Key` of 16 bytes in base64.",
+);
+
+/// An upgrade the host holds no room for.
+const SOCKETS_FULL: (u16, &str, &str) = (
+    503,
+    "unavailable",
+    "This server holds as many sockets as it can.",
+);
+
+/// How long a client waits before asking a full server again, in seconds.
+const SOCKETS_RETRY_S: u32 = 5;
+
+/// An upgrade, or a message, whose caller may not hear its socket's
+/// channel (area 9, "Who may subscribe to a channel"; chunk WS2).
+const NOT_HEARD: (u16, &str, &str) = (
+    403,
+    "not_permitted",
+    "You may not hear this socket's channel.",
+);
+
+/// A message holding `data` on a socket the client only listens on (area
+/// 7, "The messages"; chunk WS2b): answered as a `failure`, the socket
+/// kept open.
+const LISTENS_ONLY: (u16, &str, &str) = (
+    400,
+    "invalid_request",
+    "This socket only listens: it takes no message but {\"type\": \"ping\"}.",
+);
+
+/// An upgrade whose caller couldn't be asked about its channel, a store
+/// that couldn't be reached.
+const UNHEARD: (u16, &str, &str) = (
+    503,
+    "unavailable",
+    "This socket's channel couldn't be checked; try again.",
+);
+
+/// What a socket hears (area 7, "What a WebSocket route holds"; chunk
+/// WS2).
+enum Hearing {
+    /// Its channel, by domain and name, at its key, empty without one.
+    Hears(String, String),
+    /// Its route subscribes to nothing.
+    Nothing,
+    /// Its caller may not hear its channel at its key.
+    Refused,
+}
+
+/// Whether the caller signed in as `caller` may hear the channel socket
+/// route `number` subscribes to (area 9, "Who may subscribe to a channel";
+/// chunk WS2), at the key its `subscribe:` reads from the path or the
+/// caller; `Err` when it can't be told. The caller is left signed in on
+/// `ctx`.
+async fn may_hear(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    number: u32,
+    caller: Option<&crate::Caller>,
+) -> Result<Hearing, ()> {
+    let Some(route) = app.table.routes.get(number as usize) else {
+        return Ok(Hearing::Nothing);
+    };
+    let plan = executor.plan();
+    let Some((subscription, channel)) = plan
+        .events
+        .and_then(|events| events.channels.subscription(&route.key))
+    else {
+        return Ok(Hearing::Nothing);
+    };
+    let key = match &subscription.key {
+        None => None,
+        Some(arg) => {
+            let mut value = match &arg.root {
+                ArgRoot::Param(at) => {
+                    let mut reading = Reading::new(app.codecs, Vec::new());
+                    placeholders(app, number, request, &mut reading)
+                        .get(*at as usize)
+                        .cloned()
+                        .flatten()
+                }
+                ArgRoot::Caller => caller.map(|caller| caller.value.clone()),
+                _ => None,
+            }
+            .unwrap_or(Value::None);
+            for name in &arg.path {
+                value = match &value {
+                    Value::Record(record) => record.get(name).cloned().unwrap_or(Value::None),
+                    _ => Value::None,
+                };
+            }
+            Some(value)
+        }
+    };
+    ctx.set_caller(caller.cloned());
+    let to = key
+        .as_ref()
+        .and_then(crate::channel::key_text)
+        .unwrap_or_default();
+    Ok(
+        match crate::channel::hears(ctx, app.json, channel, key.as_ref()).await? {
+            true => Hearing::Hears(channel.name.clone(), to),
+            false => Hearing::Refused,
+        },
+    )
+}
+
+/// A socket's upgrade, signed in and counted (area 7, "Opening the
+/// socket"): its placeholders read, a query string or a body refused as
+/// any route that reads neither refuses them, so a credential put in the
+/// URL is never read; then 101, the socket for the host to hold.
+fn upgraded(
+    app: &App<'_>,
+    request: &Request,
+    request_id: &str,
+    number: u32,
+    kept: (String, Option<crate::Caller>),
+) -> Response {
+    let crate::socket::Handshake::Accept(accept) = crate::socket::handshake(request) else {
+        return runtime_failure(HANDSHAKE_UNREADABLE, request_id, None);
+    };
+    let mut reading = Reading::new(app.codecs, Vec::new());
+    placeholders(app, number, request, &mut reading);
+    let mut problems = reading.into_problems();
+    if let Some(query) = request.query.as_deref() {
+        let Some(values) = query_values(query) else {
+            return runtime_failure(INVALID_REQUEST, request_id, None);
+        };
+        problems.extend(values.into_keys().map(|key| Problem {
+            field: key,
+            rule: "unknown_field".to_string(),
+        }));
+    }
+    if !request.body.iter().all(u8::is_ascii_whitespace) {
+        problems.push(Problem {
+            field: String::new(),
+            rule: "unknown_field".to_string(),
+        });
+    }
+    if !problems.is_empty() {
+        return invalid_input(request_id, &problems);
+    }
+    Response {
+        status: 101,
+        headers: crate::socket::switching(accept),
+        socket: Some(Box::new(Socketed::Opened(crate::socket::opened(
+            number,
+            request,
+            app.table
+                .routes
+                .get(number as usize)
+                .map_or((false, false), |route| {
+                    (route.opened.is_some(), route.closed.is_some())
+                }),
+            kept,
+        )))),
+        ..Response::default()
+    }
+}
+
+/// Socket route `route` as its `opened:` or `closed:`, `hook`, runs (area
+/// 7, "WebSockets"): its action with its arguments, no input, nothing to
+/// reply, no key and nothing to wait for; signed in and run as the route.
+fn hook_route(route: &RoutePlan, hook: &jadpo_std::http::SocketHook) -> RoutePlan {
+    RoutePlan {
+        run: Run::Action(hook.callable),
+        args: hook.args.clone(),
+        input: None,
+        output: None,
+        status: jadpo_std::SuccessStatus::NoContent,
+        settle: None,
+        stream: false,
+        sends: None,
+        links: false,
+        cache: None,
+        keys: None,
+        confirm: false,
+        bot_check: false,
+        opened: None,
+        closed: None,
+        ..route.clone()
+    }
+}
+
+/// What a socket's `opened:` or `closed:` reads from `request`: route
+/// `number`'s placeholders, which the upgrade read already, and no input.
+fn hook_params(app: &App<'_>, number: u32, request: &Request) -> Read {
+    let mut reading = Reading::new(app.codecs, Vec::new());
+    let params = placeholders(app, number, request, &mut reading);
+    let problems = reading.into_problems();
+    if !problems.is_empty() {
+        return Read::Problems(problems);
+    }
+    Read::Values {
+        params,
+        input: None,
+    }
+}
+
+/// Route `number`'s placeholders, read from `request`'s path, each
+/// decoded once and checked, what is wrong with them put in `reading`.
+fn placeholders(
+    app: &App<'_>,
+    number: u32,
+    request: &Request,
+    reading: &mut Reading<'_>,
+) -> Vec<Option<Value>> {
+    let Some(route) = app.table.routes.get(number as usize) else {
+        return Vec::new();
+    };
+    let entry = app.entry(number);
+    let mut params = Vec::new();
+    for (segment, written) in route.segments.iter().zip(trie::segments(&request.path)) {
+        if let Segment::Param { name, codec } = segment {
+            let written = decoded(written);
+            let value = match entry.and_then(|entry| entry.params.get(params.len())) {
+                Some(read) => read(reading, &written, &At::Member(&At::Top, name)),
+                None => app.codecs.read_text(
+                    *codec,
+                    &written,
+                    &Path::field(name),
+                    reading.problems_mut(),
+                ),
+            };
+            params.push(value);
+        }
+    }
+    params
 }
 
 /// `POST /auth/exchange`'s answer (area 8, "Ways to sign in"): the token
@@ -1883,7 +2434,12 @@ async fn run_with_caller(
     let caller_value = caller.as_ref().map(|caller| caller.value.clone());
     ctx.set_caller(caller);
     let codecs = &app.codecs;
-    let (params, input) = match read_request(app, number, request) {
+    let read = if request.socket.hook() {
+        hook_params(app, number, request)
+    } else {
+        read_request(app, number, request)
+    };
+    let (params, input) = match read {
         Read::Refused(refusal) => return runtime_failure(refusal, request_id, None),
         Read::Problems(problems) => return invalid_input(request_id, &problems),
         Read::Values { params, input } => (params, input),
@@ -1916,7 +2472,13 @@ async fn run_with_caller(
             First::Right(()) => return runtime_failure(DEADLINE_EXCEEDED, request_id, None),
         }
     }
-    // The call's arguments.
+    // The call's arguments; a socket's `opened:` and `closed:` read its id
+    // and how it ended from what its host wrote.
+    let (socket_id, close) = if request.socket.hook() {
+        crate::socket::hook_values(request)
+    } else {
+        (Value::None, Value::None)
+    };
     let mut args = Vec::with_capacity(route.args.len());
     for arg in &route.args {
         let mut value = match &arg.root {
@@ -1924,6 +2486,8 @@ async fn run_with_caller(
             ArgRoot::Input => input.clone(),
             ArgRoot::Caller => caller_value.clone(),
             ArgRoot::Flag(at) => ctx.flag(*at),
+            ArgRoot::SocketId => Some(socket_id.clone()),
+            ArgRoot::Close => Some(close.clone()),
         }
         .unwrap_or(Value::None);
         for name in &arg.path {
@@ -1934,10 +2498,12 @@ async fn run_with_caller(
         }
         args.push(value);
     }
-    // The key, on every route but a `GET`.
+    // The key, on every route but a `GET`, and a socket's message's
+    // `id` (area 7, "Repeats").
     let mut guard = None;
     let mut client_key = None;
-    if route.method != HttpMethod::Get {
+    let message = request.socket == Socket::Message;
+    if route.method != HttpMethod::Get || message {
         let key = match idempotency::key(request) {
             Ok(key) => key,
             Err(()) => return runtime_failure(KEY_INVALID, request_id, None),
@@ -1950,7 +2516,8 @@ async fn run_with_caller(
         // A tool's call has no key to send: MCP gives it none (area 7,
         // "Actions as tools for agents").
         if key.is_none() && required && !app.table.is_tool(number) {
-            return runtime_failure(KEY_REQUIRED, request_id, None);
+            let needed = if message { ID_REQUIRED } else { KEY_REQUIRED };
+            return runtime_failure(needed, request_id, None);
         }
         match (key, &route.keys) {
             (Some(key), Some(store)) => {
@@ -2055,8 +2622,9 @@ async fn run_with_caller(
                     }
                 }
                 // What a `GET` runs can't write, whichever kind of thing it is
-                // (area 7, "What a route runs"; chunk G2).
-                if route.method == HttpMethod::Get {
+                // (area 7, "What a route runs"; chunk G2); a socket's
+                // message writes, as a `POST` does.
+                if route.method == HttpMethod::Get && !request.socket.on_socket() {
                     ctx.read_only();
                 }
                 // A generated test's request answered with a declared failure
@@ -2112,6 +2680,7 @@ async fn run_with_caller(
                     | Run::Confirmation(_)
                     | Run::Mcp(_)
                     | Run::McpMetadata(_)
+                    | Run::Listens
                     | Run::Flags { .. } => Outcome::Fault(ctx.fault(
                         crate::FaultKind::Defect("an exchange with no key to trade".into()),
                         Frame::ENTRY,
@@ -2663,7 +3232,9 @@ fn cursor_field(route: &RoutePlan) -> String {
             .nth(*at as usize)
             .into_iter()
             .collect(),
-        ArgRoot::Caller | ArgRoot::Flag(_) => return String::new(),
+        ArgRoot::Caller | ArgRoot::Flag(_) | ArgRoot::SocketId | ArgRoot::Close => {
+            return String::new();
+        }
     };
     parts.extend(arg.path.iter().cloned());
     parts.extend(path.iter().cloned());
@@ -2773,6 +3344,7 @@ fn json_response(status: u16, code: &str, body: Vec<u8>) -> Response {
         trace: None,
         outside: None,
         recorded: crate::telemetry::Recorded::default(),
+        socket: None,
     }
 }
 
@@ -3121,6 +3693,15 @@ pub async fn route_test(
     route: u32,
     sent: RequestValues<'_>,
 ) -> Result<Value, Box<Fault>> {
+    // A `socket { }` (area 7, "Sockets in a route test").
+    if app
+        .table
+        .routes
+        .get(route as usize)
+        .is_some_and(|plan| plan.socket)
+    {
+        return socket_test(app, executor, ctx, route, sent).await;
+    }
     let RequestValues {
         args,
         key,
@@ -3168,6 +3749,247 @@ pub async fn route_test(
         }));
     }
     Ok(value)
+}
+
+/// The type a route test's `socket { }` gives (area 7, "Sockets in a
+/// route test").
+pub const TEST_SOCKET: &str = "TestSocket";
+
+/// `socket { path: }` in a route test (area 7, "Sockets in a route test";
+/// chunk WS1): route `route`'s upgrade, sent as the test's caller as a
+/// client sends it, answered as any request is. It gives a `TestSocket`:
+/// the request each message is sent as once it opened, or, refused, the
+/// `Response` it was refused with, which each of its messages gets.
+pub async fn socket_test(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    route: u32,
+    sent: RequestValues<'_>,
+) -> Result<Value, Box<Fault>> {
+    let RequestValues {
+        args,
+        caller,
+        by,
+        scopes,
+        ..
+    } = sent;
+    let Some(mut request) =
+        test_request(ctx, app, route, args, None, caller, &by, scopes.as_deref()).await?
+    else {
+        return Ok(Value::None);
+    };
+    let key = ctx
+        .new_id()
+        .map(|id| jadpo_value::encoding::to_base64(&id))
+        .unwrap_or_else(|| "dGhlIHNhbXBsZSBub25jZQ==".to_string());
+    request.headers.extend([
+        ("upgrade".to_string(), "websocket".to_string()),
+        ("connection".to_string(), "Upgrade".to_string()),
+        ("sec-websocket-version".to_string(), "13".to_string()),
+        ("sec-websocket-key".to_string(), key),
+    ]);
+    request.socket = Socket::Room;
+    let id = request_id(ctx, u64::from(ctx.actions()));
+    let mut response = handle(app, executor, ctx, &request, &id).await;
+    if let Some(fault) = response.fault.take() {
+        return Err(fault);
+    }
+    // Opening it runs its `opened:`, which closes it when it fails, so
+    // each message gets that failure.
+    if let Some(Socketed::Opened(opened)) = response.socket.as_deref()
+        && opened.on_open
+    {
+        let hook = crate::socket::hook_request(opened, None);
+        let caller = opened.caller.0.clone().map(|caller| *caller);
+        let mut ran = test_hook(app, executor, ctx, &hook, caller).await;
+        if let Some(fault) = ran.fault.take() {
+            return Err(fault);
+        }
+        if let Some(Socketed::Closes(_)) = ran.socket.as_deref() {
+            let fields = vec![
+                ("route".into(), Value::Int(i64::from(route))),
+                ("refused".into(), response_value(app, route, &ran, &[])),
+            ];
+            return Ok(Value::record(TEST_SOCKET, fields));
+        }
+    }
+    if let Some(Socketed::Opened(opened)) = response.socket.as_deref() {
+        ctx.keep_test_socket(
+            opened.id.clone(),
+            opened.caller.clone(),
+            opened.hears.as_deref().cloned(),
+        );
+    }
+    let fields = match response.socket.as_deref() {
+        Some(Socketed::Opened(opened)) => vec![
+            ("route".into(), Value::Int(i64::from(opened.route))),
+            ("id".into(), Value::text(&opened.id)),
+            ("path".into(), Value::text(&opened.request.path)),
+            (
+                "headers".into(),
+                Value::list(
+                    opened
+                        .request
+                        .headers
+                        .iter()
+                        .map(|(name, value)| {
+                            Value::list(vec![Value::text(name), Value::text(value)])
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "address".into(),
+                Value::text(opened.request.address.as_deref().unwrap_or("")),
+            ),
+            ("refused".into(), Value::None),
+        ],
+        _ => vec![
+            ("route".into(), Value::Int(i64::from(route))),
+            ("refused".into(), response_value(app, route, &response, &[])),
+        ],
+    };
+    Ok(Value::record(TEST_SOCKET, fields))
+}
+
+/// `.send(message)` on a route test's `socket`: one message, with a fresh
+/// `id` from the test's seed, answered as a socket's message is, its
+/// credential looked up again. It gives what came back as a `Response`:
+/// a reply's status, 200 or for `Unit` 204, and its output; a failure's
+/// status and code; and, for a caller no longer signed in or let in,
+/// whom the socket closes on, the refusal a request gets. A socket the
+/// upgrade refused gives that refusal.
+pub async fn socket_send(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    socket: &Value,
+    message: &Value,
+) -> Result<Value, Box<Fault>> {
+    let Value::Record(record) = socket else {
+        return Ok(Value::None);
+    };
+    if let Some(refused) = record
+        .get("refused")
+        .filter(|value| !matches!(value, Value::None))
+    {
+        return Ok(refused.clone());
+    }
+    let Some(opened) = test_opened(app, socket) else {
+        return Ok(Value::None);
+    };
+    let route = opened.route;
+    let Some(plan) = app.table.routes.get(route as usize) else {
+        return Ok(Value::None);
+    };
+    let mut data = String::new();
+    if let Some(input) = &plan.input {
+        app.codecs.write(input.codec, message, &mut data);
+    }
+    let key = ctx.new_id().map(|id| crate::uuid_text(&id));
+    let request = crate::socket::request(&opened, key.as_deref(), &data);
+    let id = request_id(ctx, u64::from(ctx.actions()));
+    let mut response = handle(app, executor, ctx, &request, &id).await;
+    if let Some(fault) = response.fault.take() {
+        return Err(fault);
+    }
+    // A message that closed the socket ends what it hears (chunk WS2).
+    if let Some(Socketed::Closes(_)) = response.socket.as_deref() {
+        ctx.close_test_socket(&opened.id);
+    }
+    let value = response_value(app, route, &response, &[]);
+    if let Some(problem) = unwritten_body(app, route, &response, &value) {
+        return Err(Box::new(Fault {
+            kind: crate::FaultKind::Defect(problem),
+            frames: ctx.frames(),
+        }));
+    }
+    Ok(value)
+}
+
+/// `.close()` on a route test's `socket`: closed as its client would close
+/// it, with 1000 and no reason, and its route's `closed:` run as the
+/// caller it was opened as. Nothing for a socket that never opened.
+pub async fn socket_close(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    socket: &Value,
+) -> Result<Value, Box<Fault>> {
+    let Some(opened) = test_opened(app, socket) else {
+        return Ok(Value::Unit);
+    };
+    ctx.close_test_socket(&opened.id);
+    if !opened.on_close {
+        return Ok(Value::Unit);
+    }
+    let ended = crate::socket::Ended {
+        code: 1000,
+        reason: String::new(),
+    };
+    let hook = crate::socket::hook_request(&opened, Some(&ended));
+    let caller = ctx.test_socket(&opened.id).0.map(|caller| *caller);
+    let mut ran = test_hook(app, executor, ctx, &hook, caller).await;
+    if let Some(fault) = ran.fault.take() {
+        return Err(fault);
+    }
+    Ok(Value::Unit)
+}
+
+/// The socket a route test's `socket` value holds, as its messages are
+/// sent on it; `None` for one its upgrade or `opened:` refused.
+fn test_opened(app: &App<'_>, socket: &Value) -> Option<crate::socket::Opened> {
+    let Value::Record(record) = socket else {
+        return None;
+    };
+    if record
+        .get("refused")
+        .is_some_and(|value| !matches!(value, Value::None))
+    {
+        return None;
+    }
+    let route = match record.get("route") {
+        Some(Value::Int(route)) => u32::try_from(*route).ok()?,
+        _ => return None,
+    };
+    let plan = app.table.routes.get(route as usize)?;
+    let text = |name: &str| match record.get(name) {
+        Some(Value::Text(text)) => text.to_string(),
+        _ => String::new(),
+    };
+    let headers = match record.get("headers") {
+        Some(Value::List(pairs)) => pairs
+            .iter()
+            .filter_map(|pair| match pair {
+                Value::List(both) => match &both[..] {
+                    [Value::Text(name), Value::Text(value)] => {
+                        Some((name.to_string(), value.to_string()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let address = text("address");
+    Some(crate::socket::Opened {
+        route,
+        request: Request {
+            method: "GET".to_string(),
+            path: text("path"),
+            headers,
+            address: (!address.is_empty()).then_some(address),
+            socket: Socket::Message,
+            ..Request::default()
+        },
+        on_open: plan.opened.is_some(),
+        on_close: plan.closed.is_some(),
+        id: text("id"),
+        caller: crate::socket::Kept::default(),
+        hears: None,
+    })
 }
 
 /// What is wrong with a successful answer's body, when it isn't the JSON
@@ -3332,7 +4154,8 @@ fn written_request(app: &App<'_>, route: u32, args: &[Value]) -> Option<Request>
         address: Some("route test".to_string()),
         ..Request::default()
     };
-    if let Some(input) = &plan.input {
+    // A socket's upgrade sends none of its input: each message does.
+    if let Some(input) = plan.input.as_ref().filter(|_| !plan.socket) {
         let value = values.next().cloned().unwrap_or(Value::None);
         let mut json = String::new();
         app.codecs.write(input.codec, &value, &mut json);

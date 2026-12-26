@@ -365,6 +365,24 @@ pub(crate) fn plan(
             }),
             // Read on the tick through the consumer group (chunk L2g).
             SourceModel::Kafka => QueueSource::Kafka,
+            SourceModel::WebSocket => QueueSource::WebSocket,
+            // Each topic filter a queue of its own, the fields its levels
+            // and a bare payload give each event read from the graph
+            // (chunk WS5).
+            SourceModel::Mqtt(filter) => {
+                let names = crate::mqtt::named(&filter.filter, filter.payload_field.as_deref());
+                QueueSource::Mqtt(Box::new(jadpo_std::mqtt::FilterPlan {
+                    filter: filter.filter.clone(),
+                    qos: filter.qos,
+                    retained: filter.retained,
+                    payload_field: filter.payload_field.clone(),
+                    given: queue
+                        .events
+                        .iter()
+                        .map(|event| crate::mqtt::given(db, project, &event.key, &names))
+                        .collect(),
+                }))
+            }
         };
         out.queues.push(QueuePlan {
             connection: queue.connection.clone(),
@@ -653,4 +671,19 @@ fn recording(
         .iter()
         .find(|record| record.path == path)
         .and_then(|record| record.text.clone().ok())
+}
+
+/// What of each provider operation a plan keeps (chunk 8.1o3): a
+/// deployable keeps a recording of nothing, and the webhooks, polls and
+/// queues only where it serves or runs them; any other plan, everything.
+pub(crate) fn parts(pruning: Option<&crate::deployable::Pruning<'_>>) -> Parts {
+    match pruning {
+        Some(pruning) => Parts {
+            recordings: false,
+            webhooks: pruning.keep.serves(jadpo_check::webhooks::DEFAULT_PREFIX),
+            polls: pruning.runs().schedules,
+            queues: pruning.runs().subscribers,
+        },
+        None => Parts::EVERY,
+    }
 }

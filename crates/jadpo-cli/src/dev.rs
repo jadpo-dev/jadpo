@@ -421,7 +421,14 @@ impl Observer for Lines {
                 .header("x-request-id")
                 .unwrap_or_default()
                 .to_string(),
-            method: request.method.clone(),
+            // A socket's message, and its `opened:` and `closed:`, are
+            // each a request of its own (area 7, "WebSockets"), shown with
+            // the route's own word.
+            method: if request.socket.on_socket() {
+                jadpo_std::http::WEBSOCKET.to_string()
+            } else {
+                request.method.clone()
+            },
             path: request.path.clone(),
             status: response.status,
             code: response.code.clone(),
@@ -1087,6 +1094,26 @@ pub fn serve_unwatched_to(
                 return 1;
             }
         };
+    // The Matter connection's fabric, read once for every worker, or the
+    // stand-in while none is set (area 11, "Matter in development and
+    // tests"; chunk MT1); a setting that isn't one stops the start.
+    let fabric = match dev_fabric(&first) {
+        Ok(fabric) => fabric,
+        Err(problem) => {
+            report_failure(&mut out, *problem);
+            return 1;
+        }
+    };
+    // `jadpo matter` asks this session through a socket of its own, as
+    // `jadpo services` does; another `jadpo dev` of this project
+    // answering there keeps it.
+    let _matter_control = fabric.as_ref().and_then(|fabric| {
+        let folder = jadpo_host_native::matter::folder(&|name| env.var(name).map(str::to_string));
+        let socket =
+            jadpo_host_native::matter::socket(&folder, &crate::dev_services::network_name(&root));
+        jadpo_host_native::matter::listen(&socket, fabric).ok()
+    });
+    let make_fabric = fabric.clone();
     let call_log = Arc::new(Mutex::new(crate::dev_calls::LogFile::open(&root)));
     // Where `--export-telemetry` sends the app's telemetry (chunk O1): the
     // collector `telemetry:` names, or the standard variables', read as
@@ -1294,6 +1321,9 @@ pub fn serve_unwatched_to(
                 make_exporting.as_deref(),
                 make_unsent.clone(),
             )));
+        if let Some(fabric) = &make_fabric {
+            native = native.with_matter(fabric);
+        }
         if let Some(issuer) = make_seed
             .as_deref()
             .and_then(jadpo_runtime::http::local_issuer::LocalIssuer::from_seed)
@@ -2073,9 +2103,12 @@ fn start_config(
             );
         }
     }
-    // A webhook's or a Kafka connection's settings that nothing gives:
-    // every event it publishes is logged, and `jadpo dev` reads no topic,
-    // so its address is never reached.
+    // A webhook's, a Kafka connection's, a WebSocket connection's or an
+    // MQTT connection's settings that nothing gives: every event it
+    // publishes is logged, and `jadpo dev` reads no topic, opens no socket
+    // and connects to no broker, so its address is never reached. A Matter
+    // connection's fabric that nothing gives is an empty stand-in, so the
+    // app runs before a fabric is made (chunk MT1).
     for at in prepared
         .plan()
         .connections()
@@ -2088,6 +2121,9 @@ fn start_config(
                 .chain([target.secret])
                 .collect(),
             jadpo_std::connections::ConnectionDriver::Kafka(plan) => plan.settings(),
+            jadpo_std::connections::ConnectionDriver::WebSocket(plan) => plan.settings(),
+            jadpo_std::connections::ConnectionDriver::Matter(plan) => vec![plan.fabric],
+            jadpo_std::connections::ConnectionDriver::Mqtt(plan) => plan.settings(),
             _ => Vec::new(),
         })
     {
@@ -2123,6 +2159,35 @@ fn start_config(
         })
         .collect();
     Ok((Arc::new(values), configured, unset))
+}
+
+/// The Matter connection's fabric `ready` starts with: the stand-in while
+/// no fabric is set, else the one its setting holds. `Err` naming the
+/// setting, never its value, for one that isn't a fabric.
+fn dev_fabric(
+    ready: &Ready,
+) -> Result<Option<Arc<jadpo_host_native::matter::MatterFabric>>, Box<Diagnostic>> {
+    let plan = ready.prepared.plan().runtime();
+    let Some((connection, matter)) = jadpo_std::connections::matter_plan(&plan.connections) else {
+        return Ok(None);
+    };
+    if ready.config.text_at(matter.fabric) == Some(crate::dev_calls::NO_FABRIC) {
+        return Ok(Some(jadpo_host_native::matter::MatterFabric::stand_in(
+            connection,
+        )));
+    }
+    jadpo_host_native::matter::fabric(plan, &ready.config, jadpo_host_native::matter::now_unix())
+        .map_err(|problem| {
+            let message = problem["message"].as_str().unwrap_or_default().to_string();
+            let variable = problem["variable"].as_str().unwrap_or_default().to_string();
+            Box::new(
+                Diagnostic::new(&rule::CLI_DEV_START_FAILED, "The app's Matter fabric can't be read")
+                    .reason(message)
+                    .next(format!(
+                        "Give `{variable}` the setting `jadpo matter fabric new` wrote, or remove it to start with no fabric"
+                    )),
+            )
+        })
 }
 
 /// Each store's database URL: `--url` for the one store, else the address
@@ -2169,7 +2234,10 @@ fn stores(
     if wanting.is_empty() {
         return Ok(out);
     }
-    let server = jadpo_test::postgres::Server::start().map_err(|error| {
+    // A project with a time-series entity gets TimescaleDB preloaded,
+    // when the machine has it (area 5; chunk TS1).
+    let timescaledb = jadpo_test::database::needs_timescaledb(ready.steps.values().flatten());
+    let server = jadpo_test::postgres::Server::start_preloading(timescaledb).map_err(|error| {
         Box::new(
             Diagnostic::new(&rule::CLI_DEV_START_FAILED, "No PostgreSQL to run the app on")
                 .reason(format!(

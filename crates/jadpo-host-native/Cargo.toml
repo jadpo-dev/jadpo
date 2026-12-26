@@ -17,9 +17,17 @@ jadpo-runtime.workspace = true
 jadpo-std.workspace = true
 # The values the disk driver is sent and answers (chunk 6.4b).
 jadpo-value.workspace = true
+# The Matter fabric a native server holds, read from its setting (area 11,
+# "Matter devices"; chunk MT1).
+jadpo-matter.workspace = true
+# The controller's pairings and operators' requests, read by the worker
+# holding the fabric (chunk MT3); the controller's own channels.
+async-channel.workspace = true
+# Wipes the request line that carried a pairing code once it is read.
+zeroize.workspace = true
 # Every driver a native deployable may reach; Redis since chunk Q8, Kafka
 # since chunk L2g.
-jadpo-drivers = { workspace = true, features = ["postgres", "package", "smtp", "redis", "d1", "kafka"] }
+jadpo-drivers = { workspace = true, features = ["postgres", "package", "smtp", "redis", "d1", "kafka", "websocket", "mqtt"] }
 # `signal`: a server drains on SIGTERM, and on ctrl-c under `jadpo dev`
 # (chunk 6.7), which adds signal-hook-registry to the lock.
 tokio = { workspace = true, features = ["rt", "net", "sync", "time", "signal"] }
@@ -56,7 +64,7 @@ path = "tests/main.rs"
 rcgen.workspace = true
 # The Redis double a store's tests count in (chunk Q8), and the Kafka
 # double a topic's tests publish to and read (chunk L2g).
-jadpo-drivers = { workspace = true, features = ["redis-testing", "kafka-testing"] }
+jadpo-drivers = { workspace = true, features = ["redis-testing", "kafka-testing", "websocket-testing", "mqtt-testing"] }
 
 [features]
 # The runtime's fakes, recordings, crash points and the plan's dev and test

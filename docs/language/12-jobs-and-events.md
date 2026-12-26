@@ -197,9 +197,25 @@ hourly purge schedule from the compiler, such as `Member.purge` for
 ### The tick
 
 The tick is how background work gets started when no request is
-running. It happens once a minute, or as often as the shortest `every:`
-when that is shorter, but at most once a second. Every host calls the
-same entry point for it, `jadpo_runtime::schedules::tick`.
+running. How often it comes follows what the app gives it to do, and
+every host ticks as often, calling the same entry point,
+`jadpo_runtime::schedules::tick`:
+
+- **Every minute** while the app has work that can't wait: deliveries,
+  whose sweep makes the first retry within half a minute
+  ([How long between tries](#how-long-between-tries)), batch runs to
+  pick up again, polls, or grants to revoke. A shorter `every:` ticks as
+  often as it, at most once a second, and a received queue every 10
+  seconds.
+- **Otherwise as often as its schedules fall due:** the longest whole
+  number of minutes dividing an hour and every `every:`. `15m` ticks
+  every 15 minutes, `45m` with `1h` too, and `1d` every hour.
+- **Every hour** with no schedule, for the cleanup.
+
+So a database that suspends when idle isn't asked something every minute
+unless the app needs it. Ticks fall on whole periods of UTC, and so does
+a schedule's grid from its first tick. A grid begun under more frequent
+ticks stays: its runs wait for the first tick past their due time.
 
 What does the ticking depends on where the app runs. A **deployable** is
 one program you build and run: a native server, or a Cloudflare Worker
@@ -208,11 +224,11 @@ one program you build and run: a native server, or a Cloudflare Worker
 
 - **A native server** ticks on its own timer, on its first worker's
   thread, at each whole period of UTC. You don't write anything for that.
-- **A Worker** ticks on a cron trigger that runs every minute, which
-  `jadpo build` writes into the Wrangler file. While the app receives a
-  queue, each cron run ticks again at each 10-second mark of its minute,
-  so a queue is read as often as on a native server. A minute's cron
-  can't run anything more often than once a minute, so on a Worker an
+- **A Worker** ticks on a cron trigger, which `jadpo build` writes into
+  the Wrangler file from the same period: `* * * * *` for a minute or
+  less, `*/15 * * * *` for 15 minutes, `0 * * * *` for an hour. While the
+  app receives a queue, each cron run ticks again at each 10-second mark
+  of its minute. A cron runs at most once a minute, so on a Worker an
   `every:` under a minute is `deployable.target_unsupported`, naming the
   schedule.
 - **`jadpo dev`** ticks on its own timer, whatever `trigger:` says.
@@ -252,6 +268,17 @@ decides which one runs each schedule.
 `trigger:` changes only a native deployable. Without it, the value is
 `ScheduleTrigger.native`, the server's own timer. A Worker always ticks
 on its cron, whichever is written.
+
+#### Changing a Worker's cron
+
+The cron is the app's to change in the Wrangler file it deploys, after
+each build, since `jadpo build` writes its own again. Ticking more often
+costs only each tick's work. Ticking less often slows down schedules,
+retries and leftover deliveries, batch runs, polls and queues, which all
+wait for the next tick, and the hourly cleanup. `jadpo schedules` and
+`jadpo why` then show ticks stopped once twice the period `jadpo build`
+worked out passes with no tick, and `jadpo schedules run` against the
+deployment gives up after the same time with `schedules.no_tick`.
 
 #### What each tick does
 
@@ -383,10 +410,13 @@ app started with for the setting `after:` reads. The run emits nothing.
 A store that can't be reached makes a failed run with `unavailable`, as
 for an action. Anything else the store refuses is `internal_fault`, and
 the batches deleted before it stay deleted. The run records count the
-records deleted, and those a retention cleared a value of (`items`). The
+records deleted, and those a retention cleared a value of (`items`), and
+the partitions a time-series entity's retention dropped (`partitions`,
+[On a time-series entity](15-personal-data.md#on-a-time-series-entity)). The
 screens show `2 records purged` where an
 action's run shows its events, and `jadpo dev`'s `--json` line carries
-`items` and `batches`, how many each batch deleted. No test runs the
+`items` and `batches`, how many each batch deleted, and `partitions` for
+a time-series entity's retention. No test runs the
 purge schedule ([Testing](13-testing.md)).
 
 ## Batch work keeps its progress
@@ -3800,6 +3830,12 @@ routes Parcels {
   your domains, since it becomes another system's contract, or the
   built-in `AuditEntryRecorded` while an entity keeps an audit trail
   ([Sending audit entries elsewhere](16-built-in-services.md#sending-audit-entries-elsewhere)).
+  A connection to a device, `Driver.websocket` or `Driver.mqtt`, may also
+  list a package's public event as `Package.Event`, as `receiving:` may:
+  a command declared in the device's package, so it is written in the
+  device's own spelling, its `wire_name:` and `wire:` encodings, while
+  your app's own events keep Jadpo's ([Publishing in a device's own
+  spelling](11-integrations.md#publishing-in-a-devices-own-spelling)).
   An event holding a `File` or `FileContents` stays in the app, since a
   file's store and key mean nothing outside it. Personal data in an
   event leaves through its connection, which can't be asked to erase it,
@@ -3820,6 +3856,13 @@ routes Parcels {
   messages would come back as the app's own events. One with `driver:
   Driver.kafka` is the topic each event is written to, as one record,
   natively ([The Kafka driver](11-integrations.md#the-kafka-driver)).
+  One with `driver: Driver.websocket` is a socket the app holds open to a
+  device or another server, each event sent as one text frame, natively, and
+  its entry says how long an event stays worth sending, `expires_after:`
+  ([The WebSocket driver](11-integrations.md#the-websocket-driver)).
+  One with `driver: Driver.mqtt` is a broker, each event published to the
+  topic its entry builds from the event's fields, natively, with
+  `expires_after:` too ([The MQTT driver](11-integrations.md#the-mqtt-driver)).
   One with `package:` names a package that provides `publishing`, such as SQS's, each event
   sent through the operation its `provides/publishing.jadpo` maps
   ([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)),
@@ -3994,11 +4037,500 @@ stops short.
   the same runner, a batch at a time. Each value is kept and checked by
   its field's rules, as any value of the field's type is.
 
+## Channels
+<!-- topic: channels -->
+
+A channel carries messages to the clients holding a
+[WebSocket](07-http.md#websockets) open, as they happen: a command to one
+device, or a reading to every panel showing it. An event is work for your
+own subscribers, kept until each has had it. A channel's message is for
+whoever is connected now, and nobody else.
+
+A channel is declared in a domain's `channels/` folder, one to a file, as
+an event is in `events/`. Here each lamp has its own stream of commands:
+
+`domains/devices/channels/lamp_commands.jadpo`:
+
+```jadpo check project=lamp-channel file=domains/devices/channels/lamp_commands.jadpo
+use devices/entities { Lamp }
+use devices/types { LampCommand }
+
+/// The commands sent to one lamp.
+type LampCommands = Channel {
+    key: Lamp.id
+    message: LampCommand
+}
+```
+
+```jadpo check project=lamp-channel file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=lamp-channel file=domains/devices/entities/lamp.jadpo hidden
+/// A lamp, and whether it should be on.
+entity Lamp {
+    id: Uuid
+    wanted_on: Bool
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=lamp-channel file=domains/devices/types/lamp_command.jadpo hidden
+/// What a lamp is told to do.
+type LampCommand = Output {
+    on: Bool
+}
+```
+
+- **`message:`** is the type of each message, an `Output`, sent as a route
+  sends its output, so field policy holds it to what every subscriber may
+  read ([What a message carries](#what-a-message-carries)).
+- **`key:`** splits the channel, so each socket hears only its own part:
+  the commands for one lamp, not every lamp's. It is the `id` of an entity,
+  `Lamp.id`, and then the right to hear a key is the right to read that
+  record. A channel without `key:` is one stream for every subscriber.
+  In an app with a `tenant:`, every channel has a key, and one for a whole
+  tenant is keyed by the tenant's `id`, `key: Household.id`
+  ([A channel for each tenant](#a-channel-for-each-tenant)); one without a
+  key there is `channel.settings_invalid`.
+- **`wire_name:`** is the `type` a message carries to the client, as an
+  event's is outside the app; without it, the domain and name,
+  `devices.LampCommands`.
+
+### Sending to a channel
+
+Every channel has an operation `<Channel>.send(key, message)`, which an
+action calls, and a channel without a key `<Channel>.send(message)`.
+Here `switch_lamp` sends the command to every socket subscribed to that
+lamp, on every server of the deployable:
+
+`domains/devices/actions/switch_lamp.jadpo`:
+
+```jadpo check project=lamp-channel file=domains/devices/actions/switch_lamp.jadpo migrate=initial
+use devices/entities { Lamp, LampNotFound }
+use devices/types { LampCommand }
+use devices/channels { LampCommands }
+
+/// Turns a lamp on or off, and tells the lamp.
+action switch_lamp(lamp_id: Lamp.id, next_state: LampCommand) fails LampNotFound -> Unit {
+    var lamp: Lamp = attempt Lamp.update(lamp_id) {
+        set: {
+            wanted_on: next_state.on
+        }
+    }
+    LampCommands.send(lamp.id, next_state)
+}
+```
+
+A function never sends, and a send outside an action is
+`channel.send_invalid`. An action that sends keeps its message, like its
+events, in the store it writes; one that writes none names the store
+with `events: { store: }` (`event.store_required`). One action sends at
+most 1,000 messages, and each is at most 64 KiB as JSON.
+
+- **Only once the action commits.** A send is part of the action that
+  makes it, like `emit`: it is never sent for an action that rolls back,
+  and goes once the action's change has committed, after the work that
+  needs it. An action that runs again on a concurrent change sends once.
+- **At most once.** Each socket open when the message goes gets it once.
+  Nothing is kept for a socket that isn't open, and nothing is retried:
+  a client that was away reads what it missed from your records when it
+  reconnects. A message that must arrive is a record the client reads, or
+  an event your own subscriber handles.
+- **In the order sent, from one action.** Messages one action sends to one
+  key reach each socket in that order. Messages from different actions
+  have no order between them, as events have none, so a message carries
+  what a client needs to tell old from new, such as the time it was
+  decided.
+- **Who may send.** A send needs no permission of its own: permission to
+  run the action covers it, as it covers calling a provider.
+
+A `GET` never sends: a message can make a device act, and a read
+mustn't, so an action that sends is not read-only, and a `GET` that runs
+one is `route.run_kind`.
+
+### Who may subscribe
+
+A channel with a key lets in whoever may read the record it names, by
+that entity's `read:` grants: a lamp's socket hears its commands when the
+caller may read the lamp. A channel without a key, or one whose subscribers
+aren't its record's readers, is listed under `channels:` in `policy.jadpo`
+with who may subscribe, in the same kinds of entry as an action's line
+([Who may subscribe to a channel](09-policy.md#who-may-subscribe-to-a-channel)).
+A channel that lets nobody in is `policy.channel_ungranted`.
+
+### A channel for each tenant
+
+In an app with a `tenant:`, a channel for a whole tenant is keyed by the
+tenant's `id`. A request has no tenant of its own, and someone may belong
+to several households, so a socket names the household it hears, and
+who may hear it is who may read that household: its members. A
+household's alerts:
+
+`domains/home/channels/household_alerts.jadpo`:
+
+```jadpo check project=household-alerts file=domains/home/channels/household_alerts.jadpo
+use home/entities { Household }
+use home/types { LampChanged }
+
+/// What every panel in one household shows.
+type HouseholdAlerts = Channel {
+    key: Household.id
+    message: LampChanged
+}
+```
+
+A panel on the wall only listens, so its route holds `subscribe:` and no
+`input:` ([What a WebSocket route holds](07-http.md#what-a-websocket-route-holds)):
+
+`domains/home/routes/panels.jadpo`:
+
+```jadpo check project=household-alerts file=domains/home/routes/panels.jadpo
+use home/entities { Household }
+use home/channels { HouseholdAlerts }
+
+/// Each household's panels.
+routes Panels {
+    prefix: /panels
+
+    /// A panel hears its household's alerts, and sends nothing.
+    WEBSOCKET /{household: Household.id} {
+        subscribe: HouseholdAlerts(household)
+    }
+}
+```
+
+`switch_lamp` sends to the household the lamp is in, by the lamp's own
+`household_id`:
+
+`domains/home/actions/switch_lamp.jadpo`:
+
+```jadpo check project=household-alerts file=domains/home/actions/switch_lamp.jadpo
+use home/entities { Lamp, LampNotFound }
+use home/types { LampChanged, LampSwitch }
+use home/channels { HouseholdAlerts }
+
+/// Turns a lamp on or off, and tells every panel in its household.
+action switch_lamp(lamp_id: Lamp.id, next_state: LampSwitch) fails LampNotFound -> Unit {
+    var lamp: Lamp = attempt Lamp.update(lamp_id) {
+        set: {
+            on: next_state.on
+        }
+    }
+    HouseholdAlerts.send(
+        lamp.household_id,
+        LampChanged {
+            name: lamp.name
+            on: lamp.on
+        }
+    )
+}
+```
+
+```jadpo check project=household-alerts file=app.jadpo hidden
+use home/entities { Member }
+
+application {}
+
+principal {
+    user: {
+        subject: Member.handle
+    }
+}
+```
+
+```jadpo check project=household-alerts file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "home_session"
+    }
+}
+```
+
+```jadpo check project=household-alerts file=policy.jadpo hidden
+use home/entities { Household }
+
+policy {
+    tenant: Household
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/types/handle.jadpo hidden
+/// What someone signs in as.
+type Handle = Text {
+    min_length: 3
+    max_length: 40
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/types/label.jadpo hidden
+/// A name a person gives something.
+type Label = Text {
+    min_length: 1
+    max_length: 80
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/types/household_role.jadpo hidden
+/// What someone may do in a household.
+type HouseholdRole = Enum {
+    owner
+    member
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/types/lamp_switch.jadpo hidden
+/// Whether a lamp should be on.
+type LampSwitch = Input {
+    on: Bool
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/types/lamp_changed.jadpo hidden
+use home/types { Label }
+
+/// A lamp turned on or off, as a panel shows it.
+type LampChanged = Output {
+    name: Label
+    on: Bool
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/entities/member.jadpo hidden
+use home/types { Handle }
+
+/// Someone who signs in.
+entity Member {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+        tenant: Tenancy.shared
+    }
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/entities/household.jadpo hidden
+use home/types { HouseholdRole, Label }
+
+/// A home: the tenant.
+entity Household {
+    id: Uuid
+    name: Label
+
+    policy: {
+        read: [HouseholdRole.owner, HouseholdRole.member]
+    }
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/entities/household_member.jadpo hidden
+use home/entities { Household, Member }
+use home/types { HouseholdRole }
+
+/// Someone who lives in a household.
+entity HouseholdMember {
+    id: Uuid
+    household_id: Household.id {
+        on_delete: OnDelete.cascade
+    }
+    member_id: Member.id {
+        on_delete: OnDelete.cascade
+    }
+    role: HouseholdRole
+
+    membership: {
+        scope: household_id
+        member: member_id
+        role: role
+    }
+
+    policy: {
+        create: [HouseholdRole.owner]
+        read: [HouseholdRole.owner, member_id]
+    }
+}
+```
+
+```jadpo check project=household-alerts file=domains/home/entities/lamp.jadpo hidden migrate=initial
+use home/entities { Household }
+use home/types { HouseholdRole, Label }
+
+/// A household's lamp.
+entity Lamp {
+    id: Uuid
+    household_id: Household.id {
+        on_delete: OnDelete.cascade
+    }
+    name: Label
+    on: Bool
+
+    policy: {
+        create: [HouseholdRole.owner]
+        read: [HouseholdRole.owner, HouseholdRole.member]
+        update: [HouseholdRole.owner, HouseholdRole.member]
+    }
+}
+```
+
+A member's panel hears their own household's alerts, and nothing of
+another household's: a panel opened on a household its caller isn't a
+member of is refused, and hears nothing.
+
+`domains/home/routes/panels.test.jadpo`:
+
+```jadpo check project=household-alerts file=domains/home/routes/panels.test.jadpo
+use home/entities { Household, HouseholdMember, Lamp, Member }
+use home/types { HouseholdRole, LampChanged, LampSwitch }
+use home/actions { switch_lamp }
+
+test "a member's panel hears only their own household" {
+    var ann: Member = make.Member {
+        handle: "ann"
+    }
+    var bea: Member = make.Member {
+        handle: "bea"
+    }
+    var ann_home: Household = make.Household {
+        name: "Elm Street"
+    }
+    var bea_home: Household = make.Household {
+        name: "Flat 4"
+    }
+    var ann_lives: HouseholdMember = make.HouseholdMember {
+        household_id: ann_home.id
+        member_id: ann.id
+        role: HouseholdRole.member
+    }
+    var bea_lives: HouseholdMember = make.HouseholdMember {
+        household_id: bea_home.id
+        member_id: bea.id
+        role: HouseholdRole.member
+    }
+    assert ann_lives.household_id != bea_lives.household_id
+    var lamp: Lamp = make.Lamp {
+        household_id: ann_home.id
+        name: "Hall"
+        on: false
+    }
+    var ann_panel: TestSocket = socket {
+        path: "/panels/{household}"
+        params: {
+            household: ann_home.id
+        }
+        as: Principal.user(ann)
+    }
+    var bea_panel: TestSocket = socket {
+        path: "/panels/{household}"
+        params: {
+            household: bea_home.id
+        }
+        as: Principal.user(bea)
+    }
+    var bea_peeking: TestSocket = socket {
+        path: "/panels/{household}"
+        params: {
+            household: ann_home.id
+        }
+        as: Principal.user(bea)
+    }
+    attempt switch_lamp(
+        lamp.id,
+        LampSwitch {
+            on: true
+        }
+    )
+    assert ann_panel.received == [
+        LampChanged {
+            name: "Hall"
+            on: true
+        }
+    ]
+    assert bea_panel.received == []
+    assert bea_peeking.received == []
+}
+```
+
+A channel without a key in an app with a `tenant:` is
+`channel.settings_invalid`. A line under `channels:` narrows who hears a
+household's channel, such as `home.HouseholdAlerts:
+[HouseholdRole.owner]` for its owners alone, and still lets them hear
+only the household its key names ([Who may subscribe to a
+channel](09-policy.md#who-may-subscribe-to-a-channel)).
+
+### What a message carries
+
+A channel's message has one shape for every subscriber, as an output
+has for every caller, so what it carries, and what decided that it is
+sent, is held to what everyone who may subscribe at its key may read
+([What else shows a field](09-policy.md#what-else-shows-a-field)). A
+lamp's name goes to its household's panels, since every member may read
+it. A field only the household's owners may read, such as a lamp's
+pairing code, is `policy.output_field_unproved` where it is sent:
+
+```jadpo fragment
+// domains/home/actions/switch_lamp.jadpo
+HouseholdAlerts.send(
+    lamp.household_id,
+    LampChanged {
+        name: lamp.pairing_code
+        on: lamp.on
+    }
+)
+```
+
+A value given to an action that sends it is checked where the action is
+called, as one it stores is. Unlike a field copy, no acceptance lets a
+message carry more: send what only some may read on a channel only they
+may subscribe to.
+
+### Channels in tests
+
+A route test opens a socket with `socket { path: }` and reads what it got
+from `.received` ([Sockets in a route
+test](07-http.md#sockets-in-a-route-test)). Any test asserts what an
+action sent with `assert sent LampCommands(lamp.id)`, or `assert sent
+LampCommands(lamp.id) == LampCommand { on: true }`, as `assert emitted`
+asserts an event. It holds when a step of the test that committed sent
+a message to that key, equal to the one given; a message sent by an
+action that rolled back was never sent:
+
+```jadpo check project=lamp-channel file=domains/devices/actions/switch_lamp.test.jadpo
+use devices/entities { Lamp }
+use devices/types { LampCommand }
+use devices/channels { LampCommands }
+
+test "switching a lamp tells the lamp" {
+    var lamp: Lamp = make.Lamp {
+        wanted_on: false
+    }
+    var next_state: LampCommand = LampCommand {
+        on: true
+    }
+    attempt switch_lamp(lamp.id, next_state)
+    assert sent LampCommands(lamp.id) == next_state
+}
+```
+
+`assert sent` given anything but a channel and its key is
+`channel.send_invalid`, and so is a test socket's `.received` on a route
+that subscribes to nothing.
+
 ## Events from outside
 <!-- topic: events-from-outside -->
 
-Besides the events your actions emit, four sources outside the app
-produce events: webhooks, a package's own events, polls and queues. Each
+Besides the events your actions emit, five sources outside the app
+produce events: webhooks, a package's own events, polls, queues and Matter
+devices. Each
 event is written to the app's outbox and delivered to subscribers like
 any other, with the same retries.
 
@@ -4037,6 +4569,10 @@ subscribing to one is a compile error.
 A package emits only about the outside world, never as a side effect of
 the app calling it. When calling a package should announce something,
 the app's action emits its own event there, where a reviewer sees it.
+A device's command is the exception: a public event of the device's
+package, which the app's action emits and a device connection publishes
+in the device's own spelling
+([Publishing events outward](#publishing-events-outward)).
 
 A package's subscriber hears its webhooks' events once for each
 connection that receives them, and its action calls the API through
@@ -4127,7 +4663,12 @@ Which kind of connection reads which queue:
   consumer written into the Wrangler configuration, and a package (its
   HTTP pull API) from a native server. Kafka is a built-in driver on a
   native server, read through a consumer group
-  ([The Kafka driver](11-integrations.md#the-kafka-driver)).
+  ([The Kafka driver](11-integrations.md#the-kafka-driver)). A socket a
+  device or another server sends its events on is a built-in driver on a
+  native server too
+  ([The WebSocket driver](11-integrations.md#the-websocket-driver)), and
+  so is an MQTT broker, each topic filter mapped to its events
+  ([The MQTT driver](11-integrations.md#the-mqtt-driver)).
 
 The Cloudflare Queues driver
 ([A Workers deployable](14-tooling.md#a-workers-deployable)) is a
@@ -4138,6 +4679,40 @@ retried when the store can't take it yet. A message the Worker can't
 take yet is retried for about 22 hours, its delay doubling up to an
 hour, so it outlasts a deploy's migration. The dead-letter queue's
 consumer parks what reaches it.
+
+### Matter devices
+
+A Matter connection's devices report their state as events
+([Controlling Matter devices](11-integrations.md#controlling-matter-devices)).
+`receiving:` lists the events the app takes from the connection, as it
+lists a queue's, and each cluster event it lists, such as
+`Matter.Thermostat.Changed`, is a subscription Jadpo holds with every
+device that has the cluster:
+
+```jadpo fragment
+// app.jadpo
+receiving: {
+    home: {
+        events: [Matter.DeviceAdded, Matter.Thermostat.Changed]
+        min_interval: 10s
+        max_interval: 5m
+    }
+}
+```
+
+Jadpo keeps each endpoint's last state, and a report that changes it
+writes the event to the outbox in the same transaction, so a device's
+event is delivered at least once and a report that changes nothing is
+none. There is no id from outside to drop repeats by: the outbox's id is
+made from the device, the endpoint, the cluster and the device's data
+version. As for every delivery no order is promised, so a subscriber
+that keeps a reading compares the event's `received_at` with the one it
+has. The device events, `Matter.DeviceAdded`, `Matter.DeviceRemoved` and
+the rest, are emitted by Jadpo itself, in the transaction that changes
+its record of the device, and are received only when `receiving:` lists
+them.
+
+Matter devices' events aren't built yet, with the Matter controller.
 
 ## Retries and giving up
 <!-- topic: retries-and-giving-up -->
@@ -4445,7 +5020,8 @@ records and checks every part of a schedule's life, so you find out.
 - **Every run is recorded** in a system table, `jadpo_schedule_runs`:
   its due time, start and end; its outcome (`running`, `succeeded`,
   `failed`, or `skipped` with `paused` or `lease_held`) with its
-  failure's code and kind, never a value; the records a purge deleted;
+  failure's code and kind, never a value; the records a purge deleted,
+  and the partitions it dropped;
   the events the run kept once it committed; and its `traceparent`, so a
   run opens as one trace. Records are kept 30 days.
 - **Every tick is recorded too,** skipped ones included, with why (lease
@@ -4622,6 +5198,8 @@ These limits may change once they have been measured on real runs.
 | `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Items that make outside calls](#items-that-make-outside-calls)). |
 | Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
 | Sending the metrics and the alerts' log events to a monitoring tool | Built: each schedule run and delivery a span of its own with its duration, lateness and failure, the tick's skipped ticks and queue, and each alert raised as a log event, sent by the `telemetry:` section once the tick or invocation has ended, natively and from a Worker's cron ([What is sent](16-built-in-services.md#what-is-sent)). |
+| Channels | Built: `type X = Channel { }` in `channels/` (`channel.settings_invalid`, which a channel without a key is in an app with a `tenant:`), `<Channel>.send` from an action (`channel.send_invalid`), kept in its boundary and sent once it commits, natively with PostgreSQL's `NOTIFY` in the action's transaction to every server of the deployable, a message past 8,000 bytes as a row the tick deletes after five minutes; `subscribe:`, who may hear by the key's record or `channels:`, asked as a socket opens, at each message and once a minute; a message held to what everyone who may subscribe may read (`policy.output_field_unproved`); `assert sent` and a test socket's `.received`; a `GET` that sends is `route.run_kind`; OpenAPI's and the record's `channel`, the permissions report's channels and the manifest's channel nodes; interpreted, compiled and in `jadpo dev` ([Channels](#channels)). Channels on Workers are [WebSockets](07-http.md#websockets)' row "WebSockets on Workers". |
+| Events from Matter devices | Not built yet: `receiving:` for a Matter connection, each report that changes an endpoint's state kept with its event in one transaction, its id from the device's data version, and the device events ([Matter devices](#matter-devices)). |
 | The console's timeline | Not built yet ([Debugging](17-debugging-and-review.md)). |
 
 ## Errors

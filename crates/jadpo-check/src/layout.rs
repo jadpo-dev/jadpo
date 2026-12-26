@@ -35,6 +35,7 @@ fn holding(folder: Folder) -> &'static str {
         Folder::Translations => "one message per file, and one language file for each locale",
         Folder::Prompts => "one prompt per file, each with its `.prompt` text beside it",
         Folder::Documents => "one document per file, each with its `.html` template beside it",
+        Folder::Channels => "one channel per file",
         Folder::Fixtures => "test data shared by the domain's tests",
         Folder::Resources => "one resource of the provider's API per file",
         Folder::Provides => "one capability mapping per file",

@@ -445,10 +445,22 @@ fn type_name(heading: &str) -> Option<&str> {
 }
 
 fn is_route(heading: &str) -> bool {
-    heading
-        .split(' ')
-        .next()
-        .is_some_and(|word| jadpo_std::HttpMethod::ALL.iter().any(|m| m.word() == word))
+    heading.split(' ').next().is_some_and(|word| {
+        word == jadpo_std::http::WEBSOCKET
+            || jadpo_std::HttpMethod::ALL.iter().any(|m| m.word() == word)
+    })
+}
+
+/// What a route takes: its `input`, a socket's each message (area 7,
+/// "OpenAPI, the record and the client").
+fn input_fact(entry: &Entry) -> Option<&str> {
+    fact(entry, "input")
+}
+
+/// What a route answers with: its `output`, a socket's reply to each
+/// message.
+fn output_fact(entry: &Entry) -> Option<&str> {
+    fact(entry, "output")
 }
 
 /// The names in `text` that are entries of `types`.
@@ -479,9 +491,13 @@ fn directions(entries: &[Entry]) -> Directions<'_> {
         if is_route(&entry.heading) {
             sent.extend(names_in(&entry.heading, &types));
             for member in &entry.members {
-                if let Some(input) = member.line.strip_prefix("input ") {
+                let line = member.line.as_str();
+                if let Some(input) = line.strip_prefix("input ") {
                     sent.extend(names_in(input, &types));
-                } else if let Some(output) = member.line.strip_prefix("output ") {
+                } else if let Some(output) = line
+                    .strip_prefix("output ")
+                    .or_else(|| line.strip_prefix("channel "))
+                {
                     read.extend(names_in(output, &types));
                 }
             }
@@ -650,7 +666,7 @@ pub fn api_entries(api: &str, path: &str, before: &[Entry], after: &[Entry], out
             // A route that now takes or answers with another type: compare
             // what its clients sent and read with what it takes and answers.
             let input = |entry: &Entry| {
-                fact(entry, "input")
+                input_fact(entry)
                     .and_then(|i| i.split(' ').next())
                     .map(str::to_string)
             };
@@ -672,7 +688,7 @@ pub fn api_entries(api: &str, path: &str, before: &[Entry], after: &[Entry], out
                     .and_then(|name| old_types.get(name).copied());
                 compare_fields(&pair, before_type, new_types.get(now_in).copied(), out);
             }
-            let output = |entry: &Entry| fact(entry, "output").map(str::to_string);
+            let output = |entry: &Entry| output_fact(entry).map(str::to_string);
             let (was_out, now_out) = (output(entry), output(now));
             if was_out != now_out
                 && let Some(was_out) = was_out.as_deref().and_then(simple_type)
@@ -820,6 +836,8 @@ struct Access {
     /// The bot check's settings, `bot_check.pass_when_unreachable` (chunk
     /// C5).
     bot_check: BTreeMap<String, String>,
+    /// Each Matter connection's `test_devices:`, by name (chunk MT2).
+    matter: BTreeMap<String, String>,
     /// Each role's requirement lines (chunk A10), by `domain.Role.value`.
     roles: BTreeMap<String, BTreeSet<String>>,
     /// The scopes external tokens are narrowed to, each name's scope-token
@@ -944,6 +962,13 @@ fn access(text: &str) -> Access {
                     if let Some((name, value)) = member.line.split_once(": ") {
                         out.bot_check
                             .insert(format!("bot_check.{name}"), value.to_string());
+                    }
+                }
+            }
+            "matter" => {
+                for member in &entry.members {
+                    if let Some((TEST_DEVICES, value)) = member.line.split_once(": ") {
+                        out.matter.insert(rest.to_string(), value.to_string());
                     }
                 }
             }
@@ -1460,10 +1485,33 @@ pub fn access_needs(
             who: Vec::new(),
         });
     }
+    // A Matter connection that now lets in devices whose certificates are
+    // the CSA's test authorities' (area 11, "Test devices"; chunk MT2).
+    for (connection, value) in &now.matter {
+        if value == "true" && was.matter.get(connection).map(String::as_str) != Some("true") {
+            out.push(Need {
+                said: format!(
+                    "`{connection}` now lets in Matter devices nobody certified, whose certificates are the CSA's test authorities'"
+                ),
+                subject: connection.clone(),
+                change: MATTER_TEST_DEVICES.to_string(),
+                family: Family::Access,
+                path: path.to_string(),
+                heading: Some(format!("matter {connection}")),
+                who: Vec::new(),
+            });
+        }
+    }
 }
 
 /// The change a bot check that passes while its provider is down is.
 pub const BOT_CHECK_LOOSENED: &str = "PolicyChange.bot_check_loosened";
+
+/// The change a Matter connection that now lets in test devices is.
+pub const MATTER_TEST_DEVICES: &str = "PolicyChange.matter_test_devices";
+
+/// The setting that lets them in.
+pub const TEST_DEVICES: &str = "test_devices";
 
 /// The setting that lets it.
 pub const PASS_WHEN_UNREACHABLE: &str = "pass_when_unreachable";
@@ -1774,6 +1822,58 @@ failure todo_locked
         assert_eq!(
             api_needs(&raw("application/x-tar"), &raw("application/x-tar")),
             pairs(&[])
+        );
+    }
+
+    const SOCKETS: &str = "
+WEBSOCKET /lamps/{lamp: Uuid}/live
+    input LampReport
+    output LampState
+
+input LampReport
+    on: Bool
+
+output LampState
+    on: Bool
+    reports: Int
+";
+
+    /// A socket's messages and replies are classified as a route's input
+    /// and output are (area 7, "OpenAPI, the record and the client").
+    #[test]
+    fn a_change_to_a_sockets_messages_or_replies_is_a_break() {
+        let after = SOCKETS
+            .replace(
+                "    on: Bool
+
+output",
+                "    level: Int
+    on: Bool
+
+output",
+            )
+            .replace(
+                "    reports: Int
+",
+                "",
+            );
+        assert_eq!(
+            api_needs(SOCKETS, &after),
+            pairs(&[
+                ("main.LampReport.level", "ApiChange.input_field_required"),
+                ("main.LampState.reports", "ApiChange.output_field_removed"),
+            ])
+        );
+        let gone = SOCKETS.replace(
+            "WEBSOCKET /lamps/{lamp: Uuid}/live\n    input LampReport\n    output LampState\n\n",
+            "",
+        );
+        assert_eq!(
+            api_needs(SOCKETS, &gone),
+            pairs(&[(
+                "\"main WEBSOCKET /lamps/{lamp: Uuid}/live\"",
+                "ApiChange.route_removed"
+            )])
         );
     }
 
@@ -2127,6 +2227,27 @@ field todo.Note.id
             .replace("\nsign_in", "\nquery catalogue.new_books\n    who Access.authenticated\n\nsign_in")
             .replace("\nfield library.Book.cost", "\nentity library.Shelf\n    read Access.authenticated\n    tenant branch_id\n\nfield library.Book.cost");
         assert_eq!(widenings(LIBRARY, &after), Vec::<(String, String)>::new());
+    }
+
+    /// A Matter connection that now lets in test devices needs a person,
+    /// named by the connection (area 11, "Test devices"; chunk MT2);
+    /// one that stops letting them in, or one that never did, needs no
+    /// one.
+    #[test]
+    fn letting_in_matter_test_devices_needs_a_person() {
+        let closed = format!("{LIBRARY}\nmatter home\n    test_devices: false\n");
+        let open = closed.replace("test_devices: false", "test_devices: true");
+        assert_eq!(
+            widenings(&closed, &open),
+            pairs(&[("home", MATTER_TEST_DEVICES)])
+        );
+        assert_eq!(
+            widenings(LIBRARY, &open),
+            pairs(&[("home", MATTER_TEST_DEVICES)])
+        );
+        assert_eq!(widenings(&open, &closed), Vec::<(String, String)>::new());
+        assert_eq!(widenings(&open, &open), Vec::<(String, String)>::new());
+        assert_eq!(widenings(LIBRARY, &closed), Vec::<(String, String)>::new());
     }
 
     /// A `when:` added to an entry already there narrows it; one removed

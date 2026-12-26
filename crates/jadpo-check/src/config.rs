@@ -40,8 +40,9 @@ const OPTIONS: [&str; 4] = ["secret", "default", "binding", "test"];
 /// "Secrets"). A connection's address, an integration's credential (and a
 /// webhook's `secret:`), a signing key, and the key encrypted fields are
 /// sealed with (area 15), and the erasure log's reader key (area 15, "What
-/// a backup service reads"; chunk O5).
-pub const SECRET_SINKS: [&str; 7] = [
+/// a backup service reads"; chunk O5), and a Matter connection's fabric
+/// (area 11, "Making a fabric"; chunk MT1).
+pub const SECRET_SINKS: [&str; 8] = [
     "url",
     "credential",
     "signing_key",
@@ -49,6 +50,7 @@ pub const SECRET_SINKS: [&str; 7] = [
     "encryption_key",
     "field_encryption_key",
     "reader",
+    "fabric",
 ];
 
 /// How a setting's value is read from its variable.
@@ -829,6 +831,9 @@ impl Reader<'_> {
                 Some(Def::Scalar { .. }) => self.scalar(ty),
                 // A format holds no value, which the type's own check says.
                 Some(Def::Format { .. }) | None => Err(String::new()),
+                Some(Def::Channel) => Err(
+                    "A channel carries messages to WebSockets and holds no value.".to_string(),
+                ),
             },
             _ => self.scalar(ty),
         }
@@ -848,7 +853,8 @@ impl Reader<'_> {
             | Prim::SignInCode
             | Prim::SignInToken
             | Prim::PresentationText
-            | Prim::RecordVersion => {
+            | Prim::RecordVersion
+            | Prim::SocketId => {
                 return Err(format!(
                     "`{}` is made by the runtime, not read from a deployment.",
                     base.name()
@@ -883,6 +889,7 @@ impl Reader<'_> {
             Prim::PostgresUrl => Some(TestSecret::PostgresUrl),
             Prim::RedisUrl => Some(TestSecret::RedisUrl),
             Prim::EncryptionKey | Prim::PrivateKey => Some(TestSecret::Key),
+            Prim::MatterFabric => Some(TestSecret::MatterFabric),
             _ => {
                 let mut min = jadpo_std::SIGNING_KEY_MIN as u64;
                 let mut max: Option<u64> = None;
@@ -985,7 +992,8 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
     // An SMTP server's `credential: { username: password: }` (area 16;
     // chunk 7.3), telemetry's `credential: { value: }` (chunk O1) and an
     // OAuth grant's `credential: OAuthGrant { client_secret: }` (area 11;
-    // chunk K12): their parts are the credential's.
+    // chunk K12) and a WebSocket's `credential: { bearer: }` (area 11;
+    // chunk WS4): their parts are the credential's.
     let in_credential = || {
         member
             .syntax()
@@ -999,8 +1007,10 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
     };
     let sink = key.as_deref().is_some_and(|key| {
         SECRET_SINKS.contains(&key)
-            || (matches!(key, "username" | "password" | "value" | "client_secret")
-                && in_credential())
+            || (matches!(
+                key,
+                "username" | "password" | "value" | "client_secret" | "bearer"
+            ) && in_credential())
     });
     if !sink {
         return false;

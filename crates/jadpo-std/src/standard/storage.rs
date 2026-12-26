@@ -103,7 +103,7 @@ fn builtin_columns(builtin: Builtin) -> Option<Vec<Laid>> {
         Builtin::Int => vec![laid("bigint", None)],
         Builtin::Decimal | Builtin::Percentage => vec![laid("numeric", None)],
         Builtin::Bytes => vec![laid("bytea", None)],
-        Builtin::Uuid => vec![laid("uuid", None)],
+        Builtin::Uuid | Builtin::SocketId => vec![laid("uuid", None)],
         Builtin::Instant => vec![laid("timestamptz(3)", None)],
         Builtin::CalendarDate => vec![laid("date", None)],
         Builtin::Duration => vec![laid("bigint", None)],

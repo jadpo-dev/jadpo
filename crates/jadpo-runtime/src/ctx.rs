@@ -212,6 +212,8 @@ pub struct Held {
     pub(crate) erased: Vec<crate::boundary::Erased>,
     /// In a test, the events it kept, by type, for `assert emitted`.
     pub(crate) emitted: Vec<(String, Value)>,
+    /// What it sent to channels, noted once it commits (chunk WS2).
+    pub(crate) sent: Vec<crate::channel::Sent>,
     /// How many events it kept, counted once it commits (a schedule's run
     /// record keeps the count; chunk 6.7).
     pub kept: u32,
@@ -360,6 +362,17 @@ pub struct Ctx<'p> {
     /// The id of the request being answered, which the development call
     /// log files each provider call under (chunk 7.2d).
     request_id: Option<String>,
+    /// The id of the socket whose `opened:` or `closed:` it runs, which
+    /// a failure it ends with is logged with (area 7, "When a socket
+    /// opens and closes").
+    socket_id: Option<String>,
+    /// The sockets a route test opened, by id, with the caller each
+    /// upgrade signed in, whom `.close()` runs `closed:` as, and what
+    /// each hears.
+    test_sockets: Vec<TestSocket>,
+    /// In a test, every message its committed steps sent, in the order
+    /// they committed (chunk WS2).
+    sent: Vec<crate::channel::Sent>,
     /// Whether its keyed provider calls count their steps outside an
     /// action: only `jadpo package record`'s one call (chunk 7.2d2).
     standalone_calls: bool,
@@ -493,6 +506,9 @@ impl<'p> Ctx<'p> {
             call_key: None,
             steps: 0,
             request_id: None,
+            socket_id: None,
+            test_sockets: Vec::new(),
+            sent: Vec::new(),
             standalone_calls: false,
             resumable: None,
             item_start: None,
@@ -637,6 +653,71 @@ impl<'p> Ctx<'p> {
     /// The id of the request it answers, when it answers one.
     pub fn request_id(&self) -> Option<&str> {
         self.request_id.as_deref()
+    }
+
+    /// Gives the invocation the id of the socket whose `opened:` or
+    /// `closed:` it runs.
+    pub(crate) fn set_socket_id(&mut self, id: Option<String>) {
+        self.socket_id = id;
+    }
+
+    /// Keeps the caller a route test's socket `id` was opened as, and
+    /// what it hears from now on.
+    pub(crate) fn keep_test_socket(
+        &mut self,
+        id: String,
+        caller: crate::socket::Kept,
+        hears: Option<(String, String)>,
+    ) {
+        let from = self.sent.len();
+        self.test_sockets.push(TestSocket {
+            id,
+            caller,
+            hears,
+            from,
+            until: None,
+        });
+    }
+
+    /// The caller a route test's socket `id` was opened as.
+    pub(crate) fn test_socket(&self, id: &str) -> crate::socket::Kept {
+        self.test_sockets
+            .iter()
+            .find(|kept| kept.id == id)
+            .map(|kept| kept.caller.clone())
+            .unwrap_or_default()
+    }
+
+    /// A route test's socket `id` closed: it hears nothing from now on.
+    pub(crate) fn close_test_socket(&mut self, id: &str) {
+        let now = self.sent.len();
+        if let Some(kept) = self.test_sockets.iter_mut().find(|kept| kept.id == id) {
+            kept.until.get_or_insert(now);
+        }
+    }
+
+    /// Every message route test socket `id` heard while it was open, in
+    /// order (chunk WS2).
+    pub(crate) fn test_heard(&self, id: &str) -> Vec<Value> {
+        let Some(kept) = self.test_sockets.iter().find(|kept| kept.id == id) else {
+            return Vec::new();
+        };
+        let Some((channel, key)) = &kept.hears else {
+            return Vec::new();
+        };
+        let until = kept.until.unwrap_or(self.sent.len()).min(self.sent.len());
+        self.sent
+            .get(kept.from.min(until)..until)
+            .unwrap_or_default()
+            .iter()
+            .filter(|sent| sent.channel == *channel && sent.to == *key)
+            .map(|sent| sent.value.clone())
+            .collect()
+    }
+
+    /// The id of the socket whose `opened:` or `closed:` it runs.
+    pub fn socket_id(&self) -> Option<&str> {
+        self.socket_id.as_deref()
     }
 
     /// Gives the invocation the scope and key its provider calls' keys are
@@ -2321,6 +2402,35 @@ impl<'p> Ctx<'p> {
         }
     }
 
+    /// Keeps `sent` in the running action's boundary, sent with `NOTIFY`
+    /// in its transaction as it commits (area 12, "Sending to a channel";
+    /// chunk WS2); refused outside an action, and past one action's 1,000
+    /// messages.
+    pub fn send(&mut self, sent: crate::channel::Sent) -> Result<(), EmitRefused> {
+        match &mut self.boundary {
+            Some(boundary) => boundary.send(sent),
+            None => Err(EmitRefused::OutsideAction),
+        }
+    }
+
+    /// What a step that committed sent: handed to the host, which on
+    /// Workers takes each message to its channel's key's Durable Object
+    /// (chunk WS3), and kept in a test (chunk WS2).
+    pub(crate) fn note_sent(&mut self, sent: Vec<crate::channel::Sent>) {
+        if !sent.is_empty() {
+            self.host().channel_sent(&sent);
+        }
+        if cfg!(feature = "testing") {
+            self.sent.extend(sent);
+        }
+    }
+
+    /// In a test, every message its committed steps sent so far, in the
+    /// order they committed.
+    pub fn sent(&self) -> &[crate::channel::Sent] {
+        &self.sent
+    }
+
     /// Asks the next action that opens a boundary of its own not to commit
     /// when its body succeeds, but to leave its transaction and outbox for
     /// [`Ctx::take_held`]. A body that fails, or runs out of reruns, ends
@@ -2704,4 +2814,18 @@ mod tests {
         assert_eq!(parts, [(1, Value::Int(5)), (7, Value::Int(1))]);
         assert!(!ctx.recording());
     }
+}
+
+/// A socket a route test opened (area 7, "Sockets in a route test").
+#[derive(Clone, Debug)]
+struct TestSocket {
+    id: String,
+    /// The caller its upgrade signed in.
+    caller: crate::socket::Kept,
+    /// The channel it hears, by domain and name, and its key.
+    hears: Option<(String, String)>,
+    /// Where in [`Ctx::sent`] what it heard begins, as it opened, and
+    /// ends, once it closed.
+    from: usize,
+    until: Option<usize>,
 }

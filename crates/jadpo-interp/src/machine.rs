@@ -120,6 +120,9 @@ pub(crate) enum Target {
     /// `store.put(bytes, type)` or `store.read(file)` through the `files`
     /// connection its site names (area 16, chunk 6.4b): an outside call.
     Files(jadpo_std::files::FilesOp),
+    /// `home.devices.<op>(...)` through the Matter connection its site
+    /// names (area 11, chunk MT3).
+    Matter(jadpo_std::matter::DevicesOp),
     /// `connection.resource.operation(input)` through the connection its
     /// site names (area 11, chunk 7.2c): an outside call.
     Provider,
@@ -147,6 +150,12 @@ pub(crate) enum Target {
     /// step after which what has come due is delivered (area 13; chunk
     /// 6.11).
     AdvanceClock,
+    /// `socket.send(message)` on a route test's socket (area 7, "Sockets
+    /// in a route test"; chunk WS1).
+    SocketSend,
+    /// `socket.close()` on a route test's socket, which runs its route's
+    /// `closed:`.
+    SocketClose,
 }
 
 /// Where a run of the machine stopped.
@@ -209,6 +218,14 @@ enum Then<'p> {
     Fails { at: SiteId, key: &'p str },
 }
 
+/// What a [`Task::Channel`] runs.
+#[derive(Clone, Copy, Debug)]
+enum ChannelOp {
+    Send,
+    Sent,
+    Received,
+}
+
 /// What is left to do, innermost last. The first group walks the body;
 /// the rest wait for values on the value stack; the handlers (marked)
 /// also catch stops while a stop unwinds.
@@ -253,6 +270,15 @@ enum Task<'p> {
     /// label or attribute, on the stack.
     Record {
         recording: &'p jadpo_std::telemetry::Recording,
+        count: usize,
+        at: SiteId,
+    },
+    /// A channel's `send`, a test's `assert sent` or a test socket's
+    /// `.received` (area 12, "Channels"; chunk WS2): its values on the
+    /// stack, run by the runtime's entry point for effects.
+    Channel {
+        channel: Option<&'p str>,
+        op: ChannelOp,
         count: usize,
         at: SiteId,
     },
@@ -582,6 +608,17 @@ impl<'p> Machine<'p> {
         match &self.site(at)?.node {
             Node::Expr(Expr::Call {
                 callee: Callee::Files { connection, .. },
+                ..
+            }) => Some(connection.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The Matter connection the call at `at` goes through (chunk MT3).
+    pub fn matter_connection(&self, at: SiteId) -> Option<&'p str> {
+        match &self.site(at)?.node {
+            Node::Expr(Expr::Call {
+                callee: Callee::Matter { connection, .. },
                 ..
             }) => Some(connection.as_str()),
             _ => None,
@@ -1184,6 +1221,22 @@ impl<'p> Machine<'p> {
                 ))?;
                 self.values.push(unit);
             }
+            Task::Channel {
+                channel,
+                op,
+                count,
+                at,
+            } => {
+                let values = self.take(count);
+                let channel = channel.unwrap_or_default();
+                let effect = match op {
+                    ChannelOp::Send => Effect::Send { channel },
+                    ChannelOp::Sent => Effect::Sent { channel },
+                    ChannelOp::Received => Effect::Received,
+                };
+                let value = self.run_effect(ctx, effect, &values, at)?;
+                self.values.push(value);
+            }
             Task::Escape(at) => {
                 let value = self.pop();
                 let text = called(calls::escape(ctx, &value, at.0))?;
@@ -1409,6 +1462,7 @@ impl<'p> Machine<'p> {
                     | Target::Webhooks(_)
                     | Target::Batch(..)
                     | Target::Files(..)
+                    | Target::Matter(..)
                     | Target::Provider
                     | Target::Grant
                     | Target::Pdf
@@ -1416,7 +1470,9 @@ impl<'p> Machine<'p> {
                     | Target::Stream
                     | Target::Embed
                     | Target::Schedule(_)
-                    | Target::AdvanceClock => {
+                    | Target::AdvanceClock
+                    | Target::SocketSend
+                    | Target::SocketClose => {
                         return Ok(Flow::Pause { target, args, at });
                     }
                 }
@@ -2701,6 +2757,16 @@ impl<'p> Machine<'p> {
                 });
                 self.arguments(args, id);
             }
+            // A Matter connection's devices (area 11, chunk MT3).
+            Callee::Matter { op, .. } => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::Matter(*op),
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
+            }
             // A grant ended from code, or a test's fake grant (chunk K12b).
             Callee::GrantDisconnect { .. } | Callee::FakeGrant { .. } => {
                 self.tasks.push(Task::Invoke {
@@ -2774,6 +2840,28 @@ impl<'p> Machine<'p> {
                 self.tasks.extend(work.into_iter().rev());
             }
             // What code records for its telemetry (area 16; chunk O1).
+            Callee::ChannelSend { channel } | Callee::ChannelSent { channel } => {
+                let op = match callee {
+                    Callee::ChannelSend { .. } => ChannelOp::Send,
+                    _ => ChannelOp::Sent,
+                };
+                self.tasks.push(Task::Channel {
+                    channel: Some(channel.as_str()),
+                    op,
+                    count: args.len(),
+                    at: id,
+                });
+                self.arguments(args, id);
+            }
+            Callee::SocketReceived => {
+                self.tasks.push(Task::Channel {
+                    channel: None,
+                    op: ChannelOp::Received,
+                    count: args.len(),
+                    at: id,
+                });
+                self.arguments(args, id);
+            }
             Callee::Telemetry(recording) => {
                 self.tasks.push(Task::Record {
                     recording,
@@ -2809,6 +2897,26 @@ impl<'p> Machine<'p> {
                     at: id,
                     then: None,
                 });
+            }
+            // A message on a route test's socket, answered by its route.
+            Callee::SocketSend => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::SocketSend,
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
+            }
+            // A route test's socket closed, its route's `closed:` run.
+            Callee::SocketClose => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::SocketClose,
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
             }
             // A test's clock moved on (area 13).
             Callee::AdvanceClock => {

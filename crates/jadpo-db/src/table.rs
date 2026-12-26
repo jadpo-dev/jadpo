@@ -117,7 +117,8 @@ pub fn domain_scope(
             | Base::Event
             | Base::Message
             | Base::Prompt
-            | Base::Document,
+            | Base::Document
+            | Base::Channel,
         ) => false,
         ItemKind::Type(_) => true,
         _ => false,

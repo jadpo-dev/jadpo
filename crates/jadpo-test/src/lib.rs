@@ -542,7 +542,12 @@ fn execute(
             return Ran::Refused {
                 diagnostics: refused,
                 sources: sources(&loaded),
-                files: loaded.project.files(&loaded.db).len(),
+                files: loaded
+                    .project
+                    .files(&loaded.db)
+                    .iter()
+                    .filter(|file| !jadpo_db::is_builtin(file.path(&loaded.db)))
+                    .count(),
                 root: jadpo_db::shown_root(&options.cwd, &loaded.root),
             };
         }
@@ -840,6 +845,7 @@ pub(crate) fn choose_and_run(
             error,
             jadpo_runtime::MigrateError::ExtensionMissing { .. }
                 | jadpo_runtime::MigrateError::ExtensionNotCreatable { .. }
+                | jadpo_runtime::MigrateError::ExtensionNotPreloaded { .. }
                 | jadpo_runtime::MigrateError::ExtensionOutdated { .. }
         )
     {

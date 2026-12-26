@@ -71,6 +71,9 @@ fn mcp(
                 sends: None,
                 links: false,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 cache: None,
                 keys: None,
                 args: Vec::new(),
@@ -172,6 +175,9 @@ fn mcp(
                         .as_ref()
                         .is_some_and(|ty| jadpo_check::types::holds_file(&lookup, ty)),
                     immutable: false,
+                    socket: false,
+                    opened: None,
+                    closed: None,
                     cache: None,
                     keys: None,
                     args,
@@ -248,6 +254,45 @@ pub struct StandardCodecs {
     pub ids: Vec<CodecId>,
 }
 
+/// Each `WEBSOCKET` route's `subscribe:` (area 7, "What a WebSocket route
+/// holds"; chunk WS2): its channel, by domain and name, and where its key
+/// comes from, a placeholder by its place in the path or the caller.
+pub(crate) fn subscribed(db: &dyn Db, project: Project) -> Vec<jadpo_std::channel::Subscription> {
+    let channels = jadpo_check::channels::analysis(db, project);
+    let mut out = Vec::new();
+    for (_, route) in routes::groups(db, project).routes() {
+        let Some(subscribe) = &route.subscribe else {
+            continue;
+        };
+        let Some(channel) = channels.get(&subscribe.channel) else {
+            continue;
+        };
+        let params: Vec<&str> = route
+            .segments
+            .iter()
+            .filter_map(|segment| match segment {
+                routes::Segment::Param { name, .. } => Some(name.as_str()),
+                routes::Segment::Fixed(_) => None,
+            })
+            .collect();
+        let key = subscribe.key.as_ref().map(|arg| Arg {
+            root: match &arg.root {
+                ArgRoot::Param(name) => jadpo_std::http::ArgRoot::Param(
+                    params.iter().position(|p| p == name).unwrap_or(0) as u32,
+                ),
+                _ => jadpo_std::http::ArgRoot::Caller,
+            },
+            path: arg.path.clone(),
+        });
+        out.push(jadpo_std::channel::Subscription {
+            route: route.key.as_str().to_string(),
+            channel: channel.born.clone(),
+            key,
+        });
+    }
+    out
+}
+
 /// The route table of a project whose routes checked cleanly; with
 /// `pruning`, a deployable's, holding only the APIs it serves and their
 /// routes, numbered as if no other API were declared (chunk 8.1o3).
@@ -313,6 +358,30 @@ pub(crate) fn table(
         .iter()
         .map(|connection| connection.name.clone())
         .collect();
+    // Each device's socket, listed as `connected` or `reconnecting`
+    // (area 11, "The WebSocket driver"; chunk WS4).
+    integrations.extend(
+        jadpo_check::websocket::socket_connections(db, project)
+            .list
+            .iter()
+            .map(|socket| socket.name.clone()),
+    );
+    // The fabric, as `held`, `standby` or `no_fabric` with its devices
+    // (area 11, "Where it runs"; chunk MT1).
+    integrations.extend(
+        jadpo_check::matter::matter_connections(db, project)
+            .list
+            .iter()
+            .map(|matter| matter.name.clone()),
+    );
+    // And each MQTT broker's session (area 11, "The MQTT driver"; chunk
+    // WS5).
+    integrations.extend(
+        jadpo_check::mqtt::broker_connections(db, project)
+            .list
+            .iter()
+            .map(|broker| broker.name.clone()),
+    );
     integrations.sort();
     integrations.dedup();
     out.integrations = integrations;
@@ -362,7 +431,7 @@ pub(crate) fn table(
                 .unwrap_or_default();
             Some(InputPlan {
                 codec: codecs.codec(&TypeRef::Node(key)),
-                query: route.method.reads_query(),
+                query: route.method.reads_query() && !route.socket,
                 headers,
             })
         });
@@ -380,7 +449,9 @@ pub(crate) fn table(
         // Where a display read of a query with `cache:` keeps its answers
         // (area 5, "Caches"; chunk Q9).
         let mut cache = None;
-        let (run, keys) = if let Some(op) = route.run.generated {
+        let (run, keys) = if let Some(route_run) = &route.run
+            && let Some(op) = route_run.generated
+        {
             (
                 Run::Listing {
                     keys: op.on_service(),
@@ -388,14 +459,14 @@ pub(crate) fn table(
                 },
                 None,
             )
-        } else if route.run.query {
-            let Some(query) = query_named(&route.run.name) else {
+        } else if let Some(route_run) = route.run.as_ref().filter(|run| run.query) {
+            let Some(query) = query_named(&route_run.name) else {
                 continue;
             };
             cache = crate::caches::route_cache(db, project, &tables, query);
             (Run::Query(Box::new(query.read.clone())), None)
-        } else {
-            let Some(key) = jadpo_check::graph::declaration_key(&lookup, &route.run.name) else {
+        } else if let Some(route_run) = &route.run {
+            let Some(key) = jadpo_check::graph::declaration_key(&lookup, &route_run.name) else {
                 continue;
             };
             let Some(id) = callable(&key) else {
@@ -408,27 +479,47 @@ pub(crate) fn table(
             // running it again changes nothing.
             let keys = jadpo_check::routes::keys_store(db, project, &key);
             (Run::Action(id), keys)
+        } else {
+            // A socket the client only listens on runs nothing for a
+            // message (chunk WS2b).
+            (Run::Listens, None)
+        };
+        let lowered = |args: &[jadpo_check::routes::Arg]| -> Vec<Arg> {
+            args.iter()
+                .map(|arg| Arg {
+                    root: match &arg.root {
+                        ArgRoot::Input => jadpo_std::http::ArgRoot::Input,
+                        ArgRoot::Param(name) => jadpo_std::http::ArgRoot::Param(
+                            params.iter().position(|p| p == name).unwrap_or(0) as u32,
+                        ),
+                        ArgRoot::Caller => jadpo_std::http::ArgRoot::Caller,
+                        ArgRoot::Flag(name) => jadpo_std::http::ArgRoot::Flag(
+                            crate::flags::number(db, project, name).unwrap_or(0),
+                        ),
+                        // `result` is read only by `settle:`'s `answer:`.
+                        ArgRoot::Result => jadpo_std::http::ArgRoot::Input,
+                        ArgRoot::SocketId => jadpo_std::http::ArgRoot::SocketId,
+                        ArgRoot::Close => jadpo_std::http::ArgRoot::Close,
+                    },
+                    path: arg.path.clone(),
+                })
+                .collect()
         };
         let args = route
             .run
-            .args
-            .iter()
-            .map(|arg| Arg {
-                root: match &arg.root {
-                    ArgRoot::Input => jadpo_std::http::ArgRoot::Input,
-                    ArgRoot::Param(name) => jadpo_std::http::ArgRoot::Param(
-                        params.iter().position(|p| p == name).unwrap_or(0) as u32,
-                    ),
-                    ArgRoot::Caller => jadpo_std::http::ArgRoot::Caller,
-                    ArgRoot::Flag(name) => jadpo_std::http::ArgRoot::Flag(
-                        crate::flags::number(db, project, name).unwrap_or(0),
-                    ),
-                    // `result` is read only by `settle:`'s `answer:`.
-                    ArgRoot::Result => jadpo_std::http::ArgRoot::Input,
-                },
-                path: arg.path.clone(),
+            .as_ref()
+            .map(|run| lowered(&run.args))
+            .unwrap_or_default();
+        // A socket's `opened:` and `closed:` (area 7, "WebSockets").
+        let hook = |run: &Option<jadpo_check::routes::Run>| {
+            let run = run.as_ref()?;
+            let key = jadpo_check::graph::declaration_key(&lookup, &run.name)?;
+            Some(jadpo_std::http::SocketHook {
+                callable: callable(&key)?,
+                args: lowered(&run.args),
             })
-            .collect();
+        };
+        let (opened, closed) = (hook(&route.opened), hook(&route.closed));
         // What it waits for, and the query it answers with (area 7,
         // "Waiting for follow-on work"; chunk 6.3).
         let settle = match &route.settle {
@@ -532,6 +623,9 @@ pub(crate) fn table(
             stream,
             sends: route.sends.clone(),
             immutable: route.immutable,
+            socket: route.socket,
+            opened,
+            closed,
             cache,
             links: route
                 .output
@@ -584,6 +678,9 @@ pub(crate) fn table(
             sends: None,
             links: false,
             immutable: false,
+            socket: false,
+            opened: None,
+            closed: None,
             cache: None,
             keys: None,
             args: Vec::new(),
@@ -625,6 +722,9 @@ pub(crate) fn table(
             sends: None,
             links: false,
             immutable: false,
+            socket: false,
+            opened: None,
+            closed: None,
             cache: None,
             keys: None,
             args: Vec::new(),
@@ -678,6 +778,9 @@ pub(crate) fn table(
                 sends: None,
                 links: false,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 cache: None,
                 keys: None,
                 args: Vec::new(),
@@ -715,6 +818,9 @@ pub(crate) fn table(
                     sends: None,
                     links: false,
                     immutable: false,
+                    socket: false,
+                    opened: None,
+                    closed: None,
                     cache: None,
                     keys: None,
                     args: Vec::new(),
@@ -764,6 +870,9 @@ pub(crate) fn table(
                 sends: None,
                 links: false,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 cache: None,
                 keys: None,
                 args: Vec::new(),
@@ -802,6 +911,9 @@ pub(crate) fn table(
                     sends: None,
                     links: false,
                     immutable: false,
+                    socket: false,
+                    opened: None,
+                    closed: None,
                     cache: None,
                     keys: None,
                     args: Vec::new(),
@@ -844,6 +956,9 @@ pub(crate) fn table(
                 sends: None,
                 links: false,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 cache: None,
                 keys: None,
                 args: Vec::new(),
@@ -884,6 +999,9 @@ pub(crate) fn table(
                 sends: None,
                 links: false,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 cache: None,
                 keys: None,
                 args: Vec::new(),
@@ -928,6 +1046,9 @@ pub(crate) fn table(
             sends: None,
             links: false,
             immutable: false,
+            socket: false,
+            opened: None,
+            closed: None,
             cache: None,
             keys: None,
             args: Vec::new(),
@@ -976,6 +1097,9 @@ pub(crate) fn table(
                 sends: None,
                 links: false,
                 immutable: false,
+                socket: false,
+                opened: None,
+                closed: None,
                 cache: None,
                 keys: None,
                 args: Vec::new(),
@@ -1031,6 +1155,9 @@ pub(crate) fn table(
             sends: None,
             links: false,
             immutable: false,
+            socket: false,
+            opened: None,
+            closed: None,
             cache: None,
             keys: None,
             args: Vec::new(),
@@ -1309,20 +1436,42 @@ impl<'t> Codecs<'t> {
             return contract;
         };
         let coding = match coding {
-            jadpo_graph::FieldCoding::Encoding(name) => {
-                let Some(encoding) = jadpo_std::provider::WireEncoding::from_name(&name) else {
+            jadpo_graph::FieldCoding::Encoding { name, unit } => {
+                use jadpo_std::Builtin;
+                use jadpo_std::provider::{WireEncoding, WireHeld};
+                let Some(encoding) = WireEncoding::from_name(&name) else {
                     return contract;
                 };
-                // An amount sent in minor units is in its type's one
-                // currency.
-                let currency = (encoding == jadpo_std::provider::WireEncoding::MinorUnits)
-                    .then(|| {
-                        let (_, rules) = self.types.chain(&ty)?;
-                        merge(&rules).currency.and_then(jadpo_std::money::code)
-                    })
-                    .flatten()
-                    .map(str::to_string);
-                jadpo_std::http::WireCoding::Encoding { encoding, currency }
+                // What the field holds where the encoding alone doesn't
+                // say how it is read (chunk WR1): a quantity's unit, the
+                // one currency an amount of money is in, or a `Bool`.
+                let chain = self.types.chain(&ty);
+                let currency = || {
+                    let (_, rules) = chain.as_ref()?;
+                    merge(rules)
+                        .currency
+                        .and_then(jadpo_std::money::code)
+                        .map(str::to_string)
+                };
+                let held = match (encoding, chain.as_ref().map(|(builtin, _)| *builtin)) {
+                    (WireEncoding::MinorUnits, _)
+                    | (WireEncoding::Number | WireEncoding::Text, Some(Builtin::Money)) => {
+                        WireHeld::Money {
+                            currency: currency().unwrap_or_default(),
+                        }
+                    }
+                    (WireEncoding::Number | WireEncoding::Text, Some(Builtin::Bool)) => {
+                        WireHeld::Bool
+                    }
+                    (WireEncoding::Number | WireEncoding::Text, Some(Builtin::Quantity(kind))) => {
+                        match unit {
+                            Some(unit) => WireHeld::Quantity { kind, unit },
+                            None => return contract,
+                        }
+                    }
+                    _ => WireHeld::Own,
+                };
+                jadpo_std::http::WireCoding::Encoding { encoding, held }
             }
             jadpo_graph::FieldCoding::Parts { standard, parts } => {
                 jadpo_std::http::WireCoding::Parts { standard, parts }

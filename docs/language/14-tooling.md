@@ -2676,6 +2676,147 @@ the same folder. An action, service or option it doesn't take is
 that can't be reached, or can't do what was asked, is
 `services.unavailable`.
 
+## Commands for Matter devices and Thread
+<!-- topic: commands-for-matter-devices-and-thread -->
+
+These commands make a Matter connection's fabric, pair, list and remove
+its devices, read its command log, and show the Thread network
+([Matter devices](11-integrations.md#matter-devices)).
+
+| Command | Does |
+|---|---|
+| `jadpo matter fabric` | Makes a fabric's keys, `new`, gives it a new intermediate key, `rotate`, and shows it, `show` |
+| `jadpo matter devices` | The fabric's devices; `show <device>` one of them, with its endpoints and clusters |
+| `jadpo matter pair` | Pairs a device from its pairing code, asked at a hidden prompt |
+| `jadpo matter remove <device>` | Takes a device off the fabric; `--forget` for one that can't be reached |
+| `jadpo matter share <device>` | Opens a device's pairing window and prints a code, for another app |
+| `jadpo matter log` | The command log, newest first |
+| `jadpo matter simulate <device type>` | Adds a simulated device to `jadpo dev`'s fabric |
+| `jadpo thread` | The Thread radio and network; `dataset fetch <setting>` reads a border router's dataset |
+
+### `jadpo matter`
+
+`fabric new` and `fabric rotate` work on your machine alone, with no
+network. Every other action asks the running app, never the devices
+themselves, as `jadpo services` does: the project's running `jadpo dev`,
+or with `--deployable <name>` that native deployable running on this
+machine, through the socket it listens on in the folder
+`JADPO_MATTER_SOCKETS` names, else `jadpo-matter` in the system's
+temporary folder. Each action takes `--json`.
+
+- `fabric new <setting> --root-key <file>` makes a fabric's keys and
+  writes the setting to `.env.local`, or with `--stdout` to its output
+  for a pipe, and the root key to `<file>`
+  ([Making a fabric](11-integrations.md#making-a-fabric)). `--vendor-id`
+  gives your company's vendor ID in place of the test one, in hex
+  (`0x130D`) or decimal. With `--stdout` it writes the setting alone,
+  never to a terminal and never with `--json`.
+- `fabric rotate <setting> --root-key <file>` gives the fabric a new
+  intermediate key and Jadpo a new certificate, signed by the root key, and
+  writes the setting again.
+- `fabric show` gives the fabric's id, vendor ID, the root certificate's
+  SHA-256 fingerprint, the next node id and how many devices it holds,
+  then whether the server asked holds the fabric or waits as a standby.
+  It never prints a key. `jadpo dev` with no fabric set says so, with the
+  command that makes one.
+- `devices`, or `devices list`, is a table of each device, newest first:
+  its short id, label, product, network, state (`● reachable`, `▲
+  unreachable`, `○ pairing` or `– removing`), endpoints and when it was
+  paired, a device with test certificates marked `test` after its
+  product. `devices show <device>` gives one device's record, then a table
+  of its endpoints with their device types and clusters. A device is named
+  by its id, the first eight characters of it, or its label when one
+  device has it.
+- `pair` asks for the pairing code at a hidden prompt, and refuses to run
+  without a terminal, since a code in an argument stays in the shell's
+  history. `--label` names the device. It prints each step as it finishes
+  and ends with the device's id, or the step that failed and the
+  `Matter.PairingRefusal`.
+- `remove <device>` asks the device to forget the fabric, then deletes its
+  record. `--forget` deletes the record of one that can't be reached,
+  after a prompt that says the device keeps your certificate until it is
+  reset; `--yes` answers it, for a script.
+- `share <device>` opens the device's pairing window for 15 minutes,
+  `--window` from 3 to 15, and prints the pairing code and its QR code's
+  text.
+- `log` lists the command log's entries, newest first, the last day's by
+  default: `--since` a while ago or a time in UTC, `--device` one
+  device's, `--by` one person's id, `--follow` each entry as it is
+  written.
+- `simulate <device type>` adds a simulated device of a `Matter.DeviceType`
+  to `jadpo dev`'s fabric, with `--label`. It takes no `--deployable`.
+
+```text
+$ jadpo matter fabric show
+  fabric    5A3C9E01D2F4B687
+  vendor    0xFFF1, a test vendor ID
+  root      9c41e07b2d5a8f36c0e1b74a2f9d6385e7b0c4a1d29f8e6b3c57a0d4f1e8b263
+  next id   5
+  devices   3
+
+✓ fabric home  held · 3 devices
+```
+
+```text
+$ jadpo matter devices
+  device    label        product                     network  state          endpoints  paired
+  4c1e77a0  Desk lamp    Example Lighting A19        wifi     ● reachable            2  3 d
+  9b20d3f1  Hall sensor  Example Sensors TH1         thread   ● reachable            1  12 d
+  e7a5c044  Radiator     Example Heating TRV         thread   ▲ unreachable          1  40 d
+
+▲ 3 devices  2 reachable · 1 unreachable
+→ jadpo matter devices show e7a5c044  says when it last answered
+```
+
+```text
+$ jadpo matter log --device 4c1e77a0
+  sent      by             action                        endpoint  command                      outcome
+  18:22:04  user 0b3e91c2  lighting.switch_lamp                 1  on_off.on                    ✓ done
+  18:20:51  system         climate.heat_when_cold               1  on_off.off                   ✓ done
+  18:02:13  user 0b3e91c2  lighting.dim_lamp                    1  level_control.move_to_level  ▲ unreachable
+
+✓ 3 commands  Desk lamp · since 24 h ago
+```
+
+With `--json`, `devices` lists each device's record as `Matter.Device`
+gives it in JSON, with `reachable` and `last_report_at`, and `log` each
+entry's `sent_at`, `principal`, `action`, `request_id`, `device_id`,
+`endpoint`, `cluster`, `command`, `fields` and `outcome`. An action or
+option it doesn't take is `cli.matter_arguments`; a running app that can't
+be reached, has no Matter connection, or can't do what was asked is
+`matter.unavailable`; removing a device that can't be reached without
+`--forget` is `matter.remove_unreachable`.
+
+### `jadpo thread`
+
+Asks the running app, as `jadpo matter` does, and shows its Thread radio
+and the network it is on: the radio's serial device and firmware, the
+network's name, channel and PAN id, Jadpo's role on it (`child`, `router`
+or `leader`, and `border router`), and how many devices it reaches
+through the radio and through border routers.
+
+```text
+$ jadpo thread
+  radio    /dev/serial/by-id/usb-Nordic_Semiconductor_nRF52840-if00
+  network  jadpo-4f1e · channel 15 · PAN 0x4f1e
+  role     router · border router
+  devices  6 reached · 4 through the radio · 2 through a border router
+
+✓ thread up  router · 6 devices
+```
+
+An app without a radio shows the border routers it has found on the
+network, and the devices behind them. `dataset fetch <setting>` finds a
+border router on the network, or the one `--border-router <name>` names,
+asks for the one-time code its own app shows at a hidden prompt, reads
+the network's dataset and writes the setting to `.env.local`, or with
+`--stdout` to its output
+([Through a border router on your network](11-integrations.md#through-a-border-router-on-your-network)).
+
+Of `jadpo matter`, `fabric new` and `fabric show` are built; the other
+actions, and `jadpo thread`, aren't built yet, with the rest of the
+Matter controller, and are `toolchain.not_built_yet`.
+
 ## Commands for debugging, editors and help
 <!-- topic: commands-for-debugging-editors-and-help -->
 
@@ -2805,7 +2946,8 @@ The sections inside a declaration go in one order:
 
 - a failure's `kind`, `code`, `message`, `client`, `internal`;
 - a route's `authentication`, `confirm`, `rate_limit`, `input`, `output`,
-  `sends`, `status`, `cache`, `deadline`, `run`;
+  `subscribe`, `sends`, `status`, `cache`, `deadline`, `run`, `opened`,
+  `closed`;
 - an entity's fields, then `identity`, `persistence`, `lifecycle`,
   `membership`, `policy`, `freshness`, `guard`, `person`.
 
@@ -4532,6 +4674,7 @@ services](11-integrations.md)):
 | Workers | A service Jadpo runs without `host:` | `host:`, with where it is hosted |
 | Workers | SMTP on port 25 | Port 587 |
 | Workers | Kafka, whose consumer stays in its group between reads | A native deployable, or a Cloudflare queue the topic is brought to |
+| Workers | A Matter connection, which holds sessions with devices on a local network | A native deployable on the devices' network |
 | Native | A Cloudflare queue, which only a Worker receives | A package over Cloudflare's HTTP pull API |
 | Native | Cloudflare's rate-limiting binding as the store of its rate limits | Redis |
 
@@ -4641,7 +4784,9 @@ $ jadpo build kiosk
 Its Rust goes in `build/rust/<deployable>/`: the program's crate and a
 `cdylib`, `jadpo-worker-<deployable>`. The `cdylib` exports the Worker's
 `fetch`, `scheduled` and `queue`, and `hand_on` for work handed on,
-through the Workers host. It is given the program, its build stamp and
+through the Workers host. A Worker serving a `WEBSOCKET` route also
+exports the handlers of its sockets' Durable Object: `fetch`,
+`webSocketMessage`, `webSocketClose`, `webSocketError` and `alarm`. It is given the program, its build stamp and
 each store's migrations, as a native binary is.
 
 It links the package driver, which every Worker has; PostgreSQL's when the
@@ -4671,7 +4816,10 @@ go:
 - `worker.mjs`, Jadpo's module shim, which instantiates the module once
   per isolate and hands it each request, the Worker's `env` and the
   invocation's `ctx`. It exports `JadpoHandOn`, a named entrypoint whose
-  `handOn` takes on work another invocation handed on;
+  `handOn` takes on work another invocation handed on. A Worker serving a
+  `WEBSOCKET` route exports `JadpoSockets` too, the Durable Object class
+  that holds its sockets, which hands each of its events to the module
+  ([Where it runs](07-http.md#where-it-runs));
 - `wrangler.json`;
 - the documents of the APIs it serves.
 
@@ -4754,8 +4902,14 @@ for another. Its fields:
   one in `JADPO_D1_<binding>` (`JADPO_D1_MAIN`), and left out otherwise,
   which `wrangler deploy` refuses. Create the database with `wrangler d1
   create <database_name>`, which prints its id.
-- **`triggers: { crons: ["* * * * *"] }`**: the minute's cron trigger,
-  which runs the tick when the tick has a store to keep or sweep.
+- **`triggers: { crons: ["* * * * *"] }`**: the cron trigger, which runs
+  the tick when the tick has a store to keep or sweep, as often as the
+  app ticks ([The tick](12-jobs-and-events.md#the-tick)): every minute
+  while it has work that can't wait, such as deliveries, otherwise as
+  often as its schedules fall due (`*/15 * * * *` for a `15m` schedule),
+  and `0 * * * *` with no schedule. The app may change it, and
+  [Changing a Worker's cron](12-jobs-and-events.md#changing-a-workers-cron)
+  says what slows down when it ticks less often.
 - **`ratelimits`**, with rate limits counted in Cloudflare's binding: a
   binding for each limit, with its name, its `namespace_id` and
   `simple: { limit, period }` ([Rate
@@ -4769,6 +4923,24 @@ for another. Its fields:
   `dead_letter_queue`. The dead-letter queue is a consumer too, with
   `max_retries` 100 and no dead-letter queue of its own; the Worker parks
   its messages for an operator ([External services](11-integrations.md)).
+- **`durable_objects` and `migrations`**, for a Worker serving a
+  `WEBSOCKET` route: the binding `JADPO_SOCKETS` to the shim's
+  `JadpoSockets` class, and the migration `jadpo-sockets-1`, which
+  creates the class SQLite-backed ([Where it
+  runs](07-http.md#where-it-runs)):
+
+  ```json
+  "durable_objects": {
+    "bindings": [{ "name": "JADPO_SOCKETS", "class_name": "JadpoSockets" }]
+  },
+  "migrations": [{ "tag": "jadpo-sockets-1", "new_sqlite_classes": ["JadpoSockets"] }]
+  ```
+
+  Cloudflare deletes a class, and its objects, only through a migration
+  that names it, so a deployable that stops serving every `WEBSOCKET`
+  route needs one deleting `JadpoSockets`, which `jadpo build` doesn't
+  write: add a `deleted_classes` entry to the file by hand for that
+  deploy.
 
 No binding names the Worker itself. What one invocation's 30 seconds
 didn't reach is handed on to a fresh one through the loopback binding
@@ -4914,7 +5086,7 @@ waited longest.
 
 ### The tick
 
-Each run of the minute's cron trigger calls the Worker's `scheduled`. That
+Each run of the cron trigger calls the Worker's `scheduled`. That
 starts the isolate as a request does and, once its databases are current and
 the erasure log replayed,
 runs the runtime's tick ([The tick](12-jobs-and-events.md#the-tick)): the
@@ -5246,7 +5418,7 @@ against one.
 | `flags.unavailable` | `flags` | The flags' state couldn't be read or changed in their database, because it can't be reached, has no table for them yet, or changed while the command ran |
 | `migration.apply_failed` | `migrate apply`, `seed`, `dev`, `test` | Applying the project's migrations to a database stopped at a step that failed |
 | `migration.drop_not_accepted` | `check`, `build`, `migrate apply`, `seed`, `dev` | A migration removes data, and no acceptance in the project says a person agreed to it |
-| `migration.extension_missing` | `migrate apply`, `seed`, `dev`, `test` | The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or that the role applying them can't create |
+| `migration.extension_missing` | `migrate apply`, `seed`, `dev`, `test` | The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or preload, or that the role applying them can't create |
 | `migration.extension_outdated` | `migrate apply`, `seed`, `dev`, `test` | The database server's PostgreSQL extension, such as pgvector, is older than the project's migrations and queries need |
 | `migration.store_diverged` | `migrate apply`, `seed`, `dev` | The migrations a database has applied don't match the project's: one has changed since it ran, the project doesn't have one, or one comes out of order |
 | `privacy.unavailable` | `privacy` | The app's data requests couldn't be read from their database, because it can't be reached or has no table for them yet |
@@ -5276,6 +5448,7 @@ Each row says what is built and what is specified but not built yet.
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
 | Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `console` and `incidents`. |
+| `jadpo matter` and `jadpo thread` | Partly built: `matter fabric new`, and `fabric show`, `devices`, `devices show`, `pair` and `remove` with `--forget` and `--yes`, asking the running app over its socket, `pair` the code at a hidden prompt that goes nowhere but the socket; until reports are built a paired device's state is `● paired`, and `--json` gives no `reachable` or `last_report_at`. Not built yet: `fabric rotate`, `share`, `log` and `simulate`, each `toolchain.not_built_yet`; `thread` and `thread dataset fetch` ([Commands for Matter devices and Thread](#commands-for-matter-devices-and-thread)). |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init`, with GitHub's weekly contract run for an app whose contract run sends through a connection, its settings named as repository secrets ([Generated CI](#generated-ci)). GitLab's file has no scheduled contract run. |

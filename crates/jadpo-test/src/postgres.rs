@@ -116,6 +116,16 @@ impl Server {
     /// one from the PostgreSQL tools found on `PATH`, through `pg_config`,
     /// or where PostgreSQL is usually installed.
     pub fn start() -> Result<Server, ServerError> {
+        Server::start_preloading(false)
+    }
+
+    /// [`Server::start`], a disposable server loading TimescaleDB when it
+    /// starts, when `timescaledb` and the machine's PostgreSQL has it
+    /// installed (area 5, "Time-series entities on TimescaleDB"; chunk
+    /// TS1): what `jadpo dev` and `jadpo test` start for a project with a
+    /// time-series entity. Without it installed the server starts all the
+    /// same, and migrating says what is missing.
+    pub fn start_preloading(timescaledb: bool) -> Result<Server, ServerError> {
         if let Ok(url) = std::env::var(DATABASE_URL_VARIABLE)
             && !url.trim().is_empty()
         {
@@ -124,7 +134,7 @@ impl Server {
             });
         }
         let bin = find_tools().ok_or(ServerError::NotFound)?;
-        start_disposable(bin, Listen::Socket)
+        start_disposable(bin, Listen::Socket, timescaledb)
     }
 
     /// A new disposable server, from the machine's PostgreSQL tools, that
@@ -134,7 +144,7 @@ impl Server {
     /// (chunk 8.1n). It takes plain connections either way.
     pub fn start_on_tcp(tls: Option<(&str, &str)>) -> Result<Server, ServerError> {
         let bin = find_tools().ok_or(ServerError::NotFound)?;
-        start_disposable(bin, Listen::Tcp(tls))
+        start_disposable(bin, Listen::Tcp(tls), false)
     }
 
     /// The port a server [`Server::start_on_tcp`] started listens on.
@@ -427,6 +437,31 @@ fn has_tools(dir: &Path) -> bool {
     TOOLS.iter().all(|tool| dir.join(tool).is_file())
 }
 
+/// Whether the PostgreSQL whose tools are in `bin` has TimescaleDB's
+/// library installed, in the folder `pg_config` names for libraries or,
+/// failing that, where its installs usually keep them.
+fn has_timescaledb(bin: &Path) -> bool {
+    let mut folders = Vec::new();
+    if let Ok(output) = Command::new(bin.join("pg_config"))
+        .arg("--pkglibdir")
+        .output()
+        && output.status.success()
+    {
+        folders.push(PathBuf::from(
+            String::from_utf8_lossy(&output.stdout).trim(),
+        ));
+    }
+    if let Some(prefix) = bin.parent() {
+        folders.push(prefix.join("lib/postgresql"));
+        folders.push(prefix.join("lib"));
+    }
+    folders.iter().any(|folder| {
+        ["timescaledb.so", "timescaledb.dylib"]
+            .iter()
+            .any(|library| folder.join(library).is_file())
+    })
+}
+
 /// The newest folder matching `pattern` (one `*`, a version) that has the
 /// tools; a version that isn't a number, such as Postgres.app's `latest`
 /// link, comes last.
@@ -506,7 +541,11 @@ enum Listen<'a> {
     Tcp(Option<(&'a str, &'a str)>),
 }
 
-fn start_disposable(bin: PathBuf, listen: Listen<'_>) -> Result<Server, ServerError> {
+fn start_disposable(
+    bin: PathBuf,
+    listen: Listen<'_>,
+    timescaledb: bool,
+) -> Result<Server, ServerError> {
     let root = new_root()?;
     let data = root.join("data");
     let port = match listen {
@@ -561,9 +600,17 @@ fn start_disposable(bin: PathBuf, listen: Listen<'_>) -> Result<Server, ServerEr
             Listen::Tcp(None) => "listen_addresses = '127.0.0.1'\n".to_string(),
             Listen::Socket => "listen_addresses = ''\n".to_string(),
         };
+        // TimescaleDB is loaded as the server starts, and reports nothing
+        // anywhere from a disposable server.
+        let preloaded = if timescaledb && has_timescaledb(&bin) {
+            "shared_preload_libraries = 'timescaledb'\ntimescaledb.telemetry_level = off\n"
+        } else {
+            ""
+        };
         let settings = format!(
             "\n# Written by jadpo-test: a disposable server for tests.\n\
              {listening}\
+             {preloaded}\
              unix_socket_directories = '{}'\n\
              port = {port}\n\
              fsync = off\n\

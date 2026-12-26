@@ -123,6 +123,35 @@ pub async fn files(
     }
 }
 
+// --- Matter devices ----------------------------------------------------------------
+
+/// `home.devices.<op>(args)` at site `at`, `home` being Matter connection
+/// `connection` (area 11, "Devices and endpoints"; chunk MT3): `pair`
+/// and `remove` reach the devices, an outside call; `get` and `list` read
+/// what is kept of them.
+pub async fn matter(
+    ctx: &mut Ctx<'_>,
+    connection: &str,
+    op: jadpo_std::matter::DevicesOp,
+    args: &[Value],
+    at: u32,
+) -> Called {
+    use crate::devices::Ended;
+    ctx.at(at);
+    match crate::devices::call(ctx, connection, op, args).await {
+        Ended::Value(value) => Called::Value(value),
+        Ended::Broke(rule) => Called::broke(rule, None),
+        Ended::BadCursor => Called::Failed(ctx.fail(crate::invalid_cursor(), at)),
+        Ended::Store(error) => Called::store(ctx, error, at),
+        Ended::Defect(what) => Called::defect(ctx, &what, at),
+        Ended::InTransaction => Called::fault(
+            ctx,
+            FaultKind::CallInTransaction(format!("{connection}.devices.{}", op.name())),
+            at,
+        ),
+    }
+}
+
 /// `Entity.field_upload()` at site `at` (area 16, "Uploading"): a slot
 /// for `plan`'s field, to whoever `plan`'s grants let ask, signed for the
 /// next fifteen minutes. Nothing is asked of the store.

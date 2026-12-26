@@ -22,6 +22,11 @@ export type {
   Bytes,
   UploadFailure,
   UploadOptions,
+  Socket,
+  SocketCall,
+  SocketClosed,
+  SocketFailure,
+  SocketHandlers,
 } from "./runtime.js";
 export { apiToken, browserSession, decimal, largeInt, wordFailure } from "./runtime.js";
 

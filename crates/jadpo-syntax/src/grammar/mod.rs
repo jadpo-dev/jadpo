@@ -1940,10 +1940,14 @@ fn member_without_colon(p: &mut Parser<'_>, context: Members) {
 /// answers `HEAD` and `OPTIONS` itself.
 const ROUTE_METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
+/// The word a WebSocket route's entry is written with in place of a
+/// method (area 7, "WebSockets"): its upgrade is a `GET`.
+pub(crate) const WEBSOCKET: &str = "WEBSOCKET";
+
 fn route_entry(p: &mut Parser<'_>) {
     let m = p.start();
     let method = p.current_text().to_string();
-    if !ROUTE_METHODS.contains(&method.as_str()) {
+    if !ROUTE_METHODS.contains(&method.as_str()) && method != WEBSOCKET {
         let answered = matches!(method.as_str(), "HEAD" | "OPTIONS");
         let mut error = p
             .error_here(
@@ -1957,10 +1961,10 @@ fn route_entry(p: &mut Parser<'_>) {
             })
             .reason(if answered {
                 format!(
-                    "Routes are written with `GET`, `POST`, `PUT`, `PATCH` or `DELETE`; the runtime answers `{method}` for every route itself."
+                    "Routes are written with `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, or `WEBSOCKET` for a socket; the runtime answers `{method}` for every route itself."
                 )
             } else {
-                "Routes are written with `GET`, `POST`, `PUT`, `PATCH` or `DELETE`.".to_string()
+                "Routes are written with `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, or `WEBSOCKET` for a socket.".to_string()
             });
         // A word another framework or plain English uses for a method
         // (`FETCH`), else a typo that keeps the first letter (`PSOT`).
@@ -1970,6 +1974,7 @@ fn route_entry(p: &mut Parser<'_>) {
             "UPDATE" | "EDIT" | "MODIFY" | "CHANGE" => Some("PATCH"),
             "REPLACE" | "SET" => Some("PUT"),
             "REMOVE" | "DESTROY" | "DEL" | "DROP" => Some("DELETE"),
+            "WS" | "SOCKET" | "WEB_SOCKET" | "WSS" => Some(WEBSOCKET),
             _ => crate::nearest(&method, ROUTE_METHODS.iter().copied())
                 .filter(|near| near.chars().next() == method.chars().next()),
         };
@@ -2577,6 +2582,11 @@ fn assert_stmt(p: &mut Parser<'_>) {
     // `emitted` still reads as one.
     if p.at_word("emitted") && p.nth(1) == IDENT && !p.nth_on_new_line(1) {
         p.bump_remap(EMITTED_KW);
+    }
+    // `assert sent LampCommands(lamp.id)` (area 12, "Channels in tests"):
+    // `sent` likewise, before the channel's name on the same line.
+    if p.at_word("sent") && p.nth(1) == IDENT && !p.nth_on_new_line(1) {
+        p.bump_remap(SENT_KW);
     }
     expr(p);
     if p.at(FAILS_KW) {

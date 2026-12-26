@@ -309,6 +309,14 @@ pub trait Capability {
         false
     }
 
+    /// Whether what it would send now goes through a socket another server,
+    /// or another of this server's workers, holds (area 11, "The WebSocket
+    /// driver"; chunk WS4): a delivery through it is given back without
+    /// counting an attempt, for the holder to send.
+    fn elsewhere(&self) -> bool {
+        false
+    }
+
     /// Whether it stands for a search engine whose place PostgreSQL's own
     /// search takes, as in `jadpo dev` and tests (area 16, "An engine
     /// instead of PostgreSQL"; chunk C4): the engine is asked nothing and
@@ -790,6 +798,12 @@ pub struct Faked<H> {
     /// L2g). Never the wrapped host's: `jadpo dev` and a test read no
     /// topic otherwise.
     consumers: Vec<(String, Rc<dyn crate::receiving::Consumer>)>,
+    /// The sockets a test holds, each through the driver it gives (chunk
+    /// WS4). Never the wrapped host's, as for topics.
+    sockets: Vec<(String, Rc<dyn crate::sockets::Socket>)>,
+    /// The MQTT sessions a test holds, each through the driver it gives
+    /// (chunk WS5). Never the wrapped host's, as for sockets.
+    brokers: Vec<(String, Rc<dyn crate::brokers::Broker>)>,
 }
 
 #[cfg(feature = "testing")]
@@ -817,7 +831,31 @@ impl<H: Host> Faked<H> {
             stores: Vec::new(),
             records: crate::redis::MemoryStores::default(),
             consumers: Vec::new(),
+            sockets: Vec::new(),
+            brokers: Vec::new(),
         }
+    }
+
+    /// Holds the MQTT connection `connection`'s session through `broker`
+    /// (chunk WS5): a test's driver, over an in-process broker.
+    pub fn with_broker(
+        mut self,
+        connection: &str,
+        broker: Rc<dyn crate::brokers::Broker>,
+    ) -> Faked<H> {
+        self.brokers.push((connection.to_string(), broker));
+        self
+    }
+
+    /// Holds the WebSocket connection `connection`'s socket through
+    /// `socket` (chunk WS4): a test's driver, over an in-process server.
+    pub fn with_socket(
+        mut self,
+        connection: &str,
+        socket: Rc<dyn crate::sockets::Socket>,
+    ) -> Faked<H> {
+        self.sockets.push((connection.to_string(), socket));
+        self
     }
 
     /// Reads the Kafka connection `connection`'s topic through `consumer`
@@ -945,6 +983,10 @@ impl<H: Host> Host for Faked<H> {
         self.host.telemetry()
     }
 
+    fn matter(&self, connection: &str) -> Option<Rc<dyn crate::fabric::Controller>> {
+        self.host.matter(connection)
+    }
+
     /// Into the test's record it keeps, when it keeps one; otherwise the
     /// host's own log, which a deployable's log, `jadpo dev`'s and their
     /// telemetry hear (chunk O1).
@@ -963,6 +1005,10 @@ impl<H: Host> Host for Faked<H> {
 
     fn defer(&self, work: LocalFuture<'static, ()>) {
         self.host.defer(work);
+    }
+
+    fn channel_sent(&self, sent: &[crate::channel::Sent]) {
+        self.host.channel_sent(sent);
     }
 
     fn budget_ms(&self, invocation: crate::budget::Invocation) -> u64 {
@@ -1049,6 +1095,20 @@ impl<H: Host> Host for Faked<H> {
             .iter()
             .find(|(name, _)| name == connection)
             .map(|(_, consumer)| Rc::clone(consumer))
+    }
+
+    fn socket(&self, connection: &str) -> Option<Rc<dyn crate::sockets::Socket>> {
+        self.sockets
+            .iter()
+            .find(|(name, _)| name == connection)
+            .map(|(_, socket)| Rc::clone(socket))
+    }
+
+    fn broker(&self, connection: &str) -> Option<Rc<dyn crate::brokers::Broker>> {
+        self.brokers
+            .iter()
+            .find(|(name, _)| name == connection)
+            .map(|(_, broker)| Rc::clone(broker))
     }
 }
 
