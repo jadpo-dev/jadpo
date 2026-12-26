@@ -68,10 +68,11 @@ use rs_matter::dm::clusters::decl::operational_credentials::{
     CertificateChainTypeEnum, NodeOperationalCertStatusEnum, OperationalCredentialsClient as _,
 };
 use rs_matter::error::{Error, ErrorCode};
+use rs_matter::im::{AttrResp, CmdResp, IMStatusCode, ImClient as _};
 use rs_matter::onboard::noc::NocGenerator;
 use rs_matter::sc::ExchangeInitiator as _;
 use rs_matter::sc::pase::{Spake2pVerifierPassword, Spake2pVerifierPasswordRef};
-use rs_matter::tlv::{FromTLV as _, OctetStr, TLVElement};
+use rs_matter::tlv::{FromTLV as _, OctetStr, TLVElement, TLVTag};
 use rs_matter::transport::TransportPreference;
 use rs_matter::transport::exchange::Exchange;
 use rs_matter::transport::network::mdns::{CommissionableFilter, MdnsBrowseMatch, MdnsBrowseQuery};
@@ -85,6 +86,7 @@ use zeroize::Zeroizing;
 
 use crate::attestation::{self, Evidence, NONCE_LEN};
 use crate::device::{self, DeviceReport, EndpointReport, Network};
+use crate::tlv::Tlv;
 use crate::{Fabric, TrustStore};
 
 /// How long a device's fail-safe is armed for: the pairing undoes itself
@@ -323,6 +325,84 @@ pub enum Removal {
     Unreachable,
 }
 
+/// What a call asks of one of a device's endpoints (area 11, "Commands,
+/// reads and writes"; chunk MT5): the numbers the data model gives its
+/// cluster, command and attribute, and the values as TLV carries them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Asking {
+    /// Sends one of the cluster's commands, its fields by their ids.
+    Invoke {
+        endpoint: u16,
+        cluster: u32,
+        command: u32,
+        fields: Vec<(u8, Tlv)>,
+    },
+    /// Sets one attribute.
+    Write {
+        endpoint: u16,
+        cluster: u32,
+        attribute: u32,
+        value: Tlv,
+    },
+    /// Reads every attribute of the cluster on the endpoint.
+    Read { endpoint: u16, cluster: u32 },
+}
+
+/// How a call went.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answered {
+    /// A command or write the device did.
+    Done,
+    /// A read's attributes by id, as the device sent them, every chunk
+    /// read; a list sent in pieces is whole.
+    Attributes(Vec<(u32, Tlv)>),
+    /// The device refused it, with its interaction-model status code:
+    /// `0x87` a constraint error, `0x81` a command it doesn't have,
+    /// `0x86` an attribute it doesn't have, `0x88` one it won't let be
+    /// written, `0xC3` a cluster the endpoint doesn't have (or, for a
+    /// read, an endpoint the device doesn't have). It did nothing.
+    Status(u8),
+    /// No session could be opened, or nothing was sent: it surely did
+    /// nothing.
+    Unreachable,
+    /// It was sent and no answer came within the time: it may have acted.
+    Lost,
+}
+
+/// How many calls run at once, each to a device of its own.
+const ASKING_AT_ONCE: usize = 4;
+
+/// One call queued for the controller's thread, answered once: as it
+/// went, or, dropped unanswered as the controller stops, as `Lost` once
+/// it was sent and `Unreachable` before.
+struct Ask {
+    node_id: u64,
+    asking: Asking,
+    timeout_ms: u64,
+    sent: core::cell::Cell<bool>,
+    answer: Option<async_channel::Sender<Answered>>,
+}
+
+impl Ask {
+    fn answer(mut self, answered: Answered) {
+        if let Some(answer) = self.answer.take() {
+            let _ = answer.try_send(answered);
+        }
+    }
+}
+
+impl Drop for Ask {
+    fn drop(&mut self) {
+        if let Some(answer) = self.answer.take() {
+            let _ = answer.try_send(if self.sent.get() {
+                Answered::Lost
+            } else {
+                Answered::Unreachable
+            });
+        }
+    }
+}
+
 enum Request {
     Pair(PairRequest),
     Remove {
@@ -351,6 +431,7 @@ impl std::error::Error for StartError {}
 pub struct Controller {
     pairs: async_channel::Sender<Request>,
     others: async_channel::Sender<Request>,
+    asks: async_channel::Sender<Ask>,
     happenings: async_channel::Receiver<Happening>,
     stopping: Arc<AtomicBool>,
     stop: async_channel::Sender<()>,
@@ -368,6 +449,7 @@ impl Controller {
     pub fn start(config: Config) -> Result<Controller, StartError> {
         let (pairs, pair_requests) = async_channel::unbounded();
         let (others, other_requests) = async_channel::unbounded();
+        let (asks, ask_requests) = async_channel::unbounded();
         let (happened, happenings) = async_channel::unbounded();
         let (stop, stopped) = async_channel::bounded(1);
         let (ready, started) = std::sync::mpsc::channel();
@@ -381,6 +463,7 @@ impl Controller {
                 let lines = Lines {
                     pairs: pair_requests,
                     others: other_requests,
+                    asks: ask_requests,
                     happened,
                     stopped,
                     stopping: flag,
@@ -394,6 +477,7 @@ impl Controller {
             Ok(Ok(())) => Ok(Controller {
                 pairs,
                 others,
+                asks,
                 happenings,
                 stopping,
                 stop,
@@ -427,11 +511,18 @@ impl Controller {
         self.handle().route(node_id).await
     }
 
+    /// Sends `asking` to the device with node id `node_id`, as
+    /// [`Handle::ask`] does.
+    pub async fn ask(&self, node_id: i64, asking: Asking, timeout_ms: u64) -> Answered {
+        self.handle().ask(node_id, asking, timeout_ms).await
+    }
+
     /// A handle that asks it from any thread, for as long as it runs.
     pub fn handle(&self) -> Handle {
         Handle {
             pairs: self.pairs.clone(),
             others: self.others.clone(),
+            asks: self.asks.clone(),
             happenings: self.happenings.clone(),
         }
     }
@@ -448,6 +539,7 @@ impl Controller {
         let _ = self.stop.try_send(());
         self.pairs.close();
         self.others.close();
+        self.asks.close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -460,6 +552,7 @@ impl Controller {
 pub struct Handle {
     pairs: async_channel::Sender<Request>,
     others: async_channel::Sender<Request>,
+    asks: async_channel::Sender<Ask>,
     happenings: async_channel::Receiver<Happening>,
 }
 
@@ -503,6 +596,30 @@ impl Handle {
             .ok()?;
         answered.recv().await.ok().flatten()
     }
+
+    /// Sends `asking` to the device with node id `node_id` over its
+    /// operational session, waiting at most `timeout_ms` in all, the
+    /// session opened included. Calls to one device go in the order
+    /// asked; calls to different devices don't wait on each other.
+    pub async fn ask(&self, node_id: i64, asking: Asking, timeout_ms: u64) -> Answered {
+        let Ok(node_id) = u64::try_from(node_id) else {
+            return Answered::Unreachable;
+        };
+        let (answer, answered) = async_channel::bounded(1);
+        let ask = Ask {
+            node_id,
+            asking,
+            timeout_ms,
+            sent: core::cell::Cell::new(false),
+            answer: Some(answer),
+        };
+        if let Err(refused) = self.asks.try_send(ask) {
+            // Answered before it is dropped, so it says nothing more.
+            refused.into_inner().answer(Answered::Unreachable);
+            return Answered::Unreachable;
+        }
+        answered.recv().await.unwrap_or(Answered::Lost)
+    }
 }
 
 impl Drop for Controller {
@@ -514,6 +631,7 @@ impl Drop for Controller {
 struct Lines {
     pairs: async_channel::Receiver<Request>,
     others: async_channel::Receiver<Request>,
+    asks: async_channel::Receiver<Ask>,
     happened: async_channel::Sender<Happening>,
     stopped: async_channel::Receiver<()>,
     stopping: Arc<AtomicBool>,
@@ -679,7 +797,7 @@ impl<C: Crypto> Node<'_, C> {
         // Removals end when the controller stops; a pairing under way
         // still has its device to disarm.
         let mut others = pin!(async {
-            let _ = self.others().await;
+            let _ = futures_lite::future::zip(self.others(), self.asks()).await;
             core::future::pending::<Result<(), Error>>().await
         });
         let mut stopped = pin!(self.lines.stopped.recv());
@@ -1743,6 +1861,95 @@ impl<C: Crypto> Node<'_, C> {
         }
         Some(addrs.iter().any(crate::route::routable))
     }
+
+    // --- commands, reads and writes ------------------------------------
+
+    /// The calls asked of devices, [`ASKING_AT_ONCE`] at a time, each
+    /// device's in the order asked, until the controller stops.
+    async fn asks(&self) -> Result<(), Error> {
+        let queue = Queue::new();
+        let intake = async {
+            while let Ok(ask) = self.lines.asks.recv().await {
+                queue.waiting.borrow_mut().push_back(ask);
+                let _ = queue.wake.0.try_send(());
+            }
+            queue.closed.set(true);
+            for _ in 0..ASKING_AT_ONCE {
+                let _ = queue.wake.0.try_send(());
+            }
+        };
+        let worker = || async {
+            loop {
+                let ask = loop {
+                    if let Some(ask) = queue.take() {
+                        break Some(ask);
+                    }
+                    if queue.closed.get() && queue.waiting.borrow().is_empty() {
+                        break None;
+                    }
+                    if queue.wake.1.recv().await.is_err() {
+                        break None;
+                    }
+                };
+                let Some(ask) = ask else {
+                    return;
+                };
+                let node_id = ask.node_id;
+                let answered = self.ask(&ask).await;
+                ask.answer(answered);
+                queue.done(node_id);
+            }
+        };
+        // As many as ASKING_AT_ONCE.
+        let workers = futures_lite::future::zip(
+            futures_lite::future::zip(worker(), worker()),
+            futures_lite::future::zip(worker(), worker()),
+        );
+        let _ = futures_lite::future::zip(intake, workers).await;
+        Ok(())
+    }
+
+    /// One call: its device's operational session, then its request,
+    /// within its time in all.
+    async fn ask(&self, ask: &Ask) -> Answered {
+        let started = std::time::Instant::now();
+        let total = StdDuration::from_millis(ask.timeout_ms);
+        let left = || total.saturating_sub(started.elapsed());
+        // A request that can't be written never goes.
+        if !writable(&ask.asking) {
+            return Answered::Unreachable;
+        }
+        let mut opening = pin!(Exchange::initiate(
+            self.matter,
+            self.crypto,
+            self.fab_idx,
+            ask.node_id
+        ));
+        let exchange = match select(&mut opening, Timer::after(embassy(left()))).await {
+            Either::First(Ok(exchange)) => exchange,
+            Either::First(Err(_)) | Either::Second(()) => return Answered::Unreachable,
+        };
+        if left().is_zero() {
+            return Answered::Unreachable;
+        }
+        ask.sent.set(true);
+        let mut sending = pin!(send(exchange, &ask.asking));
+        match select(&mut sending, Timer::after(embassy(left()))).await {
+            Either::First(Ok(answered)) => answered,
+            Either::First(Err(error)) if let Some(code) = answered_status(&error) => {
+                Answered::Status(code)
+            }
+            Either::First(Err(error)) => {
+                log::info!(
+                    "matter: a call to node {:016X} had no answer: rs-matter error {}",
+                    ask.node_id,
+                    error.code() as u32
+                );
+                Answered::Lost
+            }
+            Either::Second(()) => Answered::Lost,
+        }
+    }
 }
 
 /// What attestation found, for the steps after it.
@@ -1812,6 +2019,255 @@ impl Ended {
             holds: false,
             route: false,
         }
+    }
+}
+
+/// The calls waiting, and the devices a call is being made to now.
+struct Queue {
+    waiting: core::cell::RefCell<std::collections::VecDeque<Ask>>,
+    busy: core::cell::RefCell<Vec<u64>>,
+    closed: core::cell::Cell<bool>,
+    wake: (async_channel::Sender<()>, async_channel::Receiver<()>),
+}
+
+impl Queue {
+    fn new() -> Queue {
+        Queue {
+            waiting: core::cell::RefCell::new(std::collections::VecDeque::new()),
+            busy: core::cell::RefCell::new(Vec::new()),
+            closed: core::cell::Cell::new(false),
+            wake: async_channel::unbounded(),
+        }
+    }
+
+    /// The first call waiting to a device no call is being made to, which
+    /// is then busy; a device's later calls wait behind its first.
+    fn take(&self) -> Option<Ask> {
+        let mut waiting = self.waiting.borrow_mut();
+        let mut busy = self.busy.borrow_mut();
+        let at = waiting
+            .iter()
+            .position(|ask| !busy.contains(&ask.node_id))?;
+        let ask = waiting.remove(at)?;
+        busy.push(ask.node_id);
+        Some(ask)
+    }
+
+    /// The call to `node_id` is done: its next may go.
+    fn done(&self, node_id: u64) {
+        self.busy.borrow_mut().retain(|busy| *busy != node_id);
+        let _ = self.wake.0.try_send(());
+    }
+}
+
+fn embassy(duration: StdDuration) -> Duration {
+    Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Whether `asking`'s values write at all: a request that can't be
+/// written is never sent.
+fn writable(asking: &Asking) -> bool {
+    let mut buffer = [0u8; 1024];
+    let mut wb = rs_matter::utils::storage::WriteBuf::new(&mut buffer);
+    match asking {
+        Asking::Invoke { fields, .. } => {
+            crate::tlv::write_struct(&mut wb, &TLVTag::Context(1), fields).is_ok()
+        }
+        Asking::Write { value, .. } => value.write(&mut wb, &TLVTag::Context(2)).is_ok(),
+        Asking::Read { .. } => true,
+    }
+}
+
+/// The status a device answered a whole request with, a status response
+/// in place of the answer, where rs-matter made `error` of one. A failure
+/// is left out, since rs-matter's own come to that too: it may have acted.
+fn answered_status(error: &Error) -> Option<u8> {
+    let code = error.code();
+    matches!(
+        code,
+        ErrorCode::UnsupportedAccess
+            | ErrorCode::InvalidAction
+            | ErrorCode::CommandNotFound
+            | ErrorCode::InvalidCommand
+            | ErrorCode::AttributeNotFound
+            | ErrorCode::ConstraintError
+            | ErrorCode::DynamicConstraintError
+            | ErrorCode::ResourceExhausted
+            | ErrorCode::NotFound
+            | ErrorCode::InvalidDataType
+            | ErrorCode::DataVersionMismatch
+            | ErrorCode::Busy
+            | ErrorCode::NodeNotFound
+            | ErrorCode::EndpointNotFound
+            | ErrorCode::ClusterNotFound
+            | ErrorCode::EventNotFound
+            | ErrorCode::NeedsTimedInteraction
+            | ErrorCode::FailSafeRequired
+            | ErrorCode::InvalidTransportType
+            | ErrorCode::InvalidInState
+    )
+    .then(|| status_code(IMStatusCode::from(code)))
+}
+
+/// The interaction-model status code of `status`, as one byte.
+fn status_code(status: IMStatusCode) -> u8 {
+    u8::try_from(status as u32).unwrap_or(u8::MAX)
+}
+
+/// Sends `asking` on `exchange`, and reads its answer, every chunk of it.
+async fn send(exchange: Exchange<'_>, asking: &Asking) -> Result<Answered, Error> {
+    match asking {
+        Asking::Invoke {
+            endpoint,
+            cluster,
+            command,
+            fields,
+        } => {
+            let (endpoint, cluster, command) = (*endpoint, *cluster, *command);
+            let mut chunk = exchange
+                .invoke_with(None, |request| {
+                    request
+                        .invoke_requests()?
+                        .push()?
+                        .path(endpoint, cluster, command)?
+                        .data(|w| {
+                            crate::tlv::write_struct(w, &TLVTag::Context(1), fields)?;
+                            Ok(())
+                        })?
+                        .end()?
+                        .end()?
+                        .end()
+                })
+                .await?;
+            let mut answered = Answered::Done;
+            loop {
+                if let Some(response) = chunk.response()?
+                    && let Some(responses) = response.invoke_responses.as_ref()
+                {
+                    for response in responses.iter() {
+                        if let Ok(CmdResp::Status(status)) = response
+                            && status.status.status != IMStatusCode::Success
+                        {
+                            answered = Answered::Status(status_code(status.status.status));
+                        }
+                    }
+                }
+                match chunk.complete().await {
+                    Ok(Some(next)) => chunk = next,
+                    // The answer is in; an acknowledgement lost after it
+                    // changes nothing.
+                    Ok(None) | Err(_) => break,
+                }
+            }
+            Ok(answered)
+        }
+        Asking::Write {
+            endpoint,
+            cluster,
+            attribute,
+            value,
+        } => {
+            let (endpoint, cluster, attribute) = (*endpoint, *cluster, *attribute);
+            let handle = exchange
+                .write_with(None, |request| {
+                    request
+                        .write_requests()?
+                        .push()?
+                        .path(endpoint, cluster, attribute)?
+                        .data(|w| {
+                            value.write(w, &TLVTag::Context(2))?;
+                            Ok(())
+                        })?
+                        .end()?
+                        .end()?
+                        .end()
+                })
+                .await?;
+            for status in handle.response()?.write_responses.iter() {
+                let status = status?.status.status;
+                if status != IMStatusCode::Success {
+                    return Ok(Answered::Status(status_code(status)));
+                }
+            }
+            Ok(Answered::Done)
+        }
+        Asking::Read { endpoint, cluster } => {
+            let (endpoint, cluster) = (*endpoint, *cluster);
+            let mut chunk = exchange
+                .read_with(|request| {
+                    request
+                        .attr_requests()?
+                        .push()?
+                        .endpoint(endpoint)?
+                        .cluster(cluster)?
+                        .end()?
+                        .end()?
+                        .fabric_filtered(true)?
+                        .end()
+                })
+                .await?;
+            let mut attributes: Vec<(u32, Tlv)> = Vec::new();
+            loop {
+                if let Some(reports) = chunk.response()?.attr_reports.as_ref() {
+                    for report in reports.iter() {
+                        match report? {
+                            AttrResp::Data(data) => {
+                                let Some(attribute) = data.path.attr else {
+                                    continue;
+                                };
+                                let value = Tlv::read(&data.data)?;
+                                kept(
+                                    &mut attributes,
+                                    attribute,
+                                    data.path.list_index.is_some(),
+                                    value,
+                                );
+                            }
+                            AttrResp::Status(status) => {
+                                // The endpoint or cluster isn't there: a
+                                // wildcard read leaves out each attribute
+                                // the cluster lacks, without a status.
+                                if status.path.attr.is_none()
+                                    && status.status.status != IMStatusCode::Success
+                                {
+                                    return Ok(Answered::Status(status_code(status.status.status)));
+                                }
+                            }
+                        }
+                    }
+                }
+                match chunk.complete().await? {
+                    Some(next) => chunk = next,
+                    None => break,
+                }
+            }
+            // A cluster always has its global attributes: none at all is a
+            // wildcard read of a cluster or endpoint that isn't there, which
+            // a device leaves out without a status.
+            if attributes.is_empty() {
+                return Ok(Answered::Status(status_code(
+                    IMStatusCode::UnsupportedCluster,
+                )));
+            }
+            Ok(Answered::Attributes(attributes))
+        }
+    }
+}
+
+/// Keeps one attribute a read reported: a list sent as its items, each
+/// with a list index, added to what came before it.
+fn kept(attributes: &mut Vec<(u32, Tlv)>, attribute: u32, item: bool, value: Tlv) {
+    if item {
+        match attributes.iter_mut().find(|(id, _)| *id == attribute) {
+            Some((_, Tlv::List(items))) => items.push(value),
+            Some((_, other)) => *other = Tlv::List(vec![value]),
+            None => attributes.push((attribute, Tlv::List(vec![value]))),
+        }
+        return;
+    }
+    match attributes.iter_mut().find(|(id, _)| *id == attribute) {
+        Some((_, kept)) => *kept = value,
+        None => attributes.push((attribute, value)),
     }
 }
 

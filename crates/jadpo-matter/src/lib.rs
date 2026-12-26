@@ -43,13 +43,16 @@ pub mod device;
 pub mod fabric;
 pub mod mdns;
 pub mod route;
+pub mod tlv;
 pub mod trust_store;
 pub mod x509;
 
 pub use attestation::{Attestation, Attested, Evidence, Refusal, verify};
 pub use controller::{
-    Code, Config, Controller, Discriminator, Handle, Happening, PairRequest, Removal, Step,
+    Answered, Asking, Code, Config, Controller, Discriminator, Handle, Happening, PairRequest,
+    Removal, Step,
 };
 pub use device::{DeviceReport, EndpointReport, Network};
 pub use fabric::{Fabric, FabricError, FabricSummary, RootKey, RootKeyError, new_fabric};
+pub use tlv::Tlv;
 pub use trust_store::TrustStore;
