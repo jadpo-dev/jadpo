@@ -29,10 +29,25 @@
 //! radiator valve a child lock, the user interface configuration cluster's
 //! writable `keypad_lockout`.
 //!
-//! It reads commands on stdin, a line each: `lose <n>` makes the next `n`
-//! commands it is sent act and then go unanswered for a minute, as a reply
-//! lost on the network is, holding only their own exchanges. It prints
-//! `{"losing":n}` once it has taken that.
+//! It reads commands on stdin, a line each, and prints what it took of each
+//! as one JSON line:
+//!
+//! | Command | What it does | Prints |
+//! |---|---|---|
+//! | `lose <n>` | The next `n` commands it is sent act and then go unanswered for a minute, as a reply lost on the network is, holding only their own exchanges. | `{"losing":n}` |
+//! | `on`, `off` | Its switch is pressed: a light's or a plug's. | `{"on":true}` |
+//! | `temperature <n>` | Its room or its sensor is now at `n` hundredths of a degree. | `{"temperature":n}` |
+//! | `humidity <n>` | Its sensor now measures `n` hundredths of a percent. | `{"humidity":n}` |
+//! | `battery <n>` | Its battery is now at `n` half percents. | `{"battery":n}` |
+//! | `window` | Its pairing window opens again, for another controller. | `{"window":true}` |
+//!
+//! `--keep <file>` keeps its fabrics and its switch's state in a file, so
+//! that stopped and started again it is the same device; it then opens its
+//! pairing window only while it holds no fabric. `--switch <on|off>` starts
+//! it switched on or off, whatever it was, and `--software <version>` names
+//! its software. `--max-interval <seconds>` lets it take a subscription's
+//! longest silence as short as that, where it otherwise takes at least 40
+//! seconds.
 //!
 //! `--deaf-after-pairing-ms <ms>` makes it ignore every message for that
 //! long from the first that comes once a new fabric's certificate is
@@ -51,7 +66,9 @@ use core::cell::Cell;
 use core::pin::pin;
 
 use std::net::UdpSocket;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::path::PathBuf;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicI16, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use async_io::Async;
 
@@ -71,8 +88,10 @@ use rs_matter::dm::clusters::app::thermostat::{
     self, ControlSequenceOfOperationEnum, OutOfBandMessage, RelayStateBitmap, SystemModeEnum,
     ThermostatHooks,
 };
+use rs_matter::dm::clusters::decl::basic_information as basic_cluster;
 use rs_matter::dm::clusters::decl::globals::MeasurementTypeEnum;
 use rs_matter::dm::clusters::decl::on_off as on_off_cluster;
+use rs_matter::dm::clusters::decl::operational_credentials as credentials_cluster;
 use rs_matter::dm::clusters::decl::power_source::{
     self as power_source_cluster, BatChargeLevelEnum, BatReplaceabilityEnum, PowerSourceStatusEnum,
 };
@@ -94,15 +113,15 @@ use rs_matter::dm::devices::{
 use rs_matter::dm::endpoints;
 use rs_matter::dm::networks::SysNetifs;
 use rs_matter::dm::{
-    Async as AsyncHandler, AsyncHandler as Handles, Cluster, Dataver, Endpoint, HandlerContext,
-    InvokeContext, InvokeReply, LifecycleOp, MatchContext, Metadata, Node, ReadContext, ReadReply,
-    Reply, WriteContext,
+    Async as AsyncHandler, AsyncHandler as Handles, AttrChangeNotifier, Cluster, Dataver,
+    EVENT_DATA_TAG, Endpoint, HandlerContext, InvokeContext, InvokeReply, LifecycleOp,
+    MatchContext, Metadata, Node, ReadContext, ReadReply, Reply, WriteContext,
 };
 use rs_matter::error::{Error, ErrorCode};
-use rs_matter::im::{InteractionModel, InteractionModelState};
+use rs_matter::im::{EventPriority, InteractionModel, InteractionModelState};
 use rs_matter::pairing::DiscoveryCapabilities;
 use rs_matter::pairing::qr::{CommFlowType, QrPayload, no_optional_data};
-use rs_matter::persist::DummyKvBlobStore;
+use rs_matter::persist::{FileKvBlobStore, KvBlobStore};
 use rs_matter::respond::DefaultResponder;
 use rs_matter::sc::pase::{
     MAX_COMM_WINDOW_TIMEOUT_SECS, Spake2pVerifierPassword, Spake2pVerifierPasswordRef,
@@ -110,7 +129,7 @@ use rs_matter::sc::pase::{
 use rs_matter::tlv::{Nullable, TLVBuilderParent, TLVTag, TLVWrite, Utf8StrBuilder};
 use rs_matter::transport::MatterBuffers;
 use rs_matter::transport::network::{Address, NetworkReceive};
-use rs_matter::utils::futures::{Coalesce, select, select4};
+use rs_matter::utils::futures::{Coalesce, select3, select4};
 use rs_matter::utils::init::InitMaybeUninit;
 use rs_matter::utils::sync::blocking::Mutex;
 use rs_matter::utils::timers::{Duration, Instant, Timer};
@@ -125,8 +144,33 @@ static STATE: StaticCell<InteractionModelState> = StaticCell::new();
 /// How many of the commands it is sent next go unanswered: `lose <n>`.
 static LOSE: AtomicU32 = AtomicU32::new(0);
 
+/// What it measures, in Matter's units: hundredths of a degree and of a
+/// percent, and half percents of battery.
+static TEMPERATURE: AtomicI16 = AtomicI16::new(0);
+static HUMIDITY: AtomicU16 = AtomicU16::new(4500);
+static BATTERY: AtomicU8 = AtomicU8::new(160);
+
+/// A channel from the thread reading stdin to the device's own.
+type Line<T> = LazyLock<(async_channel::Sender<T>, async_channel::Receiver<T>)>;
+
+/// Its switch, pressed: on or off.
+static PRESSED: Line<bool> = LazyLock::new(async_channel::unbounded);
+
+/// What else it was told.
+static TOLD: Line<Told> = LazyLock::new(async_channel::unbounded);
+
+enum Told {
+    /// An attribute changed, by its endpoint, cluster and id.
+    Changed(u16, u32, u32),
+    /// To open its pairing window again.
+    Window,
+}
+
 /// How long a command it loses holds its exchange.
 const LOST_FOR: Duration = Duration::from_secs(60);
+
+/// How long it has to say it is leaving a fabric before it does.
+const SAYS_LEAVE_FOR: Duration = Duration::from_millis(1500);
 
 /// The endpoint each device's first part is on; the sensor's humidity is on
 /// the next.
@@ -184,6 +228,10 @@ struct Args {
     discriminator: u16,
     passcode: u32,
     deaf_after_pairing_ms: u64,
+    keep: Option<PathBuf>,
+    switch: Option<bool>,
+    software: String,
+    max_interval: Option<u16>,
 }
 
 impl Args {
@@ -193,6 +241,10 @@ impl Args {
         let mut discriminator = 3840;
         let mut passcode = 20202021;
         let mut deaf_after_pairing_ms = 0;
+        let mut keep = None;
+        let mut switch = None;
+        let mut software = "1.0".to_string();
+        let mut max_interval = None;
         let mut words = std::env::args().skip(1);
         while let Some(word) = words.next() {
             let mut value = || words.next().ok_or(format!("{word} needs a value"));
@@ -215,6 +267,22 @@ impl Args {
                         .parse()
                         .map_err(|_| "--deaf-after-pairing-ms is a number")?
                 }
+                "--keep" => keep = Some(PathBuf::from(value()?)),
+                "--switch" => {
+                    switch = Some(match value()?.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err("--switch is on or off".into()),
+                    })
+                }
+                "--software" => software = value()?,
+                "--max-interval" => {
+                    max_interval = Some(
+                        value()?
+                            .parse()
+                            .map_err(|_| "--max-interval is a number of seconds")?,
+                    )
+                }
                 other => return Err(format!("unknown argument `{other}`")),
             }
         }
@@ -227,6 +295,10 @@ impl Args {
             discriminator,
             passcode,
             deaf_after_pairing_ms,
+            keep,
+            switch,
+            software,
+            max_interval,
         })
     }
 }
@@ -256,6 +328,32 @@ fn main() {
 
 type Rng = rand_core::UnwrapErr<getrandom::SysRng>;
 
+/// What the device keeps while it is stopped: a file's, or nothing.
+struct Store(Option<FileKvBlobStore>);
+
+impl KvBlobStore for Store {
+    fn load<'a>(&mut self, key: u16, buf: &'a mut [u8]) -> Result<Option<&'a [u8]>, Error> {
+        match &mut self.0 {
+            Some(file) => KvBlobStore::load(file, key, buf),
+            None => Ok(None),
+        }
+    }
+
+    fn store(&mut self, key: u16, data: &[u8], buf: &mut [u8]) -> Result<(), Error> {
+        match &mut self.0 {
+            Some(file) => KvBlobStore::store(file, key, data, buf),
+            None => Ok(()),
+        }
+    }
+
+    fn remove(&mut self, key: u16, buf: &mut [u8]) -> Result<(), Error> {
+        match &mut self.0 {
+            Some(file) => KvBlobStore::remove(file, key, buf),
+            None => Ok(()),
+        }
+    }
+}
+
 fn run(mut args: Args) -> Result<(), Error> {
     // The socket first, so a device asked for port 0 advertises the one
     // the system gave it.
@@ -273,6 +371,18 @@ fn run(mut args: Args) -> Result<(), Error> {
     let socket: &'static Async<UdpSocket> = Box::leak(Box::new(socket));
     let serial: &'static str =
         Box::leak(format!("JADPO-{:04}", args.discriminator).into_boxed_str());
+    let software: &'static str = Box::leak(args.software.clone().into_boxed_str());
+    TEMPERATURE.store(
+        if args.kind == Kind::Sensor {
+            2150
+        } else {
+            1800
+        },
+        Ordering::SeqCst,
+    );
+    if let Some(on) = args.switch {
+        let _ = PRESSED.0.try_send(on);
+    }
     let details: &'static BasicInfoConfig<'static> = Box::leak(Box::new(BasicInfoConfig {
         vendor_name: "Jadpo test rig",
         product_name: args.kind.product(),
@@ -280,6 +390,10 @@ fn run(mut args: Args) -> Result<(), Error> {
         unique_id: serial,
         device_name: args.kind.product(),
         device_type: Some(args.kind.advertised()),
+        sw_ver_str: software,
+        min_subscription_max_interval_secs: args
+            .max_interval
+            .unwrap_or(TEST_DEV_DET.min_subscription_max_interval_secs),
         ..TEST_DEV_DET
     }));
     let comm = BasicCommData {
@@ -294,7 +408,7 @@ fn run(mut args: Args) -> Result<(), Error> {
         &TEST_DEV_ATT,
         args.port,
     ));
-    let kv = matter.kv(DummyKvBlobStore);
+    let kv = matter.kv(Store(args.keep.clone().map(FileKvBlobStore::new)));
     matter.startup(&kv)?;
     let crypto = default_crypto(rand_core::UnwrapErr(getrandom::SysRng), DAC_PRIVKEY);
     let mut rand = crypto.rand()?;
@@ -630,7 +744,7 @@ fn run(mut args: Args) -> Result<(), Error> {
 struct Device<'a, C: Crypto> {
     matter: &'a Matter<'a>,
     crypto: &'a C,
-    kv: &'a rs_matter::persist::MatterKvBlobStoreAccess<'a, DummyKvBlobStore>,
+    kv: &'a rs_matter::persist::MatterKvBlobStoreAccess<'a, Store>,
     args: &'a Args,
     socket: &'a Async<UdpSocket>,
 }
@@ -658,19 +772,36 @@ impl<C: Crypto> Device<'_, C> {
             until: Mutex::new(Cell::new(None)),
         };
 
-        matter.open_basic_comm_window(MAX_COMM_WINDOW_TIMEOUT_SECS, self.crypto, &())?;
+        if matter.with_state(|state| state.fabrics.iter().count()) == 0 {
+            matter.open_basic_comm_window(MAX_COMM_WINDOW_TIMEOUT_SECS, self.crypto, &())?;
+        }
         println!("{ready}");
-        listen();
+        listen(self.args.kind);
 
         let mut transport = pin!(matter.run(self.crypto, socket, &deaf, socket));
         let mut mdns = pin!(run_mdns(matter, self.crypto, self.args.discriminator));
         let mut respond = pin!(responder.run::<4, 4>());
         let mut model = pin!(im.run());
         let mut watch = pin!(watch_fabrics(matter));
+        let mut told = pin!(async {
+            loop {
+                match TOLD.1.recv().await {
+                    Ok(Told::Changed(endpoint, cluster, attribute)) => {
+                        im.notify_attr_changed(endpoint, cluster, attribute);
+                    }
+                    Ok(Told::Window) => {
+                        im.open_basic_comm_window(MAX_COMM_WINDOW_TIMEOUT_SECS)?;
+                        println!("{}", serde_json::json!({ "window": true }));
+                    }
+                    Err(_) => core::future::pending::<()>().await,
+                }
+            }
+        });
         futures_lite::future::block_on(
-            select(
+            select3(
                 select4(&mut transport, &mut mdns, &mut respond, &mut model).coalesce(),
                 &mut watch,
+                &mut told,
             )
             .coalesce(),
         )
@@ -845,13 +976,40 @@ impl<const LIGHTING: bool> OnOffHooks for Switch<LIGHTING> {
     }
 
     async fn handle_off_with_effect(&self, _effect: EffectVariantEnum) {}
+
+    async fn run<F: Fn(on_off::OutOfBandMessage)>(&self, notify: F) {
+        pressed(|on| {
+            self.set_on_off(on);
+            notify(on_off::OutOfBandMessage::Update(on));
+        })
+        .await
+    }
+}
+
+/// Does `switch` each time the device's own switch is pressed.
+async fn pressed(switch: impl Fn(bool)) {
+    while let Ok(on) = PRESSED.1.recv().await {
+        switch(on);
+        println!("{}", serde_json::json!({ "on": on }));
+    }
+    core::future::pending::<()>().await
 }
 
 /// What a metering plug switches: a 1 kW heater, its energy counted from
 /// when the device started.
 struct Load {
     on: Mutex<Cell<bool>>,
-    since: Mutex<Cell<(u64, i64)>>,
+    drawn: Mutex<Cell<Drawn>>,
+}
+
+/// What a load has drawn, in milliwatt-seconds, up to `at`, and when the
+/// milliwatt-hours it makes last changed: a reading's own time, the same
+/// however often it is read.
+#[derive(Clone, Copy)]
+struct Drawn {
+    at: u64,
+    mws: i64,
+    read_at: u64,
 }
 
 const LOAD_MW: i64 = 1_000_000;
@@ -859,9 +1017,14 @@ const MAINS_MV: i64 = 230_000;
 
 impl Load {
     fn new() -> Self {
+        let now = Instant::now().as_millis();
         Load {
             on: Mutex::new(Cell::new(false)),
-            since: Mutex::new(Cell::new((Instant::now().as_millis(), 0))),
+            drawn: Mutex::new(Cell::new(Drawn {
+                at: now,
+                mws: 0,
+                read_at: now,
+            })),
         }
     }
 
@@ -869,21 +1032,41 @@ impl Load {
         if self.on.lock(Cell::get) { LOAD_MW } else { 0 }
     }
 
-    /// The energy drawn so far, in milliwatt-hours.
-    fn energy_mwh(&self) -> i64 {
+    /// The energy drawn so far, in milliwatt-hours, and when it came to
+    /// that.
+    fn energy_mwh(&self) -> (i64, u64) {
         let power = self.power_mw();
-        self.since.lock(|since| {
-            let (at, mws) = since.get();
-            let now = Instant::now().as_millis();
-            let mws = mws + power * (now.saturating_sub(at) as i64) / 1000;
-            since.set((now, mws));
-            mws / 3600
+        self.drawn.lock(|drawn| {
+            let mut now = drawn.get();
+            let before = now.mws / 3600;
+            let at = Instant::now().as_millis();
+            now.mws += power * (at.saturating_sub(now.at) as i64) / 1000;
+            now.at = at;
+            if now.mws / 3600 != before {
+                now.read_at = at;
+            }
+            drawn.set(now);
+            (now.mws / 3600, now.read_at)
         })
     }
 
     fn switch(&self, on: bool) {
         self.energy_mwh();
         self.on.lock(|state| state.set(on));
+    }
+
+    /// Does `sampled` each time what `read` measures has changed, looked at
+    /// four times a second.
+    async fn sample<T: PartialEq>(&self, read: impl Fn(&Load) -> T, sampled: impl Fn()) {
+        let mut last = read(self);
+        loop {
+            Timer::after(Duration::from_millis(250)).await;
+            let now = read(self);
+            if now != last {
+                last = now;
+                sampled();
+            }
+        }
     }
 }
 
@@ -900,6 +1083,14 @@ impl OnOffHooks for MeteredSwitch<'_> {
     }
 
     async fn handle_off_with_effect(&self, _effect: EffectVariantEnum) {}
+
+    async fn run<F: Fn(on_off::OutOfBandMessage)>(&self, notify: F) {
+        pressed(|on| {
+            self.set_on_off(on);
+            notify(on_off::OutOfBandMessage::Update(on));
+        })
+        .await
+    }
 }
 
 macro_rules! accuracy {
@@ -946,8 +1137,12 @@ impl ElecPwrMeasHooks for Meter<'_> {
         Some(self.load.power_mw() * 1000 / MAINS_MV)
     }
 
-    async fn run<F: Fn(elec_pwr_meas::OutOfBandMessage)>(&self, _notify: F) {
-        core::future::pending::<()>().await
+    async fn run<F: Fn(elec_pwr_meas::OutOfBandMessage)>(&self, notify: F) {
+        self.load
+            .sample(Load::power_mw, || {
+                notify(elec_pwr_meas::OutOfBandMessage::Update)
+            })
+            .await
     }
 }
 
@@ -968,35 +1163,103 @@ impl ElecEnergyMeasHooks for EnergyMeter<'_> {
     const ACCURACY: MeasurementAccuracy = accuracy!(ElectricalEnergy, 1_000_000_000);
 
     fn cumulative_energy_imported(&self) -> Option<EnergyMeasurement> {
+        let (energy, read_at) = self.load.energy_mwh();
         Some(EnergyMeasurement::cumulative(
-            self.load.energy_mwh(),
-            Timestamp::systime(Instant::now().as_millis()),
+            energy,
+            Timestamp::systime(read_at),
         ))
     }
 
-    async fn run<F: Fn(elec_energy_meas::OutOfBandMessage)>(&self, _notify: F) {
-        core::future::pending::<()>().await
+    async fn run<F: Fn(elec_energy_meas::OutOfBandMessage)>(&self, notify: F) {
+        self.load
+            .sample(Load::energy_mwh, || {
+                notify(elec_energy_meas::OutOfBandMessage::Update)
+            })
+            .await
     }
 }
 
-/// The room a thermostat or a valve is in: 18 °C, and warming while it
-/// heats.
 /// Reads its commands on stdin, a line each, until stdin closes.
-fn listen() {
-    std::thread::spawn(|| {
+fn listen(kind: Kind) {
+    std::thread::spawn(move || {
         for line in std::io::stdin().lines() {
             let Ok(line) = line else { return };
-            let mut words = line.split_whitespace();
-            match (words.next(), words.next().map(str::parse::<u32>)) {
-                (Some("lose"), Some(Ok(count))) => {
-                    LOSE.store(count, Ordering::SeqCst);
-                    println!("{}", serde_json::json!({ "losing": count }));
-                }
-                (None, _) => {}
-                _ => eprintln!("virtual_device: no command `{line}`"),
+            if !line.trim().is_empty() && obey(kind, &line).is_none() {
+                eprintln!("virtual_device: no command `{line}`");
             }
         }
     });
+}
+
+/// Does the command `line`; `None` when it isn't one.
+fn obey(kind: Kind, line: &str) -> Option<()> {
+    let mut words = line.split_whitespace();
+    let command = words.next()?;
+    let value = words.next();
+    let measured = |name: &str, value: i64, changed: (u16, u32, u32)| {
+        println!("{}", serde_json::json!({ name: value }));
+        let _ = TOLD
+            .0
+            .try_send(Told::Changed(changed.0, changed.1, changed.2));
+    };
+    match command {
+        "lose" => {
+            let count: u32 = value?.parse().ok()?;
+            LOSE.store(count, Ordering::SeqCst);
+            println!("{}", serde_json::json!({ "losing": count }));
+        }
+        "on" | "off" => {
+            let _ = PRESSED.0.try_send(command == "on");
+        }
+        "window" => {
+            let _ = TOLD.0.try_send(Told::Window);
+        }
+        "temperature" => {
+            let value: i16 = value?.parse().ok()?;
+            TEMPERATURE.store(value, Ordering::SeqCst);
+            let changed = match kind {
+                Kind::Sensor => (
+                    PART,
+                    temperature_cluster::FULL_CLUSTER.id,
+                    temperature_cluster::AttributeId::MeasuredValue as u32,
+                ),
+                _ => (
+                    PART,
+                    thermostat_cluster::FULL_CLUSTER.id,
+                    thermostat_cluster::AttributeId::LocalTemperature as u32,
+                ),
+            };
+            measured("temperature", i64::from(value), changed);
+        }
+        "humidity" => {
+            let value: u16 = value?.parse().ok()?;
+            HUMIDITY.store(value, Ordering::SeqCst);
+            measured(
+                "humidity",
+                i64::from(value),
+                (
+                    SECOND_PART,
+                    humidity_cluster::FULL_CLUSTER.id,
+                    humidity_cluster::AttributeId::MeasuredValue as u32,
+                ),
+            );
+        }
+        "battery" => {
+            let value: u8 = value?.parse().ok()?;
+            BATTERY.store(value, Ordering::SeqCst);
+            measured(
+                "battery",
+                i64::from(value),
+                (
+                    PART,
+                    power_source_cluster::FULL_CLUSTER.id,
+                    power_source_cluster::AttributeId::BatPercentRemaining as u32,
+                ),
+            );
+        }
+        _ => return None,
+    }
+    Some(())
 }
 
 /// The device's handlers, the commands `lose <n>` names done and then held
@@ -1022,6 +1285,26 @@ impl<H: Handles> Handles for Losing<H> {
                 left.checked_sub(1)
             })
             .is_ok();
+        // As the devices in people's homes do, it says it is leaving a
+        // fabric before it does.
+        let leaving = ctx.cmd().cluster_id == credentials_cluster::FULL_CLUSTER.id
+            && ctx.cmd().cmd_id == credentials_cluster::CommandId::RemoveFabric as u32;
+        if leaving {
+            let request = credentials_cluster::RemoveFabricRequest::new(ctx.data().clone());
+            let index = request.fabric_index()?;
+            ctx.emit_event(
+                0,
+                basic_cluster::FULL_CLUSTER.id,
+                basic_cluster::EventId::Leave as u32,
+                EventPriority::Critical,
+                |mut tw| {
+                    tw.start_struct(&EVENT_DATA_TAG)?;
+                    tw.u8(&TLVTag::Context(0), index)?;
+                    Ok(tw.end_container()?)
+                },
+            )?;
+            Timer::after(SAYS_LEAVE_FOR).await;
+        }
         let done = self.0.invoke(ctx, reply).await;
         if losing {
             Timer::after(LOST_FOR).await;
@@ -1269,21 +1552,21 @@ impl<H: ThermostatHooks> Handles for Presetting<'_, H> {
     }
 }
 
+/// The room a thermostat or a valve is in: 18 °C until it is told another
+/// temperature.
 struct Room {
-    temperature: Mutex<Cell<i16>>,
     heating: Mutex<Cell<bool>>,
 }
 
 impl Room {
     fn new() -> Self {
         Room {
-            temperature: Mutex::new(Cell::new(1800)),
             heating: Mutex::new(Cell::new(false)),
         }
     }
 
     fn apply(&self, mode: SystemModeEnum, heating_setpoint: i16) {
-        let warm = self.temperature.lock(Cell::get);
+        let warm = TEMPERATURE.load(Ordering::SeqCst);
         let heating =
             matches!(mode, SystemModeEnum::Heat | SystemModeEnum::Auto) && warm < heating_setpoint;
         self.heating.lock(|state| state.set(heating));
@@ -1333,7 +1616,7 @@ impl ThermostatHooks for Climate<'_> {
     const PERSIST_DELAY_MS: u32 = 0;
 
     fn local_temperature(&self) -> Option<i16> {
-        Some(self.room.temperature.lock(Cell::get))
+        Some(TEMPERATURE.load(Ordering::SeqCst))
     }
 
     fn running_state(&self) -> RelayStateBitmap {
@@ -1375,7 +1658,7 @@ impl ThermostatHooks for Valve<'_> {
     const PERSIST_DELAY_MS: u32 = 0;
 
     fn local_temperature(&self) -> Option<i16> {
-        Some(self.room.temperature.lock(Cell::get))
+        Some(TEMPERATURE.load(Ordering::SeqCst))
     }
 
     fn running_state(&self) -> RelayStateBitmap {
@@ -1460,7 +1743,8 @@ impl controls_cluster::ClusterHandler for Controls {
     }
 }
 
-/// The valve's battery: two AA cells, 80% full.
+/// The valve's battery: two AA cells, 80% full until it is told another
+/// charge.
 struct Battery {
     dataver: Dataver,
 }
@@ -1509,8 +1793,7 @@ impl power_source_cluster::ClusterHandler for Battery {
     }
 
     fn bat_percent_remaining(&self, _ctx: impl ReadContext) -> Result<Nullable<u8>, Error> {
-        // In half percents.
-        Ok(Nullable::some(160))
+        Ok(Nullable::some(BATTERY.load(Ordering::SeqCst)))
     }
 
     fn bat_charge_level(&self, _ctx: impl ReadContext) -> Result<BatChargeLevelEnum, Error> {
@@ -1558,7 +1841,7 @@ impl power_source_cluster::ClusterHandler for Battery {
     }
 }
 
-/// A sensor's thermometer: 21.5 °C.
+/// A sensor's thermometer: 21.5 °C until it is told another temperature.
 struct Thermometer {
     dataver: Dataver,
 }
@@ -1579,7 +1862,7 @@ impl temperature_cluster::ClusterHandler for Thermometer {
     }
 
     fn measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<i16>, Error> {
-        Ok(Nullable::some(2150))
+        Ok(Nullable::some(TEMPERATURE.load(Ordering::SeqCst)))
     }
 
     fn min_measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<i16>, Error> {
@@ -1591,7 +1874,7 @@ impl temperature_cluster::ClusterHandler for Thermometer {
     }
 }
 
-/// A sensor's hygrometer: 45% relative humidity.
+/// A sensor's hygrometer: 45% relative humidity until it is told another.
 struct Hygrometer {
     dataver: Dataver,
 }
@@ -1612,7 +1895,7 @@ impl humidity_cluster::ClusterHandler for Hygrometer {
     }
 
     fn measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<u16>, Error> {
-        Ok(Nullable::some(4500))
+        Ok(Nullable::some(HUMIDITY.load(Ordering::SeqCst)))
     }
 
     fn min_measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<u16>, Error> {
