@@ -752,7 +752,7 @@ async fn due<'p>(
                     ],
                 )
                 .await?;
-            if moved.first().is_some() {
+            if !moved.is_empty() {
                 state.next_run_at = want;
                 state.every_ms = every;
             }

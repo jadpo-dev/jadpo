@@ -3226,6 +3226,10 @@ random jitter, since a test has no randomness to draw it from
 The test's clock moves only when the test moves it, so the retry runs
 once `clock.advance` reaches it.
 
+A run asked for with `later.run` waits the same way: it is due at its
+time, so it runs once `clock.advance` reaches it, before the test's next
+statement ([Running an action later](12-jobs-and-events.md#running-an-action-later-laterrun)).
+
 A fake failing a subscriber's call to a provider is retried and given up
 the same way, and a test scripts it with `fakes:`. A subscriber's own
 failure worth retrying tests its retries too.

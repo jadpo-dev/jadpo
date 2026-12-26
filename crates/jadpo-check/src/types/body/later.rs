@@ -314,7 +314,7 @@ impl Body<'_> {
         let shown = tree::written(value.syntax());
         let place = match action {
             Some(action) => format!("What `{written}` passes `{action}`"),
-            None => format!("The key `{written}` is given"),
+            None => format!("`{written}`'s key"),
         };
         let held = if offending == ty.strip_nullable().to_string() {
             format!("`{shown}` is `{offending}`")

@@ -13,7 +13,8 @@
 //! - **A write** is [`Does::Writes`]: an entity's write, a counter and a
 //!   transition among them; `sessions.start`, `sessions.end` and the other
 //!   session, key and magic link operations that change a row; and starting
-//!   or cancelling a run, each of which keeps one. `Entity.get`, `history`,
+//!   or cancelling a run, each of which keeps one, and asking for a later
+//!   run or withdrawing one. `Entity.get`, `history`,
 //!   a query, `sessions.tokens`, `<Service>.keys` and `batches.status` read.
 //! - **An emit** is `emit` of an email. An event is kept beside the
 //!   action, as a model's budget is.
@@ -144,6 +145,15 @@ fn change_of(
     }) = node
     {
         return Some((Change::Sends(name()), names.span(body, id)));
+    }
+    // A later run asked for or withdrawn keeps a row beside the action's
+    // writes as it commits (area 12, "Running an action later"; chunk SC1).
+    if let Node::Expr(jadpo_graph::body::Expr::Call {
+        callee: jadpo_graph::body::Callee::Later { .. },
+        ..
+    }) = node
+    {
+        return Some((Change::Writes(name()), names.span(body, id)));
     }
     match does(node) {
         Does::Writes | Does::Attaches => Some((Change::Writes(name()), names.span(body, id))),
