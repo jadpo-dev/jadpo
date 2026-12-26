@@ -520,6 +520,25 @@ needs, or use a local clone with a file-reading coding agent.
   break the release pull request fails on its own. No page names the
   release line, so moving it breaks none ([docs/writing.md](writing.md),
   "The release line").
+- The rehearsal also holds the next version's `jadpo` to what is already
+  published (`tools/release/packages.py`, in CI only): each `package-*`
+  repository of `jadpo-dev` passes `jadpo package check`, and each package
+  installs from jadpo.dev. A problem is a warning on an ordinary pull
+  request, which shows the change that breaks a package, and fails the
+  release pull request. A fix that only the next version accepts can't
+  merge in the package's repository before the release, so push it to a
+  `next-jadpo` branch there, which is checked instead of the default one,
+  and publish it once the release is out.
+- The registry behind jadpo.dev is a Jadpo app, `registry/` in
+  `jadpo-dev/jadpo-website`, and moves to each release
+  (`tools/release/registry.py`). On the release pull request, CI's
+  `registry` job builds this release's `jadpo` and has the website's
+  `registry-upgrade.yml` move the registry to it, test it and build it,
+  keeping nothing. When the registry needs a change to its code or a
+  person's acceptance, make it on that repository's `registry-next-jadpo`
+  branch. Once the release is out, the same workflow moves the registry on
+  staging, then in production, and puts back the version before if either
+  deploy fails.
 - A release carries the Matter trust store (area 11, "The trust store"),
   whose production half is read from the CSA's ledger by
   `python3 tools/release/matter_trust_store.py`, run and merged in a
@@ -537,7 +556,8 @@ needs, or use a local clone with a file-reading coding agent.
   (`.github/workflows/website.yml`), and the workflow fails if the site
   doesn't offer the new version within ten minutes. The site then has the
   release's own docs at `/v/X.Y/`. If it fails, fix the site and run the
-  workflow again for the tag.
+  workflow again for the tag. The same workflow moves the registry to the
+  release.
 - The VS Code extension (`editors/vscode`) is packaged at the release's
   version and attached to the release, then published to the VS Code
   Marketplace and Open VSX once the release is out

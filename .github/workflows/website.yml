@@ -10,6 +10,10 @@ name: Website
 # It is a workflow of its own so that a site that fails to build never fails
 # release.yml, which the VS Code extension waits on.
 #
+# Beside it, the package registry, a Jadpo app in the same repository, moves
+# to the release: staging, then production, and back by itself if that fails
+# (registry-upgrade.yml there, tools/release/registry.py here).
+#
 # WEBSITE_DEPLOY_TOKEN is a fine-grained token for jadpo-dev/jadpo-website
 # alone whose one permission is Actions: read and write. It can start that
 # repository's workflows and can't change its code.
@@ -30,7 +34,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  published:
     runs-on: ubuntu-24.04
     timeout-minutes: 140
     env:
@@ -63,6 +67,13 @@ jobs:
           done
           echo "::error::$TAG wasn't published within two hours. Once it is, run this workflow by hand for the tag."
           exit 1
+  site:
+    needs: published
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
       - name: Start the site's build and deploy
         env:
           GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
@@ -81,3 +92,17 @@ jobs:
           done
           echo "::error::jadpo.dev doesn't offer $TAG ten minutes after its build started. See https://github.com/jadpo-dev/jadpo-website/actions/workflows/build.yml"
           exit 1
+
+  registry:
+    needs: published
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Move the registry to the release
+        env:
+          GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: python3 tools/release/registry.py upgrade "$TAG"

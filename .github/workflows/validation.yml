@@ -409,6 +409,11 @@ jobs:
           # release-please's own pull request, on which a stale Matter
           # trust store fails (tools/release/matter_trust_store.py).
           JADPO_RELEASE_PULL_REQUEST: ${{ startsWith(github.head_ref, 'release-please--') }}
+          # Jadpo's published packages and the live registry, with the next
+          # version's `jadpo` (tools/release/packages.py): a problem fails
+          # the release pull request and is a warning on any other.
+          JADPO_CHECK_PACKAGES: 'true'
+          GH_TOKEN: ${{ github.token }}
         run: python3 tools/verify.py --group release
       # The copy holds folders called `tests`, which the cache action takes
       # for cargo's own and fails to clean; nothing needs them again.
@@ -416,8 +421,42 @@ jobs:
         if: always()
         run: rm -rf target/release-rehearsal
 
+  # On the release pull request alone: the package registry, a Jadpo app in
+  # the website's repository, moved to this release's `jadpo`, tested and
+  # built there, and nothing kept (tools/release/registry.py).
+  registry:
+    if: startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$channel" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Build this release's jadpo
+        run: |
+          cargo build --locked -p jadpo-cli --bins
+          mkdir -p "$RUNNER_TEMP/jadpo-linux"
+          strip -o "$RUNNER_TEMP/jadpo-linux/jadpo" target/debug/jadpo
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jadpo-linux
+          path: ${{ runner.temp }}/jadpo-linux/jadpo
+          retention-days: 3
+          overwrite: true
+      - name: Rehearse the registry's move to it
+        env:
+          GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
+        run: python3 tools/release/registry.py rehearse "$GITHUB_RUN_ID"
+
   supported-language:
-    needs: [lint, docs, tests, compiled, wasm32, release]
+    needs: [lint, docs, tests, compiled, wasm32, release, registry]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -425,8 +464,14 @@ jobs:
       - name: Every job passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          # Skipped on every pull request but the release's.
+          REGISTRY: ${{ needs.registry.result }}
+          RELEASE: ${{ startsWith(github.head_ref, 'release-please--') }}
         run: |
-          echo "lint, docs, tests, compiled, wasm32, release: $RESULTS"
+          echo "lint, docs, tests, compiled, wasm32, release, registry: $RESULTS"
+          if [ "$REGISTRY" = skipped ] && [ "$RELEASE" = false ]; then
+            RESULTS="${RESULTS% skipped}"
+          fi
           for result in $RESULTS; do
             [ "$result" = success ] || exit 1
           done
