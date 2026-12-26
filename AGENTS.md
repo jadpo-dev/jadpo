@@ -77,6 +77,9 @@ lines.
   that merges doesn't run it again. After merging `main` into the branch it
   runs `--profile quick` only if the merge brought in code, then pushes and
   lets CI run the full gate on the result.
+- `main` has a merge queue. A pull request that passed CI needn't be brought
+  up to date with `main`: the queue tests it on top of `main` and whatever
+  is ahead of it, then merges it. Merge `main` in only to settle a conflict.
 - Branch from `main` per chunk, commit and push often, merge through a pull
   request when CI passes. Never create worktrees under `/private/tmp`.
 - Remove a chunk's worktree, and its `target/` with it, as soon as its pull

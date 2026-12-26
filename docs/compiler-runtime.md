@@ -8409,7 +8409,8 @@ every registry crate's build in each target folder it finds there. `live`
 reads the `tests` job's cache and `deployables` the `compiled` job's, since
 a cache of their own would pass the 10 GB GitHub keeps. The
 `supported-language` job needs all of them and passes only when each did; it
-is the check branch protection requires. Beside the gate, the
+is the check branch protection requires, on a pull request and again on
+what the merge queue would make of `main`. Beside the gate, the
 `commit-type` workflow checks a pull request's Conventional Commit title
 against what it changes, rerunning alone when the title is edited, and
 release-please's and dist's workflows make releases
