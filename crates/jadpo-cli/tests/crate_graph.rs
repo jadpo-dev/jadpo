@@ -433,6 +433,78 @@ fn no_native_deployable_links_openssl() {
     );
 }
 
+/// Matter's controller is built only into a native deployable whose plan
+/// keeps the Matter connection (area 11, "Where it runs"): what
+/// `jadpo build` writes for one that doesn't reaches no rs-matter, so it
+/// doesn't compile it, and the host's `matter` feature, which `jadpo build`
+/// turns on for one that does, reaches it.
+#[test]
+fn only_a_native_deployable_reaching_matter_builds_rs_matter() {
+    let reached = |features: &[&str]| -> BTreeSet<String> {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
+        let mut args = vec![
+            "tree",
+            "--locked",
+            "--offline",
+            "--manifest-path",
+            root,
+            "-p",
+            "jadpo-host-native",
+            "-p",
+            "jadpo-runtime",
+            "-p",
+            "jadpo-std",
+            "-p",
+            "jadpo-value",
+            "--edges",
+            "normal,build",
+            "--prefix",
+            "none",
+            "--format",
+            "{p}",
+        ];
+        args.extend_from_slice(features);
+        let output = Command::new(env!("CARGO"))
+            .args(&args)
+            .output()
+            .expect("cargo tree runs");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .map(str::to_string)
+            .collect()
+    };
+    let matter = |reached: &BTreeSet<String>| -> Vec<String> {
+        reached
+            .iter()
+            .filter(|name| name.starts_with("rs-matter") || name.as_str() == "jadpo-matter")
+            .cloned()
+            .collect()
+    };
+    let plain = reached(&[]);
+    assert!(
+        plain.contains("rustls"),
+        "not a deployable's tree: {plain:?}"
+    );
+    assert_eq!(
+        matter(&plain),
+        Vec::<String>::new(),
+        "a deployable without Matter"
+    );
+    let reaching = reached(&["--features", "jadpo-host-native/matter"]);
+    for present in ["jadpo-matter", "rs-matter"] {
+        assert!(
+            reaching.contains(present),
+            "{present} isn't reached with `matter`: {reaching:?}"
+        );
+    }
+}
+
 /// Why the crate at `dir` doesn't have its integration tests as one binary
 /// (docs/compiler-runtime.md §2.7): its `tests/*.rs` files are modules of
 /// `tests/main.rs`, and cargo, told not to find tests itself, builds that
