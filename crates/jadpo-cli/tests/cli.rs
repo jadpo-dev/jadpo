@@ -108,6 +108,7 @@ Production
   flags         Change and remove flags       list, set, reset, remove
   services      Show and manage the app's services
   matter        Make the Matter fabric and pair devices
+  thread        Read a Thread dataset         dataset
   deliveries    Retry, dismiss or cancel deliveries
   batches       Watch and stop batch runs     list, show, cancel
   privacy       List data requests            requests
@@ -213,6 +214,7 @@ Production
   flags         Change and remove flags       list · set · reset · remove
   services      Show and manage the app's services
   matter        Make the Matter fabric and pair devices
+  thread        Read a Thread dataset         dataset
   deliveries    Retry, dismiss or cancel deliveries
   batches       Watch and stop batch runs     list · show · cancel
   privacy       List data requests            requests
@@ -415,6 +417,7 @@ fn help_json_is_the_whole_command_reference() {
             "flags",
             "services",
             "matter",
+            "thread",
             "deliveries",
             "batches",
             "privacy",
@@ -919,6 +922,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "flags\tChange and remove flags",
             "services\tShow and manage the app's services",
             "matter\tMake the Matter fabric and pair devices",
+            "thread\tRead a Thread dataset",
             "deliveries\tRetry, dismiss or cancel deliveries",
             "batches\tWatch and stop batch runs",
             "privacy\tList data requests",

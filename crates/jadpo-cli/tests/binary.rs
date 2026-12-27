@@ -149,6 +149,7 @@ fn bash_completes_commands_and_values() {
             "flags",
             "services",
             "matter",
+            "thread",
             "deliveries",
             "batches",
             "privacy",

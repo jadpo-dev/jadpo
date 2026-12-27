@@ -2337,7 +2337,7 @@ pub static COMMANDS: &[Command] = &[
         name: "thread",
         synonyms: &[],
         group: "Production",
-        summary: "Read a Thread border router's dataset",
+        summary: "Read a Thread dataset",
         description: "Reads a Thread network's credentials, its dataset, from a border router on this \
                       network (External services, \"Thread networks\"), so new Thread devices can join \
                       through the app's Matter connection. Ask the border router's own app for a \
