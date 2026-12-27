@@ -1839,6 +1839,8 @@ rules! {
         "A secret value, such as a password or an API key, is sent, stored, logged or read as text";
     TYPE_SETTING_VALUE: "type.setting_value", area 2, Error, Agent,
         "A setting is given the wrong kind of value, such as a bare `email` where `TextFormat.email` belongs";
+    TYPE_SETUP_CODE_SENT_TO_PROVIDER: "type.setup_code_sent_to_provider", area 19, Error, Agent,
+        "A `Matter.SetupCode` goes out on a provider's operation";
     TYPE_SIBLING_MISMATCH: "type.sibling_mismatch", area 2, Error, Agent,
         "A value of one declaration's field type is used where another declaration's field type is required, such as one entity's `id` for another's";
     TYPE_STANDARD_CLASH: "type.standard_clash", area 19, Error, Agent,

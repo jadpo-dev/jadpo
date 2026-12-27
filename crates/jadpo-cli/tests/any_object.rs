@@ -454,6 +454,35 @@ fn a_password_in_the_object_is_refused() {
     );
 }
 
+/// So does a device's pairing code: `type.setup_code_sent_to_provider`.
+#[test]
+fn a_setup_code_in_the_object_is_refused() {
+    let mut files = files();
+    files.push((
+        "domains/shop/types/reset_variables.jadpo".into(),
+        "use shop/types { CustomerName }\n\n/// What the reset template reads.\ntype ResetVariables = Object {\n    name: CustomerName\n    code: Matter.SetupCode\n}\n".into(),
+    ));
+    files.push((
+        "domains/shop/actions/send_reset.jadpo".into(),
+        "use app { mailer }\nuse shared/providers/mailer\nuse shop/types { ResetVariables }\n\n/// Sends a reminder.\naction send_reset(variables: ResetVariables) -> Mailer.Sent {\n    return mailer.emails.send(Mailer.TemplatedEmail {\n        to: \"ada@example.test\"\n        template: \"reset\"\n        variables: variables\n        metadata: none\n    })\n}\n".into(),
+    ));
+    let root = project("setup-code", files);
+    let done = jadpo(&root, &["check"]);
+    assert_eq!(done.code, 1, "{}{}", done.stdout, done.stderr);
+    assert!(
+        done.stdout
+            .contains("rule: type.setup_code_sent_to_provider"),
+        "{}",
+        done.stdout
+    );
+    assert!(
+        done.stdout
+            .contains("`ResetVariables` holds a `Matter.SetupCode`"),
+        "{}",
+        done.stdout
+    );
+}
+
 /// An `AnyObject` is only a provider package's input field: the app's own
 /// type, and a package's answer, are `type.any_object_outside_input`.
 #[test]
