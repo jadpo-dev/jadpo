@@ -85,7 +85,6 @@ use rs_matter::onboard::noc::NocGenerator;
 use rs_matter::sc::ExchangeInitiator as _;
 use rs_matter::sc::pase::{Spake2pVerifierPassword, Spake2pVerifierPasswordRef};
 use rs_matter::tlv::{FromTLV as _, OctetStr, TLVElement, TLVTag};
-use rs_matter::transport::TransportPreference;
 use rs_matter::transport::exchange::Exchange;
 use rs_matter::transport::network::mdns::{CommissionableFilter, MdnsBrowseMatch, MdnsBrowseQuery};
 use rs_matter::transport::network::{Address, BtAddr, ChainedNetwork, NoNetwork};
@@ -112,6 +111,7 @@ mod joining;
 mod pase;
 mod sharing;
 pub(crate) mod subscriptions;
+mod ways;
 
 pub use sharing::{ShareRequest, Shared, SharingCode, WINDOW_SECS};
 pub use subscriptions::{Reported, Watch};
@@ -627,7 +627,8 @@ impl Controller {
     }
 
     /// Whether this machine has a route to the device with node id
-    /// `node_id`: `None` when it can't be found by mDNS at all.
+    /// `node_id`, by its radio or over IP: `None` when it can't be found at
+    /// all.
     pub async fn route(&self, node_id: u64) -> Option<bool> {
         self.handle().route(node_id).await
     }
@@ -876,7 +877,8 @@ impl Handle {
     }
 
     /// Whether this machine has a route to the device with node id
-    /// `node_id`: `None` when it can't be found by mDNS at all.
+    /// `node_id`, by its radio or over IP: `None` when it can't be found at
+    /// all.
     pub async fn route(&self, node_id: u64) -> Option<bool> {
         let (answer, answered) = async_channel::bounded(1);
         self.others
@@ -1065,13 +1067,16 @@ fn run(config: Config, lines: Lines, ready: &std::sync::mpsc::Sender<Result<(), 
         mesh: &mesh,
         nearby: core::cell::Cell::new(false),
         removing: std::cell::RefCell::default(),
+        ways: std::cell::RefCell::new(ways::Ways::new(std::time::Instant::now())),
+        replaced: ways::Replaced::default(),
+        doubted: ways::Doubted::default(),
     };
     futures_lite::future::block_on(async {
         let mut transport = pin!(kept_running(&lines, "messages", || {
             // Messages to a device out of its box go over Bluetooth, and
             // those to one on Jadpo's own Thread network by its radio.
             let network = || {
-                let over_ip = ChainedNetwork::new(|to: &Address| mesh.carries(to), &mesh, &socket);
+                let over_ip = ChainedNetwork::new(crate::mesh::by_radio, &mesh, &socket);
                 ChainedNetwork::new(Address::is_btp, &radio, over_ip)
             };
             matter.run(&crypto, network(), network(), NoNetwork)
@@ -1142,6 +1147,10 @@ struct Node<'a, C: Crypto> {
     /// The devices being removed now, whose sessions their subscriptions
     /// leave alone: a device says it is leaving before it answers.
     removing: std::cell::RefCell<Vec<u64>>,
+    /// What has come of the ways to each device (chunk MT14).
+    ways: std::cell::RefCell<ways::Ways>,
+    replaced: ways::Replaced,
+    doubted: ways::Doubted,
 }
 
 impl<C: Crypto> Node<'_, C> {
@@ -1160,7 +1169,7 @@ impl<C: Crypto> Node<'_, C> {
             );
             let _ = futures_lite::future::zip(
                 futures_lite::future::zip(others, self.asks()),
-                self.subscriptions(),
+                futures_lite::future::zip(self.subscriptions(), self.moves()),
             )
             .await;
             core::future::pending::<Result<(), Error>>().await
@@ -1546,7 +1555,8 @@ impl<C: Crypto> Node<'_, C> {
                 {
                     let mut device = Vec::new();
                     for addr in addrs {
-                        let reached = self.mesh.carries(&addr);
+                        let addr = self.mesh.mark(addr);
+                        let reached = crate::mesh::by_radio(&addr);
                         if !reached && !self.mdns.accepts(&addr) {
                             continue;
                         }
@@ -1964,8 +1974,7 @@ impl<C: Crypto> Node<'_, C> {
     /// `None` when it doesn't answer within a step's time.
     async fn describe(&self, node_id: u64) -> Option<Description> {
         let reading = async {
-            let exchange =
-                Exchange::initiate(self.matter, self.crypto, self.fab_idx, node_id).await?;
+            let exchange = self.reach(node_id).await?;
             let session = exchange.id().session_id();
             drop(exchange);
             Ok::<_, Error>(self.described(session).await.ok())
@@ -2200,18 +2209,7 @@ impl<C: Crypto> Node<'_, C> {
                 Timer::after(Duration::from_secs(1)).await;
             }
             attempts += 1;
-            let opened = self
-                .cancellable(
-                    STEP_SECS,
-                    Exchange::initiate_with_transport(
-                        self.matter,
-                        self.crypto,
-                        self.fab_idx,
-                        node_id,
-                        TransportPreference::Mrp,
-                    ),
-                )
-                .await;
+            let opened = self.cancellable(STEP_SECS, self.reach(node_id)).await;
             let exchange = match opened {
                 Ok(exchange) => exchange,
                 Err(Failure::Stopped) => return Err(Ended::stopped()),
@@ -2276,8 +2274,7 @@ impl<C: Crypto> Node<'_, C> {
         let label = self.config.label.clone();
         let set = self
             .bounded(STEP_SECS, async {
-                let exchange =
-                    Exchange::initiate(self.matter, self.crypto, self.fab_idx, node_id).await?;
+                let exchange = self.reach(node_id).await?;
                 let handle = exchange
                     .operational_credentials()
                     .update_fabric_label(ROOT, |req| req.label(label.as_str())?.end())
@@ -2297,6 +2294,9 @@ impl<C: Crypto> Node<'_, C> {
     async fn remove(&self, node_id: u64) -> Removal {
         self.removing.borrow_mut().push(node_id);
         let removal = self.remove_fabric(node_id).await;
+        if removal != Removal::Unreachable {
+            self.ways.borrow_mut().forget(node_id);
+        }
         self.removing.borrow_mut().retain(|known| *known != node_id);
         removal
     }
@@ -2304,12 +2304,7 @@ impl<C: Crypto> Node<'_, C> {
     /// An exchange on the device's operational session, opened if there is
     /// none; `None` for a device that doesn't answer.
     async fn operational(&self, node_id: u64) -> Option<Exchange<'_>> {
-        let opened = self
-            .cancellable(
-                STEP_SECS,
-                Exchange::initiate(self.matter, self.crypto, self.fab_idx, node_id),
-            )
-            .await;
+        let opened = self.cancellable(STEP_SECS, self.reach(node_id)).await;
         // One that says it shares no fabric says so before it has shown
         // what it is, as anything on the network may, so it is a device
         // that doesn't answer.
@@ -2338,8 +2333,7 @@ impl<C: Crypto> Node<'_, C> {
         };
         let removed = self
             .bounded(STEP_SECS, async {
-                let exchange =
-                    Exchange::initiate(self.matter, self.crypto, self.fab_idx, node_id).await?;
+                let exchange = self.reach(node_id).await?;
                 let handle = exchange
                     .operational_credentials()
                     .remove_fabric(ROOT, |req| req.fabric_index(index)?.end())
@@ -2372,6 +2366,9 @@ impl<C: Crypto> Node<'_, C> {
     }
 
     async fn route(&self, node_id: u64) -> Option<bool> {
+        if self.registered(node_id).is_some() {
+            return Some(true);
+        }
         let cfid = self.matter.with_state(|state| {
             state
                 .fabrics
@@ -2391,8 +2388,7 @@ impl<C: Crypto> Node<'_, C> {
         if addrs.is_empty() {
             return None;
         }
-        let reached = |addr| self.mesh.carries(addr) || crate::route::routable(addr);
-        Some(addrs.iter().any(reached))
+        Some(addrs.iter().any(crate::route::routable))
     }
 
     // --- commands, reads and writes ------------------------------------
@@ -2461,12 +2457,7 @@ impl<C: Crypto> Node<'_, C> {
         if !writable(&ask.asking) {
             return Answered::Unreachable;
         }
-        let mut opening = pin!(Exchange::initiate(
-            self.matter,
-            self.crypto,
-            self.fab_idx,
-            ask.node_id
-        ));
+        let mut opening = pin!(self.reach(ask.node_id));
         let exchange = match select(&mut opening, Timer::after(embassy(left()))).await {
             Either::First(Ok(exchange)) => exchange,
             Either::First(Err(error)) => {
@@ -2483,8 +2474,22 @@ impl<C: Crypto> Node<'_, C> {
             return Answered::Unreachable;
         }
         ask.sent.set(true);
+        let session = exchange.id().session_id();
+        let answered = self.sent(ask, exchange, left()).await;
+        // The next request doesn't go on a session that left one without an
+        // answer; this one is never sent again (chunk MT14).
+        if answered == Answered::Lost {
+            self.unheard(ask.node_id, session);
+        } else {
+            self.heard(ask.node_id, session);
+        }
+        answered
+    }
+
+    /// What `ask`, sent on `exchange`, is answered within `left`.
+    async fn sent(&self, ask: &Ask, exchange: Exchange<'_>, left: StdDuration) -> Answered {
         let mut sending = pin!(send(exchange, ask.node_id, &ask.asking));
-        match select(&mut sending, Timer::after(embassy(left()))).await {
+        match select(&mut sending, Timer::after(embassy(left))).await {
             Either::First(Ok(answered)) => answered,
             Either::First(Err(error)) if let Some(code) = answered_status(&error) => {
                 Answered::Status(code)

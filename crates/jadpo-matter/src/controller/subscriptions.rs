@@ -15,7 +15,9 @@
 //!    says nothing, sent so the subscription doesn't lapse, is only noted.
 //! 3. A subscription lapses when its session is gone or no report comes in
 //!    the longest time and a little more. It is opened again at once, on
-//!    the old session and then, when that doesn't answer, on a new one.
+//!    the old session and then, when that doesn't answer, on a new one. So
+//!    is one whose session another has replaced, as when its device is
+//!    reached another way ([`super::ways`]).
 //! 4. A device that doesn't answer a new session is tried again after a
 //!    wait, at a random point within one second, then two, and so on to a
 //!    minute, and is unreachable once a try has failed and its longest
@@ -614,6 +616,7 @@ impl<C: Crypto> Node<'_, C> {
                 routes.borrow_mut().remove(&node_id);
                 if let Watching::Stop(node_id) = watching {
                     self.lines.heard.forget(node_id);
+                    self.ways.borrow_mut().forget(node_id);
                 }
                 if let Watching::Start(watch) = watching {
                     let route = Rc::new(Route::new(watch.clusters.clone()));
@@ -835,7 +838,7 @@ impl<C: Crypto> Node<'_, C> {
     /// The index of this fabric among those the device holds.
     async fn index(&self, node_id: u64) -> Option<u8> {
         self.bounded(INDEX_SECS, async {
-            Exchange::initiate(self.matter, self.crypto, self.fab_idx, node_id)
+            self.reach(node_id)
                 .await?
                 .operational_credentials()
                 .current_fabric_index_read(ROOT)
@@ -861,14 +864,14 @@ impl<C: Crypto> Node<'_, C> {
         });
     }
 
-    /// Resolves once session `session` is gone.
+    /// Resolves once session `session` is gone, or another has replaced it.
     async fn closed(&self, session: u32) {
         loop {
             let removed = self.matter.transport().wait_session_removed();
             let open = self
                 .matter
                 .with_state(|state| state.sessions.iter().any(|known| known.id == session));
-            if !open {
+            if !open || self.is_replaced(session) {
                 return;
             }
             removed.await;
@@ -887,12 +890,7 @@ impl<C: Crypto> Node<'_, C> {
         route.current.set(None);
         route.waiting.borrow_mut().take();
         let node_id = watch.node_id;
-        let had = self.matter.with_state(|state| {
-            state
-                .sessions
-                .get_for_node(self.fab_idx, node_id)
-                .map(|session| session.id)
-        });
+        let had = self.session(node_id);
         let place = if had.is_none() {
             let _ = opening.0.send(()).await;
             Some(Place(&opening.1))
@@ -900,12 +898,7 @@ impl<C: Crypto> Node<'_, C> {
             None
         };
         let opened = select(
-            pin!(Exchange::initiate(
-                self.matter,
-                self.crypto,
-                self.fab_idx,
-                node_id
-            )),
+            pin!(self.reach(node_id)),
             Timer::after(Duration::from_secs(STEP_SECS)),
         )
         .await;
@@ -948,6 +941,7 @@ impl<C: Crypto> Node<'_, C> {
             }
             Either::First(Err(_)) | Either::Second(()) => {
                 // The session doesn't carry an answer: the next is new.
+                self.unheard(node_id, session);
                 self.close(node_id).await;
                 if had.is_some() {
                     Err(Unsubscribed::OldSession)
@@ -995,6 +989,7 @@ impl<C: Crypto> Node<'_, C> {
         let Some(node_id) = node_id else {
             return Ok(());
         };
+        self.heard(node_id, session);
         let route = routes.borrow().get(&node_id).cloned();
         let turn = route.as_ref().map(|route| route.begin());
         let clusters = route

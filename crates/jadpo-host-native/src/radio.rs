@@ -35,6 +35,10 @@ impl jadpo_matter::Mesh for Mesh {
         self.0.heard()
     }
 
+    fn is_on(&self) -> bool {
+        self.0.is_on()
+    }
+
     fn carries(&self, address: &Ipv6Addr) -> bool {
         self.0.carries(address)
     }

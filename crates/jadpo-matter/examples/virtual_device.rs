@@ -21,7 +21,7 @@
 //!
 //! ```text
 //! {"ready":true,"port":5541,"discriminator":3001,"passcode":20202021,"manual_code":"…","qr_code":"MT:…"}
-//! {"fabrics":[{"index":1,"fabric_id":"5A3C9E01D2F4B687","node_id":"0000000000000002","vendor_id":65521,"label":"…"}]}
+//! {"fabrics":[{"index":1,"fabric_id":"5A3C9E01D2F4B687","node_id":"0000000000000002","instance":"0123456789ABCDEF-0000000000000002","vendor_id":65521,"label":"…"}]}
 //! ```
 //!
 //! The thermostat also serves two built-in presets, `home` (heating to
@@ -89,7 +89,7 @@
 //!
 //! It answers on this machine's network only once it is told to join one,
 //! printing the name and password it was given, and joins whatever they
-//! are. Three flags change that:
+//! are. Four flags change that:
 //!
 //! - `--needs thread` makes it a device that joins a Thread network: it
 //!   prints the dataset it was given, in hexadecimal, and is then on this
@@ -98,6 +98,8 @@
 //!   the Thread network it was given, by the radio at that device, and not on
 //!   this machine's: the program, jadpo-thread's example `thread_device`,
 //!   registers its services there and carries its messages.
+//! - `--both-ways` keeps that one on this machine's network too, as a device
+//!   that a border router of the same network serves is.
 //! - `--unwelcome` has the network refuse its password, or its key.
 //! - `--leaves` drops Bluetooth as it joins, before it says that it has, as
 //!   a device whose radio does one at a time.
@@ -306,6 +308,7 @@ struct Args {
     needs_thread: bool,
     /// The program that runs its Thread radio, and the radio's device.
     thread: Option<(PathBuf, PathBuf)>,
+    both_ways: bool,
 }
 
 /// Whether it is on the network, as a device out of its box isn't yet.
@@ -336,6 +339,7 @@ impl Args {
         let mut bluetooth = None;
         let mut needs_thread = false;
         let mut thread = None;
+        let mut both_ways = false;
         let mut words = std::env::args().skip(1);
         while let Some(word) = words.next() {
             let mut value = || words.next().ok_or(format!("{word} needs a value"));
@@ -388,6 +392,7 @@ impl Args {
                     let program = value()?.into();
                     thread = Some((program, value()?.into()));
                 }
+                "--both-ways" => both_ways = true,
                 "--needs" => {
                     needs_thread = match value()?.as_str() {
                         "thread" => true,
@@ -424,6 +429,7 @@ impl Args {
             bluetooth,
             needs_thread,
             thread,
+            both_ways,
         })
     }
 }
@@ -950,10 +956,15 @@ impl<C: Crypto> Device<'_, C> {
         ));
         let mut mdns = pin!(async {
             joined().await;
-            if let Some((program, radio)) = &self.args.thread {
-                return on_thread(matter, self.args.port, program, radio).await;
+            let local = run_mdns(matter, self.crypto, self.args.discriminator);
+            let Some((program, radio)) = &self.args.thread else {
+                return local.await;
+            };
+            let thread = on_thread(matter, self.args.port, program, radio);
+            if self.args.both_ways {
+                return futures_lite::future::or(thread, local).await;
             }
-            run_mdns(matter, self.crypto, self.args.discriminator).await
+            thread.await
         });
         let advertised = AdvData::new(matter.dev_det(), self.args.discriminator);
         let mut radio = pin!(async {
@@ -1319,6 +1330,11 @@ async fn watch_fabrics(matter: &Matter<'_>) -> Result<(), Error> {
                         "index": fabric.fab_idx().get(),
                         "fabric_id": format!("{:016X}", fabric.fabric_id()),
                         "node_id": format!("{:016X}", fabric.node_id()),
+                        "instance": format!(
+                            "{:016X}-{:016X}",
+                            fabric.compressed_fabric_id(),
+                            fabric.node_id()
+                        ),
                         "vendor_id": fabric.vendor_id(),
                         "label": fabric.label(),
                     })

@@ -145,6 +145,11 @@ impl Mesh {
         self.0.heard.1.clone()
     }
 
+    /// Whether the radio is on its network.
+    pub fn is_on(&self) -> bool {
+        self.known().joined
+    }
+
     /// The Matter services devices have registered, none while the radio
     /// isn't on the network, each at the addresses that are the network's
     /// still.
@@ -349,8 +354,9 @@ mod tests {
         assert!(!mesh.send(at("2001:db8::1"), b"one"));
         assert!(!mesh.send(own, &[0; DATAGRAM_MAX + 1]));
         assert!(mesh.send(own, b"one"));
+        assert!(mesh.is_on());
         mesh.lost();
-        assert!(mesh.registered().is_empty());
+        assert!(!mesh.is_on() && mesh.registered().is_empty());
         assert!(!mesh.send(own, b"one"));
         // An address that means nothing elsewhere isn't sent elsewhere.
         assert!(mesh.carries(own.ip()) && !mesh.carries(shared.ip()));
