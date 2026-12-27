@@ -120,3 +120,30 @@ fn two_use_lines_for_one_folder_format_safely() {
         "use sales/fixtures { Sterling, familym }\nuse sales/fixtures { family_basket }\n"
     );
 }
+
+/// An upper-case word before a `/`, which the fuzz target `parse` found
+/// after a `}`: on a line of its own it is a route with a method there
+/// isn't, so it is one wherever an item starts, never a division the
+/// formatter would turn into one.
+#[test]
+fn a_word_that_starts_an_item_is_a_method_wherever_it_is_written() {
+    for text in [
+        "POST / {\n    ...P\n\n\n}OST /archiCved {\n    ...\n}\n",
+        "POST / {\n    ...\n} OST /a\n",
+        "OST / a\nuse sales/types { a }\n",
+    ] {
+        let parse = parse_snippet(text);
+        assert!(
+            parse
+                .errors()
+                .iter()
+                .any(|error| error.rule.id == "syntax.expected_http_method"),
+            "{text}: {:?}",
+            parse.errors()
+        );
+        assert_eq!(holds(text), Ok(()), "{text}");
+    }
+    // A division goes on being one.
+    let text = "x = {\n    MAX\n        / 2\n}\ny = total / 2\nz = MAX / 2\n";
+    assert_eq!(holds(text), Ok(()), "{text}");
+}
