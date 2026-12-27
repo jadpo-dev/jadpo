@@ -20,13 +20,15 @@ use jadpo_std::matter::Standing;
 use serde_json::{Value, json};
 
 /// What the connection says of how its controller runs: the name other
-/// apps show for this one, the interface devices are found on, and
-/// whether test devices may join.
+/// apps show for this one, the interface devices are found on, whether
+/// test devices may join, and the Wi-Fi network a new device is given,
+/// which its `Debug` doesn't show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     pub label: String,
     pub interface: Option<String>,
     pub test_devices: bool,
+    pub wifi: Option<jadpo_matter::Wifi>,
 }
 
 /// The app's Matter connection's fabric, as one server holds it.
@@ -199,6 +201,8 @@ impl MatterFabric {
             label: self.settings.label.clone(),
             interface: self.settings.interface.clone(),
             test_devices: self.settings.test_devices,
+            wifi: self.settings.wifi.clone(),
+            bluetooth: jadpo_matter::Bluetooth::System,
             trust,
         })
         .map_err(|error| error.to_string())?;
@@ -472,9 +476,11 @@ fn happening_of(happened: jadpo_matter::Happening) -> Happening {
             pairing,
             step,
             fail_safe_until,
+            bluetooth,
         } => Happening::Step {
             pairing,
             step: step.name(),
+            bluetooth,
             fail_safe_until: fail_safe_until
                 .and_then(|seconds| i64::try_from(seconds).ok())
                 .map(|seconds| seconds.saturating_mul(1000)),
@@ -572,7 +578,8 @@ fn described(said: jadpo_matter::Description) -> Description {
 /// The fabric of the Matter connection `plan` keeps, read from its
 /// setting in `values`; `Ok(None)` when it keeps none. `Err` a problem
 /// naming the setting, never its value, for a setting that isn't a fabric
-/// `jadpo matter fabric new` made.
+/// `jadpo matter fabric new` made, or one of `wifi:`'s that no Wi-Fi
+/// network has.
 pub fn fabric(
     plan: &jadpo_std::RuntimePlan,
     values: &jadpo_runtime::config::ConfigValues,
@@ -583,8 +590,8 @@ pub fn fabric(
     let Some((connection, plan)) = jadpo_std::connections::matter_plan(connections) else {
         return Ok(None);
     };
-    let field = fields.get(plan.fabric as usize);
-    let named = |problem: &str, message: String| {
+    let named = |setting: u32, problem: &str, message: String| {
+        let field = fields.get(setting as usize);
         json!({
             "problem": problem,
             "setting": field.map_or("", |field| field.name.as_str()),
@@ -592,14 +599,50 @@ pub fn fabric(
             "message": message,
         })
     };
-    let variable = field.map_or("the fabric's setting", |field| field.variable.as_str());
+    let variable_of = |setting: u32, otherwise: &'static str| {
+        fields
+            .get(setting as usize)
+            .map_or(otherwise, |field| field.variable.as_str())
+    };
+    let variable = variable_of(plan.fabric, "the fabric's setting");
     let Some(text) = values.text_at(plan.fabric) else {
         return Err(named(
+            plan.fabric,
             "setting_missing",
             format!(
                 "`{variable}` isn't set: `{connection}` runs the fabric it holds, so the app can't start without it."
             ),
         ));
+    };
+    let wifi = match &plan.wifi {
+        None => None,
+        Some(wifi) => {
+            let read = |setting: u32| {
+                values.text_at(setting).ok_or_else(|| {
+                    let variable = variable_of(setting, "the network's setting");
+                    named(
+                        setting,
+                        "setting_missing",
+                        format!(
+                            "`{variable}` isn't set: `{connection}` gives new devices the Wi-Fi network `wifi:` names, so the app can't start without it."
+                        ),
+                    )
+                })
+            };
+            let given = jadpo_matter::Wifi::new(read(wifi.ssid)?, read(wifi.password)?);
+            Some(given.map_err(|error| {
+                let setting = match error {
+                    jadpo_matter::WifiError::Ssid => wifi.ssid,
+                    jadpo_matter::WifiError::Password => wifi.password,
+                };
+                let variable = variable_of(setting, "the network's setting");
+                named(
+                    setting,
+                    "setting_invalid",
+                    format!("`{variable}` can't be `{connection}`'s `wifi:`: {error}."),
+                )
+            })?)
+        }
     };
     let settings = Settings {
         label: plan.label.clone(),
@@ -613,11 +656,13 @@ pub fn fabric(
                 }
             }),
         test_devices: plan.test_devices,
+        wifi,
     };
     MatterFabric::read(connection, text, now_unix, settings)
         .map(Some)
         .map_err(|error| {
             named(
+                plan.fabric,
                 "setting_invalid",
                 format!("`{variable}` isn't a fabric `jadpo matter fabric new` made: {error}."),
             )

@@ -1507,6 +1507,7 @@ impl<'p> Work<'p> {
                 pairing,
                 step,
                 fail_safe_until,
+                bluetooth,
             } => {
                 let kept = match self.host().database(&held.store) {
                     Some(database) => database
@@ -1530,7 +1531,12 @@ impl<'p> Work<'p> {
                 if step == "completing" {
                     self.fabric.controller.keeps(pairing, kept);
                 }
-                self.say(&pairing, &json!({ "step": step }), false);
+                let line = if bluetooth {
+                    json!({ "step": step, "bluetooth": true })
+                } else {
+                    json!({ "step": step })
+                };
+                self.say(&pairing, &line, false);
             }
             Happening::Paired {
                 pairing,
