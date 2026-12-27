@@ -49,7 +49,7 @@ jobs:
           "fuzz/target/$host/release/seeds"
       - name: Fuzz each target for five minutes
         run: |
-          for target in parse check request; do
+          for target in parse check request matter; do
             cargo fuzz run -s none "$target" "fuzz/corpus/$target" -- \
               -max_total_time=300 -timeout=30 -rss_limit_mb=4096 -print_final_stats=1
           done
