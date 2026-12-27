@@ -13,6 +13,10 @@ autotests = false
 # Worker can't reach a house's network (area 11, "Where it runs"). Every
 # rs-matter crate it takes is pinned to one release in the root manifest.
 [dependencies]
+# How a Thread dataset is read (chunk MT9): the checker, the settings and
+# the controller share one reader. The tests also read each virtual
+# device's pairing code with it, as the runtime does.
+jadpo-std.workspace = true
 rs-matter-cert.workspace = true
 rs-matter-crypto.workspace = true
 rs-matter-tlv.workspace = true
@@ -68,9 +72,6 @@ zbus.workspace = true
 socket2 = { workspace = true, features = ["all"] }
 
 [dev-dependencies]
-# The controller's tests read each virtual device's pairing code as the
-# runtime does.
-jadpo-std.workspace = true
 matter-cert.workspace = true
 # Chains of the attestation tests' own, an expired intermediate's among
 # them: rcgen, already the other crates' certificate maker in tests.

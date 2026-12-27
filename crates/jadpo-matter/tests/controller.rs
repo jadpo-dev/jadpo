@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use jadpo_matter::controller::{Refusal, Step};
 use jadpo_matter::{
     Bluetooth, Code, Config, Controller, DeviceReport, Discriminator, Happening, PairRequest,
-    Removal, TrustStore, Wifi, new_fabric,
+    Removal, ThreadDataset, TrustStore, Wifi, new_fabric,
 };
 use serde_json::Value;
 
@@ -261,14 +261,15 @@ fn examples_dir() -> std::path::PathBuf {
 }
 
 pub(crate) fn controller(test_devices: bool) -> Controller {
-    controller_over(test_devices, None, Bluetooth::System)
+    controller_over(test_devices, None, None, Bluetooth::System)
 }
 
-/// A controller that gives devices out of their box `wifi`, and finds them
-/// over `bluetooth`.
+/// A controller that gives devices out of their box `wifi` and `thread`,
+/// and finds them over `bluetooth`.
 pub(crate) fn controller_over(
     test_devices: bool,
     wifi: Option<Wifi>,
+    thread: Option<ThreadDataset>,
     bluetooth: Bluetooth,
 ) -> Controller {
     let (fabric, _root) =
@@ -279,6 +280,7 @@ pub(crate) fn controller_over(
         interface: None,
         test_devices,
         wifi,
+        thread,
         bluetooth,
         trust: TrustStore::built_in().expect("the trust store"),
     })

@@ -8,7 +8,9 @@ Nobody needs to see a key, and losing or leaking one can't be undone. So
 `jadpo config generate` writes one only into a pipe, never to a terminal or
 inside a JSON document, where it would stay in scrollback or a coding agent's
 context. And `jadpo config set <field> --generate` won't replace a key already
-set: everything the old key sealed would be unreadable, for good.
+set: everything the old key sealed would be unreadable, for good. Nor will it
+replace a Thread network's dataset, which holds that network's key: the
+devices on the network would stay on it, out of the new one's reach.
 
 ## What it looks like
 
@@ -69,6 +71,16 @@ jadpo config set field_encryption_key --generate
 The app then reads both until nothing needs the old one
 ([Rotating the key](../language/15-personal-data.md#rotating-the-key)).
 
+**If you want a new Thread network** in place of the one a
+`Matter.ThreadDataset` setting holds, move its value somewhere safe, remove the
+line from `.env.local`, and run the command again:
+
+```sh
+jadpo config set home_thread_dataset --generate
+```
+
+Pair each device again to move it to the new network.
+
 **If you want a key for somewhere else**, pipe it there:
 
 ```sh
@@ -82,3 +94,4 @@ holds it.
 
 - [Setting a value: `jadpo config set`](../language/10-configuration-and-time.md#setting-a-value-jadpo-config-set)
 - [What can't be undone](../language/15-personal-data.md#what-cant-be-undone)
+- [Thread networks](../language/11-integrations.md#thread-networks)

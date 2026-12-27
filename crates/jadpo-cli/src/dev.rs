@@ -2191,13 +2191,21 @@ fn dev_fabric(
         .map_err(|problem| {
             let message = problem["message"].as_str().unwrap_or_default().to_string();
             let variable = problem["variable"].as_str().unwrap_or_default().to_string();
-            let fabric = plan.config.fields.get(matter.fabric as usize);
-            let (title, next) = if fabric.is_some_and(|field| field.variable == variable) {
+            let is = |setting: u32| {
+                let field = plan.config.fields.get(setting as usize);
+                field.is_some_and(|field| field.variable == variable)
+            };
+            let (title, next) = if is(matter.fabric) {
                 (
                     "The app's Matter fabric can't be read",
                     format!(
                         "Give `{variable}` the setting `jadpo matter fabric new` wrote, or remove it to start with no fabric"
                     ),
+                )
+            } else if matter.thread.as_ref().is_some_and(|thread| is(thread.dataset)) {
+                (
+                    "The Thread network for new Matter devices can't be used",
+                    format!("Give `{variable}` your network's active dataset in `.env.local`"),
                 )
             } else {
                 (

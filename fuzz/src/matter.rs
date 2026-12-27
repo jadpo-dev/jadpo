@@ -19,6 +19,11 @@
 //! names a discriminator of twelve bits or nothing, and what comes over a
 //! connection makes messages no longer than Matter's, or ends it.
 //!
+//! And the Thread dataset someone pastes into a setting (area 11, "Thread
+//! networks"): one that reads is what was pasted, byte for byte, within a
+//! dataset's bounds, each part once; one that doesn't is refused in words
+//! that repeat nothing of it.
+//!
 //! An input's first byte picks what is read ([`run`]); the rest is pieces,
 //! each its length in two bytes, most significant first, then its bytes.
 
@@ -27,7 +32,7 @@ use std::collections::BTreeSet;
 use jadpo_interp::{Prepared, Program};
 use jadpo_matter::{Answered, Reported, Tlv, fuzzing as controller};
 use jadpo_runtime::fuzzing as runtime;
-use jadpo_std::matter::{Element, data as model};
+use jadpo_std::matter::{Element, data as model, dataset as thread};
 use serde_json::{Map, Value as Json, json};
 
 /// What an input's pieces are.
@@ -38,7 +43,8 @@ const WRITTEN: u8 = 3;
 const READ: u8 = 4;
 const VALUE: u8 = 5;
 const NEARBY: u8 = 6;
-const MODES: u8 = 7;
+const DATASET: u8 = 7;
+const MODES: u8 = 8;
 
 /// How deep a value read may nest.
 const DEEPEST: usize = 16;
@@ -212,10 +218,52 @@ pub fn run(data: &[u8]) {
                 }
             }
         }
+        DATASET => {
+            for piece in &pieces {
+                // As it is pasted, and as the bytes it would write.
+                if let Ok(text) = std::str::from_utf8(piece) {
+                    dataset(text);
+                }
+                dataset(&hexadecimal(piece));
+            }
+        }
         _ => {
             for piece in &pieces {
                 value(piece);
             }
+        }
+    }
+}
+
+fn hexadecimal(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A Thread dataset, as a setting holds it.
+fn dataset(text: &str) {
+    let mut room = [0; thread::MAX_BYTES];
+    match thread::read(text, &mut room) {
+        Ok(read) => {
+            let tlvs = read.tlvs();
+            assert!(tlvs.len() <= thread::MAX_BYTES);
+            assert_eq!(hexadecimal(tlvs), text.to_ascii_lowercase());
+            let mut parts = Vec::new();
+            let mut rest = tlvs;
+            while let [part, length, after @ ..] = rest {
+                parts.push(*part);
+                rest = after.get(usize::from(*length)..).expect("a whole part");
+            }
+            assert!(rest.is_empty(), "bytes past the last part");
+            once(parts.into_iter());
+            let id = hexadecimal(&read.extended_pan_id());
+            assert!(hexadecimal(tlvs).contains(&format!("0208{id}")));
+            assert_eq!(format!("{read:?}").find(&id), None);
+            assert_eq!(thread::check_text(text), Ok(()));
+        }
+        Err(problem) => {
+            assert_eq!(thread::check_text(text), Err(problem));
+            let said = problem.to_string();
+            assert!(said.len() < 200, "{said}");
         }
     }
 }
@@ -440,8 +488,9 @@ fn tlv(element: &Element) -> Tlv {
 
 /// Seed inputs: what a device says it is; each cluster's attributes as a
 /// device starts with them, reported and read; answers to a command and a
-/// write; values of each kind; and a new device's advertisement with what
-/// it says over Bluetooth.
+/// write; values of each kind; a new device's advertisement with what it
+/// says over Bluetooth; and a Thread network's dataset, as text and as
+/// bytes.
 pub fn seeds() -> Vec<Vec<u8>> {
     let list = |numbers: &[u64]| Tlv::List(numbers.iter().map(|n| Tlv::Unsigned(*n)).collect());
     let mut servers: Vec<u64> = vec![0x1D];
@@ -524,6 +573,25 @@ pub fn seeds() -> Vec<Vec<u8>> {
         pieces.extend(frames);
         out.push(input(NEARBY, &pieces));
     }
+    // The same network on every run, of no network there is.
+    let made = thread::generate(&|bytes| {
+        for (at, byte) in bytes.iter_mut().enumerate() {
+            *byte = u8::try_from(at % 251).unwrap_or_default().wrapping_add(17);
+        }
+        true
+    })
+    .expect("a dataset");
+    let digits: Vec<u8> = made.bytes().collect();
+    let bytes = digits
+        .chunks(2)
+        .map(|two| {
+            let two = std::str::from_utf8(two).expect("digits");
+            u8::from_str_radix(two, 16).expect("a byte")
+        })
+        .collect();
+    out.push(input(DATASET, &[bytes]));
+    out.push(input(DATASET, &[digits]));
+    out.push(input(DATASET, &[made.to_uppercase().into_bytes()]));
     out
 }
 

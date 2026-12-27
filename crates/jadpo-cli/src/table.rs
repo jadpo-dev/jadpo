@@ -3866,7 +3866,8 @@ pub static COMMANDS: &[Command] = &[
                       read in a query, an update by `id`, a backfill or another constant. \
                       `set <key> --generate` stores a new key, 32 random bytes, in `.env.local` and \
                       prints nothing; `generate <key>` writes a new key into a pipe and refuses a \
-                      terminal. `rotation` counts the sealed rows still under \
+                      terminal; for a `Matter.ThreadDataset` each makes a new Thread network's \
+                      dataset. `rotation` counts the sealed rows still under \
                       `FIELD_ENCRYPTION_KEY_PREVIOUS`, so you know when it can go. `push \
                       --workers <program>` asks Cloudflare, through Wrangler, which of a Workers \
                       program's settings it already holds, asks at a prompt for each one it \
@@ -3890,7 +3891,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--generate",
                 value: None,
-                description: "With `set`, make a key, printing nothing",
+                description: "With `set`, make a value, printing nothing",
                 values: &[],
             },
             Flag {

@@ -41,6 +41,7 @@
 //! | `battery <n>` | Its battery is now at `n` half percents. | `{"battery":n}` |
 //! | `window` | Its pairing window opens again, for another controller. | `{"window":true}` |
 //! | `advertise` | It starts to advertise on the Bluetooth adapter it was given. | `{"advertising":true}` |
+//! | `quiet` | It takes back what it registered on that adapter. | `{"quiet":true}` |
 //!
 //! `--keep <file>` keeps its fabrics and its switch's state in a file, so
 //! that stopped and started again it is the same device; it then opens its
@@ -74,20 +75,26 @@
 //! ```text
 //! {"ready":true,"bluetooth":"127.0.0.1:52114",…}
 //! {"wifi":{"ssid":"…","password":"…"}}
+//! {"thread":"0e08…"}
 //! ```
 //!
 //! On an adapter it advertises once told to, so that a test can have the
 //! scan begin first. A radio is heard several times a second, but the
 //! Linux kernel's virtual controllers pass an advertisement on once, as it
 //! starts or as a scan does, and Linux drops one that comes before it has
-//! noted that the scan began.
+//! noted that the scan began. It advertises again after each connection, so
+//! it is told to be quiet before it is stopped: BlueZ 5.72 keeps for good
+//! an advertisement whose program goes as it registers it, and an adapter
+//! has room for three.
 //!
 //! It answers on this machine's network only once it is told to join one,
 //! printing the name and password it was given, and joins whatever they
 //! are. Three flags change that:
 //!
-//! - `--needs thread` makes it a device that joins a Thread network.
-//! - `--unwelcome` has the network refuse its password.
+//! - `--needs thread` makes it a device that joins a Thread network: it
+//!   prints the dataset it was given, in hexadecimal, and is then on this
+//!   machine's network as a device behind a border router is.
+//! - `--unwelcome` has the network refuse its password, or its key.
 //! - `--leaves` drops Bluetooth as it joins, before it says that it has, as
 //!   a device whose radio does one at a time.
 //!
@@ -144,6 +151,7 @@ use rs_matter::dm::clusters::desc::{self, ClusterHandler as _};
 use rs_matter::dm::clusters::net_comm::{
     NetCtl, NetCtlError, NetworkScanInfo, NetworkType, WirelessCreds,
 };
+use rs_matter::dm::clusters::thread_diag::ThreadDiag;
 use rs_matter::dm::clusters::wifi_diag::{WifiDiag, WirelessDiag};
 use rs_matter::dm::devices::test::{DAC_PRIVKEY, TEST_DEV_ATT, TEST_DEV_DET};
 use rs_matter::dm::devices::{
@@ -153,7 +161,7 @@ use rs_matter::dm::devices::{
 };
 use rs_matter::dm::endpoints;
 use rs_matter::dm::networks::wireless::{
-    NetCtlState, NetCtlWithStatusImpl, NoopWirelessNetCtl, ThreadNetworks, WifiNetworks,
+    NetCtlState, NetCtlWithStatusImpl, ThreadNetworks, WifiNetworks,
 };
 use rs_matter::dm::networks::{NetChangeNotif, SysNetifs};
 use rs_matter::dm::{
@@ -205,6 +213,9 @@ static PRESSED: Line<bool> = LazyLock::new(async_channel::unbounded);
 
 /// That it is to advertise over Bluetooth.
 static ADVERTISE: Line<()> = LazyLock::new(async_channel::unbounded);
+
+/// That it is to leave its Bluetooth adapter.
+static QUIET: Line<()> = LazyLock::new(async_channel::unbounded);
 
 /// What else it was told.
 static TOLD: Line<Told> = LazyLock::new(async_channel::unbounded);
@@ -635,7 +646,8 @@ fn run(mut args: Args) -> Result<(), Error> {
             if args.bluetooth.is_none() {
                 plug!(eth, endpoints::EthSysHandlerBuilder::new())
             } else if args.needs_thread {
-                let radio = NoopWirelessNetCtl::new(NetworkType::Thread);
+                let state = NetCtlState::new_with_mutex();
+                let radio = NetCtlWithStatusImpl::new(&state, Wireless(NetworkType::Thread));
                 plug!(
                     thread,
                     endpoints::ThreadSysHandlerBuilder::new(
@@ -646,7 +658,7 @@ fn run(mut args: Args) -> Result<(), Error> {
                 )
             } else {
                 let state = NetCtlState::new_with_mutex();
-                let radio = NetCtlWithStatusImpl::new(&state, Wireless);
+                let radio = NetCtlWithStatusImpl::new(&state, Wireless(NetworkType::Wifi));
                 plug!(
                     wifi,
                     endpoints::WifiSysHandlerBuilder::new(WifiNetworks::<1>::new(), &radio, &radio)
@@ -1099,13 +1111,13 @@ async fn joined() {
     }
 }
 
-/// The device's Wi-Fi radio: the one network it sees is whichever it is
-/// told to join.
-struct Wireless;
+/// The device's Wi-Fi or Thread radio: the one network it sees is whichever
+/// it is told to join.
+struct Wireless(NetworkType);
 
 impl NetCtl for Wireless {
     fn net_type(&self) -> NetworkType {
-        NetworkType::Wifi
+        self.0
     }
 
     fn connect_max_time_seconds(&self) -> u8 {
@@ -1120,19 +1132,23 @@ impl NetCtl for Wireless {
     }
 
     async fn connect(&self, creds: &WirelessCreds<'_>) -> Result<(), NetCtlError> {
-        let WirelessCreds::Wifi { ssid, pass } = creds else {
-            return Err(NetCtlError::Other(ErrorCode::InvalidAction.into()));
+        let given = match creds {
+            WirelessCreds::Wifi { ssid, pass } => serde_json::json!({ "wifi": {
+                "ssid": String::from_utf8_lossy(ssid),
+                "password": String::from_utf8_lossy(pass),
+            } }),
+            WirelessCreds::Thread { dataset_tlv } => {
+                let hex: String = dataset_tlv
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                serde_json::json!({ "thread": hex })
+            }
         };
         if JOINED.load(Ordering::SeqCst) {
             return Ok(());
         }
-        println!(
-            "{}",
-            serde_json::json!({ "wifi": {
-                "ssid": String::from_utf8_lossy(ssid),
-                "password": String::from_utf8_lossy(pass),
-            } })
-        );
+        println!("{given}");
         if UNWELCOME.load(Ordering::SeqCst) {
             return Err(NetCtlError::AuthFailure);
         }
@@ -1154,6 +1170,8 @@ impl WirelessDiag for Wireless {
 }
 
 impl WifiDiag for Wireless {}
+
+impl ThreadDiag for Wireless {}
 
 /// Where a device out of its box is found: `--bluetooth`.
 enum Radio {
@@ -1192,9 +1210,19 @@ impl Radio {
                     Error::from(ErrorCode::StdIoError)
                 };
                 let bus = zbus::Connection::system().await.map_err(failed)?;
-                let _ = ADVERTISE.1.recv().await;
-                println!("{}", serde_json::json!({ "advertising": true }));
-                bluez::run_peripheral(&bus, Some(name), "Jadpo", advertised, btp).await
+                let heard = async {
+                    let _ = ADVERTISE.1.recv().await;
+                    println!("{}", serde_json::json!({ "advertising": true }));
+                    bluez::run_peripheral(&bus, Some(name), "Jadpo", advertised, btp).await
+                };
+                let quiet = async {
+                    let _ = QUIET.1.recv().await;
+                    Ok(())
+                };
+                // Dropped, it has BlueZ take back what it registered.
+                futures_lite::future::or(heard, quiet).await?;
+                println!("{}", serde_json::json!({ "quiet": true }));
+                core::future::pending().await
             }
             #[cfg(not(target_os = "linux"))]
             Radio::Adapter(name) => {
@@ -1613,6 +1641,9 @@ fn obey(kind: Kind, line: &str) -> Option<()> {
         }
         "advertise" => {
             let _ = ADVERTISE.0.try_send(());
+        }
+        "quiet" => {
+            let _ = QUIET.0.try_send(());
         }
         "window" => {
             let _ = TOLD.0.try_send(Told::Window);

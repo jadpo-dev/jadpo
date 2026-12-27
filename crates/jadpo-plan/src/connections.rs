@@ -212,8 +212,8 @@ pub(crate) fn table(
                 }
                 // The fabric's setting, the name other apps show, the
                 // interface devices are found on (chunk MT1), whether test
-                // devices may join (chunk MT2) and the Wi-Fi network a new
-                // device is given (chunk MT8).
+                // devices may join (chunk MT2) and the Wi-Fi and Thread
+                // networks a new device is given (chunks MT8 and MT9).
                 ConnectionKind::Matter => {
                     let found = matter.named(name).filter(|found| found.complete)?;
                     ConnectionDriver::Matter(Box::new(jadpo_std::matter::MatterPlan {
@@ -233,6 +233,12 @@ pub(crate) fn table(
                             Some(wifi) => Some(jadpo_std::matter::MatterWifi {
                                 ssid: setting(&wifi.ssid)?,
                                 password: setting(&wifi.password)?,
+                            }),
+                            None => None,
+                        },
+                        thread: match &found.thread {
+                            Some(thread) => Some(jadpo_std::matter::MatterThread {
+                                dataset: setting(&thread.dataset)?,
                             }),
                             None => None,
                         },
