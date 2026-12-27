@@ -24,8 +24,9 @@ use crate::{Executor, Host, SqlValue};
 /// the node id the first device is given, which only grows.
 pub const MAKE: &str = "INSERT INTO \"jadpo_matter_fabric\" (\"fabric_id\", \"next_node_id\", \"made_at\") VALUES ($1, $2, $3) ON CONFLICT (\"fabric_id\") DO NOTHING";
 
-/// The fabric's next node id, and how many devices it has.
-pub const READ: &str = "SELECT \"f\".\"next_node_id\", (SELECT count(*) FROM \"jadpo_matter_devices\" AS \"d\" WHERE \"d\".\"fabric_id\" = \"f\".\"fabric_id\") FROM \"jadpo_matter_fabric\" AS \"f\" WHERE \"f\".\"fabric_id\" = $1";
+/// The fabric's next node id, how many devices it has, and how many of
+/// them answered when last heard from.
+pub const READ: &str = "SELECT \"f\".\"next_node_id\", (SELECT count(*) FROM \"jadpo_matter_devices\" AS \"d\" WHERE \"d\".\"fabric_id\" = \"f\".\"fabric_id\"), (SELECT count(*) FROM \"jadpo_matter_devices\" AS \"r\" WHERE \"r\".\"fabric_id\" = \"f\".\"fabric_id\" AND \"r\".\"reachable\") FROM \"jadpo_matter_fabric\" AS \"f\" WHERE \"f\".\"fabric_id\" = $1";
 
 /// What the events store says of a fabric as a server takes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +35,8 @@ pub struct Kept {
     pub next_node_id: i64,
     /// How many devices the fabric has.
     pub devices: i64,
+    /// How many of them answered when last heard from.
+    pub reachable: i64,
 }
 
 /// A pairing the controller is given (chunk MT3): its id, the node id
@@ -53,20 +56,26 @@ impl std::fmt::Debug for Pairing {
     }
 }
 
-/// What a device said of itself as it paired, by Matter's numbers.
+/// What a device was found to be as it paired, by Matter's numbers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     pub vendor_id: u16,
-    pub vendor_name: Option<String>,
     pub product_id: u16,
-    pub product_name: Option<String>,
-    pub serial_number: Option<String>,
-    pub unique_id: Option<String>,
-    pub software_version: Option<String>,
     /// `Matter.Network`'s value: `ethernet`, `wifi` or `thread`.
     pub network: &'static str,
     /// `Matter.Attestation`'s value: `production` or `test`.
     pub attestation: &'static str,
+    pub description: Description,
+}
+
+/// What a device says of itself, which an update may change (chunk MT6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Description {
+    pub vendor_name: Option<String>,
+    pub product_name: Option<String>,
+    pub serial_number: Option<String>,
+    pub unique_id: Option<String>,
+    pub software_version: Option<String>,
     /// Every endpoint but the root.
     pub endpoints: Vec<ReportEndpoint>,
 }
@@ -81,8 +90,33 @@ pub struct ReportEndpoint {
     pub features: Vec<(u32, u32)>,
 }
 
-/// What happened to a pairing the controller was given.
+/// A device the controller keeps a subscription on (area 11,
+/// "Subscriptions"; chunk MT6): the clusters whose reports the app takes
+/// that it has, by id, and how often it reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Watch {
+    pub node_id: i64,
+    pub clusters: Vec<u32>,
+    pub min_interval_ms: u64,
+    pub max_interval_ms: u64,
+}
+
+/// One cluster of one endpoint, as a device's report gave it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reported {
+    pub endpoint: u16,
+    pub cluster: u32,
+    /// The device's data version of the cluster; `None` for a simulated
+    /// device, which keeps none.
+    pub version: Option<u32>,
+    /// Attributes by id: every one in a subscription's first report, those
+    /// that changed in a later one.
+    pub attributes: Vec<(u32, jadpo_std::matter::Element)>,
+}
+
+/// What happened to a pairing the controller was given, or to a device it
+/// watches.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Happening {
     /// It began `step` (`finding`, `opening`, `attesting`, `issuing`,
     /// `reading` or `completing`); the device's fail-safe, once armed,
@@ -109,6 +143,21 @@ pub enum Happening {
         holds: bool,
         route: bool,
     },
+    /// A watched device reported, or answered again: what of the clusters
+    /// it is watched for, and what it says it is now, its feature maps
+    /// left out, when the report said any of that. The controller had it
+    /// at `received_at`, in milliseconds.
+    Reported {
+        node_id: i64,
+        received_at: i64,
+        clusters: Vec<Reported>,
+        description: Option<Description>,
+    },
+    /// A watched device went without a report for too long and doesn't
+    /// answer.
+    Unreachable { node_id: i64 },
+    /// A watched device no longer holds the fabric.
+    Left { node_id: i64 },
 }
 
 /// How a removal went.
@@ -192,8 +241,8 @@ pub trait Controller {
     /// what `/health/ready` lists, never failing for a device that is off.
     fn devices(&self) -> (u64, u64);
 
-    /// Says the fabric has `devices` now.
-    fn counted(&self, _devices: i64) {}
+    /// Says the fabric has `devices` now, `reachable` of them answering.
+    fn counted(&self, _devices: i64, _reachable: i64) {}
 
     /// Starts `pairing`, after those before it; `false` when the
     /// controller isn't running, as on a standby or `jadpo dev`'s
@@ -210,6 +259,27 @@ pub trait Controller {
     /// Whether this machine has a route to the device with node id
     /// `node_id`: `None` when it can't be found.
     fn route(&self, _node_id: i64) -> crate::LocalFuture<'_, Option<bool>> {
+        Box::pin(async { None })
+    }
+
+    /// Keeps a subscription on `watch`'s device from now on, in place of
+    /// any before, each report and whether it answers coming from
+    /// [`Controller::next`] (chunk MT6).
+    fn watch(&self, _watch: Watch) {}
+
+    /// Watches the device with node id `node_id` no longer.
+    fn unwatch(&self, _node_id: i64) {}
+
+    /// When the device with node id `node_id` last reported, in
+    /// milliseconds, a report that only says it is there too; `None` when
+    /// it hasn't since this server took the fabric.
+    fn heard(&self, _node_id: i64) -> Option<i64> {
+        None
+    }
+
+    /// What the device with node id `node_id` says it is now, read afresh:
+    /// `None` when it doesn't answer.
+    fn describe(&self, _node_id: i64) -> crate::LocalFuture<'_, Option<Description>> {
         Box::pin(async { None })
     }
 
@@ -239,8 +309,9 @@ pub trait Controller {
         false
     }
 
-    /// What it has next: a pairing's step or end, or an operator's
-    /// request; never ends while the controller runs.
+    /// What it has next: a pairing's step or end, what a watched device
+    /// reports, or an operator's request; never ends while the controller
+    /// runs.
     fn next(&self) -> crate::LocalFuture<'_, Next> {
         Box::pin(std::future::pending())
     }
@@ -340,9 +411,9 @@ pub async fn hold(executor: &dyn Executor, host: &dyn Host) {
 
 /// While `held` is: the fabric's row made and read, the pairings a
 /// stopped server left tidied, then its lock checked every few seconds,
-/// and between checks each pairing's steps and each operator's request
-/// handled ([`crate::devices`]). Ends when the lock is lost, or the store
-/// can't say what it keeps of the fabric.
+/// and between checks each pairing's steps, each device's reports and each
+/// operator's request handled ([`crate::devices`]). Ends when the lock is
+/// lost, or the store can't say what it keeps of the fabric.
 async fn holding(
     executor: &dyn Executor,
     host: &dyn Host,
@@ -381,15 +452,17 @@ async fn holding(
             _ => None,
         })
     };
-    let (Some(next_node_id), Some(devices)) = (int(0), int(1)) else {
+    let (Some(next_node_id), Some(devices), Some(reachable)) = (int(0), int(1), int(2)) else {
         return;
     };
     controller.took(Kept {
         next_node_id,
         devices,
+        reachable,
     });
     let mut work = crate::devices::Work::new(executor, host, store, fabric_id, controller);
     work.clean_up().await;
+    work.watch().await;
     let check = jadpo_std::matter::LOCK_CHECK_MS;
     let mut due = host.now_ms().unwrap_or_default() + i64::try_from(check).unwrap_or(5000);
     loop {

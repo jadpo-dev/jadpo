@@ -148,6 +148,13 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
         return Ended::Defect("a cluster call with no endpoint".into());
     };
     let answered = send(ctx, site, &held, (node, simulated), ask, &given, endpoint).await;
+    // What a simulated device changed it reports, as one on the network
+    // would (chunk MT6). A report that couldn't be kept is made again with
+    // its next change.
+    if simulated && call.changes() && matches!(answered, Sent::Answered(Answered::Done)) {
+        let only = Some((number, cluster.id));
+        let _ = super::reports::simulated(ctx, executor, &held, (node, &record), only).await;
+    }
     // A lost answer: a command safe to repeat surely changed nothing it
     // wouldn't change again, so it is `unreachable` and sent again as any
     // call that is (a delivery's retry); another may have acted, and is
@@ -1110,6 +1117,19 @@ fn default_of(cluster: &model::Cluster, attribute: &model::Attribute) -> Option<
     }
 }
 
+/// What a simulated device's attribute starts with, as Matter carries it:
+/// `None` for an optional one with no default, which it hasn't got.
+pub(crate) fn default_element(
+    cluster: &model::Cluster,
+    attribute: &model::Attribute,
+) -> Option<Element> {
+    let value = default_of(cluster, attribute)?;
+    if matches!(value, Value::None) && !attribute.nullable {
+        return None;
+    }
+    encode(&value, &attribute.value, attribute.nullable, cluster)
+}
+
 fn raw_value(cluster: &model::Cluster, of: &model::Value, raw: i128) -> Option<Value> {
     let element = if raw < 0 {
         Element::Signed(i64::try_from(raw).ok()?)
@@ -1257,6 +1277,31 @@ mod tests {
     fn every_cluster_has_a_state_a_simulated_device_starts_with() {
         for cluster in model::model::CLUSTERS {
             assert!(default_state(cluster).is_some(), "{}", cluster.name);
+        }
+    }
+
+    #[test]
+    fn what_a_simulated_device_starts_with_is_what_it_reports() {
+        for cluster in model::model::CLUSTERS {
+            let reported: Vec<(u32, Element)> = cluster
+                .attributes
+                .iter()
+                .filter_map(|attribute| Some((attribute.id, default_element(cluster, attribute)?)))
+                .collect();
+            assert_eq!(
+                state(cluster, &reported),
+                default_state(cluster),
+                "{}",
+                cluster.name
+            );
+            for attribute in cluster.attributes {
+                assert!(
+                    attribute.optional || reported.iter().any(|(id, _)| *id == attribute.id),
+                    "{}.{} is on every endpoint, so it is reported",
+                    cluster.name,
+                    attribute.name
+                );
+            }
         }
     }
 

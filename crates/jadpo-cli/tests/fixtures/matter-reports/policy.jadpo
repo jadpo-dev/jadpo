@@ -1,0 +1,7 @@
+use house
+
+policy {
+    actions: {
+        house.switch_on: [Access.public]
+    }
+}

@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use jadpo_runtime::fabric::{
-    Asked, Controller, Happening, Kept, Next, Pairing, Removed, Report, ReportEndpoint, Request,
+    Asked, Controller, Description, Happening, Kept, Next, Pairing, Removed, Report,
+    ReportEndpoint, Reported, Request, Watch,
 };
 use jadpo_std::matter::Standing;
 use serde_json::{Value, json};
@@ -37,6 +38,8 @@ pub struct MatterFabric {
     standing: AtomicU8,
     next_node_id: AtomicI64,
     devices: AtomicI64,
+    /// How many of them answer.
+    reachable: AtomicI64,
     /// The controller, running while this server holds the fabric.
     running: Mutex<Option<jadpo_matter::Controller>>,
     handle: Mutex<Option<jadpo_matter::Handle>>,
@@ -109,6 +112,7 @@ impl MatterFabric {
             standing: AtomicU8::new(code(standing)),
             next_node_id: AtomicI64::new(jadpo_std::matter::FIRST_DEVICE_NODE_ID),
             devices: AtomicI64::new(0),
+            reachable: AtomicI64::new(0),
             running: Mutex::new(None),
             simulates: std::sync::atomic::AtomicBool::new(false),
             handle: Mutex::new(None),
@@ -245,7 +249,7 @@ impl Controller for Shared {
         self.0
             .next_node_id
             .store(kept.next_node_id, Ordering::SeqCst);
-        self.0.devices.store(kept.devices, Ordering::SeqCst);
+        self.counted(kept.devices, kept.reachable);
         self.0.start();
         self.0
             .standing
@@ -262,15 +266,14 @@ impl Controller for Shared {
         self.0.stop();
     }
 
-    /// How many devices answer is the controller's sessions' (chunk MT6);
-    /// until then none is counted as answering.
     fn devices(&self) -> (u64, u64) {
-        let devices = u64::try_from(self.0.devices.load(Ordering::SeqCst)).unwrap_or(0);
-        (0, devices)
+        let counted = |of: &AtomicI64| u64::try_from(of.load(Ordering::SeqCst)).unwrap_or_default();
+        (counted(&self.0.reachable), counted(&self.0.devices))
     }
 
-    fn counted(&self, devices: i64) {
+    fn counted(&self, devices: i64, reachable: i64) {
         self.0.devices.store(devices, Ordering::SeqCst);
+        self.0.reachable.store(reachable, Ordering::SeqCst);
     }
 
     fn pair(&self, pairing: Pairing) -> bool {
@@ -306,6 +309,35 @@ impl Controller for Shared {
                 jadpo_matter::Removal::Left => Removed::Left,
                 jadpo_matter::Removal::Unreachable => Removed::Unreachable,
             }
+        })
+    }
+
+    fn watch(&self, watch: Watch) {
+        if let (Some(handle), Ok(node_id)) = (self.0.handle(), u64::try_from(watch.node_id)) {
+            handle.watch(jadpo_matter::Watch {
+                node_id,
+                clusters: watch.clusters,
+                min_interval_ms: watch.min_interval_ms,
+                max_interval_ms: watch.max_interval_ms,
+            });
+        }
+    }
+
+    fn unwatch(&self, node_id: i64) {
+        if let (Some(handle), Ok(node_id)) = (self.0.handle(), u64::try_from(node_id)) {
+            handle.unwatch(node_id);
+        }
+    }
+
+    fn heard(&self, node_id: i64) -> Option<i64> {
+        self.0.handle()?.heard(u64::try_from(node_id).ok()?)
+    }
+
+    fn describe(&self, node_id: i64) -> jadpo_runtime::LocalFuture<'_, Option<Description>> {
+        let handle = self.0.handle();
+        Box::pin(async move {
+            let node_id = u64::try_from(node_id).ok()?;
+            handle?.describe(node_id).await.map(described)
         })
     }
 
@@ -375,6 +407,7 @@ impl Controller for Shared {
 
 /// The runtime's form of what the controller said happened.
 fn happening_of(happened: jadpo_matter::Happening) -> Happening {
+    let node = |node_id: u64| i64::try_from(node_id).unwrap_or(i64::MAX);
     match happened {
         jadpo_matter::Happening::Step {
             pairing,
@@ -395,7 +428,7 @@ fn happening_of(happened: jadpo_matter::Happening) -> Happening {
             ..
         } => Happening::Paired {
             pairing,
-            node_id: i64::try_from(node_id).unwrap_or(i64::MAX),
+            node_id: node(node_id),
             report: report_of(report),
             certificate,
         },
@@ -408,10 +441,39 @@ fn happening_of(happened: jadpo_matter::Happening) -> Happening {
             ..
         } => Happening::Failed {
             pairing,
-            node_id: i64::try_from(node_id).unwrap_or(i64::MAX),
+            node_id: node(node_id),
             refusal: refusal.name(),
             holds,
             route,
+        },
+        jadpo_matter::Happening::Reported {
+            node_id,
+            received_at_ms,
+            clusters,
+            description,
+        } => Happening::Reported {
+            node_id: node(node_id),
+            received_at: received_at_ms,
+            clusters: clusters
+                .into_iter()
+                .map(|reported| Reported {
+                    endpoint: reported.endpoint,
+                    cluster: reported.cluster,
+                    version: reported.version,
+                    attributes: reported
+                        .attributes
+                        .into_iter()
+                        .map(|(id, value)| (id, element(value)))
+                        .collect(),
+                })
+                .collect(),
+            description: description.map(described),
+        },
+        jadpo_matter::Happening::Unreachable { node_id } => Happening::Unreachable {
+            node_id: node(node_id),
+        },
+        jadpo_matter::Happening::Left { node_id } => Happening::Left {
+            node_id: node(node_id),
         },
     }
 }
@@ -419,15 +481,21 @@ fn happening_of(happened: jadpo_matter::Happening) -> Happening {
 fn report_of(report: jadpo_matter::DeviceReport) -> Report {
     Report {
         vendor_id: report.vendor_id,
-        vendor_name: report.vendor_name,
         product_id: report.product_id,
-        product_name: report.product_name,
-        serial_number: report.serial_number,
-        unique_id: report.unique_id,
-        software_version: report.software_version,
         network: report.network.name(),
         attestation: report.attestation.name(),
-        endpoints: report
+        description: described(report.description),
+    }
+}
+
+fn described(said: jadpo_matter::Description) -> Description {
+    Description {
+        vendor_name: said.vendor_name,
+        product_name: said.product_name,
+        serial_number: said.serial_number,
+        unique_id: said.unique_id,
+        software_version: said.software_version,
+        endpoints: said
             .endpoints
             .into_iter()
             .map(|endpoint| ReportEndpoint {
@@ -838,6 +906,7 @@ mod tests {
         controller.took(Kept {
             next_node_id: 9,
             devices: 3,
+            reachable: 2,
         });
         assert_eq!(controller.standing(), Standing::NoFabric);
         assert_eq!(controller.devices(), (0, 0));
@@ -854,9 +923,12 @@ mod tests {
         first.took(Kept {
             next_node_id: 4,
             devices: 2,
+            reachable: 1,
         });
         // Every worker's handle sees the one fabric.
         assert_eq!(second.standing(), Standing::Held);
+        assert_eq!(second.devices(), (1, 2));
+        first.counted(2, 0);
         assert_eq!(second.devices(), (0, 2));
         assert_eq!(fabric.shown().next_node_id, 4);
         assert_eq!(

@@ -626,6 +626,11 @@ fn background(db: &dyn Db, project: Project) -> (Option<String>, Option<String>)
     {
         subscribers = Some(format!("the queue `{}`", queue.connection));
     }
+    if subscribers.is_none()
+        && let Some(home) = &crate::receiving::receiving(db, project).matter
+    {
+        subscribers = Some(format!("the reports of `{}`'s devices", home.connection));
+    }
     (schedules, subscribers)
 }
 
@@ -768,6 +773,9 @@ pub enum Via {
     Polls,
     /// It receives the queue `receiving:` reads through it.
     Receiving,
+    /// It receives what the Matter connection's devices report (area 11,
+    /// "What devices report"; chunk MT6).
+    Reports,
     /// It sends the app's email through it.
     Email,
     /// The batch runs it carries on write or read files there.
@@ -806,6 +814,7 @@ impl Via {
             Via::Webhooks => "by receiving its webhooks".to_string(),
             Via::Polls => "by calling its polls".to_string(),
             Via::Receiving => "by receiving its queue".to_string(),
+            Via::Reports => "by receiving its devices' reports".to_string(),
             Via::Email => "by sending the app's email".to_string(),
             Via::Batches => "in the batch runs it carries on".to_string(),
             Via::RateLimits => "by counting its routes' rate limits there".to_string(),
@@ -1010,6 +1019,9 @@ fn reach(
         }
         for queue in &crate::receiving::receiving(db, project).queues {
             connection(&mut out, &queue.connection, Via::Receiving);
+        }
+        if let Some(home) = &crate::receiving::receiving(db, project).matter {
+            connection(&mut out, &home.connection, Via::Reports);
         }
         // A delivery sends the app's emails and the sign-in email, Jadpo's
         // own included, through `email:`'s connection, unless `send:`
@@ -1629,18 +1641,16 @@ mod matter_tests {
 
     /// A deployable built for Workers that reaches a Matter connection is
     /// refused, naming a native one on the devices' network (chunk MT1).
-    /// Its refusal is read here, since the calls and `receiving:` that
-    /// reach the connection come with later chunks.
     #[test]
     fn a_worker_reaching_the_fabric_is_refused_with_the_alternative() {
-        let refusal = matter_refusal("kiosk", "home", &Via::Receiving);
+        let refusal = matter_refusal("kiosk", "home", &Via::Reports);
         assert_eq!(
             refusal.message,
             "`kiosk` can't reach `home` on Workers, which can't reach the devices' network"
         );
         assert_eq!(refusal.label, "`Driver.matter`");
         assert!(
-            refusal.reason.contains("by receiving its queue"),
+            refusal.reason.contains("by receiving its devices' reports"),
             "{}",
             refusal.reason
         );

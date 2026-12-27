@@ -237,6 +237,9 @@ pub(crate) fn table(
                             Some(field) => Some(setting(field)?),
                             None => None,
                         },
+                        // Filled in with the events, from `receiving:`.
+                        min_interval_ms: jadpo_std::matter::MIN_INTERVAL_MS,
+                        max_interval_ms: jadpo_std::matter::MAX_INTERVAL_MS,
                     }))
                 }
                 ConnectionKind::WebSocket => {

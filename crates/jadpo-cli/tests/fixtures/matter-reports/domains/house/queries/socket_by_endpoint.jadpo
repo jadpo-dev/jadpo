@@ -1,0 +1,7 @@
+use house/entities { Socket }
+
+/// The socket a device's endpoint switches, if there is one.
+query socket_by_endpoint(endpoint: Matter.Endpoint) -> Socket? {
+    from: Socket
+    where: Socket.endpoint == endpoint
+}

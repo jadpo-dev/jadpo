@@ -6,3 +6,4 @@ mod attestation;
 mod controller;
 mod dcl;
 mod fabric;
+mod reports;

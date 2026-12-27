@@ -1,0 +1,17 @@
+/// A plug socket, and the part of a Matter device that switches it.
+entity Socket {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+    /// Whether it was on when its plug last reported.
+    on: Bool
+    /// When its plug reported that.
+    reported_at: Instant
+
+    policy: {
+        read: [Access.public, Access.system]
+        create: [Access.system]
+        update: [Access.system]
+    }
+}

@@ -154,7 +154,9 @@ long one gets a line of its own so it copies whole.
   action, two spaces between pairs.
 - **Summary footer.** Last: symbol and outcome in bold and its colour, two
   spaces, then facts joined by `·` with problem counts in their colour and
-  time last: `✗ 1 failed  87 passed · 88 tests in 2.4 s`.
+  time last: `✗ 1 failed  87 passed · 88 tests in 2.4 s`. A listing with
+  something in it that needs a look ends `▲` in amber: `▲ 3 devices  2
+  reachable · 1 unreachable`.
 - **Asking a person once.** Every error only a person can clear goes
   into one `◆ decision` block before the summary footer: an `ask` line
   per question, the `accept` entries their agreement writes, each whole

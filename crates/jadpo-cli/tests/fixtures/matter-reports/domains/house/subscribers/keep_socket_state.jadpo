@@ -1,0 +1,7 @@
+use house/actions { note_socket_state }
+
+/// Keeps each socket as its plug last reported it.
+subscriber keep_socket_state {
+    on: Matter.OnOff.Changed
+    run: note_socket_state(event)
+}
