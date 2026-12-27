@@ -595,7 +595,7 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # own"). Every other step leaves OpenThread out, since building it
         # takes CMake and libclang; without them it says it was skipped.
         checks.append(Step('a Thread radio of Jadpo\'s own, with OpenThread', 'tests',
-                           [python, 'tools/checks/thread_radio.py'], lane='cargo', show=('skipped:', 'passed:')))
+                           [python, 'tools/checks/thread_radio.py'], postgres=True, lane='cargo', show=('skipped:', 'passed:')))
         checks.append(Step('golden todo: all 44 workerd cases', 'wasm32',
                            [python, 'benchmarks/contract/run.py', '--targets', 'workerd'],
                            jadpo=True, postgres=True, lane='cargo', env=dict(TEST_RELEASE_PROFILE), show=True))

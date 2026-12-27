@@ -264,15 +264,27 @@ mod running {
         dev.send("GET", "/health/ready", &[], "").json()["integrations"]["home"].clone()
     }
 
+    /// Longer than each of the server's workers gives its last answer again
+    /// for, so that what every answer has said for this long is so.
+    const STEADY: Duration = Duration::from_millis(1_500);
+
+    /// Waits until `/health/ready` says that the radio is `word`, and no
+    /// worker says otherwise: how long until the first of those.
     fn until(dev: &Dev, word: &str) -> Duration {
         let began = Instant::now();
+        let mut since = None;
         loop {
             let home = health(dev);
             if home["radio"] == word {
-                return began.elapsed();
+                let first = *since.get_or_insert_with(Instant::now);
+                if first.elapsed() > STEADY {
+                    return first - began;
+                }
+            } else {
+                since = None;
             }
             assert!(
-                began.elapsed() < A_MINUTE,
+                since.is_some() || began.elapsed() < A_MINUTE,
                 "not `{word}` but {home}\n{}",
                 dev.log()
             );
@@ -304,7 +316,7 @@ mod running {
         if !jadpo_test::live() {
             return;
         }
-        let air = crate::simulated::Air::new(10);
+        let air = crate::simulated::Air::new(6);
         let mut own = air.radio(1);
         let root = with_radio("thread-status");
         let waiting = root.with_extension("standby");
@@ -381,7 +393,7 @@ mod running {
         }
 
         // Asking takes nothing from the app that has the radio.
-        assert_eq!(health(&dev)["radio"], "joined");
+        assert_eq!(health(&dev)["radio"], "joined", "{}", logged(&root));
 
         own.stop();
         until(&dev, "lost");
@@ -393,6 +405,8 @@ mod running {
         own.start();
         let back = until(&dev, "joined");
         assert!(back < A_MINUTE, "{back:?}");
+        let (_, said) = thread(&root, &[]);
+        assert!(said.contains("\nthread up: leader, no devices\n"), "{said}");
 
         for shown in [&all, &dev.log(), &logged(&root), &health(&dev).to_string()] {
             assert!(!shows(shown, &dataset), "{shown}");

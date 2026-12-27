@@ -473,7 +473,7 @@ fn a_device_that_needs_wifi_fails_no_network_without_it() {
 #[ignore = "needs Linux with BlueZ and two Bluetooth controllers, as hci_vhci makes"]
 fn a_thread_device_joins_the_apps_own_network_and_is_reached_through_its_radio() {
     controllers();
-    let air = crate::simulated::Air::new(9);
+    let air = crate::simulated::Air::new(7);
     let (own, others) = (air.radio(1), air.radio(2));
     let root = with_radio("bluetooth-radio");
     let dataset = dataset();
