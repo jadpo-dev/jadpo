@@ -1532,14 +1532,14 @@ impl<'p> Work<'p> {
                 if step == "completing" {
                     self.fabric.controller.keeps(pairing, kept);
                 }
-                let mut line = json!({ "step": step });
+                let mut line = serde_json::Map::from_iter([("step".to_string(), json!(step))]);
                 if bluetooth {
-                    line["bluetooth"] = json!(true);
+                    line.insert("bluetooth".to_string(), json!(true));
                 }
                 if let Some(network) = network {
-                    line["network"] = json!(network);
+                    line.insert("network".to_string(), json!(network));
                 }
-                self.say(&pairing, &line, false);
+                self.say(&pairing, &Json::Object(line), false);
             }
             Happening::Paired {
                 pairing,
