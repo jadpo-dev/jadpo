@@ -80,18 +80,18 @@ pub(crate) const HTTP_METHODS: &[&str] = &[
 /// Whether `word`, starting at `start` in `text`, reads as a route
 /// entry's method: an HTTP method, or any upper-case word that starts its
 /// line, such as `FETCH`, which the parser reports as a method a route
-/// isn't written with (area 7) rather than as a division.
+/// isn't written with (area 7) rather than as a division. One after a `}`
+/// starts an item too, which the formatter gives a line of its own, so it
+/// is read here as it will be there.
 pub(crate) fn is_method_word(text: &str, start: usize, word: &str) -> bool {
     if HTTP_METHODS.contains(&word) {
         return true;
     }
-    word.len() >= 2
-        && word.bytes().all(|b| b.is_ascii_uppercase())
-        && text
-            .get(..start)
-            .unwrap_or("")
-            .trim_end_matches([' ', '\t'])
-            .ends_with(['\n', '{'])
+    word.len() >= 2 && word.bytes().all(|b| b.is_ascii_uppercase()) && {
+        let before = text.get(..start).unwrap_or("");
+        let before = before.trim_end_matches([' ', '\t']);
+        before.is_empty() || before.ends_with(['\n', '{', '}'])
+    }
 }
 
 pub(crate) fn lex(text: &str, mode: LexMode) -> (Vec<LexToken>, Vec<LexError>) {
