@@ -480,6 +480,13 @@ missing_debug_implementations = "warn"
 dbg_macro = "deny"
 todo = "deny"
 
+# Line tables keep backtraces' file and line, and leave out the rest of the
+# debug information, which made a test build about a fifth larger and
+# slower. To step through code in a debugger, build with
+# CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
+
 # Argon2id at the release's parameters (19 MiB, 2 passes) takes seconds
 # unoptimised, and every test that hashes a password runs it, so the
 # password and cipher crates are optimised in test builds too; the gate's
