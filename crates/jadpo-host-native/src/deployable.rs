@@ -194,6 +194,15 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
     // chunk MT1).
     let fabric = crate::matter::fabric(program.runtime(), &values, crate::matter::now_unix())
         .map_err(|problem| vec![problem])?;
+    // As a Thread border router it needs permissions and a device, and a
+    // server without them stops here, naming each (area 11, "Jadpo as a
+    // border router"; chunk MT16).
+    if let Some(interface) = crate::matter::border_router(program.runtime(), fabric.as_ref())? {
+        log.event(
+            "matter.border_router_opened",
+            [("interface", Value::from(interface))],
+        );
+    }
     // `jadpo matter` asks it through a socket of its own, on this machine
     // (area 14, "`jadpo matter`"; chunk MT1); another server of it already
     // answering there keeps it, and this one, a standby, opens it once that

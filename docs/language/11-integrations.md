@@ -3153,7 +3153,9 @@ setting its server's certificate is checked against when it names an
 `authority:` ([PostgreSQL over TLS](05-data.md#postgresql-over-tls)). A
 store of files on the disk driver reaches no host and isn't listed. A
 package Jadpo runs (`runs:`) is listed as the service it runs from its
-image.
+image. A Matter connection that makes Jadpo a border router has a row for
+its Thread network too ([Jadpo as a border
+router](#jadpo-as-a-border-router)).
 
 Each host a connection's `outbound:` grants its service is a row of its
 own, for the package's service, `` `Gotenberg.v9`'s service ``.
@@ -12065,7 +12067,8 @@ controls the same devices. An app has at most one Matter connection
   out.
 - **`interface:`** names the network interface Jadpo finds devices on,
   such as `eth0`, for a machine with several. Without it Jadpo uses every
-  interface but loopback and those a container engine or VPN made.
+  interface but loopback and those a container engine, a VPN or Jadpo
+  itself made.
 - **`test_devices: true`** lets devices with test certificates pair
   ([Test devices](#test-devices)).
 - **`timeout:`**, **`rate_limit:`** and **`audit:`** change how commands
@@ -13328,7 +13331,60 @@ reach its devices:
 - it forwards packets between the two, and translates a Thread device's
   IPv6 to IPv4 for an address with no IPv6.
 
-`jadpo thread` then gives its role as `router · border router`.
+It goes beside the radio whose network it is:
+
+```jadpo check project=matter-border-router file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+            thread: {
+                radio: config.thread_radio
+                dataset: config.home_thread_dataset
+                border_router: true
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+}
+```
+
+```jadpo check project=matter-border-router file=config.jadpo hidden
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+    /// The credentials of the Thread network the radio is on.
+    home_thread_dataset: Matter.ThreadDataset
+    /// The radio's serial device.
+    thread_radio: FilePath
+}
+```
+
+```jadpo check project=matter-border-router file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+/// A lamp, and the part of a Matter device that switches it.
+entity Lamp {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+
+    policy: {
+        read: [Access.authenticated]
+        update: [Access.authenticated]
+    }
+}
+```
+
+It is written out as `true` or `false`, never read from a setting, and
+without `radio:` it is `connection.key_missing`: Jadpo is the border
+router of the network it is on itself.
 
 A border router changes how your network routes, so adding
 `border_router: true` needs an acceptance, `home:
@@ -13336,11 +13392,35 @@ NetworkChange.border_router`, and the network report lists it.
 
 It needs Linux and two of its permissions, `CAP_NET_ADMIN` and
 `CAP_NET_RAW`, which the deployable is given by its service manager, such
-as systemd's `AmbientCapabilities=`, and a TUN device. The deployable
-checks them as it starts, and stops naming any it lacks; `jadpo build`
-lists them on the deployable's line. Beside other border routers on the
-same Thread network, as when Jadpo's radio joined the network your hubs
-run, each announces its routes and Thread chooses among them.
+as systemd's `AmbientCapabilities=`, and a TUN device, `/dev/net/tun`.
+`jadpo build` lists them on the deployable's `needs` line. A native
+deployable runs on the system it is built on, so a build on a Mac or on
+Windows is refused (`deployable.target_unsupported`). All this is of the
+one deployable that reaches the connection ([Where it
+runs](#where-it-runs-2)), which runs the radio: the app's others need
+nothing, and with none that reaches it Jadpo is no border router.
+
+The deployable checks them as it starts, and stops naming each one it
+lacks and how to give it:
+
+| Lacking | Under systemd | In a container |
+|---|---|---|
+| `CAP_NET_ADMIN` or `CAP_NET_RAW` | `AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW` | `--cap-add NET_ADMIN --cap-add NET_RAW`, its user root |
+| A TUN device | `modprobe tun` | `--device /dev/net/tun` |
+| Leave to open it | `DeviceAllow=/dev/net/tun rw` | `--device /dev/net/tun` |
+| A netlink socket, in a unit that restricts them | `AF_NETLINK` in `RestrictAddressFamilies=` | Not restricted |
+| IPv6, which Thread runs on | `sysctl net.ipv6.conf.default.disable_ipv6=0` | `--network host` |
+
+Then it brings up a network interface of its own, `jadpo0` or the next
+number free, and logs its name (`matter.border_router_opened`). The
+interface lasts as long as the process: Linux removes it, with its
+addresses and routes, when the app stops, and as surely when it crashes or
+is killed. `jadpo dev`, which runs as you, is never a border router: it
+uses the radio, brings up no interface and needs none of this.
+
+Beside other border routers on the same Thread network, as when Jadpo's
+radio joined the network your hubs run, each announces its routes and
+Thread chooses among them.
 
 ### Both at once
 
@@ -13368,7 +13448,11 @@ more than Rust ([What it compiles
 with](14-tooling.md#what-it-compiles-with)). A released `jadpo` for Linux
 or macOS has it, for `jadpo dev`.
 
-`border_router:` isn't built yet (`toolchain.not_built_yet`).
+As a border router Jadpo so far brings up its interface, closed: it has no
+address and no route, and nothing passes through it. Announcing routes,
+publishing the Thread devices, forwarding and NAT64 aren't built yet, nor
+does `jadpo thread` say yet that Jadpo is one: it will give its role as
+`router · border router`.
 
 ## How the Matter controller works
 <!-- topic: how-the-matter-controller-works -->
@@ -14147,7 +14231,7 @@ package's name, as its types are.
 | Matter device reports | Built: a Matter connection in `receiving:`, its events and its keys checked (`receiving.invalid`); one subscription for each device covering the clusters `receiving:` lists, its descriptor and its basic information, `min_interval:`, held to, `max_interval:` and the device's own choice; values the specification doesn't allow left out; each change emitted as its cluster's `Changed` event in the transaction that keeps the state, its id from the device's data version; a subscription opened again with a new session, after a wait that doubles to a minute; reachability with `Matter.ReachabilityChanged`, `Matter.DeviceChanged`, and `Matter.DeviceRemoved` for a device that left by itself; and a simulated device's reports on `jadpo dev` ([What devices report](#what-devices-report), [Subscriptions](#subscriptions)). |
 | Thread through a border router on the network | Built: `thread: { dataset: }` and `Matter.ThreadDataset` settings, pasted and checked, made with `--generate`, or read from a border router with `jadpo thread dataset fetch`, against OpenThread's own border router over a simulated radio; and a Thread device out of its box paired with them, against the test rig's virtual device ([Through a border router on your network](#through-a-border-router-on-your-network)). |
 | A Thread radio of Jadpo's own | Built: `thread: { radio: }`, on Linux and macOS: OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset as a router, the firmware check, a radio lost and found again, and `jadpo thread`; devices registering with Jadpo, a Thread device paired out of its box onto that network, and its commands and reports through the radio; and a device found both ways reached through the radio, and over IP while that can't; all against OpenThread's simulated radio ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
-| Jadpo as a Thread border router | Not built yet: `border_router: true` and `NetworkChange.border_router`, on Linux; announcing routes to the Thread network, publishing its devices on mDNS, forwarding and NAT64; the permissions checked as the deployable starts ([Jadpo as a border router](#jadpo-as-a-border-router)). |
+| Jadpo as a Thread border router | Partly built: `border_router: true` and its checks, and `NetworkChange.border_router`; a build for another system than Linux refused, and the permissions listed by `jadpo build` and checked as the deployable starts, each one missing named with its fix; and its network interface, closed, gone when the process is ([Jadpo as a border router](#jadpo-as-a-border-router)). Not built yet: announcing routes to the Thread network, publishing its devices on mDNS, forwarding and NAT64. |
 | Importers other than OpenAPI | Not built yet. |
 | Choosing a provider when deploying | Not built yet. |
 | Erasure at providers | Built: the package's and the connection's `erasure:` are read and checked, a connection that can't erase what it receives needs an `ErasureNotPossible` acceptance, and a generated subscriber calls each provider after the commit ([Erasure at providers](15-personal-data.md#erasure-at-providers)). |

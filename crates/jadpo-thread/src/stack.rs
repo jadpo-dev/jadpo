@@ -85,6 +85,9 @@ pub struct Config {
     pub dataset: Zeroizing<Vec<u8>>,
     /// What its devices are reached by.
     pub mesh: Mesh,
+    /// The number of the network interface Jadpo routes this network
+    /// through, as its border router ([`crate::border::Interface`]).
+    pub own: Option<u32>,
 }
 
 impl std::fmt::Debug for Config {
@@ -311,14 +314,21 @@ impl Lasting {
 }
 
 /// The IPv6 addresses of the machine's interfaces, with their networks'
-/// lengths.
-fn networks() -> std::io::Result<Vec<(Ipv6Addr, u8)>> {
-    let all = if_addrs::get_if_addrs()?.into_iter();
-    let v6 = all.filter_map(|one| match one.addr {
+/// lengths, but for the interface `own`: the Thread network's own prefix is
+/// on it, which isn't another network's.
+fn networks(own: Option<u32>) -> std::io::Result<Vec<(Ipv6Addr, u8)>> {
+    Ok(of_others(if_addrs::get_if_addrs()?, own))
+}
+
+fn of_others(all: Vec<if_addrs::Interface>, own: Option<u32>) -> Vec<(Ipv6Addr, u8)> {
+    let others = all
+        .into_iter()
+        .filter(|one| own.is_none() || one.index != own);
+    let v6 = others.filter_map(|one| match one.addr {
         if_addrs::IfAddr::V6(v6) => Some((v6.ip, v6.prefixlen)),
         if_addrs::IfAddr::V4(_) => None,
     });
-    Ok(v6.collect())
+    v6.collect()
 }
 
 /// One of `ports`, at random where the system gives any randomness.
@@ -466,6 +476,7 @@ async fn on(
         thread: &thread,
         mesh: &config.mesh,
         lasting,
+        own: config.own,
         advert: RefCell::default(),
         refused: Cell::new(0),
     };
@@ -506,6 +517,8 @@ struct On<'a, 'ot> {
     thread: &'a OpenThread<'ot>,
     mesh: &'a Mesh,
     lasting: &'a Lasting,
+    /// The number of Jadpo's own interface on this network.
+    own: Option<u32>,
     advert: RefCell<Advert>,
     /// The datagrams OpenThread has refused.
     refused: Cell<u32>,
@@ -632,7 +645,7 @@ impl On<'_, '_> {
         });
         // Read each time, since an interface may come later. While they
         // can't be, nothing announced is trusted not to be one's.
-        let prefixes = match networks() {
+        let prefixes = match networks(self.own) {
             Ok(machine) => Prefixes::new(mesh_local, &others, &machine),
             Err(_) => Prefixes::new(mesh_local, &[], &[]),
         };
@@ -697,6 +710,44 @@ impl On<'_, '_> {
                 Timer::after(WATCHING).await;
             })
             .await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A prefix the network announces and Jadpo has an address of, as its
+    /// border router, is the network's; one of the machine's own network
+    /// never is, whether or not Jadpo is a border router.
+    #[test]
+    fn jadpos_own_interface_is_no_other_network() {
+        let on = |name: &str, index: u32, ip: &str| if_addrs::Interface {
+            name: name.to_string(),
+            addr: if_addrs::IfAddr::V6(if_addrs::Ifv6Addr {
+                ip: ip.parse().unwrap(),
+                netmask: Ipv6Addr::UNSPECIFIED,
+                prefixlen: 64,
+                broadcast: None,
+            }),
+            index: Some(index),
+            oper_status: if_addrs::IfOperStatus::Up,
+            is_p2p: false,
+            mac_addr: None,
+        };
+        let threads: Ipv6Addr = "fd00:db8:1::".parse().unwrap();
+        let homes: Ipv6Addr = "fd00:db8:2::".parse().unwrap();
+        let all = [
+            on("eth0", 2, "fd00:db8:2::5"),
+            on("jadpo0", 9, "fd00:db8:1::5"),
+        ];
+        for (own, holds) in [(Some(9), true), (None, false)] {
+            let machine = of_others(all.to_vec(), own);
+            let announced = [(threads, 64), (homes, 64)];
+            let prefixes = Prefixes::new([0xfd, 1, 0, 0, 0, 0, 0, 0], &announced, &machine);
+            assert_eq!(prefixes.hold(&threads), holds, "{own:?}");
+            assert!(!prefixes.hold(&homes), "{own:?}");
         }
     }
 }

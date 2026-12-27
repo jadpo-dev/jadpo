@@ -1,5 +1,7 @@
 //! One binary for the crate's integration tests.
 
+#[cfg(target_os = "linux")]
+mod border;
 mod flags;
 mod line;
 #[cfg(feature = "openthread")]

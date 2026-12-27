@@ -12,12 +12,15 @@
 //! - [`srp`] is where its devices register, and `advert` says so in the
 //!   network data;
 //! - `mesh` carries Matter's datagrams between OpenThread's own UDP and the
-//!   rest of Jadpo ([`Mesh`]).
+//!   rest of Jadpo ([`Mesh`]);
+//! - [`border`] is the network interface Jadpo routes that network through
+//!   as its border router, on Linux.
 //!
 //! OpenThread's C++ is reached through the `openthread` crate's safe
 //! interface, but for what a network's services take, which it lacks: the
-//! four calls in `advert.rs` are all the `unsafe` there is, and every other
-//! file refuses it.
+//! four calls in `advert.rs`. They and the one of Linux's in
+//! `border/tun.rs` are all the `unsafe` there is, and every other file
+//! refuses it.
 
 // A panic would take the server's radio down with it, so faults are
 // values (docs/compiler-runtime.md §2.6); tests may still unwrap.
@@ -35,6 +38,7 @@
 // A radio is a Unix system's serial device: Linux's and macOS's.
 #![cfg(unix)]
 
+pub mod border;
 pub mod hdlc;
 pub mod port;
 pub mod probe;

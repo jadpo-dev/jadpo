@@ -1,6 +1,6 @@
 //! How the controller finds devices (area 11, "Where it runs"): mDNS, on
 //! the network interface `interface:` names or on every interface but
-//! loopback and those a container engine or VPN made.
+//! loopback and those a container engine, a VPN or Jadpo itself made.
 //!
 //! - **On a Mac** it is the system's own responder, Bonjour, which holds
 //!   port 5353 ([`bonjour`]), and beside it a question of Jadpo's own
@@ -30,9 +30,11 @@ use crate::controller::embassy;
 #[cfg(target_os = "macos")]
 pub(crate) use asking::SETTLES;
 
-/// The names of interfaces a container engine or VPN makes, which Jadpo
-/// leaves out unless `interface:` names one.
-const MADE: [&str; 27] = [
+/// The names of interfaces a container engine or VPN makes, and Jadpo as a
+/// Thread border router (`jadpo-thread`'s `border`), which Jadpo leaves out
+/// unless `interface:` names one.
+const MADE: [&str; 28] = [
+    "jadpo",
     "docker",
     "podman",
     "nerdctl",
@@ -481,6 +483,7 @@ mod tests {
             "utun3",
             "wg0",
             "tailscale0",
+            "jadpo0",
             "lo",
             "lo0",
         ] {

@@ -199,6 +199,7 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
         device: own.path().to_path_buf(),
         dataset: Zeroizing::new(bytes(&made)),
         mesh: mesh.clone(),
+        own: None,
     };
     let radio = Radio::start(config, move |happened| {
         let _ = say.send(happened);
@@ -303,4 +304,51 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
     assert_eq!(block_on(controller.remove(BULB)), Removal::Removed);
     controller.stop();
     drop(radio);
+}
+
+/// A server that is to be its Thread network's border router opens its own
+/// network interface, or says each thing it lacks (area 11, "Jadpo as a
+/// border router"; chunk MT16). jadpo-thread's `border.rs` has what each
+/// lack is found by, in networks of its own.
+#[test]
+fn a_border_router_lacking_something_says_what() {
+    use jadpo_std::connections::{Connection, ConnectionDriver};
+
+    let plan = |border_router: bool| {
+        let matter = serde_json::json!({
+            "fabric": 0,
+            "label": "House",
+            "interface": null,
+            "thread": { "dataset": 1, "radio": 2, "border_router": border_router },
+        });
+        let driver = ConnectionDriver::Matter(serde_json::from_value(matter).unwrap());
+        jadpo_std::RuntimePlan {
+            connections: vec![Connection::new("home", driver)],
+            ..Default::default()
+        }
+    };
+    let fabric = jadpo_host_native::matter::MatterFabric::stand_in("home");
+    let open = |plan| {
+        jadpo_host_native::matter::border_router(&plan, Some(&fabric))
+            .map(|name| name.map(str::to_string))
+    };
+    assert_eq!(open(plan(false)), Ok(None));
+    match open(plan(true)) {
+        // As root of a container given all three.
+        Ok(interface) => assert!(interface.unwrap().starts_with("jadpo")),
+        Err(problems) => {
+            assert!(!problems.is_empty());
+            for problem in problems {
+                let word = problem["problem"].as_str().unwrap();
+                assert_eq!(
+                    word == "border_router_unsupported",
+                    !cfg!(target_os = "linux")
+                );
+                assert_eq!(problem["connection"], "home");
+                let message = problem["message"].as_str().unwrap();
+                let begins = "`home` makes Jadpo a border router (`border_router: true`), but ";
+                assert!(message.starts_with(begins), "{message}");
+            }
+        }
+    }
 }
