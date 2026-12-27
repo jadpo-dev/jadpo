@@ -110,19 +110,10 @@ radios.
   Done when the device pairs onto the network `wifi:` names and answers a
   command, and the failure without the profile names it.
   Rows: area 11, "Pairing a new Matter device over Bluetooth".
-- [ ] **MT10 Reading a border router's dataset** `opus · xhigh`:
-  area 11, "Through a border router on your network"; area 14, `jadpo
-  thread dataset fetch`. Finding border routers by mDNS; the secure session
-  a border router's one-time code opens, and reading its active dataset;
-  refusals named; the setting written only on success. Done when the
-  dataset is read from OpenThread's border agent, running simulated on
-  the CI machine, and a wrong code is refused without a setting written.
-  Rows: area 11, "Thread through a border router on the network"; area
-  14, "jadpo matter and jadpo thread".
 - [ ] **MT11 Sharing a device, and a fabric's new intermediate key**
-  `opus · xhigh` after MT10: area 11, "Sharing a device, and its access";
-  area 14, `jadpo matter share` and `fabric rotate`. Opening a device's
-  pairing window with a new passcode and its verifier, the code and the QR
+  `opus · xhigh`: area 11, "Sharing a device, and its access"; area 14,
+  `jadpo matter share` and `fabric rotate`. Opening a device's pairing
+  window with a new passcode and its verifier, the code and the QR
   code's text; `fabric rotate`'s new intermediate and operational
   certificates, the setting written again, and every device still
   answering. Done when a device Jadpo shares with a second Jadpo app is

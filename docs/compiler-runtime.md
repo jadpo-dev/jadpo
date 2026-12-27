@@ -162,7 +162,7 @@ Rust 1.88 or later).
 | `jadpo-runtime` | Everything in §2.6, behind a `Host` trait | yes |
 | `jadpo-drivers` | Capability drivers over a host-supplied transport, a cargo feature each: PostgreSQL, the package driver (JSON over HTTP), the S3 driver over the same HTTP, SMTP, and Redis | yes |
 | `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver, the container engine's client for services run by Jadpo; the inbox with email | |
-| `jadpo-matter` | The Matter controller (area 11), native only, on rs-matter: a fabric's keys and certificates, made and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger; the controller on a thread of its own, pairing a device on the network, or out of its box over Bluetooth, step by step, commanding, watching and removing one, with a bound on everything a device sends; and the test rig's virtual devices, an example built on rs-matter's device side | |
+| `jadpo-matter` | The Matter controller (area 11), native only, on rs-matter: a fabric's keys and certificates, made and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger; the controller on a thread of its own, pairing a device on the network, or out of its box over Bluetooth, step by step, commanding, watching and removing one, with a bound on everything a device sends; with its feature `border-router`, which only `jadpo` turns on, reading a Thread border router's dataset; and the test rig's virtual devices, an example built on rs-matter's device side | |
 | `jadpo-host-workers` | wasm-bindgen and Jadpo's own bindings to Workers: `connect()` sockets, `fetch()`, timers, `waitUntil`, bindings (§2.6, "The Workers host"); with `testing`, a test Worker's handler (§2.6, "Route tests on workerd") | yes |
 | `jadpo-term` | The [CLI design language](cli-design-language.md): rich, plain and JSON output | |
 | `jadpo-test` | Test runner, PostgreSQL harness, field-by-field value diffs; the differential comparison with compiled code, natively and inside workerd | |
@@ -7415,6 +7415,29 @@ this machine has no route to fails saying so. On Linux `mdns::Mdns::run` runs
 one of rs-matter's responders on each eligible interface, a question going out
 on all of them.
 
+**A border router's dataset** (area 11, "Through a border router on your
+network"). `jadpo thread dataset fetch` (`jadpo_cli::thread`) is
+`jadpo_matter::border_router`, behind the feature `border-router`, which
+`jadpo` and the fuzz crate turn on and no deployable does
+(`crate_graph.rs`). `find` looks for `_meshcop-e._udp`, which a border router
+advertises while it shows a code: on Linux it asks on `mdns::socket` for each
+eligible interface and reads the answers with the `domain` crate, on a Mac
+through Bonjour. `dataset` opens the session and makes one request in it.
+The session is a DTLS 1.2 client of one cipher suite,
+`TLS_ECJPAKE_WITH_AES_128_CCM_8`, **hand-written** because the one pure Rust
+crate found with the suite calls itself early, and Mbed TLS would bring CMake
+and Clang to every build of `jadpo` (area 11's notes): `ecjpake` is the key exchange on RustCrypto's
+`p256` and `sha2`, `dtls` the records, the handshake and the keys on `aes`,
+`ccm` and `hmac`, `coap` the request (`MGMT_ACTIVE_GET`, a `POST` to `/c/ag`)
+and its answer. `dtls::Client` does no I/O of its own, so the tests and the
+fuzz target drive it without a network: against the reference handshake Mbed
+TLS checks itself with, and against a border router of the tests' own that
+does each thing wrong in turn (`crates/jadpo-matter/tests/border_router/`).
+`tools/checks/border_router.py` runs the whole command against OpenThread's
+own border agent: its POSIX daemon over a simulated radio, in a container
+built from its pinned commit
+(`tools/fixtures/openthread/Dockerfile`).
+
 **Commands, reads and writes** (area 11, "Commands, reads and writes").
 The checker reads `home.<cluster>.<call>` against the generated data
 model (`types::body::clusters`) into a `jadpo_std::matter::ClusterCall`,
@@ -8514,7 +8537,10 @@ build folder's dependencies; [documentation](documentation.md),
 and `wasm32` each build and start their own container from `tools/fixtures/postgres/Dockerfile`, PostgreSQL 16
 with pgvector, PostGIS and TimescaleDB (Apache edition, preloaded) at
 pinned versions (area 21, "Without pgvector"), while the toolchain
-installs. A local run's disposable server comes from the machine's own
+installs. `tests` builds a second image in the background,
+`tools/fixtures/openthread/Dockerfile`, OpenThread's border router at a pinned
+commit, for the check of `jadpo thread dataset fetch` against it, which needs
+Linux and says it was skipped elsewhere. A local run's disposable server comes from the machine's own
 PostgreSQL tools, which need pgvector for the vector tests and PostGIS
 for the geography tests (Postgres.app ships both); it preloads
 TimescaleDB where it is installed beside them, and the time-series tests
