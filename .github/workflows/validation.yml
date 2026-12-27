@@ -136,6 +136,10 @@ jobs:
           retention-days: 30
 
   tests:
+    # release-please's own pull request changes only versions and notes, and
+    # is rewritten at every merge to `main`: until it is queued, when every
+    # job runs, `lint`, `docs` and `release` are what it can break.
+    if: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Each group on a runner of its own. A failure leaves the other running,
@@ -246,6 +250,10 @@ jobs:
   # and 5 min 41 s in two runs). Route tests on workerd (chunk 8.2e) run
   # in the `wasm32` job, which the 12 minutes couldn't hold.
   compiled:
+    # release-please's own pull request changes only versions and notes, and
+    # is rewritten at every merge to `main`: until it is queued, when every
+    # job runs, `lint`, `docs` and `release` are what it can break.
+    if: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     # `compiled` is the differential run and a deployable; `deployables` the
     # golden todo's native cases and a released `jadpo` building outside the
@@ -342,6 +350,10 @@ jobs:
         run: rm -rf target/tmp
 
   wasm32:
+    # release-please's own pull request changes only versions and notes, and
+    # is rewritten at every merge to `main`: until it is queued, when every
+    # job runs, `lint`, `docs` and `release` are what it can break.
+    if: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     # The Workers deployable's test serves teaching example 23 under
@@ -452,8 +464,13 @@ jobs:
       - name: Every job passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          # Only the jobs release-please's own pull request leaves to the
+          # merge queue may be skipped, and only on it.
+          RELEASE_PULL_REQUEST: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           echo "lint, docs, tests, compiled, wasm32, release: $RESULTS"
-          for result in $RESULTS; do
-            [ "$result" = success ] || exit 1
-          done
+          expected='success success success success success success'
+          if [ "$RELEASE_PULL_REQUEST" = true ]; then
+            expected='success success skipped skipped skipped success'
+          fi
+          [ "$RESULTS" = "$expected" ]
