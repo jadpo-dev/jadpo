@@ -7967,6 +7967,11 @@ placeholders and its query string are all read from its input. An
 `Password` is refused where it is given to one, with the same rule
 ([Types](11-integrations.md#types)).
 
+A `Matter.SetupCode` lets whoever holds it pair the device and control it,
+so it is refused in the same places, as
+[`type.setup_code_sent_to_provider`](../errors/type.setup_code_sent_to_provider.md),
+and no `decline` allows it.
+
 ```jadpo check project=e-password-to-provider-area file=app.jadpo hidden
 application {
     connections: {
@@ -14520,3 +14525,4 @@ examples are checked as loose files.
 - [`type.password_hash_exposed`](../errors/type.password_hash_exposed.md)
 - [`type.secret_exposed`](../errors/type.secret_exposed.md)
 - [`type.password_sent_to_provider`](../errors/type.password_sent_to_provider.md)
+- [`type.setup_code_sent_to_provider`](../errors/type.setup_code_sent_to_provider.md)

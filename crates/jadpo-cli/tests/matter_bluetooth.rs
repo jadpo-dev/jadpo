@@ -132,7 +132,7 @@ fn refused(root: &Path, url: &str) -> String {
 
 #[test]
 fn a_wifi_setting_no_network_has_stops_the_start_and_is_never_shown() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let server = jadpo_test::database::server().expect("a PostgreSQL server");
@@ -164,7 +164,7 @@ fn a_wifi_setting_no_network_has_stops_the_start_and_is_never_shown() {
 /// reads; with one, a network it doesn't know is never made up.
 #[test]
 fn the_wifi_settings_are_wanted_once_there_is_a_fabric() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let server = jadpo_test::database::server().expect("a PostgreSQL server");
@@ -188,7 +188,7 @@ fn the_wifi_settings_are_wanted_once_there_is_a_fabric() {
 /// what is wrong is said without it.
 #[test]
 fn a_dataset_that_isnt_one_stops_the_start_and_is_never_shown() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let server = jadpo_test::database::server().expect("a PostgreSQL server");
@@ -209,7 +209,7 @@ fn a_dataset_that_isnt_one_stops_the_start_and_is_never_shown() {
 /// up once there is one.
 #[test]
 fn the_dataset_is_wanted_once_there_is_a_fabric() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let server = jadpo_test::database::server().expect("a PostgreSQL server");

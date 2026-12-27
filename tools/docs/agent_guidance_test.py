@@ -85,7 +85,7 @@ class BuilderHistory(unittest.TestCase):
     """A reference page says what is true now, and nothing of how it was
     built. "chunk" in everyday use is reworded on the page, not allowed."""
 
-    ROADMAP = '- [x] **B13 Thresholds**: here.\n- [ ] **8.4c A review** `opus`: soon.\n- [x] **S3 Files**: there.\n- [x] **9.3 Speed**: here.\n'
+    ROADMAP = '- [ ] **B14 Thresholds** `opus`: next.\n- [ ] **8.4c A review** `opus`: soon.\n- [ ] **S3 Files** `opus`: later.\n- [ ] **9.3 Speed** `opus`: later.\n'
 
     def found(self, text, name='docs/language/08-identity.md'):
         with tempfile.TemporaryDirectory() as tmp:
@@ -104,6 +104,7 @@ class BuilderHistory(unittest.TestCase):
                            ('[The roadmap](../roadmap.md) says when.\n', 'roadmap'),
                            ('It is on [the plan](../roadmap.md).\n', 'roadmap'),
                            ('See the roadmap.\n', 'roadmap'),
+                           ('This comes in B14.\n', 'B14'),
                            ('This came in B13.\n', 'B13'),
                            ('See 8.4c for it.\n', '8.4c')):
             found = self.found(text)

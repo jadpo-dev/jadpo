@@ -139,7 +139,7 @@ fn project(name: &str) -> PathBuf {
 
 #[test]
 fn route_tests_pass_with_a_get_running_actions() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("tests");
@@ -162,7 +162,7 @@ fn embedding(usage: u32) -> String {
 
 #[test]
 fn a_get_reads_around_a_model_s_call_and_its_budget_is_counted_beside_it() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let model = FakeProvider::start();
@@ -180,7 +180,7 @@ fn a_get_reads_around_a_model_s_call_and_its_budget_is_counted_beside_it() {
     assert_eq!(answered.status, 200, "{answered:?}");
     assert_eq!(
         answered.json(),
-        serde_json::json!({"before": "0", "after": "0", "meaning": [0.5, 0.25, 0.125]})
+        serde_json::json!({"before": 0, "after": 0, "meaning": [0.5, 0.25, 0.125]})
     );
     // Asked once, under no key: a `GET` keeps none.
     let sent = model.requests();
@@ -240,7 +240,7 @@ fn a_get_reads_around_a_model_s_call_and_its_budget_is_counted_beside_it() {
 
 #[test]
 fn postgresql_refuses_a_write_in_a_read_only_transaction() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let server = jadpo_test::database::server().expect("a PostgreSQL server");

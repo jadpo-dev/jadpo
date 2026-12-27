@@ -213,7 +213,7 @@ Use it for the code a person types or scans to pair a device, and pass it straig
 Matter.SetupCode("3497-011-2332")
 ```
 
-- It is never stored, logged, put in an event or shown.
+- It is never stored, logged, put in an event, sent to a provider or shown.
 
 # ApiKey
 

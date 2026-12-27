@@ -290,7 +290,7 @@ impl Another {
 /// each heard by the app on `jadpo dev`.
 #[test]
 fn the_rigs_devices_report_as_events() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let Some(url) = timescale_database("matter-reports") else {
@@ -561,7 +561,7 @@ fn the_rigs_devices_report_as_events() {
 /// that changes nothing.
 #[test]
 fn a_simulated_device_on_jadpo_dev_reports_what_its_commands_change() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let Some(url) = timescale_database("matter-simulated") else {

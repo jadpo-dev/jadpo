@@ -8,7 +8,8 @@
 //! `!=` on one, and passing one to any standard operation but the one made
 //! to take it. A `Password` is also refused where it goes out on a
 //! provider's operation, `type.password_sent_to_provider`, a security rule
-//! a person signs off; routes take a secret only in a request's body, or
+//! a person signs off, and so is a `Matter.SetupCode`,
+//! `type.setup_code_sent_to_provider`; routes take a secret only in a request's body, or
 //! a token in a header (`route.secret_outside_body`); and a webhook's
 //! reply is refused one as a response is (decided 2026-11-08).
 
@@ -72,14 +73,17 @@ pub(crate) fn held_secret(
     held_matching(table, ty, seen, &|_| true)
 }
 
-/// Whether a value of `ty` is or holds a `Password`, as [`held_secret`]
-/// finds a secret: an object may hold a key before it holds a password,
-/// so this isn't its first answer.
-pub(crate) fn holds_password(table: &dyn TypeView, ty: &Ty) -> bool {
-    held_matching(table, ty, &mut Vec::new(), &|secret| {
-        secret == security::PASSWORD
-    })
-    .is_some()
+/// The secret values that don't go out on a provider's operation (area
+/// 19, "Where a secret can go"). The others are made for a machine to hand
+/// on.
+pub(crate) const KEPT_FROM_PROVIDERS: [&str; 2] = [security::PASSWORD, security::MATTER_SETUP_CODE];
+
+/// Whether a value of `ty` is or holds a `kept`, one of
+/// [`KEPT_FROM_PROVIDERS`], as [`held_secret`] finds a secret: an object
+/// may hold a key before it holds a password, so this isn't its first
+/// answer.
+pub(crate) fn holds(table: &dyn TypeView, ty: &Ty, kept: &str) -> bool {
+    held_matching(table, ty, &mut Vec::new(), &|secret| secret == kept).is_some()
 }
 
 /// The first secret value a value of `ty` is or holds that `wanted`
@@ -312,10 +316,18 @@ pub(crate) fn outside_the_body(name: &str, secret: &str, from: &str, span: Span)
     .next(next)
 }
 
-/// A `Password` going out on what `written` calls, whose input `input`
-/// holds it: refused unless a person signs it off (area 19, "Where a
-/// secret can go"; decided 2026-11-08).
-pub(crate) fn sent_to_provider(written: &str, input: &str, span: Span) -> Diagnostic {
+/// `kept`, one of [`KEPT_FROM_PROVIDERS`], going out on what `written`
+/// calls, whose input `input` holds it: a `Password` refused unless a
+/// person signs it off, a `Matter.SetupCode` refused (area 19, "Where a
+/// secret can go"; decided 2026-11-08 and 2026-12-27).
+pub(crate) fn sent_to_provider(written: &str, input: &str, kept: &str, span: Span) -> Diagnostic {
+    if kept == security::MATTER_SETUP_CODE {
+        return setup_code_sent(
+            format!("`{written}` sends a `Matter.SetupCode` to a provider"),
+            format!("`{input}` holds a `Matter.SetupCode`."),
+            span,
+        );
+    }
     Diagnostic::new(
         &rule::TYPE_PASSWORD_SENT_TO_PROVIDER,
         format!("`{written}` sends a `Password` to a provider"),
@@ -330,11 +342,33 @@ pub(crate) fn sent_to_provider(written: &str, input: &str, span: Span) -> Diagno
     )
 }
 
-/// A `Password` going out in an `AnyObject` (areas 2 and 11, "Types"):
-/// `object`, the app's object type given there, holds it, which the
-/// package's input doesn't declare, so it is refused where it is given
-/// rather than at the call.
-pub(crate) fn sent_in_any_object(object: &str, span: Span) -> Diagnostic {
+fn setup_code_sent(message: String, holds: String, span: Span) -> Diagnostic {
+    Diagnostic::new(&rule::TYPE_SETUP_CODE_SENT_TO_PROVIDER, message)
+        .at(span, "a pairing code, sent out")
+        .reason(format!(
+            "{holds} Anyone holding a device's pairing code can pair the device and control it, so the code goes no further than `pair`; sent to a provider, it is in the hands of a system you don't run, and of whatever that system logs or keeps."
+        ))
+        .next(
+            "Leave the code out of what is sent, and pair the device with `pair` on your Matter connection",
+        )
+}
+
+/// `kept`, one of [`KEPT_FROM_PROVIDERS`], going out in an `AnyObject`
+/// (areas 2 and 11, "Types"): `object`, the app's object type given there,
+/// holds it, which the package's input doesn't declare, so it is refused
+/// where it is given rather than at the call.
+pub(crate) fn sent_in_any_object(object: &str, kept: &str, span: Span) -> Diagnostic {
+    if kept == security::MATTER_SETUP_CODE {
+        return setup_code_sent(
+            format!(
+                "`{object}` holds a `Matter.SetupCode`, which an `AnyObject` sends to a provider"
+            ),
+            format!(
+                "An `AnyObject` sends the whole `{object}` as its JSON, and it holds a `Matter.SetupCode`."
+            ),
+            span,
+        );
+    }
     Diagnostic::new(
         &rule::TYPE_PASSWORD_SENT_TO_PROVIDER,
         format!("`{object}` holds a `Password`, which an `AnyObject` sends to a provider"),
