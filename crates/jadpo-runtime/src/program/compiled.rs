@@ -903,6 +903,8 @@ fn refused(cx: &mut Ctx<'_>, refused: Refused, at: u32) -> Stop {
         Refused::Fault(fault) => value_fault(cx, fault, at),
         Refused::Defect(what) => defect(cx, &what, at),
         Refused::TooDeep => Stop::Fault(cx.fault(FaultKind::RecursionLimit, at)),
+        Refused::Store(effects::Stopped::Failed(failure)) => Stop::Failed(failure),
+        Refused::Store(effects::Stopped::Fault(fault)) => Stop::Fault(fault),
     }
 }
 
@@ -1008,7 +1010,7 @@ pub fn aside<'a, 'p: 'a>(
     at: u32,
 ) -> LocalFuture<'a, Ran> {
     crate::boxed(move || async move {
-        match effects::aside(cx, op, values).await {
+        match effects::aside(cx, op, values, at).await {
             Ok(value) => Ok(value),
             Err(why) => Err(refused(cx, why, at)),
         }

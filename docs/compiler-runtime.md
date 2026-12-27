@@ -5302,8 +5302,11 @@ runs the work on tokio's blocking pool, at most one a core at once for the
 whole process, which bounds its memory at 19 MiB a core for the release's
 hashes; the rest wait in order without a thread. A request that runs out of
 time while its password waits gives its place up, and one already running
-finishes and keeps its place until then. An action's transaction stays open
-while it waits, as it does for any work of its own. Every other host runs
+finishes and keeps its place until then. `effects::aside` first closes what
+the action has only read (`Ctx::close_snapshot`, as before an outside call;
+chunk 9.2b), so a sign-in waiting its turn holds no database connection. A
+transaction that has written stays open, as does a batch's page, which its
+run opened to write. Every other host runs
 the work where it is: a Worker's isolate has one thread. So does an inline
 function, a policy or anything else that can't wait, natively too.
 
@@ -5312,7 +5315,7 @@ function, a policy or anything else that can't wait, natively too.
 | HTTP | Router from the route table, input decoding, body limit, deadline, health, idempotency keys, failure envelope, `request_id` | fetch event |
 | Identity | Sessions, CSRF, API tokens, service keys, OIDC sign-in, revocation delay | same |
 | Policy | Principal, tenancy and memberships; predicates arrive compiled in the plan's SQL and the runtime binds the caller | same |
-| Transactions | Read committed or repeatable read by what the action does, a snapshot closed before each outside call and row versions checked after it, a batch's item that calls a batch of its own, rerun within the budget | same |
+| Transactions | Read committed or repeatable read by what the action does, a snapshot closed before each outside call or password and row versions checked after it, a batch's item that calls a batch of its own, rerun within the budget | same |
 | Idempotency | A key claimed in one statement before the action; its response stored in the action's transaction, or in one statement for a failure | same |
 | Outbox | Delivery, retries, dead letters and a circuit breaker, run by the runner after the response, natively as a task on the worker's thread | `waitUntil` after the response, what one invocation leaves handed on to a fresh one, swept by the minute tick |
 | Scheduler | Due times in the schedule's state row from its first tick, leases, run records; native timer, and tick adapters | Cloudflare cron |
