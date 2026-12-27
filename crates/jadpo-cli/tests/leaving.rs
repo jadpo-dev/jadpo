@@ -204,7 +204,7 @@ fn the_golden_todos_migrations_are_plain_postgresql_psql_applies() {
     assert_eq!(machinery(&address), before);
 }
 
-const CHORES: &[(&str, &str)] = &[
+pub(crate) const CHORES: &[(&str, &str)] = &[
     (
         "app.jadpo",
         r#"application {

@@ -58,7 +58,7 @@ use std::rc::Rc;
 use jadpo_drivers::factory::{Drivers, Supplies, Unbuilt};
 use jadpo_runtime::compiled::Program;
 use jadpo_runtime::config::HostVariables;
-use jadpo_runtime::deployable::{Log, Logged, Then, compare_stores, waiting};
+use jadpo_runtime::deployable::{Log, Logged, Then, ahead, compare_stores, waiting};
 use jadpo_runtime::http::address::Target;
 use jadpo_runtime::http::{self, BODY_LIMIT, Request, Response, Worker};
 use jadpo_runtime::runner;
@@ -428,6 +428,9 @@ async fn stores_current(deployable: &Deployable, host: &WorkersHost, log: &Log) 
         Then::NextRequest,
     )
     .await;
+    for (store, later) in &stores.ahead {
+        ahead(log, store, later);
+    }
     for store in &stores.unreachable {
         waiting(log, store, Then::NextRequest);
     }

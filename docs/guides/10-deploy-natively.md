@@ -310,8 +310,12 @@ Behind a proxy every request comes from the proxy's address, so say how to
 find the client's, or they all share one rate limit
 ([Count clients behind a proxy](14-limit-how-often-a-route-is-called.md#count-clients-behind-a-proxy)).
 
-To release a new version, apply its migrations, replace
-`/opt/books/app` and run `sudo systemctl restart books`.
+To release a new version, keep the old program beside it, apply the new
+one's migrations, replace `/opt/books/app` and run `sudo systemctl restart
+books`. If the new version turns out wrong, put the old program back and
+restart: it starts unless `jadpo migrate apply` said a build made before a
+migration won't
+([Going back to the build before](../language/05-data.md#going-back-to-the-build-before)).
 
 ## Give the database enough connections
 

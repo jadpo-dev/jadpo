@@ -4539,9 +4539,11 @@ connection names no `url:` stops the start, since only `jadpo dev` and
 `jadpo test` give one an address of their own.
 
 Each database the project keeps migrations in is compared with the
-migrations the build holds. A migration not applied, or one applied that
-the build doesn't have or that changed since, stops the start
-([Migrations](05-data.md#migrations)). A database it can't reach yet is
+migrations the build holds. A migration not applied, or one that changed
+since, stops the start ([Migrations](05-data.md#migrations)). So does a
+later one the build doesn't have, unless it only added what an older build
+can leave alone
+([Going back to the build before](05-data.md#going-back-to-the-build-before)). A database it can't reach yet is
 waited for, trying again after 1 second and doubling to 10, since a
 database that is down isn't a configuration error.
 
@@ -4609,6 +4611,8 @@ with the stamp's fields (`build`, `commit`, `modified`, `compiler`,
 - `runtime.waiting`, while a database can't be reached;
 - `matter.border_router_opened`, with the name of the network interface it
   brought up as a Thread network's border router (`interface`);
+- `runtime.store_ahead`, when a database applied later migrations that the
+  build can start after, with the store and their names (`migrations`);
 - `runtime.erasures_replayed`, with how many entries the erasure log holds and
   how many times the replay found someone still there, only when it did;
 - `telemetry.unsent_in_memory`, when the folder its telemetry would wait
@@ -5149,8 +5153,9 @@ is its D1 binding's database.
 
 Until each database the project keeps migrations in has been compared
 with the build's migrations and found current, each request compares them
-first. A migration not applied, or one applied that the build doesn't have
-or that changed since, is logged as `runtime.startup_failed` and the
+first. A migration not applied, one that changed since, or one the build
+doesn't have that [an older build can't start
+after](05-data.md#going-back-to-the-build-before), is logged as `runtime.startup_failed` and the
 request answered `503`. A database it can't reach yet is logged as
 `runtime.waiting` and answered the same. So a migration applied after the
 Worker is deployed is picked up by its next request, with no restart. Once
@@ -5247,6 +5252,7 @@ Cloudflare hands again each one not acknowledged.
 It logs one JSON object a line on the console, which Workers Logs and
 `wrangler tail` read, with the same events and stamp fields as a native
 binary's: `runtime.startup_failed`, `runtime.waiting`,
+`runtime.store_ahead`,
 `runtime.erasures_replayed`, `runtime.started`,
 `runtime.ticked` after each tick of its cron, `operation.failed` for a
 fault behind a 500 with its `.jadpo` frames, `failure.rejected`,

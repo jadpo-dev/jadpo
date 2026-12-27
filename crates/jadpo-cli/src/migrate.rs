@@ -2031,6 +2031,9 @@ fn apply(call: &Call) -> Reply {
     // on the thread that runs it, with the stack its recursion needs.
     let applying = store.clone();
     let named = url.named(&store);
+    let safe = jadpo_check::data::older::older_builds_start(&loaded.db, loaded.project, &store);
+    let marking = safe.clone();
+    let count = migrations.len();
     let ran = jadpo_interp::on_large_stack(move || {
         let program = prepared.map(jadpo_interp::Program::new);
         with_backfills(program.as_ref(), |backfills| {
@@ -2048,8 +2051,11 @@ fn apply(call: &Call) -> Reply {
                             std::ops::ControlFlow::Continue(())
                         },
                     )
-                    .await;
-                    ran.map(|ran| (ran, filled))
+                    .await?;
+                    // Which of them the build before can start after, now
+                    // that all are applied.
+                    jadpo_runtime::mark_older_builds(database, &migrations, &marking).await?;
+                    Ok((ran, filled))
                 })
             })
         })
@@ -2057,7 +2063,11 @@ fn apply(call: &Call) -> Reply {
     match ran {
         Ok(Ok(Ok((ran, filled)))) => {
             let removes = removed::removed_by(&loaded.db, loaded.project, &store);
-            applied(&store, &named, &ran, &filled, &removes)
+            // A build before the first migration had no database to start
+            // against, so only a later one has an older build to refuse.
+            let first = ran.len() == count;
+            let refuses = |name: &String| !first && !safe.contains(name);
+            applied(&store, &named, &ran, &filled, &removes, &refuses)
         }
         // The latest migration's backfill can't run while the code doesn't
         // check: its errors are what to fix.
@@ -2209,6 +2219,7 @@ fn applied(
     ran: &[String],
     filled: &[Filled],
     removes: &BTreeMap<String, Vec<Removal>>,
+    refuses: &dyn Fn(&String) -> bool,
 ) -> Reply {
     let text = if ran.is_empty() {
         format!("{named} is up to date")
@@ -2255,6 +2266,12 @@ fn applied(
                 removal_word(removal).to_string(),
             ));
         }
+        if refuses(name) {
+            lines.push((
+                "  going back".to_string(),
+                "a build made before it won't start".to_string(),
+            ));
+        }
     }
     let screen = Screen::new().with(Block::Status {
         outcome: Outcome::Success,
@@ -2285,6 +2302,10 @@ fn applied(
         Json::object([
             ("store", store.into()),
             ("applied", Json::array(ran.iter().map(String::as_str))),
+            (
+                "older_builds_refused",
+                Json::array(ran.iter().filter(|name| refuses(name)).map(String::as_str)),
+            ),
             ("backfills", Json::array(backfills)),
             (
                 "removed",

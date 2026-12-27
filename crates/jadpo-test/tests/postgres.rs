@@ -5,11 +5,13 @@
 //! them (the gate's quick profile); otherwise a machine with no server
 //! fails them, saying how to get one.
 
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use jadpo_host_native::{Postgres, Runtime, postgres};
 use jadpo_runtime::{
-    Database, MigrateError, Migration, SqlType, SqlValue, Standing, StoreError, migrate, standing,
+    Database, MigrateError, Migration, SqlType, SqlValue, Standing, StoreError, mark_older_builds,
+    migrate, standing, starting,
 };
 use jadpo_test::postgres::Server;
 
@@ -726,6 +728,83 @@ fn migrations_apply_once_in_order_and_refuse_a_changed_one() {
         };
         assert_eq!(migrate(&store, &changed).await, Err(refused.clone()));
         assert_eq!(standing(&store, &changed).await, Err(refused));
+    });
+}
+
+#[test]
+fn a_build_starts_after_later_migrations_only_when_each_is_marked() {
+    let Some((runtime, store)) = fresh("migrate_older") else {
+        return;
+    };
+    runtime.block_on(async {
+        let all = [
+            migration(
+                "20261014T1000_create_lists",
+                "d1",
+                "CREATE TABLE lists (id int4 PRIMARY KEY);",
+            ),
+            migration(
+                "20261014T1100_add_archived",
+                "d2",
+                "ALTER TABLE lists ADD COLUMN archived bool;",
+            ),
+            migration(
+                "20261014T1200_add_colour",
+                "d3",
+                "ALTER TABLE lists ADD COLUMN colour text;",
+            ),
+        ];
+        let safe = |names: &[usize]| -> BTreeSet<String> {
+            names.iter().map(|at| all[*at].name.clone()).collect()
+        };
+        let unknown = |at: usize| {
+            Err(MigrateError::Unknown {
+                name: all[at].name.clone(),
+            })
+        };
+        let later = |found: Result<(Standing, Vec<String>), MigrateError>| {
+            found.map(|(standing, later)| (standing.pending, later))
+        };
+        migrate(&store, &all).await.unwrap();
+        // Nothing is said until it is recorded.
+        assert_eq!(later(starting(&store, &all[..1]).await), unknown(1));
+        // One of the two isn't enough.
+        mark_older_builds(&store, &all, &safe(&[1])).await.unwrap();
+        assert_eq!(later(starting(&store, &all[..1]).await), unknown(2));
+        mark_older_builds(&store, &all, &safe(&[1, 2]))
+            .await
+            .unwrap();
+        assert_eq!(
+            later(starting(&store, &all[..1]).await),
+            Ok((vec![], vec![all[1].name.clone(), all[2].name.clone()]))
+        );
+        assert_eq!(later(starting(&store, &all).await), Ok((vec![], vec![])));
+        // Applying from older code stays refused.
+        assert!(migrate(&store, &all[..1]).await.is_err());
+        // A build that lacks one from between its own, as another branch's
+        // would, or that has one the store hasn't applied, isn't the one
+        // before.
+        let gap = [all[0].clone(), all[2].clone()];
+        assert_eq!(later(starting(&store, &gap).await), unknown(1));
+        let other = [
+            all[0].clone(),
+            migration("20261014T1050_other", "d4", "SELECT 1;"),
+        ];
+        assert!(starting(&store, &other).await.is_err());
+        // What no longer holds is taken back.
+        mark_older_builds(&store, &all, &safe(&[])).await.unwrap();
+        assert_eq!(later(starting(&store, &all[..1]).await), unknown(1));
+        // A table made before the mark existed says nothing, then is given it.
+        run(
+            &store,
+            "ALTER TABLE jadpo_migrations DROP COLUMN older_builds",
+        )
+        .await;
+        assert_eq!(later(starting(&store, &all[..1]).await), unknown(1));
+        mark_older_builds(&store, &all, &safe(&[1, 2]))
+            .await
+            .unwrap();
+        assert!(starting(&store, &all[..1]).await.is_ok());
     });
 }
 

@@ -26,6 +26,7 @@ mod kind;
 pub mod manifest;
 pub mod migration;
 mod node;
+pub mod older;
 pub mod paths;
 pub mod production;
 pub mod schema;

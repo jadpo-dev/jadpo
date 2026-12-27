@@ -2928,7 +2928,13 @@ reads it from the migration folders) and say where it stands, recording each in 
 store's `jadpo_migrations` table under the table's lock (a row lock, never
 an advisory one) and refusing a store that applied a migration the project
 doesn't have, one that changed since, or one out of order; `jadpo migrate
-apply` and the test database both run them. A snapshot's
+apply` and the test database both run them. After applying, `jadpo migrate
+apply` calls `mark_older_builds` with the migrations a build made before
+them can start after (`jadpo_check::data::older`, over
+`jadpo_graph::older`, which takes away what it knows to be safe and
+refuses unless the snapshot before is left exactly), and a deployable's
+`starting` reads them (`older_builds` in `jadpo_migrations`). A
+snapshot's
 column also records what its field allows beyond the column type
 (`Column::allows`: an enum's variants, the field's bounds, lengths and
 patterns), so allowing less is a migration whose `backfill:` decision
