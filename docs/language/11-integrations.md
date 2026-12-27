@@ -12209,7 +12209,9 @@ before it uses it.
 - **On the devices' network.** Jadpo finds devices by mDNS, on the local
   network, and reaches them over IPv6. In a container that needs the
   host's network, such as `network_mode: host`.
-- **Linux and macOS.** Bluetooth pairing needs Linux.
+- **Linux and macOS.** Pairing over Bluetooth needs BlueZ running on
+  Linux, and Apple's developer profile on a Mac
+  ([Pairing a new device](#pairing-a-new-device)).
 - **`/health/ready`** lists the connection under `integrations`, as
   `{"fabric": "held", "reachable": 2, "devices": 3}`: whether this server
   holds the fabric (`held`), waits for it (`standby`, and not ready) or
@@ -12375,8 +12377,8 @@ they name; any other command answers done. A restart starts them afresh.
 It needs a fabric `jadpo matter fabric new` made, as pairing does: the
 empty stand-in has none to add it to.
 
-Pairing over Bluetooth, sharing a device and Thread radios of Jadpo's own
-aren't built yet ([What is built](#what-is-built)).
+Sharing a device, `thread:` and Thread radios of Jadpo's own aren't built
+yet ([What is built](#what-is-built)).
 
 ## Pairing Matter devices
 <!-- topic: pairing-matter-devices -->
@@ -12497,7 +12499,7 @@ action add_device(pairing: DevicePairing) -> Matter.PairingId {
 
 | Reason | Means |
 |---|---|
-| `not_found` | No device with the code's discriminator answered on the network |
+| `not_found` | No device with the code's discriminator answered, on the network or, where it is searched, over Bluetooth |
 | `wrong_code` | A device answered, and the passcode didn't open a session |
 | `attestation` | It failed a check of [Attestation](#attestation): its certificates didn't verify against an authority Jadpo trusts, or its signature or its product's certification didn't |
 | `test_device` | Its certificates are a test authority's, and the connection doesn't allow test devices |
@@ -12516,32 +12518,105 @@ A device out of its box isn't on any network yet. Jadpo reaches it over
 Bluetooth, from the code on its label, and hands it your network's
 credentials before it pairs, as a phone does. The connection says which:
 
-```jadpo fragment
-// app.jadpo
-home: {
-    driver: Driver.matter
-    fabric: config.home_fabric
-    domains: [lighting]
-    wifi: {
-        ssid: config.home_wifi_name
-        password: config.home_wifi_password
+```jadpo check project=matter-wifi file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+            wifi: {
+                ssid: config.home_wifi_name
+                password: config.home_wifi_password
+            }
+        }
     }
-    thread: {
-        dataset: config.home_thread_dataset
+    events: {
+        store: main
+    }
+}
+```
+
+```jadpo check project=matter-wifi file=config.jadpo
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+    /// The name of the Wi-Fi network new devices join.
+    home_wifi_name: Text
+    /// Its password.
+    home_wifi_password: Text {
+        secret: true
+    }
+}
+```
+
+```jadpo check project=matter-wifi file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+/// A lamp, and the part of a Matter device that switches it.
+entity Lamp {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+
+    policy: {
+        read: [Access.authenticated]
+        update: [Access.authenticated]
     }
 }
 ```
 
 - **`wifi:`** gives the network's name, a `Text` setting, and its
-  password, a `secret: true` setting, for a device that joins Wi-Fi.
-- **`thread:`**'s `dataset:` reads a `Matter.ThreadDataset` setting, the
-  credentials of the Thread network a device joins
-  ([Thread networks](#thread-networks)). It is always secret.
+  password, a `secret: true` setting, for a device that joins Wi-Fi. Make
+  the name secret too if you'd rather it weren't seen.
+- **`thread:`**, beside it, takes a `dataset:` that reads a
+  `Matter.ThreadDataset` setting, the credentials of the Thread network a
+  device joins ([Thread networks](#thread-networks)). It is always secret.
+
+Both keys of `wifi:` are required, and each reads a setting, so neither is
+in your code (`connection.key_missing`, `connection.value_invalid`). A
+name longer than 32 bytes, or a password that isn't 8 to 64, stops the app
+as it starts, naming the setting and never its value.
 
 A device whose network the connection has no credentials for fails
-`no_network`. Bluetooth pairing needs Linux, through BlueZ: macOS keeps
-Matter's Bluetooth service for its own apps, so on a Mac a new device is
-set up in another app first, then shared.
+`no_network`, before it is given a certificate. One on Ethernet needs
+none.
+
+`jadpo matter pair` says how it found the device:
+
+```text
+$ jadpo matter pair --label "Desk lamp"
+jadpo matter pair · home · fabric 5A3C9E01D2F4B687
+✓ Pairing code  hidden
+✓ Found the device over Bluetooth, discriminator 15 (short)
+✓ Verified its attestation
+✓ Issued its certificate, node 0x0000000000000007
+✓ Gave it the Wi-Fi network
+✓ Read its 1 endpoint, dimmable_light
+
+✓ paired  Desk lamp · 4c1e77a0 · Example Lighting A19 in 31.2 s
+→ jadpo matter devices show 4c1e77a0  shows its endpoints and clusters
+```
+
+The machine running the app needs Bluetooth, within a few metres of the
+device:
+
+- **On Linux**, through BlueZ, the system's Bluetooth service. Some
+  systems let only the `bluetooth` group use it, so the user running the
+  app must be in it there, and a container needs the host's
+  `/run/dbus/system_bus_socket`. With `wifi:`, Jadpo turns on an adapter
+  that is off.
+- **On a Mac**, macOS keeps Matter's Bluetooth service for its own apps
+  unless Apple's "Bluetooth Central Matter Client Developer Mode" profile
+  is installed, which Apple offers to developers and which expires. The
+  terminal must be allowed Bluetooth too, in System Settings under Privacy
+  & Security. Without the profile, add the device to Apple Home and share
+  it from there.
+
+When Bluetooth can't be searched the network still is, and a pairing that
+finds nothing says why in the log and in `jadpo matter pair`.
 
 ### Removing a device
 
@@ -13145,9 +13220,11 @@ held. A reader adding a device doesn't need it.
 ### Pairing, step by step
 
 1. **Finding the device.** Jadpo browses `_matterc._udp` on mDNS for a
-   device advertising the code's discriminator, and, for a new device with
-   `wifi:` or `thread:`, scans Bluetooth for it at the same time. It tries
-   up to 16 devices with that discriminator.
+   device advertising the code's discriminator, and scans Bluetooth for it
+   at the same time: with `wifi:`, and without it on Linux when an adapter
+   is on, so that a device needing a network fails `no_network`. Devices on
+   the network are tried first, one device at a time, and up to 16 with
+   that discriminator.
 2. **Opening a session.** The code's passcode opens a PASE session, the
    password-based one Matter uses only for pairing. The device says how
    many rounds of key derivation the passcode takes, which Jadpo does only
@@ -13169,17 +13246,22 @@ held. A reader adding a device doesn't need it.
 6. **Its access list.** Jadpo writes its own fabric's entry, administer
    for Jadpo's node and nothing else. Entries are kept by fabric, so no
    other app's entry is read or changed.
-7. **Its network.** A device out of its box is given the Wi-Fi or Thread
-   credentials over the PASE session, and joins.
-8. **Its endpoints.** Over the PASE session still, Jadpo reads the
+7. **Its endpoints.** Over the PASE session still, Jadpo reads the
    device's basic information, its vendor, product, serial number and
    software version, and each endpoint's device types, clusters and
    features, and checks the record they make against `Matter.Device`.
+8. **Its network.** A device found over Bluetooth is given the Wi-Fi
+   credentials over the PASE session, and joins. The fail-safe is armed
+   again for as long as the device says joining takes, from 20 seconds to
+   60, and the 60 every pairing has. Many devices drop Bluetooth as they
+   join, so this is the last thing asked over it, and an answer lost there
+   ends nothing: the next step says whether it joined.
 9. **Its operational session.** Jadpo finds the device as
    `<compressed fabric id>-<node id>` under `_matter._tcp`, opens a CASE
    session with the device's new certificate, and sends
-   `CommissioningComplete`, which ends the fail-safe. It then sets the
-   connection's `label:` as your fabric's label on the device.
+   `CommissioningComplete`, which ends the fail-safe. A device that has
+   just joined is looked for until its fail-safe is about to pass. It then
+   sets the connection's `label:` as your fabric's label on the device.
 10. **Its record.** Jadpo commits the device's record and certificate and
     deletes the pairing's own record in one transaction, with
     `Matter.DeviceAdded`.
@@ -13872,11 +13954,10 @@ package's name, as its types are.
 | The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs | Partly built: publishing from a tag, confirming a release with a passkey, automatic release, installing and updating by name with the log's proofs, search by words and by meaning, the written account and the review of each release's diff, yanks and takedowns, urgent releases and advisories, compatibility runs against each Jadpo release, reporting a tag that moves, organisations with several members, successors and reports. Built in `jadpo`, for the registry to use: a verifier image for each pre-release, what `jadpo fix` would change in the verifier's answer, `GET log/signed-head` checked against the keys it holds, and an app's contract run sending `POST decode-failures` the shape of an answer a package can't decode, when the app opts in with `report_decode_failures: true`. Not built yet: compatibility runs against Jadpo's pre-releases, telling a publisher what `jadpo fix` would change, signed heads from jadpo.dev and the key it signs with held in `jadpo`, and keeping and showing an app's reports from its contract runs. Accounts are open to a short list of people for now; anyone can search and install. |
 | The WebSocket driver | Built: `Driver.websocket` connections, natively, receiving each text frame as an event and publishing events as frames, a package's public events among them in the device's spelling, with `private_network:`, `authority:` and `tls: false`, a bearer or Basic credential and `protocol:`, `expires_after:`, one server holding each socket by an advisory lock, and reconnecting with pings and jittered waits ([The WebSocket driver](#the-websocket-driver)). |
 | The MQTT driver | Built: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, a package's events among them in the device's spelling, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
-| The Matter connection and its fabric | Built: `Driver.matter` connections, natively, with `fabric:`, `label:`, `interface:`, `test_devices:` and their checks, at most one an app (`connection.matter_repeated`); `Matter.Fabric` settings made by `jadpo matter fabric new`, their certificates one chain, the root key kept apart; the device store in the events store; one server holding the fabric by a lock, a check of it unanswered counting as lost, a standby not ready taking it over within ten seconds, and a controller that stopped started again, on `jadpo dev` and a built native deployable alike; one deployable reaching the connection (`deployable.matter_shared`), a deployable's plan keeping it only when its routes, subscribers or schedules reach it, and the controller built only into a deployable whose plan keeps it, and a Workers deployable that reaches it refused (`deployable.target_unsupported`); the network report, `/health/ready`, the manifest's `one_server` and `jadpo dev`'s stand-in ([Matter devices](#matter-devices)). |
-| Finding Matter devices on several interfaces on Linux | Not built yet: with no `interface:`, the first eligible one is used. A Mac uses every one ([Matter devices](#matter-devices)). |
+| The Matter connection and its fabric | Built: `Driver.matter` connections, natively, with `fabric:`, `label:`, `interface:`, `test_devices:` and their checks, devices found on every eligible interface when `interface:` names none, at most one an app (`connection.matter_repeated`); `Matter.Fabric` settings made by `jadpo matter fabric new`, their certificates one chain, the root key kept apart; the device store in the events store; one server holding the fabric by a lock, a check of it unanswered counting as lost, a standby not ready taking it over within ten seconds, and a controller that stopped started again, on `jadpo dev` and a built native deployable alike; one deployable reaching the connection (`deployable.matter_shared`), a deployable's plan keeping it only when its routes, subscribers or schedules reach it, and the controller built only into a deployable whose plan keeps it, and a Workers deployable that reaches it refused (`deployable.target_unsupported`); the network report, `/health/ready`, the manifest's `one_server` and `jadpo dev`'s stand-in ([Matter devices](#matter-devices)). |
 | Pairing and removing a Matter device on the network | Built: `home.devices.pair`, `get`, `list` and `remove`, natively, and `jadpo matter pair`, `devices` and `remove`; pairing from a device's manual code or its QR code's text, a `Matter.SetupCode` never kept, logged or shown, one pairing at a time, each device's attestation checked as it pairs and kept as its `attestation`, Jadpo's own access-list entry, the fabric's label, its endpoints and basic information read into its `Matter.Device`; `Matter.DeviceAdded`, `Matter.PairingFailed` and `Matter.DeviceRemoved`; the `pairing` record and its clean-up once the fail-safe has passed, a pairing stopped by the server's stopping failed `interrupted`; removal with `forget:`, an interrupted one finished or put back, `left` only for a device that says so over an authenticated session, node ids never reused, even after a restore; `type.matter_endpoint_made`; and the route check for a device behind a border router, naming the host's settings; against the test rig's virtual devices, a light, a plug, a metering plug, a thermostat, a radiator valve and a temperature and humidity sensor ([Pairing Matter devices](#pairing-matter-devices)). |
 | Matter device attestation | Partly built: the controller's check of a device's certificate chain, its revocation, its signature of a fresh challenge and its product's certification against the trust store each release carries, run as each device pairs, each failure refused with its reason and the result kept as the device's `attestation`; the store's production half read from the CSA's ledger as a release step and its test half from the CSA's published test credentials, with the check that fails a release whose store is stale; test devices only with `test_devices: true`, and `PolicyChange.matter_test_devices` ([Attestation](#attestation), [The trust store](#the-trust-store)). Not built yet: a certified device's attestation checked against the production half with the device in hand. |
-| Pairing a new Matter device over Bluetooth | Not built yet: `wifi:`, finding a device out of its box over Bluetooth through BlueZ on Linux, and giving it the network's credentials before it pairs ([Pairing a new device](#pairing-a-new-device)). |
+| Pairing a new Matter device over Bluetooth | Partly built: `wifi:` and its checks; finding a device out of its box over Bluetooth, through BlueZ on Linux and CoreBluetooth on a Mac, at the same time as on the network; Matter's transport over Bluetooth; the Wi-Fi network given once the device is attested, and the device then found on it; `no_network` for one that needs a network the connection doesn't have; against the test rig's virtual device out of its box, over a stand-in for the radio and, on Linux, over the kernel's virtual Bluetooth controllers ([Pairing a new device](#pairing-a-new-device)). Not built yet: the same with a device in hand, on a Mac with Apple's profile. |
 | Sharing a Matter device, and a fabric's new intermediate key | Not built yet: `jadpo matter share`, opening a device's pairing window for another app, and `jadpo matter fabric rotate` ([Sharing a device, and its access](#sharing-a-device-and-its-access)). |
 | Matter commands, reads and writes | Built: each cluster's calls on the connection; the Matter failures; commands that set a value marked safe to repeat, and those that step one unkeyed; a delivery parked whenever such a one's outcome is lost; `timeout:` and `rate_limit:`; the command log, written before each command is sent and ended for one whose sender is gone, `audit:` and `Matter.CommandRecorded` ([Controlling Matter devices](#controlling-matter-devices)); `jadpo dev`'s development fabric and `jadpo matter simulate`, and a test's simulated fabric, `make.Matter.Device`, the connection's fake and `.requests` ([Matter in development and tests](#matter-in-development-and-tests)). |
 | Matter device reports | Built: a Matter connection in `receiving:`, its events and its keys checked (`receiving.invalid`); one subscription for each device covering the clusters `receiving:` lists, its descriptor and its basic information, `min_interval:`, held to, `max_interval:` and the device's own choice; values the specification doesn't allow left out; each change emitted as its cluster's `Changed` event in the transaction that keeps the state, its id from the device's data version; a subscription opened again with a new session, after a wait that doubles to a minute; reachability with `Matter.ReachabilityChanged`, `Matter.DeviceChanged`, and `Matter.DeviceRemoved` for a device that left by itself; and a simulated device's reports on `jadpo dev` ([What devices report](#what-devices-report), [Subscriptions](#subscriptions)). |

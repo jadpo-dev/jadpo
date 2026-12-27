@@ -40,6 +40,10 @@ pub struct MatterPlan {
     /// 11, "Test devices"). A plan written before it reads as `false`.
     #[serde(default)]
     pub test_devices: bool,
+    /// `wifi:`, the network a device paired over Bluetooth is given
+    /// (chunk MT8); a plan written before it reads as `None`.
+    #[serde(default)]
+    pub wifi: Option<MatterWifi>,
     /// The JSON codec a device's record, a `Matter.Device`, is read with
     /// (chunk MT3); `None` where the app names no Matter type.
     #[serde(default)]
@@ -68,6 +72,14 @@ pub struct MatterPlan {
     pub min_interval_ms: u64,
     #[serde(default = "default_max_interval")]
     pub max_interval_ms: u64,
+}
+
+/// `wifi: { ssid: password: }`: the numbers of the settings holding the
+/// network's name and its password, which is secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatterWifi {
+    pub ssid: u32,
+    pub password: u32,
 }
 
 fn default_timeout() -> u64 {
@@ -145,6 +157,8 @@ impl MatterPlan {
         [
             Some(self.fabric),
             self.interface.as_ref().and_then(Said::setting),
+            self.wifi.as_ref().map(|wifi| wifi.ssid),
+            self.wifi.as_ref().map(|wifi| wifi.password),
         ]
         .into_iter()
         .flatten()

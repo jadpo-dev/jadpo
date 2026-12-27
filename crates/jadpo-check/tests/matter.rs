@@ -11,7 +11,7 @@ use crate::support;
 
 use jadpo_db::Layout;
 
-const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n    other_fabric: Matter.Fabric\n    home_interface: Text\n    home_url: Url\n}\n";
+const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n    other_fabric: Matter.Fabric\n    home_interface: Text\n    home_url: Url\n    /// The Wi-Fi network new devices join.\n    home_wifi_name: Text\n    home_wifi_password: Text { secret: true }\n}\n";
 
 const LAMP: &str = "/// A lamp.\nentity Lamp {\n    id: Uuid\n    on: Bool\n\n    policy: {\n        read: [Access.authenticated]\n    }\n}\n";
 
@@ -104,18 +104,85 @@ fn a_matter_connections_settings_are_checked() {
 
 #[test]
 fn the_keys_later_chunks_build_are_not_built_yet() {
-    for key in [
-        "wifi: config.home_interface",
-        "thread: config.home_interface",
-    ] {
-        let word = key.split(':').next().unwrap_or_default();
-        let home = format!("{HOME}            {key}\n");
-        assert_eq!(
-            problems(&home),
-            [format!(
-                "app.jadpo toolchain.not_built_yet: A Matter connection's `{word}:` isn't built yet"
-            )],
-            "{key}"
+    let home = format!("{HOME}            thread: config.home_interface\n");
+    assert_eq!(
+        problems(&home),
+        ["app.jadpo toolchain.not_built_yet: A Matter connection's `thread:` isn't built yet"]
+    );
+}
+
+/// `wifi:` gives the network a new device joins (area 11, "Pairing a new
+/// device"; chunk MT8): its name, a `Text` setting, and its password, a
+/// `secret: true` setting, neither ever written in source.
+#[test]
+fn wifi_gives_a_networks_name_and_its_secret_password() {
+    let wifi = |ssid: &str, password: &str| {
+        format!(
+            "{HOME}            wifi: {{\n{ssid}{password}            }}\n",
+            ssid = line("ssid", ssid),
+            password = line("password", password),
+        )
+    };
+    fn line(key: &str, value: &str) -> String {
+        match value {
+            "" => String::new(),
+            value => format!("                {key}: {value}\n"),
+        }
+    }
+    let (name, password) = ("config.home_wifi_name", "config.home_wifi_password");
+    assert_eq!(problems(&wifi(name, password)), Vec::<String>::new());
+    // The name may be secret too.
+    assert_eq!(problems(&wifi(password, password)), Vec::<String>::new());
+
+    let refused = [
+        (
+            wifi("\"a network\"", password),
+            "app.jadpo connection.value_invalid: `home`'s `wifi:` reads its `ssid:` from a setting",
+        ),
+        (
+            wifi("config.home_url", password),
+            "app.jadpo connection.value_invalid: `home`'s `wifi:` needs a `Text` setting for its `ssid:`",
+        ),
+        (
+            wifi(name, "\"written in source\""),
+            "app.jadpo connection.value_invalid: `home`'s `wifi:` reads its `password:` from a setting",
+        ),
+        (
+            wifi(name, name),
+            "app.jadpo connection.value_invalid: `home`'s `wifi:` needs a secret setting for its `password:`",
+        ),
+        (
+            wifi(name, "config.home_fabric"),
+            "app.jadpo connection.value_invalid: `home`'s `wifi:` needs a `Text` setting for its `password:`",
+        ),
+        (
+            wifi("", password),
+            "app.jadpo connection.key_missing: `home`'s `wifi:` doesn't say its network's name",
+        ),
+        (
+            wifi(name, ""),
+            "app.jadpo connection.key_missing: `home`'s `wifi:` doesn't say its network's password",
+        ),
+        (
+            wifi(name, password).replace("ssid:", "name:"),
+            "app.jadpo connection.key_invalid: `home`'s `wifi:` takes no `name:`",
+        ),
+        (
+            format!("{HOME}            wifi: config.home_wifi_password\n"),
+            "app.jadpo connection.value_invalid: `home`'s `wifi:` holds no block",
+        ),
+    ];
+    for (home, expected) in refused {
+        let found = problems(&home);
+        assert!(
+            found.contains(&expected.to_string()),
+            "{expected}\n{found:#?}\n{home}"
+        );
+        assert!(
+            !found
+                .iter()
+                .any(|problem| problem.contains("written in source")),
+            "{found:#?}"
         );
     }
 }

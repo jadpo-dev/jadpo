@@ -413,6 +413,8 @@ keeps it on the server:
 - a connection's `url:`;
 - an integration's `credential:`, and its webhook `secret:`
   ([Connecting in `app.jadpo`](11-integrations.md#connecting-in-appjadpo));
+- a Matter connection's `fabric:` and its `wifi:`
+  ([Keys and secrets](11-integrations.md#keys-and-secrets));
 - an authentication `signing_key:`
   ([The application and revocation](08-identity.md#the-application-and-revocation));
 - the application's `field_encryption_key:`

@@ -14,6 +14,11 @@
 //!   store refuses, changes nothing when the same report comes again, and
 //!   always makes an event the app's subscribers read.
 //!
+//! And what anything nearby may send over Bluetooth before it has proved
+//! that it is a device (area 11, "Pairing a new device"): an advertisement
+//! names a discriminator of twelve bits or nothing, and what comes over a
+//! connection makes messages no longer than Matter's, or ends it.
+//!
 //! An input's first byte picks what is read ([`run`]); the rest is pieces,
 //! each its length in two bytes, most significant first, then its bytes.
 
@@ -32,7 +37,8 @@ const INVOKED: u8 = 2;
 const WRITTEN: u8 = 3;
 const READ: u8 = 4;
 const VALUE: u8 = 5;
-const MODES: u8 = 6;
+const NEARBY: u8 = 6;
+const MODES: u8 = 7;
 
 /// How deep a value read may nest.
 const DEEPEST: usize = 16;
@@ -193,6 +199,16 @@ pub fn run(data: &[u8]) {
                 for cluster in model::model::CLUSTERS {
                     // A state the app reads, or none it could.
                     let _ = jadpo_runtime::commands::state(cluster, &attributes);
+                }
+            }
+        }
+        NEARBY => {
+            if let Some((advertised, said)) = pieces.split_first() {
+                if let Some(discriminator) = controller::advertised(advertised) {
+                    assert!(discriminator <= 0xFFF, "{discriminator}");
+                }
+                for length in controller::nearby(said) {
+                    assert!((1..=controller::MESSAGE).contains(&length), "{length}");
                 }
             }
         }
@@ -424,7 +440,8 @@ fn tlv(element: &Element) -> Tlv {
 
 /// Seed inputs: what a device says it is; each cluster's attributes as a
 /// device starts with them, reported and read; answers to a command and a
-/// write; and values of each kind.
+/// write; values of each kind; and a new device's advertisement with what
+/// it says over Bluetooth.
 pub fn seeds() -> Vec<Vec<u8>> {
     let list = |numbers: &[u64]| Tlv::List(numbers.iter().map(|n| Tlv::Unsigned(*n)).collect());
     let mut servers: Vec<u64> = vec![0x1D];
@@ -499,6 +516,13 @@ pub fn seeds() -> Vec<Vec<u8>> {
     ] {
         let bytes = controller::bytes(&value).expect("a value's bytes");
         out.push(input(VALUE, &[bytes]));
+    }
+    for messages in [vec![vec![7; 40]], vec![vec![1; 400], vec![2; 3]]] {
+        let mut pieces = vec![vec![0, 0x01, 0x0F, 0xF1, 0xFF, 0x01, 0x80, 0]];
+        let frames = controller::nearby_frames(&messages);
+        assert!(!frames.is_empty(), "a device's messages have frames");
+        pieces.extend(frames);
+        out.push(input(NEARBY, &pieces));
     }
     out
 }

@@ -1,0 +1,272 @@
+//! Pairing a Matter device out of its box (area 11, "Pairing a new
+//! device"; chunk MT8): the app's `wifi:` as `jadpo dev` starts, and the
+//! device itself over real Bluetooth, BlueZ to BlueZ.
+//!
+//! The two tests that need Bluetooth are ignored by name, not passed,
+//! where they can't run: they want Linux with BlueZ running and two
+//! Bluetooth controllers, the app's `hci0` and the device's `hci1`, both
+//! on. The kernel makes such a pair with no hardware, here on Ubuntu
+//! 24.04, whose packages `linux-modules-extra-$(uname -r)`, `bluez` and
+//! `bluez-test-tools` have what it takes:
+//!
+//! ```text
+//! sudo modprobe hci_vhci
+//! sudo btvirt -l2 &
+//! sudo btmgmt --index 0 power on
+//! sudo btmgmt --index 1 power on
+//! cargo test -p jadpo-cli --test integration matter_bluetooth -- --ignored --test-threads=1
+//! ```
+//!
+//! Run without them they fail, saying what is missing. What a pairing does
+//! step by step is tested on every machine, over a stand-in for the radio,
+//! by jadpo-matter's `tests/bluetooth.rs`.
+
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use jadpo_cli::Session;
+use jadpo_cli::dev::{DevArgs, serve_to};
+use jadpo_term::{ColorChoice, Environment};
+use serde_json::json;
+
+use crate::matter_devices::{
+    APP, CONFIG, Device, environment, events, holding, jadpo, of_pairing, pair, project, write,
+};
+
+/// The network the tests' app gives, which exists nowhere.
+const NAME: &str = "Example network";
+const PASSWORD: &str = "an example password";
+
+/// The Bluetooth controller the device advertises on, the app's being `hci0`.
+const DEVICE_ADAPTER: &str = "hci1";
+
+/// The Matter project with `wifi:`, a fabric made for it when `fabric`.
+fn with_wifi(name: &str, fabric: bool) -> PathBuf {
+    let root = project(name, fabric);
+    let app = APP.replace(
+        "            label: \"Jadpo tests\"\n",
+        "            label: \"Jadpo tests\"\n            wifi: {\n                ssid: config.wifi_name\n                password: config.wifi_password\n            }\n",
+    );
+    assert_ne!(app, APP);
+    write(&root, "app.jadpo", &app);
+    let config = CONFIG.replace(
+        "    home_fabric: Matter.Fabric\n",
+        "    home_fabric: Matter.Fabric\n    /// The network new devices join.\n    wifi_name: Text\n    /// Its password.\n    wifi_password: Text {\n        secret: true\n    }\n",
+    );
+    assert_ne!(config, CONFIG);
+    write(&root, "config.jadpo", &config);
+    root
+}
+
+/// Adds `lines` to the project's `.env.local`.
+fn set(root: &Path, lines: &str) {
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join(".env.local"))
+        .expect(".env.local");
+    file.write_all(lines.as_bytes()).expect("written");
+}
+
+/// What `jadpo dev` says when it doesn't start.
+fn refused(root: &Path, url: &str) -> String {
+    let args = DevArgs {
+        cwd: root.to_path_buf(),
+        port: 0,
+        url: Some(url.to_string()),
+        no_run: false,
+        json: false,
+        choice: ColorChoice::Never,
+        fake: Vec::new(),
+        sandbox: Vec::new(),
+        export_telemetry: false,
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    // Stopped at once should it start, so a start is a failure and not a
+    // test that never ends.
+    let code = serve_to(&args, &Environment::empty(), &mut out, &mut err, &|| true);
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&err)
+    );
+    assert_ne!(code, 0, "{said}");
+    said
+}
+
+#[test]
+fn a_wifi_setting_no_network_has_stops_the_start_and_is_never_shown() {
+    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+        return;
+    }
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let short = "sevench";
+    let long = "a name of more than thirty-two bytes";
+    for (name, wifi_name, password, variable) in [
+        ("password", NAME, short, "WIFI_PASSWORD"),
+        ("name", long, PASSWORD, "WIFI_NAME"),
+    ] {
+        let root = with_wifi(&format!("wifi-{name}"), true);
+        set(
+            &root,
+            &format!("WIFI_NAME=\"{wifi_name}\"\nWIFI_PASSWORD=\"{password}\"\n"),
+        );
+        let said = refused(&root, &url);
+        assert!(
+            said.contains("The Wi-Fi network for new Matter devices can't be used"),
+            "{said}"
+        );
+        assert!(said.contains(variable), "{said}");
+        for value in [wifi_name, password] {
+            assert!(!said.contains(value), "{said}");
+        }
+    }
+}
+
+/// `jadpo dev` runs before a fabric is made, whatever else the connection
+/// reads; with one, a network it doesn't know is never made up.
+#[test]
+fn the_wifi_settings_are_wanted_once_there_is_a_fabric() {
+    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+        return;
+    }
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let without = with_wifi("wifi-unset", false);
+    let dev = crate::http::Dev::start_on(&without, &url);
+    let ready = dev.send("GET", "/health/ready", &[], "").json();
+    assert_eq!(
+        ready["integrations"]["home"]["fabric"], "no_fabric",
+        "{ready}"
+    );
+    drop(dev);
+
+    let fabric = with_wifi("wifi-unset-fabric", true);
+    let said = refused(&fabric, &url);
+    assert!(said.contains("WIFI_NAME"), "{said}");
+    assert!(said.contains("WIFI_PASSWORD"), "{said}");
+}
+
+/// The Bluetooth controllers this machine has, or why the test can't run.
+fn controllers() {
+    let root = Path::new("/sys/class/bluetooth");
+    let missing: Vec<&str> = ["hci0", DEVICE_ADAPTER]
+        .into_iter()
+        .filter(|name| !root.join(name).exists())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "this test needs Linux with two Bluetooth controllers, and {} isn't here: the top of {} says how to make a pair",
+        missing.join(" or "),
+        file!()
+    );
+}
+
+/// Has the device advertise once the app is scanning for it: the virtual
+/// controllers pass an advertisement on only as it starts.
+fn advertise(device: &mut Device) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let said = Command::new("busctl")
+            .args(["--system", "get-property", "org.bluez", "/org/bluez/hci0"])
+            .args(["org.bluez.Adapter1", "Discovering"])
+            .output()
+            .expect("systemd's `busctl` runs");
+        if String::from_utf8_lossy(&said.stdout).trim() == "b true" {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the app never scanned: {}",
+            String::from_utf8_lossy(&said.stderr)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    device.tell("advertise", "advertising");
+}
+
+#[test]
+#[ignore = "needs Linux with BlueZ and two Bluetooth controllers, as hci_vhci makes"]
+fn a_device_out_of_its_box_pairs_over_bluetooth_and_joins_the_network() {
+    controllers();
+    let root = with_wifi("bluetooth", true);
+    set(
+        &root,
+        &format!("WIFI_NAME=\"{NAME}\"\nWIFI_PASSWORD=\"{PASSWORD}\"\n"),
+    );
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let dev = holding(&root, &url);
+    let mut plug = Device::start("plug", &["--bluetooth", DEVICE_ADAPTER]);
+    let code = plug.manual_code();
+
+    let asked = jadpo(&root, &["matter", "pair", "--label", "Desk plug"], true);
+    let Some(Session::Matter(args)) = asked.session else {
+        panic!("a pairing session: {}{}", asked.stdout, asked.stderr);
+    };
+    let environment = environment(&root);
+    let paired = std::thread::scope(|scope| {
+        scope.spawn(|| advertise(&mut plug));
+        jadpo_cli::matter_devices::pair_with(&args, &code, &environment)
+    });
+    assert_eq!(
+        paired.code,
+        0,
+        "{}{}\n{}",
+        paired.stdout,
+        paired.stderr,
+        dev.log()
+    );
+    for step in [
+        "Found the device over Bluetooth, discriminator ",
+        "Verified its attestation",
+        "Issued its certificate, node 0x",
+        "Gave it the Wi-Fi network",
+    ] {
+        assert!(paired.stderr.contains(step), "{step}: {}", paired.stderr);
+    }
+
+    let added = events(&url, "DeviceAdded", 1, Duration::from_secs(10));
+    assert_eq!(added[0]["device"]["label"], "Desk plug", "{}", added[0]);
+    assert_eq!(
+        plug.said("wifi"),
+        json!({"ssid": NAME, "password": PASSWORD})
+    );
+    for shown in [&paired.stdout, &paired.stderr, &dev.log()] {
+        for secret in [PASSWORD, &code] {
+            assert!(!shown.contains(secret), "{shown}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs Linux with BlueZ and two Bluetooth controllers, as hci_vhci makes"]
+fn a_device_that_needs_wifi_fails_no_network_without_it() {
+    controllers();
+    let root = project("bluetooth-no-wifi", true);
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let dev = holding(&root, &url);
+    let mut plug = Device::start("plug", &["--bluetooth", DEVICE_ADAPTER]);
+    let started = pair(&dev, &plug.manual_code(), None);
+    advertise(&mut plug);
+    let failed = events(&url, "PairingFailed", 1, Duration::from_secs(120));
+    assert_eq!(
+        *of_pairing(&failed, &started),
+        json!({"pairing": started, "reason": "no_network"}),
+        "{}",
+        dev.log()
+    );
+    // It was given nothing: no certificate, and no network.
+    for line in plug.unread() {
+        assert!(line["wifi"].is_null(), "{line}");
+        assert!(
+            line["fabrics"].as_array().is_none_or(Vec::is_empty),
+            "{line}"
+        );
+    }
+}

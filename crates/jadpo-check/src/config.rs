@@ -993,8 +993,10 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
     // chunk 7.3), telemetry's `credential: { value: }` (chunk O1) and an
     // OAuth grant's `credential: OAuthGrant { client_secret: }` (area 11;
     // chunk K12) and a WebSocket's `credential: { bearer: }` (area 11;
-    // chunk WS4): their parts are the credential's.
-    let in_credential = || {
+    // chunk WS4): their parts are the credential's. A Matter
+    // connection's `wifi: { ssid: password: }` takes its network's so too
+    // (area 11, "Pairing a new device"; chunk MT8).
+    let within = |outer: &str| {
         member
             .syntax()
             .ancestors()
@@ -1003,14 +1005,15 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
             .and_then(|outer| outer.member_key())
             .and_then(|key| key.names().last())
             .and_then(|name| name_text(&name))
-            .is_some_and(|key| key == "credential")
+            .is_some_and(|key| key == outer)
     };
     let sink = key.as_deref().is_some_and(|key| {
         SECRET_SINKS.contains(&key)
             || (matches!(
                 key,
                 "username" | "password" | "value" | "client_secret" | "bearer"
-            ) && in_credential())
+            ) && within("credential"))
+            || (matches!(key, "ssid" | "password") && within("wifi"))
     });
     if !sink {
         return false;

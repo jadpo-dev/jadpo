@@ -122,12 +122,15 @@ pub struct Reported {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Happening {
     /// It began `step` (`finding`, `opening`, `attesting`, `issuing`,
-    /// `reading` or `completing`); the device's fail-safe, once armed,
-    /// passes at `fail_safe_until`, in milliseconds.
+    /// `reading`, `joining` for a device given a network, or
+    /// `completing`); the device's fail-safe, once armed, passes at
+    /// `fail_safe_until`, in milliseconds. `bluetooth`: it is reached over
+    /// Bluetooth, being on no network yet.
     Step {
         pairing: [u8; 16],
         step: &'static str,
         fail_safe_until: Option<i64>,
+        bluetooth: bool,
     },
     /// The device joined, holding `certificate`, Matter TLV.
     Paired {

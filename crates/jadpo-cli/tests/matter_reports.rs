@@ -231,6 +231,8 @@ impl Another {
             label: "Another app".to_string(),
             interface: None,
             test_devices: true,
+            wifi: None,
+            bluetooth: jadpo_matter::Bluetooth::System,
             trust: jadpo_matter::TrustStore::built_in().expect("the trust store"),
         })
         .expect("the controller starts");

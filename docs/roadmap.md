@@ -289,23 +289,17 @@ radios.
   devices pair with production attestation, answer commands, report, and
   stay in the other app's control.
   Rows: area 11, "Matter device attestation".
-- [ ] **MT8 Bluetooth pairing, and Wi-Fi credentials** `opus · xhigh`
-  after MT7: area 11, "Pairing a new device". `wifi:` and its checks;
-  finding a device by its discriminator over Bluetooth through BlueZ on
-  Linux, Matter's transport over Bluetooth, the network commissioning
-  cluster's Wi-Fi commands, then finding the device on the network;
-  `no_network`; macOS's refusal named. Check what rs-matter's Bluetooth
-  transport gives a controller, and build the central's side through
-  `bluer` where it doesn't. Done when a device simulated over Linux's
-  virtual Bluetooth controller pairs from its code to `DeviceAdded` and
-  is handed the credentials `wifi:` gives, and a connection without
-  `wifi:` fails `no_network`, natively on Linux.
-  Also devices found on every eligible interface on Linux when
-  `interface:` names none, as on a Mac.
-  Rows: area 11, "Pairing a new Matter device over Bluetooth", "Finding
-  Matter devices on several interfaces on Linux".
-- [ ] **MT9 Thread datasets, and pairing a Thread device** `opus · xhigh`
-  after MT8: area 11, "Through a border router on your network" and
+- [ ] **MT8 Bluetooth pairing with a real device on a Mac** `opus · high`,
+  **needs a maintainer**: area 11, "Pairing a new device". On a Mac with
+  Apple's "Bluetooth Central Matter Client Developer Mode" profile
+  installed and the terminal allowed Bluetooth, a maintainer pairs a
+  certified Wi-Fi device out of its box from the code on its label; then,
+  with the profile removed, tries another and reads what the failure says.
+  Done when the device pairs onto the network `wifi:` names and answers a
+  command, and the failure without the profile names it.
+  Rows: area 11, "Pairing a new Matter device over Bluetooth".
+- [ ] **MT9 Thread datasets, and pairing a Thread device** `opus · xhigh`:
+  area 11, "Through a border router on your network" and
   "Pairing a new device" (`thread:`). `Matter.ThreadDataset`, read from
   its hexadecimal TLVs and checked; `jadpo config set` and `--generate`,
   a network key, ids, mesh-local prefix, key and channel of its own; the
