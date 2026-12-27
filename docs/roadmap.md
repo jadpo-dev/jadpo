@@ -520,8 +520,7 @@ these chunks are what is left on either side.
   Jadpo's tests to a repository of its own under jadpo-dev and released as
   the other model packages are, the tests keeping their own server. Done
   when `jadpo package add @jadpo/gemini` installs it.
-  Rows: area 21, "The Gemini package"; area 19, "The rest of geospatial and
-  AI".
+  Rows: area 21, "The Gemini package"; area 19, "The rest of AI".
 - [ ] **R15 The bot-check packages on the registry** `sonnet · high`, once
   the registry takes releases again: area 16, "Jadpo's bot-check
   packages". `Turnstile.v0`, `Hcaptcha.v1` and `Recaptcha.v1` moved from
