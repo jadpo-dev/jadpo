@@ -2819,7 +2819,9 @@ Asks the running app, as `jadpo matter` does, `jadpo dev` or with
 Thread radio and the network it is on: the radio's serial device and
 firmware, the network's name, channel and PAN id, Jadpo's role on it
 (`child`, `router` or `leader`), and how many devices it reaches through
-the radio and through border routers.
+the radio and through border routers. A device on the radio's network that
+is reached over IP just now counts as through a border router
+([Both at once](11-integrations.md#both-at-once)).
 
 ```text
 $ jadpo thread

@@ -76,6 +76,13 @@ pub(crate) fn by_radio(address: &Address) -> bool {
     matches!(address.udp(), Some(SocketAddr::V6(v6)) if v6.scope_id() == RADIO)
 }
 
+/// Half of an instance's name: 16 hex digits, and nothing else.
+fn hex(half: &str) -> Option<u64> {
+    (half.len() == 16 && half.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| u64::from_str_radix(half, 16).ok())
+        .flatten()
+}
+
 /// `address`, marked as reached through the radio.
 fn marked(address: Ipv6Addr, port: u16) -> Address {
     Address::Udp(SocketAddrV6::new(address, port, 0, RADIO).into())
@@ -129,6 +136,23 @@ impl Carrier {
             }
             _ => address,
         }
+    }
+
+    /// The node ids of the devices of the fabric whose compressed id is
+    /// `fabric` that are registered on the radio's network now, as
+    /// [`Carrier::registered`] would find them.
+    pub(crate) fn nodes(&self, fabric: u64) -> std::collections::BTreeSet<u64> {
+        let Some(mesh) = self.mesh.as_ref().filter(|mesh| mesh.is_on()) else {
+            return std::collections::BTreeSet::new();
+        };
+        let node = |one: &Registered| {
+            if one.commissionable || one.port == 0 || one.addresses.is_empty() {
+                return None;
+            }
+            let (of, node) = one.instance.split_once('-')?;
+            (hex(of)? == fabric).then(|| hex(node)).flatten()
+        };
+        mesh.registered().iter().filter_map(node).collect()
     }
 
     /// Where the paired device whose instance is `name` is on the radio's
@@ -342,6 +366,31 @@ mod tests {
         assert!(by_radio(&carrier.mark(at("[::1]:5540"))));
         for other in ["[fe80::1%4]:5540", "[fd00::1]:5540", "192.0.2.1:5540"] {
             assert!(!by_radio(&carrier.mark(at(other))), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_fabrics_devices_are_told_by_the_names_they_registered() {
+        let one = |instance: &str| Registered {
+            instance: instance.to_string(),
+            ..registered(false, 5540)
+        };
+        let nodes = |one: Registered, on: bool| -> Vec<u64> {
+            carrier(one, on).nodes(0xAB).into_iter().collect()
+        };
+        assert_eq!(nodes(registered(false, 5540), true), [7]);
+        assert!(nodes(registered(false, 5540), false).is_empty());
+        assert!(nodes(registered(true, 5540), true).is_empty());
+        assert!(nodes(registered(false, 0), true).is_empty());
+        for name in [
+            "00000000000000AC-0000000000000007",
+            "AB-7",
+            "00000000000000AB",
+            "+0000000000000AB-0000000000000007",
+            "00000000000000AB-0000000000000007-",
+            "",
+        ] {
+            assert!(nodes(one(name), true).is_empty(), "{name}");
         }
     }
 }

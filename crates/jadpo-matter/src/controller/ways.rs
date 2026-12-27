@@ -427,6 +427,50 @@ impl<C: Crypto> Node<'_, C> {
         self.mesh.registered(name.split('.').next()?)
     }
 
+    /// Says which devices are on the radio's network to each who asks,
+    /// beside whatever else is under way, until the controller stops.
+    pub(super) async fn placings(&self) {
+        while let Ok(answer) = self.lines.placings.recv().await {
+            let _ = answer.try_send(self.on_radio());
+        }
+    }
+
+    /// The devices registered on the radio's network or reached through it,
+    /// and whether each is reached through it now: by the session a request
+    /// would go on, or the way tried first where there is none.
+    fn on_radio(&self) -> OnRadio {
+        if !self.mesh.is_on() {
+            return OnRadio::new();
+        }
+        let now = Instant::now();
+        let mut found: BTreeSet<u64> = self.matter.with_state(|state| {
+            let Ok(fabric) = state.fabrics.fabric(self.fab_idx) else {
+                return BTreeSet::new();
+            };
+            self.mesh.nodes(fabric.compressed_fabric_id())
+        });
+        let registered = found.clone();
+        let by_session: BTreeMap<u32, (u64, bool)> = self.matter.with_state(|state| {
+            let with = |known: &Session| {
+                let node_id = known.get_peer_node_id()?;
+                self.is_with(known, node_id)
+                    .then(|| (known.id, (node_id, by_radio(&known.get_peer_addr()))))
+            };
+            state.sessions.iter().filter_map(with).collect()
+        });
+        let through = by_session.values().filter(|(_, radio)| *radio);
+        found.extend(through.map(|(node_id, _)| *node_id));
+        let ways = self.ways.borrow();
+        let reached = |node_id: u64| match self.session(node_id) {
+            Some(session) => by_session.get(&session).is_some_and(|(_, radio)| *radio),
+            None => ways.first(node_id, registered.contains(&node_id), now) == Way::Radio,
+        };
+        found
+            .into_iter()
+            .map(|node| (node, reached(node)))
+            .collect()
+    }
+
     /// Opens a session with the device, by the radio or over IP.
     async fn open_session(&self, node_id: u64) -> Result<u32, Error> {
         let registered = self.registered(node_id).is_some();

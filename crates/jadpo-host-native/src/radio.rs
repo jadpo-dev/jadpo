@@ -26,14 +26,6 @@ impl Mesh {
     pub(crate) fn shared(&self) -> Option<Arc<dyn jadpo_matter::Mesh>> {
         Some(Arc::new(self.clone()))
     }
-
-    /// The names of the devices on fabrics that have registered here, each
-    /// its fabric's and its own ([`jadpo_matter::Fabric::compressed_id`]).
-    pub(crate) fn instances(&self) -> Vec<String> {
-        let registered = self.0.registered().into_iter();
-        let on_a_fabric = registered.filter(|one| one.kind == jadpo_thread::srp::Kind::Operational);
-        on_a_fabric.map(|one| one.instance).collect()
-    }
 }
 
 impl jadpo_matter::Mesh for Mesh {

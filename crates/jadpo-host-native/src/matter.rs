@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
+use jadpo_matter::OnRadio;
 use jadpo_runtime::fabric::{
     Asked, Controller, Description, Happening, Kept, Next, Pairing, Removed, Report,
     ReportEndpoint, Reported, Request, Shared as Sharing, SharingCode, Watch,
@@ -293,28 +294,33 @@ impl MatterFabric {
     /// device's record is answered with: how many of those on Thread
     /// answer, and which way they are reached, and nothing of any one of
     /// them. A line that refuses is given as it is.
-    fn thread_shown(connection: &str, radio: &Value, here: &[i64], devices: &str) -> String {
+    fn thread_shown(
+        connection: &str,
+        radio: &Value,
+        on_radio: Option<&OnRadio>,
+        devices: &str,
+    ) -> String {
         let answered: Value = serde_json::from_str(devices).unwrap_or(Value::Null);
         let Some(devices) = answered.get("devices").and_then(Value::as_array) else {
             return devices.to_string();
         };
         let (mut by_radio, mut by_router, mut unreachable) = (0, 0, 0);
         for device in devices.iter().filter(|one| one["state"] == "paired") {
-            let registered = device["node_id"]
-                .as_i64()
-                .is_some_and(|node| here.contains(&node));
-            if !registered && device["network"] != "thread" {
+            let node_id = device["node_id"].as_u64();
+            let through = node_id.and_then(|node| on_radio?.get(&node));
+            if through.is_none() && device["network"] != "thread" {
                 continue;
             }
-            match (device["reachable"] == false, registered) {
+            match (device["reachable"] == false, through) {
                 (true, _) => unreachable += 1,
-                (false, true) => by_radio += 1,
-                (false, false) => by_router += 1,
+                (false, Some(true)) => by_radio += 1,
+                // Over IP, whichever networks it is on.
+                (false, _) => by_router += 1,
             }
         }
         // A radio that isn't on its network has nothing registered, though
         // the devices it reached may not be known to be gone yet.
-        let known = radio.is_null() || radio["state"] == "joined";
+        let known = radio.is_null() || (radio["state"] == "joined" && on_radio.is_some());
         json!({ "thread": {
             "connection": connection,
             "radio": radio,
@@ -328,24 +334,10 @@ impl MatterFabric {
         .to_string()
     }
 
-    /// The node ids of this fabric's devices that have registered on the
-    /// network of the connection's own radio.
-    fn registered_here(&self) -> Vec<i64> {
-        let fabric = self
-            .fabric
-            .as_ref()
-            .map(jadpo_matter::Fabric::compressed_id);
-        let Some(Ok(fabric)) = fabric else {
-            return Vec::new();
-        };
-        let node = |instance: &String| {
-            let (of, node) = instance.split_once('-')?;
-            let read = |half: &str| u64::from_str_radix(half, 16).ok();
-            (read(of)? == fabric)
-                .then(|| read(node).and_then(|node| i64::try_from(node).ok()))
-                .flatten()
-        };
-        self.mesh.instances().iter().filter_map(node).collect()
+    /// The devices on the network of the connection's own radio, and which
+    /// of them it reaches: `None` when the controller doesn't say.
+    fn on_radio(&self) -> Option<OnRadio> {
+        self.handle()?.on_radio(PLACED_WITHIN)
     }
 
     /// Whether the controller runs.
@@ -980,6 +972,10 @@ const RADIO_WAITING: usize = 16;
 /// fabric: one more is answered `busy`.
 const REQUESTS_WAITING: usize = 64;
 
+/// How long `jadpo thread` waits for the controller to say which way its
+/// devices are reached, which it knows without asking them.
+const PLACED_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// How many minutes a shared device's pairing window may be open: what a
 /// device takes, [`jadpo_matter::WINDOW_SECS`], in minutes.
 pub const WINDOW_MINUTES: std::ops::RangeInclusive<u16> =
@@ -1137,11 +1133,12 @@ fn answer(stream: std::os::unix::net::UnixStream, fabric: &MatterFabric) {
     };
     if request.get("do").and_then(Value::as_str) == Some("thread") {
         let (connection, radio) = (fabric.connection.clone(), fabric.radio_shown());
-        let here = fabric.registered_here();
+        let on_radio = fabric.on_radio();
         fabric.ask(Request {
             asked,
             say: Box::new(move |line: String| {
-                let shown = MatterFabric::thread_shown(&connection, &radio, &here, &line);
+                let shown =
+                    MatterFabric::thread_shown(&connection, &radio, on_radio.as_ref(), &line);
                 say_to(&stream, &shown)
             }),
         });
@@ -1316,23 +1313,31 @@ mod tests {
             device(4, "paired", "thread", json!(false)),
             device(5, "paired", "wifi", json!(true)),
             device(6, "pairing", "thread", json!(true)),
+            // On the radio's network, and reached over IP.
+            device(7, "paired", "thread", json!(true)),
+            // On both kinds of network, so on Thread whatever it says.
+            device(8, "paired", "wifi", json!(true)),
         ]})
         .to_string();
-        let counted = |radio: Value| {
-            let shown = MatterFabric::thread_shown("home", &radio, &[3, 4], &line);
+        let on_radio = OnRadio::from([(3, true), (4, true), (7, false), (8, true)]);
+        let counted = |radio: Value, on_radio: Option<&OnRadio>| {
+            let shown = MatterFabric::thread_shown("home", &radio, on_radio, &line);
             assert!(!shown.contains("Lamp") && !shown.contains("id-"), "{shown}");
             let shown: Value = serde_json::from_str(&shown).unwrap();
             shown["thread"]["devices"].clone()
         };
         assert_eq!(
-            counted(json!({"state": "joined"})),
-            json!({"reached": 2, "through_radio": 1, "through_border_router": 1, "unreachable": 1})
+            counted(json!({"state": "joined"}), Some(&on_radio)),
+            json!({"reached": 4, "through_radio": 2, "through_border_router": 2, "unreachable": 1})
         );
-        let somehow = json!({"reached": 2, "through_radio": null, "through_border_router": null, "unreachable": 1});
-        assert_eq!(counted(json!({"state": "lost"})), somehow);
+        let somehow = |reached: u32| json!({"reached": reached, "through_radio": null, "through_border_router": null, "unreachable": 1});
+        let none = OnRadio::new();
+        assert_eq!(counted(json!({"state": "lost"}), Some(&none)), somehow(3));
+        // The controller didn't say.
+        assert_eq!(counted(json!({"state": "joined"}), None), somehow(3));
         // A refusal goes on as it is.
         let refused = json!({"refused": "standby", "message": "no"}).to_string();
-        let shown = MatterFabric::thread_shown("home", &Value::Null, &[], &refused);
+        let shown = MatterFabric::thread_shown("home", &Value::Null, None, &refused);
         assert_eq!(shown, refused);
     }
 

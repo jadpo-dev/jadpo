@@ -16,10 +16,6 @@ impl Mesh {
     pub(crate) fn shared(&self) -> Option<std::sync::Arc<dyn jadpo_matter::Mesh>> {
         None
     }
-
-    pub(crate) fn instances(&self) -> Vec<String> {
-        Vec::new()
-    }
 }
 
 pub(crate) fn refused(_setting: &RadioSetting) -> Option<String> {
