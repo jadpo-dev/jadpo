@@ -501,8 +501,3 @@ bring it back, see
 [Enums with wording](../language/10-configuration-and-time.md#enums-with-wording),
 [Tooling for translations](../language/10-configuration-and-time.md#tooling-for-translations) and
 [Failures for client apps](../language/10-configuration-and-time.md#failures-for-client-apps).
-
-## Not built yet
-
-Moving a message to `shared/translations/` isn't built yet as a promotion, so
-when a second domain needs a message, move it there by hand.

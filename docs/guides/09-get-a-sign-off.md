@@ -232,13 +232,3 @@ show them.
 [Review and sign-off](../language/14-tooling.md#review-and-sign-off) and
 the error pages [acceptance.missing](../errors/acceptance.missing.md) and
 [acceptance.no_reason](../errors/acceptance.no_reason.md).
-
-## Not built yet
-
-- `jadpo approval`, the report of what a branch changes in routes,
-  policy, failures and data for a reviewer to read, isn't built yet. Read
-  the diffs of `api/`, `access.jadpo_record` and `network.jadpo_record`
-  instead.
-- Acceptances for a package upgrade plan and for raising a monitoring
-  threshold aren't built yet; they come with the commands that make those
-  changes.

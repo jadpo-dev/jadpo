@@ -248,8 +248,3 @@ you control. Next, page 14 deploys the same app to Cloudflare Workers.
 
 Read more in the reference: [A native deployable](../language/14-tooling.md#a-native-deployable)
 and [Database and other connection URLs](../language/10-configuration-and-time.md#database-and-other-connection-urls).
-
-## Not built yet
-
-- There are no prebuilt `jadpo` downloads yet, so you build on a
-  machine where you built `jadpo`, as on page 1.

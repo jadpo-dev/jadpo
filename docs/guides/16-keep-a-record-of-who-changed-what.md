@@ -442,34 +442,7 @@ gets it like any other event. The database stays the record of truth.
 [The permissions report](../language/09-policy.md#the-permissions-report) and
 [Marked fields in logs](../language/15-personal-data.md#marked-fields-in-logs).
 
-## Not built yet
-
-An audited entity can't yet hold a value its history would have to keep in a way
-Jadpo hasn't built. Each of these is `toolchain.not_built_yet` where it is written:
-
-- An `Email`, a field marked `personal:`, or a standard type that is personal data
-  whatever holds it, such as a `PhoneNumber`.
-- A `File` field, or a field with a `retention:` of its own.
-- A person's record removed other than by their erasure, such as by a `delete` in
-  code or by a cascade.
-- A `delete` whose cascade deletes, or whose `OnDelete.cleared` changes, an audited
-  record. Make the reference `OnDelete.restricted`, as `clerk_id` is here, and
-  change those records first.
-- An erasure that keeps an audited record, anonymised or retained.
-
-An `Email` on `Invoice` gives this, its `rule:` and `help:` lines left out:
-
-```text
-error: Auditing `Invoice` isn't built yet
- --> domains/billing/entities/invoice.jadpo:26:5
-   |
-12 |     customer_email: Email
-   |     -------------- an `Email`
-26 |     audit: {
-   |     ^^^^^ decided, not built
-  reason: `customer_email` is an `Email`, personal data (`PersonalData.contact`) whatever holds it, and its history keeps a personal value only as a keyed hash, as logs do, which isn't built yet (Personal data, "Marked fields in logs"): accepted, the value would be copied into every entry.
-  next: Leave `audit:` out of `Invoice` for now (agent)
-```
+## Send entries elsewhere
 
 To send each entry to a SIEM or log archive, list `AuditEntryRecorded` in
 `publishing:`, through a connection to the archive's address
