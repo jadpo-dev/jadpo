@@ -84,6 +84,15 @@ test = false
 doc = false
 bench = false
 
+# What anything on a home's network sends a Thread border router of
+# Jadpo's.
+[[bin]]
+name = "router"
+path = "fuzz_targets/router.rs"
+test = false
+doc = false
+bench = false
+
 # Writes each target's seed corpus from the teaching examples and the
 # parser's broken files; not a fuzz target.
 [[bin]]

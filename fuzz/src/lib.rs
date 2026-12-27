@@ -13,6 +13,7 @@ pub mod parse;
 pub mod radio;
 pub mod registry;
 pub mod request;
+pub mod router;
 
 /// The repository's root, where the teaching examples are.
 pub fn root() -> std::path::PathBuf {
