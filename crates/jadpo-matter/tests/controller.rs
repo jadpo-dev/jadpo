@@ -313,6 +313,7 @@ fn started(
         wifi,
         thread,
         bluetooth,
+        mesh: None,
         trust: TrustStore::built_in().expect("the trust store"),
     })
     .expect("the controller starts")

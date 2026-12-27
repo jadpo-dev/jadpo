@@ -100,6 +100,7 @@ use zeroize::Zeroizing;
 use crate::attestation::{self, Evidence, NONCE_LEN};
 use crate::bluetooth::{Bluetooth, Nearby, Radio};
 use crate::device::{self, Description, DeviceReport, EndpointReport, Network};
+use crate::mesh::{Carrier, Mesh};
 use crate::thread::ThreadDataset;
 use crate::tlv::Tlv;
 use crate::wifi::Wifi;
@@ -196,6 +197,8 @@ pub struct Config {
     pub thread: Option<ThreadDataset>,
     /// Whose Bluetooth finds that device: this machine's, but for a test.
     pub bluetooth: Bluetooth,
+    /// The network of Jadpo's own Thread radio, when it has one.
+    pub mesh: Option<Arc<dyn Mesh>>,
     pub trust: TrustStore,
 }
 
@@ -1001,6 +1004,10 @@ fn run(config: Config, lines: Lines, ready: &std::sync::mpsc::Sender<Result<(), 
     let port = socket.get_ref().local_addr().map_or(0, |addr| addr.port());
     let mdns = match crate::mdns::Mdns::open(config.interface.as_deref()) {
         Ok(mdns) => mdns,
+        // A machine may have its radio alone.
+        Err(_) if config.mesh.is_some() && config.interface.is_none() => {
+            crate::mdns::Mdns::nowhere()
+        }
         Err(error) => {
             let _ = ready.send(Err(StartError(error)));
             return;
@@ -1046,6 +1053,7 @@ fn run(config: Config, lines: Lines, ready: &std::sync::mpsc::Sender<Result<(), 
     };
     let _ = ready.send(Ok(()));
     let radio = Radio::new(config.bluetooth.clone());
+    let mesh = Carrier::new(config.mesh.clone());
     let node = Node {
         matter,
         crypto: &crypto,
@@ -1054,21 +1062,28 @@ fn run(config: Config, lines: Lines, ready: &std::sync::mpsc::Sender<Result<(), 
         lines: &lines,
         mdns: &mdns,
         radio: &radio,
+        mesh: &mesh,
         nearby: core::cell::Cell::new(false),
         removing: std::cell::RefCell::default(),
     };
     futures_lite::future::block_on(async {
         let mut transport = pin!(kept_running(&lines, "messages", || {
-            // Messages to a device out of its box go over Bluetooth.
-            let network = || ChainedNetwork::new(Address::is_btp, &radio, &socket);
+            // Messages to a device out of its box go over Bluetooth, and
+            // those to one on Jadpo's own Thread network by its radio.
+            let network = || {
+                let over_ip = ChainedNetwork::new(|to: &Address| mesh.carries(to), &mesh, &socket);
+                ChainedNetwork::new(Address::is_btp, &radio, over_ip)
+            };
             matter.run(&crypto, network(), network(), NoNetwork)
         }));
         let mut discovery = pin!(kept_running(&lines, "discovery", || {
-            mdns.run(matter, &crypto)
+            mdns.run_beside(&mesh, matter, &crypto)
         }));
+        let mut registered = pin!(mesh.find(matter));
+        let mut finding = pin!(select(&mut discovery, &mut registered));
         let mut work = pin!(node.work());
         // `work` alone ends, when the controller is stopped.
-        let _ = select3(&mut transport, &mut discovery, &mut work).await;
+        let _ = select3(&mut transport, &mut finding, &mut work).await;
     });
 }
 
@@ -1121,6 +1136,7 @@ struct Node<'a, C: Crypto> {
     lines: &'a Lines,
     mdns: &'a crate::mdns::Mdns,
     radio: &'a Radio,
+    mesh: &'a Carrier,
     /// Whether the pairing under way reaches its device over Bluetooth.
     nearby: core::cell::Cell<bool>,
     /// The devices being removed now, whose sessions their subscriptions
@@ -1529,8 +1545,12 @@ impl<C: Crypto> Node<'_, C> {
                     .await
                 {
                     let mut device = Vec::new();
-                    for addr in addrs.into_iter().filter(|addr| self.mdns.accepts(addr)) {
-                        if crate::route::routable(&addr) {
+                    for addr in addrs {
+                        let reached = self.mesh.carries(&addr);
+                        if !reached && !self.mdns.accepts(&addr) {
+                            continue;
+                        }
+                        if reached || crate::route::routable(&addr) {
                             device.push(addr);
                         } else {
                             unroutable = true;
@@ -2371,7 +2391,8 @@ impl<C: Crypto> Node<'_, C> {
         if addrs.is_empty() {
             return None;
         }
-        Some(addrs.iter().any(crate::route::routable))
+        let reached = |addr| self.mesh.carries(addr) || crate::route::routable(addr);
+        Some(addrs.iter().any(reached))
     }
 
     // --- commands, reads and writes ------------------------------------
@@ -2696,7 +2717,7 @@ fn step_secs(ends: std::time::Instant) -> u64 {
         .min(STEP_SECS)
 }
 
-fn embassy(duration: StdDuration) -> Duration {
+pub(crate) fn embassy(duration: StdDuration) -> Duration {
     Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
 }
 

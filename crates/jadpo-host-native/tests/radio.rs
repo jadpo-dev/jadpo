@@ -1,0 +1,271 @@
+//! Matter through a Thread radio of Jadpo's own (area 11, "Through a radio
+//! of Jadpo's own"; chunk MT13): a device out of its box is paired onto
+//! Jadpo's network, registers there, and answers and reports through the
+//! radio, which is OpenThread's simulated one.
+//!
+//! The device is jadpo-matter's virtual device, whose Matter is rs-matter's,
+//! with a radio and an OpenThread of its own in a process beside it
+//! (jadpo-thread's example `thread_device`), since OpenThread's state is one
+//! a process. It says nothing on this machine's network, so only its
+//! registration finds it. Its Bluetooth is the test rig's; jadpo-cli's
+//! `matter_bluetooth.rs` runs the same over BlueZ.
+
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::channel;
+use std::time::{Duration, Instant};
+
+use futures_lite::future::{block_on, or};
+use jadpo_matter::{
+    Answered, Asking, Bluetooth, Code, Config, Controller, Discriminator, Happening, Network,
+    PairRequest, Removal, Step, ThreadDataset, Tlv, TrustStore, Watch, new_fabric,
+};
+use jadpo_thread::{Happened, Mesh, Radio};
+use serde_json::Value;
+use zeroize::Zeroizing;
+
+use crate::simulated::Air;
+
+const ON_OFF: u32 = 0x0006;
+
+/// Longer than any step takes on a machine busy with other tests.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+fn bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+        .collect()
+}
+
+/// A virtual plug.
+struct Device {
+    running: Child,
+    input: ChildStdin,
+    ready: Value,
+}
+
+impl Device {
+    /// A plug on this machine's network, or out of its box with the radio
+    /// `thread` names.
+    fn new(thread: Option<&Path>) -> Device {
+        let mut random = [0; 4];
+        getrandom::fill(&mut random).unwrap();
+        let discriminator = u16::from_le_bytes([random[0], random[1] % 16]);
+        // Matter allows no passcode of one digit repeated, nor two others.
+        let passcode = 30_000_000 + u32::from_le_bytes([random[2], random[3], 0, 0]);
+        let mut command = Command::new(example("jadpo-matter", "virtual_device", &[]));
+        command
+            .args(["--device", "plug", "--port", "0", "--max-interval", "4"])
+            .args(["--discriminator", &discriminator.to_string()])
+            .args(["--passcode", &passcode.to_string()]);
+        if let Some(radio) = thread {
+            let features = ["--features", "testing"];
+            command
+                .args(["--bluetooth", "rig", "--needs", "thread", "--thread"])
+                .arg(example("jadpo-thread", "thread_device", &features))
+                .arg(radio);
+        }
+        let mut running = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(running.stdout.take().unwrap()).lines();
+        let ready = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        // What else it says is read, so that it can say it.
+        std::thread::spawn(move || lines.map_while(Result::ok).for_each(drop));
+        Device {
+            input: running.stdin.take().unwrap(),
+            running,
+            ready,
+        }
+    }
+
+    fn code(&self) -> Code {
+        let number = |of: &str| self.ready[of].as_u64().unwrap();
+        let discriminator = u16::try_from(number("discriminator")).unwrap();
+        let passcode = u32::try_from(number("passcode")).unwrap();
+        Code::new(passcode, Discriminator::Long(discriminator))
+    }
+
+    /// Presses its own switch.
+    fn press(&mut self, to: &str) {
+        writeln!(self.input, "{to}").unwrap();
+    }
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        let _ = self.running.kill();
+        let _ = self.running.wait();
+    }
+}
+
+/// `package`'s example `name`, built if it isn't.
+fn example(package: &str, name: &str, features: &[&str]) -> PathBuf {
+    let done = Command::new(env!("CARGO"))
+        .args(["build", "--locked", "-p", package, "--example", name])
+        .args(features)
+        .status()
+        .unwrap();
+    assert!(done.success(), "{name} builds");
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors().nth(2).unwrap().join("examples").join(name)
+}
+
+fn next(controller: &Controller, within: Duration) -> Option<Happening> {
+    let happenings = controller.happenings();
+    block_on(or(happenings.recv(), async {
+        async_io::Timer::after(within).await;
+        None
+    }))
+}
+
+/// Pairs `device` as `node_id`: the network it is on.
+fn pairs(controller: &Controller, device: &Device, node_id: u64) -> Network {
+    let mut pairing = [0; 16];
+    getrandom::fill(&mut pairing).unwrap();
+    assert!(controller.pair(PairRequest {
+        pairing,
+        node_id,
+        code: device.code(),
+    }));
+    loop {
+        match next(controller, PATIENCE).expect("the pairing ends") {
+            Happening::Step { step, pairing, .. } => {
+                if step == Step::Completing {
+                    controller.handle().keeps(pairing, true);
+                }
+            }
+            Happening::Paired { report, .. } => return report.network,
+            other => panic!("expected the device to pair, got {other:?}"),
+        }
+    }
+}
+
+fn switch(controller: &Controller, node_id: i64, on: bool) -> Answered {
+    let asking = Asking::Invoke {
+        endpoint: 1,
+        cluster: ON_OFF,
+        command: u32::from(on),
+        fields: Vec::new(),
+    };
+    block_on(controller.ask(node_id, asking, 10_000))
+}
+
+/// Whether `controller` hears from `node_id`, within [`PATIENCE`], that its
+/// switch is `on`.
+fn hears(controller: &Controller, node_id: u64, on: bool) {
+    let until = Instant::now() + PATIENCE;
+    while let Some(happened) = next(controller, until.saturating_duration_since(Instant::now())) {
+        if let Happening::Reported {
+            node_id: from,
+            clusters,
+            ..
+        } = happened
+            && from == node_id
+            && clusters
+                .iter()
+                .any(|one| one.cluster == ON_OFF && one.attributes.contains(&(0, Tlv::Bool(on))))
+        {
+            return;
+        }
+    }
+    panic!("node {node_id:#x} never reported its switch {on}");
+}
+
+/// The chunk's own, and what a radio lost and found leaves as it was. One
+/// test, since a process has one OpenThread.
+#[test]
+fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its_radio() {
+    const BULB: u64 = 0x51;
+    const PLUG: u64 = 0x52;
+    let air = Air::new(5);
+    let (mut own, others) = (air.radio(1), air.radio(2));
+    let made = jadpo_std::matter::dataset::generate(&|bytes| getrandom::fill(bytes).is_ok());
+    let made = made.unwrap();
+    let mesh = Mesh::default();
+    let (say, said) = channel();
+    let config = jadpo_thread::Config {
+        device: own.path().to_path_buf(),
+        dataset: Zeroizing::new(bytes(&made)),
+        mesh: mesh.clone(),
+    };
+    let radio = Radio::start(config, move |happened| {
+        let _ = say.send(happened);
+    });
+    let radio = radio.unwrap();
+    let until = |wanted: fn(&Happened) -> bool| {
+        while !wanted(&said.recv_timeout(PATIENCE).unwrap()) {}
+    };
+
+    let (mut bulb, plug) = (Device::new(Some(others.path())), Device::new(None));
+    let (fabric, _) = new_fabric(0xFFF1, jadpo_matter::controller::now_unix()).unwrap();
+    let mut controller = Controller::start(Config {
+        fabric,
+        label: "Jadpo tests".to_string(),
+        interface: None,
+        test_devices: true,
+        wifi: None,
+        thread: Some(ThreadDataset::read(&made).unwrap()),
+        bluetooth: Bluetooth::Rig(vec![
+            bulb.ready["bluetooth"].as_str().unwrap().parse().unwrap(),
+        ]),
+        mesh: Some(jadpo_host_native::over_radio(&mesh)),
+        trust: TrustStore::built_in().unwrap(),
+    })
+    .unwrap();
+    until(|happened| matches!(happened, Happened::Joined { .. }));
+
+    // Paired over Bluetooth, given the network, and found on it by what it
+    // registered, at an address of that network's.
+    assert_eq!(pairs(&controller, &bulb, BULB), Network::Thread);
+    let registered = mesh.registered();
+    // This device leaves what it registered to be paired by there too.
+    let one = registered
+        .iter()
+        .find(|one| one.instance.ends_with("-0000000000000051"))
+        .unwrap_or_else(|| panic!("{registered:?}"));
+    assert!(one.addresses.iter().all(|address| mesh.carries(address)));
+    assert_eq!(switch(&controller, 0x51, true), Answered::Done);
+    assert_eq!(block_on(controller.route(BULB)), Some(true));
+    // One on this machine's network is reached there beside it.
+    pairs(&controller, &plug, PLUG);
+    assert_eq!(switch(&controller, 0x52, true), Answered::Done);
+
+    let watch = Watch {
+        node_id: BULB,
+        clusters: vec![ON_OFF],
+        min_interval_ms: 0,
+        max_interval_ms: 4_000,
+    };
+    assert!(controller.watch(watch));
+    hears(&controller, BULB, true);
+    bulb.press("off");
+    hears(&controller, BULB, false);
+
+    // The radio lost, its device answers no more, and the other still does.
+    own.stop();
+    until(|happened| matches!(happened, Happened::Lost(_)));
+    assert!(mesh.registered().is_empty());
+    assert_eq!(switch(&controller, 0x52, false), Answered::Done);
+    assert_ne!(switch(&controller, 0x51, true), Answered::Done);
+    assert_eq!(switch(&controller, 0x52, true), Answered::Done);
+
+    // Found again, the device is where it was, though it said nothing anew.
+    own.start();
+    until(|happened| matches!(happened, Happened::Joined { .. }));
+    let began = Instant::now();
+    while switch(&controller, 0x51, true) != Answered::Done {
+        assert!(began.elapsed() < PATIENCE, "it never answered again");
+    }
+    hears(&controller, BULB, true);
+    assert_eq!(switch(&controller, 0x52, false), Answered::Done);
+
+    assert_eq!(block_on(controller.remove(BULB)), Removal::Removed);
+    controller.stop();
+    drop(radio);
+}

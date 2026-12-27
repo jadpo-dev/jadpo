@@ -168,7 +168,7 @@ pub(super) async fn ask(question: &[u8], only: Option<&str>, heard: impl Fn(IpAd
 /// How long a search waits for other answers before it gives one of
 /// Bonjour's, which may be of where the device was before, or the one it
 /// gave last time.
-const SETTLES: Duration = Duration::from_millis(500);
+pub(crate) const SETTLES: Duration = Duration::from_millis(500);
 
 /// The most responders whose answers a search weighs.
 const RESPONDERS: usize = 16;

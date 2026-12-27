@@ -1,27 +1,37 @@
 //! OpenThread on a thread of its own (chunk MT12): the radio opened and
 //! asked what it is, a network formed or joined from its dataset, and both
-//! taken up again when the radio is lost and found.
+//! taken up again when the radio is lost and found; then, on that network,
+//! the server its devices register with and the port Matter's messages come
+//! and go by (chunk MT13).
 //!
 //! OpenThread is C++ whose state is one a process and no other thread may
 //! touch, so all of it lives in one future on one thread, and nothing of
 //! it leaves: the rest of Jadpo starts a [`Radio`], hears what
-//! [`Happened`], and stops it.
+//! [`Happened`], reaches its devices by a [`Mesh`], and stops it.
 
+use std::cell::{Cell, RefCell};
+use std::net::{Ipv6Addr, SocketAddrV6};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::rc::Rc;
-use std::time::Duration;
+use std::task::Poll;
+use std::time::{Duration, Instant};
 
 use async_io::Timer;
 use futures_lite::future;
 use getrandom::SysRng;
 use openthread::spinel::{SpinelRadio, SpinelRadioResources};
-use openthread::{DeviceRole, OpenThread, OtResources, Radio as _};
+use openthread::{DeviceRole, OpenThread, OtResources, OtUdpResources, Radio as _, UdpSocket};
 use rand_core::UnwrapErr;
 use zeroize::Zeroizing;
 
+use crate::advert::Advert;
 use crate::kept::Kept;
 use crate::link::{Broken, Guard, Line};
+use crate::mesh::{Mesh, Prefixes, is_locator};
 use crate::probe::{self, Found, Refusal};
+use crate::srp::{Registry, UPDATE_MAX};
 
 /// How long after a radio is lost it is looked for again, doubling up to
 /// [`LONGEST_WAIT`].
@@ -44,6 +54,23 @@ const ROUTERS: usize = 16;
 /// asked again.
 const ASKING: Duration = Duration::from_secs(10);
 
+/// How long a radio being stopped has to tell the network it is no longer
+/// where devices register, so they look for it afresh once the app is back.
+const LEAVING: Duration = Duration::from_millis(300);
+
+/// Where a registration server's port is, as OpenThread's own has it, and
+/// where Matter's is.
+const REGISTERING: Range<u16> = 53535..53555;
+const TALKING: Range<u16> = 49152..53535;
+
+/// The buffers OpenThread has left while it has room for what it does
+/// itself and for a datagram more: a whole one takes six of its 44.
+const SPARE_BUFFERS: u16 = 14;
+
+/// The datagrams OpenThread may refuse before it is started again: each
+/// takes a buffer the `openthread` crate doesn't give back.
+const REFUSALS: u32 = 4;
+
 /// The text [`OpenThread::version`] carries when OpenThread was compiled
 /// with `jadpo_std::matter::OPENTHREAD_FLAGS`.
 const BUILT: &str = "; OPENTHREAD;";
@@ -55,6 +82,8 @@ pub struct Config {
     /// The active operational dataset of the network it is on, as Thread
     /// writes it: secret, and wiped as it is dropped.
     pub dataset: Zeroizing<Vec<u8>>,
+    /// What its devices are reached by.
+    pub mesh: Mesh,
 }
 
 impl std::fmt::Debug for Config {
@@ -120,16 +149,22 @@ impl Radio {
             .name("jadpo-thread".to_string())
             .spawn(move || {
                 let run = std::panic::AssertUnwindSafe(|| {
+                    let kept = Lasting::new(stopped.clone());
                     async_io::block_on(future::or(
                         async {
                             let _ = stopped.recv().await;
+                            if kept.serving.get() {
+                                Timer::after(LEAVING).await;
+                            }
                         },
-                        run(&config, &say),
+                        run(&config, &kept, &say),
                     ));
                 });
+                let failed = std::panic::catch_unwind(run).is_err();
+                config.mesh.lost();
                 // OpenThread's state after a panic is anyone's guess, so it
                 // isn't started again.
-                if std::panic::catch_unwind(run).is_err() {
+                if failed {
                     say(Happened::Stopped(
                         "it failed in a way that needs the app restarted".to_string(),
                     ));
@@ -156,8 +191,51 @@ impl Drop for Radio {
     }
 }
 
+/// What outlasts a radio lost and found, while the app runs.
+struct Lasting {
+    stopped: async_channel::Receiver<()>,
+    /// Whether devices are told to register here.
+    serving: Cell<bool>,
+    registry: RefCell<Registry>,
+    /// The ports of the registration server and of Matter, the same each
+    /// time, so a device that knows them finds them still.
+    registering: u16,
+    talking: u16,
+}
+
+impl Lasting {
+    fn new(stopped: async_channel::Receiver<()>) -> Lasting {
+        Lasting {
+            stopped,
+            serving: Cell::new(false),
+            registry: RefCell::default(),
+            registering: port(&REGISTERING),
+            talking: port(&TALKING),
+        }
+    }
+}
+
+/// The IPv6 addresses of the machine's interfaces, with their networks'
+/// lengths.
+fn networks() -> std::io::Result<Vec<(Ipv6Addr, u8)>> {
+    let all = if_addrs::get_if_addrs()?.into_iter();
+    let v6 = all.filter_map(|one| match one.addr {
+        if_addrs::IfAddr::V6(v6) => Some((v6.ip, v6.prefixlen)),
+        if_addrs::IfAddr::V4(_) => None,
+    });
+    Ok(v6.collect())
+}
+
+/// One of `ports`, at random where the system gives any randomness.
+fn port(ports: &Range<u16>) -> u16 {
+    let mut random = [0; 2];
+    let _ = getrandom::fill(&mut random);
+    let many = ports.end.saturating_sub(ports.start).max(1);
+    ports.start + u16::from_le_bytes(random) % many
+}
+
 /// Runs the radio until dropped.
-async fn run(config: &Config, say: &impl Fn(Happened)) {
+async fn run(config: &Config, lasting: &Lasting, say: &impl Fn(Happened)) {
     if !OpenThread::version().contains(BUILT) {
         say(Happened::Stopped(
             "OpenThread was compiled without Jadpo's settings. Build the app again from an empty target folder".to_string(),
@@ -171,8 +249,10 @@ async fn run(config: &Config, say: &impl Fn(Happened)) {
         let refusal = match probe::opened(&config.device).await {
             Ok((port, found)) => {
                 refused = None;
-                let started = std::time::Instant::now();
-                let why = on(port, &found, config, &mut kept, say).await;
+                let started = Instant::now();
+                let why = on(port, &found, config, lasting, &mut kept, say).await;
+                config.mesh.lost();
+                lasting.serving.set(false);
                 say(Happened::Lost(why));
                 // One that keeps failing as it starts isn't tried in a rush.
                 if started.elapsed() > LONGEST_WAIT {
@@ -217,6 +297,7 @@ async fn on(
     port: crate::port::Port,
     found: &Found,
     config: &Config,
+    lasting: &Lasting,
     kept: &mut Kept,
     say: &impl Fn(Happened),
 ) -> String {
@@ -236,7 +317,16 @@ async fn on(
     }
     let has_network = kept.has_network();
     let mut resources = Box::new(OtResources::new());
-    let thread = match OpenThread::new(eui64, &caps, &mut random, kept, &mut resources) {
+    let mut sockets: Box<OtUdpResources<2, UPDATE_MAX>> = Box::default();
+    let thread = OpenThread::new_with_udp(
+        eui64,
+        &caps,
+        &mut random,
+        kept,
+        &mut resources,
+        &mut sockets,
+    );
+    let thread = match thread {
         Ok(thread) => thread,
         Err(error) => return format!("OpenThread didn't start ({error})"),
     };
@@ -250,45 +340,239 @@ async fn on(
     if let Err(error) = begun {
         return format!("OpenThread didn't take the network's dataset ({error})");
     }
-    let running = async { thread.run(Guard::new(radio, &broken)).await };
-    let watching = async {
-        watch(&thread, found, say).await;
-        String::new()
+    let bind = |port| {
+        let every = SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0);
+        UdpSocket::bind(thread.clone(), &every)
     };
-    future::or(broken.wait(), future::or(running, watching)).await
+    let (Ok(registering), Ok(talking)) = (bind(lasting.registering), bind(lasting.talking)) else {
+        return "OpenThread has no room for its ports".to_string();
+    };
+    let on = On {
+        thread: &thread,
+        mesh: &config.mesh,
+        lasting,
+        advert: RefCell::default(),
+        refused: Cell::new(0),
+    };
+    let running = async { thread.run(Guard::new(radio, &broken)).await };
+    let ends = [
+        Box::pin(broken.wait()) as Pin<Box<dyn Future<Output = String>>>,
+        Box::pin(running),
+        Box::pin(async {
+            on.watch(found, say).await;
+            String::new()
+        }),
+        Box::pin(on.register(&registering)),
+        Box::pin(on.hear(&talking)),
+        Box::pin(on.send(&talking)),
+        Box::pin(on.leave()),
+    ];
+    first(ends).await
 }
 
-/// Says each change of role, and has a child become a router.
-async fn watch(thread: &OpenThread<'_>, found: &Found, say: &impl Fn(Happened)) {
-    let mut last = None;
-    let mut asked: Option<std::time::Instant> = None;
-    loop {
-        let role = match thread.device_role() {
+/// Runs all of `futures` until one ends: what it gives. Those first in the
+/// list are looked at first.
+async fn first<const N: usize>(
+    mut futures: [Pin<Box<dyn Future<Output = String> + '_>>; N],
+) -> String {
+    std::future::poll_fn(|context| {
+        for future in &mut futures {
+            if let Poll::Ready(why) = future.as_mut().poll(context) {
+                return Poll::Ready(why);
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+/// OpenThread running over a radio, and what is done with it.
+struct On<'a, 'ot> {
+    thread: &'a OpenThread<'ot>,
+    mesh: &'a Mesh,
+    lasting: &'a Lasting,
+    advert: RefCell<Advert>,
+    /// The datagrams OpenThread has refused.
+    refused: Cell<u32>,
+}
+
+impl On<'_, '_> {
+    /// Answers devices registering, whatever they say.
+    async fn register(&self, socket: &UdpSocket<'_>) -> String {
+        let mut room = vec![0; UPDATE_MAX];
+        loop {
+            let ends = self.lasting.registry.borrow().ends();
+            let ended = async {
+                match ends {
+                    Some(ends) => Timer::at(ends).await,
+                    None => future::pending().await,
+                };
+                None
+            };
+            let heard = async { Some(socket.recv(&mut room).await) };
+            let heard = future::or(heard, ended).await;
+            let now = Instant::now();
+            let Some(prefixes) = self.mesh.prefixes() else {
+                continue;
+            };
+            let mut answer = None;
+            match heard {
+                None => self.lasting.registry.borrow_mut().expire(now),
+                Some(Ok((length, local, peer))) if prefixes.hold(peer.ip()) => {
+                    let message = room.get(..length).unwrap_or_default();
+                    let mut registry = self.lasting.registry.borrow_mut();
+                    answer = registry
+                        .update(message, now, |address| prefixes.can_register(address))
+                        .map(|answer| (answer, local, peer));
+                }
+                Some(Ok(_)) => continue,
+                Some(Err(error)) => return format!("OpenThread stopped receiving ({error})"),
+            }
+            let registered = self.lasting.registry.borrow().matter(now);
+            self.mesh.register(registered);
+            if let Some((answer, local, peer)) = answer
+                && let Some(why) = self.put(socket, &answer, Some(&local), &peer).await
+            {
+                return why;
+            }
+        }
+    }
+
+    /// Hands on what devices send to Matter's port.
+    async fn hear(&self, socket: &UdpSocket<'_>) -> String {
+        let mut room = vec![0; UPDATE_MAX];
+        loop {
+            match socket.recv(&mut room).await {
+                Ok((length, _, peer)) => {
+                    let on = self.mesh.prefixes();
+                    if on.is_some_and(|on| on.hold(peer.ip()))
+                        && let Some(data) = room.get(..length)
+                    {
+                        self.mesh.hear((peer, data.to_vec()));
+                    }
+                }
+                Err(error) => return format!("OpenThread stopped receiving ({error})"),
+            }
+        }
+    }
+
+    /// Sends what is to be sent to devices.
+    async fn send(&self, socket: &UdpSocket<'_>) -> String {
+        loop {
+            let (peer, data) = self.mesh.to_send().await;
+            if let Some(why) = self.put(socket, &data, None, &peer).await {
+                return why;
+            }
+        }
+    }
+
+    /// Gives OpenThread a datagram to send, or loses it when there is no
+    /// room: why OpenThread is to be started again, if it is.
+    async fn put(
+        &self,
+        socket: &UdpSocket<'_>,
+        data: &[u8],
+        from: Option<&SocketAddrV6>,
+        to: &SocketAddrV6,
+    ) -> Option<String> {
+        if self.role().is_none() || to.port() == 0 || self.thread.buffer_info().free < SPARE_BUFFERS
+        {
+            return None;
+        }
+        if let Err(error) = socket.send(data, from, to).await {
+            self.refused.set(self.refused.get() + 1);
+            if self.refused.get() >= REFUSALS {
+                return Some(format!("OpenThread stopped sending ({error})"));
+            }
+        }
+        None
+    }
+
+    /// Once the radio is being stopped, says it is no longer where devices
+    /// register.
+    async fn leave(&self) -> String {
+        let _ = self.lasting.stopped.recv().await;
+        self.advert.borrow_mut().withdraw(self.thread);
+        // The rest runs on until the radio's own thread ends it.
+        future::pending().await
+    }
+
+    fn role(&self) -> Option<Role> {
+        match self.thread.device_role() {
             DeviceRole::Child => Some(Role::Child),
             DeviceRole::Router => Some(Role::Router),
             DeviceRole::Leader => Some(Role::Leader),
             _ => None,
+        }
+    }
+
+    /// Tells the rest of Jadpo which addresses are the network's, and the
+    /// network that its devices register here.
+    fn serve(&self) {
+        let mesh_local = self.thread.mesh_local_prefix();
+        let mut others = Vec::new();
+        let _ = self.thread.netdata_get_on_mesh_prefixes(|prefix| {
+            others.extend(prefix.filter(|prefix| prefix.on_mesh).map(|on| on.prefix));
+            Ok(())
+        });
+        // Read each time, since an interface may come later. While they
+        // can't be, nothing announced is trusted not to be one's.
+        let prefixes = match networks() {
+            Ok(machine) => Prefixes::new(mesh_local, &others, &machine),
+            Err(_) => Prefixes::new(mesh_local, &[], &[]),
         };
-        if role != last {
-            if let Some(role) = role {
-                say(Happened::Joined {
-                    firmware: found.firmware.clone(),
-                    role,
-                });
-            }
-            last = role;
+        let mut own = None;
+        let _ = self.thread.ipv6_addrs(|address| {
+            own = own.or(address
+                .map(|(address, _)| address)
+                .filter(|address| prefixes.is_mesh_local(address) && !is_locator(address)));
+            Ok(())
+        });
+        self.mesh.joined(prefixes);
+        if self.lasting.stopped.is_closed() {
+            return;
         }
-        // OpenThread would do it by itself, up to two minutes later.
-        if role == Some(Role::Child) && asked.is_none_or(|asked| asked.elapsed() > ASKING) {
-            let mut routers = 0;
-            thread.route_table(|_| routers += 1);
-            if routers < ROUTERS && thread.become_router().is_ok() {
-                asked = Some(std::time::Instant::now());
-            }
+        let mut advert = self.advert.borrow_mut();
+        match own {
+            Some(own) => advert.keep(self.thread, own, self.lasting.registering),
+            None => advert.withdraw(self.thread),
         }
-        future::or(thread.wait_changed(), async {
-            Timer::after(WATCHING).await;
-        })
-        .await;
+        self.lasting.serving.set(advert.is_said());
+    }
+
+    /// Says each change of role, has a child become a router, and keeps up
+    /// with the network.
+    async fn watch(&self, found: &Found, say: &impl Fn(Happened)) {
+        let thread = self.thread;
+        let mut last = None;
+        let mut asked: Option<Instant> = None;
+        loop {
+            let role = self.role();
+            match role {
+                Some(_) => self.serve(),
+                None => self.mesh.lost(),
+            }
+            if role != last {
+                if let Some(role) = role {
+                    say(Happened::Joined {
+                        firmware: found.firmware.clone(),
+                        role,
+                    });
+                }
+                last = role;
+            }
+            // OpenThread would do it by itself, up to two minutes later.
+            if role == Some(Role::Child) && asked.is_none_or(|asked| asked.elapsed() > ASKING) {
+                let mut routers = 0;
+                thread.route_table(|_| routers += 1);
+                if routers < ROUTERS && thread.become_router().is_ok() {
+                    asked = Some(Instant::now());
+                }
+            }
+            future::or(thread.wait_changed(), async {
+                Timer::after(WATCHING).await;
+            })
+            .await;
+        }
     }
 }

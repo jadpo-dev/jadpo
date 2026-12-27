@@ -83,6 +83,9 @@ pub mod matter;
 pub mod matter;
 #[cfg(all(unix, feature = "radio"))]
 mod radio;
+#[cfg(all(unix, feature = "radio"))]
+#[doc(hidden)]
+pub use radio::over as over_radio;
 /// What a deployable whose Matter connection has no Thread radio of its
 /// own has in the radio's place: nothing, and a start refused if the plan
 /// names one.

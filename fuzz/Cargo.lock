@@ -2278,7 +2278,9 @@ name = "jadpo-thread"
 version = "0.9.0"
 dependencies = [
  "async-io",
+ "domain",
  "futures-lite",
+ "p256",
  "rustix",
  "serial2",
  "zeroize",

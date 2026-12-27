@@ -8,10 +8,16 @@
 //!   firmware with what was found;
 //! - `stack`, with the feature `openthread`, runs OpenThread over it on a
 //!   thread of its own: [`Radio::start`] forms or joins the network a
-//!   dataset names, as a router.
+//!   dataset names, as a router;
+//! - [`srp`] is where its devices register, and `advert` says so in the
+//!   network data;
+//! - `mesh` carries Matter's datagrams between OpenThread's own UDP and the
+//!   rest of Jadpo ([`Mesh`]).
 //!
-//! Jadpo's part has no `unsafe`: OpenThread's C++ is reached through the
-//! `openthread` crate's safe interface alone.
+//! OpenThread's C++ is reached through the `openthread` crate's safe
+//! interface, but for what a network's services take, which it lacks: the
+//! four calls in `advert.rs` are all the `unsafe` there is, and every other
+//! file refuses it.
 
 // A panic would take the server's radio down with it, so faults are
 // values (docs/compiler-runtime.md §2.6); tests may still unwrap.
@@ -33,14 +39,24 @@ pub mod hdlc;
 pub mod port;
 pub mod probe;
 pub mod spinel;
+pub mod srp;
 
+#[cfg(feature = "openthread")]
+mod advert;
 #[cfg(feature = "openthread")]
 mod kept;
 #[cfg(feature = "openthread")]
 mod link;
 #[cfg(feature = "openthread")]
+mod mesh;
+#[cfg(feature = "openthread")]
 mod stack;
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub mod testing;
 
+#[cfg(feature = "openthread")]
+pub use mesh::{DATAGRAM_MAX, Datagram, Mesh};
 pub use probe::Refusal;
 #[cfg(feature = "openthread")]
 pub use stack::{Config, Happened, Radio, Role};

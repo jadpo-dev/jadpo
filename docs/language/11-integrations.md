@@ -12377,8 +12377,7 @@ they name; any other command answers done. A restart starts them afresh.
 It needs a fabric `jadpo matter fabric new` made, as pairing does: the
 empty stand-in has none to add it to.
 
-Sharing a device, and reaching devices through a Thread radio of Jadpo's
-own, aren't built yet ([What is built](#what-is-built)).
+Sharing a device isn't built yet ([What is built](#what-is-built)).
 
 ## Pairing Matter devices
 <!-- topic: pairing-matter-devices -->
@@ -13281,7 +13280,18 @@ one.
 A Thread device out of its box pairs onto Jadpo's own network over
 Bluetooth, as above, given that network's dataset. Jadpo then finds it
 through the radio, and its address on the network, which the device
-registers with Jadpo itself.
+registers with Jadpo itself. Its messages go by the radio alone, so the
+server needs no network interface for it.
+
+A network has one place its devices register. On a network of its own that
+is Jadpo. On one a hub's border router runs already, devices register
+there, and Jadpo leaves them to: it finds them as the hub publishes them,
+over IP, as [through a border
+router](#through-a-border-router-on-your-network). Jadpo takes the place
+within seconds of the network having no other. A restarted app hears from
+the network's devices once they register afresh, which takes some tens of
+seconds, and after a crash can take a few minutes where the network has
+other routers.
 
 #### Radios Jadpo works with
 
@@ -13340,10 +13350,10 @@ more than Rust ([What it compiles
 with](14-tooling.md#what-it-compiles-with)). A released `jadpo` for Linux
 or macOS has it, for `jadpo dev`.
 
-With `radio:` Jadpo is a router on the network, but doesn't reach its
-devices through the radio yet, nor register them, and `border_router:`
-isn't built yet (`toolchain.not_built_yet`). Until then Thread devices are
-reached through a border router on your network.
+Choosing between the radio and IP for a device found both ways isn't built
+yet: it is reached over IP when mDNS finds it, and through the radio
+otherwise. Nor are `border_router:` (`toolchain.not_built_yet`) and `jadpo
+thread`'s account of the radio.
 
 ## How the Matter controller works
 <!-- topic: how-the-matter-controller-works -->
@@ -13393,7 +13403,8 @@ held. A reader adding a device doesn't need it.
    over it, and an answer lost there ends nothing: the next step says
    whether it joined.
 9. **Its operational session.** Jadpo finds the device as
-   `<compressed fabric id>-<node id>` under `_matter._tcp`, opens a CASE
+   `<compressed fabric id>-<node id>` under `_matter._tcp`, on mDNS or
+   among the devices registered on its own Thread network, opens a CASE
    session with the device's new certificate, and sends
    `CommissioningComplete`, which ends the fail-safe. A device that has
    just joined is looked for until its fail-safe is about to pass. It then
@@ -13437,8 +13448,20 @@ doesn't answer.
   certificate and resumed after a short break without the full handshake.
   Jadpo follows a device's address by mDNS, so a device that moves to
   another address is found again.
-- **Messages** go over UDP, each sent again until the device acknowledges
-  it, at the intervals the device advertises, with a random spread.
+- **A device on Jadpo's own Thread network** registers its address and
+  services with Jadpo (RFC 9665), signed with a key of its own, which holds
+  its names from then on: no other key can register them until a week or so
+  after it was last heard, unless room is short and the name has had nothing
+  registered the longest. mDNS is given eight tenths of a second to find a
+  device first. An address is kept only while it is on the Thread network
+  and not on a network of one of the server's own interfaces. A registration says only where to look: the session proves
+  who the device is, as over any network. Jadpo keeps at most 256 devices'
+  registrations, each of 32 services and 8 addresses on that network, for
+  the time asked, between 30 seconds and 27 hours.
+- **Messages** go over UDP, the machine's own or, for a device on that
+  network, OpenThread's by the radio, each sent again until the device
+  acknowledges it, at the intervals the device advertises, with a random
+  spread.
 - **Commands to one device** go in the order the calls were made, and
   those to at most 16 devices at once.
 - **One device holds up no other**, nor the app: each device's reports,
@@ -14098,7 +14121,7 @@ package's name, as its types are.
 | Matter commands, reads and writes | Built: each cluster's calls on the connection; the Matter failures; commands that set a value marked safe to repeat, and those that step one unkeyed; a delivery parked whenever such a one's outcome is lost; `timeout:` and `rate_limit:`; the command log, written before each command is sent and ended for one whose sender is gone, `audit:` and `Matter.CommandRecorded` ([Controlling Matter devices](#controlling-matter-devices)); `jadpo dev`'s development fabric and `jadpo matter simulate`, and a test's simulated fabric, `make.Matter.Device`, the connection's fake and `.requests` ([Matter in development and tests](#matter-in-development-and-tests)). |
 | Matter device reports | Built: a Matter connection in `receiving:`, its events and its keys checked (`receiving.invalid`); one subscription for each device covering the clusters `receiving:` lists, its descriptor and its basic information, `min_interval:`, held to, `max_interval:` and the device's own choice; values the specification doesn't allow left out; each change emitted as its cluster's `Changed` event in the transaction that keeps the state, its id from the device's data version; a subscription opened again with a new session, after a wait that doubles to a minute; reachability with `Matter.ReachabilityChanged`, `Matter.DeviceChanged`, and `Matter.DeviceRemoved` for a device that left by itself; and a simulated device's reports on `jadpo dev` ([What devices report](#what-devices-report), [Subscriptions](#subscriptions)). |
 | Thread through a border router on the network | Built: `thread: { dataset: }` and `Matter.ThreadDataset` settings, pasted and checked, made with `--generate`, or read from a border router with `jadpo thread dataset fetch`, against OpenThread's own border router over a simulated radio; and a Thread device out of its box paired with them, against the test rig's virtual device ([Through a border router on your network](#through-a-border-router-on-your-network)). |
-| A Thread radio of Jadpo's own | Partly built: `thread: { radio: }`, on Linux and macOS: OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset as a router, the firmware check, and a radio lost and found again, against OpenThread's simulated radio. Not built yet: devices registering their addresses with Jadpo, Matter devices reached through the radio, and each device reached through the radio or over IP, whichever finds it ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
+| A Thread radio of Jadpo's own | Partly built: `thread: { radio: }`, on Linux and macOS: OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset as a router, the firmware check, and a radio lost and found again; devices registering with Jadpo, a Thread device paired out of its box onto that network, and its commands and reports through the radio, all against OpenThread's simulated radio. Not built yet: a device found both ways reached through the radio, and over IP when that can't, and `jadpo thread` ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
 | Jadpo as a Thread border router | Not built yet: `border_router: true` and `NetworkChange.border_router`, on Linux; announcing routes to the Thread network, publishing its devices on mDNS, forwarding and NAT64; the permissions checked as the deployable starts ([Jadpo as a border router](#jadpo-as-a-border-router)). |
 | Importers other than OpenAPI | Not built yet. |
 | Choosing a provider when deploying | Not built yet. |

@@ -2,8 +2,8 @@
 //! firmware built to run as a program: the radios one machine runs hear
 //! each other over a local multicast group. Built once, with CMake, from
 //! the very sources the `openthread-sys` crate carries, so nothing is
-//! downloaded and it is the version Jadpo builds against. jadpo-cli's
-//! tests run it too.
+//! downloaded and it is the version Jadpo builds against.
+//! jadpo-host-native's and jadpo-cli's tests run it too.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -15,7 +15,7 @@ use crate::line::Line;
 fn program() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT.get_or_init(|| {
-        let manifest = env!("CARGO_MANIFEST_DIR");
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name("jadpo-thread");
         let about = Command::new(env!("CARGO"))
             .args(["metadata", "--format-version", "1", "--locked"])
             .args(["--features", "openthread"])

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jadpo_thread::hdlc::{Decoder, encoded};
-use jadpo_thread::{Config, Happened, Radio};
+use jadpo_thread::{Config, Happened, Mesh, Radio};
 use zeroize::Zeroizing;
 
 use crate::line;
@@ -42,14 +42,11 @@ fn a_process_with_a_radio() {
     BufReader::new(std::io::stdin())
         .read_line(&mut text)
         .unwrap();
-    let text = text.trim();
-    let dataset = (0..text.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
-        .collect();
+    let mesh = Mesh::default();
     let config = Config {
         device: device.into(),
-        dataset: Zeroizing::new(dataset),
+        dataset: Zeroizing::new(bytes(text.trim())),
+        mesh: mesh.clone(),
     };
     let radio = Radio::start(config, |happened| {
         let line = match happened {
@@ -61,10 +58,62 @@ fn a_process_with_a_radio() {
         // Straight to the file: the test harness holds what is printed.
         let _ = writeln!(std::io::stderr(), "said {line}");
     });
+    std::thread::spawn(move || {
+        let mut known = Vec::new();
+        loop {
+            let found = mesh.registered();
+            if found != known {
+                let names: Vec<_> = found.iter().map(|one| one.instance.as_str()).collect();
+                let _ = writeln!(std::io::stderr(), "said registered: {}", names.join(" "));
+                known = found;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
     // Until the test closes this process's input.
     let _ = std::io::stdin().read(&mut [0]);
     drop(radio.unwrap());
     let _ = writeln!(std::io::stderr(), "said closed");
+}
+
+fn bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+        .collect()
+}
+
+/// A device as others make them, registering by OpenThread's own client.
+#[cfg(feature = "testing")]
+#[test]
+#[ignore = "run by a test below, in a process of its own"]
+fn a_process_with_a_device() {
+    let Some(device) = std::env::var_os(DEVICE) else {
+        return;
+    };
+    let mut text = String::new();
+    BufReader::new(std::io::stdin())
+        .read_line(&mut text)
+        .unwrap();
+    std::thread::spawn(|| {
+        let _ = std::io::stdin().read(&mut [0]);
+        let _ = writeln!(std::io::stderr(), "said closed");
+        std::process::exit(0);
+    });
+    let (send, services) = async_channel::unbounded();
+    let _ = send.send_blocking(jadpo_thread::testing::Service {
+        instance: "0011223344556677".to_string(),
+        kind: "_matterc._udp".to_string(),
+        subtypes: vec!["_L3840".to_string(), "_CM".to_string()],
+        text: vec![("D".to_string(), "3840".to_string())],
+    });
+    let dataset = bytes(text.trim());
+    let say = |said| {
+        let _ = writeln!(std::io::stderr(), "said {said}");
+    };
+    // No program is behind it, so the port is nobody's.
+    let why = jadpo_thread::testing::run(Path::new(&device), &dataset, 9, &services, &say);
+    panic!("{why}");
 }
 
 /// Such a process, and what it says.
@@ -76,13 +125,13 @@ struct Process {
 
 impl Process {
     fn new(device: &Path, dataset: &str) -> Process {
+        Process::of("network::a_process_with_a_radio", device, dataset)
+    }
+
+    /// The one that `run`, a test here, is.
+    fn of(run: &str, device: &Path, dataset: &str) -> Process {
         let mut running = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "network::a_process_with_a_radio",
-                "--ignored",
-                "--nocapture",
-            ])
+            .args(["--exact", run, "--ignored", "--nocapture"])
             .env(DEVICE, device)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -164,6 +213,34 @@ fn two_processes_form_and_join_one_network_from_one_dataset() {
             assert!(!heard.iter().any(|line| line.contains(&dataset[..32])));
         }
     }
+}
+
+/// A network has one server for its devices to register with: a second
+/// Jadpo on it steps back, and takes over when the first stops, to which
+/// the device then goes by itself.
+#[cfg(feature = "testing")]
+#[test]
+fn a_device_registers_with_one_server_and_with_the_next_when_it_stops() {
+    const NAMED: &str = "registered: 0011223344556677";
+    let air = Air::new(2);
+    let radios = [air.radio(1), air.radio(2), air.radio(3)];
+    let network = dataset();
+    // The device forms the network, which outlasts the first server.
+    let device = "network::a_process_with_a_device";
+    let mut device = Process::of(device, radios[0].path(), &network);
+    device.says("attached");
+    let mut first = Process::new(radios[1].path(), &network);
+    first.says(NAMED);
+    device.says("registered 0011223344556677");
+    let mut second = Process::new(radios[2].path(), &network);
+    second.says("child");
+    // Longer than a server waits before it says it is there.
+    std::thread::sleep(Duration::from_secs(6));
+    assert!(second.said.try_iter().all(|line| !line.contains(NAMED)));
+    first.closed();
+    second.says(NAMED);
+    device.closed();
+    second.closed();
 }
 
 /// A radio that hangs, and one that restarts by itself, are each noticed,

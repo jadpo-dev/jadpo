@@ -26,6 +26,10 @@ use rs_matter::transport::network::Address;
 #[cfg(not(target_os = "macos"))]
 use rs_matter::transport::network::NetworkSend;
 
+use crate::controller::embassy;
+#[cfg(target_os = "macos")]
+pub(crate) use asking::SETTLES;
+
 /// The names of interfaces a container engine or VPN makes, which Jadpo
 /// leaves out unless `interface:` names one.
 const MADE: [&str; 27] = [
@@ -177,7 +181,6 @@ pub struct Mdns {
 
 /// How often the machine's interfaces are read again, so one plugged in,
 /// or given another address, is used from then on.
-#[cfg(not(target_os = "macos"))]
 const READ_AGAIN: std::time::Duration = std::time::Duration::from_secs(15);
 
 impl Mdns {
@@ -187,6 +190,44 @@ impl Mdns {
         Ok(Mdns {
             only: interface.and(found.into_iter().next()),
         })
+    }
+
+    /// mDNS on no interface yet, for a machine with none that reaches its
+    /// devices through a radio of its own (chunk MT13).
+    pub(crate) fn nowhere() -> Mdns {
+        Mdns { only: None }
+    }
+
+    /// Runs as [`Mdns::run`] does, and while the machine has no interface
+    /// takes each search under way, for the devices of `radio`.
+    pub(crate) async fn run_beside<C: Crypto>(
+        &self,
+        radio: &crate::mesh::Carrier,
+        matter: &Matter<'_>,
+        crypto: C,
+    ) -> Result<(), Error> {
+        let named = self.only.as_ref().map(|only| only.name.as_str());
+        if radio.is_there() && interfaces(named).is_err() {
+            let responder = matter.transport().mdns_responder();
+            let mut resolves = core::pin::pin!(async {
+                loop {
+                    responder.wait_resolve_request().await;
+                }
+            });
+            let mut browses = core::pin::pin!(async {
+                loop {
+                    responder.wait_browse_request().await;
+                }
+            });
+            let mut plugged = core::pin::pin!(async {
+                while interfaces(named).is_err() {
+                    embassy_time::Timer::after(embassy(READ_AGAIN)).await;
+                }
+            });
+            let _: rs_matter::utils::futures::Either3<(), (), ()> =
+                rs_matter::utils::futures::select3(&mut resolves, &mut browses, &mut plugged).await;
+        }
+        self.run(matter, crypto).await
     }
 
     /// Whether a device found at `addr` is on the interface devices are
@@ -422,11 +463,6 @@ async fn answer<S: rs_matter::transport::network::NetworkSend, C: Crypto>(
             crypto,
         )
         .await
-}
-
-#[cfg(target_os = "macos")]
-fn embassy(duration: std::time::Duration) -> embassy_time::Duration {
-    embassy_time::Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]

@@ -76,6 +76,14 @@ test = false
 doc = false
 bench = false
 
+# What anything on a Thread network of Jadpo's own sends to be registered.
+[[bin]]
+name = "registry"
+path = "fuzz_targets/registry.rs"
+test = false
+doc = false
+bench = false
+
 # Writes each target's seed corpus from the teaching examples and the
 # parser's broken files; not a fuzz target.
 [[bin]]

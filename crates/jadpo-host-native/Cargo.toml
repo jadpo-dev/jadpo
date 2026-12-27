@@ -71,6 +71,13 @@ rcgen.workspace = true
 # double a topic's tests publish to and read (chunk L2g).
 jadpo-drivers = { workspace = true, features = ["redis-testing", "kafka-testing", "websocket-testing", "mqtt-testing"] }
 
+# What a Thread device of the tests waits with, and the pseudo-terminals its
+# radio and Jadpo's are on (tests/radio.rs, chunk MT13).
+[target.'cfg(unix)'.dev-dependencies]
+async-io.workspace = true
+futures-lite.workspace = true
+rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
+
 [features]
 # The runtime's fakes, recordings, crash points and the plan's dev and test
 # section (chunk 8.1e), for `jadpo test` and `jadpo dev`: a deployable is
@@ -90,6 +97,9 @@ matter = ["dep:jadpo-matter", "dep:async-channel"]
 # radio, and jadpo-cli's own `radio` to a released `jadpo`. Without it, a
 # plan naming a radio stops the start.
 radio = ["matter", "dep:jadpo-thread"]
+# The tests of a Matter device reached through that radio (chunk MT13), with
+# a Thread device of their own: tools/checks/thread_radio.py runs them.
+radio-testing = ["radio", "jadpo-thread/testing"]
 # A test's server on this machine standing in for AWS's SNS host
 # (`fetch::Outward::reaching`, chunk 7.7b): never built outside a test.
 test-outbound = []

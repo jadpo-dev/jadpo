@@ -135,6 +135,7 @@ fn controller_of(fabric: &Fabric) -> Controller {
         wifi: None,
         thread: None,
         bluetooth: Bluetooth::System,
+        mesh: None,
         trust: TrustStore::built_in().expect("the trust store"),
     })
     .expect("the controller starts")

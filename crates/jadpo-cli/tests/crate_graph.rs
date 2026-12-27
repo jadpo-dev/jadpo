@@ -534,12 +534,23 @@ fn only_a_native_deployable_reaching_matter_builds_rs_matter() {
         }
         // Its DTLS and J-PAKE, which `coaps`, `joiner` and `commissioner`
         // turn on, are an old Mbed TLS's (docs/security.md, "A
-        // Jadpo app"), and nothing needs them.
+        // Jadpo app"), and nothing needs them. Its registration server and
+        // client check and make signatures with that Mbed TLS too, and
+        // Jadpo has a server of its own (chunk MT13).
         assert!(
             radio.contains("openthread-sys/ftd"),
             "openthread-sys's features aren't listed: {radio:?}"
         );
-        for absent in ["_ot-dtls", "coaps", "joiner", "commissioner"] {
+        for absent in [
+            "_ot-dtls",
+            "coaps",
+            "joiner",
+            "commissioner",
+            "ecdsa",
+            "srp-server",
+            "srp-client",
+            "cli",
+        ] {
             let feature = format!("openthread-sys/{absent}");
             assert!(!radio.contains(&feature), "`radio` reaches {feature}");
         }

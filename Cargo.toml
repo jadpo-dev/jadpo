@@ -409,13 +409,14 @@ static_cell = { version = "=2.1.1", default-features = false }
 # interface: MIT or Apache-2.0, OpenThread itself BSD-3-Clause and the Mbed
 # TLS 3.6.0 it carries Apache-2.0. Only its feature `openthread` takes it,
 # since it needs CMake, a C++ compiler and libclang. `ftd` is a device that
-# can be a router and `rcp` its side of Spinel. `use-gcc` builds with the
+# can be a router and `rcp` its side of Spinel; `service` lets it say in the
+# network data where devices register. `use-gcc` builds with the
 # machine's own C++ compiler and headers, whichever that is; the crate's
 # own stand-in headers don't compile on a Mac. Its `log` feature stays off:
 # it would print frames and keys. Both are pinned: `.cargo/config.toml`'s
 # flags and crates/jadpo-thread/src/link.rs answer for faults of these
 # releases.
-openthread = { version = "=0.5.0", default-features = false, features = ["ftd", "rcp", "use-gcc"] }
+openthread = { version = "=0.5.0", default-features = false, features = ["ftd", "rcp", "service", "use-gcc"] }
 # The serial device, in raw mode and at any speed: BSD-2-Clause or
 # Apache-2.0, over libc alone. A speed above 230400 is set on a Mac by an
 # ioctl rustix has no safe call for.

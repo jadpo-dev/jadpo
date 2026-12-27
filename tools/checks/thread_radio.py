@@ -4,9 +4,10 @@
 
 The workspace's lint and tests leave OpenThread out, since it is C++ that
 takes CMake, a C++ compiler and libclang to build. This lints the crates
-that have it, then runs jadpo-thread's tests with it: processes that form
-and join a network, each over OpenThread's simulated radio, `ot-rcp`, which
-the tests build from the sources the `openthread-sys` crate carries.
+that have it, then runs their tests with it, over OpenThread's simulated
+radio, `ot-rcp`, which the tests build from the sources the `openthread-sys`
+crate carries: processes that form and join a network, and a Matter device
+paired onto Jadpo's, which registers there and is reached through the radio.
 
 A machine without CMake or libclang says it was skipped.
 
@@ -53,9 +54,11 @@ def main() -> None:
         print(f'skipped: a Thread radio of Jadpo\'s own needs {" and ".join(lacking)}')
         return
     run('cargo', 'clippy', '--locked', '-p', 'jadpo-thread', '-p', 'jadpo-host-native', '--all-targets',
-        '--features', 'jadpo-thread/openthread,jadpo-host-native/radio,jadpo-host-native/testing',
+        '--features', 'jadpo-host-native/radio-testing,jadpo-host-native/testing',
         '--', '-D', 'warnings')
-    said = run('cargo', 'test', '--locked', '-p', 'jadpo-thread', '--features', 'openthread')
+    said = run('cargo', 'test', '--locked', '-p', 'jadpo-thread', '--features', 'testing')
+    said += run('cargo', 'test', '--locked', '-p', 'jadpo-host-native', '--features', 'radio-testing',
+                '--test', 'integration', 'radio::')
     passed = sum(int(count) for count in re.findall(r'(\d+) passed', said))
     print(f'passed: {passed} tests of a Thread radio of Jadpo\'s own, over OpenThread\'s simulated one')
 
