@@ -4722,7 +4722,12 @@ reads its answers doesn't keep its connection), the listener holds at
 most 1,024 connections (`http::MAX_CONNECTIONS`), and each worker's
 `Postgres` opens
 at most 10 connections (`MAX_OPEN`), a transaction past that waiting for
-one to go idle or close. `jadpo-check` derives each route's OpenAPI
+one to go idle or close. A statement whose caller gave up on it (a
+request past its deadline, a run stopped) has the server asked to stop it
+(`postgres::driver::Running`), over a connection of its own, and its place
+among the ten goes back once the server was asked; a `COMMIT` is left to
+finish. On Workers nothing is asked, since a socket there ends with its
+request. `jadpo-check` derives each route's OpenAPI
 responses from what it runs (`openapi::facts`: policy reach through calls,
 `types::used_stores` for 503, `types::written_stores` and
 `types::unkept_responses` for what an `Idempotency-Key` keeps), writes

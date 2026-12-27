@@ -45,8 +45,9 @@ pub fn classify(cause: Cause<'_>) -> StoreError {
                     constraint: constraint.unwrap_or_default().to_string(),
                 }
             }
-            // serialization_failure, deadlock_detected
-            "40001" | "40P01" => StoreError::ConcurrentChange,
+            // serialization_failure, deadlock_detected, and
+            // lock_not_available: a lock not given within `lock_timeout`
+            "40001" | "40P01" | "55P03" => StoreError::ConcurrentChange,
             // admin_shutdown, crash_shutdown, cannot_connect_now,
             // too_many_connections, and every connection exception
             "57P01" | "57P02" | "57P03" | "53300" => StoreError::Unavailable,
@@ -134,6 +135,7 @@ mod tests {
     fn serialisation_failures_and_deadlocks_are_concurrent_changes() {
         assert_eq!(server("40001", None), StoreError::ConcurrentChange);
         assert_eq!(server("40P01", None), StoreError::ConcurrentChange);
+        assert_eq!(server("55P03", None), StoreError::ConcurrentChange);
     }
 
     #[test]

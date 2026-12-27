@@ -2576,6 +2576,12 @@ pub(crate) fn migrate_failed(store: &str, error: jadpo_runtime::MigrateError) ->
             format!("Add `{extension}` to the server's `shared_preload_libraries` and restart it (on a hosted service, in its settings), then run the command again"),
             Decider::Human,
         ),
+        MigrateError::Busy { name } => Diagnostic::new(
+            &rule::MIGRATION_APPLY_FAILED,
+            format!("`{name}` couldn't lock a table it changes in `{store}`"),
+        )
+        .reason("Other work on the database, such as a long query or a backup, held the table each time this step was tried. A step waits two seconds and lets go, so the application's own reads aren't held up behind it. The step was rolled back, and the next run carries on from there.")
+        .next_for("Wait for that work to finish or stop it, then run `jadpo migrate apply` again", Decider::Human),
         MigrateError::Stopped { name } => Diagnostic::new(
             &rule::MIGRATION_APPLY_FAILED,
             format!("Migrating `{store}` stopped during `{name}`"),

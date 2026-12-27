@@ -1155,7 +1155,9 @@ POST /import {
 ```
 
 When the deadline passes, the runtime starts no new work, commits nothing
-and answers 504 `deadline_exceeded`.
+and answers 504 `deadline_exceeded`. A server also has PostgreSQL stop the
+statement the route was waiting for, so a slow one doesn't work on for
+nobody, holding its locks.
 
 That holds for work that never waits too, such as a long calculation. The
 runtime checks the deadline as the work runs, and a body that finishes past

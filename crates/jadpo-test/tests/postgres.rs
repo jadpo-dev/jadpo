@@ -418,6 +418,112 @@ fn a_connection_keeps_no_session_state_between_transactions() {
     });
 }
 
+/// How many sessions of the store's database, but the one asking, are
+/// running a statement.
+async fn running(store: &Postgres) -> i64 {
+    count(
+        store,
+        "pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'active'",
+    )
+    .await
+}
+
+/// `work` dropped where it stands after a tenth of a second, as a request
+/// past its deadline is.
+async fn give_up_on(work: impl Future) {
+    let given_up = jadpo_drivers::within(&jadpo_host_native::NativeTransport, 100, work).await;
+    assert!(given_up.is_none(), "it ended before it was given up");
+}
+
+/// Waits until the server runs nothing but the question, failing after five
+/// seconds, long before what the tests leave running would end by itself.
+async fn stopped(store: &Postgres) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while running(store).await > 0 {
+        assert!(
+            std::time::Instant::now() < until,
+            "the server still runs a statement nobody waits for"
+        );
+        jadpo_drivers::Transport::sleep(&jadpo_host_native::NativeTransport, 20).await;
+    }
+}
+
+#[test]
+fn a_statement_given_up_on_stops_on_the_server() {
+    let Some((runtime, store)) = fresh("given_up") else {
+        return;
+    };
+    runtime.block_on(async {
+        // A transaction's first statement, one after it, and one alone.
+        give_up_on(async {
+            let mut transaction = store.begin().await.unwrap();
+            transaction.query("SELECT pg_sleep(60)", &[]).await
+        })
+        .await;
+        stopped(&store).await;
+        give_up_on(async {
+            let mut transaction = store.begin().await.unwrap();
+            transaction.query("SELECT 1", &[]).await.unwrap();
+            transaction.batch("SELECT pg_sleep(60)").await
+        })
+        .await;
+        stopped(&store).await;
+        give_up_on(store.query_once("SELECT pg_sleep(60)", &[])).await;
+        stopped(&store).await;
+    });
+}
+
+#[test]
+fn a_lock_waited_for_in_vain_is_waited_for_no_longer() {
+    let Some((runtime, store)) = fresh("lock_given_up") else {
+        return;
+    };
+    runtime.block_on(async {
+        run(&store, "CREATE TABLE held (id int4)").await;
+        let mut holder = store.begin().await.unwrap();
+        holder.batch("LOCK TABLE held").await.unwrap();
+        give_up_on(store.query_once("SELECT count(*) FROM held", &[])).await;
+        stopped(&store).await;
+        holder.commit().await.unwrap();
+        assert_eq!(count(&store, "held").await, 0);
+    });
+}
+
+#[test]
+fn statements_given_up_on_leave_room_for_others() {
+    let Some((runtime, store)) = fresh("room") else {
+        return;
+    };
+    // As many as a store opens at once.
+    let most = 10;
+    // Asks from a pool of its own, so it never waits for a place.
+    let watching = postgres(&server().create_database("room_watch").unwrap()).unwrap();
+    runtime.block_on(async {
+        let sleep = || async { store.query_once("SELECT pg_sleep(60)", &[]).await };
+        give_up_on(async {
+            let mut all: Vec<_> = (0..most).map(|_| Box::pin(sleep())).collect();
+            std::future::poll_fn(|cx| {
+                for one in &mut all {
+                    let _ = one.as_mut().poll(cx);
+                }
+                std::task::Poll::<()>::Pending
+            })
+            .await;
+        })
+        .await;
+        // The next waits only until the server was asked, and never makes
+        // the store hold more sessions than it may.
+        store.query_once("SELECT 1", &[]).await.unwrap();
+        let open = count(
+            &watching,
+            "pg_stat_activity WHERE datname LIKE '%room%' AND query LIKE '%pg_sleep(60)%' AND state = 'active' AND pid <> pg_backend_pid()",
+        )
+        .await;
+        assert!(open < most, "{open} of {most} still run");
+        stopped(&store).await;
+    });
+}
+
 #[test]
 fn a_batch_runs_statements_one_after_another() {
     let Some((runtime, store)) = fresh("batch") else {
@@ -620,6 +726,56 @@ fn migrations_apply_once_in_order_and_refuse_a_changed_one() {
         };
         assert_eq!(migrate(&store, &changed).await, Err(refused.clone()));
         assert_eq!(standing(&store, &changed).await, Err(refused));
+    });
+}
+
+/// Runs every one of `all` at once, until all have ended.
+async fn together(mut all: Vec<std::pin::Pin<Box<dyn Future<Output = ()> + '_>>>) {
+    std::future::poll_fn(|cx| {
+        all.retain_mut(|one| one.as_mut().poll(cx).is_pending());
+        if all.is_empty() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
+#[test]
+fn a_migration_waiting_for_a_lock_holds_up_no_reads() {
+    let Some((runtime, store)) = fresh("migrate_lock") else {
+        return;
+    };
+    runtime.block_on(async {
+        run(&store, "CREATE TABLE lists (id int4 PRIMARY KEY)").await;
+        let adding = [migration(
+            "20261014T1100_add_archived",
+            "d1",
+            "ALTER TABLE lists ADD COLUMN archived bool NOT NULL DEFAULT false;",
+        )];
+        // A long query elsewhere, still running when the migration begins.
+        let mut long = store.begin().await.unwrap();
+        long.query("SELECT id FROM lists", &[]).await.unwrap();
+        let ended = std::cell::Cell::new(false);
+        let wait = |ms| jadpo_drivers::Transport::sleep(&jadpo_host_native::NativeTransport, ms);
+        together(vec![
+            Box::pin(async {
+                let applied = migrate(&store, &adding).await;
+                assert_eq!(applied, Ok(vec![adding[0].name.clone()]));
+            }),
+            Box::pin(async {
+                wait(500).await;
+                rows(&store, "SELECT id FROM lists", &[]).await;
+                assert!(!ended.get(), "the read waited for the long query to end");
+            }),
+            Box::pin(async {
+                wait(4_000).await;
+                ended.set(true);
+                long.rollback().await.unwrap();
+            }),
+        ])
+        .await;
     });
 }
 
