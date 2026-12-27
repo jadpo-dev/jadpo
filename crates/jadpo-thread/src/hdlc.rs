@@ -48,10 +48,18 @@ fn check(bytes: &[u8]) -> [u8; CHECK] {
     (!sum).to_le_bytes()
 }
 
+/// The longest a frame of `length` bytes is on the line: each byte of it
+/// and its checksum escaped, between two flags.
+const fn longest(length: usize) -> usize {
+    2 * (length + CHECK) + 2
+}
+
 /// `frame` as it goes on the line, a flag at each end: the first ends
-/// whatever half a frame the other side holds.
+/// whatever half a frame the other side holds. Its room is made for every
+/// byte escaped, so it never moves as it grows, which would leave a copy
+/// behind that whoever wipes this one can't reach.
 pub fn encoded(frame: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(frame.len() + 8);
+    let mut out = Vec::with_capacity(longest(frame.len()));
     out.push(FLAG);
     for &byte in frame.iter().chain(&check(frame)) {
         if escaped(byte) {
@@ -135,6 +143,7 @@ mod tests {
             assert_eq!(frames(&line), [frame.to_vec()]);
             let inside = &line[1..line.len() - 1];
             assert!(!inside.contains(&FLAG), "{line:02x?}");
+            assert!(line.len() <= longest(frame.len()), "it outgrew its room");
         }
     }
 

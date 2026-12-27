@@ -19,6 +19,7 @@ async-io.workspace = true
 futures-lite.workspace = true
 serial2.workspace = true
 rustix = { workspace = true, features = ["fs", "termios"] }
+zeroize.workspace = true
 # With `openthread`: the root manifest says what each is.
 openthread = { workspace = true, optional = true }
 embassy-time = { workspace = true, optional = true }
@@ -27,7 +28,6 @@ critical-section = { workspace = true, optional = true }
 async-channel = { workspace = true, optional = true }
 rand_core = { workspace = true, optional = true }
 getrandom = { workspace = true, features = ["sys_rng"], optional = true }
-zeroize = { workspace = true, optional = true }
 
 [features]
 # OpenThread itself, compiled from C++: it needs CMake, a C++ compiler and
@@ -40,7 +40,6 @@ openthread = [
     "dep:async-channel",
     "dep:rand_core",
     "dep:getrandom",
-    "dep:zeroize",
 ]
 
 [target.'cfg(unix)'.dev-dependencies]
@@ -51,7 +50,6 @@ rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
 jadpo-std.workspace = true
 getrandom.workspace = true
 serde_json.workspace = true
-zeroize.workspace = true
 
 [[test]]
 name = "integration"

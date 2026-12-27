@@ -7463,8 +7463,9 @@ compiled: `jadpo build` adds it to `CXXFLAGS`, and `.cargo/config.toml` sets
 it here. One flag marks OpenThread's version text, by which `stack` refuses a
 build the flags didn't reach.
 
-`port` holds the serial device alone (`flock` and `TIOCEXCL`), `hdlc` cuts its
-line into frames, and `probe::opened` asks it, at each speed, to reset and
+`port` holds the serial device alone (`flock` and `TIOCEXCL`) and wipes each
+frame it encoded once it is written or isn't, since one gives the radio its
+keys, `hdlc` cuts its line into frames, and `probe::opened` asks it, at each speed, to reset and
 say Spinel's version, its firmware's name and its capabilities; a device
 that doesn't answer is asked what Silicon Labs' ASH and CPC and Texas
 Instruments' ZNP each answer, to be refused by name (`Refusal`). `stack`

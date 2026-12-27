@@ -16,6 +16,7 @@ use async_io::{Async, Timer};
 use futures_lite::future;
 use rustix::fs::{FlockOperation, OFlags};
 use serial2::{CharSize, FlowControl, Parity, StopBits};
+use zeroize::Zeroizing;
 
 use crate::hdlc;
 
@@ -136,9 +137,12 @@ impl Port {
         .await
     }
 
-    /// Writes one Spinel `frame`.
+    /// Writes one Spinel `frame`. One of them gives the radio the
+    /// network's keys, so what was made of it for the line is wiped however
+    /// the writing ends: done, failed or dropped halfway.
     pub async fn send(&mut self, frame: &[u8]) -> std::io::Result<()> {
-        self.write(&hdlc::encoded(frame)).await
+        let line = Zeroizing::new(hdlc::encoded(frame));
+        self.write(&line).await
     }
 
     /// The next frame. Dropped before it is done, it loses nothing: what
