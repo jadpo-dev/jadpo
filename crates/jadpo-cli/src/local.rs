@@ -9,7 +9,8 @@
 //! (never a link, which could point a secret somewhere else), through a
 //! temporary file only its owner can read, renamed over the old one only if
 //! the old one has not changed since it was read, and with `.env.local` in
-//! `.gitignore` so a secret is not committed by accident.
+//! `.gitignore` first so a secret is not committed by accident, a temporary
+//! file left by a command cut off half-way included.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -285,35 +286,65 @@ pub fn write(root: &Path, local: &Local) -> Result<bool, Box<Diagnostic>> {
         }
         Ok(_) | Err(_) => {}
     }
-    let temporary = root.join(format!("{FILE}.jadpo-new"));
+    // Before anything is written, so nothing a command cut off here leaves
+    // can be committed.
+    let added = ignore(root);
+    // Under the file's own name, which `.gitignore` covers in any folder.
+    let folder = root.join(format!("{FILE}.jadpo-new"));
+    let temporary = folder.join(FILE);
+    let _ = std::fs::remove_file(&folder);
     let _ = std::fs::remove_file(&temporary);
-    let mut file = open_private(&temporary).map_err(|error| failed("Creating it failed", error))?;
-    if let Err(error) = file
-        .write_all(local.render().as_bytes())
-        .and_then(|()| file.sync_all())
-    {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(failed("Writing it failed", error));
-    }
-    drop(file);
-    // Only replace what was read: a save made since is not overwritten.
-    let now = std::fs::read(&path).unwrap_or_default();
-    if now != local.text.as_bytes() {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(Box::new(
+    let _ = std::fs::remove_dir(&folder);
+    let written = replace(&path, &folder, &temporary, local);
+    let _ = std::fs::remove_file(&temporary);
+    let _ = std::fs::remove_dir(&folder);
+    written.map(|()| added).map_err(|error| match error {
+        Unwritten::Failed(what, error) => failed(what, error),
+        Unwritten::Changed => Box::new(
             Diagnostic::new(
                 &rule::CONFIGURATION_LOCAL_CHANGED,
                 format!("`{FILE}` changed while it was being updated"),
             )
             .reason("Something saved the file after it was read, and replacing it now would lose that change.")
             .next("Run the command again"),
-        ));
+        ),
+    })
+}
+
+/// Why [`replace`] left the file as it was.
+enum Unwritten {
+    Failed(&'static str, std::io::Error),
+    Changed,
+}
+
+/// Writes `local` to `temporary`, in the new folder `folder`, and renames it
+/// over `path` if that is still as it was read. What it leaves behind is
+/// its caller's to remove.
+fn replace(path: &Path, folder: &Path, temporary: &Path, local: &Local) -> Result<(), Unwritten> {
+    let creating = |error| Unwritten::Failed("Creating it failed", error);
+    private_folder(folder).map_err(creating)?;
+    let mut file = open_private(temporary).map_err(creating)?;
+    file.write_all(local.render().as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|error| Unwritten::Failed("Writing it failed", error))?;
+    drop(file);
+    // Only replace what was read: a save made since is not overwritten.
+    if std::fs::read(path).unwrap_or_default() != local.text.as_bytes() {
+        return Err(Unwritten::Changed);
     }
-    if let Err(error) = std::fs::rename(&temporary, &path) {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(failed("Replacing it failed", error));
+    std::fs::rename(temporary, path)
+        .map_err(|error| Unwritten::Failed("Replacing it failed", error))
+}
+
+/// A new folder only its owner can open.
+fn private_folder(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
     }
-    Ok(ignore(root))
+    builder.create(path)
 }
 
 /// A new file only its owner can read.
@@ -328,17 +359,14 @@ fn open_private(path: &Path) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
-/// Makes sure `.gitignore` in `root` names `.env.local`; whether it had to
-/// add it. A file that can't be written is left alone.
+/// Makes sure `.gitignore` in `root` names `.env.local` in any folder;
+/// whether it had to add it. A file that can't be written is left alone.
 fn ignore(root: &Path) -> bool {
     let path = root.join(".gitignore");
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let ignored = text.lines().any(|line| {
         let line = line.trim();
-        matches!(
-            line,
-            ".env.local" | "/.env.local" | ".env.*" | ".env*" | "*.local"
-        )
+        matches!(line, ".env.local" | ".env.*" | ".env*" | "*.local")
     });
     if ignored {
         return false;
