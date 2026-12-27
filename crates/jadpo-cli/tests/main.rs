@@ -8,6 +8,15 @@ mod support;
 #[path = "../../jadpo-syntax/tests/support/examples.rs"]
 mod syntax_examples;
 
+// The border router of crates/jadpo-matter's tests, for `thread_fetch` and
+// for the fuzz target's seeds in `matter_fuzz`.
+#[expect(
+    dead_code,
+    reason = "crates/jadpo-matter's tests ask for the rest of what it does wrong"
+)]
+#[path = "../../jadpo-matter/tests/border_router/server.rs"]
+mod border_router_server;
+
 mod accept_language;
 mod acceptances;
 mod across;
@@ -263,6 +272,7 @@ mod tenant_reach;
 #[path = "test.rs"]
 mod test_command;
 mod thread_dataset;
+mod thread_fetch;
 mod thresholds;
 mod tick_deletes;
 mod time_series;

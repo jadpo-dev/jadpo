@@ -461,7 +461,7 @@ fn only_a_native_deployable_reaching_matter_builds_rs_matter() {
             "--prefix",
             "none",
             "--format",
-            "{p}",
+            "{p} {f}",
         ];
         args.extend_from_slice(features);
         let output = Command::new(env!("CARGO"))
@@ -475,8 +475,12 @@ fn only_a_native_deployable_reaching_matter_builds_rs_matter() {
         );
         String::from_utf8_lossy(&output.stdout)
             .lines()
-            .filter_map(|line| line.split_whitespace().next())
-            .map(str::to_string)
+            .filter_map(|line| Some((line.split_whitespace().next()?, line.rsplit(' ').next()?)))
+            // Each crate, then each of its features as `<crate>/<feature>`.
+            .flat_map(|(name, features)| {
+                let features = features.split(',').map(move |one| format!("{name}/{one}"));
+                std::iter::once(name.to_string()).chain(features)
+            })
             .collect()
     };
     let matter = |reached: &BTreeSet<String>| -> Vec<String> {
@@ -503,6 +507,13 @@ fn only_a_native_deployable_reaching_matter_builds_rs_matter() {
             "{present} isn't reached with `matter`: {reaching:?}"
         );
     }
+    // Reading a border router's dataset is `jadpo`'s, and no deployable's
+    // (chunk MT10).
+    assert!(
+        reaching.contains("jadpo-host-native/matter")
+            && !reaching.contains("jadpo-matter/border-router"),
+        "a deployable has the border router's client: {reaching:?}"
+    );
 }
 
 /// Why the crate at `dir` doesn't have its integration tests as one binary

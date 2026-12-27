@@ -323,6 +323,8 @@ rules! {
         "A `jadpo suggest` command names an action it doesn't have, or a suggestion the last scan didn't find";
     CLI_TEST_ARGUMENTS: "cli.test_arguments", area 14, Error, Agent,
         "A `jadpo test` command names a path that isn't there, or a seed, a kind or a `--name` it can't use, or asks for `--affected` with nothing to compare with or `--interactive` where it can't open";
+    CLI_THREAD_ARGUMENTS: "cli.thread_arguments", area 14, Error, Agent,
+        "A `jadpo thread` command names an action it doesn't have, a setting that isn't a Thread dataset, or runs where no code can be typed";
     CLI_TOOLCHAIN_ARGUMENTS: "cli.toolchain_arguments", area 14, Error, Agent,
         "A `jadpo toolchain` command names an action it doesn't have, or a release that isn't kept";
     CLI_TRACE_ARGUMENTS: "cli.trace_arguments", area 14, Error, Agent,
@@ -1527,6 +1529,12 @@ rules! {
         "A subscriber failed for good during a test, or its rerun no longer matched the record of its steps";
     TEST_UNEXPECTED_FAILURE: "test.unexpected_failure", area 13, Error, Agent,
         "A test ended in a failure it didn't check for";
+    THREAD_BORDER_ROUTER_UNAVAILABLE: "thread.border_router_unavailable", area 14, Error, Human,
+        "No border router on the network takes a one-time code now, the one named doesn't, or several do and none was named";
+    THREAD_CODE_REFUSED: "thread.code_refused", area 14, Error, Human,
+        "A border router refused the one-time code, or what was typed can't be one";
+    THREAD_FETCH_FAILED: "thread.fetch_failed", area 14, Error, Human,
+        "A border router didn't give its dataset: it didn't answer, ended the session, or gave something that isn't one";
     THRESHOLD_DECLARATION_INVALID: "threshold.declaration_invalid", area 16, Error, Agent,
         "A threshold in `thresholds { }` doesn't watch one thing, gives a limit that doesn't apply to it, or gives a value a limit can't take";
     THRESHOLD_SUBJECT_UNKNOWN: "threshold.subject_unknown", area 16, Error, Agent,
