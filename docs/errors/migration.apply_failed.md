@@ -72,7 +72,11 @@ and ask you which fix you want, because the choice is yours to make: it
 decides which database the migrations go into, and whether it is ready
 for them.
 
-The same error names the migration and the field when the step that
+The same error names the migration when a table it changes stayed locked,
+by a long query or a backup, each of the ten times a step was tried: wait
+for that work to finish, then apply again.
+
+It names the migration and the field when the step that
 failed is a backfill: one that stopped at a record, or stored values a
 changed type no longer reads, each with what to change before applying
 again. It names the rule and the first records by `id` when stored

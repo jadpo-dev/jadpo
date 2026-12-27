@@ -35,11 +35,17 @@ struct Slots {
     waiting: RefCell<Vec<Waker>>,
 }
 
-/// One open connection's place among [`MAX_OPEN`], given back when it is
-/// dropped, with its connection.
-struct Slot(Rc<Slots>);
+/// One open connection's place among [`MAX_OPEN`], given back when the last
+/// of its clones is dropped: its connection's, or that of a statement it
+/// left running until the server is asked to stop it ([`Stop`]).
+#[derive(Clone)]
+struct Slot {
+    _place: Rc<Place>,
+}
 
-impl Drop for Slot {
+struct Place(Rc<Slots>);
+
+impl Drop for Place {
     fn drop(&mut self) {
         self.0.open.set(self.0.open.get().saturating_sub(1));
         self.0.wake();
@@ -64,8 +70,9 @@ impl Slots {
 type Written = Rc<std::cell::Cell<u64>>;
 
 /// A connection kept between transactions: its client, what it has
-/// written, and its place among [`MAX_OPEN`].
-type Idle = (Client, Written, Slot);
+/// written, where it is told of a statement left running, and its place
+/// among [`MAX_OPEN`].
+type Idle = (Client, Written, Rc<Left>, Slot);
 
 /// What a transaction begins on: an idle connection, or the place for a
 /// new one.
@@ -83,7 +90,9 @@ async fn next(slots: &Rc<Slots>, idle: &RefCell<Vec<Idle>>) -> Got {
         }
         if slots.open.get() < MAX_OPEN {
             slots.open.set(slots.open.get() + 1);
-            return Poll::Ready(Got::New(Slot(Rc::clone(slots))));
+            return Poll::Ready(Got::New(Slot {
+                _place: Rc::new(Place(Rc::clone(slots))),
+            }));
         }
         slots.waiting.borrow_mut().push(cx.waker().clone());
         Poll::Pending
@@ -155,6 +164,9 @@ const CONNECT_MS: u64 = 10_000;
 /// How long a server has to answer the SSL request and finish the TLS
 /// handshake.
 const HANDSHAKE_MS: u64 = 10_000;
+
+/// How long asking a server to stop a statement may take.
+const STOP_MS: u64 = 5_000;
 
 /// PostgreSQL's SSL request: its length, 8, and the code 80877103.
 const SSL_REQUEST: [u8; 8] = [0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f];
@@ -318,7 +330,7 @@ impl Pool {
     /// its security says to; the platform's own pooler (Hyperdrive, on
     /// Workers) without, since the pooler uses TLS to the database (chunk
     /// 8.2i).
-    async fn connect(&self) -> Result<(Client, Written), StoreError> {
+    async fn connect(&self) -> Result<(Client, Written, Rc<Left>), StoreError> {
         self.connect_hearing(None).await
     }
 
@@ -327,7 +339,7 @@ impl Pool {
     async fn connect_hearing(
         &self,
         notified: Option<&Rc<RefCell<Notified>>>,
-    ) -> Result<(Client, Written), StoreError> {
+    ) -> Result<(Client, Written, Rc<Left>), StoreError> {
         let mut last = StoreError::Unavailable;
         for endpoint in &self.endpoints {
             // Each attempt within the address's `connect_timeout`, or ten
@@ -345,12 +357,13 @@ impl Pool {
         Err(last)
     }
 
-    /// One attempt at `endpoint`.
-    async fn connect_to(
+    /// A stream to `endpoint`, over TLS where its security says to, with whom
+    /// that TLS trusts; `refused` keeps a check that fails only later.
+    async fn open(
         &self,
         endpoint: &Endpoint,
-        notified: Option<Rc<RefCell<Notified>>>,
-    ) -> Result<(Client, Written), Attempt> {
+        refused: &Rc<RefCell<Option<std::io::Error>>>,
+    ) -> Result<(Box<dyn Stream>, Option<Trust<'_>>), Attempt> {
         let Ok(stream) = self.transport.connect(endpoint).await else {
             return Err(Attempt::Next(StoreError::Unavailable));
         };
@@ -359,24 +372,32 @@ impl Pool {
         } else {
             self.security.trust(endpoint)
         };
+        let (Some(trust), Endpoint::Tcp { host, .. }) = (trust, endpoint) else {
+            return Ok((stream, trust));
+        };
+        match secured(&*self.transport, stream, host, trust).await {
+            Ok(inner) => Ok((
+                Box::new(Checked {
+                    inner,
+                    through: false,
+                    refused: Rc::clone(refused),
+                }),
+                Some(trust),
+            )),
+            Err(StoreError::Unavailable) => Err(Attempt::Next(StoreError::Unavailable)),
+            Err(refused) => Err(Attempt::Stop(refused)),
+        }
+    }
+
+    /// One attempt at `endpoint`.
+    async fn connect_to(
+        &self,
+        endpoint: &Endpoint,
+        notified: Option<Rc<RefCell<Notified>>>,
+    ) -> Result<(Client, Written, Rc<Left>), Attempt> {
         // A check Workers reports at the first write over TLS.
         let refused = Rc::new(RefCell::new(None));
-        let stream = match (trust, endpoint) {
-            (Some(trust), Endpoint::Tcp { host, .. }) => {
-                match secured(&*self.transport, stream, host, trust).await {
-                    Ok(secure) => Box::new(Checked {
-                        inner: secure,
-                        through: false,
-                        refused: Rc::clone(&refused),
-                    }) as Box<dyn Stream>,
-                    Err(StoreError::Unavailable) => {
-                        return Err(Attempt::Next(StoreError::Unavailable));
-                    }
-                    Err(refused) => return Err(Attempt::Stop(refused)),
-                }
-            }
-            _ => stream,
-        };
+        let (stream, trust) = self.open(endpoint, &refused).await?;
         let written = Written::default();
         let stream = Counted {
             inner: stream,
@@ -391,11 +412,16 @@ impl Pool {
         }
         match connected {
             Ok((client, mut connection)) => {
+                let left = Rc::new(Left::default());
+                let (told, endpoint) = (Rc::clone(&left), endpoint.clone());
                 self.transport.spawn(Box::pin(async move {
                     // The connection ends when its client is dropped or
                     // the server goes; either way its client sees it.
                     let Some(notified) = notified else {
-                        let _ = connection.await;
+                        let mut connection = std::pin::pin!(connection);
+                        if let Some(stop) = told.or_ended(connection.as_mut()).await {
+                            stop.stop(&endpoint, connection).await;
+                        }
                         return;
                     };
                     // A connection that listens hands on each notification
@@ -412,7 +438,7 @@ impl Pool {
                     }
                     notified.borrow_mut().end();
                 }));
-                Ok((client, written))
+                Ok((client, written, left))
             }
             Err(error) => {
                 let error = store_error(&error);
@@ -431,22 +457,24 @@ impl Pool {
     async fn take(&self) -> Result<Conn, StoreError> {
         loop {
             match next(&self.slots, &self.idle).await {
-                Got::Idle((client, written, slot)) => {
+                Got::Idle((client, written, left, slot)) => {
                     if client.is_closed() {
                         continue;
                     }
                     return Ok(Conn {
                         client,
                         written,
+                        left,
                         slot,
                         reused: true,
                     });
                 }
                 Got::New(slot) => {
-                    let (client, written) = self.connect().await?;
+                    let (client, written, left) = self.connect().await?;
                     return Ok(Conn {
                         client,
                         written,
+                        left,
                         slot,
                         reused: false,
                     });
@@ -461,12 +489,13 @@ impl Pool {
         let Conn {
             client,
             written,
+            left,
             slot,
             ..
         } = conn;
         let mut kept = self.idle.borrow_mut();
         if !client.is_closed() && kept.len() < MAX_IDLE {
-            kept.push((client, written, slot));
+            kept.push((client, written, left, slot));
             drop(kept);
             self.slots.wake();
         }
@@ -564,6 +593,8 @@ struct Conn {
     /// What it has written, so a statement is sent again only when none of
     /// it went.
     written: Written,
+    /// Where it is told of a statement its caller left running.
+    left: Rc<Left>,
     /// Its place among the store's [`MAX_OPEN`].
     slot: Slot,
     /// It was idle, so the server may have closed it meanwhile: a first
@@ -615,6 +646,133 @@ enum Done {
     Rows(Vec<tokio_postgres::Row>),
     Count(u64),
     Ran,
+}
+
+/// A statement running on a connection. Dropped before [`Running::done`],
+/// its caller gave up on it (a request past its deadline, a run stopped),
+/// and the server is asked to stop it too. Never made for a `COMMIT`,
+/// which is left to finish.
+struct Running<'c> {
+    left: Option<(&'c Rc<Pool>, &'c Conn)>,
+}
+
+impl<'c> Running<'c> {
+    fn on(pool: &'c Rc<Pool>, conn: &'c Conn) -> Running<'c> {
+        Running {
+            left: Some((pool, conn)),
+        }
+    }
+
+    fn done(mut self) {
+        self.left = None;
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        // On Workers a socket belongs to the request that opened it, so
+        // there is nothing to ask from.
+        if cfg!(target_family = "wasm") {
+            return;
+        }
+        if let Some((pool, conn)) = self.left.take() {
+            conn.left.tell(Stop {
+                token: conn.client.cancel_token(),
+                pool: Rc::clone(pool),
+                _slot: conn.slot.clone(),
+            });
+        }
+    }
+}
+
+/// Where a connection is told that its caller left a statement running.
+/// Only a flag is set where the caller is dropped, which may be as its
+/// host stops, and the connection's own task does the asking.
+#[derive(Default)]
+struct Left {
+    stop: RefCell<Option<Stop>>,
+    waker: RefCell<Option<Waker>>,
+}
+
+impl Left {
+    fn tell(&self, stop: Stop) {
+        *self.stop.borrow_mut() = Some(stop);
+        if let Some(waker) = self.waker.borrow_mut().take() {
+            waker.wake();
+        }
+    }
+
+    /// The statement left running, or `None` once `connection` has ended.
+    async fn or_ended<T>(
+        &self,
+        mut connection: std::pin::Pin<&mut impl Future<Output = T>>,
+    ) -> Option<Stop> {
+        std::future::poll_fn(|cx| {
+            if connection.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(None);
+            }
+            if let Some(stop) = self.stop.borrow_mut().take() {
+                return Poll::Ready(Some(stop));
+            }
+            *self.waker.borrow_mut() = Some(cx.waker().clone());
+            Poll::Pending
+        })
+        .await
+    }
+}
+
+/// A statement to stop: what names its session to the server, and its
+/// connection's place among [`MAX_OPEN`], kept until the server was asked.
+struct Stop {
+    token: tokio_postgres::CancelToken,
+    pool: Rc<Pool>,
+    _slot: Slot,
+}
+
+impl Stop {
+    /// Has the server at `endpoint` stop the statement `connection` left
+    /// running, and waits for it to end. PostgreSQL doesn't look for a
+    /// client that has gone while it runs one, so without this it works on,
+    /// holding its locks, for nobody. It ignores a request that comes
+    /// before the statement has begun, so it is asked again until the
+    /// connection has ended, for [`STOP_MS`] at most.
+    async fn stop(self, endpoint: &Endpoint, mut connection: std::pin::Pin<&mut impl Future>) {
+        let transport = Rc::clone(&self.pool.transport);
+        let _ = within(&*transport, STOP_MS, async {
+            let mut wait = 50;
+            loop {
+                // What the statement still has to send goes meanwhile.
+                let asked = both(self.ask(endpoint), async {
+                    within(&*transport, wait, connection.as_mut())
+                        .await
+                        .is_some()
+                });
+                if asked.await.1 {
+                    return;
+                }
+                wait *= 2;
+            }
+        })
+        .await;
+    }
+
+    /// Asks once, over a connection of its own.
+    async fn ask(&self, endpoint: &Endpoint) {
+        use tokio::io::AsyncReadExt;
+        let Ok((mut stream, _)) = self.pool.open(endpoint, &Rc::default()).await else {
+            return;
+        };
+        if self
+            .token
+            .clone()
+            .cancel_query_raw(&mut stream, NoTls)
+            .await
+            .is_ok()
+        {
+            // The server closes it once it has passed the request on.
+            let _ = stream.read(&mut [0u8; 1]).await;
+        }
+    }
 }
 
 async fn send(client: &Client, op: &Op<'_>) -> Result<Done, tokio_postgres::Error> {
@@ -780,7 +938,7 @@ impl Postgres {
                 )));
             }
             let notified = Rc::new(RefCell::new(Notified::default()));
-            let (client, _) = self.pool.connect_hearing(Some(&notified)).await?;
+            let (client, ..) = self.pool.connect_hearing(Some(&notified)).await?;
             client
                 .batch_execute(&format!("LISTEN {channel}"))
                 .await
@@ -802,7 +960,7 @@ impl Postgres {
         sql: &'a str,
     ) -> LocalFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
-            let (client, _) = self.pool.connect().await?;
+            let (client, ..) = self.pool.connect().await?;
             client
                 .batch_execute(sql)
                 .await
@@ -823,7 +981,7 @@ impl Postgres {
         types: &'a [String],
     ) -> LocalFuture<'a, Result<Vec<String>, StoreError>> {
         Box::pin(async move {
-            let (client, _) = self.pool.connect().await?;
+            let (client, ..) = self.pool.connect().await?;
             let failed = |error: tokio_postgres::Error| match error.as_db_error() {
                 Some(db) => StoreError::Fault(db.message().to_string()),
                 None => store_error(&error),
@@ -913,7 +1071,10 @@ impl Database for Postgres {
             loop {
                 let conn = self.pool.take().await?;
                 let before = conn.written.get();
-                match conn.client.query_typed(sql, &typed).await {
+                let running = Running::on(&self.pool, &conn);
+                let answered = conn.client.query_typed(sql, &typed).await;
+                running.done();
+                match answered {
                     Ok(rows) => {
                         let read = read_rows(&conn.client, &self.pool, &rows).await;
                         self.pool.give_back(conn);
@@ -943,7 +1104,7 @@ impl Database for Postgres {
         key: i64,
     ) -> LocalFuture<'_, Result<Option<Box<dyn jadpo_runtime::HeldLock>>, StoreError>> {
         Box::pin(async move {
-            let (client, _) = self.pool.connect().await?;
+            let (client, ..) = self.pool.connect().await?;
             let row = client
                 .query_one("SELECT pg_try_advisory_lock($1)", &[&key])
                 .await
@@ -1003,9 +1164,12 @@ impl PgTransaction {
     async fn run(&mut self, op: Op<'_>) -> Result<Done, StoreError> {
         let Some(begin) = self.begin.take() else {
             let done = match &self.conn {
-                Some(conn) => send(&conn.client, &op)
-                    .await
-                    .map_err(|error| store_error(&error)),
+                Some(conn) => {
+                    let running = Running::on(&self.pool, conn);
+                    let sent = send(&conn.client, &op).await;
+                    running.done();
+                    sent.map_err(|error| store_error(&error))
+                }
                 None => Err(StoreError::Unavailable),
             };
             return self.note(done);
@@ -1014,8 +1178,10 @@ impl PgTransaction {
             let Some(conn) = &self.conn else {
                 return self.note(Err(StoreError::Unavailable));
             };
+            let running = Running::on(&self.pool, conn);
             let (begun, done) =
                 both(conn.client.batch_execute(begin), send(&conn.client, &op)).await;
+            running.done();
             let error = match begun {
                 Ok(()) => return self.note(done.map_err(|error| store_error(&error))),
                 Err(error) => store_error(&error),

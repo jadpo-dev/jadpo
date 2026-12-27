@@ -230,3 +230,36 @@ fn an_address_that_sets_tls_itself_is_refused() {
             .is_err_and(|why| why.contains("sets `sslmode`")),
     );
 }
+
+/// The request to stop a statement goes over TLS as the connection did:
+/// what it carries is what lets anyone stop that session's statements.
+#[test]
+fn a_statement_given_up_on_is_stopped_over_tls() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let (authority, server) = secure();
+    let port = server.tcp_port().expect("a port");
+    let store = store(ELSEWHERE, port, authorities(authority));
+    let runtime = Runtime::new().expect("a runtime");
+    runtime.block_on(async {
+        let sleeping = store.query_once("SELECT pg_sleep(61)", &[]);
+        let given_up = jadpo_drivers::within(&NativeTransport, 200, sleeping).await;
+        assert!(given_up.is_none(), "it ended before it was given up");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let rows = store
+                .query_once(
+                    "SELECT pid FROM pg_stat_activity WHERE state = 'active' AND query = 'SELECT pg_sleep(61)'",
+                    &[],
+                )
+                .await
+                .expect("the sessions");
+            if rows.is_empty() {
+                break;
+            }
+            assert!(std::time::Instant::now() < until, "it still runs");
+            NativeTransport.sleep(20).await;
+        }
+    });
+}

@@ -223,6 +223,11 @@ pub enum MigrateError {
     ExtensionNotPreloaded {
         extension: String,
     },
+    /// `name` needs a table that other work on the database held locked, or
+    /// met changing, every time it was tried ([`LOCK_ATTEMPTS`]).
+    Busy {
+        name: String,
+    },
     /// Applying stopped between two steps of `name`, as the run was asked
     /// to: what committed stays, and the next run carries on (chunk 5.6b).
     Stopped {
@@ -357,6 +362,8 @@ pub async fn migrate_with(
     let mut counted: Vec<(String, usize)> = Vec::new();
     // How far each check of stored values got in this run (chunk 5.9c).
     let mut checking: Vec<Checking> = Vec::new();
+    // How many times the next migration found what it needs locked.
+    let mut attempt = 0;
     loop {
         let mut transaction = database.begin().await?;
         let step = next(transaction.as_mut(), migrations).await;
@@ -403,6 +410,7 @@ pub async fn migrate_with(
             continue;
         }
         let applied = async {
+            transaction.batch(WAIT_BRIEFLY).await?;
             batch_checking_keys(transaction.as_mut(), &migration.name, &migration.sql).await?;
             record(transaction.as_mut(), migration)
                 .await
@@ -411,11 +419,18 @@ pub async fn migrate_with(
         .await;
         match applied {
             Ok(()) => transaction.commit().await?,
+            Err(MigrateError::Store(StoreError::ConcurrentChange)) => {
+                let _ = transaction.rollback().await;
+                attempt += 1;
+                again(database, migration, attempt).await?;
+                continue;
+            }
             Err(error) => {
                 let _ = transaction.rollback().await;
                 return Err(error);
             }
         }
+        attempt = 0;
         ran.push(migration.name.clone());
         if report(&Progress::Applied {
             migration: &migration.name,
@@ -838,9 +853,35 @@ enum Stepped {
     Again,
 }
 
-/// How many times a batch is tried again after a concurrent change (a
-/// deadlock with a request writing the same rows) before applying stops.
-const BATCH_ATTEMPTS: u32 = 3;
+/// How long a step waits for a lock on a table before it lets go and tries
+/// again. PostgreSQL makes every later read of the table wait behind a step
+/// that waits to change it, so one long query elsewhere would otherwise
+/// stop the running application for as long as it lasts. Said once a step
+/// holds `jadpo_migrations`' lock, whose wait is for another deploy.
+const WAIT_BRIEFLY: &str = "SET LOCAL lock_timeout = '2s'";
+
+/// How many times a step is tried when other work holds what it needs, or
+/// it meets a concurrent change (a deadlock with a request writing the same
+/// rows), before applying stops.
+const LOCK_ATTEMPTS: u32 = 10;
+
+/// After attempt `attempt` at a step of `migration` let go of its locks:
+/// waits for the requests held up behind it to run, or gives up.
+async fn again(
+    database: &dyn Database,
+    migration: &Migration,
+    attempt: u32,
+) -> Result<(), MigrateError> {
+    if attempt >= LOCK_ATTEMPTS {
+        return Err(MigrateError::Busy {
+            name: migration.name.clone(),
+        });
+    }
+    database
+        .query_once("SELECT pg_sleep(1) IS NULL", &[])
+        .await?;
+    Ok(())
+}
 
 /// Runs the next step of `migration`, which fills a backfill in batches,
 /// in a transaction of its own at read committed: the table's lock
@@ -894,8 +935,9 @@ async fn in_steps(
                 transaction.rollback().await?;
                 return Ok(Stepped::Again);
             }
-            Err(MigrateError::Store(StoreError::ConcurrentChange)) if attempt < BATCH_ATTEMPTS => {
+            Err(MigrateError::Store(StoreError::ConcurrentChange)) => {
                 let _ = transaction.rollback().await;
+                again(database, migration, attempt).await?;
             }
             // Refused for a stored value its type no longer reads (chunk
             // 5.9c): every step before is a check, which changed nothing,
@@ -953,6 +995,7 @@ async fn one_step<'s>(
     if still.map(|m| &m.name) != Some(&migration.name) {
         return Ok(None);
     }
+    transaction.batch(WAIT_BRIEFLY).await?;
     transaction.batch(CREATE_STEPS).await?;
     let rows = transaction
         .query(

@@ -854,3 +854,7 @@ rotated
 # Thread network's devices register and register one (area 11, chunk MT13)
 add_service
 priority
+
+# tokio-postgres's own name for what asks PostgreSQL to stop a statement
+# (docs/compiler-runtime.md §2.6, "Deadlines and request limits")
+cancel_token

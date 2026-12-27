@@ -4760,9 +4760,16 @@ Every step of such a migration takes `jadpo_migrations`' lock first, as
 every migration does. A batch is up to 1000 rows, its own transaction at
 read committed, in key order from where the last ended (`"id" > $1 ORDER
 BY "id" LIMIT 1000`). It fills only the rows still without a value, so a
-batch run twice fills nothing twice, and it takes only its rows' locks. A
-batch that meets a concurrent change (a deadlock with a request writing
-the same rows) is tried again, up to three times, then the run stops.
+batch run twice fills nothing twice, and it takes only its rows' locks.
+
+No step of any migration waits long for a lock. While a step waits to
+change a table, PostgreSQL makes every later read of that table wait
+behind it, so one long query or a backup would hold up the running
+application for as long as it lasts. A step therefore waits two seconds,
+rolls back, lets the requests behind it run for a second and tries again,
+as does a batch that meets a concurrent change (a deadlock with a request
+writing the same rows). After ten tries the run stops, naming the
+migration; what committed stays, and the next run carries on.
 
 Every backfill fills before any column is required. A store's section that
 fills a backfill in batches runs every backfill's batches first, in the
@@ -4782,8 +4789,8 @@ reads and writes go on. The last makes each column required, which
 PostgreSQL 12 and later do without reading a row once a proved check says
 every row has a value, then drops the check and records the migration.
 Adding the check, requiring the column and dropping the check each take
-`ACCESS EXCLUSIVE` for a moment, which waits for reads already running and
-holds new ones back meanwhile; no form of `SET NOT NULL` avoids that.
+`ACCESS EXCLUSIVE` for a moment, which waits for reads already running,
+two seconds at most, and holds new ones back meanwhile; no form of `SET NOT NULL` avoids that.
 `postgres.sql` opens each such step with a `-- step:` line saying what it
 does, and names the check `<table>_<column>_filled`.
 
