@@ -229,7 +229,9 @@ jobs:
       - name: Install the verifier's sandbox
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends bubblewrap
+          # libclang, which reads OpenThread's headers as it is built for
+          # tools/checks/thread_radio.py; the runner has CMake.
+          sudo apt-get install --yes --no-install-recommends bubblewrap ${{ matrix.group == 'tests' && 'libclang-dev' || '' }}
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Every test, with live PostgreSQL
         env:

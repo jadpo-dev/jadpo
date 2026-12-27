@@ -184,6 +184,50 @@ fn the_wifi_settings_are_wanted_once_there_is_a_fabric() {
     assert!(said.contains("WIFI_PASSWORD"), "{said}");
 }
 
+/// A radio of the app's own needs OpenThread, which this `jadpo` is built
+/// without unless it was asked for (chunk MT12): the start says so, rather
+/// than run with no radio.
+#[cfg(not(feature = "radio"))]
+#[test]
+fn a_radio_this_jadpo_cant_run_stops_the_start() {
+    let root = with_thread("thread-radio", true);
+    for (path, from, to) in [
+        (
+            "app.jadpo",
+            "                dataset: config.thread_dataset\n",
+            "                dataset: config.thread_dataset\n                radio: config.thread_radio\n",
+        ),
+        (
+            "config.jadpo",
+            "    thread_dataset: Matter.ThreadDataset\n",
+            "    thread_dataset: Matter.ThreadDataset\n    /// The radio's serial device.\n    thread_radio: FilePath\n",
+        ),
+    ] {
+        let text = fs::read_to_string(root.join(path)).expect("the project's file");
+        let with = text.replace(from, to);
+        assert_ne!(with, text);
+        write(&root, path, &with);
+    }
+    let whole = dataset();
+    set(
+        &root,
+        &format!("THREAD_DATASET=\"{whole}\"\nTHREAD_RADIO=\"/dev/null\"\n"),
+    );
+    // Refused before any database is asked for.
+    let said = refused(&root, "postgresql://jadpo@127.0.0.1:1/none");
+    assert!(
+        said.contains("The app's own Thread radio can't be used"),
+        "{said}"
+    );
+    let why = if cfg!(unix) {
+        "--features radio"
+    } else {
+        "works on Linux and macOS alone"
+    };
+    assert!(said.contains(why), "{said}");
+    assert!(!shows(&said, &whole), "the refusal shows the dataset");
+}
+
 /// A dataset that isn't one stops the start, whoever wrote it there, and
 /// what is wrong is said without it.
 #[test]

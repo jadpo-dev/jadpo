@@ -436,8 +436,8 @@ zeroize = { version = "=1.9.1", default-features = false, features = ["alloc"] }
 # key; HMAC-SHA-256 (`hmac` above) makes its keys, its keyed states wiped
 # by `sha2/zeroize`, which that feature turns on, and `subtle` compares
 # them. No crate that has the suite would do: `mbedtls-rs` builds Mbed TLS
-# with CMake and libclang, which this workspace needs for nothing else, at
-# a release behind its security fixes, and `rs-thread-dtls` calls itself
+# with CMake and libclang, which only a Thread radio of Jadpo's own needs,
+# at a release behind its security fixes, and `rs-thread-dtls` calls itself
 # early work.
 # crates/jadpo-matter/src/border_router/dtls.rs has the rest.
 aes = { version = "=0.9.4", default-features = false, features = ["zeroize"] }

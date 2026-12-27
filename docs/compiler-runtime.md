@@ -7477,9 +7477,13 @@ the radio `Broken`, which ends the future, and `link::Line` watches for a
 reset nobody asked for. OpenThread starts again over the same `kept::Kept`,
 its settings in memory wiped as they go, as it would after a restart of its
 own: its frame counters are stored ahead of those it has used, so none is
-used twice under one key. The server that holds the fabric starts and stops
-the radio with the controller (`host-native`'s `radio.rs`), and what happens
-to it comes to the same worker as `fabric::Happening::Radio`, for the log.
+used twice under one key. A radio may count from nothing again as it takes
+its keys, which the crate gives it after the counter, so the `Guard` gives
+the counter once more after them. A new process keeps nothing and has a new
+random address, with which the same counters make other nonces. The server
+that holds the fabric starts and stops the radio with the controller
+(`host-native`'s `radio.rs`), and what happens to it comes to the same
+worker as `fabric::Happening::Radio`, for the log.
 
 Without `openthread` the crate is Rust alone, which the workspace's lint and
 tests and the fuzz target `radio` build. `tools/checks/thread_radio.py`
