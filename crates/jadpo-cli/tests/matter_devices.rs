@@ -309,6 +309,7 @@ impl Device {
     }
 
     /// The fabrics it holds once they settle to what `wanted` accepts.
+    #[track_caller]
     pub(super) fn fabrics_until(
         &self,
         wanted: impl Fn(&[Value]) -> bool,
