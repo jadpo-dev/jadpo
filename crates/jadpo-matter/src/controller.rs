@@ -113,8 +113,9 @@ pub const FAIL_SAFE_SECS: u16 = 60;
 pub const FIND_SECS: u64 = 30;
 
 /// How long finding goes on for another device advertising the same
-/// discriminator once the passcode didn't open those found.
-const FIND_AGAIN_SECS: u64 = 5;
+/// discriminator once the passcode didn't open those found: longer than
+/// looking up one that no longer answers takes, so another is still found.
+const FIND_AGAIN_SECS: u64 = 12;
 
 /// The most devices one pairing tries its passcode on. A manual code names
 /// four bits of the discriminator, so a few devices may share them; more
