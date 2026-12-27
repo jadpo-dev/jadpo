@@ -87,6 +87,9 @@ pub enum TestSecret {
     /// development and tests"; chunk MT1): a test's Matter connection is a
     /// simulated fabric, so no certificate is made or read from it.
     MatterFabric,
+    /// A `Matter.ThreadDataset` of a network of its own (area 11, "Thread
+    /// networks"; chunk MT9).
+    MatterThreadDataset,
 }
 
 /// One setting.

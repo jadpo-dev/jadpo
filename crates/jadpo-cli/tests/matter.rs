@@ -164,7 +164,7 @@ fn fabric_new_writes_a_chain_an_independent_parser_accepts_and_no_root_key() {
     assert_eq!(
         made.stdout,
         format!(
-            "  fabric: {fabric_hex}\n  vendor: 0xFFF1, a test vendor ID\n  setting: HOME_FABRIC in .env.local\n  root key: ~/keys/home-fabric-root.pem, readable by you only\n\nmade: fabric home_fabric\n\nnext: jadpo matter pair  pairs its first device\n"
+            "  fabric: {fabric_hex}\n  vendor: 0xFFF1, a test vendor ID\n  setting: HOME_FABRIC in .env.local\n  root key: ~/keys/home-fabric-root.pem, readable by you only\n\nalert: The root key is in the project's folder: move it out, so it is never committed\n\nmade: fabric home_fabric\n\nnext: jadpo matter pair  pairs its first device\n"
         )
     );
     // The three certificates, as another implementation reads them: one
@@ -301,10 +301,34 @@ fn fabric_new_shows_what_it_made_at_a_terminal() {
     assert_eq!(
         shown,
         format!(
-            "  fabric    {:016X}\n  vendor    0xFFF1, a test vendor ID\n  setting   HOME_FABRIC in .env.local\n  root key  ~/root.pem, readable by you only\n\n✓ made  fabric home_fabric\n\n→ jadpo matter pair  pairs its first device\n",
+            "  fabric    {:016X}\n  vendor    0xFFF1, a test vendor ID\n  setting   HOME_FABRIC in .env.local\n  root key  ~/root.pem, readable by you only\n\n▲ alert  The root key is in the project's folder: move it out, so it is never\n  committed\n\n✓ made  fabric home_fabric\n\n→ jadpo matter pair  pairs its first device\n",
             fabric.fabric_id
         )
     );
+}
+
+/// The root key outside the project, as area 11 shows, says nothing more.
+#[test]
+fn a_root_key_kept_outside_the_project_is_no_alert() {
+    let root = project("outside");
+    let keys = root.with_extension("keys");
+    let _ = fs::remove_dir_all(&keys);
+    fs::create_dir_all(&keys).expect("keys");
+    let key = keys.join("root.pem");
+    let made = jadpo(
+        &root,
+        &[
+            "matter",
+            "fabric",
+            "new",
+            "home_fabric",
+            "--root-key",
+            key.to_str().expect("a path"),
+        ],
+        true,
+    );
+    assert_eq!(made.code, 0, "{}{}", made.stdout, made.stderr);
+    assert!(!made.stdout.contains("move it out"), "{}", made.stdout);
 }
 
 #[test]

@@ -2737,16 +2737,15 @@ test "erasing a customer keeps their feedback's history without them" {
         list.map(feedback_history.items, entry -> entry.fields)
     )
     assert list.map(kept_changes, change -> change.field) == ["customer_id", "author_name", "stars"]
-    assert list.map(list.keep_first(kept_changes, 1), change -> change.after) == ["<erased>"]
-    assert list.map(list.keep_last(kept_changes, 1), change -> change.after) == ["5"]
+    assert list.map(kept_changes, change -> change.after) == ["<erased>", "<erased>", "5"]
     var order_history: Page<AuditEntry> = Order.history(order.id)
     assert order_history.items == []
 }
 ```
 
-The feedback's history still says it was created, with three fields, and the
-reference to Ada reads `<erased>`, as her name's hash does in a deployed app;
-its stars stay as they were.
+The feedback's history still says it was created, with three fields. The
+reference to Ada and her name's hash read `<erased>`; its stars stay as
+they were.
 
 A copy of an entry already sent as `AuditEntryRecorded` keeps what it held,
 as an event does whose field has no retention of its own
@@ -8345,6 +8344,13 @@ claiming it again.
 - **A lost worker.** A subscriber's action whose worker is lost while
   its call is out is handled by the step record
   ([Several changing calls in one action](12-jobs-and-events.md#several-changing-calls-in-one-action)).
+  One lost with a [Matter command](11-integrations.md#commands-that-are-safe-to-send-again)
+  out that steps a value, such as `toggle`, has its delivery parked, as an
+  unkeyed send's is: the delivery is marked `sending` before the command
+  goes out.
+- **An outcome that couldn't be kept.** A Matter command's outcome is
+  written to its log. When it can't be, a command that steps a value is
+  `outcome_unknown`, whatever the device answered.
 - **A schedule's run** has no retry to stop, since its next run is the
   next tick's, so its run record keeps how it ended.
 

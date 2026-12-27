@@ -81,7 +81,7 @@ impl Reader<'_, '_> {
         for (key, member) in tree::members(Some(block)) {
             let written = name_text(&key).unwrap_or_default();
             match written.as_str() {
-                "events" => events = Some(self.events(&member)),
+                "events" => events = Some(self.events(&member, true)),
                 "min_interval" | "max_interval" => {
                     let least = written == "min_interval";
                     match self.interval(&written, least, &member) {

@@ -358,19 +358,25 @@ fn new(call: &Call) -> Reply {
     }
     let summary = fabric.summary();
     let shown_path = home_relative(&path, call.environment.var("HOME"));
-    let screen = Screen::new()
-        .with(Block::Fields(vec![
-            ("fabric".to_string(), summary.fabric_id.clone()),
-            ("vendor".to_string(), vendor_words(summary.vendor_id)),
-            (
-                "setting".to_string(),
-                format!("{variable} in {}", local::FILE),
-            ),
-            (
-                "root key".to_string(),
-                format!("{shown_path}, readable by you only"),
-            ),
-        ]))
+    let mut screen = Screen::new().with(Block::Fields(vec![
+        ("fabric".to_string(), summary.fabric_id.clone()),
+        ("vendor".to_string(), vendor_words(summary.vendor_id)),
+        (
+            "setting".to_string(),
+            format!("{variable} in {}", local::FILE),
+        ),
+        (
+            "root key".to_string(),
+            format!("{shown_path}, readable by you only"),
+        ),
+    ]));
+    if in_folder(&path, &root) {
+        screen.push(Block::Alerts(vec![
+            "The root key is in the project's folder: move it out, so it is never committed"
+                .to_string(),
+        ]));
+    }
+    let screen = screen
         .with(Block::summary(
             Outcome::Success,
             "made",
@@ -435,6 +441,12 @@ fn fabric_setting(loaded: &jadpo_db::Loaded, setting: &str) -> Result<String, Bo
         ))));
     }
     Ok(found.variable.clone())
+}
+
+/// Whether the file at `path` is in `folder`, links followed.
+fn in_folder(path: &Path, folder: &Path) -> bool {
+    let whole = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    whole(path).starts_with(whole(folder))
 }
 
 fn root_key_exists(written: &str) -> Diagnostic {

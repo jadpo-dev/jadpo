@@ -341,7 +341,7 @@ impl Reader<'_, '_> {
                 },
                 "events" => {
                     listed = true;
-                    events = self.events(&member);
+                    events = self.events(&member, false);
                 }
                 other => {
                     ok = false;

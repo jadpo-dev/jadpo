@@ -266,7 +266,7 @@ fn asked(socket: &Path, whose: &Whose, request: &Value) -> Result<Value, Box<Rep
         answer = value;
         false
     })
-    .map_err(|_| Box::new(Reply::failed(unreachable(socket, whose))))?;
+    .map_err(|error| Box::new(Reply::failed(unreachable(&error, whose))))?;
     refused(&answer, whose)?;
     Ok(answer)
 }
@@ -315,8 +315,23 @@ fn running(whose: &Whose) -> String {
     }
 }
 
-/// Nothing answers at `socket`.
-fn unreachable(_socket: &Path, whose: &Whose) -> Diagnostic {
+/// Nothing was asked, for `error`: nothing answers at the socket, or the
+/// folder it is in isn't this user's alone, so whoever answers there might
+/// not be the app.
+fn unreachable(error: &std::io::Error, whose: &Whose) -> Diagnostic {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        return unavailable(
+            "The folder the app listens in isn't yours alone".to_string(),
+            format!(
+                "{error}. `jadpo services` asks only through a folder no other user can change, since whoever answers in another might not be the app."
+            ),
+            format!(
+                "Run it as the user the app runs as, with the `{}` it was started with",
+                control::FOLDER_VARIABLE
+            ),
+            Decider::Human,
+        );
+    }
     match whose {
         Whose::Dev => unavailable(
             "No `jadpo dev` is running for this project".to_string(),
@@ -622,8 +637,8 @@ fn logs(socket: &Path, whose: &Whose, service: &str, since: Option<&str>) -> Rep
         lines.push(value);
         true
     });
-    if read.is_err() {
-        return Reply::failed(unreachable(socket, whose));
+    if let Err(error) = read {
+        return Reply::failed(unreachable(&error, whose));
     }
     if let Err(reply) = refused(&refusal, whose) {
         return *reply;

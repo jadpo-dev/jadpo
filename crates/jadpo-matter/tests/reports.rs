@@ -29,19 +29,18 @@ fn watch(clusters: &[u32]) -> Watch {
 
 /// What the controller next says, or `None` when it says nothing in
 /// `within`.
-fn next(controller: &Controller, within: Duration) -> Option<Happening> {
+pub(crate) fn next(controller: &Controller, within: Duration) -> Option<Happening> {
     let happenings = controller.happenings();
-    futures_lite::future::block_on(futures_lite::future::or(
-        async { happenings.recv().await.ok() },
-        async {
-            async_io::Timer::after(within).await;
-            None
-        },
-    ))
+    futures_lite::future::block_on(futures_lite::future::or(happenings.recv(), async {
+        async_io::Timer::after(within).await;
+        None
+    }))
 }
 
 /// Its next report within a minute.
-fn report(controller: &Controller) -> (Vec<Reported>, Option<jadpo_matter::Description>) {
+pub(crate) fn report(
+    controller: &Controller,
+) -> (Vec<Reported>, Option<jadpo_matter::Description>) {
     match next(controller, Duration::from_secs(60)) {
         Some(Happening::Reported {
             node_id,
@@ -264,7 +263,7 @@ fn a_watched_device_is_removed_and_answers() {
 }
 
 /// A folder of this test's own.
-fn tempfile() -> std::path::PathBuf {
+pub(crate) fn tempfile() -> std::path::PathBuf {
     let mut bytes = [0u8; 8];
     getrandom::fill(&mut bytes).expect("randomness");
     let folder = std::env::temp_dir().join(format!(

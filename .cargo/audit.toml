@@ -11,4 +11,19 @@
 # proc macro that runs only while compiling, taken by pinned-init, which
 # rs-matter (jadpo-matter, the Matter controller) requires and can't be
 # built without. It puts no code of its own into Jadpo.
-ignore = ["RUSTSEC-2023-0071", "RUSTSEC-2024-0436"]
+# Three parts of zbus 5 are unmaintained, with no vulnerability, since they
+# became part of zbus 6. rs-matter 0.5.1 requires zbus 5, which speaks to
+# BlueZ for pairing Matter devices over Bluetooth, on Linux alone. To be
+# dropped once rs-matter takes zbus 6.
+# - zvariant (RUSTSEC-2026-0370) runs there: it decodes the messages of the
+#   system's own D-Bus, among them what BlueZ heard nearby devices say.
+# - zbus_names (RUSTSEC-2026-0371) runs there: it checks the names in them.
+# - zvariant_derive (RUSTSEC-2026-0372) is a proc macro that runs only while
+#   compiling.
+ignore = [
+    "RUSTSEC-2023-0071",
+    "RUSTSEC-2024-0436",
+    "RUSTSEC-2026-0370",
+    "RUSTSEC-2026-0371",
+    "RUSTSEC-2026-0372",
+]

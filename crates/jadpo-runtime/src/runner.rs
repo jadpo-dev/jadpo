@@ -1243,8 +1243,17 @@ async fn attempt(
                             tenant: outbox::tenant(subscriber, &delivery.value),
                         },
                     };
-                    let running =
-                        || run_job(executor, ctx, &delivery, subscriber, job, budget, within);
+                    let running = || {
+                        run_job(
+                            executor,
+                            ctx,
+                            (&delivery, attempt),
+                            subscriber,
+                            job,
+                            budget,
+                            within,
+                        )
+                    };
                     crate::boxed(running).await
                 }
             }
@@ -1272,8 +1281,17 @@ async fn attempt(
                             tenant: outbox::tenant(subscriber, &delivery.value),
                         },
                     };
-                    let running =
-                        || run_job(executor, ctx, &delivery, subscriber, job, budget, within);
+                    let running = || {
+                        run_job(
+                            executor,
+                            ctx,
+                            (&delivery, attempt),
+                            subscriber,
+                            job,
+                            budget,
+                            within,
+                        )
+                    };
                     crate::boxed(running).await
                 }
             }
@@ -1305,7 +1323,17 @@ async fn attempt(
             if let Some(connection) = &subscriber.through {
                 ctx.enter_package(connection);
             }
-            let running = || run_job(executor, ctx, &delivery, subscriber, job, budget, within);
+            let running = || {
+                run_job(
+                    executor,
+                    ctx,
+                    (&delivery, attempt),
+                    subscriber,
+                    job,
+                    budget,
+                    within,
+                )
+            };
             let ran = crate::boxed(running).await;
             if subscriber.through.is_some() {
                 ctx.leave_package();
@@ -1314,6 +1342,10 @@ async fn attempt(
         }
     };
     ctx.set_resumable(None);
+    let marked = ctx
+        .background_mut()
+        .take_claimed()
+        .is_some_and(|claimed| claimed.marked);
     // The address the completion email went to is gone once it has gone
     // (area 15, "Erasures").
     if matches!(&ran, Ok(Outcome::Value(_)))
@@ -1327,13 +1359,19 @@ async fn attempt(
     // it again would repeat: then the delivery is never given back nor
     // retried, but parked for an operator (area 16).
     let acted = ctx.capabilities().may_have_acted(mark);
-    // How its calls went counts towards their connections' breakers.
-    let calls = ctx
+    // How its calls went counts towards their connections' breakers. A
+    // Matter connection has none: one device that is off says nothing of
+    // the others (area 11, "How long a call waits, and how often").
+    let matter = crate::fabric::connection(executor);
+    let calls: Vec<_> = ctx
         .capabilities()
         .calls()
         .get(mark..)
         .unwrap_or_default()
-        .to_vec();
+        .iter()
+        .filter(|call| Some(call.connection.as_str()) != matter)
+        .cloned()
+        .collect();
     let ended = host.now_ms().unwrap_or(now);
     crate::breaker::record(database, &watch, delivery.id, &calls, ended).await;
     let outcome = match ran {
@@ -1354,8 +1392,13 @@ async fn attempt(
     };
     // A crash `jadpo test` made at a step (chunk 7.5d): nothing the run
     // did was kept, and the delivery is given back, due now, as a
-    // restart's sweep would find it, without counting the attempt.
+    // restart's sweep would find it, without counting the attempt; or
+    // parked, as that sweep parks one marked `sending`.
     if matches!(&outcome, Outcome::Fault(fault) if fault.kind == FaultKind::Crashed) {
+        if marked && acted {
+            settle(OUTCOME_UNKNOWN, None, Some(outbox::parked_json(None))).await;
+            return Some((outcome, OUTCOME_UNKNOWN));
+        }
         crate::lease::release(database, &lease, now).await;
         return Some((outcome, GIVEN_BACK));
     }
@@ -1394,11 +1437,12 @@ async fn attempt(
 /// Runs a delivery's action, `job`, as the system in `ctx`: its trace
 /// continuing the event's, one deeper in its chain, and its handled record
 /// kept where its subscriber keeps it (chunk 6.1b). Raced against `within`
-/// while a route waits for it, or else against `budget`'s limit.
+/// while a route waits for it, or else against `budget`'s limit. Whether
+/// `attempt`, its number, was marked `sending` is left in `ctx`.
 async fn run_job(
     executor: &dyn Executor,
     ctx: &mut Ctx<'_>,
-    delivery: &crate::outbox::Delivery,
+    (delivery, attempt): (&crate::outbox::Delivery, u32),
     subscriber: &jadpo_std::subscriber::SubscriberPlan,
     job: Job,
     budget: &Budget<'_>,
@@ -1417,6 +1461,12 @@ async fn run_job(
         store,
         id: delivery.id,
     }));
+    background.set_claimed(crate::ctx::Claimed {
+        store: delivery.store.clone(),
+        id: delivery.id,
+        attempt,
+        marked: false,
+    });
     let ran = match within {
         // A route stopping its wait gives the delivery back, as the
         // host shutting down does.
@@ -1917,6 +1967,7 @@ fn invocation(
             executor,
             host: fresh,
             work: worked.left,
+            lane: None,
         });
     })
 }
@@ -1933,6 +1984,9 @@ pub struct HandOn {
     executor: Rc<dyn Executor>,
     host: Rc<dyn Host>,
     work: Vec<Deferred>,
+    /// Where it runs among the deliveries of what a Matter fabric's
+    /// devices report, which says what it runs after.
+    lane: Option<crate::holding::Lane>,
 }
 
 impl std::fmt::Debug for HandOn {
@@ -1949,10 +2003,47 @@ impl HandOn {
         &self.work
     }
 
+    /// `work` handed on as what `lane` runs first.
+    pub(crate) fn in_lane(
+        executor: Rc<dyn Executor>,
+        host: Rc<dyn Host>,
+        work: Vec<Deferred>,
+        lane: crate::holding::Lane,
+    ) -> HandOn {
+        HandOn {
+            executor,
+            host,
+            work,
+            lane: Some(lane),
+        }
+    }
+
     /// It run as a fresh invocation on the host that handed it on, with a
-    /// budget of its own, handing on in turn what it doesn't reach.
+    /// budget of its own, handing on in turn what it doesn't reach; then
+    /// what its lane runs next, each an invocation of its own.
     pub fn run(self) -> LocalFuture<'static, ()> {
-        invocation(self.executor, self.host, self.work, Invocation::HandedOn)
+        let HandOn {
+            executor,
+            host,
+            work,
+            lane,
+        } = self;
+        let Some(mut lane) = lane else {
+            return invocation(executor, host, work, Invocation::HandedOn);
+        };
+        Box::pin(async move {
+            let mut next = Some(work);
+            while let Some(work) = next {
+                invocation(
+                    Rc::clone(&executor),
+                    Rc::clone(&host),
+                    work,
+                    Invocation::HandedOn,
+                )
+                .await;
+                next = lane.next();
+            }
+        })
     }
 
     /// It as JSON naming each piece by its record and store, in order, for

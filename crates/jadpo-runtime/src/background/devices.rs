@@ -12,9 +12,12 @@
 //! certificate Jadpo doesn't know; it becomes `paired` with the device's
 //! record, in one transaction with `Matter.DeviceAdded`. A removal is
 //! written as `removing` before the device is told, and deleted once it
-//! answers, or is forgotten. The code is never kept: it goes from the
-//! call to the controller and no further.
+//! answers, or is forgotten; one whose caller was gone before the device
+//! answered is finished by the server holding the fabric. The code is never
+//! kept: it goes from the call to the controller and no further.
 
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use jadpo_std::RuleKey;
@@ -23,15 +26,20 @@ use jadpo_value::Value;
 use serde_json::{Value as Json, json};
 
 use crate::fabric::{
-    Asked, Controller, Description, Happening, Next, Pairing, Removed, Report, ReportEndpoint,
-    Request,
+    Asked, Controller, Description, Fabric, Happening, Next, Pairing, Removed, Report,
+    ReportEndpoint, Request,
 };
+use crate::holding::{About, Duty};
 use crate::outbox::{Delivery, Sealed};
 use crate::runner::Deferred;
 use crate::{Ctx, Executor, Host, SqlType, SqlValue, StoreError, Transaction};
 
-/// Takes the fabric's next node id, which only grows.
-pub(crate) const NEXT_NODE: &str = "UPDATE \"jadpo_matter_fabric\" SET \"next_node_id\" = \"next_node_id\" + 1 WHERE \"fabric_id\" = $1 RETURNING \"next_node_id\" - 1";
+/// Takes the fabric's next node id: the one after the last given, or `$2`,
+/// the time in milliseconds since 1970, when that is more. A device keeps
+/// its certificate, which names its node id for good, so an id is never
+/// given twice: not even after the store is restored from a copy that
+/// doesn't know the last ones, all of them less than the time now.
+pub(crate) const NEXT_NODE: &str = "UPDATE \"jadpo_matter_fabric\" SET \"next_node_id\" = GREATEST(\"next_node_id\", $2) + 1 WHERE \"fabric_id\" = $1 RETURNING \"next_node_id\" - 1";
 
 /// A pairing, queued for the controller.
 pub(crate) const START: &str = "INSERT INTO \"jadpo_matter_pairings\" (\"id\", \"fabric_id\", \"node_id\", \"device_id\", \"step\", \"started_by\", \"label\", \"started_at\", \"fail_safe_until\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL)";
@@ -40,7 +48,7 @@ pub(crate) const START: &str = "INSERT INTO \"jadpo_matter_pairings\" (\"id\", \
 pub(crate) const KEEP_PAIRING: &str = "INSERT INTO \"jadpo_matter_devices\" (\"fabric_id\", \"node_id\", \"device_id\", \"state\", \"certificate\", \"record\", \"changed_at\") VALUES ($1, $2, $3, 'pairing', NULL, NULL, $4)";
 
 /// A pairing's step, and when the device's fail-safe passes once armed.
-pub(crate) const STEP: &str = "UPDATE \"jadpo_matter_pairings\" SET \"step\" = $2, \"fail_safe_until\" = COALESCE($3, \"fail_safe_until\") WHERE \"id\" = $1";
+pub(crate) const STEP: &str = "UPDATE \"jadpo_matter_pairings\" SET \"step\" = $2, \"fail_safe_until\" = COALESCE($3, \"fail_safe_until\") WHERE \"id\" = $1 RETURNING \"id\"";
 
 /// What a pairing keeps of itself: the device id, who started it and the
 /// label it gives.
@@ -60,11 +68,15 @@ pub(crate) const DROP_NODE: &str =
 pub(crate) const HELD_ANYWAY: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'removing', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
 
 /// The pairings a stopped server left.
-pub(crate) const STOPPED_PAIRINGS: &str = "SELECT \"id\", \"node_id\", \"step\", \"started_by\", \"fail_safe_until\" FROM \"jadpo_matter_pairings\" WHERE \"fabric_id\" = $1 ORDER BY \"node_id\"";
+pub(crate) const STOPPED_PAIRINGS: &str = "SELECT \"id\", \"node_id\", \"step\", \"fail_safe_until\" FROM \"jadpo_matter_pairings\" WHERE \"fabric_id\" = $1 ORDER BY \"node_id\"";
 
 /// The devices being removed that a pairing left, which no one is told
 /// of and so are told again.
 pub(crate) const UNFINISHED: &str = "SELECT \"d\".\"node_id\" FROM \"jadpo_matter_devices\" AS \"d\" WHERE \"d\".\"fabric_id\" = $1 AND \"d\".\"state\" = 'removing' AND \"d\".\"record\" IS NULL AND NOT EXISTS (SELECT 1 FROM \"jadpo_matter_pairings\" AS \"p\" WHERE \"p\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"p\".\"node_id\" = \"d\".\"node_id\")";
+
+/// The devices whose removal was asked for before `$2` and never ended:
+/// what asked was cut off, or its server stopped.
+pub(crate) const INTERRUPTED_REMOVALS: &str = "SELECT \"device_id\" FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"state\" = 'removing' AND \"record\" IS NOT NULL AND \"changed_at\" < $2 ORDER BY \"node_id\"";
 
 /// One paired device's record.
 pub(crate) const DEVICE: &str = "SELECT \"node_id\", \"record\" FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired'";
@@ -78,11 +90,14 @@ pub(crate) const DEVICES: &str = "SELECT \"node_id\", \"record\" FROM \"jadpo_ma
 /// for `jadpo matter devices`.
 pub(crate) const EVERY_DEVICE: &str = "SELECT \"d\".\"node_id\", \"d\".\"device_id\", \"d\".\"state\", \"d\".\"record\", \"p\".\"label\", \"d\".\"reachable\", (SELECT max(\"s\".\"reported_at\") FROM \"jadpo_matter_state\" AS \"s\" WHERE \"s\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"s\".\"node_id\" = \"d\".\"node_id\") FROM \"jadpo_matter_devices\" AS \"d\" LEFT JOIN \"jadpo_matter_pairings\" AS \"p\" ON \"p\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"p\".\"node_id\" = \"d\".\"node_id\" WHERE \"d\".\"fabric_id\" = $1 ORDER BY \"d\".\"node_id\" DESC LIMIT $2";
 
-/// A paired device marked `removing` before it is told.
-pub(crate) const MARK_REMOVING: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'removing', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired' RETURNING \"node_id\"";
+/// A device marked `removing` before it is told, one marked already whose
+/// removal never ended among them: its node id, whether it ever joined or
+/// is one a failed pairing left, and whether it is a simulated one, which
+/// holds no certificate.
+pub(crate) const MARK_REMOVING: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'removing', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" IN ('paired', 'removing') RETURNING \"node_id\", \"record\" IS NOT NULL, \"certificate\" IS NULL";
 
-/// A removal the device didn't answer, put back.
-pub(crate) const UNMARK: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'paired', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'removing'";
+/// A removal the device didn't answer, put back: its record.
+pub(crate) const UNMARK: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'paired', \"changed_at\" = $3 WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'removing' AND \"record\" IS NOT NULL RETURNING \"record\"";
 
 /// What is kept of one device's endpoints' state.
 pub(crate) const DROP_STATE: &str =
@@ -127,10 +142,20 @@ pub(crate) fn held<'a>(
     host: &dyn Host,
     connection: &str,
 ) -> Option<Held<'a>> {
+    known(executor, host, connection)
+        .filter(|held| held.controller.standing() == jadpo_std::matter::Standing::Held)
+}
+
+/// The fabric of connection `connection`, whether this server holds it or
+/// another has just taken it, as one still answering a request may find:
+/// what the store keeps of its devices is read either way. `None` for
+/// `jadpo dev`'s stand-in, which has none.
+pub(crate) fn known<'a>(
+    executor: &'a dyn Executor,
+    host: &dyn Host,
+    connection: &str,
+) -> Option<Held<'a>> {
     let controller = host.matter(connection)?;
-    if controller.standing() != jadpo_std::matter::Standing::Held {
-        return None;
-    }
     Some(Held {
         fabric_id: controller.fabric_id()?,
         store: crate::fabric::store(executor)?,
@@ -172,7 +197,7 @@ pub(crate) async fn call(
         }
     }
     let host = ctx.host();
-    let held = held(executor, host, connection);
+    let known = known(executor, host, connection);
     // The arguments as written: those in order, then the one by name if
     // it was given (the checker allows no other).
     let named = args.get(1).cloned().unwrap_or(Value::None);
@@ -203,7 +228,7 @@ pub(crate) async fn call(
             let Some(pairing) = ctx.new_id() else {
                 return Ended::Defect("a pairing's id with no randomness to make it".into());
             };
-            match start(ctx, executor, held.as_ref(), pairing, code, label, true).await {
+            match start(ctx, executor, known.as_ref(), pairing, code, label, true).await {
                 Ok(_) => Ended::Value(Value::uuid(&crate::uuid_text(&pairing))),
                 Err(error) => Ended::Store(error),
             }
@@ -212,7 +237,7 @@ pub(crate) async fn call(
             let Some(device) = uuid(device) else {
                 return Ended::Defect("a device id that isn't a UUID".into());
             };
-            let Some(held) = held else {
+            let Some(held) = known else {
                 return Ended::Broke(RuleKey::DeviceGone);
             };
             match one(executor, host, &held, &device).await {
@@ -235,7 +260,7 @@ pub(crate) async fn call(
                 }
                 _ => return Ended::Defect("a page cursor that isn't text".into()),
             };
-            let Some(held) = held else {
+            let Some(held) = known else {
                 return Ended::Value(page(Vec::new(), None));
             };
             match listed(executor, host, &held, after).await {
@@ -249,9 +274,14 @@ pub(crate) async fn call(
                 return Ended::Defect("a device id that isn't a UUID".into());
             };
             let forget = matches!(forget, Value::Bool(true));
-            let Some(held) = held else {
+            let Some(held) = known else {
                 return Ended::Broke(RuleKey::DeviceGone);
             };
+            // Another server has just taken the fabric: only it can tell
+            // the device.
+            if held.controller.standing() != jadpo_std::matter::Standing::Held {
+                return Ended::Broke(RuleKey::Unreachable);
+            }
             match remove(ctx, executor, &held, &device, forget).await {
                 Ok(Gone::Removed(reason)) => Ended::Value(removal_value(reason)),
                 Ok(Gone::NotThere) => Ended::Broke(RuleKey::DeviceGone),
@@ -337,8 +367,14 @@ async fn kept_simulated(
                 &[fabric.clone(), crate::outbox::micros(now)],
             )
             .await?;
+        // A test's devices are numbered from 1, whatever its clock says.
+        let least = if held.controller.simulated() {
+            0
+        } else {
+            crate::steps::wall(ctx)
+        };
         let rows = transaction
-            .query(NEXT_NODE, std::slice::from_ref(&fabric))
+            .query(NEXT_NODE, &[fabric.clone(), SqlValue::Int8(least)])
             .await?;
         let Some(node) = rows.first().and_then(|row| int(row.first())) else {
             return Err(StoreError::Fault(
@@ -578,13 +614,14 @@ pub(crate) fn uuid(value: &Value) -> Option<[u8; 16]> {
 
 /// Starts pairing `pairing` from `code`: the device's node id taken and
 /// its rows written as `pairing`, then the controller handed the code.
-/// Where this server doesn't hold the fabric, as `jadpo dev`'s stand-in,
-/// it fails at once as `not_found`, since no device on it can be found.
-/// `Ok` the node id given, `None` when it failed at once.
+/// On `jadpo dev`'s stand-in it fails at once as `not_found`, since no
+/// device on it can be found, and where another server has just taken the
+/// fabric as `interrupted`. `Ok` the node id given, `None` when it failed
+/// at once.
 async fn start(
     ctx: &mut Ctx<'_>,
     executor: &dyn Executor,
-    held: Option<&Held<'_>>,
+    known: Option<&Held<'_>>,
     pairing: [u8; 16],
     code: jadpo_std::matter::setup_code::SetupCodeParts,
     label: Option<String>,
@@ -592,10 +629,16 @@ async fn start(
 ) -> Result<Option<i64>, StoreError> {
     // A test's simulated fabric pairs nothing: its devices are made
     // (area 11, "Matter in development and tests").
-    let held = held.filter(|held| !held.controller.simulated());
-    let Some(held) = held else {
+    let known = known.filter(|held| !held.controller.simulated());
+    let Some(held) =
+        known.filter(|held| held.controller.standing() == jadpo_std::matter::Standing::Held)
+    else {
         if by_action && let Some(store) = crate::fabric::store(executor) {
-            let failed = failed_event(executor, &pairing, "not_found");
+            let reason = match known {
+                Some(_) => "interrupted",
+                None => "not_found",
+            };
+            let failed = failed_event(executor, &pairing, reason);
             publish(ctx, &store, failed).await;
         }
         return Ok(None);
@@ -606,11 +649,15 @@ async fn start(
     let Some(database) = ctx.host().database(&held.store) else {
         return Err(StoreError::Unavailable);
     };
-    let now = crate::outbox::micros(ctx.now());
+    let wall = crate::steps::wall(ctx);
+    let now = crate::outbox::micros(wall);
     let mut transaction = database.begin().await?;
     let node = async {
         let rows = transaction
-            .query(NEXT_NODE, &[SqlValue::Text(held.fabric_id.clone())])
+            .query(
+                NEXT_NODE,
+                &[SqlValue::Text(held.fabric_id.clone()), SqlValue::Int8(wall)],
+            )
             .await?;
         let Some(node) = rows.first().and_then(|row| int(row.first())) else {
             return Err(StoreError::Fault(
@@ -793,7 +840,8 @@ enum Gone {
 
 /// Takes device `device` off the fabric: marked `removing`, told, then
 /// deleted with `Matter.DeviceRemoved`; one that doesn't answer put back
-/// as it was unless `forget`.
+/// as it was unless `forget`. Cut off while the device is told, it is
+/// finished later by the server holding the fabric ([`Work`]).
 async fn remove(
     ctx: &mut Ctx<'_>,
     executor: &dyn Executor,
@@ -804,7 +852,7 @@ async fn remove(
     let Some(database) = ctx.host().database(&held.store) else {
         return Err(Stop::Store(StoreError::Unavailable));
     };
-    let now = crate::outbox::micros(ctx.now());
+    let now = crate::outbox::micros(crate::steps::wall(ctx));
     let fabric = SqlValue::Text(held.fabric_id.clone());
     let rows = database
         .query_once(
@@ -812,32 +860,59 @@ async fn remove(
             &[fabric.clone(), SqlValue::Uuid(*device), now.clone()],
         )
         .await?;
-    let Some(node) = rows.first().and_then(|row| int(row.first())) else {
+    let Some((node, joined, simulated)) = rows.first().and_then(|row| {
+        let told = |at: usize| matches!(row.get(at), Some(SqlValue::Bool(true)));
+        Some((int(row.first())?, told(1), told(1) && told(2)))
+    }) else {
         return Ok(Gone::NotThere);
     };
-    let reason = match held.controller.remove(node).await {
+    // A simulated device is on no network to be told on.
+    let answered = if simulated {
+        Removed::Removed
+    } else {
+        held.controller.remove(node).await
+    };
+    let reason = match answered {
         Removed::Removed => "removed",
         Removed::Left => "left",
         Removed::Unreachable if forget => "forgotten",
+        // One a failed pairing left never joined, so there is nothing to
+        // put it back as.
+        Removed::Unreachable if !joined => return Ok(Gone::Unreachable),
         Removed::Unreachable => {
-            database
+            let rows = database
                 .query_once(UNMARK, &[fabric, SqlValue::Uuid(*device), now])
                 .await?;
+            let Some(record) = rows.first().and_then(|row| json_text(row.first())) else {
+                // Another removal of it ended meanwhile.
+                return Ok(Gone::NotThere);
+            };
+            if let Ok(record) = serde_json::from_str(&record) {
+                super::reports::watch(held, node, &record);
+            }
             return Ok(Gone::Unreachable);
         }
     };
-    let event = removed_event(executor, device, reason);
-    forgotten(ctx, held, node, event).await?;
-    Ok(Gone::Removed(reason))
+    let event = if joined {
+        removed_event(executor, device, reason)
+    } else {
+        None
+    };
+    Ok(if forgotten(ctx, held, node, event).await? {
+        Gone::Removed(reason)
+    } else {
+        Gone::NotThere
+    })
 }
 
-/// Deletes node `node`'s rows, with `event`, in one transaction.
+/// Deletes node `node`'s rows, with `event`, in one transaction: `false`,
+/// with no event, when they were gone already.
 async fn forgotten(
     ctx: &mut Ctx<'_>,
     held: &Held<'_>,
     node: i64,
     event: Option<Emitted>,
-) -> Result<(), Stop> {
+) -> Result<bool, Stop> {
     let Some(database) = ctx.host().database(&held.store) else {
         return Err(Stop::Store(StoreError::Unavailable));
     };
@@ -845,23 +920,25 @@ async fn forgotten(
     let mut transaction = database.begin().await?;
     let before = ctx.take_deferred();
     let written = async {
-        transaction
+        let dropped = transaction
             .execute(DROP_NODE, &[fabric.clone(), SqlValue::Int8(node)])
             .await?;
         transaction
             .execute(DROP_STATE, &[fabric.clone(), SqlValue::Int8(node)])
             .await?;
+        let event = event.filter(|_| dropped > 0);
         seal(
             ctx,
             &held.store,
             transaction.as_mut(),
             event.into_iter().collect(),
         )
-        .await
+        .await?;
+        Ok(dropped > 0)
     }
     .await;
     let kept = match written {
-        Ok(()) => transaction.commit().await,
+        Ok(dropped) => transaction.commit().await.map(|()| dropped),
         Err(error) => {
             let _ = transaction.rollback().await;
             Err(error)
@@ -871,13 +948,13 @@ async fn forgotten(
     for work in before {
         ctx.defer(work);
     }
-    kept?;
+    let dropped = kept?;
     for work in mine {
         ctx.defer(work);
     }
     held.controller.unwatch(node);
     count(ctx.host(), held).await;
-    Ok(())
+    Ok(dropped)
 }
 
 /// Tells the controller how many devices the fabric has now, and how many
@@ -1041,169 +1118,345 @@ pub(crate) async fn publish(ctx: &mut Ctx<'_>, store: &str, event: Option<Emitte
 
 // --- the server holding the fabric ---------------------------------------------
 
-/// What the server holding the fabric does between its lock's checks:
-/// each pairing's steps and end, each device's reports, and each
-/// operator's request.
+/// A pairing that ended with no device, whose end isn't kept yet: the
+/// device's fail-safe hasn't passed, or the store couldn't be reached.
+struct Ending {
+    pairing: [u8; 16],
+    node: i64,
+    refusal: &'static str,
+    /// Whether the device may hold the fabric's certificate.
+    holds: bool,
+    /// Not before then, in milliseconds.
+    from: i64,
+}
+
+/// What the server holding the fabric does, a piece at a time
+/// ([`crate::holding`]): each pairing's steps and end, each device's
+/// reports, each operator's request, and what each check of the lock finds
+/// to do.
 pub(crate) struct Work<'p> {
-    executor: &'p dyn Executor,
-    host: &'p dyn Host,
-    store: String,
-    fabric_id: String,
-    controller: Rc<dyn Controller>,
+    fabric: &'p Fabric<'p>,
     /// The operators watching their own pairings, by pairing id.
-    watching: Vec<([u8; 16], Request)>,
-    /// Pairings a stopped server left whose device's fail-safe hasn't
-    /// passed yet: deleted once it has, by id, node id and when.
-    waiting: Vec<([u8; 16], i64, i64, bool)>,
+    watching: RefCell<Vec<([u8; 16], Request)>>,
+    ending: RefCell<Vec<Ending>>,
     /// Devices a report of which couldn't be kept, by node id: watched
     /// afresh at the lock's next check, since a new subscription's first
     /// report is the whole state.
-    missed: Vec<i64>,
+    missed: RefCell<BTreeSet<i64>>,
+    /// Devices that left the fabric, which couldn't be kept yet.
+    leaving: RefCell<BTreeSet<i64>>,
+    /// Whether the controller has every paired device to watch.
+    watched: Cell<bool>,
+    /// Whether what a stopped server left has been read.
+    begun: Cell<bool>,
+    /// The commands sent before then have an outcome in the log.
+    settled: Cell<i64>,
+    /// Why the controller didn't start, as last logged.
+    failed: RefCell<Option<String>>,
 }
 
 impl<'p> Work<'p> {
-    pub(crate) fn new(
-        executor: &'p dyn Executor,
-        host: &'p dyn Host,
-        store: &str,
-        fabric_id: &str,
-        controller: &Rc<dyn Controller>,
-    ) -> Work<'p> {
+    pub(crate) fn new(fabric: &'p Fabric<'p>) -> Work<'p> {
         Work {
-            executor,
-            host,
-            store: store.to_string(),
-            fabric_id: fabric_id.to_string(),
-            controller: Rc::clone(controller),
-            watching: Vec::new(),
-            waiting: Vec::new(),
-            missed: Vec::new(),
+            fabric,
+            watching: RefCell::default(),
+            ending: RefCell::default(),
+            missed: RefCell::default(),
+            leaving: RefCell::default(),
+            watched: Cell::new(false),
+            begun: Cell::new(false),
+            settled: Cell::new(0),
+            failed: RefCell::default(),
         }
+    }
+
+    fn host(&self) -> &'p dyn Host {
+        self.fabric.host.as_ref()
+    }
+
+    fn executor(&self) -> &'p dyn Executor {
+        self.fabric.executor.as_ref()
     }
 
     fn held(&self) -> Option<Held<'p>> {
         Some(Held {
-            controller: Rc::clone(&self.controller),
-            fabric_id: self.fabric_id.clone(),
-            store: self.store.clone(),
-            plan: plan(self.executor)?,
+            controller: Rc::clone(self.fabric.controller),
+            fabric_id: self.fabric.fabric_id.to_string(),
+            store: self.fabric.store.to_string(),
+            plan: plan(self.executor())?,
         })
     }
 
     fn ctx(&self) -> Ctx<'p> {
         crate::receiving::system_ctx(
-            self.executor,
-            self.host,
-            self.host.now_ms().unwrap_or_default(),
+            self.executor(),
+            self.host(),
+            self.host().now_ms().unwrap_or_default(),
         )
     }
 
-    /// Tidies what a server that stopped mid-pairing left, as this one
-    /// takes the fabric (area 11, "Pairing, step by step"): a pairing
-    /// whose device's fail-safe has passed, or was never armed, is
-    /// deleted, the device having undone it; one sent
-    /// `CommissioningComplete` may hold the fabric's certificate, so it is
-    /// kept as `removing` and the device told to forget it. Each fails as
-    /// `interrupted`, as an action's subscriber hears. A pairing whose
-    /// fail-safe is still running waits until it passes.
-    pub(crate) async fn clean_up(&mut self) {
+    /// The deliveries of what `ctx` wrote, about `about`, run beside the
+    /// work and after what was written of the same thing before.
+    fn deliver(&self, mut ctx: Ctx<'_>, about: About) {
+        self.fabric.lanes.give(
+            self.fabric.executor,
+            self.fabric.host,
+            about,
+            ctx.take_deferred(),
+        );
+    }
+
+    fn log(&self, event: &str, fields: Json) {
+        if let Json::Object(fields) = fields {
+            self.host().log(event, fields);
+        }
+    }
+
+    /// What the controller has next.
+    pub(crate) fn next(&self) -> crate::LocalFuture<'p, Next> {
+        self.fabric.controller.next()
+    }
+
+    /// The controller stopped by itself: started again at the next check,
+    /// which comes at once.
+    pub(crate) fn stopped(&self) {
+        self.log("matter.controller_stopped", json!({}));
+    }
+
+    /// Has device `node` watched afresh at the next check.
+    pub(crate) fn missed(&self, node: i64) {
+        self.missed.borrow_mut().insert(node);
+    }
+
+    /// Does `duty`: what it leads to.
+    pub(crate) async fn handle(&self, duty: Duty) -> Vec<Duty> {
+        match duty {
+            Duty::Happened(happening) => return self.happened(happening).await,
+            Duty::Asked(request) => self.asked(request).await,
+            Duty::Describe(node) => self.described(node).await,
+            Duty::Check => return self.check().await,
+            Duty::Removals => self.removals().await,
+        }
+        Vec::new()
+    }
+
+    /// Starts the controller, as this server takes the fabric or once it
+    /// has stopped, the pairings under way before it started read first,
+    /// so none started since is among them.
+    ///
+    /// Those pairings end as `interrupted`, as an action's subscriber hears
+    /// (area 11, "Pairing, step by step"): one whose device's fail-safe has
+    /// passed, or was never armed, is deleted, the device having undone it;
+    /// one whose fail-safe is still running waits until it passes; and one
+    /// sent `CommissioningComplete` may hold the fabric's certificate, so it
+    /// is kept as `removing` and the device told to forget it.
+    pub(crate) async fn begin(&self) {
+        let Some(database) = self.host().database(self.fabric.store) else {
+            return;
+        };
+        let rows = match database
+            .query_once(
+                STOPPED_PAIRINGS,
+                &[SqlValue::Text(self.fabric.fabric_id.to_string())],
+            )
+            .await
+        {
+            Ok(rows) => rows,
+            Err(error) => return self.not_started(crate::deployable::store_error(&error)),
+        };
+        let now = self.host().now_ms().unwrap_or_default();
+        *self.ending.borrow_mut() = rows
+            .iter()
+            .filter_map(|row| {
+                let (Some(SqlValue::Uuid(pairing)), Some(node)) = (row.first(), int(row.get(1)))
+                else {
+                    return None;
+                };
+                let holds = text(row.get(2)).as_deref() == Some("completing");
+                let until = match row.get(3) {
+                    Some(SqlValue::Timestamp(micros)) if !holds => micros.div_euclid(1000),
+                    _ => now,
+                };
+                Some(Ending {
+                    pairing: *pairing,
+                    node,
+                    refusal: "interrupted",
+                    holds,
+                    from: until,
+                })
+            })
+            .collect();
+        self.begun.set(true);
+        self.watched.set(false);
+        match self.fabric.controller.start() {
+            Ok(()) => *self.failed.borrow_mut() = None,
+            Err(why) => self.not_started(why),
+        }
+    }
+
+    /// Logs `why` the controller didn't start, once for each reason.
+    fn not_started(&self, why: String) {
+        if self.failed.borrow().as_ref() != Some(&why) {
+            self.log("matter.controller_failed", json!({ "message": why }));
+            *self.failed.borrow_mut() = Some(why);
+        }
+    }
+
+    /// What each check of the lock does: starts a controller that isn't
+    /// running, ends each pairing whose time has come, has the controller
+    /// watch what it doesn't yet, and settles what was cut off before it
+    /// ended, a command in the log or a removal.
+    async fn check(&self) -> Vec<Duty> {
+        if !self.begun.get() || !self.fabric.controller.running() {
+            self.begin().await;
+        }
+        let Some(held) = self.held() else {
+            return Vec::new();
+        };
+        let mut told_again = false;
+        let now = self.host().now_ms().unwrap_or_default();
+        let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut *self.ending.borrow_mut())
+            .into_iter()
+            .partition(|ending| ending.from <= now);
+        self.ending.borrow_mut().extend(waiting);
+        for ending in due {
+            told_again |= ending.holds;
+            self.end(&held, ending).await;
+        }
+        if !self.watched.get() {
+            self.watched.set(self.watch(&held, None).await);
+        }
+        let missed = std::mem::take(&mut *self.missed.borrow_mut());
+        if !missed.is_empty() && !self.watch(&held, Some(&missed)).await {
+            self.missed.borrow_mut().extend(missed);
+        }
+        let leaving = std::mem::take(&mut *self.leaving.borrow_mut());
+        for node in leaving {
+            self.left(&held, node).await;
+        }
+        let mut ctx = self.ctx();
+        let from = super::commands::settle(&mut ctx, self.executor(), &held, self.settled.get());
+        self.settled.set(from.await);
+        self.deliver(ctx, About::Check);
+        if !told_again {
+            told_again = !self.interrupted(&held).await.is_empty();
+        }
+        if told_again {
+            vec![Duty::Removals]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Ends `ending`, or tries again at the next check when the store can't
+    /// keep it.
+    async fn end(&self, held: &Held<'_>, ending: Ending) {
+        let Ending {
+            pairing,
+            node,
+            refusal,
+            holds,
+            ..
+        } = ending;
+        let mut ctx = self.ctx();
+        let ended = ended(
+            &mut ctx,
+            self.executor(),
+            held,
+            pairing,
+            node,
+            refusal,
+            holds,
+        )
+        .await;
+        self.deliver(ctx, About::Pairing(pairing));
+        if ended.is_err() {
+            self.ending.borrow_mut().push(Ending { from: 0, ..ending });
+        }
+        self.say(
+            &pairing,
+            &json!({ "failed": { "reason": refusal, "route": false } }),
+            true,
+        );
+    }
+
+    /// The devices whose removal never ended.
+    async fn interrupted(&self, held: &Held<'_>) -> Vec<[u8; 16]> {
+        let Some(database) = self.host().database(&held.store) else {
+            return Vec::new();
+        };
+        let now = self.host().now_ms().unwrap_or_default();
+        let asked = now - i64::try_from(matter::REMOVING_MAX_MS).unwrap_or(i64::MAX);
+        database
+            .query_once(
+                INTERRUPTED_REMOVALS,
+                &[
+                    SqlValue::Text(held.fabric_id.clone()),
+                    crate::outbox::micros(asked),
+                ],
+            )
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|row| match row.first() {
+                Some(SqlValue::Uuid(device)) => Some(*device),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Tells each device a pairing left `removing` to forget the fabric,
+    /// and ends each removal that was cut off: the device deleted when it
+    /// answers, and put back when it doesn't.
+    async fn removals(&self) {
         let Some(held) = self.held() else {
             return;
         };
-        let Some(database) = self.host.database(&self.store) else {
+        let Some(database) = self.host().database(&held.store) else {
             return;
         };
-        let Ok(rows) = database
-            .query_once(STOPPED_PAIRINGS, &[SqlValue::Text(self.fabric_id.clone())])
+        let left = database
+            .query_once(UNFINISHED, &[SqlValue::Text(held.fabric_id.clone())])
             .await
-        else {
-            return;
-        };
-        let now = self.host.now_ms().unwrap_or_default();
-        for row in rows {
-            let (Some(SqlValue::Uuid(pairing)), Some(node)) = (row.first(), int(row.get(1))) else {
-                continue;
-            };
-            let step = text(row.get(2)).unwrap_or_default();
-            let by_action = text(row.get(3)).as_deref() == Some(matter::STARTED_BY_ACTION);
-            let until = match row.get(4) {
-                Some(SqlValue::Timestamp(micros)) => Some(micros / 1000),
-                _ => None,
-            };
-            let holds = step == "completing";
-            match until {
-                Some(until) if until > now && !holds => {
-                    self.waiting.push((*pairing, node, until, by_action));
-                }
-                _ => {
-                    let mut ctx = self.ctx();
-                    let _ = ended_as(
-                        &mut ctx,
-                        self.executor,
-                        &held,
-                        *pairing,
-                        node,
-                        "interrupted",
-                        holds,
-                        by_action,
-                    )
-                    .await;
-                    self.deliver(ctx).await;
-                }
-            }
-        }
-        self.unfinished(&held).await;
-    }
-
-    /// Tells each device a pairing left `removing` to forget the fabric.
-    async fn unfinished(&mut self, held: &Held<'_>) {
-        let Some(database) = self.host.database(&self.store) else {
-            return;
-        };
-        let Ok(rows) = database
-            .query_once(UNFINISHED, &[SqlValue::Text(self.fabric_id.clone())])
-            .await
-        else {
-            return;
-        };
-        for row in rows {
-            let Some(node) = int(row.first()) else {
-                continue;
-            };
+            .unwrap_or_default();
+        for node in left.iter().filter_map(|row| int(row.first())) {
             if matches!(
-                self.controller.remove(node).await,
+                self.fabric.controller.remove(node).await,
                 Removed::Removed | Removed::Left
             ) {
                 let mut ctx = self.ctx();
-                let _ = forgotten(&mut ctx, held, node, None).await;
-                self.deliver(ctx).await;
+                let _ = forgotten(&mut ctx, &held, node, None).await;
             }
+        }
+        for device in self.interrupted(&held).await {
+            let mut ctx = self.ctx();
+            let _ = remove(&mut ctx, self.executor(), &held, &device, false).await;
+            self.deliver(ctx, About::Removals);
         }
     }
 
-    /// Has the controller watch every paired device, as this server takes
-    /// the fabric; a simulated one, which starts afresh with its server,
-    /// says what it now is.
-    pub(crate) async fn watch(&mut self) {
-        self.watched(None).await;
-    }
-
-    /// Watches the paired devices, or only those `only` names.
-    async fn watched(&mut self, only: Option<&[i64]>) {
-        let Some(held) = self.held() else {
-            return;
+    /// Has the controller watch every paired device, or only those `only`
+    /// names; a simulated one, which starts afresh with its server, says
+    /// what it now is. `false` when the store couldn't say which there are.
+    async fn watch(&self, held: &Held<'_>, only: Option<&BTreeSet<i64>>) -> bool {
+        let Some(database) = self.host().database(&held.store) else {
+            return false;
         };
-        let Some(database) = self.host.database(&self.store) else {
-            return;
-        };
-        let Ok(rows) = database
+        let rows = match database
             .query_once(
                 super::reports::WATCHED,
-                &[SqlValue::Text(self.fabric_id.clone())],
+                &[SqlValue::Text(held.fabric_id.clone())],
             )
             .await
-        else {
-            return;
+        {
+            Ok(rows) => rows,
+            Err(error) => {
+                self.log(
+                    "matter.watch_delayed",
+                    json!({ "message": crate::deployable::store_error(&error) }),
+                );
+                return false;
+            }
         };
         for row in rows {
             let (Some(node), Some(record)) = (
@@ -1216,110 +1469,77 @@ impl<'p> Work<'p> {
                 continue;
             }
             if matches!(row.get(2), Some(SqlValue::Bool(true))) {
-                self.simulated(&held, node, &record).await;
+                self.simulated(held, node, &record).await;
             } else {
-                super::reports::watch(&held, node, &record);
+                super::reports::watch(held, node, &record);
             }
         }
+        true
     }
 
     /// Reports what simulated device `node` is.
     async fn simulated(&self, held: &Held<'_>, node: i64, record: &Json) {
         let mut ctx = self.ctx();
         let _ =
-            super::reports::simulated(&mut ctx, self.executor, held, (node, record), None).await;
-        self.deliver(ctx).await;
+            super::reports::simulated(&mut ctx, self.executor(), held, (node, record), None).await;
+        self.deliver(ctx, About::Node(node));
     }
 
-    /// What the lock's every check runs: deletes each waiting pairing whose
-    /// fail-safe has passed, and watches afresh each device a report of
-    /// which was missed.
-    pub(crate) async fn waited(&mut self) {
-        let missed = std::mem::take(&mut self.missed);
-        if !missed.is_empty() {
-            self.watched(Some(&missed)).await;
-        }
-        if self.waiting.is_empty() {
-            return;
-        }
-        let Some(held) = self.held() else {
+    fn say(&self, pairing: &[u8; 16], line: &Json, last: bool) {
+        let mut watching = self.watching.borrow_mut();
+        let Some(at) = watching.iter().position(|(id, _)| id == pairing) else {
             return;
         };
-        let now = self.host.now_ms().unwrap_or_default();
-        let (due, still): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting)
-            .into_iter()
-            .partition(|(_, _, until, _)| *until <= now);
-        self.waiting = still;
-        for (pairing, node, _, by_action) in due {
-            let mut ctx = self.ctx();
-            let _ = ended_as(
-                &mut ctx,
-                self.executor,
-                &held,
-                pairing,
-                node,
-                "interrupted",
-                false,
-                by_action,
-            )
-            .await;
-            self.deliver(ctx).await;
-        }
-    }
-
-    async fn deliver(&self, mut ctx: Ctx<'_>) {
-        let work = ctx.take_deferred();
-        if !work.is_empty() {
-            crate::runner::run_deferred(self.executor, self.host, work).await;
-        }
-    }
-
-    /// Handles what the controller had next.
-    pub(crate) async fn handle(&mut self, next: Next) {
-        match next {
-            Next::Happened(happening) => self.happened(happening).await,
-            Next::Asked(request) => self.asked(request).await,
-        }
-    }
-
-    fn say(&mut self, pairing: &[u8; 16], line: &Json, last: bool) {
-        let Some(at) = self.watching.iter().position(|(id, _)| id == pairing) else {
-            return;
-        };
-        let Some((_, watcher)) = self.watching.get(at) else {
-            return;
-        };
-        let listening = (watcher.say)(line.to_string());
+        let listening = watching
+            .get(at)
+            .is_some_and(|(_, watcher)| (watcher.say)(line.to_string()));
         if last || !listening {
-            self.watching.remove(at);
+            watching.remove(at);
         }
     }
 
-    async fn happened(&mut self, happening: Happening) {
+    async fn happened(&self, happening: Happening) -> Vec<Duty> {
         let Some(held) = self.held() else {
-            return;
-        };
-        let Some(database) = self.host.database(&self.store) else {
-            return;
+            return Vec::new();
         };
         match happening {
             Happening::Step {
                 pairing,
                 step,
                 fail_safe_until,
+                bluetooth,
+                network,
             } => {
-                let _ = database
-                    .query_once(
-                        STEP,
-                        &[
-                            SqlValue::Uuid(pairing),
-                            SqlValue::Text(step.to_string()),
-                            fail_safe_until
-                                .map_or(SqlValue::Null(SqlType::Timestamp), crate::outbox::micros),
-                        ],
-                    )
-                    .await;
-                self.say(&pairing, &json!({ "step": step }), false);
+                let kept = match self.host().database(&held.store) {
+                    Some(database) => database
+                        .query_once(
+                            STEP,
+                            &[
+                                SqlValue::Uuid(pairing),
+                                SqlValue::Text(step.to_string()),
+                                fail_safe_until.map_or(
+                                    SqlValue::Null(SqlType::Timestamp),
+                                    crate::outbox::micros,
+                                ),
+                            ],
+                        )
+                        .await
+                        .is_ok_and(|rows| !rows.is_empty()),
+                    None => false,
+                };
+                // The device is told that the pairing is complete once the
+                // store says it may be, and only then.
+                if step == "completing" {
+                    self.fabric.controller.keeps(pairing, kept);
+                }
+                let mut line = serde_json::Map::from_iter([("step".to_string(), json!(step))]);
+                if bluetooth {
+                    line.insert("bluetooth".to_string(), json!(true));
+                }
+                if let Some(network) = network {
+                    line.insert("network".to_string(), json!(network));
+                }
+                self.say(&pairing, &Json::Object(line), false);
             }
             Happening::Paired {
                 pairing,
@@ -1330,7 +1550,7 @@ impl<'p> Work<'p> {
                 let mut ctx = self.ctx();
                 let paired = paired(
                     &mut ctx,
-                    self.executor,
+                    self.executor(),
                     &held,
                     pairing,
                     node_id,
@@ -1338,7 +1558,8 @@ impl<'p> Work<'p> {
                     certificate,
                 )
                 .await;
-                self.deliver(ctx).await;
+                // Before what it reports from now on.
+                self.deliver(ctx, About::Node(node_id));
                 match paired {
                     Ok(record) => {
                         super::reports::watch(&held, node_id, &record);
@@ -1351,28 +1572,22 @@ impl<'p> Work<'p> {
                             Stop::Store(error) => crate::deployable::store_error(error),
                             Stop::Defect(what) => what.clone(),
                         };
-                        let mut fields = serde_json::Map::new();
-                        fields.insert("node_id".into(), json!(node_id));
-                        fields.insert("message".into(), json!(message));
-                        self.host.log("matter.record_refused", fields);
-                        let mut ctx = self.ctx();
-                        let _ = ended(
-                            &mut ctx,
-                            self.executor,
+                        self.log(
+                            "matter.record_refused",
+                            json!({ "node_id": node_id, "message": message }),
+                        );
+                        self.end(
                             &held,
-                            pairing,
-                            node_id,
-                            "refused",
-                            true,
+                            Ending {
+                                pairing,
+                                node: node_id,
+                                refusal: "refused",
+                                holds: true,
+                                from: 0,
+                            },
                         )
                         .await;
-                        self.deliver(ctx).await;
-                        self.say(
-                            &pairing,
-                            &json!({ "failed": { "reason": "refused", "route": false } }),
-                            true,
-                        );
-                        self.unfinished(&held).await;
+                        return vec![Duty::Removals];
                     }
                 }
             }
@@ -1382,26 +1597,34 @@ impl<'p> Work<'p> {
                 refusal,
                 holds,
                 route,
+                detail,
             } => {
-                let mut ctx = self.ctx();
-                let _ = ended(
-                    &mut ctx,
-                    self.executor,
-                    &held,
-                    pairing,
-                    node_id,
-                    refusal,
-                    holds,
-                )
-                .await;
-                self.deliver(ctx).await;
+                self.log(
+                    "matter.pairing_failed",
+                    json!({
+                        "pairing": crate::uuid_text(&pairing),
+                        "reason": refusal,
+                        "detail": detail,
+                    }),
+                );
                 self.say(
                     &pairing,
-                    &json!({ "failed": { "reason": refusal, "route": route } }),
+                    &json!({ "failed": { "reason": refusal, "route": route, "detail": detail } }),
                     true,
                 );
+                self.end(
+                    &held,
+                    Ending {
+                        pairing,
+                        node: node_id,
+                        refusal,
+                        holds,
+                        from: 0,
+                    },
+                )
+                .await;
                 if holds {
-                    self.unfinished(&held).await;
+                    return vec![Duty::Removals];
                 }
             }
             Happening::Reported {
@@ -1413,50 +1636,73 @@ impl<'p> Work<'p> {
                 let mut ctx = self.ctx();
                 let heard = super::reports::reported(
                     &mut ctx,
-                    self.executor,
+                    self.executor(),
                     &held,
                     node_id,
                     received_at,
                     &clusters,
                 )
                 .await;
-                self.deliver(ctx).await;
+                self.deliver(ctx, About::Node(node_id));
                 match heard {
                     Ok(Some(heard)) => {
                         if heard.returned {
-                            count(self.host, &held).await;
+                            count(self.host(), &held).await;
                         }
                         if description
                             .is_some_and(|said| super::reports::differs(&heard.record, &said))
                         {
-                            self.described(&held, node_id).await;
+                            return vec![Duty::Describe(node_id)];
                         }
                     }
                     // Removed since it reported.
                     Ok(None) => {}
-                    Err(_) => self.missed.push(node_id),
+                    Err(error) => self.unkept(node_id, &error),
                 }
             }
             Happening::Unreachable { node_id } => {
                 let mut ctx = self.ctx();
                 let marked =
-                    super::reports::unreachable(&mut ctx, self.executor, &held, node_id).await;
-                self.deliver(ctx).await;
+                    super::reports::unreachable(&mut ctx, self.executor(), &held, node_id).await;
+                self.deliver(ctx, About::Node(node_id));
                 match marked {
-                    Ok(true) => count(self.host, &held).await,
+                    Ok(true) => count(self.host(), &held).await,
                     Ok(false) => {}
-                    Err(_) => self.missed.push(node_id),
+                    Err(error) => self.unkept(node_id, &error),
                 }
             }
-            Happening::Left { node_id } => {
-                let mut ctx = self.ctx();
-                let left = super::reports::left(&mut ctx, self.executor, &held, node_id).await;
-                self.deliver(ctx).await;
-                match left {
-                    Ok(true) => count(self.host, &held).await,
-                    Ok(false) => {}
-                    Err(_) => self.missed.push(node_id),
-                }
+            Happening::Left { node_id } => self.left(&held, node_id).await,
+            Happening::Trouble { what, message } => {
+                self.log(
+                    "matter.controller_trouble",
+                    json!({ "what": what, "message": message }),
+                );
+            }
+        }
+        Vec::new()
+    }
+
+    /// What device `node` said couldn't be kept, for `error`: the device is
+    /// watched afresh, and says it all again.
+    fn unkept(&self, node: i64, error: &StoreError) {
+        self.log(
+            "matter.report_delayed",
+            json!({ "node_id": node, "message": crate::deployable::store_error(error) }),
+        );
+        self.missed(node);
+    }
+
+    /// Device `node` left the fabric by itself, which it says once: tried
+    /// again at the next check when the store can't keep it.
+    async fn left(&self, held: &Held<'_>, node: i64) {
+        let mut ctx = self.ctx();
+        let left = super::reports::left(&mut ctx, self.executor(), held, node).await;
+        self.deliver(ctx, About::Node(node));
+        match left {
+            Ok(true) => count(self.host(), held).await,
+            Ok(false) => {}
+            Err(_) => {
+                self.leaving.borrow_mut().insert(node);
             }
         }
     }
@@ -1465,21 +1711,24 @@ impl<'p> Work<'p> {
     /// says, and keeps what it is, watched from then on for the clusters
     /// it now has. One that doesn't answer is compared again when it next
     /// subscribes.
-    async fn described(&mut self, held: &Held<'_>, node: i64) {
-        let Some(said) = self.controller.describe(node).await else {
+    async fn described(&self, node: i64) {
+        let Some(held) = self.held() else {
+            return;
+        };
+        let Some(said) = self.fabric.controller.describe(node).await else {
             return;
         };
         let mut ctx = self.ctx();
-        let kept = super::reports::described(&mut ctx, self.executor, held, node, &said).await;
-        self.deliver(ctx).await;
+        let kept = super::reports::described(&mut ctx, self.executor(), &held, node, &said).await;
+        self.deliver(ctx, About::Node(node));
         match kept {
-            Ok(Some(record)) => super::reports::watch(held, node, &record),
+            Ok(Some(record)) => super::reports::watch(&held, node, &record),
             Ok(None) => {}
-            Err(_) => self.missed.push(node),
+            Err(error) => self.unkept(node, &error),
         }
     }
 
-    async fn asked(&mut self, request: Request) {
+    async fn asked(&self, request: Request) {
         let Some(held) = self.held() else {
             let _ = (request.say)(
                 json!({ "refused": "no_fabric", "message": "This server doesn't hold the fabric" })
@@ -1500,7 +1749,7 @@ impl<'p> Work<'p> {
                 let label = label.clone();
                 let started = start(
                     &mut ctx,
-                    self.executor,
+                    self.executor(),
                     Some(&held),
                     pairing,
                     code,
@@ -1508,7 +1757,10 @@ impl<'p> Work<'p> {
                     false,
                 )
                 .await;
-                self.deliver(ctx).await;
+                // Nothing is waited for from here on, so the operator is
+                // among those watching before the pairing's first step is
+                // handled.
+                self.deliver(ctx, About::Pairing(pairing));
                 match started {
                     Ok(Some(node)) => {
                         let line = json!({ "started": {
@@ -1516,7 +1768,7 @@ impl<'p> Work<'p> {
                             "node_id": node,
                         }});
                         if (request.say)(line.to_string()) {
-                            self.watching.push((pairing, request));
+                            self.watching.borrow_mut().push((pairing, request));
                         }
                     }
                     Ok(None) => {
@@ -1534,16 +1786,16 @@ impl<'p> Work<'p> {
                 }
             }
             Asked::Devices => {
-                let devices = every(self.host, &held).await;
+                let devices = every(self.host(), &held).await;
                 let _ = (request.say)(json!({ "devices": devices }).to_string());
             }
             Asked::Device { ref device } => {
-                let devices = every(self.host, &held).await;
+                let devices = every(self.host(), &held).await;
                 let found = named(&devices, device);
                 let answer = match found {
                     Named::One(device) => {
                         let node = device["node_id"].as_i64().unwrap_or_default();
-                        let route = self.controller.route(node).await;
+                        let route = held.controller.route(node).await;
                         json!({ "device": device, "route": route })
                     }
                     Named::None => json!({ "refused": "device_unknown" }),
@@ -1552,7 +1804,7 @@ impl<'p> Work<'p> {
                 let _ = (request.say)(answer.to_string());
             }
             Asked::Remove { ref device, forget } => {
-                let devices = every(self.host, &held).await;
+                let devices = every(self.host(), &held).await;
                 let answer = match named(&devices, device) {
                     Named::One(found) => {
                         match found["device_id"]
@@ -1560,10 +1812,11 @@ impl<'p> Work<'p> {
                             .and_then(crate::http::magic_links::parse_uuid)
                         {
                             Some(id) => {
+                                let node = found["node_id"].as_i64().unwrap_or_default();
                                 let mut ctx = self.ctx();
                                 let gone =
-                                    remove(&mut ctx, self.executor, &held, &id, forget).await;
-                                self.deliver(ctx).await;
+                                    remove(&mut ctx, self.executor(), &held, &id, forget).await;
+                                self.deliver(ctx, About::Node(node));
                                 match gone {
                                     Ok(Gone::Removed(reason)) => {
                                         json!({ "removed": { "device": found, "reason": reason } })
@@ -1588,7 +1841,7 @@ impl<'p> Work<'p> {
                 ref device,
                 ref by,
             } => {
-                let devices = every(self.host, &held).await;
+                let devices = every(self.host(), &held).await;
                 let answer = match device.as_deref().map(|device| named(&devices, device)) {
                     Some(Named::None) => json!({ "refused": "device_unknown" }),
                     Some(Named::Several) => json!({ "refused": "device_ambiguous" }),
@@ -1599,8 +1852,13 @@ impl<'p> Work<'p> {
                                 .and_then(crate::http::magic_links::parse_uuid),
                             _ => None,
                         };
-                        match logged(self.host, &held, since, one, by.as_deref(), &devices).await {
-                            Ok(entries) => json!({ "entries": entries }),
+                        match logged(self.host(), &held, since, one, by.as_deref(), &devices).await
+                        {
+                            Ok(mut entries) => {
+                                let more = entries.len() > LOG_LISTED;
+                                entries.truncate(LOG_LISTED);
+                                json!({ "entries": entries, "more": more })
+                            }
                             Err(_) => json!({ "refused": "store" }),
                         }
                     }
@@ -1617,22 +1875,25 @@ impl<'p> Work<'p> {
                         let mut ctx = self.ctx();
                         let kept = kept_simulated(
                             &mut ctx,
-                            self.executor,
+                            self.executor(),
                             &held,
                             label.as_deref(),
                             &report,
                             true,
                         )
                         .await;
-                        self.deliver(ctx).await;
-                        count(self.host, &held).await;
-                        if let Ok(record) = &kept
-                            && let Some(node) = record["node_id"].as_i64()
-                        {
-                            self.simulated(&held, node, record).await;
-                        }
+                        let node = kept
+                            .as_ref()
+                            .ok()
+                            .and_then(|record| record["node_id"].as_i64())
+                            .unwrap_or_default();
+                        self.deliver(ctx, About::Node(node));
+                        count(self.host(), &held).await;
                         match kept {
-                            Ok(record) => json!({ "simulated": record }),
+                            Ok(record) => {
+                                self.simulated(&held, node, &record).await;
+                                json!({ "simulated": record })
+                            }
                             Err(_) => json!({ "refused": "store" }),
                         }
                     }
@@ -1643,9 +1904,13 @@ impl<'p> Work<'p> {
     }
 }
 
+/// The most entries `jadpo matter log` lists: one more is read, to say
+/// there are more.
+const LOG_LISTED: usize = 1000;
+
 /// The command log's entries on the fabric, newest first, as `jadpo matter
 /// log` lists them (area 14, chunk MT5).
-pub(crate) const LOGGED: &str = "SELECT \"device_id\", \"endpoint\", \"cluster\", \"command\", \"fields\", \"principal\", \"action\", \"request_id\", \"outcome\", \"sent_at\" FROM \"jadpo_matter_log\" WHERE \"fabric_id\" = $1 AND \"sent_at\" >= $2 AND ($3::uuid IS NULL OR \"device_id\" = $3) AND ($4::text IS NULL OR \"principal\" = $4) ORDER BY \"sent_at\" DESC, \"id\" DESC LIMIT 1000";
+pub(crate) const LOGGED: &str = "SELECT \"device_id\", \"endpoint\", \"cluster\", \"command\", \"fields\", \"principal\", \"action\", \"request_id\", \"outcome\", \"sent_at\", \"id\" FROM \"jadpo_matter_log\" WHERE \"fabric_id\" = $1 AND \"sent_at\" >= $2 AND ($3::uuid IS NULL OR \"device_id\" = $3) AND ($4::text IS NULL OR \"principal\" = $4) ORDER BY \"sent_at\" DESC, \"id\" DESC LIMIT 1001";
 
 /// Each entry sent from `since`, as `--json` gives it, with its device's
 /// label from `devices` where it is still on the fabric.
@@ -1688,7 +1953,11 @@ async fn logged(
                 Some(SqlValue::Timestamp(micros)) => micros.div_euclid(1000),
                 _ => return None,
             };
+            let Some(SqlValue::Uuid(id)) = row.get(10) else {
+                return None;
+            };
             Some(json!({
+                "id": crate::uuid_text(id),
                 "sent_at": jadpo_std::format_instant(sent_at),
                 "principal": text(row.get(5)),
                 "action": text(row.get(6)),
@@ -1810,28 +2079,11 @@ async fn ended(
     let rows = database
         .query_once(PAIRING, &[SqlValue::Uuid(pairing)])
         .await?;
-    let by_action =
-        rows.first().and_then(|row| text(row.get(1))).as_deref() == Some(matter::STARTED_BY_ACTION);
-    ended_as(
-        ctx, executor, held, pairing, node, refusal, holds, by_action,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn ended_as(
-    ctx: &mut Ctx<'_>,
-    executor: &dyn Executor,
-    held: &Held<'_>,
-    pairing: [u8; 16],
-    node: i64,
-    refusal: &str,
-    holds: bool,
-    by_action: bool,
-) -> Result<(), Stop> {
-    let Some(database) = ctx.host().database(&held.store) else {
-        return Err(Stop::Store(StoreError::Unavailable));
+    let Some(row) = rows.first() else {
+        // Ended already.
+        return Ok(());
     };
+    let by_action = text(row.get(1)).as_deref() == Some(matter::STARTED_BY_ACTION);
     let event = if by_action {
         failed_event(executor, &pairing, refusal)
     } else {
@@ -1883,9 +2135,9 @@ async fn ended_as(
 }
 
 /// Every device on the fabric, as `jadpo matter devices` lists them: each
-/// paired device's record with its state, whether it answers and when it
-/// last reported, and the node id, id, state and label of one pairing or
-/// being removed.
+/// paired device's record with its state, whether it answers, whether it
+/// says it holds no fabric of this app's and when it last reported, and the
+/// node id, id, state and label of one pairing or being removed.
 async fn every(host: &dyn Host, held: &Held<'_>) -> Vec<Json> {
     let Some(database) = host.database(&held.store) else {
         return Vec::new();
@@ -1926,6 +2178,7 @@ async fn every(host: &dyn Host, held: &Held<'_>) -> Vec<Json> {
                     _ => Json::Null,
                 };
                 object.insert("reachable".into(), reachable);
+                object.insert("disowned".into(), json!(held.controller.disowned(node)));
                 let kept = match row.get(6) {
                     Some(SqlValue::Timestamp(at)) => Some(at.div_euclid(1000)),
                     _ => None,
@@ -2091,7 +2344,7 @@ pub(crate) fn int(value: Option<&SqlValue>) -> Option<i64> {
     }
 }
 
-fn text(value: Option<&SqlValue>) -> Option<String> {
+pub(crate) fn text(value: Option<&SqlValue>) -> Option<String> {
     match value? {
         SqlValue::Text(text) => Some(text.clone()),
         _ => None,

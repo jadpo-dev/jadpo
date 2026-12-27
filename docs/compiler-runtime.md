@@ -162,7 +162,7 @@ Rust 1.88 or later).
 | `jadpo-runtime` | Everything in §2.6, behind a `Host` trait | yes |
 | `jadpo-drivers` | Capability drivers over a host-supplied transport, a cargo feature each: PostgreSQL, the package driver (JSON over HTTP), the S3 driver over the same HTTP, SMTP, and Redis | yes |
 | `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver, the container engine's client for services run by Jadpo; the inbox with email | |
-| `jadpo-matter` | The Matter controller (area 11), native only, on rs-matter: a fabric's keys and certificates, made and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger; the controller on a thread of its own, pairing a device on the network step by step and removing one; and the test rig's virtual devices, an example built on rs-matter's device side | |
+| `jadpo-matter` | The Matter controller (area 11), native only, on rs-matter: a fabric's keys and certificates, made and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger; the controller on a thread of its own, pairing a device on the network, or out of its box over Bluetooth, step by step, commanding, watching and removing one, with a bound on everything a device sends; and the test rig's virtual devices, an example built on rs-matter's device side | |
 | `jadpo-host-workers` | wasm-bindgen and Jadpo's own bindings to Workers: `connect()` sockets, `fetch()`, timers, `waitUntil`, bindings (§2.6, "The Workers host"); with `testing`, a test Worker's handler (§2.6, "Route tests on workerd") | yes |
 | `jadpo-term` | The [CLI design language](cli-design-language.md): rich, plain and JSON output | |
 | `jadpo-test` | Test runner, PostgreSQL harness, field-by-field value diffs; the differential comparison with compiled code, natively and inside workerd | |
@@ -3102,7 +3102,10 @@ value under neither key is the problem `field_key_missing`.
 runtime records about a person's data through `Host::log`: a deployable's
 standard output or console, or a test's record so the two executors'
 events are compared line by line. `Hasher` keys a value's hash with the
-record's key in a test, `JADPO_LOG_HASH_KEY`, else one drawn per process.
+record's key in a test, else the run's own (`test_run::HashKey`, which
+`jadpo-test` draws once a process and gives every run, record or not, and
+a test Worker with each test), else `JADPO_LOG_HASH_KEY`, else one drawn
+per process.
 A plan's `FailurePlan` field says it is `hashed` when the flow walk finds
 personal data reaches it, by the same walk that follows values to a
 connection (`exits::failure_fields_holding`); a `Select` carries
@@ -7311,9 +7314,9 @@ commit, and sends what is due every second. `BrokerStates` answers
 **The Matter connection and its fabric** (area 11, "Matter devices").
 The checker reads the one `driver: Driver.matter` connection in
 `matter::matter_connections` (`fabric:`, a `Matter.Fabric` setting,
-`domains:`, `label:` and `interface:`; the keys later chunks build are
-`toolchain.not_built_yet`), refuses a second
-(`connection.matter_repeated`) and one with no events store, puts the
+`domains:`, `label:`, `interface:`, `wifi:`'s two settings, `thread:`'s
+one; the keys later chunks build are `toolchain.not_built_yet`), refuses a
+second (`connection.matter_repeated`) and one with no events store, puts the
 `jadpo_matter_*` tables (`jadpo_std::system::MATTER`) in that store, lists
 the connection in the network report as reaching `the local network`, and
 refuses it on Workers in `deployables::target_problems`. The plan carries
@@ -7331,7 +7334,16 @@ share, which is the runtime's `fabric::Controller` (`Host::matter`).
 `jadpo_runtime::fabric::hold`, which `Serving::holding` starts on the
 first worker beside `Serving::hold_sockets`, takes `Database::hold`'s lock on
 `jadpo_std::matter::lock_key`, makes and reads the fabric's row and checks
-the lock every five seconds; while another server holds it,
+the lock every `LOCK_CHECK_MS`, an answer later than `LOCK_ANSWER_MS`
+counting as a lost lock. What the holder does is pieces of work
+(`background::holding`): what the controller says happened, what an
+operator asks and what each check finds, those about one device or pairing
+in order and the rest beside each other (`crew`), and the deliveries of
+the events they write in tasks of their own (`Lanes`), so nothing a device
+or a subscriber does delays the check. The check also starts a controller
+that stopped again, ends log entries left `sending`
+(`commands::settle`), and finishes or puts back removals whose caller is
+gone (`devices::Work::check`). While another server holds the lock,
 `fabric::standby` answers every request but the health checks 503
 `unavailable` and skips the tick, and `/health/ready` is `not_ready`.
 `jadpo dev` runs the same, or an empty stand-in while no fabric is set;
@@ -7363,8 +7375,9 @@ certification key as DER, checked again as it is read, and the revoked
 serial numbers under each issuer's key id and name; `TrustStore::read`
 refuses a production half sharing a key with the test half.
 `jadpo_matter::dcl::make` turns a reading of the ledger (`DclRead`) into one
-half, checking every revocation list's signer chain and signature and
-keeping what an unreadable list revoked before;
+half, checking every revocation list's signer chain and signature,
+naming one that can't be read or is past its `nextUpdate`, and keeping
+every serial an earlier half had revoked;
 `tools/release/matter_trust_store.py` does the reading, from the CSA's
 ledger's REST API or the pinned connectedhomeip commit's test files, and
 runs the `trust_store` example, and `--check`, the gate's release-group
@@ -7373,6 +7386,34 @@ release-please's pull request. The connection's `test_devices:` is
 `MatterConnection::test_devices` and `MatterPlan::test_devices`, and the
 access record's `matter <connection>` entry, compared for
 `PolicyChange.matter_test_devices`.
+
+**A device out of its box** (area 11, "Pairing a new device"). `wifi:` is
+`MatterPlan::wifi`, two setting numbers, and `thread:` `MatterPlan::thread`,
+one, read as the server starts into a `jadpo_matter::Wifi` and a
+`jadpo_matter::ThreadDataset`, wiped when dropped and redacted in `Debug`.
+`jadpo_std::matter::dataset` is the one reader of a dataset, for the checker's
+test values, `jadpo config`, the server's start and the controller: it holds a
+dataset to OpenThread's own rules (`ValidateTlvs`), allows the parts a device
+can join without to be left out, and keeps every byte. It also makes one for
+`--generate`, from randomness its caller gives it. Beside a pairing's steps
+`bluetooth::Nearby` runs what they last asked of the radio: to look for the
+code's discriminator, to talk to the device found, or to rest.
+`bluetooth::Machine` is the system's: `bluez` over D-Bus in Rust on Linux
+(rs-matter's `zbus` feature, no C library), `mac` through btleplug on a thread
+with a Tokio runtime of its own, and `rig`, a TCP stand-in only tests name
+(`Config::bluetooth`). Each gives a `Link`, two characteristics to write to and
+hear, over which `bluetooth::carry` runs rs-matter's `Btp`; `bluetooth::Radio`
+joins it to the controller's network beside its UDP socket, dropping at once
+what is for a device no connection is open to, so one that takes nothing holds
+up no other. BlueZ remembers devices, so `bluez` has it forget the new Matter
+devices nothing uses before a search and the one it talked to after, and a
+search finds only what it hears. `controller::joining` opens the PASE session
+over it, asks what network the device needs, and gives it the credentials
+(`Step::Joining`, which says which kind): a Wi-Fi network by its name, a Thread
+one by its extended PAN ID. A device that joined and is found only at addresses
+this machine has no route to fails saying so. On Linux `mdns::Mdns::run` runs
+one of rs-matter's responders on each eligible interface, a question going out
+on all of them.
 
 **Commands, reads and writes** (area 11, "Commands, reads and writes").
 The checker reads `home.<cluster>.<call>` against the generated data
@@ -7387,7 +7428,16 @@ the device's rate window, writes the log entry as `sending`, asks the
 `fabric::Controller` (`jadpo_host_native::matter` turns the ask into
 `jadpo_matter` TLV), writes the outcome and emits `Matter.CommandRecorded`;
 a lost answer to a repeatable command is `unreachable`, to any other
-`outcome_unknown`. Each tick deletes entries past the connection's
+`outcome_unknown`, and so is an outcome the log couldn't be given.
+Before a command that isn't repeatable goes out, `Ctx::delivery_sending`
+marks the delivery it runs for `sending`, in the store, as an unkeyed
+send's is, so the sweep parks it when its worker is lost
+(`outbox::RELEASE`, `runner::run_job`), and the call counts among those
+that may have acted, so a run cut off or started again at a commit is
+`outcome_unknown`. An answer's values are read against the model's types
+and bounds (`commands::decode`), and a state holding one the
+specification doesn't allow for an attribute the cluster must have is
+none. Each tick deletes entries past the connection's
 `audit:` retention (`commands::sweep`). A test's fabric is
 `fabric::SimulatedFabric`, whose devices `make.Matter.Device` pairs and
 whose answers the connection's fake scripts; `jadpo dev`'s simulated
@@ -7402,20 +7452,31 @@ device (`background::reports::watch`, `fabric::Controller::watch`), and
 `jadpo_matter::controller::subscriptions` keeps one task for each, on the
 controller's thread: a subscription over the clusters listed that the
 device has, its descriptor and its basic information, whose reports are
-gathered whole before they are told; opened again, with a new session,
-after a wait drawn from a second doubling to a minute; and
-`Happening::Unreachable` once the interval the device granted has passed
-with no report and it can't be reached. `Happening::Left` is a device that
+gathered whole before they are told, within the limits of
+`controller::answers` and of its own, and told no sooner than
+`min_interval:` after the last, the ones between put together; opened
+again, with a new session, after a wait drawn from a second doubling to a
+minute; and `Happening::Unreachable` once the interval the device granted
+has passed with no report and it can't be reached. What waits for the
+runtime is one report for each device, later ones merged into it
+(`controller::happenings`). `Happening::Left` is a device that
 said it was leaving this fabric and then refused a new session, or that
-answers it holds no such fabric. `reports::reported` locks the device's
-row, compares each attribute with `jadpo_matter_state` and writes the
+answers over an authenticated session that it doesn't hold it; one that
+says so unsigned is only marked (`Controller::disowned`).
+`reports::reported` locks the device's
+row, passes over an endpoint or a cluster its record lacks and a value the
+specification doesn't allow, compares each attribute with
+`jadpo_matter_state` and writes the
 state, the reachability and the events in one transaction, each event's
 outbox id a version 8 UUID of the device, endpoint, cluster and data
 version; `reports::described` rewrites the device's record. A write that
 fails leaves the device to be watched afresh, so its whole state is
 compared again. A simulated device's calls report through the same
 `reports::reported` (`reports::simulated`). The rig,
-`crates/jadpo-matter/examples/virtual_device.rs`, stands in for devices.
+`crates/jadpo-matter/examples/virtual_device.rs`, stands in for devices,
+one out of its box among them, over the `rig` radio or a Linux Bluetooth
+adapter: `crates/jadpo-cli/tests/matter_bluetooth.rs` pairs it over the
+kernel's virtual controllers, ignored where there are none.
 
 **Embeddings and recordings** (area 21). The checker reads `embedding_dimensions:` into
 `ai::AiSettings` and checks `ai.embed` and `ai.embed_all`
@@ -8206,9 +8267,18 @@ a time or when the run ends, since every drop waits for a checkpoint of
 the whole server. When a run ends its copies are not dropped but left,
 emptied, under `jadpo_free_<template hash>_…` names, and a later run on
 the same server (a later `jadpo test`, or the next test binary) takes one
-by renaming it to a name of its own before it makes a new one. Every
-database a process creates is named with a tag of its own (its id and
-start time), so names never collide. A test whose database couldn't be
+by renaming it to a name of its own before it makes a new one. A copy its
+test never gave back is left the same way. Every
+database a process creates is named with a tag of its own (its
+start time, and a digest of that and its id), so names never collide and
+say how old they are. On a server that outlives the run, the first store a
+process uses starts a sweep in the background (`jadpo_test::leftovers`),
+one process at a time: it drops emptied copies made, and templates last
+used, over a day ago, and anything else of a run's after a week, unless
+somebody is connected to it. A template's last use is in its database
+comment, since its name is a digest. A name with no time in it, as an
+older Jadpo gave, is left alone, but for a template, whose day starts
+when a sweep first sees it. A test whose database couldn't be
 made faults at the store operation with the reason. `--keep-failed` keeps
 a failed test's copy and names it in the report (`data: kept as …`).
 Reusing emptied copies makes each further copy cost milliseconds rather

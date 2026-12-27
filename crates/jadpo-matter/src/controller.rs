@@ -3,8 +3,9 @@
 //! which pairs devices onto the fabric one at a time and takes them off
 //! it again.
 //!
-//! It owns rs-matter's node, the fabric's keys, a UDP socket and mDNS:
-//! Bonjour on a Mac, rs-matter's own responder on Linux. Requests arrive
+//! It owns rs-matter's node, the fabric's keys, a UDP socket, mDNS
+//! (Bonjour on a Mac, rs-matter's own responder on Linux) and, for a
+//! device out of its box, Bluetooth ([`crate::bluetooth`]). Requests arrive
 //! over a channel ([`Controller::pair`], [`Controller::remove`]) and what
 //! happens to each pairing leaves over another ([`Happening`]), which the
 //! runtime turns into the device's record and its events.
@@ -13,7 +14,8 @@
 //! one at a time so Jadpo's checks come between them:
 //!
 //! 1. **Finding.** `_matterc._udp` is searched for the code's
-//!    discriminator, and each device that answers is tried in turn.
+//!    discriminator, and Bluetooth beside it, and each device that answers
+//!    is tried in turn, those on the network first.
 //! 2. **Opening.** The code's passcode opens a PASE session. A device
 //!    that doesn't know it can't complete the exchange, so a device
 //!    claiming another's discriminator gets no further.
@@ -30,7 +32,9 @@
 //!    the one access-list entry Jadpo writes.
 //! 6. **Reading** its endpoints and basic information, still under the
 //!    fail-safe, so a device whose answers don't read leaves as it came.
-//! 7. **CASE and `CommissioningComplete`**, which ends the fail-safe, then
+//! 7. **Joining** the network `wifi:` or `thread:` names, for a device
+//!    found over Bluetooth ([`joining`], chunks MT8 and MT9).
+//! 8. **CASE and `CommissioningComplete`**, which ends the fail-safe, then
 //!    the fabric's label, which is no reason to fail when the device
 //!    refuses it.
 //!
@@ -43,7 +47,8 @@
 //!
 //! The pairing code never leaves this module: it is held in memory that
 //! is wiped when it is dropped, shown by `Debug` as redacted and named by
-//! no error.
+//! no error. The Wi-Fi network's name and password are held the same way
+//! ([`crate::wifi`]).
 //!
 //! Beside the pairings it keeps a subscription on each device it is told
 //! to watch ([`Controller::watch`]), and says what each reports and when
@@ -67,12 +72,11 @@ use rs_matter::dm::clusters::decl::descriptor::DescriptorClient as _;
 use rs_matter::dm::clusters::decl::general_commissioning::{
     CommissioningErrorEnum, GeneralCommissioningClient as _,
 };
-use rs_matter::dm::clusters::decl::network_commissioning::NetworkCommissioningClient as _;
 use rs_matter::dm::clusters::decl::operational_credentials::{
     CertificateChainTypeEnum, NodeOperationalCertStatusEnum, OperationalCredentialsClient as _,
 };
 use rs_matter::error::{Error, ErrorCode};
-use rs_matter::im::{AttrResp, CmdResp, IMStatusCode, ImClient as _};
+use rs_matter::im::{IMStatusCode, ImClient as _};
 use rs_matter::onboard::noc::NocGenerator;
 use rs_matter::sc::ExchangeInitiator as _;
 use rs_matter::sc::pase::{Spake2pVerifierPassword, Spake2pVerifierPasswordRef};
@@ -80,7 +84,7 @@ use rs_matter::tlv::{FromTLV as _, OctetStr, TLVElement, TLVTag};
 use rs_matter::transport::TransportPreference;
 use rs_matter::transport::exchange::Exchange;
 use rs_matter::transport::network::mdns::{CommissionableFilter, MdnsBrowseMatch, MdnsBrowseQuery};
-use rs_matter::transport::network::{Address, NoNetwork};
+use rs_matter::transport::network::{Address, BtAddr, ChainedNetwork, NoNetwork};
 use rs_matter::transport::session::SessionMode;
 use rs_matter::utils::futures::{Coalesce, Either, select, select3};
 use rs_matter::utils::init::InitMaybeUninit;
@@ -89,14 +93,24 @@ use rs_matter::{BasicCommData, Matter};
 use zeroize::Zeroizing;
 
 use crate::attestation::{self, Evidence, NONCE_LEN};
+use crate::bluetooth::{Bluetooth, Nearby, Radio};
 use crate::device::{self, Description, DeviceReport, EndpointReport, Network};
+use crate::thread::ThreadDataset;
 use crate::tlv::Tlv;
+use crate::wifi::Wifi;
 use crate::{Fabric, TrustStore};
 
-mod subscriptions;
+pub(crate) mod answers;
+mod happenings;
+mod joining;
+mod pase;
+pub(crate) mod subscriptions;
 
 pub use subscriptions::{Reported, Watch};
 
+use answers::{Invoked, Read};
+pub use happenings::Happenings;
+use happenings::Teller;
 use subscriptions::Watching;
 
 /// How long a device's fail-safe is armed for: the pairing undoes itself
@@ -107,8 +121,30 @@ pub const FAIL_SAFE_SECS: u16 = 60;
 pub const FIND_SECS: u64 = 30;
 
 /// How long finding goes on for another device advertising the same
-/// discriminator once the passcode didn't open those found.
-const FIND_AGAIN_SECS: u64 = 5;
+/// discriminator once the passcode didn't open those found: longer than
+/// looking up one that no longer answers takes, so another is still found.
+const FIND_AGAIN_SECS: u64 = 12;
+
+/// The most devices one pairing tries its passcode on. A manual code names
+/// four bits of the discriminator, so a few devices may share them; more
+/// than this is something making them up.
+const DEVICES_TRIED: usize = 16;
+
+/// How long finding the device and opening its session may take in all,
+/// before the last try begins: a pairing waits for the one before it.
+const OPEN_SECS: u64 = 120;
+
+/// How long the runtime has to keep that a pairing is about to complete.
+const KEEP_SECS: u64 = 15;
+
+/// The most pairings that wait their turn, and the most calls, removals
+/// and other requests that wait to be taken up.
+const PAIRINGS_WAITING: usize = 32;
+const REQUESTS_WAITING: usize = 256;
+
+/// The most calls that wait for one device, behind the one it is
+/// answering.
+const CALLS_WAITING: usize = 32;
 
 /// How long each step waits for a device that has stopped answering,
 /// over what rs-matter's own retransmissions wait.
@@ -116,6 +152,10 @@ const STEP_SECS: u64 = 30;
 
 /// How long a stopping controller gives a device to disarm.
 const DISARM_SECS: u64 = 8;
+
+/// How long a stopping controller's thread has to end: a pairing's step
+/// under way, then its device disarmed, and a little more.
+const STOP_SECS: u64 = STEP_SECS + DISARM_SECS + 2;
 
 /// How many CASE attempts follow the device's certificate: the first
 /// regularly races the device announcing itself.
@@ -143,6 +183,12 @@ pub struct Config {
     pub interface: Option<String>,
     /// `test_devices: true`.
     pub test_devices: bool,
+    /// `wifi:`, the Wi-Fi network a device out of its box is given.
+    pub wifi: Option<Wifi>,
+    /// `thread:`, the Thread network such a device is given.
+    pub thread: Option<ThreadDataset>,
+    /// Whose Bluetooth finds that device: this machine's, but for a test.
+    pub bluetooth: Bluetooth,
     pub trust: TrustStore,
 }
 
@@ -153,6 +199,9 @@ impl core::fmt::Debug for Config {
             .field("label", &self.label)
             .field("interface", &self.interface)
             .field("test_devices", &self.test_devices)
+            .field("wifi", &self.wifi)
+            .field("thread", &self.thread)
+            .field("bluetooth", &self.bluetooth)
             .finish_non_exhaustive()
     }
 }
@@ -232,8 +281,13 @@ pub enum Step {
     Attesting,
     Issuing,
     Reading,
+    /// A device found over Bluetooth is given this network, the one
+    /// `wifi:` or `thread:` names, its fail-safe armed again for as long as
+    /// joining takes.
+    Joining(Network),
     /// `CommissioningComplete` is about to be sent: from here a device
-    /// may hold the fabric's certificate for good.
+    /// may hold the fabric's certificate for good, so the controller waits
+    /// until the runtime has kept this ([`Handle::keeps`]).
     Completing,
 }
 
@@ -245,21 +299,9 @@ impl Step {
             Step::Attesting => "attesting",
             Step::Issuing => "issuing",
             Step::Reading => "reading",
+            Step::Joining(_) => "joining",
             Step::Completing => "completing",
         }
-    }
-
-    pub fn from_name(name: &str) -> Option<Step> {
-        [
-            Step::Finding,
-            Step::Opening,
-            Step::Attesting,
-            Step::Issuing,
-            Step::Reading,
-            Step::Completing,
-        ]
-        .into_iter()
-        .find(|step| step.name() == name)
     }
 }
 
@@ -271,6 +313,7 @@ pub enum Refusal {
     Attestation,
     TestDevice,
     Revoked,
+    NoNetwork,
     Refused,
     TimedOut,
     Interrupted,
@@ -284,6 +327,7 @@ impl Refusal {
             Refusal::Attestation => "attestation",
             Refusal::TestDevice => "test_device",
             Refusal::Revoked => "revoked",
+            Refusal::NoNetwork => "no_network",
             Refusal::Refused => "refused",
             Refusal::TimedOut => "timed_out",
             Refusal::Interrupted => "interrupted",
@@ -295,11 +339,13 @@ impl Refusal {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Happening {
     /// It started `step`; the device's fail-safe, once armed, passes at
-    /// `fail_safe_until`, in seconds since 1970.
+    /// `fail_safe_until`, in seconds since 1970. `bluetooth` says the
+    /// device is reached over Bluetooth.
     Step {
         pairing: [u8; 16],
         step: Step,
         fail_safe_until: Option<u64>,
+        bluetooth: bool,
     },
     /// The device joined: what it said of itself, the authority its
     /// certificates end at and the certificate it was issued, Matter TLV.
@@ -336,9 +382,13 @@ pub enum Happening {
     /// A device watched has gone without a report for longer than it said
     /// it would, and doesn't answer. It is still tried.
     Unreachable { node_id: u64 },
-    /// A device watched no longer holds the fabric: it was reset, or
-    /// another app removed Jadpo. It is watched no longer.
+    /// A device watched no longer holds the fabric, as it said over its
+    /// operational session: it was reset, or another app removed Jadpo. It
+    /// is watched no longer.
     Left { node_id: u64 },
+    /// Part of the controller stopped, `what` it does, and is started
+    /// again: `why`, for the log.
+    Trouble { what: &'static str, why: String },
 }
 
 /// How a removal went.
@@ -346,9 +396,10 @@ pub enum Happening {
 pub enum Removal {
     /// The device forgot the fabric when told to.
     Removed,
-    /// It no longer held it: it was reset, or another app removed Jadpo.
+    /// It no longer held it, as it said over its operational session:
+    /// another app removed Jadpo.
     Left,
-    /// It didn't answer.
+    /// It didn't answer, or what did didn't prove to be it.
     Unreachable,
 }
 
@@ -397,7 +448,7 @@ pub enum Answered {
 }
 
 /// How many calls run at once, each to a device of its own.
-const ASKING_AT_ONCE: usize = 4;
+const ASKING_AT_ONCE: usize = 16;
 
 /// One call queued for the controller's thread, answered once: as it
 /// went, or, dropped unanswered as the controller stops, as `Lost` once
@@ -405,12 +456,22 @@ const ASKING_AT_ONCE: usize = 4;
 struct Ask {
     node_id: u64,
     asking: Asking,
-    timeout_ms: u64,
+    /// When its time is up, its wait for its turn counted.
+    ends: std::time::Instant,
     sent: core::cell::Cell<bool>,
     answer: Option<async_channel::Sender<Answered>>,
 }
 
 impl Ask {
+    /// Whether it is still worth sending: its caller still waits for it,
+    /// and its time isn't up.
+    fn wanted(&self) -> bool {
+        self.answer
+            .as_ref()
+            .is_some_and(|answer| !answer.is_closed())
+            && std::time::Instant::now() < self.ends
+    }
+
     fn answer(mut self, answered: Answered) {
         if let Some(answer) = self.answer.take() {
             let _ = answer.try_send(answered);
@@ -464,8 +525,9 @@ pub struct Controller {
     others: async_channel::Sender<Request>,
     asks: async_channel::Sender<Ask>,
     watches: async_channel::Sender<Watching>,
+    keeps: async_channel::Sender<Kept>,
     heard: Heard,
-    happenings: async_channel::Receiver<Happening>,
+    happenings: Happenings,
     stopping: Arc<AtomicBool>,
     stop: async_channel::Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -480,13 +542,16 @@ impl core::fmt::Debug for Controller {
 impl Controller {
     /// Starts a controller for `config`'s fabric, on a thread of its own.
     pub fn start(config: Config) -> Result<Controller, StartError> {
-        let (pairs, pair_requests) = async_channel::unbounded();
-        let (others, other_requests) = async_channel::unbounded();
-        let (asks, ask_requests) = async_channel::unbounded();
+        let (pairs, pair_requests) = async_channel::bounded(PAIRINGS_WAITING);
+        let (others, other_requests) = async_channel::bounded(REQUESTS_WAITING);
+        let (asks, ask_requests) = async_channel::bounded(REQUESTS_WAITING);
+        // The runtime's own, one for each device it holds.
         let (watches, watch_requests) = async_channel::unbounded();
+        // One answer for the one pairing under way.
+        let (keeps, kept) = async_channel::bounded(1);
         let heard = Heard::default();
         let hearing = heard.clone();
-        let (happened, happenings) = async_channel::unbounded();
+        let (happened, happenings) = happenings::channel();
         let (stop, stopped) = async_channel::bounded(1);
         let (ready, started) = std::sync::mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
@@ -501,6 +566,7 @@ impl Controller {
                     others: other_requests,
                     asks: ask_requests,
                     watches: watch_requests,
+                    kept,
                     heard: hearing,
                     happened,
                     stopped,
@@ -517,6 +583,7 @@ impl Controller {
                 others,
                 asks,
                 watches,
+                keeps,
                 heard,
                 happenings,
                 stopping,
@@ -533,8 +600,8 @@ impl Controller {
         }
     }
 
-    /// Queues `request`, which runs once those before it have; `false`
-    /// when the controller has stopped.
+    /// Queues `request`, which runs once those before it have, as
+    /// [`Handle::pair`] does.
     pub fn pair(&self, request: PairRequest) -> bool {
         self.handle().pair(request)
     }
@@ -580,6 +647,7 @@ impl Controller {
             others: self.others.clone(),
             asks: self.asks.clone(),
             watches: self.watches.clone(),
+            keeps: self.keeps.clone(),
             heard: self.heard.clone(),
             happenings: self.happenings.clone(),
         }
@@ -587,12 +655,21 @@ impl Controller {
 
     /// What happens to each pairing and each device watched, for one
     /// reader.
-    pub fn happenings(&self) -> async_channel::Receiver<Happening> {
+    pub fn happenings(&self) -> Happenings {
         self.happenings.clone()
     }
 
+    /// Whether it still runs: one that has stopped by itself answers
+    /// nothing more, and another is started in its place.
+    pub fn running(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(|thread| !thread.is_finished())
+    }
+
     /// Stops it: a pairing under way is cancelled, its device disarmed
-    /// and reported [`Refusal::Interrupted`], and the thread ends.
+    /// and reported [`Refusal::Interrupted`], and the thread ends. It
+    /// blocks until then, at most [`STOP_SECS`].
     pub fn stop(&mut self) {
         self.stopping.store(true, Ordering::SeqCst);
         let _ = self.stop.try_send(());
@@ -600,9 +677,18 @@ impl Controller {
         self.others.close();
         self.asks.close();
         self.watches.close();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        let ends = std::time::Instant::now() + StdDuration::from_secs(STOP_SECS);
+        while !thread.is_finished() {
+            if std::time::Instant::now() >= ends {
+                log::warn!("matter: the controller hasn't stopped in {STOP_SECS} seconds");
+                return;
+            }
+            std::thread::sleep(StdDuration::from_millis(10));
         }
+        let _ = thread.join();
     }
 }
 
@@ -614,20 +700,58 @@ pub struct Handle {
     others: async_channel::Sender<Request>,
     asks: async_channel::Sender<Ask>,
     watches: async_channel::Sender<Watching>,
+    keeps: async_channel::Sender<Kept>,
     heard: Heard,
-    happenings: async_channel::Receiver<Happening>,
+    happenings: Happenings,
 }
 
-/// When each device watched last reported, in milliseconds since 1970, by
-/// node id: a report that only says the device is there too.
+/// Whether the runtime kept that a pairing is about to complete.
+struct Kept {
+    pairing: [u8; 16],
+    kept: bool,
+}
+
+/// What is known of each device watched beside its reports, by node id.
 #[derive(Clone, Default)]
-struct Heard(Arc<std::sync::Mutex<std::collections::BTreeMap<u64, i64>>>);
+struct Heard(Arc<std::sync::Mutex<std::collections::BTreeMap<u64, Last>>>);
+
+/// When a device last reported, in milliseconds since 1970, a report that
+/// only says it is there too; and whether what answers for it has said
+/// since that it holds none of the fabric.
+#[derive(Clone, Copy, Default)]
+struct Last {
+    at: Option<i64>,
+    disowned: bool,
+}
 
 impl Heard {
     fn now(&self, node_id: u64) {
         if let Ok(mut heard) = self.0.lock() {
-            heard.insert(node_id, now_unix_ms());
+            heard.insert(
+                node_id,
+                Last {
+                    at: Some(now_unix_ms()),
+                    disowned: false,
+                },
+            );
         }
+    }
+
+    /// Whether this is the first it says so since it was last heard.
+    fn disowned(&self, node_id: u64) -> bool {
+        let Ok(mut heard) = self.0.lock() else {
+            return false;
+        };
+        let last = heard.entry(node_id).or_default();
+        !core::mem::replace(&mut last.disowned, true)
+    }
+
+    fn get(&self, node_id: u64) -> Last {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|heard| heard.get(&node_id).copied())
+            .unwrap_or_default()
     }
 
     fn forget(&self, node_id: u64) {
@@ -645,7 +769,8 @@ impl core::fmt::Debug for Handle {
 }
 
 impl Handle {
-    /// Queues `request`; `false` when the controller has stopped.
+    /// Queues `request`; `false` when the controller has stopped, or has
+    /// [`PAIRINGS_WAITING`] waiting already.
     pub fn pair(&self, request: PairRequest) -> bool {
         self.pairs.try_send(Request::Pair(request)).is_ok()
     }
@@ -667,7 +792,22 @@ impl Handle {
     /// milliseconds since 1970, a report that only says it is there too;
     /// `None` for one not watched, or not heard since it was.
     pub fn heard(&self, node_id: u64) -> Option<i64> {
-        self.heard.0.lock().ok()?.get(&node_id).copied()
+        self.heard.get(node_id).at
+    }
+
+    /// Whether what answers at the address of the device with node id
+    /// `node_id`, which doesn't open a session, says that it holds none of
+    /// this fabric. Nothing signs that, so it only hints at why a device
+    /// doesn't answer: it was reset, or something else answers for it.
+    pub fn disowned(&self, node_id: u64) -> bool {
+        self.heard.get(node_id).disowned
+    }
+
+    /// Answers [`Step::Completing`] of `pairing`: whether it is kept, so
+    /// that a device that joins from here on is known of whatever happens.
+    /// The controller waits for this, and undoes the pairing without it.
+    pub fn keeps(&self, pairing: [u8; 16], kept: bool) {
+        let _ = self.keeps.force_send(Kept { pairing, kept });
     }
 
     /// Reads what the device with node id `node_id` is now, as it was read
@@ -682,7 +822,7 @@ impl Handle {
 
     /// What happens to each pairing and each device watched, for one
     /// reader.
-    pub fn happenings(&self) -> async_channel::Receiver<Happening> {
+    pub fn happenings(&self) -> Happenings {
         self.happenings.clone()
     }
 
@@ -710,9 +850,12 @@ impl Handle {
     }
 
     /// Sends `asking` to the device with node id `node_id` over its
-    /// operational session, waiting at most `timeout_ms` in all, the
-    /// session opened included. Calls to one device go in the order
-    /// asked; calls to different devices don't wait on each other.
+    /// operational session, waiting at most `timeout_ms` in all, its turn
+    /// and the session opened included. Calls to one device go in the order
+    /// asked, [`CALLS_WAITING`] at most waiting for the one before them;
+    /// calls to different devices don't wait on each other until
+    /// [`ASKING_AT_ONCE`] are under way. One whose caller has gone, its
+    /// future dropped, is never sent if it hadn't been.
     pub async fn ask(&self, node_id: i64, asking: Asking, timeout_ms: u64) -> Answered {
         let Ok(node_id) = u64::try_from(node_id) else {
             return Answered::Unreachable;
@@ -721,7 +864,7 @@ impl Handle {
         let ask = Ask {
             node_id,
             asking,
-            timeout_ms,
+            ends: std::time::Instant::now() + StdDuration::from_millis(timeout_ms),
             sent: core::cell::Cell::new(false),
             answer: Some(answer),
         };
@@ -745,8 +888,9 @@ struct Lines {
     others: async_channel::Receiver<Request>,
     asks: async_channel::Receiver<Ask>,
     watches: async_channel::Receiver<Watching>,
+    kept: async_channel::Receiver<Kept>,
     heard: Heard,
-    happened: async_channel::Sender<Happening>,
+    happened: Teller,
     stopped: async_channel::Receiver<()>,
     stopping: Arc<AtomicBool>,
 }
@@ -868,6 +1012,7 @@ fn run(config: Config, lines: Lines, ready: &std::sync::mpsc::Sender<Result<(), 
         }
     };
     let _ = ready.send(Ok(()));
+    let radio = Radio::new(config.bluetooth.clone());
     let node = Node {
         matter,
         crypto: &crypto,
@@ -875,14 +1020,54 @@ fn run(config: Config, lines: Lines, ready: &std::sync::mpsc::Sender<Result<(), 
         config: &config,
         lines: &lines,
         mdns: &mdns,
+        radio: &radio,
+        nearby: core::cell::Cell::new(false),
         removing: std::cell::RefCell::default(),
     };
     futures_lite::future::block_on(async {
-        let mut transport = pin!(matter.run(&crypto, &socket, &socket, NoNetwork));
-        let mut discovery = pin!(mdns.run(matter, &crypto));
+        let mut transport = pin!(kept_running(&lines, "messages", || {
+            // Messages to a device out of its box go over Bluetooth.
+            let network = || ChainedNetwork::new(Address::is_btp, &radio, &socket);
+            matter.run(&crypto, network(), network(), NoNetwork)
+        }));
+        let mut discovery = pin!(kept_running(&lines, "discovery", || {
+            mdns.run(matter, &crypto)
+        }));
         let mut work = pin!(node.work());
+        // `work` alone ends, when the controller is stopped.
         let _ = select3(&mut transport, &mut discovery, &mut work).await;
     });
+}
+
+/// Runs `run`, `what` names, again each time it ends, as when the network's
+/// socket fails or port 5353 can't be had: after a second, then two, and
+/// so on to a minute, from a second again once it has run for a minute.
+/// Each end is told of.
+async fn kept_running<F: Future<Output = Result<(), Error>>>(
+    lines: &Lines,
+    what: &'static str,
+    run: impl Fn() -> F,
+) -> Result<(), Error> {
+    const FIRST: StdDuration = StdDuration::from_secs(1);
+    const LONGEST: StdDuration = StdDuration::from_secs(60);
+    let mut wait = FIRST;
+    loop {
+        let began = std::time::Instant::now();
+        let ended = run().await;
+        if began.elapsed() >= LONGEST {
+            wait = FIRST;
+        }
+        let ended = ended.map_or_else(
+            |error| format!("It stopped with rs-matter's error {:?}", error.code()),
+            |()| "It stopped without an error".to_string(),
+        );
+        lines.happened.tell(Happening::Trouble {
+            what,
+            why: format!("{ended}, and starts again in {} seconds", wait.as_secs()),
+        });
+        Timer::after(embassy(wait)).await;
+        wait = (wait * 2).min(LONGEST);
+    }
 }
 
 /// The controller's UDP socket: IPv6 and IPv4 both, on a port the system
@@ -902,6 +1087,9 @@ struct Node<'a, C: Crypto> {
     config: &'a Config,
     lines: &'a Lines,
     mdns: &'a crate::mdns::Mdns,
+    radio: &'a Radio,
+    /// Whether the pairing under way reaches its device over Bluetooth.
+    nearby: core::cell::Cell<bool>,
     /// The devices being removed now, whose sessions their subscriptions
     /// leave alone: a device says it is leaving before it answers.
     removing: std::cell::RefCell<Vec<u64>>,
@@ -915,8 +1103,14 @@ impl<C: Crypto> Node<'_, C> {
         // Removals end when the controller stops; a pairing under way
         // still has its device to disarm.
         let mut others = pin!(async {
+            // A device that doesn't answer its removal doesn't hold up the
+            // next's.
+            let others = futures_lite::future::zip(
+                self.others(),
+                futures_lite::future::zip(self.others(), self.others()),
+            );
             let _ = futures_lite::future::zip(
-                futures_lite::future::zip(self.others(), self.asks()),
+                futures_lite::future::zip(others, self.asks()),
                 self.subscriptions(),
             )
             .await;
@@ -953,8 +1147,7 @@ impl<C: Crypto> Node<'_, C> {
                     "the server is stopping",
                     false,
                     false,
-                )
-                .await;
+                );
                 continue;
             }
             self.pair(&request).await;
@@ -984,20 +1177,20 @@ impl<C: Crypto> Node<'_, C> {
         }
     }
 
-    async fn tell(&self, happening: Happening) {
-        let _ = self.lines.happened.send(happening).await;
+    fn tell(&self, happening: Happening) {
+        self.lines.happened.tell(happening);
     }
 
-    async fn step(&self, request: &PairRequest, step: Step, fail_safe_until: Option<u64>) {
+    fn step(&self, request: &PairRequest, step: Step, fail_safe_until: Option<u64>) {
         self.tell(Happening::Step {
             pairing: request.pairing,
             step,
             fail_safe_until,
-        })
-        .await;
+            bluetooth: self.nearby.get(),
+        });
     }
 
-    async fn failed(
+    fn failed(
         &self,
         request: &PairRequest,
         refusal: Refusal,
@@ -1017,8 +1210,7 @@ impl<C: Crypto> Node<'_, C> {
             detail: detail.to_string(),
             holds,
             route,
-        })
-        .await;
+        });
     }
 
     /// Resolves once the controller is stopping.
@@ -1082,61 +1274,118 @@ impl<C: Crypto> Node<'_, C> {
             request.node_id,
             request.code.discriminator.shown()
         );
-        let mut pase = None;
-        let outcome = self.pair_steps(request, &mut pase).await;
-        match outcome {
-            Ok(()) => {}
+        self.nearby.set(false);
+        let nearby = Nearby::new(
+            self.radio,
+            request.code.discriminator.filter(),
+            self.gives_a_network(),
+        );
+        let pairing = async {
+            let mut pase = None;
+            let outcome = self.pair_steps(request, &nearby, &mut pase).await;
+            if let Err(ended) = &outcome
+                && let Some(session) = pase
+            {
+                if !ended.holds {
+                    self.disarm(session).await;
+                }
+                self.end_pase(session);
+            }
+            nearby.close().await;
+            outcome
+        };
+        // Bluetooth is run beside the steps that use it, and never ends
+        // before them.
+        let bluetooth = async {
+            nearby.run().await;
+            core::future::pending().await
+        };
+        match futures_lite::future::or(pairing, bluetooth).await {
+            Ok(paired) => self.tell(paired),
             Err(Ended {
                 refusal,
                 detail,
                 holds,
                 route,
-            }) => {
-                if let Some(session) = pase
-                    && !holds
-                {
-                    self.disarm(session).await;
-                }
-                if let Some(session) = pase {
-                    self.end_pase(session);
-                }
-                self.failed(request, refusal, &detail, holds, route).await;
-            }
+            }) => self.failed(request, refusal, &detail, holds, route),
         }
     }
 
-    async fn pair_steps(&self, request: &PairRequest, pase: &mut Option<u32>) -> Result<(), Ended> {
+    async fn pair_steps(
+        &self,
+        request: &PairRequest,
+        nearby: &Nearby<'_>,
+        pase: &mut Option<u32>,
+    ) -> Result<Happening, Ended> {
         // 1. Finding, and 2. opening: each device that answered, until one
         // opens. A manual code's discriminator is four bits, so devices
         // that aren't the one meant often share it: one the passcode
         // doesn't open is left out of the next search, which goes on
         // a few seconds more (chunk MT3).
-        self.step(request, Step::Finding, None).await;
-        let mut until = std::time::Instant::now() + StdDuration::from_secs(FIND_SECS);
+        self.step(request, Step::Finding, None);
+        let now = std::time::Instant::now;
+        let mut until = now() + StdDuration::from_secs(FIND_SECS);
+        let ends = now() + StdDuration::from_secs(OPEN_SECS);
         let mut tried: Vec<u64> = Vec::new();
         let mut refused: Option<Ended> = None;
         let mut opening = false;
         let session = loop {
-            let candidates = match self.find(request.code.discriminator, &tried, until).await {
+            // Something may answer under a new name each time, so its
+            // answering again keeps no search going.
+            if (now() >= until.min(ends) || tried.len() + nearby.tried() >= DEVICES_TRIED)
+                && let Some(ended) = refused.take()
+            {
+                return Err(ended);
+            }
+            nearby.look();
+            let candidates = match self
+                .find(request.code.discriminator, &tried, nearby, until)
+                .await
+            {
                 Ok(candidates) => candidates,
                 Err(ended) if ended.refusal == Refusal::NotFound => {
                     return Err(refused.unwrap_or(ended));
                 }
                 Err(ended) => return Err(ended),
             };
+            self.nearby.set(matches!(candidates, Found::Nearby(_)));
             if !opening {
-                self.step(request, Step::Opening, None).await;
+                self.step(request, Step::Opening, None);
                 opening = true;
             }
-            match self.open(&candidates, &request.code).await {
-                Ok(session) => break session,
-                Err(ended) if ended.refusal == Refusal::WrongCode => {
-                    tried.extend(candidates.iter().map(|(id, _)| *id));
-                    refused = Some(ended);
-                    until = until
-                        .min(std::time::Instant::now() + StdDuration::from_secs(FIND_AGAIN_SECS));
+            let candidates = match candidates {
+                Found::OnNetwork(candidates) => candidates,
+                // Whatever keeps this one from opening, another nearby may
+                // be the one meant.
+                Found::Nearby(device) => {
+                    match self.open_nearby(nearby, device, &request.code).await {
+                        Ok(session) => break session,
+                        Err(Unopened::Stopped) => return Err(Ended::stopped()),
+                        Err(why) => {
+                            let mut ended = why.ended();
+                            if why == Unopened::Unconnected
+                                && let Some(trouble) = nearby.trouble()
+                            {
+                                ended.detail =
+                                    joining::hinted(format!("{}: {trouble}", ended.detail));
+                            }
+                            refused = Some(ended);
+                            until = until.min(now() + StdDuration::from_secs(FIND_AGAIN_SECS));
+                            continue;
+                        }
+                    }
                 }
-                Err(ended) => return Err(ended),
+            };
+            nearby.rest();
+            match self.open(&candidates, &request.code, ends).await {
+                Ok(session) => break session,
+                Err(Unopened::Stopped) => return Err(Ended::stopped()),
+                Err(why @ (Unopened::WrongCode | Unopened::Derivation)) => {
+                    tried.extend(candidates.iter().map(|(id, _)| *id));
+                    refused = Some(why.ended());
+                    until = until.min(now() + StdDuration::from_secs(FIND_AGAIN_SECS));
+                }
+                Err(why) => return Err(why.ended()),
             }
         };
         *pase = Some(session);
@@ -1148,27 +1397,39 @@ impl<C: Crypto> Node<'_, C> {
         let fail_safe_until = now_unix() + u64::from(FAIL_SAFE_SECS);
 
         // 4. Attestation.
-        self.step(request, Step::Attesting, Some(fail_safe_until))
-            .await;
+        self.step(request, Step::Attesting, Some(fail_safe_until));
         let attested = self.attest(session).await?;
+        let network = if self.nearby.get() {
+            self.needs(session).await?
+        } else {
+            None
+        };
 
         // 5. Its certificate, with Jadpo's admin entry.
-        self.step(request, Step::Issuing, Some(fail_safe_until))
-            .await;
+        self.step(request, Step::Issuing, Some(fail_safe_until));
         let certificate = self.issue(session, request.node_id, &attested.dac).await?;
 
         // 6. Its record.
-        self.step(request, Step::Reading, Some(fail_safe_until))
-            .await;
+        self.step(request, Step::Reading, Some(fail_safe_until));
         let report = self
             .read(session, &attested)
             .await
             .map_err(|failure| failure.ended("reading its endpoints", Refusal::Refused))?;
 
-        // 7. CASE and CommissioningComplete, then its label.
-        self.step(request, Step::Completing, Some(fail_safe_until))
-            .await;
-        self.complete(request.node_id).await?;
+        // 7. Its network.
+        let fail_safe_until = match network {
+            Some(network) => self.join(request, nearby, session, network).await?,
+            None => fail_safe_until,
+        };
+
+        // 8. CASE and CommissioningComplete, then its label.
+        self.keep(request, fail_safe_until).await?;
+        // One that has just joined takes a while to be found there.
+        let found_by = network.map(|_| {
+            now()
+                + StdDuration::from_secs(fail_safe_until.saturating_sub(now_unix() + STEP_SECS / 2))
+        });
+        self.complete(request.node_id, found_by).await?;
         self.end_pase(session);
         *pase = None;
         self.label(request.node_id).await;
@@ -1178,26 +1439,25 @@ impl<C: Crypto> Node<'_, C> {
             request.node_id,
             report.description.endpoints.len()
         );
-        self.tell(Happening::Paired {
+        Ok(Happening::Paired {
             pairing: request.pairing,
             node_id: request.node_id,
             report,
             authority: attested.authority,
             certificate,
         })
-        .await;
-        Ok(())
     }
 
-    /// Each device advertising `discriminator`, by its instance id, with
-    /// its addresses, those this machine has no route to left out, and
-    /// those in `tried` left out whole; searched for until `until`.
+    /// Each device advertising `discriminator` on the network, those this
+    /// machine has no route to left out, and those in `tried` too; else the
+    /// one `nearby` found; searched for until `until`.
     async fn find(
         &self,
         discriminator: Discriminator,
         tried: &[u64],
+        nearby: &Nearby<'_>,
         until: std::time::Instant,
-    ) -> Result<Vec<(u64, Vec<Address>)>, Ended> {
+    ) -> Result<Found, Ended> {
         let query = MdnsBrowseQuery::Commissionable(discriminator.filter());
         let mut unroutable = false;
         loop {
@@ -1205,12 +1465,13 @@ impl<C: Crypto> Node<'_, C> {
                 return Err(Ended::stopped());
             }
             let mut ids = Vec::new();
+            let room = DEVICES_TRIED.saturating_sub(tried.len()).min(8);
             let searched = self
                 .cancellable(
                     10,
                     self.matter.transport().browse(&query, 1_500, |found| {
                         if let MdnsBrowseMatch::Commissionable { id } = found
-                            && ids.len() < 8
+                            && ids.len() < room
                             && !tried.contains(&id)
                         {
                             ids.push(id);
@@ -1222,7 +1483,10 @@ impl<C: Crypto> Node<'_, C> {
                 return Err(Ended::stopped());
             }
             let mut found = Vec::new();
-            for id in ids {
+            for (at, id) in ids.into_iter().enumerate() {
+                if at > 0 && std::time::Instant::now() >= until {
+                    break;
+                }
                 if let Ok(addrs) = self
                     .cancellable(8, self.matter.transport().resolve_commissionable_addrs(id))
                     .await
@@ -1241,45 +1505,50 @@ impl<C: Crypto> Node<'_, C> {
                 }
             }
             if !found.is_empty() {
-                return Ok(found);
+                return Ok(Found::OnNetwork(found));
+            }
+            if let Some(device) = nearby.take() {
+                return Ok(Found::Nearby(device));
             }
             if std::time::Instant::now() >= until {
-                return Err(Ended {
-                    refusal: Refusal::NotFound,
-                    detail: if unroutable {
-                        format!(
-                            "a device answered, but only from addresses this machine has no route to; {}",
-                            crate::route::ADVICE
-                        )
-                    } else {
-                        format!(
-                            "no device with discriminator {} answered on the network within {FIND_SECS} seconds",
-                            discriminator.shown()
-                        )
-                    },
-                    holds: false,
-                    route: unroutable,
-                });
+                return Err(joining::not_found(
+                    discriminator,
+                    unroutable,
+                    nearby,
+                    self.gives_a_network(),
+                ));
             }
         }
     }
 
     /// A PASE session with the first device the passcode opens. Each is
     /// tried at each of its addresses until one answers: a device that
-    /// refuses the passcode isn't asked again.
-    async fn open(&self, devices: &[(u64, Vec<Address>)], code: &Code) -> Result<u32, Ended> {
-        let mut worst = Refusal::TimedOut;
+    /// refuses the passcode isn't asked again. No try begins after `ends`
+    /// but the first.
+    async fn open(
+        &self,
+        devices: &[(u64, Vec<Address>)],
+        code: &Code,
+        ends: std::time::Instant,
+    ) -> Result<u32, Unopened> {
+        let mut worst = Unopened::Unanswered;
+        let mut began = false;
         for (_, addrs) in devices {
             for addr in addrs {
+                if began && std::time::Instant::now() >= ends {
+                    return Err(worst);
+                }
+                began = true;
+                let crypto = pase::Bounded::new(self.crypto);
                 match self
                     .cancellable(
                         STEP_SECS,
-                        Exchange::establish_pase(self.matter, self.crypto, *addr, *code.passcode),
+                        Exchange::establish_pase(self.matter, &crypto, *addr, *code.passcode),
                     )
                     .await
                 {
                     Ok(session) => return Ok(session),
-                    Err(Failure::Stopped) => return Err(Ended::stopped()),
+                    Err(Failure::Stopped) => return Err(Unopened::Stopped),
                     // The device took the request at this address and
                     // never answered, as one busy pairing with someone
                     // else may: its other addresses reach the same device,
@@ -1288,31 +1557,43 @@ impl<C: Crypto> Node<'_, C> {
                     // Nothing took the request: the device may answer at
                     // its next address.
                     Err(Failure::Matter(error)) if error.is_peer_unresponsive() => {}
-                    Err(Failure::Matter(error)) if error.code() == ErrorCode::Busy => {
-                        if worst != Refusal::WrongCode {
-                            worst = Refusal::Refused;
-                        }
-                        break;
-                    }
-                    Err(Failure::Matter(_)) => {
-                        worst = Refusal::WrongCode;
+                    Err(Failure::Matter(error)) => {
+                        worst = worst.max(unopened(&error, crypto.refused()));
                         break;
                     }
                 }
             }
         }
-        Err(Ended {
-            refusal: worst,
-            detail: match worst {
-                Refusal::WrongCode => {
-                    "the passcode didn't open a session with the device".to_string()
+        Err(worst)
+    }
+
+    /// Has the runtime keep that the pairing is about to complete, before
+    /// the device may hold the fabric's certificate for good, so that no
+    /// device does without Jadpo knowing of it.
+    async fn keep(&self, request: &PairRequest, fail_safe_until: u64) -> Result<(), Ended> {
+        while self.lines.kept.try_recv().is_ok() {}
+        self.step(request, Step::Completing, Some(fail_safe_until));
+        let answered = self
+            .cancellable(KEEP_SECS, async {
+                loop {
+                    match self.lines.kept.recv().await {
+                        Ok(answer) if answer.pairing == request.pairing => return Ok(answer.kept),
+                        Ok(_) => {}
+                        Err(_) => return Ok(false),
+                    }
                 }
-                Refusal::Refused => "the device is busy pairing with someone else".to_string(),
-                _ => "the device stopped answering as the session opened".to_string(),
-            },
-            holds: false,
-            route: false,
-        })
+            })
+            .await;
+        match answered {
+            Ok(true) => Ok(()),
+            Err(Failure::Stopped) => Err(Ended::stopped()),
+            _ => Err(Ended {
+                refusal: Refusal::Interrupted,
+                detail: "the store didn't keep that the pairing was about to finish".to_string(),
+                holds: false,
+                route: false,
+            }),
+        }
     }
 
     fn exchange(&self, session: u32) -> Result<Exchange<'_>, Error> {
@@ -1564,7 +1845,7 @@ impl<C: Crypto> Node<'_, C> {
         .await
         .map_err(|failure| failure.ended("installing the fabric's root", Refusal::Refused))?;
         let icac = fabric.intermediate_certificate().to_vec();
-        let ipk = *fabric.ipk();
+        let ipk = Zeroizing::new(*fabric.ipk());
         let admin = fabric.node_id();
         let vendor = fabric.vendor_id();
         let added = async {
@@ -1574,7 +1855,7 @@ impl<C: Crypto> Node<'_, C> {
                 .add_noc(ROOT, |req| {
                     req.noc_value(OctetStr::new(&noc))?
                         .icac_value(Some(OctetStr::new(&icac)))?
-                        .ipk_value(OctetStr::new(&ipk))?
+                        .ipk_value(OctetStr::new(ipk.as_slice()))?
                         .case_admin_subject(admin)?
                         .admin_vendor_id(vendor)?
                         .end()
@@ -1612,16 +1893,7 @@ impl<C: Crypto> Node<'_, C> {
 
     /// Step 6: what the device says it is, and how it is reached.
     async fn read(&self, session: u32, attested: &Attested) -> Result<DeviceReport, Failure> {
-        let network = self
-            .bounded(STEP_SECS, async {
-                Ok(self
-                    .exchange(session)?
-                    .network_commissioning()
-                    .feature_map_read(ROOT)
-                    .await
-                    .map_or(Network::Ethernet, Network::from_features))
-            })
-            .await?;
+        let network = self.network(session).await?;
         Ok(DeviceReport {
             vendor_id: attested.vendor_id,
             product_id: attested.product_id,
@@ -1645,8 +1917,11 @@ impl<C: Crypto> Node<'_, C> {
     }
 
     /// Its basic information and each endpoint's device types, clusters
-    /// and feature maps.
+    /// and feature maps, all read within [`FAIL_SAFE_SECS`]: a pairing
+    /// can't finish after that.
     async fn described(&self, session: u32) -> Result<Description, Failure> {
+        let ends = std::time::Instant::now() + StdDuration::from_secs(u64::from(FAIL_SAFE_SECS));
+        let left = || step_secs(ends);
         let text = |max: usize| {
             move |read: Result<rs_matter::tlv::Utf8Str<'_>, Error>| {
                 read.ok().and_then(|text| device::cleaned(text, max))
@@ -1655,14 +1930,14 @@ impl<C: Crypto> Node<'_, C> {
         let basic = self.exchange(session).map_err(Failure::Matter)?;
         let vendor_name = self
             .bounded(
-                STEP_SECS,
+                left(),
                 basic
                     .basic_information()
                     .vendor_name_read_with(ROOT, text(device::NAME_MAX)),
             )
             .await?;
         let product_name = self
-            .bounded(STEP_SECS, async {
+            .bounded(left(), async {
                 self.exchange(session)?
                     .basic_information()
                     .product_name_read_with(ROOT, text(device::NAME_MAX))
@@ -1672,7 +1947,7 @@ impl<C: Crypto> Node<'_, C> {
         // Optional attributes: a device without them answers with an
         // error, which is none.
         let serial_number = self
-            .bounded(STEP_SECS, async {
+            .bounded(left(), async {
                 Ok(self
                     .exchange(session)?
                     .basic_information()
@@ -1683,7 +1958,7 @@ impl<C: Crypto> Node<'_, C> {
             })
             .await?;
         let unique_id = self
-            .bounded(STEP_SECS, async {
+            .bounded(left(), async {
                 Ok(self
                     .exchange(session)?
                     .basic_information()
@@ -1694,7 +1969,7 @@ impl<C: Crypto> Node<'_, C> {
             })
             .await?;
         let software_version = self
-            .bounded(STEP_SECS, async {
+            .bounded(left(), async {
                 self.exchange(session)?
                     .basic_information()
                     .software_version_string_read_with(ROOT, text(device::VERSION_MAX))
@@ -1702,7 +1977,7 @@ impl<C: Crypto> Node<'_, C> {
             })
             .await?;
         let parts: Vec<u16> = self
-            .bounded(STEP_SECS, async {
+            .bounded(left(), async {
                 self.exchange(session)?
                     .descriptor()
                     .parts_list_read_with(ROOT, |list| {
@@ -1719,7 +1994,7 @@ impl<C: Crypto> Node<'_, C> {
             .await?;
         let mut endpoints = Vec::new();
         for number in dedup(parts) {
-            endpoints.push(self.read_endpoint(session, number).await?);
+            endpoints.push(self.read_endpoint(session, number, ends).await?);
         }
         Ok(Description {
             vendor_name,
@@ -1731,9 +2006,15 @@ impl<C: Crypto> Node<'_, C> {
         })
     }
 
-    async fn read_endpoint(&self, session: u32, number: u16) -> Result<EndpointReport, Failure> {
+    async fn read_endpoint(
+        &self,
+        session: u32,
+        number: u16,
+        ends: std::time::Instant,
+    ) -> Result<EndpointReport, Failure> {
+        let left = || step_secs(ends);
         let device_types: Vec<u32> = self
-            .bounded(STEP_SECS, async {
+            .bounded(left(), async {
                 self.exchange(session)?
                     .descriptor()
                     .device_type_list_read_with(number, |list| {
@@ -1749,7 +2030,7 @@ impl<C: Crypto> Node<'_, C> {
             })
             .await?;
         let clusters: Vec<u32> = self
-            .bounded(STEP_SECS, async {
+            .bounded(left(), async {
                 self.exchange(session)?
                     .descriptor()
                     .server_list_read_with(number, |list| {
@@ -1771,7 +2052,7 @@ impl<C: Crypto> Node<'_, C> {
             .filter(|id| KNOWN_CLUSTERS.contains(id))
         {
             let map = self
-                .bounded(STEP_SECS, self.feature_map(session, number, cluster))
+                .bounded(left(), self.feature_map(session, number, cluster))
                 .await?;
             if let Some(map) = map {
                 features.push((cluster, map));
@@ -1845,11 +2126,23 @@ impl<C: Crypto> Node<'_, C> {
         Ok(read.ok())
     }
 
-    /// Step 7: CASE with the device's new certificate, and
-    /// `CommissioningComplete` over it.
-    async fn complete(&self, node_id: u64) -> Result<(), Ended> {
+    /// Step 8: CASE with the device's new certificate, and
+    /// `CommissioningComplete` over it. A device that has just joined the
+    /// network is looked for until `found_by`.
+    async fn complete(
+        &self,
+        node_id: u64,
+        found_by: Option<std::time::Instant>,
+    ) -> Result<(), Ended> {
         let mut last = Failure::Late;
-        for _ in 0..CASE_ATTEMPTS {
+        let mut attempts = 0;
+        while attempts < CASE_ATTEMPTS
+            || found_by.is_some_and(|found_by| std::time::Instant::now() < found_by)
+        {
+            if attempts >= CASE_ATTEMPTS {
+                Timer::after(Duration::from_secs(1)).await;
+            }
+            attempts += 1;
             let opened = self
                 .cancellable(
                     STEP_SECS,
@@ -1909,7 +2202,14 @@ impl<C: Crypto> Node<'_, C> {
                 }),
             };
         }
-        Err(last.ended("opening its operational session", Refusal::TimedOut))
+        if found_by.is_none() {
+            return Err(last.ended("opening its operational session", Refusal::TimedOut));
+        }
+        let ended = last.ended(
+            "finding it on the network it joined and opening its operational session",
+            Refusal::TimedOut,
+        );
+        Err(joining::stranded(ended, self.route(node_id).await))
     }
 
     /// The fabric's label, set over the device's operational session: a
@@ -1953,10 +2253,17 @@ impl<C: Crypto> Node<'_, C> {
             .await;
         let exchange = match opened {
             Ok(exchange) => exchange,
-            Err(Failure::Matter(error)) if error.code() == ErrorCode::NoSharedTrustRoots => {
-                return Removal::Left;
+            // One that says it shares no fabric says so before it has shown
+            // what it is, as anything on the network may, so it is a device
+            // that doesn't answer.
+            Err(failure) => {
+                if let Failure::Matter(error) = failure
+                    && error.code() == ErrorCode::NoSharedTrustRoots
+                {
+                    self.disowned(node_id);
+                }
+                return Removal::Unreachable;
             }
-            Err(_) => return Removal::Unreachable,
         };
         let index = self
             .bounded(
@@ -1994,6 +2301,16 @@ impl<C: Crypto> Node<'_, C> {
         }
     }
 
+    /// Notes that what answers for the device said it shares no fabric with
+    /// Jadpo, which nothing signs.
+    fn disowned(&self, node_id: u64) {
+        if self.lines.heard.disowned(node_id) {
+            log::warn!(
+                "matter: what answers for node {node_id:016X} says it holds none of this fabric, unsigned, so it counts as not answering"
+            );
+        }
+    }
+
     async fn route(&self, node_id: u64) -> Option<bool> {
         let cfid = self.matter.with_state(|state| {
             state
@@ -2025,7 +2342,7 @@ impl<C: Crypto> Node<'_, C> {
         let queue = Queue::new();
         let taking = async {
             while let Ok(ask) = self.lines.asks.recv().await {
-                queue.waiting.borrow_mut().push_back(ask);
+                queue.add(ask);
                 let _ = queue.wake.0.try_send(());
             }
             queue.closed.set(true);
@@ -2050,16 +2367,24 @@ impl<C: Crypto> Node<'_, C> {
                     return;
                 };
                 let node_id = ask.node_id;
-                let answered = self.ask(&ask).await;
+                let answered = if ask.wanted() {
+                    self.ask(&ask).await
+                } else {
+                    Answered::Unreachable
+                };
                 ask.answer(answered);
                 queue.done(node_id);
             }
         };
-        // As many as ASKING_AT_ONCE.
-        let workers = futures_lite::future::zip(
-            futures_lite::future::zip(worker(), worker()),
-            futures_lite::future::zip(worker(), worker()),
-        );
+        let mut workers: Vec<_> = (0..ASKING_AT_ONCE).map(|_| Box::pin(worker())).collect();
+        let workers = core::future::poll_fn(|cx| {
+            workers.retain_mut(|worker| worker.as_mut().poll(cx).is_pending());
+            if workers.is_empty() {
+                core::task::Poll::Ready(())
+            } else {
+                core::task::Poll::Pending
+            }
+        });
         let _ = futures_lite::future::zip(taking, workers).await;
         Ok(())
     }
@@ -2067,9 +2392,10 @@ impl<C: Crypto> Node<'_, C> {
     /// One call: its device's operational session, then its request,
     /// within its time in all.
     async fn ask(&self, ask: &Ask) -> Answered {
-        let started = std::time::Instant::now();
-        let total = StdDuration::from_millis(ask.timeout_ms);
-        let left = || total.saturating_sub(started.elapsed());
+        let left = || {
+            ask.ends
+                .saturating_duration_since(std::time::Instant::now())
+        };
         // A request that can't be written never goes.
         if !writable(&ask.asking) {
             return Answered::Unreachable;
@@ -2088,7 +2414,7 @@ impl<C: Crypto> Node<'_, C> {
             return Answered::Unreachable;
         }
         ask.sent.set(true);
-        let mut sending = pin!(send(exchange, &ask.asking));
+        let mut sending = pin!(send(exchange, ask.node_id, &ask.asking));
         match select(&mut sending, Timer::after(embassy(left()))).await {
             Either::First(Ok(answered)) => answered,
             Either::First(Err(error)) if let Some(code) = answered_status(&error) => {
@@ -2149,6 +2475,80 @@ impl Failure {
     }
 }
 
+/// The devices one search found.
+enum Found {
+    /// On the network, each by its instance id, with its addresses.
+    OnNetwork(Vec<(u64, Vec<Address>)>),
+    /// Over Bluetooth.
+    Nearby(BtAddr),
+}
+
+/// Why `error` ended the opening of a session, which `derivation` says was
+/// refused for what the device asked of it.
+fn unopened(error: &Error, derivation: bool) -> Unopened {
+    if error.is_peer_unresponsive() {
+        Unopened::Unanswered
+    } else if error.code() == ErrorCode::Busy {
+        Unopened::Busy
+    } else if derivation {
+        Unopened::Derivation
+    } else {
+        Unopened::WrongCode
+    }
+}
+
+/// Why no device opened a session, the one that says most of the code last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Unopened {
+    /// The server is stopping.
+    Stopped,
+    /// It was found over Bluetooth, and the connection to it failed.
+    Unconnected,
+    Unanswered,
+    Busy,
+    /// It asked for a key derivation Matter doesn't allow.
+    Derivation,
+    WrongCode,
+}
+
+impl Unopened {
+    fn ended(self) -> Ended {
+        let (refusal, detail) = match self {
+            Unopened::Stopped => return Ended::stopped(),
+            Unopened::Unconnected => (
+                Refusal::TimedOut,
+                "the device was found over Bluetooth and couldn't be connected to".to_string(),
+            ),
+            Unopened::Unanswered => (
+                Refusal::TimedOut,
+                "the device stopped answering as the session opened".to_string(),
+            ),
+            Unopened::Busy => (
+                Refusal::Refused,
+                "the device is busy pairing with someone else".to_string(),
+            ),
+            Unopened::Derivation => (
+                Refusal::Refused,
+                format!(
+                    "the device asked for a key derivation outside Matter's {} to {} rounds",
+                    pase::ROUNDS.start(),
+                    pase::ROUNDS.end()
+                ),
+            ),
+            Unopened::WrongCode => (
+                Refusal::WrongCode,
+                "the passcode didn't open a session with the device".to_string(),
+            ),
+        };
+        Ended {
+            refusal,
+            detail,
+            holds: false,
+            route: false,
+        }
+    }
+}
+
 /// How a pairing ended short of joining.
 struct Ended {
     refusal: Refusal,
@@ -2191,7 +2591,24 @@ impl Queue {
             waiting: core::cell::RefCell::new(std::collections::VecDeque::new()),
             busy: core::cell::RefCell::new(Vec::new()),
             closed: core::cell::Cell::new(false),
-            wake: async_channel::unbounded(),
+            wake: async_channel::bounded(ASKING_AT_ONCE),
+        }
+    }
+
+    /// Has `ask` wait its turn; one past [`CALLS_WAITING`] for its device is
+    /// answered at once, as one to a device that doesn't answer.
+    fn add(&self, ask: Ask) {
+        let mut waiting = self.waiting.borrow_mut();
+        // Those no one waits for any more make room first.
+        waiting.retain(Ask::wanted);
+        let before = waiting
+            .iter()
+            .filter(|known| known.node_id == ask.node_id)
+            .count();
+        if before < CALLS_WAITING {
+            waiting.push_back(ask);
+        } else {
+            ask.answer(Answered::Unreachable);
         }
     }
 
@@ -2215,6 +2632,14 @@ impl Queue {
     }
 }
 
+/// How long the next step may wait: a step's time, or what is left until
+/// `ends`.
+fn step_secs(ends: std::time::Instant) -> u64 {
+    ends.saturating_duration_since(std::time::Instant::now())
+        .as_secs()
+        .min(STEP_SECS)
+}
+
 fn embassy(duration: StdDuration) -> Duration {
     Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
 }
@@ -2235,7 +2660,8 @@ fn writable(asking: &Asking) -> bool {
 
 /// The status a device answered a whole request with, a status response
 /// in place of the answer, where rs-matter made `error` of one. A failure
-/// is left out, since rs-matter's own come to that too: it may have acted.
+/// and `NOT_FOUND` are left out, since an answer that doesn't read comes to
+/// those too: the device may have acted.
 fn answered_status(error: &Error) -> Option<u8> {
     let code = error.code();
     matches!(
@@ -2248,7 +2674,6 @@ fn answered_status(error: &Error) -> Option<u8> {
             | ErrorCode::ConstraintError
             | ErrorCode::DynamicConstraintError
             | ErrorCode::ResourceExhausted
-            | ErrorCode::NotFound
             | ErrorCode::InvalidDataType
             | ErrorCode::DataVersionMismatch
             | ErrorCode::Busy
@@ -2269,8 +2694,8 @@ fn status_code(status: IMStatusCode) -> u8 {
     u8::try_from(status as u32).unwrap_or(u8::MAX)
 }
 
-/// Sends `asking` on `exchange`, and reads its answer, every chunk of it.
-async fn send(exchange: Exchange<'_>, asking: &Asking) -> Result<Answered, Error> {
+/// Sends `asking` on `exchange`, and reads its answer, every message of it.
+async fn send(exchange: Exchange<'_>, node_id: u64, asking: &Asking) -> Result<Answered, Error> {
     match asking {
         Asking::Invoke {
             endpoint,
@@ -2294,18 +2719,15 @@ async fn send(exchange: Exchange<'_>, asking: &Asking) -> Result<Answered, Error
                         .end()
                 })
                 .await?;
-            let mut answered = Answered::Done;
+            let mut invoked = Invoked::default();
             loop {
-                if let Some(response) = chunk.response()?
-                    && let Some(responses) = response.invoke_responses.as_ref()
-                {
-                    for response in responses.iter() {
-                        if let Ok(CmdResp::Status(status)) = response
-                            && status.status.status != IMStatusCode::Success
-                        {
-                            answered = Answered::Status(status_code(status.status.status));
-                        }
-                    }
+                // From here the device had the command, whatever its answer
+                // looks like.
+                let Ok(response) = chunk.response() else {
+                    break;
+                };
+                if invoked.add(response.as_ref()).is_err() {
+                    break;
                 }
                 match chunk.complete().await {
                     Ok(Some(next)) => chunk = next,
@@ -2314,7 +2736,7 @@ async fn send(exchange: Exchange<'_>, asking: &Asking) -> Result<Answered, Error
                     Ok(None) | Err(_) => break,
                 }
             }
-            Ok(answered)
+            Ok(invoked.answered())
         }
         Asking::Write {
             endpoint,
@@ -2338,13 +2760,9 @@ async fn send(exchange: Exchange<'_>, asking: &Asking) -> Result<Answered, Error
                         .end()
                 })
                 .await?;
-            for status in handle.response()?.write_responses.iter() {
-                let status = status?.status.status;
-                if status != IMStatusCode::Success {
-                    return Ok(Answered::Status(status_code(status)));
-                }
-            }
-            Ok(Answered::Done)
+            Ok(handle
+                .response()
+                .map_or(Answered::Lost, |response| answers::written(&response)))
         }
         Asking::Read { endpoint, cluster } => {
             let (endpoint, cluster) = (*endpoint, *cluster);
@@ -2361,68 +2779,42 @@ async fn send(exchange: Exchange<'_>, asking: &Asking) -> Result<Answered, Error
                         .end()
                 })
                 .await?;
-            let mut attributes: Vec<(u32, Tlv)> = Vec::new();
+            let mut read = Read::default();
             loop {
-                if let Some(reports) = chunk.response()?.attr_reports.as_ref() {
-                    for report in reports.iter() {
-                        match report? {
-                            AttrResp::Data(data) => {
-                                let Some(attribute) = data.path.attr else {
-                                    continue;
-                                };
-                                let value = Tlv::read(&data.data)?;
-                                kept(
-                                    &mut attributes,
-                                    attribute,
-                                    data.path.list_index.is_some(),
-                                    value,
-                                );
-                            }
-                            AttrResp::Status(status) => {
-                                // The endpoint or cluster isn't there: a
-                                // wildcard read leaves out each attribute
-                                // the cluster lacks, without a status.
-                                if status.path.attr.is_none()
-                                    && status.status.status != IMStatusCode::Success
-                                {
-                                    return Ok(Answered::Status(status_code(status.status.status)));
-                                }
-                            }
+                match chunk.response() {
+                    Ok(response) => {
+                        if read.add(&response).is_err() {
+                            return Ok(answers::unread(node_id, None));
                         }
                     }
+                    Err(error) => return Ok(answers::unread(node_id, Some(&error))),
                 }
                 match chunk.complete().await? {
                     Some(next) => chunk = next,
                     None => break,
                 }
             }
-            // A cluster always has its global attributes: none at all is a
-            // wildcard read of a cluster or endpoint that isn't there, which
-            // a device leaves out without a status.
-            if attributes.is_empty() {
-                return Ok(Answered::Status(status_code(
-                    IMStatusCode::UnsupportedCluster,
-                )));
-            }
-            Ok(Answered::Attributes(attributes))
+            Ok(read.answered())
         }
     }
 }
 
-/// Keeps one attribute a read reported: a list sent as its items, each
-/// with a list index, added to what came before it.
+/// Keeps one attribute a read or a report gave: a list sent as its items,
+/// each with a list index, added to what came before it. One past
+/// [`answers::ATTRIBUTES`] is left out.
 fn kept(attributes: &mut Vec<(u32, Tlv)>, attribute: u32, item: bool, value: Tlv) {
-    if item {
-        match attributes.iter_mut().find(|(id, _)| *id == attribute) {
-            Some((_, Tlv::List(items))) => items.push(value),
-            Some((_, other)) => *other = Tlv::List(vec![value]),
-            None => attributes.push((attribute, Tlv::List(vec![value]))),
-        }
-        return;
-    }
-    match attributes.iter_mut().find(|(id, _)| *id == attribute) {
-        Some((_, kept)) => *kept = value,
-        None => attributes.push((attribute, value)),
+    let full = attributes.len() >= answers::ATTRIBUTES;
+    let known = attributes
+        .iter_mut()
+        .find(|(id, _)| *id == attribute)
+        .map(|(_, known)| known);
+    match (known, item) {
+        (Some(Tlv::List(items)), true) => items.push(value),
+        (Some(known), true) => *known = Tlv::List(vec![value]),
+        (Some(known), false) => *known = value,
+        (None, _) if full => {}
+        (None, true) => attributes.push((attribute, Tlv::List(vec![value]))),
+        (None, false) => attributes.push((attribute, value)),
     }
 }
 

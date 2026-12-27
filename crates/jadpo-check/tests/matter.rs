@@ -11,7 +11,7 @@ use crate::support;
 
 use jadpo_db::Layout;
 
-const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n    other_fabric: Matter.Fabric\n    home_interface: Text\n    home_url: Url\n}\n";
+const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n    other_fabric: Matter.Fabric\n    home_interface: Text\n    home_url: Url\n    /// The Wi-Fi network new devices join.\n    home_wifi_name: Text\n    home_wifi_password: Text { secret: true }\n    /// The Thread network new devices join.\n    home_thread_dataset: Matter.ThreadDataset\n}\n";
 
 const LAMP: &str = "/// A lamp.\nentity Lamp {\n    id: Uuid\n    on: Bool\n\n    policy: {\n        read: [Access.authenticated]\n    }\n}\n";
 
@@ -102,20 +102,147 @@ fn a_matter_connections_settings_are_checked() {
     }
 }
 
+/// A Thread radio of Jadpo's own, and Jadpo as the network's border
+/// router, come with later chunks.
 #[test]
 fn the_keys_later_chunks_build_are_not_built_yet() {
-    for key in [
-        "wifi: config.home_interface",
-        "thread: config.home_interface",
+    for (key, value) in [
+        ("radio", "config.home_interface"),
+        ("border_router", "true"),
     ] {
-        let word = key.split(':').next().unwrap_or_default();
-        let home = format!("{HOME}            {key}\n");
+        let home = format!(
+            "{HOME}            thread: {{\n                dataset: config.home_thread_dataset\n                {key}: {value}\n            }}\n"
+        );
         assert_eq!(
             problems(&home),
             [format!(
-                "app.jadpo toolchain.not_built_yet: A Matter connection's `{word}:` isn't built yet"
-            )],
-            "{key}"
+                "app.jadpo toolchain.not_built_yet: A Matter connection's `{key}:` in `thread:` isn't built yet"
+            )]
+        );
+    }
+}
+
+/// `thread: { dataset: }` gives the Thread network a new device joins
+/// (area 11, "Pairing a new device"; chunk MT9): a `Matter.ThreadDataset`
+/// setting, always secret, which no code reads and no source writes.
+#[test]
+fn thread_gives_a_networks_dataset() {
+    let thread = |within: &str| format!("{HOME}            thread: {{{within}}}\n");
+    let given = thread(" dataset: config.home_thread_dataset ");
+    assert_eq!(problems(&given), Vec::<String>::new());
+    // Beside a Wi-Fi network, for devices of either kind.
+    let both = format!(
+        "{given}            wifi: {{\n                ssid: config.home_wifi_name\n                password: config.home_wifi_password\n            }}\n"
+    );
+    assert_eq!(problems(&both), Vec::<String>::new());
+
+    let refused = [
+        (
+            thread(" dataset: \"0e080000000000010000\" "),
+            "app.jadpo connection.value_invalid: `home`'s `thread:` reads its `dataset:` from a setting",
+        ),
+        (
+            thread(" dataset: config.home_wifi_password "),
+            "app.jadpo connection.value_invalid: `home`'s `thread:` needs a `Matter.ThreadDataset` setting for its `dataset:`",
+        ),
+        (
+            thread(" dataset: config.home_fabric "),
+            "app.jadpo connection.value_invalid: `home`'s `thread:` needs a `Matter.ThreadDataset` setting for its `dataset:`",
+        ),
+        (
+            thread(""),
+            "app.jadpo connection.key_missing: `home`'s `thread:` doesn't say which network it is",
+        ),
+        (
+            thread(" datasets: config.home_thread_dataset "),
+            "app.jadpo connection.key_invalid: `home`'s `thread:` takes no `datasets:`",
+        ),
+        (
+            format!("{HOME}            thread: config.home_thread_dataset\n"),
+            "app.jadpo connection.value_invalid: `home`'s `thread:` holds no block",
+        ),
+    ];
+    for (home, expected) in refused {
+        let found = problems(&home);
+        assert!(
+            found.contains(&expected.to_string()),
+            "{expected}\n{found:#?}\n{home}"
+        );
+    }
+}
+
+/// `wifi:` gives the network a new device joins (area 11, "Pairing a new
+/// device"; chunk MT8): its name, a `Text` setting, and its password, a
+/// `secret: true` setting, neither ever written in source.
+#[test]
+fn wifi_gives_a_networks_name_and_its_secret_password() {
+    let wifi = |ssid: &str, password: &str| {
+        format!(
+            "{HOME}            wifi: {{\n{ssid}{password}            }}\n",
+            ssid = line("ssid", ssid),
+            password = line("password", password),
+        )
+    };
+    fn line(key: &str, value: &str) -> String {
+        match value {
+            "" => String::new(),
+            value => format!("                {key}: {value}\n"),
+        }
+    }
+    let (name, password) = ("config.home_wifi_name", "config.home_wifi_password");
+    assert_eq!(problems(&wifi(name, password)), Vec::<String>::new());
+    // The name may be secret too.
+    assert_eq!(problems(&wifi(password, password)), Vec::<String>::new());
+
+    let refused = [
+        (
+            wifi("\"a network\"", password),
+            "app.jadpo connection.value_invalid: `home`'s `wifi:` reads its `ssid:` from a setting",
+        ),
+        (
+            wifi("config.home_url", password),
+            "app.jadpo connection.value_invalid: `home`'s `wifi:` needs a `Text` setting for its `ssid:`",
+        ),
+        (
+            wifi(name, "\"written in source\""),
+            "app.jadpo connection.value_invalid: `home`'s `wifi:` reads its `password:` from a setting",
+        ),
+        (
+            wifi(name, name),
+            "app.jadpo connection.value_invalid: `home`'s `wifi:` needs a secret setting for its `password:`",
+        ),
+        (
+            wifi(name, "config.home_fabric"),
+            "app.jadpo connection.value_invalid: `home`'s `wifi:` needs a `Text` setting for its `password:`",
+        ),
+        (
+            wifi("", password),
+            "app.jadpo connection.key_missing: `home`'s `wifi:` doesn't say its network's name",
+        ),
+        (
+            wifi(name, ""),
+            "app.jadpo connection.key_missing: `home`'s `wifi:` doesn't say its network's password",
+        ),
+        (
+            wifi(name, password).replace("ssid:", "name:"),
+            "app.jadpo connection.key_invalid: `home`'s `wifi:` takes no `name:`",
+        ),
+        (
+            format!("{HOME}            wifi: config.home_wifi_password\n"),
+            "app.jadpo connection.value_invalid: `home`'s `wifi:` holds no block",
+        ),
+    ];
+    for (home, expected) in refused {
+        let found = problems(&home);
+        assert!(
+            found.contains(&expected.to_string()),
+            "{expected}\n{found:#?}\n{home}"
+        );
+        assert!(
+            !found
+                .iter()
+                .any(|problem| problem.contains("written in source")),
+            "{found:#?}"
         );
     }
 }
@@ -206,25 +333,30 @@ fn its_devices_need_the_events_store() {
     );
 }
 
+/// Nor the Thread network's credentials.
 #[test]
 fn code_never_reads_the_fabric() {
     let app = format!(
         "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n"
     );
-    let leak = "/// Shows the fabric.\nfunction fabric_text() -> Text {\n    return text.from(config.home_fabric)\n}\n";
-    let files = [
-        ("app.jadpo", app.as_str()),
-        ("config.jadpo", CONFIG),
-        ("domains/lighting/entities/lamp.jadpo", LAMP),
-        ("domains/lighting/functions/fabric_text.jadpo", leak),
-    ];
-    let problems = support::problems(Layout::Project, &files);
-    assert!(
-        problems
-            .iter()
-            .any(|problem| problem.contains(" configuration.secret_flow:")),
-        "{problems:#?}"
-    );
+    for setting in ["home_fabric", "home_thread_dataset"] {
+        let leak = format!(
+            "/// Shows a secret.\nfunction secret_text() -> Text {{\n    return text.from(config.{setting})\n}}\n"
+        );
+        let files = [
+            ("app.jadpo", app.as_str()),
+            ("config.jadpo", CONFIG),
+            ("domains/lighting/entities/lamp.jadpo", LAMP),
+            ("domains/lighting/functions/secret_text.jadpo", &leak),
+        ];
+        let problems = support::problems(Layout::Project, &files);
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains(" configuration.secret_flow:")),
+            "{setting}: {problems:#?}"
+        );
+    }
 }
 
 /// The network report lists the connection as reaching the local network,
@@ -430,5 +562,490 @@ fn a_request_never_carries_an_endpoint() {
             .iter()
             .any(|problem| problem.contains(" type.matter_endpoint_made:")),
         "{problems:#?}"
+    );
+}
+
+/// A request's `Input` that picks an entity's endpoint holds it as one
+/// that declares it.
+#[test]
+fn a_request_never_picks_an_endpoint() {
+    let problems = device_problems(&[
+        (
+            "domains/lighting/entities/socket.jadpo",
+            "/// A plug's socket.\nentity Socket {\n    id: Uuid\n    endpoint: Matter.Endpoint\n\n    policy: {\n        read: [Access.authenticated]\n    }\n}\n",
+        ),
+        (
+            "domains/lighting/types/aim.jadpo",
+            "use lighting/entities { Socket }\n\n/// Where to aim.\ntype Aim = Input {\n    pick: [Socket.endpoint]\n}\n",
+        ),
+    ]);
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains(" type.matter_endpoint_made:")),
+        "{problems:#?}"
+    );
+}
+
+/// The one problem of rule `type.matter_endpoint_made`, past its path.
+fn endpoint_refused(problems: &[String]) -> Vec<&str> {
+    problems
+        .iter()
+        .filter_map(|problem| problem.split_once(" type.matter_endpoint_made: "))
+        .map(|(_, message)| message)
+        .collect()
+}
+
+const AIM: &str = "/// Where to aim a light.\ntype Aim = Object {\n    /// The light's part.\n    endpoint: Matter.Endpoint\n}\n";
+
+/// A document read as a type that holds an endpoint would make one, so
+/// `json.read` and the claims of a token never are (area 11, "Devices and
+/// endpoints").
+#[test]
+fn a_document_never_carries_an_endpoint() {
+    let holding = [
+        ("the type itself", "Matter.Endpoint"),
+        ("an object's field", "Aim"),
+        ("a list", "List<Aim>"),
+        ("a device", "Matter.Device"),
+    ];
+    let unread = "/// The document didn't read.\ntype Unread = Failure {\n    kind: FailureKind.invalid_value\n    message: \"That didn't read.\"\n}\n";
+    for (what, ty) in holding {
+        let uses = if ty.contains("Aim") {
+            "use lighting/types { Aim }\n"
+        } else {
+            ""
+        };
+        let read = format!(
+            "{uses}use lighting/failures {{ Unread }}\n\n/// Reads it.\nfunction read_aim(document: Text) fails Unread -> {ty} {{\n    return attempt json.read(document, as: {ty}) {{\n        invalid: Unread\n    }}\n}}\n"
+        );
+        let problems = device_problems(&[
+            ("domains/lighting/types/aim.jadpo", AIM),
+            ("domains/lighting/failures/unread.jadpo", unread),
+            ("domains/lighting/functions/read_aim.jadpo", &read),
+        ]);
+        assert_eq!(
+            endpoint_refused(&problems),
+            [format!(
+                "`json.read` reads `{ty}`, which holds a `Matter.Endpoint`, and a document never carries one"
+            )],
+            "{what}: {problems:#?}"
+        );
+    }
+    let claims = "use lighting/types { Aim }\nuse lighting/failures { Unread }\n\n/// Reads it.\naction read_claims(token: Jwt, keys: List<Jwk>) fails Unread -> Aim {\n    return attempt crypto.verify_jwt(token, keys: keys, issuer: \"https://id.example.com\", audience: \"lights\", as: Aim) {\n        invalid: Unread\n    }\n}\n";
+    let problems = device_problems(&[
+        ("domains/lighting/types/aim.jadpo", AIM),
+        ("domains/lighting/failures/unread.jadpo", unread),
+        ("domains/lighting/actions/read_claims.jadpo", claims),
+    ]);
+    assert_eq!(
+        endpoint_refused(&problems),
+        [
+            "`crypto.verify_jwt` reads `Aim`, which holds a `Matter.Endpoint`, and a document never carries one"
+        ],
+        "{problems:#?}"
+    );
+}
+
+/// A model's answer comes from outside too.
+#[test]
+fn a_model_never_answers_an_endpoint() {
+    let app = format!(
+        "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n        model: {{\n            driver: Driver.openai_compatible\n            url: config.home_url\n        }}\n    }}\n    events: {{\n        store: main\n    }}\n    ai: {{\n        connection: model\n        models: {{\n            default: config.home_model\n        }}\n        limits: {{\n            per_day: {{\n                tokens: 1000\n            }}\n        }}\n    }}\n}}\n"
+    );
+    let config = CONFIG.replace(
+        "    home_url: Url\n",
+        "    home_url: Url\n    home_model: ModelId\n",
+    );
+    let ask = "use lighting/failures { Unread }\nuse lighting/prompts { WhichLight }\nuse lighting/types { Aim, Wanted }\n\n/// Asks which light.\naction ask(wanted: Wanted) fails Unread -> Aim {\n    return attempt ai.generate(WhichLight { wanted: wanted }, as: Aim) {\n        refused: Unread\n        malformed: Unread\n        timed_out: Unread\n        over_budget: Unread\n        too_long: Unread\n    }\n}\n";
+    let db = jadpo_db::Database::default();
+    let project = support::project(
+        &db,
+        Layout::Project,
+        &[
+            ("app.jadpo", app.as_str()),
+            ("config.jadpo", config.as_str()),
+            ("domains/lighting/entities/lamp.jadpo", LAMP),
+            ("domains/lighting/types/aim.jadpo", AIM),
+            (
+                "domains/lighting/types/wanted.jadpo",
+                "/// What someone asked for.\ntype Wanted = Text {\n    max_length: 80\n}\n",
+            ),
+            (
+                "domains/lighting/failures/unread.jadpo",
+                "/// The model can't answer.\ntype Unread = Failure {\n    kind: FailureKind.unavailable\n}\n",
+            ),
+            (
+                "domains/lighting/prompts/which_light.jadpo",
+                "use lighting/types { Wanted }\n\n/// Which light someone means.\ntype WhichLight = Prompt {\n    wanted: Wanted\n}\n",
+            ),
+            ("domains/lighting/actions/ask.jadpo", ask),
+        ],
+    );
+    let problems: Vec<String> = jadpo_check::check(&db, project)
+        .iter()
+        .map(|d| format!("{}: {}", d.rule.id, d.message))
+        .collect();
+    assert!(
+        problems.contains(
+            &"type.matter_endpoint_made: `ai.generate` reads `Aim`, which holds a `Matter.Endpoint`, and an answer never carries one"
+                .to_string()
+        ),
+        "{problems:#?}"
+    );
+}
+
+/// A package names nothing under `Matter`, so neither its operations'
+/// answers nor its webhooks can hold an endpoint, and its functions are
+/// never given one.
+#[test]
+fn a_package_never_names_an_endpoint() {
+    let app = crate::files::ACME_APP.replace(
+        "        acme: {\n",
+        &format!(
+            "        home: {{\n{}        }}\n        acme: {{\n",
+            HOME.replace("lighting", "pantry")
+        ),
+    );
+    let config = crate::files::ACME_CONFIG.replace(
+        "    acme_host: Url\n",
+        "    acme_host: Url\n    home_fabric: Matter.Fabric\n",
+    );
+    let refused =
+        "package.reads_app: `Matter` is another package the app installs, not package `Acme`'s";
+    let through = |event: &str, place: &str, more: &[(&str, &str)]| {
+        let mut files = vec![
+            ("app.jadpo", app.as_str()),
+            ("config.jadpo", config.as_str()),
+        ];
+        files.extend_from_slice(more);
+        crate::files::through_acme(
+            "        input: Plain\n        output: Place\n",
+            event,
+            &[("Plain", "    name: Text\n"), ("Place", place)],
+            &files,
+        )
+    };
+    let place = "    name: Text\n";
+    assert_eq!(through("", place, &[]), Vec::<String>::new());
+    assert_eq!(through("", "    part: Matter.Endpoint\n", &[]), [refused]);
+    assert_eq!(
+        through("    parts: List<Matter.Endpoint>\n", place, &[]),
+        [refused]
+    );
+    let function = "/// What an answer says.\npublic library wire {\n    /// The endpoint an answer names.\n    function part(place: Place) -> Matter.Endpoint? {\n        return none\n    }\n}\n";
+    let found = through(
+        "",
+        place,
+        &[("shared/providers/acme/v1/libraries/wire.jadpo", function)],
+    );
+    assert!(found.contains(&refused.to_string()), "{found:#?}");
+}
+
+/// A setting is read from one piece of text, which no endpoint is, and a
+/// constant would have to build one, which only Jadpo does.
+#[test]
+fn a_setting_or_a_constant_never_carries_an_endpoint() {
+    let app = format!(
+        "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n"
+    );
+    let config = CONFIG.replace(
+        "    home_url: Url\n",
+        "    home_url: Url\n    porch_light: Matter.Endpoint\n",
+    );
+    let problems = support::problems(
+        Layout::Project,
+        &[
+            ("app.jadpo", app.as_str()),
+            ("config.jadpo", config.as_str()),
+            ("domains/lighting/entities/lamp.jadpo", LAMP),
+        ],
+    );
+    assert!(
+        problems.contains(
+            &"config.jadpo configuration.type_unsupported: `porch_light` can't be a `Matter.Endpoint`"
+                .to_string()
+        ),
+        "{problems:#?}"
+    );
+    let constant = "/// The lights every house has.\nlibrary lights {\n    /// The porch's.\n    constant porch: Matter.Endpoint = Matter.Endpoint {\n        device_id: \"00000000-0000-0000-0000-000000000000\"\n        number: 1\n    }\n}\n";
+    let problems = device_problems(&[("domains/lighting/libraries/lights.jadpo", constant)]);
+    assert_eq!(
+        endpoint_refused(&problems),
+        ["Only Jadpo makes a `Matter.Endpoint`"],
+        "{problems:#?}"
+    );
+}
+
+/// What the app keeps of its own holds endpoints: a record, one of its
+/// structured fields, an event its own subscribers hear and what a later
+/// run is given.
+#[test]
+fn the_apps_own_records_and_events_keep_an_endpoint() {
+    let problems = device_problems(&[
+        ("domains/lighting/types/aim.jadpo", AIM),
+        (
+            "domains/lighting/entities/scene.jadpo",
+            "use lighting/types { Aim }\n\n/// Lights set together.\nentity Scene {\n    id: Uuid\n    aims: List<Aim>\n    first: Matter.Endpoint?\n\n    policy: {\n        create: [Access.authenticated, Access.system]\n        read: [Access.authenticated, Access.system]\n    }\n}\n",
+        ),
+        (
+            "domains/lighting/events/aimed.jadpo",
+            "use lighting/types { Aim }\n\n/// A light was aimed.\ntype Aimed = Event {\n    aim: Aim\n}\n",
+        ),
+        (
+            "domains/lighting/actions/keep_scene.jadpo",
+            "use lighting/entities { Scene }\nuse lighting/events { Aimed }\nuse lighting/types { Aim }\n\n/// Keeps a scene.\naction keep_scene(aim: Aim) -> Unit {\n    Scene.create {\n        set: {\n            aims: [aim]\n            first: aim.endpoint\n        }\n    }\n    emit Aimed {\n        aim: aim\n    }\n}\n",
+        ),
+        (
+            "domains/lighting/actions/keep_later.jadpo",
+            "use lighting/actions { keep_scene }\nuse lighting/types { Aim }\n\n/// Keeps a scene later.\naction keep_later(aim: Aim, scene_id: Uuid) -> Unit {\n    later.run(after: 1m, key: scene_id, run: keep_scene(aim))\n}\n",
+        ),
+        (
+            "domains/lighting/subscribers/keep_aimed.jadpo",
+            "use lighting/actions { keep_scene }\nuse lighting/events { Aimed }\n\n/// Keeps it.\nsubscriber keep_aimed {\n    on: Aimed\n    run: keep_scene(event.aim)\n}\n",
+        ),
+    ]);
+    assert_eq!(problems, Vec::<String>::new());
+}
+
+// ---------------------------------------------------------------------
+// Who may reach the fabric's devices (area 9, "Commands to a Matter
+// device").
+
+const HOUSEHOLD: &str = "/// A household.\nentity Household {\n    id: Uuid\n\n    policy: {\n        read: [HomeRole.member]\n    }\n}\n";
+
+const COUNT_FABRIC: &str = "use app { home }\n\n/// How many devices the fabric has.\naction count_fabric() -> Int {\n    var devices: Page<Matter.Device> = home.devices.list()\n    return list.count(devices.items)\n}\n";
+
+const FIRST_LAMP: &str = "use lighting/entities { Lamp, LampNotFound }\nuse lighting/actions { count_fabric }\nuse lighting/types { LampCount }\n\n/// A lamp, and how many devices there are.\naction first_lamp(lamp_id: Lamp.id) fails LampNotFound -> LampCount {\n    var lamp: Lamp = attempt Lamp.get(lamp_id)\n    return LampCount {\n        on: lamp.on\n        devices: count_fabric()\n    }\n}\n";
+
+const LAMP_COUNT: &str = "/// A lamp, and how many devices there are.\ntype LampCount = Output {\n    on: Bool\n    devices: Int\n}\n";
+
+/// The policy problems of an app whose route runs `first_lamp`, which
+/// calls `count_fabric`, with `lines` under `actions:` and `extra` files.
+fn fabric_problems(lines: &[&str], extra: &[(&str, &str)]) -> Vec<String> {
+    let app = format!(
+        "use lighting/entities {{ Person }}\n\napplication {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n\nprincipal {{\n    user: {{\n        subject: Person.handle\n    }}\n}}\n"
+    );
+    let policy = if lines.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "use lighting\n{}\npolicy {{\n    actions: {{\n        {}\n    }}\n}}\n",
+            if lines.iter().any(|line| line.contains("Lamp.")) {
+                "use lighting/entities { Lamp }\n"
+            } else {
+                ""
+            },
+            lines.join("\n        ")
+        )
+    };
+    let lamp = "use lighting/entities { Person }\n\n/// A lamp.\nentity Lamp {\n    id: Uuid\n    owner_id: Person.id {\n        on_delete: OnDelete.cascade\n    }\n    endpoint: Matter.Endpoint\n    on: Bool\n\n    policy: {\n        read: [Access.authenticated]\n        update: [owner_id]\n    }\n}\n";
+    let route = "use lighting/actions { first_lamp }\nuse lighting/entities { Lamp }\nuse lighting/types { LampCount }\n\n/// The lamps.\nroutes Lamps {\n    prefix: /lamps\n\n    /// One of them.\n    GET /{lamp_id: Lamp.id} {\n        output: LampCount\n        run: first_lamp(lamp_id)\n    }\n}\n";
+    let mut files = vec![
+        ("app.jadpo", app.as_str()),
+        ("config.jadpo", CONFIG),
+        (
+            "authentication.jadpo",
+            "authentication {\n    browser_session: {\n        cookie: \"home_session\"\n    }\n}\n",
+        ),
+        (
+            "domains/lighting/entities/person.jadpo",
+            "/// Someone.\nentity Person {\n    id: Uuid\n    handle: Text {\n        max_length: 40\n        unique: true\n    }\n\n    policy: {\n        read: [id]\n    }\n}\n",
+        ),
+        ("domains/lighting/entities/lamp.jadpo", lamp),
+        ("domains/lighting/types/lamp_count.jadpo", LAMP_COUNT),
+        ("domains/lighting/actions/count_fabric.jadpo", COUNT_FABRIC),
+        ("domains/lighting/actions/first_lamp.jadpo", FIRST_LAMP),
+        ("domains/lighting/routes/lamps.jadpo", route),
+    ];
+    if !lines.is_empty() {
+        files.push(("policy.jadpo", policy.as_str()));
+    }
+    for (path, text) in extra {
+        match files.iter_mut().find(|(known, _)| known == path) {
+            Some(file) => file.1 = text,
+            None => files.push((path, text)),
+        }
+    }
+    support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| {
+            ![
+                "layout.unused_declaration",
+                "config.unused",
+                "event.never_emitted",
+                "type.primitive_signature",
+            ]
+            .iter()
+            .any(|rule| problem.contains(&format!(" {rule}")))
+                && !problem.contains(" migration.")
+                && !problem.contains(" record.")
+        })
+        .collect()
+}
+
+/// The fabric's devices are none of the app's records, so reaching them
+/// always needs a line, whatever else the action reaches: its own, or that
+/// of an action that calls it.
+#[test]
+fn reaching_the_fabrics_devices_always_needs_a_line() {
+    assert_eq!(
+        fabric_problems(&[], &[]),
+        [
+            "domains/lighting/routes/lamps.jadpo policy.effect_ungranted: `GET /lamps/{lamp_id}` runs `home.devices.list`, and no line under `actions:` lets it"
+        ]
+    );
+    for line in [
+        "lighting.first_lamp: [Access.authenticated]",
+        "lighting.count_fabric: [Access.authenticated]",
+    ] {
+        assert_eq!(
+            fabric_problems(&[line], &[]),
+            Vec::<String>::new(),
+            "{line}"
+        );
+    }
+    // Taking off the device a record names is no update of the record.
+    let remove = "use app { home }\nuse lighting/entities { Lamp, LampNotFound }\nuse lighting/failures { DeviceGone }\nuse lighting/types { LampCount }\n\n/// Takes a lamp's device off the fabric.\naction first_lamp(lamp_id: Lamp.id) fails LampNotFound, DeviceGone -> LampCount {\n    var lamp: Lamp = attempt Lamp.get(lamp_id)\n    var reason: Matter.RemovalReason = attempt home.devices.remove(lamp.endpoint.device_id, forget: true) {\n        device_gone: DeviceGone\n    }\n    return LampCount {\n        on: reason == Matter.RemovalReason.removed\n        devices: 0\n    }\n}\n";
+    let gone = "/// The device isn't on the fabric.\ntype DeviceGone = Failure {\n    kind: FailureKind.not_found\n    message: \"That device isn't paired.\"\n}\n";
+    let removing = [
+        ("domains/lighting/actions/first_lamp.jadpo", remove),
+        ("domains/lighting/failures/device_gone.jadpo", gone),
+    ];
+    let found = fabric_problems(&[], &removing);
+    assert!(
+        found.contains(
+            &"domains/lighting/routes/lamps.jadpo policy.effect_ungranted: `GET /lamps/{lamp_id}` runs `home.devices.remove`, and no line under `actions:` lets it"
+                .to_string()
+        ),
+        "{found:#?}"
+    );
+}
+
+/// An entry that depends on a record lets nobody reach them, even in an
+/// action that changes such a record: the devices would be reached before
+/// the change was refused.
+#[test]
+fn an_entry_that_depends_on_a_record_lets_nobody_reach_the_fabric() {
+    let first_lamp = "use lighting/entities { Lamp, LampNotFound }\nuse lighting/actions { count_fabric }\nuse lighting/types { LampCount }\n\n/// Switches a lamp on, and counts the devices there are.\naction first_lamp(lamp_id: Lamp.id) fails LampNotFound -> LampCount {\n    var devices: Int = count_fabric()\n    var lamp: Lamp = attempt Lamp.update(lamp_id) {\n        set: {\n            on: true\n        }\n    }\n    return LampCount {\n        on: lamp.on\n        devices: devices\n    }\n}\n";
+    let route = "use lighting/actions { first_lamp }\nuse lighting/entities { Lamp }\nuse lighting/types { LampCount }\n\n/// The lamps.\nroutes Lamps {\n    prefix: /lamps\n\n    /// One of them.\n    POST /{lamp_id: Lamp.id} {\n        output: LampCount\n        run: first_lamp(lamp_id)\n    }\n}\n";
+    let extra = [
+        ("domains/lighting/actions/first_lamp.jadpo", first_lamp),
+        ("domains/lighting/routes/lamps.jadpo", route),
+    ];
+    assert_eq!(
+        fabric_problems(&["lighting.first_lamp: [Lamp.owner_id]"], &extra),
+        [
+            "domains/lighting/routes/lamps.jadpo policy.effect_ungranted: `POST /lamps/{lamp_id}` runs `first_lamp`, which nobody may call"
+        ]
+    );
+    // With a line of its own, `count_fabric` is let in by that.
+    assert_eq!(
+        fabric_problems(
+            &[
+                "lighting.count_fabric: [Access.authenticated]",
+                "lighting.first_lamp: [Lamp.owner_id]"
+            ],
+            &extra
+        ),
+        Vec::<String>::new()
+    );
+}
+
+/// The system needs a line that names it too.
+#[test]
+fn the_system_reaches_the_fabrics_devices_through_a_line() {
+    let sweep = "use lighting/actions { sweep_devices }\n\n/// Counts them each hour.\nschedule sweep_hourly {\n    every: 1h\n    run: sweep_devices()\n}\n";
+    let action = "use app { home }\n\n/// Looks at each device.\naction sweep_devices() -> Int {\n    var devices: Page<Matter.Device> = home.devices.list()\n    return list.count(devices.items)\n}\n";
+    let listed = "lighting.count_fabric: [Access.authenticated]";
+    let extra = [
+        ("domains/lighting/schedules/sweep_hourly.jadpo", sweep),
+        ("domains/lighting/actions/sweep_devices.jadpo", action),
+    ];
+    assert_eq!(
+        fabric_problems(&[listed], &extra),
+        [
+            "domains/lighting/schedules/sweep_hourly.jadpo policy.system_grant_missing: `sweep_hourly` runs as the system, which nothing lets run `home.devices.list`"
+        ]
+    );
+    assert_eq!(
+        fabric_problems(&[listed, "lighting.sweep_devices: [Access.system]"], &extra),
+        Vec::<String>::new()
+    );
+}
+
+/// In an app with a `tenant:`, the entries that depend on a record are
+/// refused on every line that reaches the devices, itself or through the
+/// actions it calls.
+#[test]
+fn a_tenants_line_never_reaches_the_fabric_through_another_action() {
+    let home_devices = "use lighting/actions { inner }\n\n/// How many devices there are.\naction home_devices() -> Unit {\n    var devices: Int = inner()\n}\n";
+    let inner = "use lighting/actions { count_fabric }\n\n/// How many devices there are.\naction inner() -> Int {\n    return count_fabric()\n}\n";
+    let files = |lines: &str| -> Vec<(String, String)> {
+        let mut files: Vec<(String, String)> = [
+            ("app.jadpo", format!("use lighting/entities {{ Person }}\n\napplication {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n\nprincipal {{\n    user: {{\n        subject: Person.handle\n    }}\n}}\n")),
+            ("config.jadpo", CONFIG.to_string()),
+            ("authentication.jadpo", "authentication {\n    browser_session: {\n        cookie: \"home_session\"\n    }\n}\n".to_string()),
+            ("policy.jadpo", format!("use lighting\nuse lighting/entities {{ Household }}\nuse lighting/types {{ {} }}\n\npolicy {{\n    tenant: Household\n    actions: {{\n{lines}    }}\n}}\n", ["HomeRole", "StaffRole"].into_iter().filter(|role| lines.contains(role)).collect::<Vec<_>>().join(", "))),
+            ("domains/lighting/types/home_role.jadpo", "/// What someone may do in a household.\ntype HomeRole = Enum {\n    member\n}\n".to_string()),
+            ("domains/lighting/types/staff_role.jadpo", "/// What someone may do everywhere.\ntype StaffRole = Enum {\n    installer\n}\n".to_string()),
+            ("domains/lighting/entities/household.jadpo", format!("use lighting/types {{ HomeRole }}\n\n{HOUSEHOLD}")),
+            ("domains/lighting/entities/person.jadpo", "/// Someone.\nentity Person {\n    id: Uuid\n    handle: Text {\n        max_length: 40\n        unique: true\n    }\n\n    policy: {\n        read: [id]\n        tenant: Tenancy.shared\n    }\n}\n".to_string()),
+            ("domains/lighting/entities/home_member.jadpo", "use lighting/entities { Household, Person }\nuse lighting/types { HomeRole }\n\n/// Someone in a household.\nentity HomeMember {\n    id: Uuid\n    household_id: Household.id {\n        on_delete: OnDelete.cascade\n    }\n    person_id: Person.id {\n        on_delete: OnDelete.cascade\n    }\n    role: HomeRole\n\n    membership: {\n        member: person_id\n        role: role\n        scope: household_id\n    }\n\n    policy: {\n        read: [HomeRole.member]\n    }\n}\n".to_string()),
+            ("domains/lighting/entities/staff.jadpo", "use lighting/entities { Person }\nuse lighting/types { StaffRole }\n\n/// Someone on the staff.\nentity Staff {\n    id: Uuid\n    person_id: Person.id {\n        on_delete: OnDelete.cascade\n    }\n    role: StaffRole\n\n    membership: {\n        scope: MembershipScope.application\n        member: person_id\n        role: role\n    }\n\n    policy: {\n        read: [StaffRole.installer]\n        tenant: Tenancy.shared\n    }\n}\n".to_string()),
+            ("domains/lighting/actions/home_devices.jadpo", home_devices.to_string()),
+            ("domains/lighting/actions/inner.jadpo", inner.to_string()),
+            ("domains/lighting/routes/devices.jadpo", "use lighting/actions { home_devices }\n\n/// The devices.\nroutes Devices {\n    prefix: /devices\n\n    /// Counts them.\n    POST / {\n        status: SuccessStatus.no_content\n        run: home_devices()\n    }\n}\n".to_string()),
+            ("domains/lighting/actions/count_fabric.jadpo", COUNT_FABRIC.to_string()),
+        ]
+        .into_iter()
+        .map(|(path, text)| (path.to_string(), text))
+        .collect();
+        files.sort();
+        files
+    };
+    let found = |lines: &str| -> Vec<String> {
+        let files = files(lines);
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
+        support::problems(Layout::Project, &files)
+            .into_iter()
+            .filter(|problem| {
+                ![
+                    "layout.unused_declaration",
+                    "semantic.unused_variable",
+                    "config.unused",
+                    "type.primitive_signature",
+                ]
+                .iter()
+                .any(|rule| problem.contains(&format!(" {rule}")))
+                    && !problem.contains(" migration.")
+                    && !problem.contains(" record.")
+            })
+            .collect()
+    };
+    // Said once, where the line is, not at the route as well.
+    assert_eq!(
+        found("        lighting.home_devices: [HomeRole.member]\n"),
+        [
+            "policy.jadpo policy.matter_devices_tenant: `lighting.home_devices` reaches the fabric's devices for `HomeRole.member`, which a `Household`'s record decides"
+        ]
+    );
+    assert_eq!(
+        found("        lighting.home_devices: [StaffRole.installer]\n"),
+        Vec::<String>::new()
+    );
+    // A called action with a line of its own is held to that.
+    let mut lines = found(
+        "        lighting.count_fabric: [HomeRole.member]\n        lighting.home_devices: [StaffRole.installer]\n",
+    );
+    lines.retain(|problem| problem.contains(" policy.matter_devices_tenant: "));
+    assert_eq!(
+        lines,
+        [
+            "policy.jadpo policy.matter_devices_tenant: `lighting.count_fabric` reaches the fabric's devices for `HomeRole.member`, which a `Household`'s record decides"
+        ]
     );
 }

@@ -532,9 +532,9 @@ needs, or use a local clone with a file-reading coding agent.
 - The registry behind jadpo.dev is a Jadpo app, `registry/` in
   `jadpo-dev/jadpo-website`, and moves to each release
   (`tools/release/registry.py`). When the release pull request is in the
-  merge queue, CI's `registry` job builds this release's `jadpo` and has the website's
-  `registry-upgrade.yml` move the registry to it, test it and build it,
-  keeping nothing. When the registry needs a change to its code or a
+  merge queue, CI's `registry` job builds this release's `jadpo` and has
+  the website's `registry-upgrade.yml` move the registry to it, test it and
+  build it, keeping nothing. When the registry needs a change to its code or a
   person's acceptance, make it on that repository's `registry-next-jadpo`
   branch. Once the release is out, the same workflow moves the registry on
   staging, then in production, and puts back the version before if either

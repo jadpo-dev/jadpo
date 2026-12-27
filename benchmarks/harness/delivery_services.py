@@ -96,7 +96,8 @@ class WarmServices(unittest.TestCase):
                     self.assertEqual(json.loads(first['body'])['selected'], 0)
                     # These become due after the service has started: a frozen clock fails.
                     self.pg.sql(target, "UPDATE jadpo_deliveries SET next_attempt_at=clock_timestamp()")
-                    time.sleep(.02)
+                    # The service asks its own clock, which a container's can be milliseconds ahead of.
+                    time.sleep(.25)
                     second = deliveries.tick(target, None, self.pg, port)
                     self.assertEqual(json.loads(second['body'])['pid'], process.pid)
                     self.assertEqual(json.loads(second['body'])['completed'], 100)
@@ -110,7 +111,7 @@ class WarmServices(unittest.TestCase):
                     reports = []
                     deliveries.controls(target, None, self.pg, template, port, reports)
                     self.assertEqual(len([r for r in reports if r['ok']]), 5)
-                    self.pg.sql(target, "UPDATE jadpo_deliveries SET status='pending',next_attempt_at=clock_timestamp()")
+                    self.pg.sql(target, "UPDATE jadpo_deliveries SET status='pending',next_attempt_at=clock_timestamp()-interval '1 second'")
                     deliveries.tick(target, None, self.pg, port)
                     replay = self.pg.state(target)
                     self.assertEqual(replay['receipts'], 100)

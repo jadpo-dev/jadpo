@@ -639,19 +639,21 @@ fn a_file_in_an_input_is_refused() {
 
 const ACME: &str = "shared/providers/acme/v1";
 
+/// The app that reaches Acme, and its settings.
+pub(crate) const ACME_APP: &str = "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n        sheets: {\n            driver: Driver.disk\n            path: \"/var/lib/pantry/sheets\"\n        }\n        acme: {\n            package: Acme.v1\n            domains: [pantry]\n            credential: config.acme_key\n            host: config.acme_host\n            webhooks: {\n                secret: config.acme_secret\n            }\n        }\n    }\n    events: {\n        store: main\n    }\n}\n";
+pub(crate) const ACME_CONFIG: &str = "config {\n    acme_host: Url\n    acme_key: Text {\n        secret: true\n    }\n    acme_secret: Text {\n        secret: true\n    }\n}\n";
+
 /// The base project connected to a provider package with webhooks: `keys`
 /// are the `input:`, `output:` and other keys of its `uploads.create`,
 /// `event` what its `Asked` event holds, and `types` its `types/`, each a
 /// name and what its `Object` holds. Reports each problem as `rule: message`,
 /// but for what [`ids`] leaves out.
-fn through_acme(
+pub(crate) fn through_acme(
     keys: &str,
     event: &str,
     types: &[(&str, &str)],
     more: &[(&str, &str)],
 ) -> Vec<String> {
-    let app = "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n        sheets: {\n            driver: Driver.disk\n            path: \"/var/lib/pantry/sheets\"\n        }\n        acme: {\n            package: Acme.v1\n            domains: [pantry]\n            credential: config.acme_key\n            host: config.acme_host\n            webhooks: {\n                secret: config.acme_secret\n            }\n        }\n    }\n    events: {\n        store: main\n    }\n}\n";
-    let config = "config {\n    acme_host: Url\n    acme_key: Text {\n        secret: true\n    }\n    acme_secret: Text {\n        secret: true\n    }\n}\n";
     let resource = format!(
         "public resource uploads {{\n    create: {{\n        method: HttpMethod.post\n        path: \"/v1/uploads\"\n{keys}        changes: false\n        source: PackageSource.written\n    }}\n}}\n"
     );
@@ -659,8 +661,8 @@ fn through_acme(
         "/// Acme tells the app something.\npublic type Asked = Event {{\n    wire_name: \"asked\"\n    occurred_at: Instant\n{event}}}\n"
     );
     let mut owned: Vec<(String, String)> = vec![
-        ("app.jadpo".into(), app.into()),
-        ("config.jadpo".into(), config.into()),
+        ("app.jadpo".into(), ACME_APP.into()),
+        ("config.jadpo".into(), ACME_CONFIG.into()),
         (
             format!("{ACME}/package.jadpo"),
             "/// Acme.\npackage Acme.v1 {\n    licence: Licence.proprietary\n    jadpo: \"1.0\"\n}\n".into(),
@@ -687,7 +689,12 @@ fn through_acme(
             .iter()
             .map(|(path, text)| (path.as_str(), text.as_str())),
     );
-    files.extend_from_slice(more);
+    for (path, text) in more {
+        match files.iter_mut().find(|(known, _)| known == path) {
+            Some(file) => file.1 = text,
+            None => files.push((path, text)),
+        }
+    }
     support::problems(Layout::Project, &files)
         .into_iter()
         .filter(|problem| {

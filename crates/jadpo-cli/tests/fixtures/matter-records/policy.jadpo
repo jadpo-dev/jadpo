@@ -1,0 +1,8 @@
+use house
+
+policy {
+    actions: {
+        house.forget_plug: [Access.authenticated]
+        house.switch_part: [Access.authenticated]
+    }
+}

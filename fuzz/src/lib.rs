@@ -5,6 +5,7 @@
 //! guarantee, which these assert.
 
 pub mod check;
+pub mod matter;
 pub mod parse;
 pub mod request;
 

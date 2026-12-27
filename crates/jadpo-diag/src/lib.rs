@@ -1776,7 +1776,7 @@ rules! {
     TYPE_MATCH_WILDCARD_REQUIRED: "type.match_wildcard_required", area 3, Error, Agent,
         "A `match` on text or a number lists some values but has no `_` arm for all the others";
     TYPE_MATTER_ENDPOINT_MADE: "type.matter_endpoint_made", area 11, Error, Agent,
-        "Code builds a `Matter.Endpoint` from its parts, or a request, a setting or a constant holds one, where only Jadpo makes one";
+        "Code builds a `Matter.Endpoint` from its parts, or reads one from a request, a document, a model's answer or a message, where only Jadpo makes one";
     TYPE_MISMATCH: "type.mismatch", area 2, Error, Agent,
         "A value of one type is used where a different type is required";
     TYPE_MISSING_FIELD: "type.missing_field", area 2, Error, Agent,

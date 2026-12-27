@@ -10,6 +10,7 @@
 //! store ([`lock_key`]); the others wait as standbys, not ready and
 //! serving nothing, and take it within ten seconds of its holder stopping.
 
+pub mod dataset;
 pub mod setup_code;
 
 /// The Matter data model Jadpo follows: each cluster's attributes,
@@ -40,6 +41,14 @@ pub struct MatterPlan {
     /// 11, "Test devices"). A plan written before it reads as `false`.
     #[serde(default)]
     pub test_devices: bool,
+    /// `wifi:`, the network a device paired over Bluetooth is given
+    /// (chunk MT8); a plan written before it reads as `None`.
+    #[serde(default)]
+    pub wifi: Option<MatterWifi>,
+    /// `thread:`, the Thread network such a device is given (chunk MT9);
+    /// a plan written before it reads as `None`.
+    #[serde(default)]
+    pub thread: Option<MatterThread>,
     /// The JSON codec a device's record, a `Matter.Device`, is read with
     /// (chunk MT3); `None` where the app names no Matter type.
     #[serde(default)]
@@ -68,6 +77,21 @@ pub struct MatterPlan {
     pub min_interval_ms: u64,
     #[serde(default = "default_max_interval")]
     pub max_interval_ms: u64,
+}
+
+/// `wifi: { ssid: password: }`: the numbers of the settings holding the
+/// network's name and its password, which is secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatterWifi {
+    pub ssid: u32,
+    pub password: u32,
+}
+
+/// `thread: { dataset: }`: the number of the `Matter.ThreadDataset`
+/// setting holding the network's credentials, which is secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatterThread {
+    pub dataset: u32,
 }
 
 fn default_timeout() -> u64 {
@@ -145,6 +169,9 @@ impl MatterPlan {
         [
             Some(self.fabric),
             self.interface.as_ref().and_then(Said::setting),
+            self.wifi.as_ref().map(|wifi| wifi.ssid),
+            self.wifi.as_ref().map(|wifi| wifi.password),
+            self.thread.as_ref().map(|thread| thread.dataset),
         ]
         .into_iter()
         .flatten()
@@ -192,6 +219,10 @@ pub fn interface_ok(name: &str) -> bool {
 /// and a standby tries to take it: within ten seconds of the holder
 /// stopping, a standby holds it.
 pub const LOCK_CHECK_MS: u64 = 5_000;
+
+/// How long the holder waits for that check's answer: without one the
+/// lock counts as lost, and the server stops running the fabric.
+pub const LOCK_ANSWER_MS: u64 = 5_000;
 
 /// The identity of the lock in the events store whose holder holds the
 /// fabric of connection `connection`: the first eight bytes of a hash of
@@ -332,10 +363,12 @@ pub struct ClusterCall {
     /// A command's fields given, by name, in the order their arguments
     /// follow the endpoint; a write's one value follows it unnamed.
     pub given: Vec<String>,
-    /// The entity whose record the endpoint was read from, when it was:
-    /// a command to it is an update of that record (area 9, "Commands to
-    /// a Matter device"), checked before it is sent. Its record is the
-    /// call's last argument.
+    /// The entity whose record the endpoint was read from, when the checker
+    /// can follow it back to one: a command to it is an update of that
+    /// record (area 9, "Commands to a Matter device"), checked before
+    /// anything about the device is. Its record is the call's last
+    /// argument. With none, only the action's own line under `actions:`
+    /// lets anyone send it, which the checker asks of every way in.
     pub subject: Option<String>,
     /// The conditions the call's `attempt` maps, by their words; one it
     /// doesn't is a fault when it comes, never passed on.
@@ -426,7 +459,8 @@ pub struct MatterCall {
     /// The statement that says whether the caller may update the record
     /// the endpoint was read from, with the store it runs in: the
     /// record's `update:` grants, or the action's line under `actions:`
-    /// (area 9). `None` for an endpoint read from no record.
+    /// (area 9). `None` for an endpoint read from no record; for one read
+    /// from a record, a call without it is refused.
     pub gate: Option<(String, crate::policy::Gated)>,
 }
 
@@ -435,6 +469,16 @@ pub struct MatterCall {
 /// call waits, and how often").
 pub const TIMEOUT_MS: u64 = 5_000;
 pub const TIMEOUT_MAX_MS: u64 = 30_000;
+
+/// How long after a command was sent its entry in the log may still say
+/// `sending`: past it, whatever sent it has gone, and the server holding
+/// the fabric writes `outcome_unknown` in its place.
+pub const SENDING_MAX_MS: u64 = 2 * TIMEOUT_MAX_MS;
+
+/// How long after a device was marked `removing` whatever asked for it may
+/// still be telling it: past it, the server holding the fabric finishes the
+/// removal, or puts the device back when it doesn't answer.
+pub const REMOVING_MAX_MS: u64 = 120_000;
 
 /// How many commands and writes each device takes in `RATE_WITHIN_MS`
 /// when `rate_limit:` doesn't say.
