@@ -9,9 +9,11 @@
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::process::{Command, Stdio};
 
-use jadpo_thread::border::{Missing, open};
+use jadpo_thread::border::{Missing, keep_permissions, open};
 
-const ROLE: &str = "JADPO_TEST_ROLE";
+pub(crate) const ROLE: &str = "JADPO_TEST_ROLE";
+
+const RUN: &str = "border::a_process_with_a_network_of_its_own";
 
 #[test]
 #[ignore = "run by the tests below, in a network of its own"]
@@ -20,6 +22,7 @@ fn a_process_with_a_network_of_its_own() {
         Ok("lacks") => lacks(),
         Ok("holds") => return holds(),
         Ok("looks") => looks(),
+        Ok("passes on") => passes_on(),
         _ => return,
     };
     eprintln!("said {said}");
@@ -94,7 +97,7 @@ fn looks() -> String {
     assert_eq!(jadpos(), Vec::<String>::new());
 
     // Killed, with a program it started still running.
-    let mut server = again(&[], "holds").spawn().unwrap();
+    let mut server = again(RUN, &[], "holds").spawn().unwrap();
     let up = said(&mut server.stderr.take().unwrap());
     assert_eq!(jadpos(), ["jadpo0"]);
     server.kill().unwrap();
@@ -106,8 +109,8 @@ fn looks() -> String {
     "nothing left".to_string()
 }
 
-/// This test binary as `role`, run by `by`.
-fn again(by: &[&str], role: &str) -> Command {
+/// This test binary as `role` of its test `run`, run by `by`.
+pub(crate) fn again(run: &str, by: &[&str], role: &str) -> Command {
     let exe = std::env::current_exe().unwrap();
     let mut command = match by {
         [] => Command::new(&exe),
@@ -118,7 +121,7 @@ fn again(by: &[&str], role: &str) -> Command {
         }
     };
     command
-        .args(["--exact", "border::a_process_with_a_network_of_its_own"])
+        .args(["--exact", run])
         .args(["--ignored", "--nocapture"])
         .env(ROLE, role)
         .stdin(Stdio::piped())
@@ -141,11 +144,16 @@ fn said(from: &mut impl std::io::Read) -> String {
     panic!("it said nothing:\n{heard}");
 }
 
-/// What this test binary says as `role` in a network of its own, run there
-/// by `by`, or nothing where a namespace can't be made.
-fn in_a_network_of_its_own(by: &[&str], role: &str) -> Option<String> {
-    const OWN: [&str; 5] = ["unshare", "--user", "--map-root-user", "--net", "--mount"];
-    let made = Command::new(OWN[0]).args(&OWN[1..]).arg("true").output();
+/// What this test binary says as `role` of its test `run` in a network of
+/// its own, run there by `by`, or nothing where a namespace can't be made.
+pub(crate) fn in_a_network_of_its_own(run: &str, by: &[&str], role: &str) -> Option<String> {
+    const ROOT: [&str; 5] = ["unshare", "--user", "--map-root-user", "--net", "--mount"];
+    in_a_namespace(&ROOT, run, by, role)
+}
+
+/// The same in the namespace `own` makes.
+fn in_a_namespace(own: &[&str], run: &str, by: &[&str], role: &str) -> Option<String> {
+    let made = Command::new(own[0]).args(&own[1..]).arg("true").output();
     let may = made.is_ok_and(|made| made.status.success());
     if !may || !std::path::Path::new("/dev/net/tun").exists() {
         // CI sets it where namespaces are allowed, for the verifier's.
@@ -156,7 +164,7 @@ fn in_a_network_of_its_own(by: &[&str], role: &str) -> Option<String> {
         println!("skipped: a network of the test's own needs user namespaces and a TUN device");
         return None;
     }
-    let mut running = again(&[&OWN, by].concat(), role).spawn().unwrap();
+    let mut running = again(run, &[own, by].concat(), role).spawn().unwrap();
     let said = said(&mut running.stderr.take().unwrap());
     drop(running.stdin.take());
     running.wait().unwrap();
@@ -165,8 +173,70 @@ fn in_a_network_of_its_own(by: &[&str], role: &str) -> Option<String> {
 
 #[test]
 fn an_interface_is_up_and_closed_and_goes_with_its_process() {
-    if let Some(said) = in_a_network_of_its_own(&[], "looks") {
+    if let Some(said) = in_a_network_of_its_own(RUN, &[], "looks") {
         assert_eq!(said, "nothing left");
+    }
+}
+
+/// The permissions a program started now has, by the kernel's words for
+/// the sets that hold them.
+fn given() -> Vec<(String, u64)> {
+    let status = Command::new("cat").arg("/proc/self/status").output();
+    let status = String::from_utf8(status.unwrap().stdout).unwrap();
+    let set = |line: &str| {
+        let (name, set) = line.split_once(':')?;
+        let held = ["CapPrm", "CapEff", "CapAmb"].contains(&name);
+        held.then(|| {
+            (
+                name.to_string(),
+                u64::from_str_radix(set.trim(), 16).unwrap(),
+            )
+        })
+    };
+    status.lines().filter_map(set).collect()
+}
+
+fn passes_on() -> String {
+    // CAP_NET_ADMIN and CAP_NET_RAW.
+    const NETWORK: u64 = 1 << 12 | 1 << 13;
+    let before = given();
+    assert_eq!(before.len(), 3, "{before:?}");
+    assert!(
+        before.iter().all(|(_, set)| set & NETWORK == NETWORK),
+        "{before:?}"
+    );
+    keep_permissions().unwrap();
+    // Nor from a thread that was there before the interface.
+    let (opened, wait) = std::sync::mpsc::channel();
+    let earlier = std::thread::spawn(move || {
+        wait.recv().unwrap();
+        given()
+    });
+    // It has them itself still.
+    let _interface = open().unwrap();
+    opened.send(()).unwrap();
+    for after in [given(), earlier.join().unwrap()] {
+        assert!(after.iter().all(|(_, set)| set & NETWORK == 0), "{after:?}");
+    }
+    "nothing passed on".to_string()
+}
+
+/// A server that isn't root has its permissions as systemd gives them, by
+/// `AmbientCapabilities=`, and every program it started would have them too
+/// but for its giving that up as it starts.
+#[test]
+fn the_programs_a_server_starts_have_none_of_its_permissions() {
+    const USER: [&str; 7] = [
+        "unshare",
+        "--user",
+        "--map-user=1000",
+        "--map-group=1000",
+        "--keep-caps",
+        "--net",
+        "--mount",
+    ];
+    if let Some(said) = in_a_namespace(&USER, RUN, &[], "passes on") {
+        assert_eq!(said, "nothing passed on");
     }
 }
 
@@ -187,7 +257,7 @@ fn what_a_server_lacks_is_named() {
             "CAP_NET_RAW tun_missing",
         ),
     ] {
-        if let Some(said) = in_a_network_of_its_own(by, "lacks") {
+        if let Some(said) = in_a_network_of_its_own(RUN, by, "lacks") {
             assert_eq!(said, lacking, "{by:?}");
         }
     }

@@ -13,14 +13,15 @@
 //!   network data;
 //! - `mesh` carries Matter's datagrams between OpenThread's own UDP and the
 //!   rest of Jadpo ([`Mesh`]);
-//! - [`border`] is the network interface Jadpo routes that network through
-//!   as its border router, on Linux.
+//! - [`border`] is Jadpo as that network's border router, on Linux: its
+//!   own network interface, and what it announces on the home's network;
+//!   `given` is the address range the Thread network has by it.
 //!
 //! OpenThread's C++ is reached through the `openthread` crate's safe
-//! interface, but for what a network's services take, which it lacks: the
-//! four calls in `advert.rs`. They and the one of Linux's in
-//! `border/tun.rs` are all the `unsafe` there is, and every other file
-//! refuses it.
+//! interface, but for what a network's services and address ranges take,
+//! which it lacks: the four calls in `advert.rs` and the three in
+//! `given.rs`. They and the one of Linux's in `border/tun.rs` are all the
+//! `unsafe` there is, and every other file refuses it.
 
 // A panic would take the server's radio down with it, so faults are
 // values (docs/compiler-runtime.md §2.6); tests may still unwrap.
@@ -47,6 +48,8 @@ pub mod srp;
 
 #[cfg(feature = "openthread")]
 mod advert;
+#[cfg(feature = "openthread")]
+mod given;
 #[cfg(feature = "openthread")]
 mod kept;
 #[cfg(feature = "openthread")]

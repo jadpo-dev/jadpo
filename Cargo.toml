@@ -410,13 +410,15 @@ static_cell = { version = "=2.1.1", default-features = false }
 # TLS 3.6.0 it carries Apache-2.0. Only its feature `openthread` takes it,
 # since it needs CMake, a C++ compiler and libclang. `ftd` is a device that
 # can be a router and `rcp` its side of Spinel; `service` lets it say in the
-# network data where devices register. `use-gcc` builds with the
+# network data where devices register, and `border-router` which address
+# range they have, both kept by calls alone: it routes nothing, and reads
+# nothing from the home's network. `use-gcc` builds with the
 # machine's own C++ compiler and headers, whichever that is; the crate's
 # own stand-in headers don't compile on a Mac. Its `log` feature stays off:
 # it would print frames and keys. Both are pinned: `.cargo/config.toml`'s
 # flags and crates/jadpo-thread/src/link.rs answer for faults of these
 # releases.
-openthread = { version = "=0.5.0", default-features = false, features = ["ftd", "rcp", "service", "use-gcc"] }
+openthread = { version = "=0.5.0", default-features = false, features = ["border-router", "ftd", "rcp", "service", "use-gcc"] }
 # The serial device, in raw mode and at any speed: BSD-2-Clause or
 # Apache-2.0, over libc alone. A speed above 230400 is set on a Mac by an
 # ioctl rustix has no safe call for.
@@ -495,6 +497,13 @@ webpki-roots = { version = "=1.0.10", default-features = false }
 # name (`uname`), which names an instance (area 12, "Watching schedules").
 # Bytecode Alliance, Apache-2.0 or MIT.
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "system"] }
+# The hop limit an IPv6 message arrived with (`IPV6_RECVHOPLIMIT` and
+# `recvmsg`), which tells a neighbour's from one sent on by a router, and
+# the machine's link-local addresses (`getifaddrs`), neither of which rustix
+# has a safe call for (jadpo-thread's border router only, on Linux; area 11,
+# "Jadpo as a border router"; chunk MT17). In the lock already, under
+# rs-matter. MIT.
+nix = { version = "=0.31.4", default-features = false }
 # Counts a test binary's allocations (jadpo-runtime's route-allocation test
 # only, chunk 8.1k): the system allocator behind atomic counters, MIT, no
 # dependencies. The workspace forbids `unsafe`, which a global allocator

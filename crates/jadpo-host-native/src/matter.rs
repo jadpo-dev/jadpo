@@ -61,8 +61,8 @@ pub struct MatterFabric {
     handle: Mutex<Option<jadpo_matter::Handle>>,
     /// Its own Thread radio, in use while the controller runs.
     radio: Mutex<Option<Radio>>,
-    /// The interface that radio's network is routed through, where Jadpo is
-    /// its border router, up as long as the server runs (chunk MT16).
+    /// That radio's network's border router, where Jadpo is it, as long as
+    /// the server runs (chunks MT16 and MT17).
     border: OnceLock<BorderRouter>,
     /// The network it is on, once it is, which outlasts it.
     mesh: Mesh,
@@ -259,6 +259,15 @@ impl MatterFabric {
         }
     }
 
+    /// As a Thread border router, takes back what this server announced on
+    /// the home's network (chunk MT17), as it stops: before its radio does,
+    /// so nothing is sent to a router that is gone.
+    pub fn stop_routing(&self) {
+        if let Some(border) = self.border.get() {
+            border.stop();
+        }
+    }
+
     /// Takes the radio out, to be stopped.
     fn take_radio(&self) -> Option<Radio> {
         lock(&self.radio).take()
@@ -272,8 +281,8 @@ impl MatterFabric {
             .then(|| lock(&self.radio).as_ref().map_or("stopped", Radio::word))
     }
 
-    /// The connection's own radio, for `jadpo thread`; `null` when it has
-    /// none.
+    /// The connection's own radio, and what it does as its network's border
+    /// router if it is to be, for `jadpo thread`; `null` when it has none.
     fn radio_shown(&self) -> Value {
         let Some(setting) = &self.settings.radio else {
             return Value::Null;
@@ -291,6 +300,8 @@ impl MatterFabric {
         };
         if let Some(fields) = shown.as_object_mut() {
             fields.insert("device".into(), json!(setting.device.display().to_string()));
+            let border = self.border.get().map(BorderRouter::shown);
+            fields.insert("border_router".into(), json!(border));
         }
         shown
     }
@@ -368,6 +379,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Drop for MatterFabric {
     fn drop(&mut self) {
+        self.stop_routing();
         if let Some(radio) = self.take_radio() {
             radio.stop();
         }
@@ -900,6 +912,14 @@ pub fn fabric(
         })
 }
 
+/// Has the programs this server starts get none of the permissions a
+/// border router is given (area 11, "Jadpo as a border router"; chunk
+/// MT17). It holds for the calling thread and those that come from it, so a
+/// server calls it before it has a second.
+pub fn keep_permissions() -> std::io::Result<()> {
+    crate::radio::keep_permissions()
+}
+
 /// Brings up the network interface of the Thread border router `plan`'s
 /// Matter connection makes this server, kept by `fabric` until it is
 /// dropped: its name, `Ok(None)` for a server that is none. `Err` a problem
@@ -914,7 +934,8 @@ pub fn border_router<'a>(
     let (Some(connection), Some(fabric)) = (connection, fabric) else {
         return Ok(None);
     };
-    let opened = BorderRouter::open().map_err(|missing| {
+    let named = fabric.settings.interface.as_deref();
+    let opened = BorderRouter::open(named, &fabric.heard.0).map_err(|missing| {
         let problem = |(word, said): (&str, String)| {
             json!({
                 "problem": word,

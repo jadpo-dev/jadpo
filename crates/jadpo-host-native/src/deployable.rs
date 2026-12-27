@@ -172,6 +172,15 @@ fn trigger(program: &Program) -> ScheduleTrigger {
 /// Everything from reading the settings to stopping; the problems that
 /// stopped the start, as log objects.
 fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
+    // Before the first thread it starts, which watches the signals.
+    crate::matter::keep_permissions().map_err(|error| {
+        vec![problem(
+            "permissions_passed_on",
+            format!(
+                "The programs it starts couldn't be kept from having its permissions: {error}."
+            ),
+        )]
+    })?;
     let stop = watched()?;
     let (program, values) = configured(deployable)?;
     let environment = |name: &str| std::env::var(name).ok();
@@ -235,6 +244,7 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
     })?;
     let workers = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let unsent = telemetry_unsent(deployable, &program, &values, log);
+    let routing = fabric.clone();
     let server = serve(
         listener,
         workers,
@@ -280,6 +290,11 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
             matter_waiting = None;
         }
     }
+    // Before it drains, which may take longer than it is given.
+    if let Some(fabric) = &routing {
+        fabric.stop_routing();
+    }
+    drop(routing);
     server.stop();
     drop(matter_control);
     // Once nothing more calls them, the services it started are removed.

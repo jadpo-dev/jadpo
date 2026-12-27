@@ -22,17 +22,33 @@ pub(crate) fn refused(_setting: &RadioSetting) -> Option<String> {
     None
 }
 
+/// A server with no radio is given no permission for one.
+pub(crate) fn keep_permissions() -> std::io::Result<()> {
+    Ok(())
+}
+
 /// No border router, which a radio's network alone has.
 #[derive(Debug)]
 pub(crate) enum BorderRouter {}
 
 impl BorderRouter {
-    pub(crate) fn open() -> Result<BorderRouter, Vec<(&'static str, String)>> {
+    pub(crate) fn open(
+        _named: Option<&str>,
+        _told: &async_channel::Sender<Happened>,
+    ) -> Result<BorderRouter, Vec<(&'static str, String)>> {
         let why = "this server was built without OpenThread, which runs its radio";
         Err(vec![("radio_unbuilt", why.to_string())])
     }
 
+    pub(crate) fn stop(&self) {
+        match *self {}
+    }
+
     pub(crate) fn interface(&self) -> &str {
+        match *self {}
+    }
+
+    pub(crate) fn shown(&self) -> serde_json::Value {
         match *self {}
     }
 }

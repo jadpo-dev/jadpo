@@ -23,11 +23,17 @@ use async_io::Timer;
 use futures_lite::future;
 use getrandom::SysRng;
 use openthread::spinel::{SpinelRadio, SpinelRadioResources};
-use openthread::{DeviceRole, OpenThread, OtResources, OtUdpResources, Radio as _, UdpSocket};
+use openthread::{
+    DeviceRole, OpenThread, OtBorderRouterConfig, OtResources, OtUdpResources, Radio as _,
+    UdpSocket,
+};
 use rand_core::UnwrapErr;
 use zeroize::Zeroizing;
 
 use crate::advert::Advert;
+use crate::border::Side;
+use crate::border::announce;
+use crate::given::{Given, Whose};
 use crate::kept::Kept;
 use crate::link::{Broken, Guard, Line};
 use crate::mesh::{Mesh, Prefixes, is_locator};
@@ -56,7 +62,8 @@ const ROUTERS: usize = 16;
 const ASKING: Duration = Duration::from_secs(10);
 
 /// How long a radio being stopped has to tell the network it is no longer
-/// where devices register, so they look for it afresh once the app is back.
+/// where devices register, so they look for it afresh once the app is back,
+/// nor its border router.
 const LEAVING: Duration = Duration::from_millis(300);
 
 /// Where a registration server's port is, as OpenThread's own has it, and
@@ -85,9 +92,9 @@ pub struct Config {
     pub dataset: Zeroizing<Vec<u8>>,
     /// What its devices are reached by.
     pub mesh: Mesh,
-    /// The number of the network interface Jadpo routes this network
-    /// through, as its border router ([`crate::border::Interface`]).
-    pub own: Option<u32>,
+    /// This network's border router, where Jadpo is it: what it is told of
+    /// the network through.
+    pub border: Option<Side>,
 }
 
 impl std::fmt::Debug for Config {
@@ -95,6 +102,16 @@ impl std::fmt::Debug for Config {
         f.debug_struct("Config")
             .field("device", &self.device)
             .finish_non_exhaustive()
+    }
+}
+
+impl Config {
+    /// The radio is on no network, for now at least.
+    fn lost(&self) {
+        self.mesh.lost();
+        if let Some(border) = &self.border {
+            border.lost();
+        }
     }
 }
 
@@ -247,7 +264,7 @@ impl Radio {
                     ));
                 });
                 let failed = std::panic::catch_unwind(run).is_err();
-                config.mesh.lost();
+                config.lost();
                 // OpenThread's state after a panic is anyone's guess, so it
                 // isn't started again.
                 if failed {
@@ -291,7 +308,8 @@ impl Drop for Radio {
 struct Lasting {
     stopped: async_channel::Receiver<()>,
     now: Now,
-    /// Whether devices are told to register here.
+    /// Whether the network is told something that is to be taken back: that
+    /// devices register here, or the address range it has by Jadpo.
     serving: Cell<bool>,
     registry: RefCell<Registry>,
     /// The ports of the registration server and of Matter, the same each
@@ -361,7 +379,7 @@ async fn run(config: &Config, lasting: &Lasting, say: &impl Fn(Happened)) {
                 });
                 let started = Instant::now();
                 let why = on(port, &found, config, lasting, &mut kept, say).await;
-                config.mesh.lost();
+                config.lost();
                 lasting.serving.set(false);
                 lasting.now.is(State::Lost(why.clone()));
                 say(Happened::Lost(why));
@@ -476,7 +494,8 @@ async fn on(
         thread: &thread,
         mesh: &config.mesh,
         lasting,
-        own: config.own,
+        border: config.border.as_ref(),
+        given: RefCell::default(),
         advert: RefCell::default(),
         refused: Cell::new(0),
     };
@@ -517,8 +536,9 @@ struct On<'a, 'ot> {
     thread: &'a OpenThread<'ot>,
     mesh: &'a Mesh,
     lasting: &'a Lasting,
-    /// The number of Jadpo's own interface on this network.
-    own: Option<u32>,
+    border: Option<&'a Side>,
+    /// The address range it has by Jadpo, as its border router.
+    given: RefCell<Given>,
     advert: RefCell<Advert>,
     /// The datagrams OpenThread has refused.
     refused: Cell<u32>,
@@ -621,6 +641,7 @@ impl On<'_, '_> {
     async fn leave(&self) -> String {
         let _ = self.lasting.stopped.recv().await;
         self.advert.borrow_mut().withdraw(self.thread);
+        self.given.borrow_mut().withdraw(self.thread);
         // The rest runs on until the radio's own thread ends it.
         future::pending().await
     }
@@ -638,14 +659,17 @@ impl On<'_, '_> {
     /// network that its devices register here.
     fn serve(&self) {
         let mesh_local = self.thread.mesh_local_prefix();
-        let mut others = Vec::new();
-        let _ = self.thread.netdata_get_on_mesh_prefixes(|prefix| {
-            others.extend(prefix.filter(|prefix| prefix.on_mesh).map(|on| on.prefix));
+        let mut there = Vec::new();
+        let _ = self.thread.netdata_get_on_mesh_prefixes(|one| {
+            there.extend(one);
             Ok(())
         });
+        self.route(&there);
+        let others = there.iter().filter(|one| one.on_mesh);
+        let others: Vec<_> = others.map(|one| one.prefix).collect();
         // Read each time, since an interface may come later. While they
         // can't be, nothing announced is trusted not to be one's.
-        let prefixes = match networks(self.own) {
+        let prefixes = match networks(self.border.map(Side::index)) {
             Ok(machine) => Prefixes::new(mesh_local, &others, &machine),
             Err(_) => Prefixes::new(mesh_local, &[], &[]),
         };
@@ -665,7 +689,29 @@ impl On<'_, '_> {
             Some(own) => advert.keep(self.thread, own, self.lasting.registering),
             None => advert.withdraw(self.thread),
         }
-        self.lasting.serving.set(advert.is_said());
+        let given = self.given.borrow().is_said();
+        self.lasting.serving.set(advert.is_said() || given);
+    }
+
+    /// As the network's border router, gives it an address range if `there`
+    /// is none, and says which to route to it. One that another border
+    /// router gives is left to that one: Jadpo passes nothing on yet, so a
+    /// route to it through Jadpo would lead nowhere.
+    fn route(&self, there: &[OtBorderRouterConfig]) {
+        let Some(border) = self.border else {
+            return;
+        };
+        let id = self.thread.net_status().ext_pan_id;
+        let (Some(id), false) = (id, self.lasting.stopped.is_closed()) else {
+            return;
+        };
+        let network = announce::Ranges::of(id.to_be_bytes());
+        let mut given = self.given.borrow_mut();
+        match given.keep(self.thread, network.route, there) {
+            Whose::Ours => border.ours(network),
+            Whose::Anothers => border.anothers(),
+            Whose::Nobodys => border.lost(),
+        }
     }
 
     /// Says each change of role, has a child become a router, and keeps up
@@ -678,7 +724,12 @@ impl On<'_, '_> {
             let role = self.role();
             match role {
                 Some(_) => self.serve(),
-                None => self.mesh.lost(),
+                None => {
+                    self.mesh.lost();
+                    if let Some(border) = self.border {
+                        border.lost();
+                    }
+                }
             }
             self.lasting.now.change(|now| {
                 now.state = role.map_or(State::Joining, State::Joined);

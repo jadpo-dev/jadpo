@@ -1,19 +1,44 @@
-//! The network interface Jadpo routes a Thread network through as its
-//! border router (area 11, "Jadpo as a border router"; chunk MT16), and
-//! what the machine must give for one: Linux, two of its permissions and a
-//! TUN device.
+//! Jadpo as its Thread network's border router (area 11, "Jadpo as a border
+//! router"): a network interface of its own (chunk MT16), and what is
+//! announced of the network on the home's (chunk MT17).
 //!
-//! [`open`] checks each, and names every one lacking with its fix. The
-//! interface it brings up is closed: it has no address and no route, so
-//! the machine sends nothing into it, and nothing is read from it or
-//! written to it. It lasts as long as the [`Interface`]: the kernel removes
-//! it, with whatever addresses and routes it has, once its device is
-//! closed, as it is when the process ends however it ends.
+//! [`open`] checks what the machine must give for one, Linux, two of its
+//! permissions and a TUN device, and names every one lacking with its fix.
+//! The interface it brings up is closed: nothing is read from it or written
+//! to it. It lasts as long as the [`Interface`]: the kernel removes it, with
+//! whatever addresses it has, once its device is closed, as it is when the
+//! process ends however it ends.
+//!
+//! [`BorderRouter::start`] then announces the network, once the radio's
+//! thread says what it is ([`Side`]), on the home's:
+//!
+//! - [`nd`] reads and writes the messages, [`announce`] says which and
+//!   when, and `links` which of the machine's networks is the home's;
+//! - `run`, on Linux, is the thread with the sockets, and `netlink` asks
+//!   the kernel for the addresses;
+//! - Jadpo's own interface holds one address of the Thread network's while
+//!   it is announced, and no route: what is sent to that one is answered,
+//!   and nothing yet goes on to its devices.
 
+pub mod announce;
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only Linux has an interface to choose for")
+)]
+mod links;
+pub mod nd;
 #[cfg(target_os = "linux")]
 mod netlink;
 #[cfg(target_os = "linux")]
+mod run;
+#[cfg(target_os = "linux")]
 mod tun;
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use announce::Ranges;
+pub use links::Links;
+use nd::Prefix;
 
 use jadpo_std::matter::{
     BORDER_ROUTER_CAPABILITIES as CAPABILITIES, BORDER_ROUTER_DEVICE as DEVICE,
@@ -145,6 +170,16 @@ impl Interface {
     }
 }
 
+/// Has the programs this process starts get none of the permissions it was
+/// given, which it keeps itself. Linux holds what is passed on for each
+/// thread, and a thread has what the one that started it had: so a server
+/// calls this first, before it has any other.
+pub fn keep_permissions() -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    rustix::thread::clear_ambient_capability_set()?;
+    Ok(())
+}
+
 /// Brings up an interface: `Err` everything it lacks.
 #[cfg(target_os = "linux")]
 pub fn open() -> Result<Interface, Vec<Missing>> {
@@ -219,6 +254,250 @@ pub fn open() -> Result<Interface, Vec<Missing>> {
     Err(vec![Missing::Linux])
 }
 
+/// The Thread network, as the radio's thread tells its border router of it.
+#[derive(Clone, Debug)]
+pub struct Side(Arc<Shared>);
+
+#[derive(Debug)]
+struct Shared {
+    /// The number of Jadpo's own interface on it.
+    index: u32,
+    known: Mutex<Known>,
+    changed: (async_channel::Sender<()>, async_channel::Receiver<()>),
+}
+
+/// What is known of the network.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Known {
+    /// The radio is on none, or no longer.
+    #[default]
+    Lost,
+    /// It is on one whose range another border router gives, and routes to.
+    Anothers,
+    /// It is on one whose range Jadpo gives.
+    Ours(Ranges),
+}
+
+impl Side {
+    /// Of the border router whose own interface's number is `index`.
+    pub fn new(index: u32) -> Side {
+        Side(Arc::new(Shared {
+            index,
+            known: Mutex::default(),
+            changed: async_channel::bounded(1),
+        }))
+    }
+
+    /// The number of Jadpo's own interface on the network.
+    pub fn index(&self) -> u32 {
+        self.0.index
+    }
+
+    /// The network to announce, while the radio is on it.
+    pub fn network(&self) -> Option<Ranges> {
+        match self.known() {
+            Known::Ours(network) => Some(network),
+            Known::Anothers | Known::Lost => None,
+        }
+    }
+
+    /// The radio is on a network whose range is Jadpo's to announce.
+    pub fn ours(&self, network: Ranges) {
+        self.say(Known::Ours(network));
+    }
+
+    /// The radio is on a network whose range another border router gives.
+    pub fn anothers(&self) {
+        self.say(Known::Anothers);
+    }
+
+    /// The radio is on no network, for now at least.
+    pub fn lost(&self) {
+        self.say(Known::Lost);
+    }
+
+    fn say(&self, known: Known) {
+        let mut now = self.0.known.lock().unwrap_or_else(PoisonError::into_inner);
+        if *now != known {
+            *now = known;
+            // Full, it will be looked at as it is.
+            let _ = self.0.changed.0.try_send(());
+        }
+    }
+
+    fn known(&self) -> Known {
+        *self.0.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What a border router does on the home's network now.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Doing {
+    /// Nothing: the radio is on no network.
+    #[default]
+    Idle,
+    /// Nothing: another border router gives the radio's network its range,
+    /// and routes to it.
+    Anothers,
+    /// Looking for the home's network, or, once it is on one, asking the
+    /// routers there what they are.
+    Looking { interface: Option<String> },
+    /// Announcing a route to the Thread network, and an address range for
+    /// the home's where no router there gives it one.
+    Announcing {
+        interface: String,
+        route: Prefix,
+        range: Option<Prefix>,
+    },
+    /// Nothing, for a reason that needs something done.
+    Waiting(Waiting),
+}
+
+/// Why there is nothing announced that should be.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Waiting {
+    /// No interface is up with IPv6 on.
+    Down,
+    /// The one `interface:` names isn't.
+    Named(String),
+    /// Several are, and nothing says which is the home's.
+    Several(Vec<String>),
+    /// Another program on this machine is a router of the home's network.
+    Elsewhere { interface: String, route: Prefix },
+    /// The system refused what it takes, for the reason it gave.
+    Failed(String),
+}
+
+impl Waiting {
+    /// What was found.
+    pub fn found(&self) -> String {
+        match self {
+            Waiting::Down => {
+                "no network interface of this machine is up with IPv6 on, so there is nowhere to announce the Thread network".to_string()
+            }
+            Waiting::Named(name) => {
+                format!("`{name}`, which `interface:` names, isn't up with IPv6 on")
+            }
+            Waiting::Several(names) => format!(
+                "this machine is on several networks ({}), and has no default route to say which is the home's",
+                names.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ")
+            ),
+            Waiting::Elsewhere { interface, .. } => format!(
+                "another program on this machine makes it a router on `{interface}`, which what Jadpo announces would undo"
+            ),
+            Waiting::Failed(why) => {
+                format!("the system refused what announcing the Thread network takes: {why}")
+            }
+        }
+    }
+
+    /// What to do about it, as an order.
+    pub fn fix(&self) -> String {
+        match self {
+            Waiting::Down | Waiting::Named(_) => {
+                "Check with `ip -6 address` that the interface is up and has an address that starts with `fe80`".to_string()
+            }
+            Waiting::Several(_) => {
+                "Name the home's with `interface:` in the Matter connection".to_string()
+            }
+            Waiting::Elsewhere { route, .. } => {
+                format!("Have that program announce a route to `{route}` too")
+            }
+            Waiting::Failed(_) => {
+                "Look for what confines the server, such as a seccomp or SELinux policy".to_string()
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Waiting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}. {}", self.found(), self.fix())
+    }
+}
+
+/// Jadpo as its Thread network's border router, on a thread of its own,
+/// until it is stopped or dropped.
+#[derive(Debug)]
+pub struct BorderRouter {
+    /// Its own interface's name.
+    interface: String,
+    side: Side,
+    doing: Arc<Mutex<Doing>>,
+    stop: async_channel::Sender<()>,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl BorderRouter {
+    /// Announces the network behind `interface`, once there is one, on the
+    /// machine's own that `links` chooses, telling `say` each time what it
+    /// does changes, but at most every ten seconds.
+    #[cfg(target_os = "linux")]
+    pub fn start(
+        interface: Interface,
+        links: Links,
+        say: impl Fn(Doing) + Send + 'static,
+    ) -> std::io::Result<BorderRouter> {
+        let name = interface.name.clone();
+        let side = Side::new(interface.index);
+        let doing = Arc::default();
+        let (stop, stopped) = async_channel::bounded(1);
+        let work = run::Work::new(interface, links, side.clone(), Arc::clone(&doing))?;
+        let thread = std::thread::Builder::new()
+            .name("jadpo-border".to_string())
+            .spawn(move || run::run(work, &stopped, &say))?;
+        Ok(BorderRouter {
+            interface: name,
+            side,
+            doing,
+            stop,
+            thread: Mutex::new(Some(thread)),
+        })
+    }
+
+    /// Announces nothing: only Linux has the [`Interface`] it takes.
+    #[cfg(not(target_os = "linux"))]
+    pub fn start(
+        _interface: Interface,
+        _links: Links,
+        _say: impl Fn(Doing) + Send + 'static,
+    ) -> std::io::Result<BorderRouter> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    /// The name of Jadpo's own interface.
+    pub fn interface(&self) -> &str {
+        &self.interface
+    }
+
+    /// What the radio's thread tells it through.
+    pub fn side(&self) -> Side {
+        self.side.clone()
+    }
+
+    /// What it does now.
+    pub fn doing(&self) -> Doing {
+        let doing = self.doing.lock().unwrap_or_else(PoisonError::into_inner);
+        doing.clone()
+    }
+
+    /// Takes back what it announced, and stops, its interface gone: a fifth
+    /// of a second.
+    pub fn stop(&self) {
+        self.stop.close();
+        let mut thread = self.thread.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(thread) = thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for BorderRouter {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +530,26 @@ mod tests {
             Missing::Capability("CAP_NET_RAW").to_string(),
             "the server runs without Linux's `CAP_NET_RAW` permission. Add `AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW` to its systemd unit, or start its container as root with `--cap-add NET_RAW`"
         );
+    }
+
+    #[test]
+    fn each_reason_for_waiting_names_its_fix() {
+        let route = Ranges::of([1; 8]).route;
+        let interface = "eth0".to_string();
+        let names = vec!["eth0".to_string(), "wlan0".to_string()];
+        for waiting in [
+            Waiting::Down,
+            Waiting::Named(interface.clone()),
+            Waiting::Several(names),
+            Waiting::Elsewhere { interface, route },
+            Waiting::Failed("Resource busy".to_string()),
+        ] {
+            let (found, fix) = (waiting.found(), waiting.fix());
+            assert!(!found.starts_with(char::is_uppercase), "{found}");
+            assert!(fix.starts_with(char::is_uppercase), "{fix}");
+            assert!(!found.ends_with('.') && !fix.ends_with('.'));
+            assert_eq!(waiting.to_string(), format!("{found}. {fix}"));
+        }
     }
 
     #[cfg(not(target_os = "linux"))]

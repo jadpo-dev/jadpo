@@ -1685,6 +1685,18 @@ impl<'p> Work<'p> {
                     Radio::Stopped { message } => {
                         ("matter.radio_stopped", json!({ "message": message }))
                     }
+                    Radio::Announced {
+                        interface,
+                        route,
+                        range,
+                    } => (
+                        "matter.border_router_announced",
+                        json!({ "interface": interface, "route": route, "range": range }),
+                    ),
+                    Radio::Unannounced { message } => (
+                        "matter.border_router_unannounced",
+                        json!({ "message": message }),
+                    ),
                 };
                 self.log(event, fields);
                 crate::fabric::heard_now(self.host());

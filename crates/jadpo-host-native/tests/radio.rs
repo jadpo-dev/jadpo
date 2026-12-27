@@ -199,7 +199,7 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
         device: own.path().to_path_buf(),
         dataset: Zeroizing::new(bytes(&made)),
         mesh: mesh.clone(),
-        own: None,
+        border: None,
     };
     let radio = Radio::start(config, move |happened| {
         let _ = say.send(happened);

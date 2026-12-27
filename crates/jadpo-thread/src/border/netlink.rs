@@ -1,5 +1,8 @@
-//! What Linux's netlink is asked of the interface: the settings that keep
-//! it closed, then that it is up.
+//! What Linux's netlink is asked of an interface: of Jadpo's own, the
+//! settings that keep it closed, then that it is up; and an address given
+//! to it, or to the one on the home's network, and taken back.
+
+use std::net::Ipv6Addr;
 
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
@@ -10,11 +13,16 @@ use rustix::net::{
 /// Thread's largest packet, IPv6's smallest (RFC 4944).
 const MTU: u32 = 1280;
 
-/// Numbers of Linux's `rtnetlink.h`, `if_link.h` and `netlink.h`.
+/// Numbers of Linux's `rtnetlink.h`, `if_link.h`, `if_addr.h` and
+/// `netlink.h`.
 const RTM_NEWLINK: u16 = 16;
+const RTM_NEWADDR: u16 = 20;
+const RTM_DELADDR: u16 = 21;
 const NLMSG_ERROR: u16 = 2;
 const NLM_F_REQUEST: u16 = 1;
 const NLM_F_ACK: u16 = 4;
+const NLM_F_REPLACE: u16 = 0x100;
+const NLM_F_CREATE: u16 = 0x400;
 const NLA_F_NESTED: u16 = 1 << 15;
 const IFLA_MTU: u16 = 4;
 const IFLA_AF_SPEC: u16 = 26;
@@ -22,6 +30,9 @@ const AF_INET6: u16 = 10;
 const IFLA_INET6_ADDR_GEN_MODE: u16 = 8;
 const IN6_ADDR_GEN_MODE_NONE: u8 = 1;
 const IFF_UP: u32 = 1;
+const IFA_ADDRESS: u16 = 1;
+const IFA_LOCAL: u16 = 2;
+const IFA_CACHEINFO: u16 = 6;
 
 /// A socket the kernel is asked through.
 pub(super) fn socket() -> rustix::io::Result<OwnedFd> {
@@ -39,19 +50,61 @@ pub(super) fn bring_up(socket: &OwnedFd, name: &str) -> rustix::io::Result<u32> 
     let no_address = attribute(AF_INET6 | NLA_F_NESTED, &no_address);
     let mut settings = attribute(IFLA_MTU, &MTU.to_ne_bytes());
     settings.extend(attribute(IFLA_AF_SPEC | NLA_F_NESTED, &no_address));
-    for (number, message) in [
-        (1, link(index, 0, &settings)),
-        (2, link(index, IFF_UP, &[])),
-    ] {
-        let message = request(RTM_NEWLINK, number, &message);
-        send(socket, &message, SendFlags::empty())?;
-        // The kernel answers before `send` returns, so nothing is waited
-        // for.
-        let mut room = [0; 512];
-        let (length, _) = recv(socket, &mut room, RecvFlags::DONTWAIT)?;
-        answer(room.get(..length).unwrap_or_default(), number)?;
-    }
+    ask(socket, RTM_NEWLINK, 0, &link(index, 0, &settings))?;
+    ask(socket, RTM_NEWLINK, 0, &link(index, IFF_UP, &[]))?;
     Ok(index)
+}
+
+/// Has the interface `index` hold `address`, on a network whose length is
+/// `length` bits, or hold it for longer: used for new connections for
+/// `preferred` seconds, and gone after `valid`, whether or not this process
+/// lives.
+pub(super) fn keep(
+    socket: &OwnedFd,
+    index: u32,
+    (address, length): (Ipv6Addr, u8),
+    (preferred, valid): (u32, u32),
+) -> rustix::io::Result<()> {
+    // Then when it was made and changed, which the kernel says itself.
+    let lasts = [preferred, valid, 0, 0].map(u32::to_ne_bytes).concat();
+    let mut message = at(index, address, length);
+    message.extend(attribute(IFA_CACHEINFO, &lasts));
+    ask(socket, RTM_NEWADDR, NLM_F_CREATE | NLM_F_REPLACE, &message)
+}
+
+/// Takes `address` from the interface `index`.
+pub(super) fn remove(
+    socket: &OwnedFd,
+    index: u32,
+    (address, length): (Ipv6Addr, u8),
+) -> rustix::io::Result<()> {
+    ask(socket, RTM_DELADDR, 0, &at(index, address, length))
+}
+
+/// Asks the kernel something, and hears whether it did it.
+fn ask(socket: &OwnedFd, kind: u16, flags: u16, body: &[u8]) -> rustix::io::Result<()> {
+    // One is asked at a time, so any number tells its answer from none.
+    const NUMBER: u32 = 1;
+    send(
+        socket,
+        &request(kind, flags, NUMBER, body),
+        SendFlags::empty(),
+    )?;
+    // The kernel answers before `send` returns, so nothing is waited for.
+    let mut room = [0; 512];
+    let (length, _) = recv(socket, &mut room, RecvFlags::DONTWAIT)?;
+    answer(room.get(..length).unwrap_or_default(), NUMBER)
+}
+
+/// An `ifaddrmsg` about `address` on the interface `index`.
+fn at(index: u32, address: Ipv6Addr, length: u8) -> Vec<u8> {
+    let [family, _] = AF_INET6.to_le_bytes();
+    let mut out = vec![family, length, 0, 0];
+    out.extend(index.to_ne_bytes());
+    for kind in [IFA_LOCAL, IFA_ADDRESS] {
+        out.extend(attribute(kind, &address.octets()));
+    }
+    out
 }
 
 /// An `ifinfomsg` that turns `flags` on for the interface `index`, and what
@@ -76,12 +129,12 @@ fn attribute(kind: u16, value: &[u8]) -> Vec<u8> {
 }
 
 /// A message asking to be answered whether it worked.
-fn request(kind: u16, number: u32, body: &[u8]) -> Vec<u8> {
+fn request(kind: u16, flags: u16, number: u32, body: &[u8]) -> Vec<u8> {
     let length = u32::try_from(16 + body.len()).unwrap_or(16);
     let mut out = Vec::new();
     out.extend(length.to_ne_bytes());
     out.extend(kind.to_ne_bytes());
-    out.extend((NLM_F_REQUEST | NLM_F_ACK).to_ne_bytes());
+    out.extend((NLM_F_REQUEST | NLM_F_ACK | flags).to_ne_bytes());
     out.extend(number.to_ne_bytes());
     out.extend(0_u32.to_ne_bytes());
     out.extend(body);
@@ -115,10 +168,15 @@ mod tests {
         // One byte, its length said without the padding.
         let mode = attribute(IFLA_INET6_ADDR_GEN_MODE, &[1]);
         assert_eq!((mode.len(), &mode[..2]), (8, &5_u16.to_ne_bytes()[..]));
-        let message = request(RTM_NEWLINK, 7, &link(3, IFF_UP, &mtu));
+        let message = request(RTM_NEWLINK, 0, 7, &link(3, IFF_UP, &mtu));
         assert_eq!(message.len(), 16 + 16 + 8);
         assert_eq!(message[..4], 40_u32.to_ne_bytes());
         assert_eq!(message[20..24], 3_u32.to_ne_bytes());
+        // Two addresses, a header's and an attribute's length each more.
+        let address = at(3, "fd00::1".parse().unwrap(), 64);
+        assert_eq!(address.len(), 8 + 2 * 20);
+        assert_eq!((address[0], address[1]), (10, 64));
+        assert_eq!(address[4..8], 3_u32.to_ne_bytes());
     }
 
     #[test]
@@ -126,7 +184,7 @@ mod tests {
         let said = |error: i32, number: u32| {
             let mut body = error.to_ne_bytes().to_vec();
             body.extend([0; 16]);
-            let mut message = request(NLMSG_ERROR, number, &body);
+            let mut message = request(NLMSG_ERROR, 0, number, &body);
             message.truncate(36);
             message
         };

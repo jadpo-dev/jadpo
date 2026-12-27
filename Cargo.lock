@@ -3110,12 +3110,14 @@ dependencies = [
  "getrandom 0.4.3",
  "if-addrs 0.16.0",
  "jadpo-std",
+ "nix",
  "openthread",
  "p256",
  "rand_core 0.10.1",
  "rustix",
  "serde_json",
  "serial2",
+ "sha2",
  "zeroize",
 ]
 
