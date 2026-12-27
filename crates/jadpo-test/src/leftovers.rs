@@ -29,6 +29,10 @@ const LEFT_FOR: u64 = 7 * SPARE_FOR;
 /// seconds: far less than [`SPARE_FOR`].
 pub(crate) const STAMPED_FOR: u64 = 60 * 60;
 
+/// How many templates a sweep dates in one go: a few, since none can be
+/// copied until they all are.
+const STAMPED_AT_ONCE: usize = 32;
+
 /// How a template's comment starts, before when it was last used in seconds
 /// since 1970.
 const LAST_USED: &str = "a jadpo test template, last used ";
@@ -83,19 +87,21 @@ fn now() -> u64 {
 /// A server that refuses leaves it as it was.
 pub(crate) fn stamp(server: &Server, template: &str) {
     if server.outlives_the_process() {
-        let _ = server.admin(&format!(
-            "COMMENT ON DATABASE \"{template}\" IS '{LAST_USED}{}'",
-            now()
-        ));
+        let _ = server.admin(&stamped(template, now()));
     }
+}
+
+/// The statement saying that `template` was used at `at`.
+fn stamped(template: &str, at: u64) -> String {
+    format!("COMMENT ON DATABASE \"{template}\" IS '{LAST_USED}{at}'")
 }
 
 /// Starts [`sweep`] in the background, once per process, when the server
 /// outlives it.
 pub(crate) fn sweep_once(server: &Arc<Server>) {
-    static SWEPT: Once = Once::new();
+    static STARTED: Once = Once::new();
     if server.outlives_the_process() {
-        SWEPT.call_once(|| {
+        STARTED.call_once(|| {
             let server = Arc::clone(server);
             let _ = std::thread::Builder::new()
                 .name("jadpo-test-leftovers".into())
@@ -106,6 +112,8 @@ pub(crate) fn sweep_once(server: &Arc<Server>) {
 
 /// Drops the old databases runs left on `server` that nobody is connected
 /// to, unless another process is doing so. What can't be dropped is left.
+/// A server's own workers don't count: TimescaleDB can have one in a
+/// database, and stops it for the drop.
 pub fn sweep(server: &Server) {
     let Ok(runtime) = jadpo_host_native::Runtime::new() else {
         return;
@@ -128,19 +136,22 @@ pub fn sweep(server: &Server) {
             taken.as_deref(),
             Ok([row]) if matches!(row.as_slice(), [SqlValue::Bool(true)])
         ) {
+            let _ = turn.rollback().await;
             return;
         }
         let Ok(found) = turn
             .query(
                 "SELECT d.datname::text, coalesce(shobj_description(d.oid, 'pg_database'), '') \
                  FROM pg_database d WHERE starts_with(d.datname, 'jadpo_') \
-                 AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datid = d.oid)",
+                 AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datid = d.oid \
+                 AND coalesce(a.backend_type, 'client backend') = 'client backend')",
                 &[],
             )
             .await
         else {
             return;
         };
+        let mut undated = Vec::new();
         for row in found {
             let [SqlValue::Text(name), SqlValue::Text(comment)] = row.as_slice() else {
                 continue;
@@ -152,8 +163,14 @@ pub fn sweep(server: &Server) {
                 Verdict::Drop => {
                     let _ = server.admin(&format!("DROP DATABASE IF EXISTS \"{name}\""));
                 }
-                Verdict::Stamp => stamp(server, name),
+                Verdict::Stamp => undated.push(stamped(name, now())),
             }
+        }
+        // A server an older Jadpo used can have hundreds, and the others
+        // wait their turn meanwhile, so many go together; one dropped
+        // since leaves its few for the next sweep.
+        for batch in undated.chunks(STAMPED_AT_ONCE) {
+            let _ = server.admin(&batch.join(";\n"));
         }
         let _ = turn.rollback().await;
     });
