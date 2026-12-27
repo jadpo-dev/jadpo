@@ -1,11 +1,14 @@
 //! Finding devices through a Mac's own mDNS responder, Bonjour: what
-//! rs-matter asks for, browsed for and deposited as rs-matter's own glue
+//! rs-matter asks for, listed for and deposited as rs-matter's own glue
 //! does, but for two things. The addresses behind a device's host name,
 //! which the system may take seconds to look up, are looked up on threads
 //! of their own ([`Lookups`]), so a name nothing answers for never holds
 //! up the controller's; and a browse Bonjour refuses is tried again while
-//! its answer is waited for, and never ends finding devices.
+//! its answer is waited for, and never ends finding devices. And the
+//! network is asked beside it ([`asking`]), since a browse gives nothing
+//! for as long as a device that is gone comes first.
 
+use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, ToSocketAddrs};
@@ -20,9 +23,12 @@ use rs_matter::Matter;
 use rs_matter::error::{Error, ErrorCode};
 use rs_matter::transport::TransportHost;
 use rs_matter::transport::network::MatterLocalService;
-use rs_matter::transport::network::mdns::{DottedName, MdnsRemoteService};
-use rs_matter::utils::futures::select3;
+use rs_matter::transport::network::mdns::DottedName;
+use rs_matter::utils::futures::{select, select3};
 use rs_matter::utils::storage;
+
+use super::answer::Answer;
+use super::asking::{self, By, Choice, Given};
 
 /// How often Bonjour is asked for what it has found, while it is looked
 /// for.
@@ -117,86 +123,104 @@ impl Lookups {
 
 /// Answers for `matter`'s own services and finds the devices it asks for;
 /// ends only when Bonjour won't take a service or the threads that look
-/// names up don't start. The virtual devices of the tests answer through
-/// it too.
-pub async fn run(matter: &Matter<'_>) -> Result<(), Error> {
+/// names up don't start. The network is asked on the interface `only`
+/// names, else on every eligible one. The virtual devices of the tests
+/// answer through it too.
+pub async fn run(matter: &Matter<'_>, only: Option<&str>) -> Result<(), Error> {
     let lookups = Lookups::start().map_err(|_| ErrorCode::StdIoError)?;
     let devices = Lookups::start().map_err(|_| ErrorCode::StdIoError)?;
     let mut services = HashMap::new();
     let mut respond = core::pin::pin!(respond(matter, &mut services));
-    let mut resolve = core::pin::pin!(resolve(matter, &lookups));
-    let mut browse = core::pin::pin!(browse(matter, &devices));
+    let mut resolve = core::pin::pin!(resolve(matter, &lookups, only));
+    let mut browse = core::pin::pin!(browse(matter, &devices, only));
     match select3(&mut respond, &mut resolve, &mut browse).await {
         rs_matter::utils::futures::Either3::First(ended) => ended,
         _ => Ok(()),
     }
 }
 
-/// Finds each paired device asked for by its instance's name.
-async fn resolve(node: &dyn TransportHost, lookups: &Lookups) {
+/// Finds each device asked for by its instance's name, a paired one's or
+/// that of one found to pair: by asking the network for it, and in what
+/// Bonjour lists.
+async fn resolve(node: &dyn TransportHost, lookups: &Lookups, only: Option<&str>) {
     let responder = node.transport().mdns_responder();
+    let mut given = Given::default();
     loop {
         let service = responder.wait_resolve_request().await;
         let mut name: storage::String<128> = storage::String::new();
         service.instance_name(&mut name);
         let label = name.split('.').next().unwrap_or("").to_string();
-        lookups
-            .browse(
-                service.service_type(),
-                || node.transport().mdns_resolve_in_flight(),
-                |found| found.name == label,
-                |found, ips| {
-                    let txt = texts(found);
-                    node.transport().try_deposit_mdns_resolve(
-                        &MdnsRemoteService {
-                            instance_name: DottedName(name.as_str()),
-                            port: Some(found.port),
-                            addrs: ips.iter().copied(),
-                            txt: txt.iter().copied(),
-                            scope_id: scope(found, ips),
-                        },
-                        &[],
-                    );
-                },
-            )
-            .await;
+        let choice = RefCell::new(Choice::new(Instant::now(), given.last(&name)));
+        let gave = RefCell::new(None);
+        // What there is to give is given as often as Bonjour is asked.
+        let wanted = || {
+            if let Some((by, answer)) = choice.borrow().due(Instant::now()) {
+                answer.give(|answer| node.transport().try_deposit_mdns_resolve(answer, &[]));
+                *gave.borrow_mut() = Some((*by, answer.clone()));
+                return false;
+            }
+            node.transport().mdns_resolve_in_flight()
+        };
+        let question = asking::question(&name, asking::ALL);
+        let mut asked = core::pin::pin!(asking::ask(&question, only, |from, answer| {
+            if service.matches_instance(&DottedName(&answer.name)) {
+                choice.borrow_mut().hear(By::Responder(from), answer);
+            }
+        }));
+        let mut listed = core::pin::pin!(lookups.browse(
+            service.service_type(),
+            wanted,
+            |found| found.name == label,
+            |found, ips| {
+                let answer = answer(&name, found, ips);
+                choice.borrow_mut().hear(By::Bonjour, answer);
+            },
+        ));
+        select(&mut listed, &mut asked).await;
+        if let Some((by, answer)) = gave.take() {
+            given.gave(&name, by, answer);
+        }
     }
 }
 
-/// Finds the devices ready to be paired. Bonjour browses for every one of
-/// them, and the deposit applies the filter asked for.
-async fn browse(node: &dyn TransportHost, lookups: &Lookups) {
+/// Finds the devices ready to be paired. The network is asked for those of
+/// the kind wanted and Bonjour browses for every one of them; the deposit
+/// applies the filter asked for.
+async fn browse(node: &dyn TransportHost, lookups: &Lookups, only: Option<&str>) {
     let responder = node.transport().mdns_responder();
     loop {
         let query = responder.wait_browse_request().await;
-        lookups
-            .browse(
-                query.base_service_type(),
-                || node.transport().mdns_browse_in_flight(),
-                |_| true,
-                |found, ips| {
-                    let txt = texts(found);
-                    node.transport()
-                        .try_deposit_mdns_browse(&MdnsRemoteService {
-                            instance_name: DottedName(found.name.as_str()),
-                            port: Some(found.port),
-                            addrs: ips.iter().copied(),
-                            txt: txt.iter().copied(),
-                            scope_id: scope(found, ips),
-                        });
-                },
-            )
-            .await;
+        let mut of: storage::String<64> = storage::String::new();
+        query.service_type(&mut of, true);
+        let deposit = |answer: &Answer| {
+            answer.give(|answer| node.transport().try_deposit_mdns_browse(answer));
+        };
+        let question = asking::question(&of, asking::INSTANCES);
+        let mut asked = core::pin::pin!(asking::ask(&question, only, |_, answer| deposit(&answer)));
+        let mut listed = core::pin::pin!(lookups.browse(
+            query.base_service_type(),
+            || node.transport().mdns_browse_in_flight(),
+            |_| true,
+            |found, ips| deposit(&answer(&found.name, found, ips)),
+        ));
+        select(&mut listed, &mut asked).await;
     }
 }
 
-fn texts(found: &Service) -> Vec<(&str, &str)> {
-    found
-        .txt_record
-        .iter()
-        .flatten()
-        .map(|(key, value)| (key.as_str(), value.as_str()))
-        .collect()
+/// What Bonjour found, at `ips`, as the instance `name`.
+fn answer(name: &str, found: &Service, ips: &[IpAddr]) -> Answer {
+    Answer {
+        name: name.to_string(),
+        port: found.port,
+        addrs: ips.to_vec(),
+        texts: found
+            .txt_record
+            .iter()
+            .flatten()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+        scope: scope(found, ips),
+    }
 }
 
 /// The interface a link-local address of `found` is on, `0` when it has

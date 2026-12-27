@@ -9,5 +9,7 @@ mod border_router;
 mod controller;
 mod dcl;
 mod fabric;
+#[cfg(target_os = "macos")]
+mod finding;
 mod hostile;
 mod reports;

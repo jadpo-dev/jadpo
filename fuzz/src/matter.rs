@@ -19,6 +19,10 @@
 //! names a discriminator of twelve bits or nothing, and what comes over a
 //! connection makes messages no longer than Matter's, or ends it.
 //!
+//! And what anything on the network may answer when it is asked where a
+//! device is: an answer that reads names a port and somewhere a device can
+//! be, and gives no more than is taken of one.
+//!
 //! And the Thread dataset someone pastes into a setting (area 11, "Thread
 //! networks"): one that reads is what was pasted, byte for byte, within a
 //! dataset's bounds, each part once; one that doesn't is refused in words
@@ -59,7 +63,8 @@ const NEARBY: u8 = 6;
 const DATASET: u8 = 7;
 const SESSION: u8 = 8;
 const FOUND: u8 = 9;
-const MODES: u8 = 10;
+const PLACE: u8 = 10;
+const MODES: u8 = 11;
 
 /// How deep a value read may nest.
 const DEEPEST: usize = 16;
@@ -246,6 +251,16 @@ pub fn run(data: &[u8]) {
             session(&pieces);
         }
         FOUND => found(&pieces),
+        PLACE => {
+            for piece in &pieces {
+                if let Some(found) = controller::Answer::read(piece, 1) {
+                    assert!(found.port != 0);
+                    assert!((1..=controller::ADDRESSES).contains(&found.addrs.len()));
+                    assert!(found.addrs.iter().all(|ip| !ip.is_loopback()));
+                    assert!(found.texts.len() <= controller::TEXTS);
+                }
+            }
+        }
         _ => {
             for piece in &pieces {
                 value(piece);
@@ -688,6 +703,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
         pieces.extend(frames);
         out.push(input(NEARBY, &pieces));
     }
+    out.push(input(PLACE, &[answer()]));
     // The same network on every run, of no network there is.
     let made = thread::generate(&|bytes| {
         for (at, byte) in bytes.iter_mut().enumerate() {
@@ -784,6 +800,28 @@ fn answers_to_the_search() -> Vec<Vec<u8>> {
             (HOST, 28, [&[0xfe, 0x80][..], &[0; 13], &[1]].concat()),
         ]),
     ]
+}
+
+/// What a device answers when it is asked for by its name: its port, its
+/// settings and an address in each family, the names whole.
+fn answer() -> Vec<u8> {
+    const NAME: &[u8] = b"\x210000000000000001-0000000000000002\x07_matter\x04_tcp\x05local\0";
+    const HOST: &[u8] = b"\x04plug\x05local\0";
+    let records: [(&[u8], u8, Vec<u8>); 4] = [
+        (NAME, 33, [&[0, 0, 0, 0, 0x15, 0xA4], HOST].concat()),
+        (NAME, 16, b"\x07SII=500\x07SAI=300\x03T=1".to_vec()),
+        (HOST, 28, [&[0xFE, 0x80][..], &[0; 13], &[7]].concat()),
+        (HOST, 1, vec![192, 0, 2, 7]),
+    ];
+    let mut out = vec![0, 0, 0x84, 0, 0, 0, 0, 4, 0, 0, 0, 0];
+    for (name, kind, data) in records {
+        out.extend(name);
+        out.extend([0, kind, 0, 1, 0, 0, 0, 10, 0]);
+        out.push(u8::try_from(data.len()).expect("a short record"));
+        out.extend(data);
+    }
+    assert!(controller::Answer::read(&out, 1).is_some(), "it reads");
+    out
 }
 
 fn input(mode: u8, pieces: &[Vec<u8>]) -> Vec<u8> {

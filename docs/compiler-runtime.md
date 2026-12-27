@@ -7416,7 +7416,14 @@ over it, asks what network the device needs, and gives it the credentials
 one by its extended PAN ID. A device that joined and is found only at addresses
 this machine has no route to fails saying so. On Linux `mdns::Mdns::run` runs
 one of rs-matter's responders on each eligible interface, a question going out
-on all of them.
+on all of them. On a Mac `mdns::bonjour` browses with the system's Bonjour,
+which lists devices that are gone and takes up to five seconds over each before
+the next, so `mdns::asking` asks the network beside it on each eligible
+interface, for a device by its name or for those ready to pair, from a port of
+its own that the answers come back to (RFC 6762, section 6.7). The first answer
+to a search is taken, one of Bonjour's only after half a second; the next search
+for the same device prefers an answer other than the last, so a wrong one costs
+a try.
 
 **A border router's dataset** (area 11, "Through a border router on your
 network"). `jadpo thread dataset fetch` (`jadpo_cli::thread`) is
