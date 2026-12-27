@@ -377,7 +377,7 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # `jadpo test` (Phase 2) and are exported to build/spec-corpus/
         # (docs/compiler-runtime.md §2.7). It checks the topic IDs, a page
         # per rule and every link, and builds the docs bundle into
-        # build/docs-bundle/, which CI keeps on main (docs/documentation.md).
+        # build/docs-bundle/ (docs/documentation.md).
         Step('language specification and jadpo test over the spec corpus', 'docs',
              [python, 'tools/docs/language_docs.py', '--check', '--export-corpus', '--bundle', 'build/docs-bundle'], jadpo=True,
              postgres=full, env=no_postgres, show='skipped:'),
