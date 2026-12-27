@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use jadpo_matter::controller::{Refusal, Step};
 use jadpo_matter::{
-    Code, Config, Controller, DeviceReport, Discriminator, Happening, PairRequest, Removal,
-    TrustStore, new_fabric,
+    Bluetooth, Code, Config, Controller, DeviceReport, Discriminator, Happening, PairRequest,
+    Removal, TrustStore, Wifi, new_fabric,
 };
 use serde_json::Value;
 
@@ -40,7 +40,7 @@ impl Device {
     }
 
     /// A device of `kind` advertising `discriminator`, another's.
-    fn start_at(kind: &str, discriminator: u16, extra: &[&str]) -> Device {
+    pub(crate) fn start_at(kind: &str, discriminator: u16, extra: &[&str]) -> Device {
         let short = hold(Some(usize::from(discriminator >> 8)));
         Device::spawn(kind, discriminator, short, extra)
     }
@@ -108,6 +108,27 @@ impl Device {
         }
     }
 
+    /// The next line it prints with `name` in it, or `None` after `within`.
+    pub(crate) fn said(&self, name: &str, within: Duration) -> Option<Value> {
+        let deadline = Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) if !line[name].is_null() => return Some(line[name].clone()),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+
+    /// Where a device started with `--bluetooth rig` is found.
+    pub(crate) fn bluetooth(&self) -> std::net::SocketAddr {
+        self.ready["bluetooth"]
+            .as_str()
+            .and_then(|at| at.parse().ok())
+            .expect("its Bluetooth's address")
+    }
+
     /// Its pairing code, read as `Matter.SetupCode` is.
     pub(crate) fn code(&self) -> Code {
         let text = self.ready["manual_code"].as_str().expect("a manual code");
@@ -121,7 +142,14 @@ impl Device {
         Code::new(parts.passcode, discriminator)
     }
 
-    fn discriminator(&self) -> u16 {
+    /// A code that finds it, and whose passcode isn't its own.
+    pub(crate) fn wrong_code(&self) -> Code {
+        let passcode =
+            u32::try_from(self.ready["passcode"].as_u64().expect("its passcode")).expect("27 bits");
+        Code::new(passcode + 1, self.code().discriminator())
+    }
+
+    pub(crate) fn discriminator(&self) -> u16 {
         u16::try_from(
             self.ready["discriminator"]
                 .as_u64()
@@ -233,6 +261,16 @@ fn examples_dir() -> std::path::PathBuf {
 }
 
 pub(crate) fn controller(test_devices: bool) -> Controller {
+    controller_over(test_devices, None, Bluetooth::System)
+}
+
+/// A controller that gives devices out of their box `wifi`, and finds them
+/// over `bluetooth`.
+pub(crate) fn controller_over(
+    test_devices: bool,
+    wifi: Option<Wifi>,
+    bluetooth: Bluetooth,
+) -> Controller {
     let (fabric, _root) =
         new_fabric(TEST_VENDOR, jadpo_matter::controller::now_unix()).expect("a fabric");
     Controller::start(Config {
@@ -240,6 +278,8 @@ pub(crate) fn controller(test_devices: bool) -> Controller {
         label: "Jadpo tests".to_string(),
         interface: None,
         test_devices,
+        wifi,
+        bluetooth,
         trust: TrustStore::built_in().expect("the trust store"),
     })
     .expect("the controller starts")

@@ -340,8 +340,7 @@ p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 # encoding (`rs-matter-cert`: the Matter TLV form of the fabric's root,
 # intermediate and operational certificates, signed over their X.509
 # form) and its RustCrypto back end (`rs-matter-crypto`, over the `p256`
-# and `sha2` above); no OpenSSL or mbedTLS. Default features off, so no
-# Bluetooth (BlueZ) or D-Bus is linked.
+# and `sha2` above); no OpenSSL or mbedTLS.
 rs-matter-cert = { version = "=0.5.1", default-features = false, features = ["std", "log"] }
 rs-matter-crypto = { version = "=0.5.1", default-features = false, features = ["std", "rustcrypto", "log"] }
 rs-matter-tlv = { version = "=0.5.1", default-features = false, features = ["std", "log"] }
@@ -364,6 +363,22 @@ rs-matter-utils = { version = "=0.5.1", default-features = false, features = ["s
 # the one idle longest once its table is full, so the table is the largest
 # rs-matter offers: 64 sessions, where 16 is its default.
 rs-matter = { version = "=0.5.1", default-features = false, features = ["os", "rustcrypto", "log", "async-io", "max-sessions-64"] }
+# Bluetooth, for a device out of its box (jadpo-matter only, chunk MT8).
+# On Linux BlueZ is asked over D-Bus by rs-matter's own central, through
+# its `zbus` feature rather than its `bluer` one: `zbus` speaks D-Bus in
+# Rust, where `bluer` links the C libdbus, which a static build and a
+# machine without BlueZ would then need. Its version is the one rs-matter
+# takes, named here for the adapter Jadpo picks itself.
+zbus = { version = "=5.19.0", default-features = false, features = ["async-io"] }
+# On a Mac it is CoreBluetooth through btleplug (MIT, Apache-2.0 or
+# BSD-3-Clause), as rs-matter has no central there and Jadpo's own crates
+# hold no `unsafe`, which every call to CoreBluetooth needs. It runs on
+# Tokio. `corebluetooth` (MIT or Apache-2.0) answers one question btleplug
+# doesn't: whether this terminal has been allowed Bluetooth, without which
+# macOS would ask, or end the program. Neither is built for Linux, where
+# btleplug would link libdbus.
+btleplug = { version = "=0.13.7", default-features = false }
+corebluetooth = { version = "=0.2.1", default-features = false }
 # A Mac's own mDNS responder, which holds port 5353 there (jadpo-matter
 # only, on macOS only).
 astro-dnssd = "0.3.12"

@@ -3,6 +3,7 @@
 
 mod asking;
 mod attestation;
+mod bluetooth;
 mod controller;
 mod dcl;
 mod fabric;

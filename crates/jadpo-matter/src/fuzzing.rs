@@ -1,10 +1,13 @@
 //! What the fuzz target `matter` (`fuzz/src/matter.rs`) drives: a device's
-//! messages, read as the controller reads them, without a device.
+//! messages, read as the controller reads them, without a device; and what
+//! one nearby says over Bluetooth, carried as a pairing carries it.
 
 use rs_matter::im::{InvokeResp, ReportDataResp, WriteResp};
 use rs_matter::tlv::{FromTLV as _, TLVElement, TLVTag, TLVWrite, TlvError};
+use rs_matter::transport::network::MAX_RX_PACKET_SIZE;
 use rs_matter::utils::storage::WriteBuf;
 
+pub use crate::bluetooth::fuzzed::{advertised, nearby, nearby_frames};
 use crate::controller::{Answered, Reported, answers, subscriptions};
 use crate::device::Description;
 use crate::tlv::Tlv;
@@ -15,6 +18,9 @@ pub const VALUES: usize = answers::VALUES;
 pub const ATTRIBUTES: usize = answers::ATTRIBUTES;
 /// The most clusters of endpoints kept of one report.
 pub const CLUSTERS: usize = subscriptions::CLUSTERS;
+
+/// The longest message Bluetooth carries.
+pub const MESSAGE: usize = MAX_RX_PACKET_SIZE;
 
 /// What a report of these messages gives a device watched for `clusters`:
 /// the clusters, the fabrics it says it is leaving, and what it says it
