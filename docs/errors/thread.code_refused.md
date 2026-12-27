@@ -25,7 +25,8 @@ error: What was typed isn't a one-time code
 ```
 
 `(human)` at the end of the `next:` line tells your coding agent to stop
-and ask you, because only you see the code.
+and ask you which fix you want, because the choice is yours to make: only
+you see the code.
 
 ## How to fix it
 
@@ -35,8 +36,17 @@ and ask you, because only you see the code.
 jadpo thread dataset fetch home_thread_dataset
 ```
 
+The setting is written once the code typed is the one shown.
+
 **If the border router refused it**, check that its app shows the code you
-typed, not one from another border router, or ask it for a new one.
+typed, not one from another border router, or ask it for a new one. Then
+name the border router whose app shows it:
+
+```sh
+jadpo thread dataset fetch home_thread_dataset --border-router "Hall hub"
+```
+
+The code goes to that border router and no other.
 
 ## Related
 

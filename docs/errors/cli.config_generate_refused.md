@@ -91,6 +91,8 @@ one-time code:
 jadpo thread dataset fetch home_thread_dataset
 ```
 
+`.env.local` then holds the network's dataset as it is now.
+
 **If you want a key for somewhere else**, pipe it there:
 
 ```sh

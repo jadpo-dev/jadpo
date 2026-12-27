@@ -83,6 +83,10 @@ error: `jadpo thread dataset fetch` needs a terminal
   help: https://jadpo.dev/docs/errors/cli.thread_arguments
 ```
 
+`(human)` at the end of the `next:` line tells your coding agent to stop
+and ask you which fix you want, because the choice is yours to make: only
+you can type the code where nobody else reads it.
+
 ## How to fix it
 
 **If the setting is the wrong one**, name the one the connection's
@@ -92,8 +96,16 @@ error: `jadpo thread dataset fetch` needs a terminal
 jadpo thread dataset fetch home_thread_dataset
 ```
 
+The dataset is written to that setting, and new devices are given it.
+
 **If a coding agent ran it**, run it yourself in a terminal, with the
-border router's app at hand.
+border router's app at hand:
+
+```sh
+jadpo thread dataset fetch home_thread_dataset
+```
+
+You type the code at the prompt, and the agent never sees it.
 
 **If you want the dataset somewhere else**, pipe it there, leaving out
 `--json`:
@@ -101,6 +113,8 @@ border router's app at hand.
 ```sh
 jadpo thread dataset fetch home_thread_dataset --stdout | <your secret manager>
 ```
+
+The dataset goes straight into it, and `.env.local` isn't written.
 
 ## Related
 

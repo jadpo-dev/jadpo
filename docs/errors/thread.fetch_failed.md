@@ -24,7 +24,8 @@ error: `Hall hub` didn't answer
 ```
 
 `(human)` at the end of the `next:` line tells your coding agent to stop
-and ask you, because only you can ask the border router for a code.
+and ask you which fix you want, because the choice is yours to make: only
+you can ask the border router for a code.
 
 ## How to fix it
 
@@ -35,10 +36,27 @@ app for a new code and run the command again:
 jadpo thread dataset fetch home_thread_dataset
 ```
 
-**If it doesn't answer though its code is new**, check that this machine
-can reach it: a firewall that lets mDNS through may still drop other UDP.
+The new code opens a new session, and the setting is written once the whole
+dataset was read.
 
-**If it has no Thread network**, set one up in its own app first.
+**If it doesn't answer though its code is new**, a firewall that lets mDNS
+through may still drop other UDP. Let UDP through to it, or run the command
+on a machine with nothing between the two:
+
+```sh
+jadpo thread dataset fetch home_thread_dataset
+```
+
+The border router then answers where it was found.
+
+**If it has no Thread network**, set one up in its own app, then fetch that
+one's dataset:
+
+```sh
+jadpo thread dataset fetch home_thread_dataset
+```
+
+The setting then holds the new network's dataset.
 
 **If it won't give its dataset, or gives one that can't be used**, copy the
 active dataset from its app or another border router's, and paste it at a
@@ -47,6 +65,8 @@ hidden prompt:
 ```sh
 jadpo config set home_thread_dataset
 ```
+
+What you paste passes the same checks before it is written to `.env.local`.
 
 ## Related
 

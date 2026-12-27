@@ -24,7 +24,8 @@ error: No border router on this network takes a one-time code now
 ```
 
 `(human)` at the end of the `next:` line tells your coding agent to stop
-and ask you, because only you can open the border router's app.
+and ask you which fix you want, because the choice is yours to make: only
+you can open the border router's app.
 
 ## How to fix it
 
@@ -35,6 +36,8 @@ and run the command while the code is on screen:
 jadpo thread dataset fetch home_thread_dataset
 ```
 
+The border router is then found, and you are asked for its code.
+
 **If several take a code**, name the one whose app shows yours, by the name
 the error lists:
 
@@ -42,9 +45,17 @@ the error lists:
 jadpo thread dataset fetch home_thread_dataset --border-router "Hall hub"
 ```
 
+Only that border router is given the code.
+
 **If a code is shown and nothing is found**, check that this machine is on
 the border router's network, not a guest network or a VPN, and that no
-firewall drops mDNS, UDP port 5353.
+firewall drops mDNS, UDP port 5353. Then run it again:
+
+```sh
+jadpo thread dataset fetch home_thread_dataset
+```
+
+A border router on the same network answers the search within seconds.
 
 **If your border router shows no codes**, copy the active dataset from its
 app and paste it at a hidden prompt:
@@ -52,6 +63,8 @@ app and paste it at a hidden prompt:
 ```sh
 jadpo config set home_thread_dataset
 ```
+
+What you paste is checked, then written to `.env.local`.
 
 ## Related
 
