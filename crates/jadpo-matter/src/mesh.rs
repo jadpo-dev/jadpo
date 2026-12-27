@@ -54,8 +54,15 @@ const EVERY: Duration = Duration::from_millis(50);
 
 /// How long mDNS has to find a device before one registered under its name
 /// is taken for it: a device on the machine's own networks is reached there,
-/// whatever anything on the Thread network says it is.
-const HEAD_START: Duration = Duration::from_millis(400);
+/// whatever anything on the Thread network says it is. On a Mac that takes
+/// longer than mDNS holds back the answer for a device looked for before,
+/// so that a second search goes the way the first did.
+///
+/// The searches of several devices follow each other, and one that begins
+/// as another ends can have what is left of the other's start.
+const HEAD_START: Duration = Duration::from_millis(800);
+#[cfg(target_os = "macos")]
+const _: () = assert!(HEAD_START.as_millis() >= crate::mdns::SETTLES.as_millis() + 250);
 
 /// The controller's side of a [`Mesh`], or of none.
 pub(crate) struct Carrier {

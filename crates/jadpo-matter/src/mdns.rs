@@ -27,6 +27,8 @@ use rs_matter::transport::network::Address;
 use rs_matter::transport::network::NetworkSend;
 
 use crate::controller::embassy;
+#[cfg(target_os = "macos")]
+pub(crate) use asking::SETTLES;
 
 /// The names of interfaces a container engine or VPN makes, which Jadpo
 /// leaves out unless `interface:` names one.

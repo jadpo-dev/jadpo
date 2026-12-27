@@ -949,6 +949,7 @@ fn other_controller() -> jadpo_matter::Controller {
         wifi: None,
         thread: None,
         bluetooth: jadpo_matter::Bluetooth::System,
+        mesh: None,
         trust: jadpo_matter::TrustStore::built_in().expect("the trust store"),
     })
     .expect("the controller starts")
