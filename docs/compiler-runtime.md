@@ -8456,7 +8456,11 @@ reads the `tests` job's cache and `deployables` the `compiled` job's, since
 a cache of their own would pass the 10 GB GitHub keeps. The
 `supported-language` job needs all of them and passes only when each did; it
 is the check branch protection requires, on a pull request and again on
-what the merge queue would make of `main`. Beside the gate, the
+what the merge queue would make of `main`. release-please's own pull
+request, rewritten at every merge, runs only `lint`, `docs` and `release`
+until it is queued, when every job runs. `main` itself runs them only when
+a change gives the build caches new keys, since the queue tested that very
+commit. Beside the gate, the
 `commit-type` workflow checks a pull request's Conventional Commit title
 against what it changes, rerunning alone when the title is edited, and
 release-please's and dist's workflows make releases

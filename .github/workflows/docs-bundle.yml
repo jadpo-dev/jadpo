@@ -1,0 +1,50 @@
+name: Docs bundle
+
+# main's docs bundle, kept as the `docs-bundle` artifact
+# (docs/documentation.md, "The bundle"): the site and the registry are built
+# from the newest one a run on `main` kept. validation.yml checks the pages,
+# in the merge queue, before they reach `main`; this only builds them.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time and in order, so the newest artifact is the newest commit's.
+concurrency:
+  group: docs-bundle-${{ github.ref }}
+  cancel-in-progress: false
+
+# As validation.yml's, so the cache's key is the same.
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$channel" --profile minimal
+      # The cache validation.yml's `docs` job saves, only read.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: docs
+          save-if: false
+      - name: Build the docs bundle
+        run: python3 tools/docs/language_docs.py --bundle build/docs-bundle
+      - name: Keep it
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-bundle
+          path: build/docs-bundle/
+          if-no-files-found: error
+          retention-days: 30
