@@ -283,11 +283,13 @@ fn a_device_found_both_ways_goes_by_the_radio_and_over_ip_while_that_is_gone() {
     // Registered there, and said to be reached as it is.
     assert_eq!(placed(&controller), [(LAMP, false)]);
     assert_eq!(air.carried(), carried, "over IP still");
-    while air.carried() == carried {
+    // How long that is, `controller/ways.rs`'s own tests say, by a clock
+    // they set. Here a session lost on a busy machine may end it sooner,
+    // since the next one is opened by the radio.
+    while placed(&controller) != [(LAMP, true)] {
         assert!(returned.elapsed() < 2 * PATIENCE, "it never went back");
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(returned.elapsed() >= Duration::from_secs(25));
     // Its subscription goes back with it, whichever session it was on.
     std::thread::sleep(Duration::from_secs(2));
     let carried = air.carried();
