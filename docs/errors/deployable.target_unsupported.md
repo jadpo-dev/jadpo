@@ -324,6 +324,10 @@ error: `app` can't be a border router on macOS, which this build is for
 build stopped: 1 error, 9 files
 ```
 
+`(human)` at the end of the `next:` line tells your coding agent to stop
+and ask you which fix you want, because the choice is yours to make: it
+decides which machine the house's network routes through.
+
 ## How to fix it
 
 The question is whether the work has to stay on that target.
@@ -551,8 +555,57 @@ Rate limits now count the address Cloudflare gives each request.
 
 **If a border router is built on another system**, build it on the Linux
 machine that has the radio, or in a Linux container. To run the app on the
-Mac itself, remove `border_router: true`: its radio works there, and only
-Jadpo reaches the network's devices.
+Mac itself, remove `border_router: true`:
+
+```jadpo check project=e-deployable-border-router-fix file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+            thread: {
+                radio: config.thread_radio
+                dataset: config.home_thread_dataset
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+}
+```
+
+```jadpo check project=e-deployable-border-router-fix file=config.jadpo hidden
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+    /// The credentials of the Thread network the radio is on.
+    home_thread_dataset: Matter.ThreadDataset
+    /// The radio's serial device.
+    thread_radio: FilePath
+}
+```
+
+```jadpo check project=e-deployable-border-router-fix file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+/// A lamp, and the part of a Matter device that switches it.
+entity Lamp {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+
+    policy: {
+        read: [Access.authenticated]
+        update: [Access.authenticated]
+    }
+}
+```
+
+The radio works on the Mac, and only Jadpo reaches the network's devices.
 
 ## Related
 
