@@ -1,0 +1,59 @@
+[package]
+name = "jadpo-thread"
+description = "Jadpo's own Thread radio: a dongle asked what it is over Spinel, and OpenThread run over it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+autotests = false
+
+# A runtime crate (docs/compiler-runtime.md §2.1) that never builds for
+# wasm32: it is listed in [workspace.metadata.targets] native_only.
+#
+# Without `openthread` it is the serial port, Spinel's framing and the
+# questions a dongle is asked, in Rust alone, which the workspace's checks
+# and the fuzz targets build as they do any crate.
+[target.'cfg(unix)'.dependencies]
+async-io.workspace = true
+futures-lite.workspace = true
+serial2.workspace = true
+rustix = { workspace = true, features = ["fs", "termios"] }
+# With `openthread`: the root manifest says what each is.
+openthread = { workspace = true, optional = true }
+embassy-time = { workspace = true, optional = true }
+embassy-time-queue-utils = { workspace = true, optional = true }
+async-channel = { workspace = true, optional = true }
+rand_core = { workspace = true, optional = true }
+getrandom = { workspace = true, features = ["sys_rng"], optional = true }
+zeroize = { workspace = true, optional = true }
+
+[features]
+# OpenThread itself, compiled from C++: it needs CMake, a C++ compiler and
+# libclang, so only what has a radio takes it (jadpo-host-native's `radio`).
+openthread = [
+    "dep:openthread",
+    "dep:embassy-time",
+    "dep:embassy-time-queue-utils",
+    "dep:async-channel",
+    "dep:rand_core",
+    "dep:getrandom",
+    "dep:zeroize",
+]
+
+[target.'cfg(unix)'.dev-dependencies]
+# The pseudo-terminals the tests' radios are on.
+rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
+
+# What the tests' networks are made with, as `jadpo config generate` does.
+jadpo-std.workspace = true
+getrandom.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
+
+[lints]
+workspace = true

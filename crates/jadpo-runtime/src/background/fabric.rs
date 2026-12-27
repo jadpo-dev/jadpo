@@ -173,6 +173,26 @@ pub enum Happening {
     /// Part of the controller stopped, as when the network's socket fails,
     /// and is started again: what, and why.
     Trouble { what: &'static str, message: String },
+    /// Something happened to the connection's own Thread radio (area 11,
+    /// "Through a radio of Jadpo's own"; chunk MT12).
+    Radio(Radio),
+}
+
+/// What happened to a Thread radio of Jadpo's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Radio {
+    /// Its device can't be used, for `message`, and is looked for again.
+    Refused { message: String },
+    /// It is on its network as `role`: `child`, `router` or `leader`.
+    /// `firmware` is the radio's own name for itself.
+    Joined {
+        firmware: String,
+        role: &'static str,
+    },
+    /// It was in use and is lost, for `message`, and is looked for again.
+    Lost { message: String },
+    /// It is given up until the app restarts, for `message`.
+    Stopped { message: String },
 }
 
 /// How a removal went.

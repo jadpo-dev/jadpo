@@ -19,6 +19,8 @@ use jadpo_runtime::fabric::{
 use jadpo_std::matter::Standing;
 use serde_json::{Value, json};
 
+use crate::radio::Radio;
+
 /// What the connection says of how its controller runs: the name other
 /// apps show for this one, the interface devices are found on, whether
 /// test devices may join, and the Wi-Fi and Thread networks a new device
@@ -30,6 +32,16 @@ pub struct Settings {
     pub test_devices: bool,
     pub wifi: Option<jadpo_matter::Wifi>,
     pub thread: Option<jadpo_matter::ThreadDataset>,
+    /// The serial device of Jadpo's own radio on that network (chunk
+    /// MT12).
+    pub radio: Option<RadioSetting>,
+}
+
+/// `thread:`'s `radio:`: the device it names, and the variable that does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RadioSetting {
+    pub device: PathBuf,
+    pub variable: String,
 }
 
 /// The app's Matter connection's fabric, as one server holds it.
@@ -46,6 +58,13 @@ pub struct MatterFabric {
     /// The controller, running while this server holds the fabric.
     running: Mutex<Option<jadpo_matter::Controller>>,
     handle: Mutex<Option<jadpo_matter::Handle>>,
+    /// Its own Thread radio, in use while the controller runs.
+    radio: Mutex<Option<Radio>>,
+    /// What happened to that radio, for the worker holding the fabric.
+    heard: (
+        async_channel::Sender<jadpo_runtime::fabric::Radio>,
+        async_channel::Receiver<jadpo_runtime::fabric::Radio>,
+    ),
     /// Whether a controller was told to stop and hasn't yet.
     stopping: AtomicBool,
     /// Whether `jadpo matter simulate` may add devices: `jadpo dev`'s
@@ -121,6 +140,8 @@ impl MatterFabric {
             running: Mutex::new(None),
             simulates: AtomicBool::new(false),
             handle: Mutex::new(None),
+            radio: Mutex::new(None),
+            heard: async_channel::bounded(RADIO_WAITING),
             stopping: AtomicBool::new(false),
             asked: async_channel::bounded(REQUESTS_WAITING),
         }
@@ -210,7 +231,27 @@ impl MatterFabric {
         .map_err(|error| error.to_string())?;
         *lock(&self.handle) = Some(controller.handle());
         *running = Some(controller);
+        drop(running);
+        self.start_radio();
         Ok(())
+    }
+
+    /// Starts the connection's own Thread radio, unless it has none or it
+    /// runs already, as when the controller alone stopped and is started
+    /// again.
+    fn start_radio(&self) {
+        let (Some(setting), Some(dataset)) = (&self.settings.radio, &self.settings.thread) else {
+            return;
+        };
+        let mut radio = lock(&self.radio);
+        if radio.is_none() {
+            *radio = Radio::start(setting, dataset, &self.heard.0);
+        }
+    }
+
+    /// Takes the radio out, to be stopped.
+    fn take_radio(&self) -> Option<Radio> {
+        lock(&self.radio).take()
     }
 
     /// Whether the controller runs.
@@ -236,6 +277,9 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Drop for MatterFabric {
     fn drop(&mut self) {
+        if let Some(radio) = self.take_radio() {
+            radio.stop();
+        }
         if let Some(mut controller) = self.take() {
             controller.stop();
         }
@@ -296,8 +340,13 @@ impl Controller for Shared {
                 .store(code(Standing::Standby), Ordering::SeqCst);
         }
         let controller = self.0.take();
+        let radio = self.0.take_radio();
         Box::pin(async move {
             let Some(mut controller) = controller else {
+                // A radio may outlive a controller that stopped by itself.
+                if let Some(radio) = radio {
+                    radio.stop();
+                }
                 return;
             };
             let (done, stopped) = async_channel::bounded::<()>(1);
@@ -308,6 +357,9 @@ impl Controller for Shared {
                 .spawn(move || {
                     controller.stop();
                     drop(controller);
+                    if let Some(radio) = radio {
+                        radio.stop();
+                    }
                     fabric.stopping.store(false, Ordering::SeqCst);
                     drop(done);
                 });
@@ -468,6 +520,7 @@ impl Controller for Shared {
         use std::task::Poll;
         let asked = self.0.asked.1.clone();
         let happenings = self.0.handle().map(|handle| handle.happenings());
+        let heard = self.0.heard.1.clone();
         Box::pin(async move {
             // Each `recv` is kept across polls, so the wake it asked for
             // comes; neither takes a message unless it is the one ready.
@@ -479,6 +532,7 @@ impl Controller for Shared {
                     None => std::future::pending().await,
                 }
             });
+            let mut hearing = std::pin::pin!(heard.recv());
             let next = std::future::poll_fn(|cx| {
                 if let Poll::Ready(Ok(request)) = asking.as_mut().poll(cx) {
                     return Poll::Ready(Next::Asked(request));
@@ -487,6 +541,9 @@ impl Controller for Shared {
                     return Poll::Ready(happened.map_or(Next::Stopped, |happened| {
                         Next::Happened(happening_of(happened))
                     }));
+                }
+                if let Poll::Ready(Ok(radio)) = hearing.as_mut().poll(cx) {
+                    return Poll::Ready(Next::Happened(Happening::Radio(radio)));
                 }
                 Poll::Pending
             })
@@ -695,6 +752,28 @@ pub fn fabric(
             })?)
         }
     };
+    let radio = match plan.thread.as_ref().and_then(|thread| thread.radio) {
+        None => None,
+        Some(setting) => {
+            let variable = variable_of(setting, "the radio's setting");
+            if !crate::radio::BUILT {
+                return Err(named(setting, "radio_unbuilt", radio_unbuilt(connection)));
+            }
+            let Some(device) = values.text_at(setting) else {
+                return Err(named(
+                    setting,
+                    "setting_missing",
+                    format!(
+                        "`{variable}` isn't set: it names the serial device of `{connection}`'s Thread radio, so the app can't start without it."
+                    ),
+                ));
+            };
+            Some(RadioSetting {
+                device: PathBuf::from(device),
+                variable: variable.to_string(),
+            })
+        }
+    };
     let settings = Settings {
         label: plan.label.clone(),
         interface: plan
@@ -709,6 +788,7 @@ pub fn fabric(
         test_devices: plan.test_devices,
         wifi,
         thread,
+        radio,
     };
     MatterFabric::read(connection, text, now_unix, settings)
         .map(Some)
@@ -719,6 +799,17 @@ pub fn fabric(
                 format!("`{variable}` isn't a fabric `jadpo matter fabric new` made: {error}."),
             )
         })
+}
+
+/// Why a server built without `radio` doesn't start `connection`, which
+/// names one.
+fn radio_unbuilt(connection: &str) -> String {
+    let why = if cfg!(unix) {
+        "this server was built without OpenThread, which runs it. `jadpo build` builds it into a deployable whose connection names a radio, and a released `jadpo` has it for `jadpo dev`"
+    } else {
+        "a radio of Jadpo's own works on Linux and macOS alone"
+    };
+    format!("`{connection}` has a Thread radio of its own (`radio:`), but {why}.")
 }
 
 /// The variable naming the folder `jadpo matter`'s sockets are in.
@@ -777,6 +868,10 @@ pub fn listen(
 ) -> Result<crate::control::Control, String> {
     Err("a control socket needs a Unix system".to_string())
 }
+
+/// How much of what happened to the radio waits for the worker holding the
+/// fabric: the oldest goes as one more comes.
+const RADIO_WAITING: usize = 16;
 
 /// The most operators' requests that wait for the worker holding the
 /// fabric: one more is answered `busy`.

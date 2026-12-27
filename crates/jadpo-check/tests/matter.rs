@@ -11,7 +11,7 @@ use crate::support;
 
 use jadpo_db::Layout;
 
-const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n    other_fabric: Matter.Fabric\n    home_interface: Text\n    home_url: Url\n    /// The Wi-Fi network new devices join.\n    home_wifi_name: Text\n    home_wifi_password: Text { secret: true }\n    /// The Thread network new devices join.\n    home_thread_dataset: Matter.ThreadDataset\n}\n";
+const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n    other_fabric: Matter.Fabric\n    home_interface: Text\n    home_url: Url\n    /// The Wi-Fi network new devices join.\n    home_wifi_name: Text\n    home_wifi_password: Text { secret: true }\n    /// The Thread network new devices join.\n    home_thread_dataset: Matter.ThreadDataset\n    /// The serial device of Jadpo's own Thread radio.\n    thread_radio: FilePath\n}\n";
 
 const LAMP: &str = "/// A lamp.\nentity Lamp {\n    id: Uuid\n    on: Bool\n\n    policy: {\n        read: [Access.authenticated]\n    }\n}\n";
 
@@ -102,24 +102,18 @@ fn a_matter_connections_settings_are_checked() {
     }
 }
 
-/// A Thread radio of Jadpo's own, and Jadpo as the network's border
-/// router, come with later chunks.
+/// Jadpo as the network's border router comes with a later chunk.
 #[test]
 fn the_keys_later_chunks_build_are_not_built_yet() {
-    for (key, value) in [
-        ("radio", "config.home_interface"),
-        ("border_router", "true"),
-    ] {
-        let home = format!(
-            "{HOME}            thread: {{\n                dataset: config.home_thread_dataset\n                {key}: {value}\n            }}\n"
-        );
-        assert_eq!(
-            problems(&home),
-            [format!(
-                "app.jadpo toolchain.not_built_yet: A Matter connection's `{key}:` in `thread:` isn't built yet"
-            )]
-        );
-    }
+    let home = format!(
+        "{HOME}            thread: {{\n                dataset: config.home_thread_dataset\n                border_router: true\n            }}\n"
+    );
+    assert_eq!(
+        problems(&home),
+        [
+            "app.jadpo toolchain.not_built_yet: A Matter connection's `border_router:` in `thread:` isn't built yet"
+        ]
+    );
 }
 
 /// `thread: { dataset: }` gives the Thread network a new device joins
@@ -130,6 +124,9 @@ fn thread_gives_a_networks_dataset() {
     let thread = |within: &str| format!("{HOME}            thread: {{{within}}}\n");
     let given = thread(" dataset: config.home_thread_dataset ");
     assert_eq!(problems(&given), Vec::<String>::new());
+    // Through a radio of Jadpo's own (chunk MT12).
+    let radio = thread(" dataset: config.home_thread_dataset\n radio: config.thread_radio ");
+    assert_eq!(problems(&radio), Vec::<String>::new());
     // Beside a Wi-Fi network, for devices of either kind.
     let both = format!(
         "{given}            wifi: {{\n                ssid: config.home_wifi_name\n                password: config.home_wifi_password\n            }}\n"
@@ -148,6 +145,23 @@ fn thread_gives_a_networks_dataset() {
         (
             thread(" dataset: config.home_fabric "),
             "app.jadpo connection.value_invalid: `home`'s `thread:` needs a `Matter.ThreadDataset` setting for its `dataset:`",
+        ),
+        (
+            thread(" dataset: config.home_thread_dataset\n radio: \"/dev/ttyACM0\" "),
+            "app.jadpo connection.value_invalid: `home`'s `thread:` reads its `radio:` from a setting",
+        ),
+        (
+            thread(" dataset: config.home_thread_dataset\n radio: config.home_interface "),
+            "app.jadpo connection.value_invalid: `home`'s `thread:` needs a `FilePath` setting for its `radio:`",
+        ),
+        // A radio is on the network a dataset names, never on one of none.
+        (
+            thread(" radio: config.thread_radio "),
+            "app.jadpo connection.key_missing: `home`'s `thread:` doesn't say which network it is",
+        ),
+        (
+            thread(" dataset: config.home_thread_dataset\n radios: config.thread_radio "),
+            "app.jadpo connection.key_invalid: `home`'s `thread:` takes no `radios:`",
         ),
         (
             thread(""),

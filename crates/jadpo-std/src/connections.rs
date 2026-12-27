@@ -451,6 +451,15 @@ pub fn matter(table: &[Connection]) -> Option<&str> {
     matter_plan(table).map(|(name, _)| name)
 }
 
+/// Whether the Matter connection in `table` names a Thread radio of
+/// Jadpo's own (`thread: { radio: }`, chunk MT12), which a server needs
+/// OpenThread built in for.
+pub fn radio(table: &[Connection]) -> bool {
+    matter_plan(table)
+        .and_then(|(_, plan)| plan.thread.as_ref())
+        .is_some_and(|thread| thread.radio.is_some())
+}
+
 /// The Redis connections in `table`, by name: what a test's host and
 /// `jadpo dev` keep an entity in Redis in memory for (area 5, "Entities in
 /// Redis"; chunk Q10).

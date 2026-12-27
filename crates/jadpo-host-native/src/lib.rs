@@ -81,6 +81,14 @@ pub mod matter;
 #[cfg(not(feature = "matter"))]
 #[path = "matter_absent.rs"]
 pub mod matter;
+#[cfg(all(unix, feature = "radio"))]
+mod radio;
+/// What a deployable whose Matter connection has no Thread radio of its
+/// own has in the radio's place: nothing, and a start refused if the plan
+/// names one.
+#[cfg(all(feature = "matter", not(all(unix, feature = "radio"))))]
+#[path = "radio_absent.rs"]
+mod radio;
 pub mod services;
 mod signals;
 mod socket;

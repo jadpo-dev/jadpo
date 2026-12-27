@@ -26,7 +26,7 @@ use jadpo_value::Value;
 use serde_json::{Value as Json, json};
 
 use crate::fabric::{
-    Asked, Controller, Description, Fabric, Happening, Next, Pairing, Removed, Report,
+    Asked, Controller, Description, Fabric, Happening, Next, Pairing, Radio, Removed, Report,
     ReportEndpoint, Request, Shared,
 };
 use crate::holding::{About, Duty};
@@ -1672,6 +1672,21 @@ impl<'p> Work<'p> {
                 }
             }
             Happening::Left { node_id } => self.left(&held, node_id).await,
+            Happening::Radio(radio) => match radio {
+                Radio::Refused { message } => {
+                    self.log("matter.radio_refused", json!({ "message": message }));
+                }
+                Radio::Joined { firmware, role } => self.log(
+                    "matter.radio_joined",
+                    json!({ "firmware": firmware, "role": role }),
+                ),
+                Radio::Lost { message } => {
+                    self.log("matter.radio_lost", json!({ "message": message }));
+                }
+                Radio::Stopped { message } => {
+                    self.log("matter.radio_stopped", json!({ "message": message }));
+                }
+            },
             Happening::Trouble { what, message } => {
                 self.log(
                     "matter.controller_trouble",

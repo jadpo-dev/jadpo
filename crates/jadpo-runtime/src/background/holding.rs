@@ -72,7 +72,9 @@ impl Duty {
                 | Happening::Unreachable { node_id }
                 | Happening::Left { node_id },
             ) => About::Node(*node_id),
-            Duty::Happened(Happening::Trouble { .. }) | Duty::Check => About::Check,
+            Duty::Happened(Happening::Trouble { .. } | Happening::Radio(_)) | Duty::Check => {
+                About::Check
+            }
             Duty::Describe(node) => About::Describing(*node),
             Duty::Asked(_) => {
                 *operators = operators.wrapping_add(1);

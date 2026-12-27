@@ -5,8 +5,8 @@
 //! (`label:`), the network interface devices are found on
 //! (`interface:`), whether devices with the CSA's test certificates may
 //! join (`test_devices:`, chunk MT2) and the Wi-Fi and Thread networks a
-//! new device is given (`wifi:`, chunk MT8; `thread:`, chunk MT9). An app
-//! has at most one
+//! new device is given (`wifi:`, chunk MT8; `thread:`, chunk MT9, with
+//! Jadpo's own radio on it, chunk MT12). An app has at most one
 //! (`connection.matter_repeated`), its devices are kept in the events
 //! store, and it runs natively only: a deployable built for Workers that
 //! reaches it is refused, and so is a second deployable reaching it
@@ -21,7 +21,7 @@ use crate::data::ConnectionKind;
 use crate::emails::{application, literal_text, reads};
 use crate::lookups::Lookup;
 use crate::tree::{self, name_text, node_span};
-use crate::types::{Const, Prim, TypeView};
+use crate::types::{Const, Prim, Ty, TypeView};
 
 /// What a connection with `driver: Driver.matter` gives.
 pub const MATTER_KEYS: [&str; 11] = [
@@ -40,10 +40,7 @@ pub const MATTER_KEYS: [&str; 11] = [
 
 /// The parts of `thread:` the language decides and this compiler doesn't
 /// build yet, each with what comes with it.
-const LATER: [(&str, &str); 2] = [
-    ("radio", "Thread radios of Jadpo's own"),
-    ("border_router", "Jadpo as a border router"),
-];
+const LATER: [(&str, &str); 1] = [("border_router", "Jadpo as a border router")];
 
 /// `wifi: { ssid: password: }`: the network a new device is given, each a
 /// setting's name.
@@ -55,11 +52,14 @@ pub struct MatterWifi {
     pub password: String,
 }
 
-/// `thread: { dataset: }`: the Thread network a new device is given, by
-/// the name of the `Matter.ThreadDataset` setting that holds it.
+/// `thread: { dataset: radio: }`: the Thread network a new device is given,
+/// by the name of the `Matter.ThreadDataset` setting that holds it, and
+/// the `FilePath` setting naming the serial device of the radio that puts
+/// Jadpo on that network itself, where it has one (chunk MT12).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MatterThread {
     pub dataset: String,
+    pub radio: Option<String>,
 }
 
 /// `interface:`, written out or read from a setting.
@@ -131,7 +131,9 @@ const AUDIT_REASON: &str = "`audit: { retention: { after: } }` says how long the
 
 const WIFI_REASON: &str = "`wifi:` is the Wi-Fi network a new device is given as it is paired over Bluetooth: `ssid:`, the network's name, a `Text` setting, and `password:`, a `secret: true` setting read from each deployment's environment. Only the connection reads them, and only a device whose certificates it has verified is given them.";
 
-const THREAD_REASON: &str = "`thread:` is the Thread network a new device is given as it is paired over Bluetooth: `dataset:`, a `Matter.ThreadDataset` setting, which holds the network's credentials as its border router gives them. It is always secret, only the connection reads it, and only a device whose certificates it has verified is given it.";
+const THREAD_REASON: &str = "`thread:` is the Thread network a new device is given as it is paired over Bluetooth: `dataset:`, a `Matter.ThreadDataset` setting, which holds the network's credentials as its border router gives them. It is always secret, only the connection reads it, and only a device whose certificates it has verified is given it. `radio:`, a `FilePath` setting, may name the serial device of a radio that puts Jadpo on that network itself.";
+
+const RADIO_REASON: &str = "`radio:` is the serial device of a USB Thread radio on OpenThread's co-processor firmware, such as `/dev/ttyACM0`, through which Jadpo is a router on the network `dataset:` names. It differs from machine to machine, so it is a `FilePath` setting, read from each deployment's environment.";
 
 const INTERFACE_REASON: &str = "`interface:` names the network interface devices are found on, such as `eth0`, as the machine names it: 1 to 15 letters, digits, `.`, `_`, `-` and `:`, written out or read from a `Text` setting. Without it every interface but loopback and those a container engine or VPN made is used.";
 
@@ -627,6 +629,8 @@ impl Reading<'_, '_> {
         };
         let mut given = false;
         let mut dataset = None;
+        // `Some(None)` for one that doesn't read.
+        let mut radio = None;
         for (part, value) in tree::members(Some(block)) {
             let key = node_span(self.path, part.syntax());
             let word = name_text(&part).unwrap_or_default();
@@ -634,6 +638,9 @@ impl Reading<'_, '_> {
                 given = true;
                 let at = self.span_of(&value);
                 dataset = self.dataset(&value, at);
+            } else if word == "radio" {
+                let at = self.span_of(&value);
+                radio = Some(self.radio(&value, at));
             } else if let Some((_, with)) = LATER.iter().find(|(later, _)| *later == word) {
                 self.problems.push(
                     Diagnostic::new(
@@ -653,12 +660,13 @@ impl Reading<'_, '_> {
                 )
                 .at(key.clone(), "not a part of `thread:`")
                 .reason(THREAD_REASON);
-                self.problems.push(match nearest(&word, ["dataset"]) {
-                    Some(near) => problem
-                        .next(format!("Use `{near}:` instead of `{word}:`"))
-                        .edit(key, near),
-                    None => problem.next(format!("Remove `{word}:`")),
-                });
+                self.problems
+                    .push(match nearest(&word, ["dataset", "radio"]) {
+                        Some(near) => problem
+                            .next(format!("Use `{near}:` instead of `{word}:`"))
+                            .edit(key, near),
+                        None => problem.next(format!("Remove `{word}:`")),
+                    });
             }
         }
         if !given {
@@ -674,7 +682,42 @@ impl Reading<'_, '_> {
                 )),
             );
         }
-        Some(MatterThread { dataset: dataset? })
+        Some(MatterThread {
+            dataset: dataset?,
+            radio: match radio {
+                Some(read) => Some(read?),
+                None => None,
+            },
+        })
+    }
+
+    /// `thread:`'s `radio:`, a `FilePath` setting by name.
+    fn radio(&mut self, option: &ast::Member, span: Span) -> Option<String> {
+        let connection = self.connection;
+        let Some(field) = option.value().as_ref().and_then(reads) else {
+            self.invalid(
+                format!("`{connection}`'s `thread:` reads its `radio:` from a setting"),
+                span,
+                "not a setting",
+                RADIO_REASON,
+                "Declare `thread_radio: FilePath` in `config.jadpo`, and write `radio: config.thread_radio`".to_string(),
+            );
+            return None;
+        };
+        let found = config(self.db, self.project).setting(&field)?;
+        let is_path = |ty: &Ty| matches!(ty, Ty::Named(name) if name == jadpo_std::standard::software::FILE_PATH.name);
+        let held = found.ty.strip_nullable();
+        if self.lookup.ancestors(held).iter().any(is_path) {
+            return Some(field);
+        }
+        self.invalid(
+            format!("`{connection}`'s `thread:` needs a `FilePath` setting for its `radio:`"),
+            span,
+            &format!("`{field}` is `{}`", found.ty),
+            RADIO_REASON,
+            format!("Declare `{field}: FilePath` in `config.jadpo`"),
+        );
+        None
     }
 
     /// `thread:`'s `dataset:`, a `Matter.ThreadDataset` setting by name.

@@ -239,6 +239,10 @@ pub(crate) fn table(
                         thread: match &found.thread {
                             Some(thread) => Some(jadpo_std::matter::MatterThread {
                                 dataset: setting(&thread.dataset)?,
+                                radio: match &thread.radio {
+                                    Some(radio) => Some(setting(radio)?),
+                                    None => None,
+                                },
                             }),
                             None => None,
                         },

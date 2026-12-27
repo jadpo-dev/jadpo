@@ -514,6 +514,25 @@ fn only_a_native_deployable_reaching_matter_builds_rs_matter() {
             && !reaching.contains("jadpo-matter/border-router"),
         "a deployable has the border router's client: {reaching:?}"
     );
+    // OpenThread is C++, which takes tools to build that no other app
+    // needs, so only a deployable with a radio of its own has it (chunk
+    // MT12).
+    let openthread = |reached: &BTreeSet<String>| {
+        reached
+            .iter()
+            .any(|name| name.starts_with("openthread") || name.as_str() == "jadpo-thread")
+    };
+    assert!(!openthread(&plain), "a deployable without Matter");
+    assert!(!openthread(&reaching), "a deployable without a radio");
+    if cfg!(unix) {
+        let radio = reached(&["--features", "jadpo-host-native/radio"]);
+        for present in ["jadpo-matter", "jadpo-thread/openthread", "openthread-sys"] {
+            assert!(
+                radio.contains(present),
+                "{present} isn't reached with `radio`: {radio:?}"
+            );
+        }
+    }
 }
 
 /// Why the crate at `dir` doesn't have its integration tests as one binary

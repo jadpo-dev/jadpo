@@ -122,10 +122,15 @@ path = "tests/main.rs"
 # runs on, and its installers name it `jadpo`.
 [package.metadata.dist]
 dist = true
-features = ["vendored-openssl"]
+features = ["vendored-openssl", "radio"]
 formula = "jadpo"
 npm-package = "jadpo"
 
 [features]
 # OpenSSL built from source and linked statically, for the Release builds.
 vendored-openssl = ["openssl/vendored"]
+# Thread radios of Jadpo's own in `jadpo dev` (area 11, "Through a radio of
+# Jadpo's own"; chunk MT12), in the Release builds: OpenThread is C++, and
+# building it needs CMake, a C++ compiler and libclang, which building
+# `jadpo` otherwise doesn't. Nothing is added on Windows.
+radio = ["jadpo-host-native/radio"]

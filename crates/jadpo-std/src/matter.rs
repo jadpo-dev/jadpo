@@ -87,12 +87,32 @@ pub struct MatterWifi {
     pub password: u32,
 }
 
-/// `thread: { dataset: }`: the number of the `Matter.ThreadDataset`
-/// setting holding the network's credentials, which is secret.
+/// `thread: { dataset: radio: }`: the number of the `Matter.ThreadDataset`
+/// setting holding the network's credentials, which is secret, and of the
+/// `FilePath` setting naming the serial device of Jadpo's own radio on it
+/// (chunk MT12), which a plan written before it has none of.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatterThread {
     pub dataset: u32,
+    #[serde(default)]
+    pub radio: Option<u32>,
 }
+
+/// How OpenThread's C++ is compiled for a radio of Jadpo's own
+/// (`jadpo-thread`), beyond what the `openthread-sys` crate says: the flags
+/// `jadpo build` adds to `CXXFLAGS`, and this repository's
+/// `.cargo/config.toml` sets.
+///
+/// - Its log is off as it starts, and nothing turns it on: its lines name
+///   the network's devices, and the `openthread` crate takes each through a
+///   function of fixed arguments that OpenThread calls as one of variable
+///   arguments, which reads a stray pointer on an Apple Silicon Mac.
+/// - A router has 64 children, as OpenThread gives a host's radio, where
+///   the crate gives a microcontroller's 10.
+/// - `PLATFORM_INFO`, which its version text shows, is how a server knows
+///   that the flags reached the compiler, and refuses to start a radio
+///   otherwise: cargo doesn't compile it again when they alone change.
+pub const OPENTHREAD_FLAGS: &str = "-DOPENTHREAD_CONFIG_LOG_LEVEL_DYNAMIC_ENABLE=1 -DOPENTHREAD_CONFIG_LOG_LEVEL_INIT=OT_LOG_LEVEL_NONE -DOPENTHREAD_CONFIG_MLE_MAX_CHILDREN=64 -DOPENTHREAD_CONFIG_PLATFORM_INFO=PACKAGE_NAME";
 
 fn default_timeout() -> u64 {
     TIMEOUT_MS
@@ -172,6 +192,7 @@ impl MatterPlan {
             self.wifi.as_ref().map(|wifi| wifi.ssid),
             self.wifi.as_ref().map(|wifi| wifi.password),
             self.thread.as_ref().map(|thread| thread.dataset),
+            self.thread.as_ref().and_then(|thread| thread.radio),
         ]
         .into_iter()
         .flatten()

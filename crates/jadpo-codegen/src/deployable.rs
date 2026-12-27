@@ -196,8 +196,13 @@ pub fn workspace(plan: &Plan, deployable: &Deployable<'_>) -> Result<Generated, 
         Host::Native => {
             // Matter's controller only where the plan keeps the Matter
             // connection (area 11, "Where it runs"): rs-matter is the
-            // largest thing a deployable could compile.
-            let matter = if jadpo_std::connections::matter(&plan.runtime().connections).is_some() {
+            // largest thing a deployable could compile. OpenThread only
+            // where that connection names a radio (chunk MT12): building it
+            // takes tools no other app needs.
+            let connections = &plan.runtime().connections;
+            let matter = if jadpo_std::connections::radio(connections) {
+                ", features = [\"radio\"]"
+            } else if jadpo_std::connections::matter(connections).is_some() {
                 ", features = [\"matter\"]"
             } else {
                 ""
@@ -522,6 +527,10 @@ pub struct Release<'a> {
     pub cldr: &'a Path,
     /// The cargo that builds it.
     pub cargo: &'a crate::cargo::Cargo,
+    /// Whether it has a Thread radio of its own, for which OpenThread's
+    /// C++ is compiled as [`jadpo_std::matter::OPENTHREAD_FLAGS`] says
+    /// (chunk MT12).
+    pub radio: bool,
     /// The target cargo runs on (`aarch64-apple-darwin`), whose crates,
     /// with wasm32's for a Worker, are fetched when the cargo cache lacks
     /// them.
@@ -745,7 +754,15 @@ fn run(release: &Release<'_>, args: &[&str]) -> Result<String, Failed> {
     }
     let cldr =
         std::path::absolute(release.cldr).map_err(|error| Failed::Start(error.to_string()))?;
-    let output = Command::new(&release.cargo.program)
+    let mut command = Command::new(&release.cargo.program);
+    if release.radio {
+        // After the machine's own, which stay.
+        let mut flags = std::env::var_os("CXXFLAGS").unwrap_or_default();
+        flags.push(" ");
+        flags.push(jadpo_std::matter::OPENTHREAD_FLAGS);
+        command.env("CXXFLAGS", flags);
+    }
+    let output = command
         .envs(release.cargo.env.iter().map(|(name, value)| (name, value)))
         .current_dir(release.folder)
         .args(args)

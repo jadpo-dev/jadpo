@@ -27,6 +27,7 @@ runtime = [
     "jadpo-host-native",
     "jadpo-host-workers",
     "jadpo-matter",
+    "jadpo-thread",
 ]
 tooling = [
     "jadpo-term",
@@ -44,7 +45,7 @@ tooling = [
 # jadpo-host-workers is built for wasm32 there, and natively too, where
 # its bindings to Workers' JavaScript compile but are never called.
 [workspace.metadata.targets]
-native_only = ["jadpo-host-native", "jadpo-matter"]
+native_only = ["jadpo-host-native", "jadpo-matter", "jadpo-thread"]
 
 [workspace.package]
 version = "0.9.0"
@@ -79,6 +80,7 @@ jadpo-cldr = { path = "crates/jadpo-cldr" }
 jadpo-registry = { path = "crates/jadpo-registry" }
 jadpo-verifier = { path = "crates/jadpo-verifier" }
 jadpo-matter = { path = "crates/jadpo-matter" }
+jadpo-thread = { path = "crates/jadpo-thread" }
 rowan = "=0.16.1"
 ungrammar = "=1.16.1"
 serde_json = "1"
@@ -398,6 +400,22 @@ socket2 = { version = "=0.6.5", default-features = false }
 log = { version = "=0.4.34", default-features = false }
 # The virtual devices' own state, made once a process (dev-dependency).
 static_cell = { version = "=2.1.1", default-features = false }
+# A Thread radio of Jadpo's own (jadpo-thread only, chunk MT12).
+# OpenThread 1.4, compiled from the sources in openthread-sys, with a safe
+# interface: MIT or Apache-2.0, OpenThread itself BSD-3-Clause and the Mbed
+# TLS 3.6.0 it carries Apache-2.0. Only its feature `openthread` takes it,
+# since it needs CMake, a C++ compiler and libclang. `ftd` is a device that
+# can be a router and `rcp` its side of Spinel. `use-gcc` builds with the
+# machine's own C++ compiler and headers, whichever that is; the crate's
+# own stand-in headers don't compile on a Mac. Its `log` feature stays off:
+# it would print frames and keys. Both are pinned: `.cargo/config.toml`'s
+# flags and crates/jadpo-thread/src/link.rs answer for faults of these
+# releases.
+openthread = { version = "=0.5.0", default-features = false, features = ["ftd", "rcp", "use-gcc"] }
+# The serial device, in raw mode and at any speed: BSD-2-Clause or
+# Apache-2.0, over libc alone. A speed above 230400 is set on a Mac by an
+# ioctl rustix has no safe call for.
+serial2 = "=0.2.41"
 # The generator rs-matter-crypto's back end draws from (jadpo-matter only):
 # rand_core 0.10's traits, which `getrandom`'s `sys_rng` gives the
 # operating system's generator through.
