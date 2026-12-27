@@ -49,11 +49,8 @@ pub fn run(data: &[u8]) {
     let Some((&app, rest)) = data.split_first() else {
         return;
     };
-    let Some(request) = request(rest) else {
-        return;
-    };
     let app = usize::from(app) % APPS.len();
-    served().send((app, request));
+    served().send((app, rest.to_vec()));
 }
 
 /// A request read from `text` as the host would hand it over, or `None`
@@ -97,6 +94,7 @@ pub fn request(text: &[u8]) -> Option<Request> {
         body: if too_large { Vec::new() } else { body.to_vec() },
         address: Some(PEER.to_string()),
         too_large,
+        ..Request::default()
     })
 }
 
@@ -117,15 +115,17 @@ fn trim(value: &[u8]) -> &[u8] {
     &value[start..end]
 }
 
-/// The thread that serves: requests go in, and it answers when it has
-/// answered each. A panic there aborts the process, as libFuzzer needs.
+/// The thread that serves: each request goes in as its text, since a
+/// request that streams its body stays on the thread that reads it, and it
+/// says when it has answered. A panic there aborts the process, as
+/// libFuzzer needs.
 struct Served {
-    to: mpsc::Sender<(usize, Request)>,
+    to: mpsc::Sender<(usize, Vec<u8>)>,
     done: mpsc::Receiver<()>,
 }
 
 impl Served {
-    fn send(&self, request: (usize, Request)) {
+    fn send(&self, request: (usize, Vec<u8>)) {
         self.to
             .send(request)
             .expect("the serving thread is running");
@@ -137,15 +137,17 @@ fn served() -> std::sync::MutexGuard<'static, Served> {
     static SERVED: OnceLock<Mutex<Served>> = OnceLock::new();
     SERVED
         .get_or_init(|| {
-            let (to, from) = mpsc::channel::<(usize, Request)>();
+            let (to, from) = mpsc::channel::<(usize, Vec<u8>)>();
             let (answered, done) = mpsc::channel();
             std::thread::Builder::new()
                 .name("jadpo-fuzz-request".into())
                 .stack_size(jadpo_runtime::STACK_BYTES)
                 .spawn(move || {
                     let programs = programs();
-                    while let Ok((app, request)) = from.recv() {
-                        answer(&programs[app], &request);
+                    while let Ok((app, text)) = from.recv() {
+                        if let Some(request) = request(&text) {
+                            answer(&programs[app], &request);
+                        }
                         if answered.send(()).is_err() {
                             break;
                         }
