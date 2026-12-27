@@ -49,6 +49,15 @@
 //! longest silence as short as that, where it otherwise takes at least 40
 //! seconds.
 //!
+//! Three flags make it hostile, as anything on the network may be:
+//!
+//! - `--iterations <n>` answers a pairing with `n` rounds of key derivation,
+//!   whatever it uses itself.
+//! - `--disowns` answers every request for an operational session that it
+//!   shares no fabric with the asker, which it says unsigned, though it holds
+//!   the fabric still.
+//! - `--endless` gives a thermostat's list of presets no end.
+//!
 //! `--deaf-after-pairing-ms <ms>` makes it ignore every message for that
 //! long from the first that comes once a new fabric's certificate is
 //! installed, as a device that drops off the network mid-pairing does, so
@@ -68,7 +77,7 @@ use core::pin::pin;
 use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicI16, AtomicU8, AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use async_io::Async;
 
@@ -128,7 +137,7 @@ use rs_matter::sc::pase::{
 };
 use rs_matter::tlv::{Nullable, TLVBuilderParent, TLVTag, TLVWrite, Utf8StrBuilder};
 use rs_matter::transport::MatterBuffers;
-use rs_matter::transport::network::{Address, NetworkReceive};
+use rs_matter::transport::network::{Address, NetworkReceive, NetworkSend};
 use rs_matter::utils::futures::{Coalesce, select3, select4};
 use rs_matter::utils::init::InitMaybeUninit;
 use rs_matter::utils::sync::blocking::Mutex;
@@ -232,7 +241,12 @@ struct Args {
     switch: Option<bool>,
     software: String,
     max_interval: Option<u16>,
+    iterations: Option<u32>,
+    disowns: bool,
 }
+
+/// Whether a thermostat's presets have no end: `--endless`.
+static ENDLESS: AtomicBool = AtomicBool::new(false);
 
 impl Args {
     fn parse() -> Result<Args, String> {
@@ -245,6 +259,8 @@ impl Args {
         let mut switch = None;
         let mut software = "1.0".to_string();
         let mut max_interval = None;
+        let mut iterations = None;
+        let mut disowns = false;
         let mut words = std::env::args().skip(1);
         while let Some(word) = words.next() {
             let mut value = || words.next().ok_or(format!("{word} needs a value"));
@@ -283,6 +299,15 @@ impl Args {
                             .map_err(|_| "--max-interval is a number of seconds")?,
                     )
                 }
+                "--iterations" => {
+                    iterations = Some(
+                        value()?
+                            .parse()
+                            .map_err(|_| "--iterations is a number of rounds")?,
+                    )
+                }
+                "--disowns" => disowns = true,
+                "--endless" => ENDLESS.store(true, Ordering::SeqCst),
                 other => return Err(format!("unknown argument `{other}`")),
             }
         }
@@ -299,6 +324,8 @@ impl Args {
             switch,
             software,
             max_interval,
+            iterations,
+            disowns,
         })
     }
 }
@@ -778,7 +805,12 @@ impl<C: Crypto> Device<'_, C> {
         println!("{ready}");
         listen(self.args.kind);
 
-        let mut transport = pin!(matter.run(self.crypto, socket, &deaf, socket));
+        let saying = Saying {
+            socket,
+            iterations: self.args.iterations,
+            disowns: self.args.disowns,
+        };
+        let mut transport = pin!(matter.run(self.crypto, &saying, &deaf, socket));
         let mut mdns = pin!(run_mdns(matter, self.crypto, self.args.discriminator));
         let mut respond = pin!(responder.run::<4, 4>());
         let mut model = pin!(im.run());
@@ -857,6 +889,88 @@ impl NetworkReceive for &Deaf<'_> {
     }
 }
 
+/// The device's socket, some of what it sends in the clear changed on its
+/// way out: what a hostile device says before a session, which nothing
+/// signs.
+struct Saying<'a> {
+    socket: &'a Async<UdpSocket>,
+    iterations: Option<u32>,
+    disowns: bool,
+}
+
+/// The secure channel's opcodes a hostile device changes.
+const PBKDF_PARAM_RESPONSE: u8 = 0x21;
+const CASE_SIGMA2: u8 = 0x31;
+const STATUS_REPORT: u8 = 0x40;
+
+impl Saying<'_> {
+    /// `data`, as the device says it: `None` to say it unchanged. A
+    /// message of an unsecured session has its session id, 0, at its second
+    /// byte and its security flags, 0, at its fourth.
+    fn changed(&self, data: &[u8]) -> Option<Vec<u8>> {
+        let &[flags, low, high, 0, ..] = data else {
+            return None;
+        };
+        if (low, high) != (0, 0) {
+            return None;
+        }
+        let source = if flags & 0x04 != 0 { 8 } else { 0 };
+        let destination = match flags & 0x03 {
+            1 => 8,
+            2 => 2,
+            _ => 0,
+        };
+        // Its counter, then the exchange's flags, opcode, id and protocol.
+        let at = 8 + source + destination;
+        let (exchange, opcode) = (*data.get(at)?, *data.get(at + 1)?);
+        if data.get(at + 4..at + 6)? != [0, 0] {
+            return None;
+        }
+        let payload = at + 6 + if exchange & 0x02 != 0 { 4 } else { 0 };
+        if opcode == PBKDF_PARAM_RESPONSE
+            && let Some(iterations) = self.iterations
+        {
+            return with_iterations(data, payload, iterations);
+        }
+        if opcode == CASE_SIGMA2 && self.disowns {
+            let mut said = data.get(..payload)?.to_vec();
+            *said.get_mut(at + 1)? = STATUS_REPORT;
+            // A failure of the secure channel: no shared trust roots.
+            said.extend([1, 0, 0, 0, 0, 0, 1, 0]);
+            return Some(said);
+        }
+        None
+    }
+}
+
+/// `data`, a PBKDFParamResponse whose TLV starts at `payload`, with its
+/// iteration count, the first member of its fourth, written over.
+fn with_iterations(data: &[u8], payload: usize, iterations: u32) -> Option<Vec<u8>> {
+    const PARAMS: [u8; 2] = [0x35, 0x04];
+    let found = data
+        .get(payload..)?
+        .windows(3)
+        .position(|at| at[..2] == PARAMS && matches!(at[2], 0x24..=0x26))?;
+    let count = payload + found + PARAMS.len();
+    // An unsigned integer of 1, 2 or 4 bytes, by its control byte.
+    let width = 1 << (data.get(count)? - 0x24);
+    let mut said = data.get(..count)?.to_vec();
+    said.extend([0x26, *data.get(count + 1)?]);
+    said.extend(iterations.to_le_bytes());
+    said.extend(data.get(count + 2 + width..)?);
+    Some(said)
+}
+
+impl NetworkSend for &Saying<'_> {
+    async fn send_to(&mut self, data: &[u8], to: Address) -> Result<(), Error> {
+        let mut socket = self.socket;
+        match self.changed(data) {
+            Some(said) => NetworkSend::send_to(&mut socket, &said, to).await,
+            None => NetworkSend::send_to(&mut socket, data, to).await,
+        }
+    }
+}
+
 /// Prints the fabric table each time it changes.
 async fn watch_fabrics(matter: &Matter<'_>) -> Result<(), Error> {
     let mut shown: Option<Vec<serde_json::Value>> = None;
@@ -894,9 +1008,7 @@ async fn run_mdns<C: Crypto>(
     _crypto: C,
     _discriminator: u16,
 ) -> Result<(), Error> {
-    rs_matter::transport::network::mdns::astro::AstroMdns::new()
-        .run(matter)
-        .await
+    jadpo_matter::mdns::bonjour::run(matter).await
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1446,8 +1558,15 @@ impl<'a, H: ThermostatHooks> Presetting<'a, H> {
                 Ok(w.end_container()?)
             })?;
         } else {
-            listed(&mut w, &tag, index, PRESETS.len(), |w, tag, at| {
-                let preset = &PRESETS[at];
+            let len = match (&index, ENDLESS.load(Ordering::SeqCst)) {
+                (Some(_), true) => usize::MAX,
+                // Asked for whole, it doesn't fit, so its items are asked
+                // for one by one.
+                (None, true) => return Err(ErrorCode::NoSpace.into()),
+                (_, false) => PRESETS.len(),
+            };
+            listed(&mut w, &tag, index, len, |w, tag, at| {
+                let preset = &PRESETS[at % PRESETS.len()];
                 w.start_struct(tag)?;
                 w.str(&TLVTag::Context(0), preset.handle)?;
                 w.u8(&TLVTag::Context(1), preset.scenario as u8)?;

@@ -9,14 +9,17 @@
 //! fabric within ten seconds of its holder stopping. The holder makes the
 //! fabric's row in `jadpo_matter_fabric` the first time, reads the next
 //! node id and how many devices it has, and checks it still holds the lock
-//! as long as it runs. What a fabric is, and the devices on it, is the
-//! native host's controller's ([`Controller`]); this only says when this
-//! server holds it.
+//! as long as it runs, beside its work and never after it: a check that
+//! isn't answered in time counts as the lock lost, so two servers never
+//! run one fabric. What a fabric is, and the devices on it, is the native
+//! host's controller's ([`Controller`]); this only says when this server
+//! holds it.
 
 use std::rc::Rc;
 
 use jadpo_std::matter::Standing;
 
+use crate::holding::{Duty, Lanes, crew};
 use crate::program::race::{First, race};
 use crate::{Executor, Host, SqlValue};
 
@@ -136,12 +139,15 @@ pub enum Happening {
     /// It didn't, for `refusal`, a `Matter.PairingRefusal`'s value. `holds`:
     /// the device may hold the fabric's certificate even so. `route`: its
     /// addresses were all on a network this machine has no route to.
+    /// `detail`: which check failed, or what the device answered, for the
+    /// log and an operator; never anything secret.
     Failed {
         pairing: [u8; 16],
         node_id: i64,
         refusal: &'static str,
         holds: bool,
         route: bool,
+        detail: Option<String>,
     },
     /// A watched device reported, or answered again: what of the clusters
     /// it is watched for, and what it says it is now, its feature maps
@@ -158,6 +164,9 @@ pub enum Happening {
     Unreachable { node_id: i64 },
     /// A watched device no longer holds the fabric.
     Left { node_id: i64 },
+    /// Part of the controller stopped, as when the network's socket fails,
+    /// and is started again: what, and why.
+    Trouble { what: &'static str, message: String },
 }
 
 /// How a removal went.
@@ -219,6 +228,9 @@ impl std::fmt::Debug for Request {
 pub enum Next {
     Happened(Happening),
     Asked(Request),
+    /// The controller stopped by itself, and nothing more happens until
+    /// [`Controller::start`] starts it again.
+    Stopped,
 }
 
 /// A Matter connection's controller, as the native host runs it: one a
@@ -234,8 +246,24 @@ pub trait Controller {
     /// This server holds the fabric now, which the store keeps as `kept`.
     fn took(&self, kept: Kept);
 
+    /// Starts the controller, unless it runs: `Err` why it can't, as when
+    /// `interface:` names none this machine has. The fabric is held all the
+    /// same, each device unreachable, and it is tried again at each check
+    /// of the lock.
+    fn start(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Whether the controller runs, which it does while the fabric is held
+    /// unless it couldn't start or stopped by itself.
+    fn running(&self) -> bool {
+        true
+    }
+
     /// This server holds it no more: it is stopping, or lost its lock.
-    fn lost(&self);
+    /// Finishes once the controller has stopped, a pairing under way undone
+    /// on its device first.
+    fn lost(&self) -> crate::LocalFuture<'_, ()>;
 
     /// How many of the fabric's devices answer now, and how many it has:
     /// what `/health/ready` lists, never failing for a device that is off.
@@ -248,6 +276,18 @@ pub trait Controller {
     /// controller isn't running, as on a standby or `jadpo dev`'s
     /// stand-in.
     fn pair(&self, _pairing: Pairing) -> bool {
+        false
+    }
+
+    /// Whether `pairing`, which is at `completing`, was kept so: only then
+    /// is its device told that the pairing is complete, so a device never
+    /// holds a certificate the store doesn't know of.
+    fn keeps(&self, _pairing: [u8; 16], _kept: bool) {}
+
+    /// Whether the device with node id `node_id` last said it holds no
+    /// fabric of this app's, in an answer that proved nothing of who sent
+    /// it: shown, and never acted on.
+    fn disowned(&self, _node_id: i64) -> bool {
         false
     }
 
@@ -320,13 +360,31 @@ pub trait Controller {
 /// What `/health/ready` lists for the Matter connection `controller`
 /// runs, under `integrations`: where this server stands with the fabric,
 /// and how many of its devices answer of how many it has, never failing
-/// for a device that is off: `{"fabric":"held","reachable":2,"devices":3}`.
+/// for a device that is off: `{"fabric":"held","reachable":2,"devices":3}`,
+/// with `"controller":"stopped"` when the controller of a fabric it holds
+/// isn't running.
 pub fn health(controller: &dyn Controller) -> String {
     let (reachable, devices) = controller.devices();
+    let standing = controller.standing();
+    let stopped = if standing == Standing::Held && !controller.running() {
+        ",\"controller\":\"stopped\""
+    } else {
+        ""
+    };
     format!(
-        "{{\"fabric\":\"{}\",\"reachable\":{reachable},\"devices\":{devices}}}",
-        controller.standing().name()
+        "{{\"fabric\":\"{}\",\"reachable\":{reachable},\"devices\":{devices}{stopped}}}",
+        standing.name()
     )
+}
+
+/// What an operator is answered when as many requests as are answered at
+/// once wait already.
+pub fn busy() -> String {
+    serde_json::json!({
+        "refused": "busy",
+        "message": "The app is answering as many requests as it takes at once",
+    })
+    .to_string()
 }
 
 /// The app's Matter connection, by name, when the plan keeps one.
@@ -361,8 +419,8 @@ pub fn store(executor: &dyn Executor) -> Option<String> {
 
 /// Holds the fabric of `executor`'s Matter connection whenever this server
 /// has its lock, on `host`, until it begins to shut down.
-pub async fn hold(executor: &dyn Executor, host: &dyn Host) {
-    let Some(name) = connection(executor) else {
+pub async fn hold(executor: Rc<dyn Executor>, host: Rc<dyn Host>) {
+    let Some(name) = connection(executor.as_ref()) else {
         return;
     };
     let Some(controller) = host.matter(name) else {
@@ -371,10 +429,11 @@ pub async fn hold(executor: &dyn Executor, host: &dyn Host) {
     let Some(fabric_id) = controller.fabric_id() else {
         return;
     };
-    let Some(store) = store(executor) else {
+    let Some(store) = store(executor.as_ref()) else {
         return;
     };
     let key = jadpo_std::matter::lock_key(name);
+    let lanes = Rc::new(Lanes::default());
     loop {
         let Some(database) = host.database(&store) else {
             return;
@@ -385,17 +444,24 @@ pub async fn hold(executor: &dyn Executor, host: &dyn Host) {
             First::Right(Ok(None) | Err(_)) => None,
         };
         if let Some(held) = held {
-            match race(
+            let fabric = Fabric {
+                executor: &executor,
+                host: &host,
+                store: &store,
+                fabric_id: &fabric_id,
+                controller: &controller,
+                lanes: &lanes,
+            };
+            let ended = race(
                 host.stopping(),
-                holding(executor, host, &store, &fabric_id, &controller, &*held),
+                race(losing(host.as_ref(), &*held), holding(&fabric)),
             )
-            .await
-            {
-                First::Left(()) => {
-                    controller.lost();
-                    return;
-                }
-                First::Right(()) => controller.lost(),
+            .await;
+            // The lock is kept until the controller has stopped, so the
+            // server that takes it next never runs beside it.
+            controller.lost().await;
+            if let First::Left(()) = ended {
+                return;
             }
         }
         if let First::Left(()) = race(
@@ -409,20 +475,40 @@ pub async fn hold(executor: &dyn Executor, host: &dyn Host) {
     }
 }
 
-/// While `held` is: the fabric's row made and read, the pairings a
-/// stopped server left tidied, then its lock checked every few seconds,
-/// and between checks each pairing's steps, each device's reports and each
-/// operator's request handled ([`crate::devices`]). Ends when the lock is
-/// lost, or the store can't say what it keeps of the fabric.
-async fn holding(
-    executor: &dyn Executor,
-    host: &dyn Host,
-    store: &str,
-    fabric_id: &str,
-    controller: &Rc<dyn Controller>,
-    held: &dyn crate::HeldLock,
-) {
-    let Some(database) = host.database(store) else {
+/// The fabric this server holds, and what its work is done with.
+pub(crate) struct Fabric<'a> {
+    pub(crate) executor: &'a Rc<dyn Executor>,
+    pub(crate) host: &'a Rc<dyn Host>,
+    pub(crate) store: &'a str,
+    pub(crate) fabric_id: &'a str,
+    pub(crate) controller: &'a Rc<dyn Controller>,
+    pub(crate) lanes: &'a Rc<Lanes>,
+}
+
+/// Ends once the lock is lost: a check says so, or isn't answered in
+/// [`jadpo_std::matter::LOCK_ANSWER_MS`], as when the connection to the
+/// store is gone and neither side has noticed.
+async fn losing(host: &dyn Host, held: &dyn crate::HeldLock) {
+    loop {
+        host.sleep(jadpo_std::matter::LOCK_CHECK_MS).await;
+        let answer = race(
+            held.still_held(),
+            host.sleep(jadpo_std::matter::LOCK_ANSWER_MS),
+        );
+        if !matches!(answer.await, First::Left(true)) {
+            return;
+        }
+    }
+}
+
+/// While this server has the lock: the fabric's row made and read, the
+/// controller started, the pairings a stopped server left tidied, then each
+/// pairing's steps, each device's reports and each operator's request
+/// handled ([`crate::devices`]). Ends only when the store can't say what it
+/// keeps of the fabric.
+async fn holding(fabric: &Fabric<'_>) {
+    let host = fabric.host.as_ref();
+    let Some(database) = host.database(fabric.store) else {
         return;
     };
     let now = host.now_ms().unwrap_or_default();
@@ -430,7 +516,7 @@ async fn holding(
         .query_once(
             MAKE,
             &[
-                SqlValue::Text(fabric_id.to_string()),
+                SqlValue::Text(fabric.fabric_id.to_string()),
                 SqlValue::Int8(jadpo_std::matter::FIRST_DEVICE_NODE_ID),
                 crate::outbox::micros(now),
             ],
@@ -440,7 +526,7 @@ async fn holding(
         return;
     }
     let Ok(rows) = database
-        .query_once(READ, &[SqlValue::Text(fabric_id.to_string())])
+        .query_once(READ, &[SqlValue::Text(fabric.fabric_id.to_string())])
         .await
     else {
         return;
@@ -455,40 +541,39 @@ async fn holding(
     let (Some(next_node_id), Some(devices), Some(reachable)) = (int(0), int(1), int(2)) else {
         return;
     };
-    controller.took(Kept {
+    let work = crate::devices::Work::new(fabric);
+    // Started before the server serves, so its first request finds it.
+    work.begin().await;
+    fabric.controller.took(Kept {
         next_node_id,
         devices,
         reachable,
     });
-    let mut work = crate::devices::Work::new(executor, host, store, fabric_id, controller);
-    work.clean_up().await;
-    work.watch().await;
-    let check = jadpo_std::matter::LOCK_CHECK_MS;
-    let mut due = host.now_ms().unwrap_or_default() + i64::try_from(check).unwrap_or(5000);
-    loop {
-        let now = host.now_ms().unwrap_or_default();
-        let wait = u64::try_from(due - now).unwrap_or(0);
-        match race(host.sleep(wait), controller.next()).await {
-            First::Left(()) => {
-                if !held.still_held().await {
-                    return;
-                }
-                work.waited().await;
-                due = host.now_ms().unwrap_or_default() + i64::try_from(check).unwrap_or(5000);
-            }
-            First::Right(next) => work.handle(next).await,
-        }
-    }
+    crew(
+        &work,
+        host,
+        jadpo_std::matter::LOCK_CHECK_MS,
+        vec![Duty::Check],
+    )
+    .await;
 }
 
 /// The fabric id a test's simulated fabric has: no fabric's but its own.
 pub const SIMULATED_FABRIC_ID: &str = "0000000000005e57";
 
 /// When each device's latest commands were sent, for the connection's
-/// `rate_limit:` (area 11, "Commands, reads and writes").
+/// `rate_limit:` (area 11, "Commands, reads and writes"). Times are on one
+/// clock that never goes back, in milliseconds.
 #[derive(Debug, Default)]
 pub struct Window {
-    sent: std::sync::Mutex<std::collections::HashMap<[u8; 16], std::collections::VecDeque<i64>>>,
+    sent: std::sync::Mutex<Sent>,
+}
+
+#[derive(Debug, Default)]
+struct Sent {
+    times: std::collections::HashMap<[u8; 16], std::collections::VecDeque<i64>>,
+    /// When devices with nothing in the window were last let go of.
+    tidied: i64,
 }
 
 impl Window {
@@ -501,11 +586,14 @@ impl Window {
             Ok(sent) => sent,
             Err(poisoned) => poisoned.into_inner(),
         };
-        let times = sent.entry(*device).or_default();
-        while times
-            .front()
-            .is_some_and(|at| now.saturating_sub(*at) >= within)
-        {
+        let past = |at: &i64| now.saturating_sub(*at) >= within;
+        if past(&sent.tidied) {
+            sent.tidied = now;
+            sent.times
+                .retain(|_, times| times.back().is_some_and(|at| !past(at)));
+        }
+        let times = sent.times.entry(*device).or_default();
+        while times.front().is_some_and(past) {
             times.pop_front();
         }
         if times.len() >= commands as usize {
@@ -537,7 +625,9 @@ impl Controller for SimulatedFabric {
 
     fn took(&self, _kept: Kept) {}
 
-    fn lost(&self) {}
+    fn lost(&self) -> crate::LocalFuture<'_, ()> {
+        Box::pin(async {})
+    }
 
     fn devices(&self) -> (u64, u64) {
         (0, 0)

@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use jadpo_runtime::fabric::{
@@ -43,11 +43,13 @@ pub struct MatterFabric {
     /// The controller, running while this server holds the fabric.
     running: Mutex<Option<jadpo_matter::Controller>>,
     handle: Mutex<Option<jadpo_matter::Handle>>,
+    /// Whether a controller was told to stop and hasn't yet.
+    stopping: AtomicBool,
     /// Whether `jadpo matter simulate` may add devices: `jadpo dev`'s
     /// fabric alone (chunk MT5).
-    simulates: std::sync::atomic::AtomicBool,
+    simulates: AtomicBool,
     /// What operators ask through `jadpo matter`, for the worker holding
-    /// the fabric.
+    /// the fabric: at most [`REQUESTS_WAITING`] of them.
     asked: (
         async_channel::Sender<Request>,
         async_channel::Receiver<Request>,
@@ -114,13 +116,13 @@ impl MatterFabric {
             devices: AtomicI64::new(0),
             reachable: AtomicI64::new(0),
             running: Mutex::new(None),
-            simulates: std::sync::atomic::AtomicBool::new(false),
+            simulates: AtomicBool::new(false),
             handle: Mutex::new(None),
-            asked: async_channel::unbounded(),
+            stopping: AtomicBool::new(false),
+            asked: async_channel::bounded(REQUESTS_WAITING),
         }
     }
 
-    /// The connection's name.
     /// Lets `jadpo matter simulate` add simulated devices to this fabric,
     /// as `jadpo dev`'s is.
     pub fn simulating(&self) {
@@ -128,6 +130,7 @@ impl MatterFabric {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// The connection's name.
     pub fn connection(&self) -> &str {
         &self.connection
     }
@@ -157,65 +160,79 @@ impl MatterFabric {
         Rc::new(Shared(Arc::clone(self)))
     }
 
-    /// Asks the worker holding the fabric `asked`, its answers said
-    /// through `say`; `false` when this server doesn't hold it.
-    pub fn ask(&self, request: Request) -> bool {
-        self.standing() == Standing::Held && self.asked.0.try_send(request).is_ok()
+    /// Asks the worker holding the fabric `request`, whose answers come
+    /// through its `say`: `busy` when it has as many as it takes already.
+    fn ask(&self, request: Request) {
+        if let Err(full) = self.asked.0.try_send(request) {
+            let _ = (full.into_inner().say)(jadpo_runtime::fabric::busy());
+        }
     }
 
     fn handle(&self) -> Option<jadpo_matter::Handle> {
-        self.handle.lock().ok()?.clone()
+        lock(&self.handle).clone()
     }
 
-    /// Starts the controller, as this server takes the fabric.
-    fn start(&self) {
+    /// Starts the controller, as this server takes the fabric or once the
+    /// one before it has stopped by itself: `Err` why it can't. One that
+    /// was told to stop and hasn't yet is waited for, since two would take
+    /// the devices' answers from each other.
+    fn start(&self) -> Result<(), String> {
         let Some(fabric) = &self.fabric else {
-            return;
+            return Ok(());
         };
-        let Ok(mut running) = self.running.lock() else {
-            return;
-        };
-        if running.is_some() {
-            return;
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err("The controller before it hasn't stopped yet".to_string());
         }
-        let Ok(trust) = jadpo_matter::TrustStore::built_in() else {
-            return;
-        };
-        let started = jadpo_matter::Controller::start(jadpo_matter::Config {
+        let mut running = lock(&self.running);
+        if running
+            .as_ref()
+            .is_some_and(jadpo_matter::Controller::running)
+        {
+            return Ok(());
+        }
+        *lock(&self.handle) = None;
+        *running = None;
+        let trust = jadpo_matter::TrustStore::built_in()
+            .map_err(|error| format!("The trust store doesn't read: {error}"))?;
+        let controller = jadpo_matter::Controller::start(jadpo_matter::Config {
             fabric: fabric.clone(),
             label: self.settings.label.clone(),
             interface: self.settings.interface.clone(),
             test_devices: self.settings.test_devices,
             trust,
-        });
-        if let Ok(controller) = started {
-            if let Ok(mut handle) = self.handle.lock() {
-                *handle = Some(controller.handle());
-            }
-            *running = Some(controller);
-        }
+        })
+        .map_err(|error| error.to_string())?;
+        *lock(&self.handle) = Some(controller.handle());
+        *running = Some(controller);
+        Ok(())
     }
 
-    /// Stops the controller, as this server loses the fabric or stops: a
-    /// pairing under way is cancelled, its device disarmed.
-    fn stop(&self) {
-        if let Ok(mut handle) = self.handle.lock() {
-            *handle = None;
-        }
-        let controller = self
-            .running
-            .lock()
-            .ok()
-            .and_then(|mut running| running.take());
-        if let Some(mut controller) = controller {
-            controller.stop();
-        }
+    /// Whether the controller runs.
+    fn running(&self) -> bool {
+        lock(&self.running)
+            .as_ref()
+            .is_some_and(jadpo_matter::Controller::running)
     }
+
+    /// Takes the controller out, to be stopped: nothing asks it any more.
+    fn take(&self) -> Option<jadpo_matter::Controller> {
+        *lock(&self.handle) = None;
+        lock(&self.running).take()
+    }
+}
+
+/// `mutex`'s value, whatever panicked holding it.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Drop for MatterFabric {
     fn drop(&mut self) {
-        self.stop();
+        if let Some(mut controller) = self.take() {
+            controller.stop();
+        }
     }
 }
 
@@ -250,20 +267,50 @@ impl Controller for Shared {
             .next_node_id
             .store(kept.next_node_id, Ordering::SeqCst);
         self.counted(kept.devices, kept.reachable);
-        self.0.start();
         self.0
             .standing
             .store(code(Standing::Held), Ordering::SeqCst);
     }
 
-    fn lost(&self) {
-        if self.0.fabric.is_none() {
-            return;
+    fn start(&self) -> Result<(), String> {
+        self.0.start()
+    }
+
+    fn running(&self) -> bool {
+        self.0.running()
+    }
+
+    /// This server answers as a standby at once. The controller stops on a
+    /// thread of its own: undoing a pairing under way takes seconds, which
+    /// a worker's requests don't wait for.
+    fn lost(&self) -> jadpo_runtime::LocalFuture<'_, ()> {
+        if self.0.fabric.is_some() {
+            self.0
+                .standing
+                .store(code(Standing::Standby), Ordering::SeqCst);
         }
-        self.0
-            .standing
-            .store(code(Standing::Standby), Ordering::SeqCst);
-        self.0.stop();
+        let controller = self.0.take();
+        Box::pin(async move {
+            let Some(mut controller) = controller else {
+                return;
+            };
+            let (done, stopped) = async_channel::bounded::<()>(1);
+            let fabric = Arc::clone(&self.0);
+            fabric.stopping.store(true, Ordering::SeqCst);
+            let stopping = std::thread::Builder::new()
+                .name("jadpo-matter-stop".to_string())
+                .spawn(move || {
+                    controller.stop();
+                    drop(controller);
+                    fabric.stopping.store(false, Ordering::SeqCst);
+                    drop(done);
+                });
+            if stopping.is_err() {
+                // The controller stopped as its closure was dropped.
+                self.0.stopping.store(false, Ordering::SeqCst);
+            }
+            let _ = stopped.recv().await;
+        })
     }
 
     fn devices(&self) -> (u64, u64) {
@@ -295,6 +342,20 @@ impl Controller for Shared {
             pairing: pairing.pairing,
             node_id,
             code: jadpo_matter::Code::new(pairing.code.passcode, discriminator),
+        })
+    }
+
+    fn keeps(&self, pairing: [u8; 16], kept: bool) {
+        if let Some(handle) = self.0.handle() {
+            handle.keeps(pairing, kept);
+        }
+    }
+
+    fn disowned(&self, node_id: i64) -> bool {
+        u64::try_from(node_id).is_ok_and(|node_id| {
+            self.0
+                .handle()
+                .is_some_and(|handle| handle.disowned(node_id))
         })
     }
 
@@ -375,32 +436,30 @@ impl Controller for Shared {
             // Each `recv` is kept across polls, so the wake it asked for
             // comes; neither takes a message unless it is the one ready.
             let mut asking = std::pin::pin!(asked.recv());
-            let next = match &happenings {
-                Some(happenings) => {
-                    let mut happening = std::pin::pin!(happenings.recv());
-                    std::future::poll_fn(|cx| {
-                        if let Poll::Ready(request) = asking.as_mut().poll(cx) {
-                            return Poll::Ready(request.ok().map(Next::Asked));
-                        }
-                        if let Poll::Ready(happened) = happening.as_mut().poll(cx) {
-                            return Poll::Ready(
-                                happened
-                                    .ok()
-                                    .map(|happened| Next::Happened(happening_of(happened))),
-                            );
-                        }
-                        Poll::Pending
-                    })
-                    .await
+            let mut happening = std::pin::pin!(async {
+                match &happenings {
+                    Some(happenings) => happenings.recv().await,
+                    // No controller: nothing happens until one is started.
+                    None => std::future::pending().await,
                 }
-                None => asking.await.ok().map(Next::Asked),
-            };
-            match next {
-                Some(next) => next,
-                // A channel closed: the controller stopped, and nothing
-                // comes until the runtime notices the lock is gone.
-                None => std::future::pending().await,
+            });
+            let next = std::future::poll_fn(|cx| {
+                if let Poll::Ready(Ok(request)) = asking.as_mut().poll(cx) {
+                    return Poll::Ready(Next::Asked(request));
+                }
+                if let Poll::Ready(happened) = happening.as_mut().poll(cx) {
+                    return Poll::Ready(happened.map_or(Next::Stopped, |happened| {
+                        Next::Happened(happening_of(happened))
+                    }));
+                }
+                Poll::Pending
+            })
+            .await;
+            if matches!(next, Next::Stopped) {
+                // Said once: nothing asks it any more.
+                *lock(&self.0.handle) = None;
             }
+            next
         })
     }
 }
@@ -436,15 +495,16 @@ fn happening_of(happened: jadpo_matter::Happening) -> Happening {
             pairing,
             node_id,
             refusal,
+            detail,
             holds,
             route,
-            ..
         } => Happening::Failed {
             pairing,
             node_id: node(node_id),
             refusal: refusal.name(),
             holds,
             route,
+            detail: Some(detail).filter(|detail| !detail.is_empty()),
         },
         jadpo_matter::Happening::Reported {
             node_id,
@@ -475,6 +535,7 @@ fn happening_of(happened: jadpo_matter::Happening) -> Happening {
         jadpo_matter::Happening::Left { node_id } => Happening::Left {
             node_id: node(node_id),
         },
+        jadpo_matter::Happening::Trouble { what, why } => Happening::Trouble { what, message: why },
     }
 }
 
@@ -591,15 +652,16 @@ pub fn socket(folder: &Path, network: &str) -> PathBuf {
 /// | Request | Answer |
 /// |---|---|
 /// | `{"do": "fabric show"}` | `{"fabric": {...}}`, never a key |
-/// | `{"do": "pair", "code": "...", "label": ...}` | `{"started": {...}}`, then `{"step": "..."}` for each step, then `{"paired": <record>}` or `{"failed": {"reason", "route"}}` |
+/// | `{"do": "pair", "code": "...", "label": ...}` | `{"started": {...}}`, then `{"step": "..."}` for each step, then `{"paired": <record>}` or `{"failed": {"reason", "route", "detail"}}` |
 /// | `{"do": "devices"}` | `{"devices": [...]}`, each device's record with its `state` |
 /// | `{"do": "device", "device": "..."}` | `{"device": {...}, "route": true \| false \| null}` |
 /// | `{"do": "remove", "device": "...", "forget": false}` | `{"removed": {"device", "reason"}}`, or `{"refused": "unreachable"}` |
 ///
 /// Anything else is `{"refused": "request_unknown", "message": "..."}`; a
 /// request to a server that doesn't hold the fabric `{"refused":
-/// "standby"}` or `{"refused": "no_fabric"}`; a code that isn't one
-/// `{"refused": "code_invalid"}`, never repeating it.
+/// "standby"}` or `{"refused": "no_fabric"}`; one more than it answers at
+/// once `{"refused": "busy"}`; a code that isn't one `{"refused":
+/// "code_invalid"}`, never repeating it.
 #[cfg(unix)]
 pub fn listen(path: &Path, fabric: &Arc<MatterFabric>) -> Result<crate::control::Control, String> {
     let fabric = Arc::clone(fabric);
@@ -617,6 +679,10 @@ pub fn listen(
 ) -> Result<crate::control::Control, String> {
     Err("a control socket needs a Unix system".to_string())
 }
+
+/// The most operators' requests that wait for the worker holding the
+/// fabric: one more is answered `busy`.
+const REQUESTS_WAITING: usize = 64;
 
 /// The longest request line read: a code and a label are short.
 const LONGEST_REQUEST: u64 = 4096;
@@ -748,16 +814,10 @@ fn answer(stream: std::os::unix::net::UnixStream, fabric: &MatterFabric) {
     let Ok(stream) = stream.try_clone() else {
         return;
     };
-    let request = Request {
+    fabric.ask(Request {
         asked,
         say: Box::new(move |line: String| say_to(&stream, &line)),
-    };
-    if !fabric.ask(request) {
-        say(json!({
-            "refused": "standby",
-            "message": "This server no longer holds the fabric",
-        }));
-    }
+    });
 }
 
 /// Writes `line` to `stream`; whether it was taken.
@@ -912,6 +972,14 @@ mod tests {
         assert_eq!(controller.devices(), (0, 0));
     }
 
+    fn block_on<T>(work: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(work)
+    }
+
     #[test]
     fn a_fabric_waits_until_its_lock_is_taken() {
         let (made, _root) = jadpo_matter::new_fabric(0xFFF1, now_unix()).unwrap();
@@ -935,8 +1003,69 @@ mod tests {
             first.fabric_id(),
             Some(format!("{:016X}", made.fabric_id()))
         );
-        first.lost();
+        block_on(first.lost());
         assert_eq!(second.standing(), Standing::Standby);
+    }
+
+    /// `interface:` naming none this machine has: the reason is said, and
+    /// the server says its controller isn't running, not that all is well.
+    #[test]
+    fn a_controller_that_cant_start_says_why() {
+        let (made, _root) = jadpo_matter::new_fabric(0xFFF1, now_unix()).unwrap();
+        let settings = Settings {
+            interface: Some("jadpo-none0".to_string()),
+            ..Settings::default()
+        };
+        let fabric = MatterFabric::read("home", &made.to_setting(), now_unix(), settings).unwrap();
+        let controller = fabric.controller();
+        controller.took(Kept {
+            next_node_id: 4,
+            devices: 2,
+            reachable: 0,
+        });
+        let why = controller.start().unwrap_err();
+        assert!(why.contains("jadpo-none0"), "{why}");
+        assert!(!controller.running());
+        assert_eq!(
+            jadpo_runtime::fabric::health(&*controller),
+            r#"{"fabric":"held","reachable":0,"devices":2,"controller":"stopped"}"#
+        );
+    }
+
+    /// Losing the fabric waits for the controller on another thread: a
+    /// worker serves its requests meanwhile.
+    #[test]
+    fn a_controller_stops_without_holding_its_worker() {
+        let (made, _root) = jadpo_matter::new_fabric(0xFFF1, now_unix()).unwrap();
+        let fabric =
+            MatterFabric::read("home", &made.to_setting(), now_unix(), Settings::default())
+                .unwrap();
+        let controller = fabric.controller();
+        controller.took(Kept {
+            next_node_id: 4,
+            devices: 0,
+            reachable: 0,
+        });
+        controller.start().unwrap();
+        assert!(controller.running());
+        block_on(async {
+            let lost = controller.lost();
+            // Before anything is waited for, nothing asks it any more.
+            assert_eq!(controller.standing(), Standing::Standby);
+            assert!(!controller.running());
+            let mut lost = std::pin::pin!(lost);
+            let mut polls = 0;
+            std::future::poll_fn(|cx| {
+                polls += 1;
+                lost.as_mut().poll(cx)
+            })
+            .await;
+            assert!(polls > 1, "the worker waited for the controller to stop");
+        });
+        // The next to take it starts another.
+        controller.start().unwrap();
+        assert!(controller.running());
+        block_on(controller.lost());
     }
 
     #[test]

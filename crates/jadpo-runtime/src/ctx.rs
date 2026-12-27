@@ -32,7 +32,7 @@ use crate::{
 mod background;
 mod capabilities;
 
-pub(crate) use background::{Background, Handled};
+pub(crate) use background::{Background, Claimed, Handled};
 pub use capabilities::Capabilities;
 pub(crate) use capabilities::random_id;
 
@@ -766,6 +766,40 @@ impl<'p> Ctx<'p> {
         match database.query_once(ITEM_STARTED, &params).await {
             Ok(rows) if !rows.is_empty() => {
                 start.written = true;
+                Ok(())
+            }
+            _ => Err(()),
+        }
+    }
+
+    /// Marks the delivery whose action it runs as `sending`, once, before
+    /// an unkeyed change goes out: its worker lost from then on, the sweep
+    /// parks it for an operator and never runs it again (area 16, "Parked,
+    /// never sent again blindly"). `Err` when it couldn't be, the store
+    /// unreachable or the delivery another runner's by now, so nothing may
+    /// be sent. Nothing to do outside a delivery.
+    pub(crate) async fn delivery_sending(&mut self) -> Result<(), ()> {
+        let host = self.host();
+        let Some(claimed) = self
+            .background_mut()
+            .claimed_mut()
+            .filter(|claimed| !claimed.marked)
+        else {
+            return Ok(());
+        };
+        let Some(database) = host.database(&claimed.store) else {
+            return Err(());
+        };
+        let params = [
+            SqlValue::Uuid(claimed.id),
+            SqlValue::Int4(i32::try_from(claimed.attempt).unwrap_or(i32::MAX)),
+        ];
+        match database
+            .query_once(crate::outbox::MARK_SENDING, &params)
+            .await
+        {
+            Ok(rows) if !rows.is_empty() => {
+                claimed.marked = true;
                 Ok(())
             }
             _ => Err(()),
