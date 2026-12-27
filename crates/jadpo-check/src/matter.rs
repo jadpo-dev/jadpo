@@ -4,8 +4,9 @@
 //! name other apps show for this one among a device's controllers
 //! (`label:`), the network interface devices are found on
 //! (`interface:`), whether devices with the CSA's test certificates may
-//! join (`test_devices:`, chunk MT2) and the Wi-Fi network a new device is
-//! given (`wifi:`, chunk MT8). An app has at most one
+//! join (`test_devices:`, chunk MT2) and the Wi-Fi and Thread networks a
+//! new device is given (`wifi:`, chunk MT8; `thread:`, chunk MT9). An app
+//! has at most one
 //! (`connection.matter_repeated`), its devices are kept in the events
 //! store, and it runs natively only: a deployable built for Workers that
 //! reaches it is refused, and so is a second deployable reaching it
@@ -22,8 +23,7 @@ use crate::lookups::Lookup;
 use crate::tree::{self, name_text, node_span};
 use crate::types::{Const, Prim, TypeView};
 
-/// What a connection with `driver: Driver.matter` gives: what MT1 builds,
-/// then what later chunks do.
+/// What a connection with `driver: Driver.matter` gives.
 pub const MATTER_KEYS: [&str; 11] = [
     "driver",
     "fabric",
@@ -38,9 +38,12 @@ pub const MATTER_KEYS: [&str; 11] = [
     "thread",
 ];
 
-/// The keys the language decides and this compiler doesn't build yet,
-/// each with what comes with it.
-const LATER: [(&str, &str); 1] = [("thread", "Thread networks")];
+/// The parts of `thread:` the language decides and this compiler doesn't
+/// build yet, each with what comes with it.
+const LATER: [(&str, &str); 2] = [
+    ("radio", "Thread radios of Jadpo's own"),
+    ("border_router", "Jadpo as a border router"),
+];
 
 /// `wifi: { ssid: password: }`: the network a new device is given, each a
 /// setting's name.
@@ -50,6 +53,13 @@ pub struct MatterWifi {
     pub ssid: String,
     /// Its password, a secret one.
     pub password: String,
+}
+
+/// `thread: { dataset: }`: the Thread network a new device is given, by
+/// the name of the `Matter.ThreadDataset` setting that holds it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MatterThread {
+    pub dataset: String,
 }
 
 /// `interface:`, written out or read from a setting.
@@ -85,6 +95,8 @@ pub struct MatterConnection {
     /// `wifi:`, the network a device paired over Bluetooth is given
     /// (area 11, "Pairing a new device"; chunk MT8).
     pub wifi: Option<MatterWifi>,
+    /// `thread:`, the Thread network such a device is given (chunk MT9).
+    pub thread: Option<MatterThread>,
     /// Where its name is written.
     pub at: Span,
     /// Whether every part it gives read, so the controller can be built.
@@ -105,7 +117,7 @@ impl MatterConnections {
     }
 }
 
-pub(crate) const REASON: &str = "A connection with `driver: Driver.matter` gives `fabric:`, the `Matter.Fabric` setting `jadpo matter fabric new` writes, and may give `domains:`, the domains whose actions call it, `label:`, the name other apps show for this one among a device's controllers, `interface:`, the network interface devices are found on, `wifi:`, the network a new device is given, and `test_devices: true`, which lets in devices whose certificates are the CSA's test authorities'.";
+pub(crate) const REASON: &str = "A connection with `driver: Driver.matter` gives `fabric:`, the `Matter.Fabric` setting `jadpo matter fabric new` writes, and may give `domains:`, the domains whose actions call it, `label:`, the name other apps show for this one among a device's controllers, `interface:`, the network interface devices are found on, `wifi:` and `thread:`, the networks a new device is given, and `test_devices: true`, which lets in devices whose certificates are the CSA's test authorities'.";
 
 const TEST_DEVICES_REASON: &str = "`test_devices: true` lets in devices whose certificates are the CSA's test authorities', which anyone can sign with, so nobody certified them; their certificates are still checked in full. Left out, such a device is refused `test_device`.";
 
@@ -118,6 +130,8 @@ const RATE_REASON: &str = "`rate_limit:` caps the commands and writes each devic
 const AUDIT_REASON: &str = "`audit: { retention: { after: } }` says how long the connection's command log keeps its entries, read from a `Duration` setting; without it they are kept a year.";
 
 const WIFI_REASON: &str = "`wifi:` is the Wi-Fi network a new device is given as it is paired over Bluetooth: `ssid:`, the network's name, a `Text` setting, and `password:`, a `secret: true` setting read from each deployment's environment. Only the connection reads them, and only a device whose certificates it has verified is given them.";
+
+const THREAD_REASON: &str = "`thread:` is the Thread network a new device is given as it is paired over Bluetooth: `dataset:`, a `Matter.ThreadDataset` setting, which holds the network's credentials as its border router gives them. It is always secret, only the connection reads it, and only a device whose certificates it has verified is given it.";
 
 const INTERFACE_REASON: &str = "`interface:` names the network interface devices are found on, such as `eth0`, as the machine names it: 1 to 15 letters, digits, `.`, `_`, `-` and `:`, written out or read from a `Text` setting. Without it every interface but loopback and those a container engine or VPN made is used.";
 
@@ -248,6 +262,7 @@ impl Reading<'_, '_> {
             ),
             retention: None,
             wifi: None,
+            thread: None,
             at: head.clone(),
             complete: false,
         };
@@ -256,20 +271,6 @@ impl Reading<'_, '_> {
             let word = name_text(&setting).unwrap_or_default();
             let span = self.span_of(&option);
             let key_span = node_span(self.path, setting.syntax());
-            if let Some((_, with)) = LATER.iter().find(|(later, _)| *later == word) {
-                self.problems.push(
-                    Diagnostic::new(
-                        &rule::TOOLCHAIN_NOT_BUILT_YET,
-                        format!("A Matter connection's `{word}:` isn't built yet"),
-                    )
-                    .at(key_span, "decided, not built")
-                    .reason(format!(
-                        "The language decides `{word}:` (External services, \"Matter devices\"), and it comes with {with}; this compiler can't keep to it yet, so an application that gives it couldn't run as written."
-                    ))
-                    .next(format!("Leave `{word}:` out for now")),
-                );
-                continue;
-            }
             match word.as_str() {
                 "driver" => {}
                 "fabric" => {
@@ -298,6 +299,7 @@ impl Reading<'_, '_> {
                 }
                 "audit" => found.retention = self.audit(&option, span),
                 "wifi" => found.wifi = self.wifi(&option, span),
+                "thread" => found.thread = self.thread(&option, span),
                 other => {
                     let near = nearest(other, MATTER_KEYS.iter().copied())
                         .filter(|near| *near != "driver");
@@ -607,6 +609,104 @@ impl Reading<'_, '_> {
             return None;
         }
         Some(field)
+    }
+
+    /// `thread: { dataset: config.<name> }`, a `Matter.ThreadDataset`
+    /// setting.
+    fn thread(&mut self, option: &ast::Member, span: Span) -> Option<MatterThread> {
+        let connection = self.connection;
+        let Some(block) = option.block() else {
+            self.invalid(
+                format!("`{connection}`'s `thread:` holds no block"),
+                span,
+                "not a block",
+                THREAD_REASON,
+                format!("Write `thread: {{ dataset: config.{connection}_thread_dataset }}`"),
+            );
+            return None;
+        };
+        let mut given = false;
+        let mut dataset = None;
+        for (part, value) in tree::members(Some(block)) {
+            let key = node_span(self.path, part.syntax());
+            let word = name_text(&part).unwrap_or_default();
+            if word == "dataset" {
+                given = true;
+                let at = self.span_of(&value);
+                dataset = self.dataset(&value, at);
+            } else if let Some((_, with)) = LATER.iter().find(|(later, _)| *later == word) {
+                self.problems.push(
+                    Diagnostic::new(
+                        &rule::TOOLCHAIN_NOT_BUILT_YET,
+                        format!("A Matter connection's `{word}:` in `thread:` isn't built yet"),
+                    )
+                    .at(key, "decided, not built")
+                    .reason(format!(
+                        "The language decides `{word}:` (External services, \"Thread networks\"), and it comes with {with}; this compiler can't keep to it yet, so an application that gives it couldn't run as written."
+                    ))
+                    .next(format!("Leave `{word}:` out for now")),
+                );
+            } else {
+                let problem = Diagnostic::new(
+                    &rule::CONNECTION_KEY_INVALID,
+                    format!("`{connection}`'s `thread:` takes no `{word}:`"),
+                )
+                .at(key.clone(), "not a part of `thread:`")
+                .reason(THREAD_REASON);
+                self.problems.push(match nearest(&word, ["dataset"]) {
+                    Some(near) => problem
+                        .next(format!("Use `{near}:` instead of `{word}:`"))
+                        .edit(key, near),
+                    None => problem.next(format!("Remove `{word}:`")),
+                });
+            }
+        }
+        if !given {
+            self.problems.push(
+                Diagnostic::new(
+                    &rule::CONNECTION_KEY_MISSING,
+                    format!("`{connection}`'s `thread:` doesn't say which network it is"),
+                )
+                .at(span, "no `dataset:`")
+                .reason(THREAD_REASON)
+                .next(format!(
+                    "Add `dataset: config.{connection}_thread_dataset`, a `Matter.ThreadDataset` setting"
+                )),
+            );
+        }
+        Some(MatterThread { dataset: dataset? })
+    }
+
+    /// `thread:`'s `dataset:`, a `Matter.ThreadDataset` setting by name.
+    fn dataset(&mut self, option: &ast::Member, span: Span) -> Option<String> {
+        let connection = self.connection;
+        let Some(field) = option.value().as_ref().and_then(reads) else {
+            self.invalid(
+                format!("`{connection}`'s `thread:` reads its `dataset:` from a setting"),
+                span,
+                "not a setting",
+                THREAD_REASON,
+                format!(
+                    "Declare `{connection}_thread_dataset: Matter.ThreadDataset` in `config.jadpo`, and write `dataset: config.{connection}_thread_dataset`"
+                ),
+            );
+            return None;
+        };
+        // An unknown setting is reported where it is read.
+        let found = config(self.db, self.project).setting(&field)?;
+        if self.lookup.base_prim(&found.ty) == Some(Prim::MatterThreadDataset) {
+            return Some(field);
+        }
+        self.invalid(
+            format!(
+                "`{connection}`'s `thread:` needs a `Matter.ThreadDataset` setting for its `dataset:`"
+            ),
+            span,
+            &format!("`{field}` is `{}`", found.ty),
+            THREAD_REASON,
+            format!("Declare `{field}: Matter.ThreadDataset` in `config.jadpo`"),
+        );
+        None
     }
 
     /// `test_devices:`, `true` or `false` written out.

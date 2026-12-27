@@ -11,7 +11,7 @@ use crate::support;
 
 use jadpo_db::Layout;
 
-const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n    other_fabric: Matter.Fabric\n    home_interface: Text\n    home_url: Url\n    /// The Wi-Fi network new devices join.\n    home_wifi_name: Text\n    home_wifi_password: Text { secret: true }\n}\n";
+const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n    other_fabric: Matter.Fabric\n    home_interface: Text\n    home_url: Url\n    /// The Wi-Fi network new devices join.\n    home_wifi_name: Text\n    home_wifi_password: Text { secret: true }\n    /// The Thread network new devices join.\n    home_thread_dataset: Matter.ThreadDataset\n}\n";
 
 const LAMP: &str = "/// A lamp.\nentity Lamp {\n    id: Uuid\n    on: Bool\n\n    policy: {\n        read: [Access.authenticated]\n    }\n}\n";
 
@@ -102,13 +102,73 @@ fn a_matter_connections_settings_are_checked() {
     }
 }
 
+/// A Thread radio of Jadpo's own, and Jadpo as the network's border
+/// router, come with later chunks.
 #[test]
 fn the_keys_later_chunks_build_are_not_built_yet() {
-    let home = format!("{HOME}            thread: config.home_interface\n");
-    assert_eq!(
-        problems(&home),
-        ["app.jadpo toolchain.not_built_yet: A Matter connection's `thread:` isn't built yet"]
+    for (key, value) in [
+        ("radio", "config.home_interface"),
+        ("border_router", "true"),
+    ] {
+        let home = format!(
+            "{HOME}            thread: {{\n                dataset: config.home_thread_dataset\n                {key}: {value}\n            }}\n"
+        );
+        assert_eq!(
+            problems(&home),
+            [format!(
+                "app.jadpo toolchain.not_built_yet: A Matter connection's `{key}:` in `thread:` isn't built yet"
+            )]
+        );
+    }
+}
+
+/// `thread: { dataset: }` gives the Thread network a new device joins
+/// (area 11, "Pairing a new device"; chunk MT9): a `Matter.ThreadDataset`
+/// setting, always secret, which no code reads and no source writes.
+#[test]
+fn thread_gives_a_networks_dataset() {
+    let thread = |within: &str| format!("{HOME}            thread: {{{within}}}\n");
+    let given = thread(" dataset: config.home_thread_dataset ");
+    assert_eq!(problems(&given), Vec::<String>::new());
+    // Beside a Wi-Fi network, for devices of either kind.
+    let both = format!(
+        "{given}            wifi: {{\n                ssid: config.home_wifi_name\n                password: config.home_wifi_password\n            }}\n"
     );
+    assert_eq!(problems(&both), Vec::<String>::new());
+
+    let refused = [
+        (
+            thread(" dataset: \"0e080000000000010000\" "),
+            "app.jadpo connection.value_invalid: `home`'s `thread:` reads its `dataset:` from a setting",
+        ),
+        (
+            thread(" dataset: config.home_wifi_password "),
+            "app.jadpo connection.value_invalid: `home`'s `thread:` needs a `Matter.ThreadDataset` setting for its `dataset:`",
+        ),
+        (
+            thread(" dataset: config.home_fabric "),
+            "app.jadpo connection.value_invalid: `home`'s `thread:` needs a `Matter.ThreadDataset` setting for its `dataset:`",
+        ),
+        (
+            thread(""),
+            "app.jadpo connection.key_missing: `home`'s `thread:` doesn't say which network it is",
+        ),
+        (
+            thread(" datasets: config.home_thread_dataset "),
+            "app.jadpo connection.key_invalid: `home`'s `thread:` takes no `datasets:`",
+        ),
+        (
+            format!("{HOME}            thread: config.home_thread_dataset\n"),
+            "app.jadpo connection.value_invalid: `home`'s `thread:` holds no block",
+        ),
+    ];
+    for (home, expected) in refused {
+        let found = problems(&home);
+        assert!(
+            found.contains(&expected.to_string()),
+            "{expected}\n{found:#?}\n{home}"
+        );
+    }
 }
 
 /// `wifi:` gives the network a new device joins (area 11, "Pairing a new
@@ -273,25 +333,30 @@ fn its_devices_need_the_events_store() {
     );
 }
 
+/// Nor the Thread network's credentials.
 #[test]
 fn code_never_reads_the_fabric() {
     let app = format!(
         "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n"
     );
-    let leak = "/// Shows the fabric.\nfunction fabric_text() -> Text {\n    return text.from(config.home_fabric)\n}\n";
-    let files = [
-        ("app.jadpo", app.as_str()),
-        ("config.jadpo", CONFIG),
-        ("domains/lighting/entities/lamp.jadpo", LAMP),
-        ("domains/lighting/functions/fabric_text.jadpo", leak),
-    ];
-    let problems = support::problems(Layout::Project, &files);
-    assert!(
-        problems
-            .iter()
-            .any(|problem| problem.contains(" configuration.secret_flow:")),
-        "{problems:#?}"
-    );
+    for setting in ["home_fabric", "home_thread_dataset"] {
+        let leak = format!(
+            "/// Shows a secret.\nfunction secret_text() -> Text {{\n    return text.from(config.{setting})\n}}\n"
+        );
+        let files = [
+            ("app.jadpo", app.as_str()),
+            ("config.jadpo", CONFIG),
+            ("domains/lighting/entities/lamp.jadpo", LAMP),
+            ("domains/lighting/functions/secret_text.jadpo", &leak),
+        ];
+        let problems = support::problems(Layout::Project, &files);
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains(" configuration.secret_flow:")),
+            "{setting}: {problems:#?}"
+        );
+    }
 }
 
 /// The network report lists the connection as reaching the local network,

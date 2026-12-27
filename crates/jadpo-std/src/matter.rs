@@ -10,6 +10,7 @@
 //! store ([`lock_key`]); the others wait as standbys, not ready and
 //! serving nothing, and take it within ten seconds of its holder stopping.
 
+pub mod dataset;
 pub mod setup_code;
 
 /// The Matter data model Jadpo follows: each cluster's attributes,
@@ -44,6 +45,10 @@ pub struct MatterPlan {
     /// (chunk MT8); a plan written before it reads as `None`.
     #[serde(default)]
     pub wifi: Option<MatterWifi>,
+    /// `thread:`, the Thread network such a device is given (chunk MT9);
+    /// a plan written before it reads as `None`.
+    #[serde(default)]
+    pub thread: Option<MatterThread>,
     /// The JSON codec a device's record, a `Matter.Device`, is read with
     /// (chunk MT3); `None` where the app names no Matter type.
     #[serde(default)]
@@ -80,6 +85,13 @@ pub struct MatterPlan {
 pub struct MatterWifi {
     pub ssid: u32,
     pub password: u32,
+}
+
+/// `thread: { dataset: }`: the number of the `Matter.ThreadDataset`
+/// setting holding the network's credentials, which is secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatterThread {
+    pub dataset: u32,
 }
 
 fn default_timeout() -> u64 {
@@ -159,6 +171,7 @@ impl MatterPlan {
             self.interface.as_ref().and_then(Said::setting),
             self.wifi.as_ref().map(|wifi| wifi.ssid),
             self.wifi.as_ref().map(|wifi| wifi.password),
+            self.thread.as_ref().map(|thread| thread.dataset),
         ]
         .into_iter()
         .flatten()

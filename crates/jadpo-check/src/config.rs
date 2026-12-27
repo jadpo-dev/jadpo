@@ -890,6 +890,7 @@ impl Reader<'_> {
             Prim::RedisUrl => Some(TestSecret::RedisUrl),
             Prim::EncryptionKey | Prim::PrivateKey => Some(TestSecret::Key),
             Prim::MatterFabric => Some(TestSecret::MatterFabric),
+            Prim::MatterThreadDataset => Some(TestSecret::MatterThreadDataset),
             _ => {
                 let mut min = jadpo_std::SIGNING_KEY_MIN as u64;
                 let mut max: Option<u64> = None;
@@ -994,8 +995,9 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
     // OAuth grant's `credential: OAuthGrant { client_secret: }` (area 11;
     // chunk K12) and a WebSocket's `credential: { bearer: }` (area 11;
     // chunk WS4): their parts are the credential's. A Matter
-    // connection's `wifi: { ssid: password: }` takes its network's so too
-    // (area 11, "Pairing a new device"; chunk MT8).
+    // connection's `wifi: { ssid: password: }` and `thread: { dataset: }`
+    // take their network's so too (area 11, "Pairing a new device";
+    // chunks MT8 and MT9).
     let within = |outer: &str| {
         member
             .syntax()
@@ -1014,6 +1016,7 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
                 "username" | "password" | "value" | "client_secret" | "bearer"
             ) && within("credential"))
             || (matches!(key, "ssid" | "password") && within("wifi"))
+            || (key == "dataset" && within("thread"))
     });
     if !sink {
         return false;
