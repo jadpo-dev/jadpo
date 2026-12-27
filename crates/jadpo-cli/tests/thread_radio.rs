@@ -180,6 +180,92 @@ fn each_state_of_the_radio_has_its_screen() {
     }
 }
 
+/// Jadpo as its network's border router (area 11, "Jadpo as a border
+/// router"; chunk MT17): in its role only while it is one.
+#[test]
+fn a_border_router_says_so_and_what_it_announces() {
+    let router = |state: &str, routing: Value| {
+        let mut radio = radio(state, Some("router"), None);
+        radio["border_router"] = routing;
+        shown(&radio, &devices(1, 0, 0), None)
+    };
+    let lines = |shown: &str| -> Vec<String> {
+        let said = shown.lines().skip(3).map(str::to_string);
+        said.filter(|line| !line.is_empty() && !line.starts_with("  devices:"))
+            .collect()
+    };
+    let announcing = |range: Option<&str>| {
+        json!({
+            "state": "announcing",
+            "interface": "eth0",
+            "route": "fded:1e33:f167:1::/64",
+            "range": range,
+            "reason": null,
+            "next": null,
+        })
+    };
+    let route = "  route: fded:1e33:f167:1::/64 · announced on eth0";
+    let is = "  role: router · border router";
+    assert_eq!(
+        lines(&router("joined", announcing(None))),
+        [is, route, "thread up: router, 1 device"]
+    );
+    assert_eq!(
+        lines(&router(
+            "joined",
+            announcing(Some("fd01:2345:6789:cdef::/64"))
+        )),
+        [
+            is,
+            route,
+            "  range: fd01:2345:6789:cdef::/64 · given to eth0",
+            "thread up: router, 1 device"
+        ]
+    );
+    let quiet = |state: &str| {
+        json!({
+            "state": state,
+            "interface": null,
+            "route": null,
+            "range": null,
+            "reason": null,
+            "next": null,
+        })
+    };
+    for state in ["idle", "looking"] {
+        assert_eq!(
+            lines(&router("joined", quiet(state))),
+            ["  role: router", "thread up: router, 1 device"]
+        );
+    }
+    assert_eq!(
+        lines(&router("joined", quiet("another"))),
+        [
+            "  role: router",
+            "  route: by another border router",
+            "thread up: router, 1 device"
+        ]
+    );
+    let mut waiting = quiet("waiting");
+    waiting["reason"] = json!("This machine is on several networks.");
+    waiting["next"] = json!("Name the home's with `interface:` in the Matter connection");
+    assert_eq!(
+        lines(&router("joined", waiting)),
+        [
+            "  role: router",
+            "  reason: This machine is on several networks.",
+            "  next: Name the home's with `interface:` in the Matter connection",
+            "border router waiting: router, 1 device"
+        ]
+    );
+    // What it last announced is no news once the radio is off its network.
+    let lost = router("lost", announcing(None));
+    assert!(
+        !lost.contains("route: fd") && !lost.contains("border router ·"),
+        "{lost}"
+    );
+}
+
 #[test]
 fn an_app_with_no_radio_shows_the_border_routers() {
     let one = |name: &str, network: Option<&str>| BorderRouter {
