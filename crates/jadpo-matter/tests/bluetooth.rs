@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use jadpo_matter::controller::{Refusal, Step};
-use jadpo_matter::{Bluetooth, Controller, Happening, Network, ThreadDataset, Wifi};
+use jadpo_matter::{Bluetooth, Code, Controller, Happening, Network, ThreadDataset, Wifi};
 use serde_json::{Value, json};
 
 use crate::controller::{Device, controller_over, ended, has_node, request};
@@ -87,7 +87,12 @@ fn all(network: Network) -> [Step; 7] {
 /// `device` pairs as `node_id`, given the Wi-Fi network, through every
 /// step.
 fn joins(controller: &Controller, device: &Device, node_id: u64) {
-    pairs(controller, device, node_id, Network::Wifi);
+    joins_by(controller, device, device.code(), node_id);
+}
+
+/// `device` pairs as `node_id` from `code`, given the Wi-Fi network.
+fn joins_by(controller: &Controller, device: &Device, code: Code, node_id: u64) {
+    pairs(controller, code, node_id, Network::Wifi);
     assert_eq!(
         device.said("wifi", Duration::from_secs(5)),
         Some(json!({ "ssid": SSID, "password": PASSWORD }))
@@ -98,7 +103,7 @@ fn joins(controller: &Controller, device: &Device, node_id: u64) {
 /// `device` pairs as `node_id`, given the Thread network `dataset` is, byte
 /// for byte, through every step.
 fn joins_thread(controller: &Controller, device: &Device, node_id: u64, dataset: &str) {
-    pairs(controller, device, node_id, Network::Thread);
+    pairs(controller, device.code(), node_id, Network::Thread);
     assert_eq!(
         device.said("thread", Duration::from_secs(5)),
         Some(json!(dataset))
@@ -106,8 +111,8 @@ fn joins_thread(controller: &Controller, device: &Device, node_id: u64, dataset:
     device.fabrics_until(has_node(node_id), Duration::from_secs(10));
 }
 
-fn pairs(controller: &Controller, device: &Device, node_id: u64, network: Network) {
-    assert!(controller.pair(request(node_id, device.code())));
+fn pairs(controller: &Controller, code: Code, node_id: u64, network: Network) {
+    assert!(controller.pair(request(node_id, code)));
     let (steps, end) = ended(controller, Duration::from_secs(120));
     let Happening::Paired { report, .. } = end else {
         panic!("expected the device to pair, got {end:?} after {steps:?}");
@@ -256,7 +261,7 @@ fn a_device_whose_passcode_isnt_the_codes_is_passed_over() {
     let other = boxed(&[]);
     let meant = Device::start_at("plug", other.discriminator(), &["--bluetooth", "rig"]);
     let controller = over(&[&other, &meant], wifi());
-    joins(&controller, &meant, 0x24);
+    joins_by(&controller, &meant, meant.manual_code(), 0x24);
     assert_eq!(other.said("wifi", Duration::from_millis(200)), None);
 }
 

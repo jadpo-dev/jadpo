@@ -80,7 +80,7 @@ pub(super) fn pair(dev: &Dev, device: &Device, label: &str) -> String {
     let started = post(
         dev,
         "/lamps/devices",
-        &json!({"code": device.manual_code(), "label": label}),
+        &json!({"code": device.qr_code(), "label": label}),
     );
     assert_eq!(started.status, 202, "{}\n{}", started.text(), dev.log());
     started.json()["pairing"]

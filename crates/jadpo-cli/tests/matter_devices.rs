@@ -237,8 +237,9 @@ impl Device {
             .to_string()
     }
 
-    /// Its QR code's text.
-    fn qr_code(&self) -> String {
+    /// Its QR code's text, which names its whole discriminator, so no other
+    /// device on the network is likely to be tried with it.
+    pub(super) fn qr_code(&self) -> String {
         self.ready["qr_code"]
             .as_str()
             .expect("a QR code")
@@ -911,7 +912,7 @@ fn a_server_stopped_mid_pairing_leaves_no_certificate_jadpo_doesnt_know() {
     // stop, which it does as soon as the device holds it; the device drops
     // the certificate when its fail-safe ends, a minute after it was armed.
     let light = Device::start("light", &["--deaf-after-pairing-ms", "10000"]);
-    let pairing = pair(&dev, &light.manual_code(), Some("Hall"));
+    let pairing = pair(&dev, &light.qr_code(), Some("Hall"));
     light.fabrics_until(|fabrics| !fabrics.is_empty(), Duration::from_secs(90));
     drop(dev);
     assert!(
