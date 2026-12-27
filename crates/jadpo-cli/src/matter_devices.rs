@@ -820,6 +820,7 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     let started = Instant::now();
     let mut node = None;
     let mut step: Option<String> = None;
+    let mut bluetooth = false;
     let mut ended: Option<Value> = None;
     let mut refusal: Option<Diagnostic> = None;
     let mut request = json!({"do": "pair", "code": code, "label": label});
@@ -833,9 +834,10 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
             return true;
         }
         if let Some(next) = line.get("step").and_then(Value::as_str) {
+            bluetooth = line.get("bluetooth") == Some(&Value::Bool(true));
             if let Some(done) = step
                 .as_deref()
-                .and_then(|done| finished(done, &discriminator, node))
+                .and_then(|done| finished(done, &discriminator, bluetooth, node))
             {
                 stderr.push_str(&status(Outcome::Success, done));
             }
@@ -885,7 +887,7 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     if let Some(record) = ended.get("paired") {
         if let Some(done) = step
             .as_deref()
-            .and_then(|done| finished(done, &discriminator, node))
+            .and_then(|done| finished(done, &discriminator, bluetooth, node))
         {
             stderr.push_str(&status(Outcome::Success, done));
         }
@@ -969,17 +971,25 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
 }
 
 /// The status line of step `step` once it has finished; `None` for one
-/// the screen doesn't list.
-fn finished(step: &str, discriminator: &str, node: Option<u64>) -> Option<String> {
+/// the screen doesn't list. `bluetooth` says how the device was found.
+fn finished(step: &str, discriminator: &str, bluetooth: bool, node: Option<u64>) -> Option<String> {
     match step {
-        "finding" => Some(format!(
-            "Found the device on the network, discriminator {discriminator}"
-        )),
+        "finding" => {
+            let place = if bluetooth {
+                "over Bluetooth"
+            } else {
+                "on the network"
+            };
+            Some(format!(
+                "Found the device {place}, discriminator {discriminator}"
+            ))
+        }
         "attesting" => Some("Verified its attestation".to_string()),
         "issuing" => Some(match node {
             Some(node) => format!("Issued its certificate, node 0x{node:016X}"),
             None => "Issued its certificate".to_string(),
         }),
+        "joining" => Some("Gave it the Wi-Fi network".to_string()),
         _ => None,
     }
 }
@@ -1009,6 +1019,7 @@ fn doing_words(step: &str) -> &'static str {
         "attesting" => "Verifying its attestation",
         "issuing" => "Issuing its certificate",
         "reading" => "Reading its endpoints",
+        "joining" => "Joining the Wi-Fi network",
         "completing" => "Completing the pairing",
         _ => "Finding the device",
     }
@@ -1017,7 +1028,7 @@ fn doing_words(step: &str) -> &'static str {
 /// What a `Matter.PairingRefusal` means (area 11, "Pairing a device").
 fn refusal_words(reason: &str) -> &'static str {
     match reason {
-        "not_found" => "no device with the code's discriminator answered on the network",
+        "not_found" => "no device with the code's discriminator answered",
         "wrong_code" => "a device answered, and the passcode didn't open a session",
         "attestation" => "its certificates didn't verify against an authority Jadpo trusts",
         "test_device" => {
@@ -1036,7 +1047,7 @@ fn refusal_hint(reason: &str) -> (&'static str, &'static str) {
     match reason {
         "not_found" => (
             "jadpo matter pair",
-            "again once the device is in pairing mode on this network",
+            "again once the device is in pairing mode nearby",
         ),
         "wrong_code" => (
             "jadpo matter pair",
@@ -1045,6 +1056,10 @@ fn refusal_hint(reason: &str) -> (&'static str, &'static str) {
         "test_device" => (
             "jadpo help matter",
             "says how `test_devices: true` lets a test device join",
+        ),
+        "no_network" => (
+            "jadpo help matter",
+            "says how `wifi:` gives a new device its network",
         ),
         _ => ("jadpo matter pair", "tries again"),
     }
@@ -1487,13 +1502,21 @@ mod tests {
     #[test]
     fn a_finished_step_says_what_it_found() {
         assert_eq!(
-            finished("finding", "3840", None).as_deref(),
+            finished("finding", "3840", false, None).as_deref(),
             Some("Found the device on the network, discriminator 3840")
         );
         assert_eq!(
-            finished("issuing", "", Some(7)).as_deref(),
+            finished("finding", "3840", true, None).as_deref(),
+            Some("Found the device over Bluetooth, discriminator 3840")
+        );
+        assert_eq!(
+            finished("issuing", "", true, Some(7)).as_deref(),
             Some("Issued its certificate, node 0x0000000000000007")
         );
-        assert_eq!(finished("opening", "", None), None);
+        assert_eq!(
+            finished("joining", "", true, None).as_deref(),
+            Some("Gave it the Wi-Fi network")
+        );
+        assert_eq!(finished("opening", "", true, None), None);
     }
 }
