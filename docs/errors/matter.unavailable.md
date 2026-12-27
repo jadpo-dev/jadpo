@@ -10,7 +10,9 @@ project's running `jadpo dev`, and with `--deployable <name>` a native
 deployable running on this machine. Each listens on a socket only the
 app's user can reach. When nothing answers there, there is nothing to
 ask, and Jadpo won't reach the devices behind the app's back, since the
-app is the fabric's one controller.
+app is the fabric's one controller. Nor does it ask through a folder that
+belongs to another user, that others can change or that is a link, since
+whoever answers there might not be the app and could take a pairing code.
 
 ## What it looks like
 
@@ -89,6 +91,13 @@ JADPO_MATTER_SOCKETS=/run/house jadpo matter fabric show --deployable app
 
 A deployable that logged `matter.control_failed` as it started says why it
 couldn't listen.
+
+**If the folder isn't yours alone**, run the command as the user the app
+runs as. When someone else made the folder, give the app and the command
+one of the app's own with `JADPO_MATTER_SOCKETS`.
+
+**If the app is busy**, answering as many requests as it takes at once, run
+the command again in a few seconds.
 
 ## Related
 
