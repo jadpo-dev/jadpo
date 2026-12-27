@@ -26,7 +26,7 @@ use jadpo_value::Value;
 use serde_json::{Value as Json, json};
 
 use crate::fabric::{
-    Asked, Controller, Description, Fabric, Happening, Next, Pairing, Removed, Report,
+    Asked, Controller, Description, Fabric, Happening, Next, Pairing, Radio, Removed, Report,
     ReportEndpoint, Request, Shared,
 };
 use crate::holding::{About, Duty};
@@ -1672,6 +1672,29 @@ impl<'p> Work<'p> {
                 }
             }
             Happening::Left { node_id } => self.left(&held, node_id).await,
+            Happening::Radio(radio) => {
+                let (event, fields) = match radio {
+                    Radio::Refused { message } => {
+                        ("matter.radio_refused", json!({ "message": message }))
+                    }
+                    Radio::Joined { firmware, role } => (
+                        "matter.radio_joined",
+                        json!({ "firmware": firmware, "role": role }),
+                    ),
+                    Radio::Lost { message } => ("matter.radio_lost", json!({ "message": message })),
+                    Radio::Stopped { message } => {
+                        ("matter.radio_stopped", json!({ "message": message }))
+                    }
+                };
+                self.log(event, fields);
+                // No request or tick may come on this worker for a while,
+                // so `jadpo logs` and the collector have it now.
+                if let Some(telemetry) = self.host().telemetry()
+                    && let Some(sending) = telemetry.left(self.host())
+                {
+                    self.host().defer(sending);
+                }
+            }
             Happening::Trouble { what, message } => {
                 self.log(
                     "matter.controller_trouble",

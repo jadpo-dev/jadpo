@@ -76,8 +76,7 @@ fn pair(root: &Path, url: &str, device: &Device, label: &str) -> String {
     let Some(Session::Matter(args)) = asked.session else {
         panic!("a pairing session: {}{}", asked.stdout, asked.stderr);
     };
-    let paired =
-        jadpo_cli::matter_devices::pair_with(&args, &device.manual_code(), &environment(root));
+    let paired = jadpo_cli::matter_devices::pair_with(&args, &device.qr_code(), &environment(root));
     assert_eq!(paired.code, 0, "{}{}", paired.stdout, paired.stderr);
     events(url, "DeviceAdded", 1, SOON)
         .iter()

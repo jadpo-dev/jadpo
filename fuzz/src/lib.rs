@@ -10,6 +10,7 @@ mod border_router_server;
 pub mod check;
 pub mod matter;
 pub mod parse;
+pub mod radio;
 pub mod request;
 
 /// The repository's root, where the teaching examples are.

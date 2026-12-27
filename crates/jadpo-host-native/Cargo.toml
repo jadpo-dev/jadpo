@@ -57,6 +57,9 @@ webpki-roots.workspace = true
 # process runs as, which a control socket's folder must belong to.
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["process"] }
+# A Thread radio of Jadpo's own, on Linux and macOS (area 11, "Where
+# Thread runs"; chunk MT12). Only with `radio`, below.
+jadpo-thread = { workspace = true, features = ["openthread"], optional = true }
 
 [[test]]
 name = "integration"
@@ -80,6 +83,13 @@ testing = ["jadpo-runtime/testing"]
 # into `jadpo` itself. Without it, a plan holding a Matter connection
 # stops the start (src/matter_absent.rs).
 matter = ["dep:jadpo-matter", "dep:async-channel"]
+# A Thread radio of Jadpo's own (area 11, "Through a radio of Jadpo's
+# own"; chunk MT12): OpenThread, compiled from C++, so building it needs
+# CMake, a C++ compiler and libclang, which no other app does. `jadpo
+# build` gives it only to a deployable whose Matter connection names a
+# radio, and jadpo-cli's own `radio` to a released `jadpo`. Without it, a
+# plan naming a radio stops the start.
+radio = ["matter", "dep:jadpo-thread"]
 # A test's server on this machine standing in for AWS's SNS host
 # (`fetch::Outward::reaching`, chunk 7.7b): never built outside a test.
 test-outbound = []

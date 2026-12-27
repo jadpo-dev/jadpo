@@ -2207,6 +2207,15 @@ fn dev_fabric(
                     "The Thread network for new Matter devices can't be used",
                     format!("Give `{variable}` your network's active dataset in `.env.local`"),
                 )
+            } else if matter.thread.as_ref().and_then(|thread| thread.radio).is_some_and(is) {
+                (
+                    "The app's own Thread radio can't be used",
+                    if cfg!(feature = "radio") || !cfg!(unix) {
+                        format!("Give `{variable}` the radio's serial device in `.env.local`, or leave `radio:` out")
+                    } else {
+                        "Use a released `jadpo`, or build this one with `--features radio`, which takes CMake, a C++ compiler and libclang".to_string()
+                    },
+                )
             } else {
                 (
                     "The Wi-Fi network for new Matter devices can't be used",

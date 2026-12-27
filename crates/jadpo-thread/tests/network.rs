@@ -1,0 +1,335 @@
+//! OpenThread run over a radio (area 11, "Through a radio of Jadpo's
+//! own"; chunk MT12): processes, each with a simulated radio of its own,
+//! that form and join a network, and radios that fail while they are used.
+//!
+//! OpenThread's state is one a process, so each radio runs in a process of
+//! its own: this test binary run again, for [`a_process_with_a_radio`]
+//! alone.
+
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use jadpo_thread::hdlc::{Decoder, encoded};
+use jadpo_thread::{Config, Happened, Radio};
+use zeroize::Zeroizing;
+
+use crate::line;
+use crate::simulated::Air;
+
+/// Longer than forming a network takes, some seven seconds, on a machine
+/// busy with other tests.
+const PATIENCE: Duration = Duration::from_secs(90);
+
+const DEVICE: &str = "JADPO_TEST_RADIO";
+
+/// A network of its own, in hexadecimal: new for each test.
+fn dataset() -> String {
+    jadpo_std::matter::dataset::generate(&|bytes| getrandom::fill(bytes).is_ok()).unwrap()
+}
+
+#[test]
+#[ignore = "run by the tests below, in a process of its own"]
+fn a_process_with_a_radio() {
+    let Some(device) = std::env::var_os(DEVICE) else {
+        return;
+    };
+    let mut text = String::new();
+    BufReader::new(std::io::stdin())
+        .read_line(&mut text)
+        .unwrap();
+    let text = text.trim();
+    let dataset = (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
+        .collect();
+    let config = Config {
+        device: device.into(),
+        dataset: Zeroizing::new(dataset),
+    };
+    let radio = Radio::start(config, |happened| {
+        let line = match happened {
+            Happened::Refused(refusal) => format!("refused: {refusal}"),
+            Happened::Joined { firmware, role } => format!("{}: {firmware}", role.name()),
+            Happened::Lost(why) => format!("lost: {why}"),
+            Happened::Stopped(why) => format!("stopped: {why}"),
+        };
+        // Straight to the file: the test harness holds what is printed.
+        let _ = writeln!(std::io::stderr(), "said {line}");
+    });
+    // Until the test closes this process's input.
+    let _ = std::io::stdin().read(&mut [0]);
+    drop(radio.unwrap());
+    let _ = writeln!(std::io::stderr(), "said closed");
+}
+
+/// Such a process, and what it says.
+struct Process {
+    running: Child,
+    said: Receiver<String>,
+    heard: Vec<String>,
+}
+
+impl Process {
+    fn new(device: &Path, dataset: &str) -> Process {
+        let mut running = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "network::a_process_with_a_radio",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(DEVICE, device)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = running.stdin.as_ref().unwrap();
+        writeln!(input, "{dataset}").unwrap();
+        let (say, said) = channel();
+        let lines = BufReader::new(running.stderr.take().unwrap()).lines();
+        std::thread::spawn(move || {
+            for line in lines.map_while(Result::ok) {
+                let _ = say.send(line);
+            }
+        });
+        Process {
+            running,
+            said,
+            heard: Vec::new(),
+        }
+    }
+
+    /// Waits until it says something that starts with `words`: all of it.
+    fn says(&mut self, words: &str) -> String {
+        let start = Instant::now();
+        loop {
+            let left = PATIENCE.saturating_sub(start.elapsed());
+            let Ok(line) = self.said.recv_timeout(left) else {
+                panic!("never said `{words}`: {:#?}", self.heard);
+            };
+            self.heard.push(line.clone());
+            if let Some(said) = line.strip_prefix("said ")
+                && said.starts_with(words)
+            {
+                return said.to_string();
+            }
+        }
+    }
+
+    /// Stops it as an app stops, and gives all it said.
+    fn closed(mut self) -> Vec<String> {
+        drop(self.running.stdin.take());
+        self.says("closed");
+        assert!(self.running.wait().unwrap().success());
+        std::mem::take(&mut self.heard)
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.running.kill();
+        let _ = self.running.wait();
+    }
+}
+
+/// The chunk's own: two processes form and join one network from one
+/// dataset, and one with another dataset stays apart.
+#[test]
+fn two_processes_form_and_join_one_network_from_one_dataset() {
+    let air = Air::new(0);
+    let radios = [air.radio(1), air.radio(2), air.radio(3)];
+    let (network, other) = (dataset(), dataset());
+    let mut first = Process::new(radios[0].path(), &network);
+    let said = first.says("leader");
+    assert!(said.starts_with("leader: OPENTHREAD/"), "{said}");
+    // The second finds the first's network and joins it, rather than
+    // forming one of its own, and is soon a router on it.
+    let mut second = Process::new(radios[1].path(), &network);
+    let mut apart = Process::new(radios[2].path(), &other);
+    second.says("child");
+    second.says("router");
+    apart.says("leader");
+    for (process, never) in [(first, "child"), (second, "leader"), (apart, "child")] {
+        let heard = process.closed();
+        let said = |words: &str| heard.iter().any(|line| line.starts_with(words));
+        assert!(!said(&format!("said {never}")), "{heard:#?}");
+        // The networks' keys are nowhere in what a process says.
+        for dataset in [&network, &other] {
+            assert!(!heard.iter().any(|line| line.contains(&dataset[..32])));
+        }
+    }
+}
+
+/// A radio that hangs, and one that restarts by itself, are each noticed,
+/// and the network is taken up again as the same device.
+#[test]
+fn a_radio_that_is_lost_is_used_again_once_it_is_back() {
+    let air = Air::new(1);
+    let (first, mut second) = (air.radio(1), air.radio(2));
+    let network = dataset();
+    let mut leader = Process::new(first.path(), &network);
+    leader.says("leader");
+    let mut router = Process::new(second.path(), &network);
+    router.says("router");
+    second.stop();
+    let said = router.says("lost");
+    assert_eq!(said, "lost: it stopped answering");
+    router.says("refused: nothing answered");
+    second.start();
+    router.says("router");
+    // One that restarts too fast to be missed says so itself.
+    second.start();
+    assert_eq!(router.says("lost"), "lost: it reset by itself");
+    router.says("router");
+    router.closed();
+    leader.closed();
+}
+
+/// A radio on other firmware is refused by a running app, naming it, and
+/// asked no more.
+#[test]
+fn a_radio_on_other_firmware_is_refused_naming_what_it_found() {
+    let zigbee = line::Radio::answering(|bytes| {
+        let reset = bytes
+            .windows(4)
+            .any(|some| some == [0xC0, 0x38, 0xBC, 0x7E]);
+        if reset {
+            vec![0xC1, 0x02, 0x0B, 0x0A, 0x52, 0x7E]
+        } else {
+            Vec::new()
+        }
+    });
+    let mut process = Process::new(&zigbee.path, &dataset());
+    let said = process.says("refused");
+    assert_eq!(
+        said,
+        "refused: it runs Silicon Labs' Zigbee firmware. Flash it with OpenThread's radio co-processor firmware (`ot-rcp`)"
+    );
+    process.closed();
+}
+
+/// A radio of the test's own that OpenThread takes for one, which hears
+/// nobody. After its answer to each frame it sends what `more` gives for
+/// that frame.
+fn alone(mut more: impl FnMut(&[u8]) -> Vec<u8> + Send + 'static) -> line::Radio {
+    let mut decoder = Decoder::default();
+    line::Radio::answering(move |bytes| {
+        let mut out = Vec::new();
+        for frame in bytes.iter().filter_map(|&byte| decoder.take(byte)) {
+            let value: &[u8] = match frame[..] {
+                [_, 1, ..] => {
+                    out.extend(encoded(&RESET));
+                    continue;
+                }
+                [_, 2, 1, ..] => &[4, 3],
+                [_, 2, 2, ..] => b"OPENTHREAD/alone\0",
+                [_, 2, 5, ..] => &[0x22, 0x81, 0x04],
+                // It counts and secures its frames itself.
+                [_, 2, 0x8B, 0x24, ..] => &[0x20],
+                [_, 2, 8, ..] => &[2; 8],
+                _ => &[0; 8],
+            };
+            // The property asked for or set, one or two bytes long.
+            let long = 1 + frame[2..]
+                .iter()
+                .take_while(|&&byte| byte & 0x80 != 0)
+                .count();
+            let property = &frame[2..(2 + long).min(frame.len())];
+            out.extend(encoded(&[&[frame[0], 6][..], property, value].concat()));
+            out.extend(more(&frame));
+        }
+        out
+    })
+}
+
+/// A reset nobody asked for, or one that was.
+const RESET: [u8; 4] = [0x80, 6, 0, 114];
+
+/// The counter a radio secures its frames with never goes back under one
+/// key, or the cipher would hide nothing: after a reset it goes on past
+/// any it can have used, and is given after the keys, since a radio may
+/// count from nothing under the keys it is given.
+#[test]
+fn a_radio_that_reset_counts_on_from_where_it_was() {
+    let sets = Arc::new(Mutex::new(Vec::new()));
+    let resets = Arc::new(AtomicBool::new(false));
+    let (kept, asked) = (Arc::clone(&sets), Arc::clone(&resets));
+    let radio = alone(move |frame| {
+        match frame[1..] {
+            [3, 0x80, 0x10, ..] => kept.lock().unwrap().push(None),
+            [3, 0x81, 0x10, a, b, c, d, ..] => {
+                let counter = u32::from_le_bytes([a, b, c, d]);
+                kept.lock().unwrap().push(Some(counter));
+            }
+            _ => {}
+        }
+        if asked.swap(false, Ordering::SeqCst) {
+            return encoded(&RESET);
+        }
+        Vec::new()
+    });
+    let mut process = Process::new(&radio.path, &dataset());
+    process.says("leader");
+    let before = std::mem::take(&mut *sets.lock().unwrap());
+    resets.store(true, Ordering::SeqCst);
+    process.says("lost: it reset by itself");
+    process.says("leader");
+    process.closed();
+    let after = sets.lock().unwrap().clone();
+    for (sets, least) in [(before, 0), (after, 1000)] {
+        // The keys, then the counter.
+        let keys = sets.iter().rposition(Option::is_none).unwrap();
+        let counter = sets.get(keys + 1).copied().flatten();
+        assert!(counter.is_some_and(|counter| counter >= least), "{sets:?}");
+    }
+}
+
+/// A radio that starts as one should, then sends whatever it likes: the
+/// process neither stops nor takes any of it for the network's.
+#[test]
+fn a_radio_that_sends_nonsense_stops_nothing() {
+    let (mut seed, mut started) = (0x2545_F491_u32, false);
+    let mut random = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed.to_le_bytes()[0]
+    };
+    let radio = alone(move |frame| {
+        // The radio's stream, from which its frames come, is on.
+        started |= frame[1..].starts_with(&[3, 0x37, 1]);
+        let mut out = Vec::new();
+        for _ in 0..if started { 8 } else { 0 } {
+            // Received frames of any length and content, then anything.
+            let length = usize::from(random()) % 200;
+            let mut nonsense = match random() % 4 {
+                0 => vec![0x80, 6, 0x71, random(), random() % 2],
+                1 => vec![0x80, 6, 0x71, 127, 0],
+                2 => vec![0x80 | (random() % 16), 6, random(), random()],
+                _ => Vec::new(),
+            };
+            nonsense.extend((0..length).map(|_| random()));
+            // A reset would only have it started again.
+            if !jadpo_thread::spinel::read(&nonsense).is_some_and(|told| told.is_reset()) {
+                out.extend(encoded(&nonsense));
+            }
+            out.extend((0..length % 7).map(|_| random()));
+        }
+        out
+    });
+    let mut process = Process::new(&radio.path, &dataset());
+    // It forms its own network over it: nothing it sent was believed.
+    process.says("leader: OPENTHREAD/alone");
+    std::thread::sleep(Duration::from_secs(10));
+    let heard = process.closed();
+    assert!(
+        !heard.iter().any(|line| line.contains("panicked")),
+        "{heard:#?}"
+    );
+}

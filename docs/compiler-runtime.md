@@ -163,6 +163,7 @@ Rust 1.88 or later).
 | `jadpo-drivers` | Capability drivers over a host-supplied transport, a cargo feature each: PostgreSQL, the package driver (JSON over HTTP), the S3 driver over the same HTTP, SMTP, and Redis | yes |
 | `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver, the container engine's client for services run by Jadpo; the inbox with email | |
 | `jadpo-matter` | The Matter controller (area 11), native only, on rs-matter: a fabric's keys and certificates, made, issued again and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger; the controller on a thread of its own, pairing a device on the network, or out of its box over Bluetooth, step by step, commanding, watching, sharing and removing one, with a bound on everything a device sends; with its feature `border-router`, which only `jadpo` turns on, reading a Thread border router's dataset; and the test rig's virtual devices, an example built on rs-matter's device side | |
+| `jadpo-thread` | A Thread radio of Jadpo's own (area 11), native only, on Linux and macOS: a dongle's serial device, Spinel's framing and the questions that tell its firmware; and, with the feature `openthread`, OpenThread over it on a thread of its own, through the `openthread` crate's safe interface |
 | `jadpo-host-workers` | wasm-bindgen and Jadpo's own bindings to Workers: `connect()` sockets, `fetch()`, timers, `waitUntil`, bindings (§2.6, "The Workers host"); with `testing`, a test Worker's handler (§2.6, "Route tests on workerd") | yes |
 | `jadpo-term` | The [CLI design language](cli-design-language.md): rich, plain and JSON output | |
 | `jadpo-test` | Test runner, PostgreSQL harness, field-by-field value diffs; the differential comparison with compiled code, natively and inside workerd | |
@@ -7448,6 +7449,49 @@ own border agent: its POSIX daemon over a simulated radio, in a container
 built from its pinned commit
 (`tools/fixtures/openthread/Dockerfile`).
 
+**A Thread radio of Jadpo's own** (area 11, "Through a radio of Jadpo's
+own"). `jadpo-thread` runs OpenThread in-process over a dongle on its radio
+co-processor firmware. OpenThread is C++, which the `openthread-sys` crate
+carries and compiles with CMake, a C++ compiler and libclang, so it is
+behind features no build turns on by default: `openthread` of
+`jadpo-thread`, `radio` of `jadpo-host-native`, which `jadpo build` writes
+into the manifest of a deployable whose connection names a radio, and
+`radio` of `jadpo-cli`, on in the Release builds (`crate_graph.rs`). A host
+without it has `radio_absent.rs`, and refuses a plan that names a radio
+(`radio_unbuilt`). `jadpo_std::matter::OPENTHREAD_FLAGS` says how it is
+compiled: `jadpo build` adds it to `CXXFLAGS`, and `.cargo/config.toml` sets
+it here. One flag marks OpenThread's version text, by which `stack` refuses a
+build the flags didn't reach.
+
+`port` holds the serial device alone (`flock` and `TIOCEXCL`) and wipes each
+frame it encoded once it is written or isn't, since one gives the radio its
+keys, `hdlc` cuts its line into frames, and `probe::opened` asks it, at each speed, to reset and
+say Spinel's version, its firmware's name and its capabilities; a device
+that doesn't answer is asked what Silicon Labs' ASH and CPC and Texas
+Instruments' ZNP each answer, to be refused by name (`Refusal`). `stack`
+then runs OpenThread, whose state is one a process and no other thread may
+touch, in one future on a thread named `jadpo-thread`, and tells its owner
+what `Happened`; nothing of OpenThread's leaves it. `link` stands between
+the two. The `openthread` crate unwraps an error its radio gives and doesn't
+notice one that reset by itself, so `link::Guard` gives it none: it marks
+the radio `Broken`, which ends the future, and `link::Line` watches for a
+reset nobody asked for. OpenThread starts again over the same `kept::Kept`,
+its settings in memory wiped as they go, as it would after a restart of its
+own: its frame counters are stored ahead of those it has used, so none is
+used twice under one key. A radio may count from nothing again as it takes
+its keys, which the crate gives it after the counter, so the `Guard` gives
+the counter once more after them. A new process keeps nothing and has a new
+random address, with which the same counters make other nonces. The server
+that holds the fabric starts and stops the radio with the controller
+(`host-native`'s `radio.rs`), and what happens to it comes to the same
+worker as `fabric::Happening::Radio`, for the log.
+
+Without `openthread` the crate is Rust alone, which the workspace's lint and
+tests and the fuzz target `radio` build. `tools/checks/thread_radio.py`
+lints and tests the rest: processes that form and join a network, each over
+`ot-rcp`, OpenThread's simulated radio, built from the sources the crate
+carries, on a pseudo-terminal; radios that hang, reset or send nonsense.
+
 **Commands, reads and writes** (area 11, "Commands, reads and writes").
 The checker reads `home.<cluster>.<call>` against the generated data
 model (`types::body::clusters`) into a `jadpo_std::matter::ClusterCall`,
@@ -8550,7 +8594,9 @@ pinned versions (area 21, "Without pgvector"), while the toolchain
 installs. `tests` builds a second image in the background,
 `tools/fixtures/openthread/Dockerfile`, OpenThread's border router at a pinned
 commit, for the check of `jadpo thread dataset fetch` against it, which needs
-Linux and says it was skipped elsewhere. A local run's disposable server comes from the machine's own
+Linux and says it was skipped elsewhere. It also compiles OpenThread for
+`tools/checks/thread_radio.py`, which says it was skipped on a machine
+without CMake and libclang. A local run's disposable server comes from the machine's own
 PostgreSQL tools, which need pgvector for the vector tests and PostGIS
 for the geography tests (Postgres.app ships both); it preloads
 TimescaleDB where it is installed beside them, and the time-series tests

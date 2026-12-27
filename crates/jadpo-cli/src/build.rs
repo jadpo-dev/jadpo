@@ -206,6 +206,10 @@ pub fn build(call: &Call) -> Reply {
             return Reply::failed(write_failed(&format!("build/rust/{name}/"), &error));
         }
         say(&format!("Compiling `{name}`"));
+        // OpenThread is compiled only for a Thread radio of the app's own
+        // (area 11, "Where Thread runs"; chunk MT12).
+        let radio =
+            host == Host::Native && jadpo_std::connections::radio(&plan.runtime().connections);
         let compiled = jadpo_codegen::deployable::build(&jadpo_codegen::deployable::Release {
             folder: &folder,
             name,
@@ -219,6 +223,7 @@ pub fn build(call: &Call) -> Reply {
             epoch,
             cldr: &cldr.folder,
             cargo: &toolchain.cargo,
+            radio,
             machine: crate::toolchain::HOST,
             fetching: &|| crate::run::announce("Fetching the runtime's crates"),
         });
@@ -246,6 +251,22 @@ pub fn build(call: &Call) -> Reply {
                     ))
                     .next_for(
                         "Run `jadpo build` again once crates.io can be reached, or put a mirror of it in crates.io's place in cargo's configuration (`[source.crates-io]`)",
+                        Decider::Human,
+                    ),
+                );
+            }
+            Err(error) if radio => {
+                return Reply::failed(
+                    Diagnostic::new(
+                        &rule::TOOLCHAIN_BUILD_FAILED,
+                        format!("`{name}` didn't compile"),
+                    )
+                    .reason(format!(
+                        "`{name}` has a Thread radio of its own (`radio:`), so Jadpo builds OpenThread into it, which takes CMake, a C++ compiler and libclang beside the Rust toolchain; or it is Jadpo's own mistake in `build/rust/{name}/`: {}",
+                        last_lines(&error.to_string(), 12)
+                    ))
+                    .next_for(
+                        "Install CMake, a C++ compiler and libclang (macOS: `xcode-select --install` and `brew install cmake`; Debian and Ubuntu: `apt install cmake g++ libclang-dev`), then run `jadpo build` again; if it fails the same way, report it with this output",
                         Decider::Human,
                     ),
                 );

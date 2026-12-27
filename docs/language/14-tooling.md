@@ -4421,7 +4421,11 @@ Jadpo writes always compiles; crates it can't fetch first are
 Everything a build needs comes with `jadpo` or is fetched by it, so a
 released `jadpo` builds anywhere and you don't install Rust. A native
 build still needs your machine's C compiler, which links the binary and
-compiles AWS-LC, the cryptography its TLS uses.
+compiles AWS-LC, the cryptography its TLS uses. One whose Matter
+connection names a Thread radio of its own compiles OpenThread too, from
+the source its crate carries, which takes CMake, a C++ compiler and
+libclang; without them the build stops, naming them
+(`toolchain.build_failed`).
 
 - **The runtime crates' source** is carried in the `jadpo` binary, with
   their `Cargo.lock` and the toolchain file.

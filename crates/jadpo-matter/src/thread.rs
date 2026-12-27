@@ -33,8 +33,9 @@ impl ThreadDataset {
         })
     }
 
-    /// Its bytes, exactly as they were written.
-    pub(crate) fn tlvs(&self) -> &[u8] {
+    /// Its bytes, exactly as they were written: secret, so what takes them
+    /// wipes its copy.
+    pub fn tlvs(&self) -> &[u8] {
         self.room.get(..self.length).unwrap_or_default()
     }
 

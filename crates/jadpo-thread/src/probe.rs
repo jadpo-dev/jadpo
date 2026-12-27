@@ -1,0 +1,434 @@
+//! What a serial device is, asked before OpenThread is given it (area 11,
+//! "Radios Jadpo works with"): a radio on OpenThread's co-processor
+//! firmware, whose version of Spinel Jadpo speaks, or a [`Refusal`]
+//! naming what was found instead.
+//!
+//! At each speed Spinel is asked first. A device that doesn't answer it is
+//! asked, in their own words, whether it is the firmware sticks are most
+//! often sold with: Silicon Labs' Zigbee firmware (EZSP, over ASH), its
+//! multiprotocol firmware (CPC) or Texas Instruments' Zigbee firmware
+//! (ZNP). Each question only asks or resets, and changes nothing the
+//! device keeps.
+
+use std::path::Path;
+use std::time::Duration;
+
+use async_io::Timer;
+use futures_lite::future;
+
+use crate::hdlc;
+use crate::port::{Port, SPEEDS};
+use crate::spinel::{self, Property, Told};
+
+/// How long a device has to answer one question. A radio on USB answers
+/// in milliseconds, and one that has to start its stack again in a few
+/// hundred.
+const ANSWER: Duration = Duration::from_millis(800);
+
+/// How often a radio is asked for its version: the first question can be
+/// lost to what the line held before.
+const TRIES: u8 = 2;
+
+/// The longest text the system gives of a device that doesn't open.
+const REASON_MAX: usize = 120;
+
+/// A radio Jadpo works with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// Its firmware's own name and version, fit to show.
+    pub firmware: String,
+}
+
+/// Why a serial device isn't used as a radio. Each says what was found,
+/// and what to do about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// There is no such device.
+    Missing,
+    /// This user may not read and write it.
+    Forbidden,
+    /// Another program has it.
+    Busy,
+    /// The system couldn't open it, for what it says.
+    Unopened(String),
+    /// Nothing answered.
+    Silent,
+    /// Something answered, in no protocol Jadpo knows.
+    Unknown,
+    /// Zigbee firmware: whose.
+    Zigbee(&'static str),
+    /// Firmware for several protocols at once.
+    Multiprotocol,
+    /// OpenThread's, but a whole Thread device's rather than a radio's.
+    WholeDevice { firmware: String },
+    /// OpenThread's radio, on a version of Spinel Jadpo doesn't speak.
+    Version {
+        firmware: String,
+        major: u32,
+        minor: u32,
+    },
+    /// It answered, then stopped before it had said what it is.
+    Stopped,
+}
+
+impl Refusal {
+    /// Whether the device is there and isn't a radio for Jadpo, so asking
+    /// it again changes nothing until it is unplugged.
+    pub fn is_other(&self) -> bool {
+        matches!(
+            self,
+            Refusal::Zigbee(_)
+                | Refusal::Multiprotocol
+                | Refusal::WholeDevice { .. }
+                | Refusal::Version { .. }
+        )
+    }
+
+    fn unopened(error: &std::io::Error) -> Refusal {
+        use std::io::ErrorKind;
+        match error.kind() {
+            ErrorKind::NotFound => Refusal::Missing,
+            ErrorKind::PermissionDenied => Refusal::Forbidden,
+            ErrorKind::ResourceBusy => Refusal::Busy,
+            _ => Refusal::Unopened(error.to_string().chars().take(REASON_MAX).collect()),
+        }
+    }
+}
+
+const FLASH: &str = "Flash it with OpenThread's radio co-processor firmware (`ot-rcp`)";
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refusal::Missing => f.write_str(
+                "there is no such device. Connect the radio, or give the setting its serial device's name",
+            ),
+            Refusal::Forbidden => f.write_str(
+                "this user can't read and write it. Give the app's user access, through the `dialout` group on most Linux systems",
+            ),
+            Refusal::Busy => f.write_str("another program is using it. Stop that program, or give Jadpo a radio of its own"),
+            Refusal::Unopened(reason) => write!(f, "it couldn't be opened: {reason}"),
+            Refusal::Silent => write!(
+                f,
+                "nothing answered. {FLASH}, or give the setting the radio's own serial device"
+            ),
+            Refusal::Unknown => write!(
+                f,
+                "it answered, but not as a Thread radio. {FLASH}, or give the setting the radio's own serial device"
+            ),
+            Refusal::Zigbee(whose) => write!(f, "it runs {whose} Zigbee firmware. {FLASH}"),
+            Refusal::Multiprotocol => write!(
+                f,
+                "it runs Silicon Labs' multiprotocol firmware, which shares one radio between Zigbee and Thread. {FLASH}"
+            ),
+            Refusal::WholeDevice { firmware } => write!(
+                f,
+                "it runs OpenThread as a whole Thread device (`{firmware}`), not as a radio. {FLASH}"
+            ),
+            Refusal::Version {
+                firmware,
+                major,
+                minor,
+            } => write!(
+                f,
+                "its firmware (`{firmware}`) speaks version {major}.{minor} of Spinel, and Jadpo speaks version {}. {FLASH} of a current release",
+                spinel::MAJOR
+            ),
+            Refusal::Stopped => f.write_str("it stopped answering as it was asked what it is"),
+        }
+    }
+}
+
+/// Opens the serial device at `path` and asks what it is, leaving the line
+/// at the speed the radio answered at.
+pub async fn opened(path: &Path) -> Result<(Port, Found), Refusal> {
+    let mut port = Port::open(path).map_err(|error| Refusal::unopened(&error))?;
+    let mut heard = false;
+    for (at, speed) in SPEEDS.into_iter().enumerate() {
+        // A device with no speed to set is asked once.
+        if !port.speed(speed) && at > 0 {
+            break;
+        }
+        match asked(&mut port).await {
+            Ok(Some(found)) => return Ok((port, found)),
+            Ok(None) => heard |= !port.heard().is_empty(),
+            Err(refusal) => return Err(refusal),
+        }
+    }
+    Err(if heard {
+        Refusal::Unknown
+    } else {
+        Refusal::Silent
+    })
+}
+
+/// What `port` is at the speed it has: `None` when nothing it said reads.
+async fn asked(port: &mut Port) -> Result<Option<Found>, Refusal> {
+    let gone = |_| Refusal::Stopped;
+    port.send(&spinel::reset()).await.map_err(gone)?;
+    let _ = answer(port, |told| told.is_reset().then_some(())).await?;
+    for request in 1..=TRIES {
+        let version = give(port, request, Property::ProtocolVersion, |told| {
+            told.version()
+        });
+        if let Some(version) = version.await? {
+            return named(port, version).await.map(Some);
+        }
+    }
+    for (question, answers) in OTHERS {
+        port.write(question).await.map_err(gone)?;
+        let mut waited = Timer::after(ANSWER);
+        loop {
+            // Frames in Spinel's own framing are read past: what counts is
+            // the bytes heard.
+            let more = async { port.frame().await.map(|_| true) };
+            let done = async {
+                (&mut waited).await;
+                Ok(false)
+            };
+            let more = future::or(more, done).await.map_err(gone)?;
+            if let Some(refusal) = other(port.heard(), answers) {
+                return Err(refusal);
+            }
+            if !more {
+                break;
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// What the radio that speaks `version` says it is.
+async fn named(port: &mut Port, version: (u32, u32)) -> Result<Found, Refusal> {
+    let firmware = give(port, 3, Property::Firmware, |told| Some(told.text()))
+        .await?
+        .ok_or(Refusal::Stopped)?;
+    let (major, minor) = version;
+    if major != spinel::MAJOR {
+        return Err(Refusal::Version {
+            firmware,
+            major,
+            minor,
+        });
+    }
+    let radio = give(port, 4, Property::Capabilities, |told| {
+        Some(told.is_radio())
+    });
+    if !radio.await?.ok_or(Refusal::Stopped)? {
+        return Err(Refusal::WholeDevice { firmware });
+    }
+    Ok(Found { firmware })
+}
+
+/// Asks for `property` and gives what `read` makes of the answer: `None`
+/// when none came in time.
+async fn give<T>(
+    port: &mut Port,
+    request: u8,
+    property: Property,
+    read: impl Fn(&Told<'_>) -> Option<T>,
+) -> Result<Option<T>, Refusal> {
+    port.send(&spinel::get(request, property))
+        .await
+        .map_err(|_| Refusal::Stopped)?;
+    answer(port, |told| {
+        (told.request == request && told.property == property as u32)
+            .then(|| read(told))
+            .flatten()
+    })
+    .await
+}
+
+/// The first thing the radio says that `read` takes, within [`ANSWER`].
+async fn answer<T>(
+    port: &mut Port,
+    read: impl Fn(&Told<'_>) -> Option<T>,
+) -> Result<Option<T>, Refusal> {
+    let answered = async {
+        loop {
+            let frame = port.frame().await.map_err(|_| Refusal::Stopped)?;
+            if let Some(read) = spinel::read(&frame).as_ref().and_then(&read) {
+                return Ok(Some(read));
+            }
+        }
+    };
+    future::or(answered, async {
+        Timer::after(ANSWER).await;
+        Ok(None)
+    })
+    .await
+}
+
+/// A firmware told by its own answer to its own question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Other {
+    Ash,
+    Cpc,
+    Znp,
+}
+
+/// What each other firmware is asked:
+///
+/// - ASH (Silicon Labs UG101): what was half sent cancelled, then a reset
+///   (`RST`), which its Zigbee co-processor answers with `RSTACK`;
+/// - CPC (Silicon Labs' `cpc-daemon`): its system endpoint asked for the
+///   version of the protocol it speaks;
+/// - ZNP (Texas Instruments' monitor and test interface): `SYS_PING`.
+const OTHERS: [(&[u8], Other); 3] = [
+    (&[0x1A, 0xC0, 0x38, 0xBC, 0x7E], Other::Ash),
+    (
+        &[
+            0x14, 0x00, 0x0A, 0x00, 0xC4, 0x55, 0xD3, // The header, its checksum last.
+            0x02, 0x00, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, // What is asked for.
+            0xB3, 0xFF, // Its checksum.
+        ],
+        Other::Cpc,
+    ),
+    (&[0xFE, 0x00, 0x21, 0x01, 0x20], Other::Znp),
+];
+
+/// The firmware whose answer to `asked`'s question is in `heard`.
+fn other(heard: &[u8], asked: Other) -> Option<Refusal> {
+    let refusal = match asked {
+        Other::Ash => Refusal::Zigbee("Silicon Labs'"),
+        Other::Cpc => Refusal::Multiprotocol,
+        Other::Znp => Refusal::Zigbee("Texas Instruments'"),
+    };
+    (0..heard.len())
+        .filter_map(|at| heard.get(at..))
+        .any(|from| answers(from, asked))
+        .then_some(refusal)
+}
+
+/// Whether `from` starts with an answer of `asked`'s firmware, its
+/// checksum right.
+fn answers(from: &[u8], asked: Other) -> bool {
+    match (asked, from) {
+        // RSTACK: ASH's version 2, why it reset and the checksum, before
+        // the flag that ends it, any of them escaped as HDLC does.
+        (Other::Ash, [0xC1, 0x02, ..]) => {
+            let mut turned = false;
+            let frame: Vec<u8> = from
+                .iter()
+                .take(12)
+                .take_while(|&&byte| byte != hdlc::FLAG)
+                .filter_map(|&byte| {
+                    let was = std::mem::replace(&mut turned, byte == hdlc::ESCAPE);
+                    (byte != hdlc::ESCAPE).then_some(if was { byte ^ 0x20 } else { byte })
+                })
+                .collect();
+            let ended = from.iter().take(12).any(|&byte| byte == hdlc::FLAG);
+            let [body @ .., high, low] = frame.as_slice() else {
+                return false;
+            };
+            ended && body.len() == 3 && crc(0xFFFF, body).to_be_bytes() == [*high, *low]
+        }
+        (Other::Cpc, [0x14, address, short, long, control, low, high, ..]) => {
+            crc(0, &[0x14, *address, *short, *long, *control]).to_le_bytes() == [*low, *high]
+        }
+        (Other::Znp, [0xFE, 0x02, 0x61, 0x01, a, b, sum, ..]) => 0x02 ^ 0x61 ^ 0x01 ^ a ^ b == *sum,
+        _ => false,
+    }
+}
+
+/// CRC-16 with CCITT's polynomial over `bytes`, from `start`: 0xFFFF for
+/// ASH, 0 (CRC-16/XMODEM) for CPC.
+fn crc(start: u16, bytes: &[u8]) -> u16 {
+    bytes.iter().fold(start, |sum, &byte| {
+        (0..8).fold(sum ^ (u16::from(byte) << 8), |sum, _| {
+            if sum & 0x8000 == 0 {
+                sum << 1
+            } else {
+                (sum << 1) ^ 0x1021
+            }
+        })
+    })
+}
+
+/// Reads `bytes` as a stranger's line, as the fuzz target does: what a
+/// radio said, and whether it is another firmware's answer.
+#[doc(hidden)]
+pub fn read_line(bytes: &[u8]) {
+    let mut decoder = hdlc::Decoder::default();
+    for frame in bytes.iter().filter_map(|&byte| decoder.take(byte)) {
+        assert!(frame.len() <= hdlc::FRAME_MAX);
+        if let Some(told) = spinel::read(&frame) {
+            let _ = (told.is_reset(), told.version(), told.is_radio());
+            let text = told.text();
+            assert!(text.len() <= spinel::TEXT_MAX && !text.contains(|c: char| c.is_control()));
+        }
+    }
+    for (_, asked) in OTHERS {
+        let _ = other(bytes, asked);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both checksums' published check values, over "123456789".
+    #[test]
+    fn the_checksums_are_the_published_ones() {
+        assert_eq!(crc(0xFFFF, b"123456789"), 0x29B1);
+        assert_eq!(crc(0, b"123456789"), 0x31C3);
+    }
+
+    /// Each question carries the checksum its own firmware wants.
+    #[test]
+    fn each_question_reads_as_its_own_firmwares() {
+        for (question, asked) in OTHERS {
+            match asked {
+                Other::Ash => {
+                    let sum = crc(0xFFFF, &question[1..2]);
+                    assert_eq!(question[2..4], sum.to_be_bytes());
+                }
+                Other::Cpc => {
+                    assert!(answers(question, Other::Cpc), "{question:02x?}");
+                    let length = usize::from(question[2]) + 256 * usize::from(question[3]);
+                    let (body, sum) = question[7..].split_at(length - 2);
+                    assert_eq!(crc(0, body).to_le_bytes(), sum);
+                    assert_eq!(usize::from(body[2]), body[4..].len());
+                }
+                Other::Znp => assert_eq!(question[1..4].iter().fold(0, |a, b| a ^ b), question[4]),
+            }
+        }
+    }
+
+    /// The answer UG101 prints for a co-processor that reset because its
+    /// host asked.
+    #[test]
+    fn another_firmwares_answer_is_known_with_noise_around_it() {
+        let rstack = [0xC1, 0x02, 0x0B, 0x0A, 0x52, 0x7E];
+        let mut heard = vec![0x7E, 0x00, 0xC1, 0x1A];
+        heard.extend(rstack);
+        assert_eq!(
+            other(&heard, Other::Ash),
+            Some(Refusal::Zigbee("Silicon Labs'"))
+        );
+        let mut changed = heard.clone();
+        changed[7] ^= 1;
+        assert_eq!(other(&changed, Other::Ash), None);
+        assert_eq!(
+            other(&[0xFE, 2, 0x61, 1, 0x79, 7, 0x1C], Other::Znp),
+            Some(Refusal::Zigbee("Texas Instruments'"))
+        );
+        assert_eq!(other(&[], Other::Cpc), None);
+    }
+
+    #[test]
+    fn each_refusal_says_what_to_do() {
+        for refusal in [
+            Refusal::Missing,
+            Refusal::Forbidden,
+            Refusal::Busy,
+            Refusal::Silent,
+            Refusal::Unknown,
+            Refusal::Zigbee("Silicon Labs'"),
+            Refusal::Multiprotocol,
+        ] {
+            let said = refusal.to_string();
+            assert!(said.contains(". ") && !said.ends_with('.'), "{said}");
+        }
+    }
+}

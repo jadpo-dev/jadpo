@@ -30,6 +30,8 @@ jadpo-interp = { path = "../crates/jadpo-interp" }
 jadpo-matter = { path = "../crates/jadpo-matter", features = ["border-router"] }
 jadpo-runtime = { path = "../crates/jadpo-runtime" }
 jadpo-std = { path = "../crates/jadpo-std" }
+# Without OpenThread, so the fuzz crate builds with Rust alone.
+jadpo-thread = { path = "../crates/jadpo-thread" }
 
 # Source text: the parser's guarantees and the formatter's.
 [[bin]]
@@ -62,6 +64,14 @@ bench = false
 [[bin]]
 name = "matter"
 path = "fuzz_targets/matter.rs"
+test = false
+doc = false
+bench = false
+
+# What a serial device that should be a Thread radio says.
+[[bin]]
+name = "radio"
+path = "fuzz_targets/radio.rs"
 test = false
 doc = false
 bench = false

@@ -134,9 +134,20 @@ impl Device {
             .expect("its Bluetooth's address")
     }
 
-    /// Its pairing code, read as `Matter.SetupCode` is.
+    /// The code its QR code holds, read as `Matter.SetupCode` is. It names
+    /// the whole discriminator, so no other run's device on the network is
+    /// likely to be tried with it.
     pub(crate) fn code(&self) -> Code {
-        let text = self.ready["manual_code"].as_str().expect("a manual code");
+        self.read("qr_code")
+    }
+
+    /// Its manual code, which names four bits of the discriminator.
+    pub(crate) fn manual_code(&self) -> Code {
+        self.read("manual_code")
+    }
+
+    fn read(&self, name: &str) -> Code {
+        let text = self.ready[name].as_str().expect("its code");
         let parts = jadpo_std::matter::setup_code::parse(text).expect("the device's code reads");
         let discriminator = match parts.discriminator {
             jadpo_std::matter::setup_code::Discriminator::Long(long) => Discriminator::Long(long),
@@ -560,10 +571,10 @@ fn a_device_sharing_its_discriminator_with_another_still_pairs() {
     let controller = controller(true);
     let other = Device::start("plug", &[]);
     let meant = Device::start_at("plug", other.discriminator(), &[]);
-    paired(&controller, &meant, 11);
+    paired_by(&controller, meant.manual_code(), 11);
     meant.fabrics_until(has_node(11), Duration::from_secs(10));
     // The other is untouched, and pairs from its own code.
-    paired(&controller, &other, 12);
+    paired_by(&controller, other.manual_code(), 12);
     other.fabrics_until(has_node(12), Duration::from_secs(10));
 }
 

@@ -590,6 +590,12 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # (tools/fixtures/openthread/). Linux alone; elsewhere it says so.
         checks.append(Step('a Thread border router\'s dataset, read with its one-time code', 'tests',
                            [python, 'tools/checks/border_router.py'], jadpo=True, show=('skipped:', 'passed:')))
+        # A Thread radio of Jadpo's own, with OpenThread compiled in, over
+        # OpenThread's simulated radio (area 11, "Through a radio of Jadpo's
+        # own"). Every other step leaves OpenThread out, since building it
+        # takes CMake and libclang; without them it says it was skipped.
+        checks.append(Step('a Thread radio of Jadpo\'s own, with OpenThread', 'tests',
+                           [python, 'tools/checks/thread_radio.py'], lane='cargo', show=('skipped:', 'passed:')))
         checks.append(Step('golden todo: all 44 workerd cases', 'wasm32',
                            [python, 'benchmarks/contract/run.py', '--targets', 'workerd'],
                            jadpo=True, postgres=True, lane='cargo', env=dict(TEST_RELEASE_PROFILE), show=True))

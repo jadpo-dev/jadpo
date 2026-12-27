@@ -1,0 +1,6 @@
+# How OpenThread's C++ is compiled wherever this checkout builds it, for a
+# Thread radio of Jadpo's own (jadpo-thread's feature `openthread`): the
+# same flags as `jadpo build` gives a deployable's
+# (jadpo_std::matter::OPENTHREAD_FLAGS, which says why each).
+[env]
+CXXFLAGS = "-DOPENTHREAD_CONFIG_LOG_LEVEL_DYNAMIC_ENABLE=1 -DOPENTHREAD_CONFIG_LOG_LEVEL_INIT=OT_LOG_LEVEL_NONE -DOPENTHREAD_CONFIG_MLE_MAX_CHILDREN=64 -DOPENTHREAD_CONFIG_PLATFORM_INFO=PACKAGE_NAME"

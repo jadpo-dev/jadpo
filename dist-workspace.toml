@@ -25,6 +25,13 @@ publish-jobs = ["homebrew", "npm"]
 # Each archive gets a GitHub artifact attestation as it is built.
 github-attestations = true
 
+# What OpenThread's C++ takes to build beside the Rust toolchain, for the
+# `radio` feature the Release builds have (crates/jadpo-cli/Cargo.toml);
+# GitHub's macOS runners have both.
+[dist.dependencies.apt]
+cmake = { stage = ["build"], targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"] }
+libclang-dev = { stage = ["build"], targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"] }
+
 # GitHub stopped offering dist's default Apple Silicon runner
 # (`macos-14-arm64`), which cancelled the v0.4.0 release.
 [dist.github-custom-runners]
