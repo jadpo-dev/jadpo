@@ -298,19 +298,7 @@ radios.
   Done when the device pairs onto the network `wifi:` names and answers a
   command, and the failure without the profile names it.
   Rows: area 11, "Pairing a new Matter device over Bluetooth".
-- [ ] **MT9 Thread datasets, and pairing a Thread device** `opus · xhigh`:
-  area 11, "Through a border router on your network" and
-  "Pairing a new device" (`thread:`). `Matter.ThreadDataset`, read from
-  its hexadecimal TLVs and checked; `jadpo config set` and `--generate`,
-  a network key, ids, mesh-local prefix, key and channel of its own; the
-  network commissioning cluster's Thread commands over Bluetooth;
-  reaching the device once it joins. Done when a pasted dataset is
-  written back byte for byte, a generated one passes OpenThread's own
-  dataset check, and a Thread device simulated over the virtual
-  Bluetooth controller is given the dataset and then reached on the
-  address it advertises, natively on Linux.
-  Rows: area 11, "Thread through a border router on the network".
-- [ ] **MT10 Reading a border router's dataset** `opus · xhigh` after MT9:
+- [ ] **MT10 Reading a border router's dataset** `opus · xhigh`:
   area 11, "Through a border router on your network"; area 14, `jadpo
   thread dataset fetch`. Finding border routers by mDNS; the secure session
   a border router's one-time code opens, and reading its active dataset;
