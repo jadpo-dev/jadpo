@@ -50,6 +50,10 @@
 //! no error. The Wi-Fi network's name and password are held the same way
 //! ([`crate::wifi`]).
 //!
+//! A paired device's window is opened for another app the same way, with a
+//! code of its own that only whoever asked is given ([`sharing`], chunk
+//! MT11).
+//!
 //! Beside the pairings it keeps a subscription on each device it is told
 //! to watch ([`Controller::watch`]), and says what each reports and when
 //! one stops answering ([`subscriptions`], chunk MT6).
@@ -85,6 +89,7 @@ use rs_matter::transport::TransportPreference;
 use rs_matter::transport::exchange::Exchange;
 use rs_matter::transport::network::mdns::{CommissionableFilter, MdnsBrowseMatch, MdnsBrowseQuery};
 use rs_matter::transport::network::{Address, BtAddr, ChainedNetwork, NoNetwork};
+use rs_matter::transport::proto::im::InvokeSenderSlot;
 use rs_matter::transport::session::SessionMode;
 use rs_matter::utils::futures::{Coalesce, Either, select, select3};
 use rs_matter::utils::init::InitMaybeUninit;
@@ -104,8 +109,10 @@ pub(crate) mod answers;
 mod happenings;
 mod joining;
 mod pase;
+mod sharing;
 pub(crate) mod subscriptions;
 
+pub use sharing::{ShareRequest, Shared, SharingCode, WINDOW_SECS};
 pub use subscriptions::{Reported, Watch};
 
 use answers::{Invoked, Read};
@@ -505,6 +512,10 @@ enum Request {
         node_id: u64,
         answer: async_channel::Sender<Description>,
     },
+    Share {
+        request: ShareRequest,
+        answer: async_channel::Sender<Shared>,
+    },
 }
 
 /// Why a controller couldn't start.
@@ -638,6 +649,12 @@ impl Controller {
     /// [`Handle::describe`] does.
     pub async fn describe(&self, node_id: u64) -> Option<Description> {
         self.handle().describe(node_id).await
+    }
+
+    /// Opens a paired device's window for another app, as
+    /// [`Handle::share`] does.
+    pub async fn share(&self, request: ShareRequest) -> Shared {
+        self.handle().share(request).await
     }
 
     /// A handle that asks it from any thread, for as long as it runs.
@@ -837,6 +854,22 @@ impl Handle {
             return Removal::Unreachable;
         }
         answered.recv().await.unwrap_or(Removal::Unreachable)
+    }
+
+    /// Opens the pairing window of a paired device for another app, with a
+    /// code made for it alone, in place of one Jadpo opened before. The
+    /// code is given here and kept nowhere; a window whose asker has gone
+    /// before it opens isn't opened.
+    pub async fn share(&self, request: ShareRequest) -> Shared {
+        let (answer, answered) = async_channel::bounded(1);
+        if self
+            .others
+            .try_send(Request::Share { request, answer })
+            .is_err()
+        {
+            return Shared::Unreachable;
+        }
+        answered.recv().await.unwrap_or(Shared::Unreachable)
     }
 
     /// Whether this machine has a route to the device with node id
@@ -1171,6 +1204,10 @@ impl<C: Crypto> Node<'_, C> {
                     if let Some(description) = self.describe(node_id).await {
                         let _ = answer.send(description).await;
                     }
+                }
+                Ok(Request::Share { request, answer }) => {
+                    let shared = self.share(&request, || !answer.is_closed()).await;
+                    let _ = answer.send(shared).await;
                 }
                 Ok(Request::Pair(_)) => {}
             }
@@ -2244,26 +2281,29 @@ impl<C: Crypto> Node<'_, C> {
         removal
     }
 
-    async fn remove_fabric(&self, node_id: u64) -> Removal {
+    /// An exchange on the device's operational session, opened if there is
+    /// none; `None` for a device that doesn't answer.
+    async fn operational(&self, node_id: u64) -> Option<Exchange<'_>> {
         let opened = self
             .cancellable(
                 STEP_SECS,
                 Exchange::initiate(self.matter, self.crypto, self.fab_idx, node_id),
             )
             .await;
-        let exchange = match opened {
-            Ok(exchange) => exchange,
-            // One that says it shares no fabric says so before it has shown
-            // what it is, as anything on the network may, so it is a device
-            // that doesn't answer.
-            Err(failure) => {
-                if let Failure::Matter(error) = failure
-                    && error.code() == ErrorCode::NoSharedTrustRoots
-                {
-                    self.disowned(node_id);
-                }
-                return Removal::Unreachable;
-            }
+        // One that says it shares no fabric says so before it has shown
+        // what it is, as anything on the network may, so it is a device
+        // that doesn't answer.
+        if let Err(Failure::Matter(error)) = &opened
+            && error.code() == ErrorCode::NoSharedTrustRoots
+        {
+            self.disowned(node_id);
+        }
+        opened.ok()
+    }
+
+    async fn remove_fabric(&self, node_id: u64) -> Removal {
+        let Some(exchange) = self.operational(node_id).await else {
+            return Removal::Unreachable;
         };
         let index = self
             .bounded(
@@ -2460,6 +2500,14 @@ enum Failure {
 }
 
 impl Failure {
+    /// What rs-matter said, when it was that.
+    fn matter(self) -> Option<Error> {
+        match self {
+            Failure::Matter(error) => Some(error),
+            Failure::Stopped | Failure::Late => None,
+        }
+    }
+
     fn ended(self, doing: &str, otherwise: Refusal) -> Ended {
         match self {
             Failure::Stopped => Ended::stopped(),
@@ -2702,6 +2750,51 @@ fn status_code(status: IMStatusCode) -> u8 {
     u8::try_from(status as u32).unwrap_or(u8::MAX)
 }
 
+/// Sends a command on `exchange`, its fields written by `fields` under the
+/// tag 1, and reads its answer, every message of it. With `timed`, for a
+/// command Matter has a device take no other way, the device is told first
+/// that it follows, and refuses it once that many milliseconds have passed.
+async fn invoke(
+    exchange: Exchange<'_>,
+    timed: Option<u16>,
+    endpoint: u16,
+    cluster: u32,
+    command: u32,
+    fields: impl Fn(&mut InvokeSenderSlot<'_>) -> Result<(), Error>,
+) -> Result<Invoked, Error> {
+    let mut chunk = exchange
+        .invoke_with(timed, |request| {
+            request
+                .timed_request(timed.is_some())?
+                .invoke_requests()?
+                .push()?
+                .path(endpoint, cluster, command)?
+                .data(|w| fields(w))?
+                .end()?
+                .end()?
+                .end()
+        })
+        .await?;
+    let mut invoked = Invoked::default();
+    loop {
+        // From here the device had the command, whatever its answer looks
+        // like.
+        let Ok(response) = chunk.response() else {
+            break;
+        };
+        if invoked.add(response.as_ref()).is_err() {
+            break;
+        }
+        match chunk.complete().await {
+            Ok(Some(next)) => chunk = next,
+            // The answer is in; an acknowledgement lost after it changes
+            // nothing.
+            Ok(None) | Err(_) => break,
+        }
+    }
+    Ok(invoked)
+}
+
 /// Sends `asking` on `exchange`, and reads its answer, every message of it.
 async fn send(exchange: Exchange<'_>, node_id: u64, asking: &Asking) -> Result<Answered, Error> {
     match asking {
@@ -2711,39 +2804,10 @@ async fn send(exchange: Exchange<'_>, node_id: u64, asking: &Asking) -> Result<A
             command,
             fields,
         } => {
-            let (endpoint, cluster, command) = (*endpoint, *cluster, *command);
-            let mut chunk = exchange
-                .invoke_with(None, |request| {
-                    request
-                        .invoke_requests()?
-                        .push()?
-                        .path(endpoint, cluster, command)?
-                        .data(|w| {
-                            crate::tlv::write_struct(w, &TLVTag::Context(1), fields)?;
-                            Ok(())
-                        })?
-                        .end()?
-                        .end()?
-                        .end()
-                })
-                .await?;
-            let mut invoked = Invoked::default();
-            loop {
-                // From here the device had the command, whatever its answer
-                // looks like.
-                let Ok(response) = chunk.response() else {
-                    break;
-                };
-                if invoked.add(response.as_ref()).is_err() {
-                    break;
-                }
-                match chunk.complete().await {
-                    Ok(Some(next)) => chunk = next,
-                    // The answer is in; an acknowledgement lost after it
-                    // changes nothing.
-                    Ok(None) | Err(_) => break,
-                }
-            }
+            let invoked = invoke(exchange, None, *endpoint, *cluster, *command, |w| {
+                Ok(crate::tlv::write_struct(w, &TLVTag::Context(1), fields)?)
+            })
+            .await?;
             Ok(invoked.answered())
         }
         Asking::Write {
