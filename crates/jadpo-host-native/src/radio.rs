@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use jadpo_matter::mesh::Registered;
 use jadpo_runtime::fabric::Radio as Happened;
+use jadpo_thread::{State, Status};
+use serde_json::{Value, json};
 
 use crate::matter::RadioSetting;
 
@@ -23,6 +25,14 @@ impl Mesh {
     /// What the controller is given.
     pub(crate) fn shared(&self) -> Option<Arc<dyn jadpo_matter::Mesh>> {
         Some(Arc::new(self.clone()))
+    }
+
+    /// The names of the devices on fabrics that have registered here, each
+    /// its fabric's and its own ([`jadpo_matter::Fabric::compressed_id`]).
+    pub(crate) fn instances(&self) -> Vec<String> {
+        let registered = self.0.registered().into_iter();
+        let on_a_fabric = registered.filter(|one| one.kind == jadpo_thread::srp::Kind::Operational);
+        on_a_fabric.map(|one| one.instance).collect()
     }
 }
 
@@ -56,6 +66,22 @@ impl jadpo_matter::Mesh for Mesh {
     }
 }
 
+/// Why `setting`'s radio can't be used, as far as is known without opening
+/// it: a server that isn't running it says so as it starts.
+pub(crate) fn refused(setting: &RadioSetting) -> Option<String> {
+    let refusal = jadpo_thread::probe::look(&setting.device).err()?;
+    Some(said(&setting.variable, &refusal.to_string()))
+}
+
+/// What the log is told of the radio `variable` names.
+fn said(variable: &str, message: &str) -> String {
+    format!("`{variable}`'s radio: {message}.")
+}
+
+/// The most characters of a network's name shown: Thread has it at most 16
+/// bytes long.
+const NAME_MAX: usize = 16;
+
 /// What a controller is given to reach `mesh`'s devices, for the tests that
 /// run one by itself.
 #[doc(hidden)]
@@ -84,7 +110,7 @@ impl Radio {
             mesh: mesh.0.clone(),
         };
         let variable = setting.variable.clone();
-        let said = move |message: &str| format!("`{variable}`'s radio: {message}.");
+        let said = move |message: &str| said(&variable, message);
         let tell = {
             let (told, said) = (told.clone(), said.clone());
             move |happened| {
@@ -118,8 +144,137 @@ impl Radio {
         }
     }
 
+    /// How it is, in a word: all that `/health/ready` says of it.
+    pub(crate) fn word(&self) -> &'static str {
+        word(&self.running.status().state)
+    }
+
+    /// What `jadpo thread` is told of it ([`shown`]).
+    pub(crate) fn shown(&self) -> Value {
+        shown(&self.running.status())
+    }
+
     /// Stops it, and waits until its device is let go.
     pub(crate) fn stop(self) {
         drop(self.running);
+    }
+}
+
+fn word(state: &State) -> &'static str {
+    match state {
+        State::Opening => "opening",
+        State::Refused(_) => "refused",
+        State::Joining => "joining",
+        State::Joined(_) => "joined",
+        State::Lost(_) => "lost",
+        State::Stopped { .. } => "stopped",
+    }
+}
+
+/// What `jadpo thread` is told of a radio: its firmware and network, which
+/// are strangers' words, cleaned as the radio's are read and here, and when
+/// it isn't in use why, and what to do. Of the network it is told what
+/// anyone in range of it hears, and nothing else its dataset holds.
+fn shown(status: &Status) -> Value {
+    let (role, reason, next) = match &status.state {
+        State::Opening | State::Joining => (None, None, None),
+        State::Joined(role) => (Some(role.name()), None, None),
+        State::Refused(refusal) => (None, Some(refusal.found()), Some(refusal.fix())),
+        State::Lost(why) => (
+            None,
+            Some(why.clone()),
+            Some(
+                "Check that the radio is plugged in. Jadpo uses it again by itself once it answers"
+                    .to_string(),
+            ),
+        ),
+        State::Stopped { why, fix } => (None, Some(why.clone()), Some(fix.clone())),
+    };
+    let network = status.network.as_ref().map(|network| {
+        json!({
+            "name": jadpo_matter::device::cleaned(&network.name, NAME_MAX),
+            "channel": network.channel,
+            "pan_id": network.pan_id,
+        })
+    });
+    json!({
+        "state": word(&status.state),
+        "firmware": status.firmware,
+        "network": network,
+        "role": role,
+        "reason": reason.as_deref().map(sentence),
+        "next": next,
+    })
+}
+
+/// `words` as a sentence of its own.
+fn sentence(words: &str) -> String {
+    let mut rest = words.chars();
+    let first = rest.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(rest).chain(['.']).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jadpo_thread::{Network, Refusal, Role};
+
+    fn status(state: State, name: Option<&str>) -> Status {
+        Status {
+            state,
+            firmware: name.map(|_| "OPENTHREAD/1".to_string()),
+            network: name.map(|name| Network {
+                name: name.to_string(),
+                channel: 15,
+                pan_id: 0x4f1e,
+            }),
+        }
+    }
+
+    #[test]
+    fn what_is_told_of_a_radio_is_its_state_and_what_to_do() {
+        let joined = shown(&status(State::Joined(Role::Leader), Some("jadpo-4f1e")));
+        assert_eq!(
+            joined,
+            json!({
+                "state": "joined",
+                "firmware": "OPENTHREAD/1",
+                "network": {"name": "jadpo-4f1e", "channel": 15, "pan_id": 0x4f1e},
+                "role": "leader",
+                "reason": null,
+                "next": null,
+            })
+        );
+        let busy = shown(&status(State::Refused(Refusal::Busy), None));
+        assert_eq!(busy["state"], "refused");
+        assert_eq!(busy["reason"], "Another program is using it.");
+        assert_eq!(busy["next"], Refusal::Busy.fix());
+        for (state, word) in [
+            (State::Lost("it stopped answering".to_string()), "lost"),
+            (
+                State::Stopped {
+                    why: "it failed".to_string(),
+                    fix: "Start the app again".to_string(),
+                },
+                "stopped",
+            ),
+        ] {
+            let told = shown(&status(state, Some("jadpo-4f1e")));
+            assert_eq!(told["state"], word);
+            assert!(told["reason"].is_string() && told["next"].is_string());
+            assert_eq!(told["network"]["channel"], 15, "what it was is known");
+        }
+    }
+
+    /// Whoever made the network named it.
+    #[test]
+    fn a_networks_name_is_cleaned() {
+        let named = |name: &str| {
+            let told = shown(&status(State::Joining, Some(name)));
+            told["network"]["name"].clone()
+        };
+        assert_eq!(named("\u{1b}[2JHome\u{202E}"), "[2JHome");
+        assert_eq!(named(&"x".repeat(40)), "x".repeat(16));
+        assert_eq!(named("\u{7}"), Value::Null);
     }
 }

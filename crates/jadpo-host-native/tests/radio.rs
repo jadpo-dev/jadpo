@@ -213,6 +213,7 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
     let mut lamp = Device::new(Some(lamps.path()), true);
     let at = |device: &Device| device.ready["bluetooth"].as_str().unwrap().parse().unwrap();
     let (fabric, _) = new_fabric(0xFFF1, jadpo_matter::controller::now_unix()).unwrap();
+    let on_the_fabric = fabric.compressed_id().unwrap();
     let mut controller = Controller::start(Config {
         fabric,
         label: "Jadpo tests".to_string(),
@@ -237,6 +238,11 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
         .find(|one| one.instance.ends_with("-0000000000000051"))
         .unwrap_or_else(|| panic!("{registered:?}"));
     assert!(one.addresses.iter().all(|address| mesh.carries(address)));
+    // The name `jadpo thread` counts it by, under the app's own fabric.
+    assert_eq!(
+        one.instance,
+        format!("{on_the_fabric:016X}-0000000000000051")
+    );
     assert_eq!(switch(&controller, 0x51, true), Answered::Done);
     assert_eq!(block_on(controller.route(BULB)), Some(true));
     // One on this machine's network is reached there beside it.

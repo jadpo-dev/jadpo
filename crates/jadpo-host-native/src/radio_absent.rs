@@ -16,6 +16,14 @@ impl Mesh {
     pub(crate) fn shared(&self) -> Option<std::sync::Arc<dyn jadpo_matter::Mesh>> {
         None
     }
+
+    pub(crate) fn instances(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+pub(crate) fn refused(_setting: &RadioSetting) -> Option<String> {
+    None
 }
 
 pub(crate) struct Radio;
@@ -28,6 +36,14 @@ impl Radio {
         _told: &async_channel::Sender<Happened>,
     ) -> Option<Radio> {
         None
+    }
+
+    pub(crate) fn word(&self) -> &'static str {
+        "stopped"
+    }
+
+    pub(crate) fn shown(&self) -> serde_json::Value {
+        serde_json::Value::Null
     }
 
     pub(crate) fn stop(self) {}

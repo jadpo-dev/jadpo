@@ -58,7 +58,7 @@ def main() -> None:
         '--', '-D', 'warnings')
     said = run('cargo', 'test', '--locked', '-p', 'jadpo-thread', '--features', 'testing')
     said += run('cargo', 'test', '--locked', '-p', 'jadpo-host-native', '--features', 'radio-testing',
-                '--test', 'integration', 'radio::')
+                '--lib', '--test', 'integration', 'radio::')
     passed = sum(int(count) for count in re.findall(r'(\d+) passed', said))
     print(f'passed: {passed} tests of a Thread radio of Jadpo\'s own, over OpenThread\'s simulated one')
 
