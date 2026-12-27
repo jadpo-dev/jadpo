@@ -231,6 +231,9 @@ impl Another {
             label: "Another app".to_string(),
             interface: None,
             test_devices: true,
+            wifi: None,
+            thread: None,
+            bluetooth: jadpo_matter::Bluetooth::System,
             trust: jadpo_matter::TrustStore::built_in().expect("the trust store"),
         })
         .expect("the controller starts");
@@ -250,13 +253,17 @@ impl Another {
         let paired = another.runtime.block_on(async {
             loop {
                 match happenings.recv().await {
-                    Ok(jadpo_matter::Happening::Step { .. }) => {}
+                    Some(jadpo_matter::Happening::Step { step, .. }) => {
+                        if step == jadpo_matter::Step::Completing {
+                            another.controller.handle().keeps(pairing, true);
+                        }
+                    }
                     other => return other,
                 }
             }
         });
         assert!(
-            matches!(paired, Ok(jadpo_matter::Happening::Paired { .. })),
+            matches!(paired, Some(jadpo_matter::Happening::Paired { .. })),
             "{paired:?}"
         );
         another

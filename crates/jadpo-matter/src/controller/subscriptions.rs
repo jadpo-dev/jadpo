@@ -23,25 +23,32 @@
 //! 5. A device that is reset, or removed from the fabric by another app,
 //!    says so with its basic information's `Leave` event, which is
 //!    subscribed to as well. It has left once it then doesn't answer a new
-//!    session; so has one that answers that it holds none of the fabric's
-//!    certificates.
+//!    session. One that hasn't said so there and answers a new session
+//!    with holding none of the fabric counts as not answering, since
+//!    nothing signs that.
+//!
+//! What a device sends is bounded: a report is taken up to
+//! [`answers::PIECES`] messages, [`answers::VALUES`] values and
+//! [`REPORT_SECS`], one from each device at a time, and the runtime is told
+//! no more often than the watch asks, with the latest of each attribute.
 //!
 //! Every task runs on the controller's own thread, polled together: they
 //! share its one waker, as rs-matter's timer queue needs, which holds a
 //! place for each waker it sees.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Instant;
 
 use rs_matter::im::{
-    AttrPath, EventPath, EventResp, GenericPath, OpCode, PROTO_ID_INTERACTION_MODEL,
+    AttrPath, AttrResp, EventPath, EventResp, GenericPath, OpCode, PROTO_ID_INTERACTION_MODEL,
     ReportDataResp, StatusResp, SubscribeOutcome,
 };
-use rs_matter::utils::futures::Either3;
+use rs_matter::utils::futures::{Either3, Either4, select4};
 
+use super::answers::{Taken, TooLong};
 use super::*;
 use crate::device::Description;
 
@@ -64,8 +71,19 @@ const OPENING_AT_ONCE: usize = 2;
 /// How many devices' reports are answered at once.
 const LISTENING_AT_ONCE: usize = 4;
 
-/// How long the rest of a report sent in pieces is waited for.
+/// How long the next piece of a report sent in pieces is waited for, and
+/// how long the whole of it may take.
 const PIECE_SECS: u64 = 10;
+const REPORT_SECS: u64 = 60;
+
+/// The most clusters of endpoints kept of one device: every one Jadpo
+/// knows on twice the endpoints a record keeps. Any past them are left out.
+pub(crate) const CLUSTERS: usize = 2 * device::MAX_ENDPOINTS * KNOWN_CLUSTERS.len();
+
+/// The longest a device may go without a report, whatever it says: Matter
+/// lets it choose an hour at most, where it was asked for no longer
+/// (Matter Core 8.5, "Subscribe interaction").
+const LONGEST_QUIET: StdDuration = StdDuration::from_secs(3_600);
 
 /// How long a device that says it is leaving is given to have left.
 const LEAVING: StdDuration = StdDuration::from_secs(2);
@@ -125,20 +143,36 @@ pub(super) enum Watching {
     Stop(u64),
 }
 
-/// A report whole, its pieces put together.
-#[derive(Default)]
-struct Gathered {
+/// A report, its pieces put together: what it says of the clusters it was
+/// asked for and of the device itself.
+struct Gathered<'w> {
+    /// The clusters asked for.
+    wanted: &'w [u32],
     clusters: Vec<Reported>,
+    /// Where each is in `clusters`, by its endpoint and id.
+    places: BTreeMap<(u16, u32), usize>,
     /// The fabrics the device says it is leaving, by its own index of
     /// them.
-    leaving: Vec<u8>,
+    leaving: BTreeSet<u8>,
+    taken: Taken,
 }
 
-impl Gathered {
+impl<'w> Gathered<'w> {
+    fn new(wanted: &'w [u32]) -> Self {
+        Gathered {
+            wanted,
+            clusters: Vec::new(),
+            places: BTreeMap::new(),
+            leaving: BTreeSet::new(),
+            taken: Taken::default(),
+        }
+    }
+
     /// Adds what one message of the report gives. An attribute that
     /// doesn't read, or that the device answers with a status, is left
     /// out.
-    fn add(&mut self, report: &ReportDataResp<'_>) {
+    fn add(&mut self, report: &ReportDataResp<'_>) -> Result<(), TooLong> {
+        self.taken.piece()?;
         for event in report.event_reports.iter().flat_map(|events| events.iter()) {
             if let Ok(EventResp::Data(event)) = event
                 && event.path.cluster == Some(BASIC_INFORMATION)
@@ -148,13 +182,14 @@ impl Gathered {
                     fields.iter().find(|(tag, _)| *tag == LEAVE_FABRIC_INDEX)
                 && let Ok(index) = u8::try_from(*index)
             {
-                self.leaving.push(index);
+                self.leaving.insert(index);
             }
         }
-        let Some(reports) = report.attr_reports.as_ref() else {
-            return;
-        };
-        for report in reports.iter() {
+        for report in report
+            .attr_reports
+            .iter()
+            .flat_map(|reports| reports.iter())
+        {
             let Ok(AttrResp::Data(data)) = report else {
                 continue;
             };
@@ -163,15 +198,31 @@ impl Gathered {
             else {
                 continue;
             };
+            let own = match cluster {
+                DESCRIPTOR => [DEVICE_TYPE_LIST, SERVER_LIST, PARTS_LIST].contains(&attribute),
+                BASIC_INFORMATION => {
+                    endpoint == ROOT
+                        && [
+                            VENDOR_NAME,
+                            PRODUCT_NAME,
+                            SOFTWARE_VERSION,
+                            SERIAL_NUMBER,
+                            UNIQUE_ID,
+                        ]
+                        .contains(&attribute)
+                }
+                _ => false,
+            };
+            if !own && !self.wanted.contains(&cluster) {
+                continue;
+            }
             let Ok(value) = Tlv::read(&data.data) else {
                 continue;
             };
-            let at = match self
-                .clusters
-                .iter()
-                .position(|known| known.endpoint == endpoint && known.cluster == cluster)
-            {
-                Some(at) => at,
+            self.taken.value(&value)?;
+            let at = match self.places.get(&(endpoint, cluster)) {
+                Some(at) => *at,
+                None if self.clusters.len() >= CLUSTERS => continue,
                 None => {
                     self.clusters.push(Reported {
                         endpoint,
@@ -179,6 +230,8 @@ impl Gathered {
                         version: None,
                         attributes: Vec::new(),
                     });
+                    self.places
+                        .insert((endpoint, cluster), self.clusters.len() - 1);
                     self.clusters.len() - 1
                 }
             };
@@ -193,11 +246,62 @@ impl Gathered {
                 value,
             );
         }
+        Ok(())
+    }
+
+    fn whole(self) -> Whole {
+        Whole {
+            clusters: self.clusters,
+            leaving: self.leaving,
+        }
+    }
+}
+
+/// A report, all of it.
+#[derive(Default)]
+struct Whole {
+    clusters: Vec<Reported>,
+    leaving: BTreeSet<u8>,
+}
+
+/// What a report whose messages `each` hands over gives a device watched
+/// for `wanted`, for [`crate::fuzzing`].
+pub(crate) fn fuzzed(
+    wanted: &[u32],
+    each: impl FnOnce(&mut dyn FnMut(&ReportDataResp<'_>) -> Option<()>) -> Option<()>,
+) -> Option<(Vec<Reported>, Vec<u8>, Option<Description>)> {
+    let mut gathered = Gathered::new(wanted);
+    each(&mut |report| gathered.add(report).ok())?;
+    let mut whole = gathered.whole();
+    let mut identity = Identity::default();
+    identity.take(&mut whole.clusters);
+    let leaving = whole.leaving.into_iter().collect();
+    Some((whole.clusters, leaving, identity.news()))
+}
+
+/// Puts `news`, a later report's clusters, over `clusters`, an earlier
+/// one's: each attribute as it was reported last.
+pub(crate) fn merge(clusters: &mut Vec<Reported>, news: Vec<Reported>) {
+    for reported in news {
+        let Some(known) = clusters
+            .iter_mut()
+            .find(|known| (known.endpoint, known.cluster) == (reported.endpoint, reported.cluster))
+        else {
+            if clusters.len() < CLUSTERS {
+                clusters.push(reported);
+            }
+            continue;
+        };
+        known.version = reported.version.or(known.version);
+        for (attribute, value) in reported.attributes {
+            kept(&mut known.attributes, attribute, false, value);
+        }
     }
 }
 
 /// What a device's descriptor and basic information clusters last said,
-/// by endpoint and cluster, and what the runtime was last told it is.
+/// by endpoint and cluster, on up to twice the endpoints a record keeps,
+/// and what the runtime was last told it is.
 #[derive(Default)]
 struct Identity {
     said: BTreeMap<(u16, u32), BTreeMap<u32, Tlv>>,
@@ -207,17 +311,17 @@ struct Identity {
 impl Identity {
     /// Takes what `gathered` says of the device itself out of it, over
     /// what was known; whether it said any.
-    fn take(&mut self, gathered: &mut Gathered) -> bool {
+    fn take(&mut self, clusters: &mut Vec<Reported>) -> bool {
         let mut said = false;
-        gathered.clusters.retain(|reported| {
-            let own = reported.cluster == DESCRIPTOR
-                || (reported.cluster == BASIC_INFORMATION && reported.endpoint == ROOT);
-            if own {
+        clusters.retain(|reported| {
+            let own = matches!(reported.cluster, DESCRIPTOR | BASIC_INFORMATION);
+            let at = (reported.endpoint, reported.cluster);
+            if own
+                && (self.said.contains_key(&at)
+                    || self.said.len() < 2 * (device::MAX_ENDPOINTS + 1))
+            {
                 said = true;
-                let known = self
-                    .said
-                    .entry((reported.endpoint, reported.cluster))
-                    .or_default();
+                let known = self.said.entry(at).or_default();
                 for (attribute, value) in &reported.attributes {
                     known.insert(*attribute, value.clone());
                 }
@@ -307,23 +411,63 @@ impl Identity {
 /// Where a device's reports go: to its task, by the subscription they
 /// name.
 struct Route {
+    /// The clusters it is watched for.
+    clusters: Vec<u32>,
     /// The subscription the device's task follows.
     current: Cell<Option<u32>>,
     /// Whether its task is subscribing now, so a report may name a
     /// subscription it doesn't know of yet.
     subscribing: Cell<bool>,
-    told: async_channel::Sender<(u32, Gathered)>,
-    hears: async_channel::Receiver<(u32, Gathered)>,
+    /// Which of its reports is being heard: the latest it began, so that a
+    /// device has one in hand, and an earlier one it gave up is let go.
+    turn: Cell<u64>,
+    /// The report its task hasn't taken yet, with those before it, and its
+    /// subscription.
+    waiting: RefCell<Option<(u32, Whole)>>,
+    wake: (async_channel::Sender<()>, async_channel::Receiver<()>),
 }
 
 impl Route {
-    fn new() -> Route {
-        let (told, hears) = async_channel::unbounded();
+    fn new(clusters: Vec<u32>) -> Route {
         Route {
+            clusters,
             current: Cell::new(None),
             subscribing: Cell::new(false),
-            told,
-            hears,
+            turn: Cell::new(0),
+            waiting: RefCell::new(None),
+            wake: async_channel::bounded(1),
+        }
+    }
+
+    /// Begins to hear a report, in place of any before it: its turn.
+    fn begin(&self) -> u64 {
+        let turn = self.turn.get().wrapping_add(1);
+        self.turn.set(turn);
+        turn
+    }
+
+    /// Hands its task a report whole, over any of the same subscription's
+    /// that it hasn't taken.
+    fn hand(&self, id: u32, report: Whole) {
+        let mut waiting = self.waiting.borrow_mut();
+        match &mut *waiting {
+            Some((known, before)) if *known == id => {
+                merge(&mut before.clusters, report.clusters);
+                before.leaving.extend(report.leaving);
+            }
+            other => *other = Some((id, report)),
+        }
+        let _ = self.wake.0.try_send(());
+    }
+
+    /// The next report, once there is one.
+    async fn next(&self) -> (u32, Whole) {
+        loop {
+            if let Some(next) = self.waiting.borrow_mut().take() {
+                return next;
+            }
+            // Never closed: the route holds both ends.
+            let _ = self.wake.1.recv().await;
         }
     }
 }
@@ -351,18 +495,74 @@ struct Subscribed {
     session: u32,
     /// The longest it goes without a report, which the device chose.
     longest: StdDuration,
-    first: Gathered,
+    first: Whole,
+}
+
+/// What a device reported that the runtime hasn't been told.
+#[derive(Default)]
+struct Untold {
+    clusters: Vec<Reported>,
+    description: Option<Description>,
+    received_at_ms: i64,
+}
+
+/// When the runtime is told what a device reported: no sooner than `least`
+/// after it was last told, whatever the device does. A report that comes
+/// before is held, with those after it, the latest of each attribute kept.
+struct Pace {
+    least: StdDuration,
+    due: Instant,
+    untold: Untold,
+}
+
+impl Pace {
+    /// One whose device it was told of `now`.
+    fn new(least: StdDuration, now: Instant) -> Pace {
+        Pace {
+            least,
+            due: now + least,
+            untold: Untold::default(),
+        }
+    }
+
+    fn add(&mut self, clusters: Vec<Reported>, description: Option<Description>, at_ms: i64) {
+        merge(&mut self.untold.clusters, clusters);
+        if description.is_some() {
+            self.untold.description = description;
+        }
+        self.untold.received_at_ms = at_ms;
+    }
+
+    /// How long until it is told, when something is held.
+    fn wait(&self, now: Instant) -> Option<StdDuration> {
+        let held = !self.untold.clusters.is_empty() || self.untold.description.is_some();
+        held.then(|| self.due.saturating_duration_since(now))
+    }
+
+    /// What it is told `now`.
+    fn take(&mut self, now: Instant) -> Option<Untold> {
+        if self.wait(now) != Some(StdDuration::ZERO) {
+            return None;
+        }
+        self.due = now + self.least;
+        Some(core::mem::take(&mut self.untold))
+    }
+
+    /// What is held yet, once the subscription has ended.
+    fn rest(self) -> Option<Untold> {
+        self.wait(self.due).map(|_| self.untold)
+    }
 }
 
 /// Why a device couldn't be subscribed to.
 enum Unsubscribed {
-    /// It no longer holds the fabric.
-    Left,
     /// It didn't answer on the session it had, which is now closed: a new
     /// one may do.
     OldSession,
     /// It answered, refusing the subscription.
     Refused(ErrorCode),
+    /// It answered with a first report past the limits.
+    TooLong,
     /// It didn't answer.
     Unanswered,
 }
@@ -416,7 +616,7 @@ impl<C: Crypto> Node<'_, C> {
                     self.lines.heard.forget(node_id);
                 }
                 if let Watching::Start(watch) = watching {
-                    let route = Rc::new(Route::new());
+                    let route = Rc::new(Route::new(watch.clusters.clone()));
                     routes.borrow_mut().insert(node_id, Rc::clone(&route));
                     let task: Task<'_> = Box::pin(self.watch(watch, route, &opening));
                     tasks.borrow_mut().push((node_id, task));
@@ -467,10 +667,16 @@ impl<C: Crypto> Node<'_, C> {
                     told_unreachable = false;
                     let began = heard;
                     let mut identity = Identity::default();
-                    let mut first = core::mem::take(&mut subscribed.first);
-                    identity.take(&mut first);
-                    let description = identity.news();
-                    self.told(&watch, first, description).await;
+                    let mut clusters = core::mem::take(&mut subscribed.first.clusters);
+                    identity.take(&mut clusters);
+                    self.told(
+                        &watch,
+                        Untold {
+                            clusters,
+                            description: identity.news(),
+                            received_at_ms: now_unix_ms(),
+                        },
+                    );
                     if index.is_none() {
                         index = self.index(node_id).await;
                     }
@@ -499,10 +705,6 @@ impl<C: Crypto> Node<'_, C> {
                         continue;
                     }
                 }
-                Err(Unsubscribed::Left) => {
-                    self.tell(Happening::Left { node_id }).await;
-                    return;
-                }
                 Err(Unsubscribed::OldSession) => continue,
                 Err(Unsubscribed::Refused(code)) => {
                     log::info!(
@@ -512,21 +714,33 @@ impl<C: Crypto> Node<'_, C> {
                     heard = Instant::now();
                     if told_unreachable {
                         told_unreachable = false;
-                        self.told(&watch, Gathered::default(), None).await;
+                        self.answers(&watch);
                     }
                     // A device takes three paths from each app at the
                     // least, and refuses those it has no room for.
                     everything = matches!(code, ErrorCode::ResourceExhausted | ErrorCode::Failure)
                         && !everything;
                 }
+                Err(Unsubscribed::TooLong) => {
+                    log::warn!(
+                        "matter: node {node_id:016X}'s first report went on past {} messages or {} values, so it was dropped",
+                        answers::PIECES,
+                        answers::VALUES
+                    );
+                    heard = Instant::now();
+                    if told_unreachable {
+                        told_unreachable = false;
+                        self.answers(&watch);
+                    }
+                }
                 Err(Unsubscribed::Unanswered) if leaving => {
-                    self.tell(Happening::Left { node_id }).await;
+                    self.tell(Happening::Left { node_id });
                     return;
                 }
                 Err(Unsubscribed::Unanswered) => {
                     if !told_unreachable && heard.elapsed() >= longest {
                         told_unreachable = true;
-                        self.tell(Happening::Unreachable { node_id }).await;
+                        self.tell(Happening::Unreachable { node_id });
                     }
                 }
             }
@@ -535,20 +749,27 @@ impl<C: Crypto> Node<'_, C> {
         }
     }
 
-    /// Tells the runtime what a report said: the clusters it watches the
-    /// device for, and what the device now says of itself, when that is
+    /// Tells the runtime what the device reported: the clusters it watches
+    /// the device for, and what the device now says of itself, when that is
     /// news.
-    async fn told(&self, watch: &Watch, mut gathered: Gathered, description: Option<Description>) {
-        gathered
-            .clusters
-            .retain(|reported| watch.clusters.contains(&reported.cluster));
+    fn told(&self, watch: &Watch, untold: Untold) {
         self.tell(Happening::Reported {
             node_id: watch.node_id,
-            received_at_ms: now_unix_ms(),
-            clusters: gathered.clusters,
-            description,
-        })
-        .await;
+            received_at_ms: untold.received_at_ms,
+            clusters: untold.clusters,
+            description: untold.description,
+        });
+    }
+
+    /// Tells the runtime that the device answers, and no more.
+    fn answers(&self, watch: &Watch) {
+        self.told(
+            watch,
+            Untold {
+                received_at_ms: now_unix_ms(),
+                ..Untold::default()
+            },
+        );
     }
 
     /// Hears `subscribed`'s reports until it lapses, or until the device
@@ -566,41 +787,49 @@ impl<C: Crypto> Node<'_, C> {
         identity: &mut Identity,
         heard: &mut Instant,
     ) -> bool {
-        loop {
+        let least = StdDuration::from_millis(watch.min_interval_ms);
+        let mut pace = Pace::new(least, Instant::now());
+        let leaving = loop {
             let left = (subscribed.longest + LAPSE_MARGIN).saturating_sub(heard.elapsed());
-            let next = select3(
-                pin!(route.hears.recv()),
+            let next = select4(
+                pin!(route.next()),
                 pin!(Timer::after(embassy(left))),
                 pin!(self.closed(subscribed.session)),
+                pin!(async {
+                    match pace.wait(Instant::now()) {
+                        Some(wait) => Timer::after(embassy(wait)).await,
+                        None => core::future::pending().await,
+                    }
+                }),
             )
             .await;
             match next {
-                Either3::First(Ok((id, mut gathered))) if id == subscribed.id => {
+                Either4::First((id, mut report)) if id == subscribed.id => {
                     *heard = Instant::now();
                     self.lines.heard.now(watch.node_id);
-                    let leaving = index.is_some_and(|index| gathered.leaving.contains(&index));
-                    let description = if identity.take(&mut gathered) {
+                    let description = if identity.take(&mut report.clusters) {
                         identity.news()
                     } else {
                         None
                     };
-                    gathered
-                        .clusters
-                        .retain(|reported| watch.clusters.contains(&reported.cluster));
-                    if !gathered.clusters.is_empty() || description.is_some() {
-                        self.told(watch, gathered, description).await;
-                    }
-                    if leaving {
-                        return true;
+                    pace.add(report.clusters, description, now_unix_ms());
+                    if index.is_some_and(|index| report.leaving.contains(&index)) {
+                        break true;
                     }
                 }
                 // One the device opened before this.
-                Either3::First(Ok(_)) => {}
-                Either3::First(Err(_)) | Either3::Second(()) | Either3::Third(()) => {
-                    return false;
-                }
+                Either4::First(_) => {}
+                Either4::Second(()) | Either4::Third(()) => break false,
+                Either4::Fourth(()) => {}
             }
+            if let Some(untold) = pace.take(Instant::now()) {
+                self.told(watch, untold);
+            }
+        };
+        if let Some(untold) = pace.rest() {
+            self.told(watch, untold);
         }
+        leaving
     }
 
     /// The index of this fabric among those the device holds.
@@ -656,7 +885,7 @@ impl<C: Crypto> Node<'_, C> {
         everything: bool,
     ) -> Result<Subscribed, Unsubscribed> {
         route.current.set(None);
-        while route.hears.try_recv().is_ok() {}
+        route.waiting.borrow_mut().take();
         let node_id = watch.node_id;
         let had = self.matter.with_state(|state| {
             state
@@ -683,10 +912,15 @@ impl<C: Crypto> Node<'_, C> {
         drop(place);
         let exchange = match opened {
             Either::First(Ok(exchange)) => exchange,
-            Either::First(Err(error)) if error.code() == ErrorCode::NoSharedTrustRoots => {
-                return Err(Unsubscribed::Left);
+            Either::First(Err(error)) => {
+                // It says so before it has shown what it is, as anything on
+                // the network may, so it is a device that doesn't answer.
+                if error.code() == ErrorCode::NoSharedTrustRoots {
+                    self.disowned(node_id);
+                }
+                return Err(Unsubscribed::Unanswered);
             }
-            Either::First(Err(_)) | Either::Second(()) => return Err(Unsubscribed::Unanswered),
+            Either::Second(()) => return Err(Unsubscribed::Unanswered),
         };
         let session = exchange.id().session_id();
         route.subscribing.set(true);
@@ -697,7 +931,8 @@ impl<C: Crypto> Node<'_, C> {
         .await;
         route.subscribing.set(false);
         match asked {
-            Either::First(Ok((id, longest, first))) => {
+            Either::First(Ok(None)) => Err(Unsubscribed::TooLong),
+            Either::First(Ok(Some((id, longest, first)))) => {
                 route.current.set(Some(id));
                 Ok(Subscribed {
                     id,
@@ -741,8 +976,9 @@ impl<C: Crypto> Node<'_, C> {
     }
 
     /// One report, every piece of it: acknowledged once its device's task
-    /// has it, and refused when no task follows its subscription, so the
-    /// device ends it. Anything else a device sends unasked is dropped.
+    /// has it, and refused when no task follows its subscription or it goes
+    /// on past the limits, so the device ends it. Anything else a device
+    /// sends unasked is dropped.
     async fn hear(&self, mut exchange: Exchange<'_>, routes: &Routes) -> Result<(), Error> {
         let session = exchange.id().session_id();
         let node_id = self.matter.with_state(|state| {
@@ -759,17 +995,44 @@ impl<C: Crypto> Node<'_, C> {
         let Some(node_id) = node_id else {
             return Ok(());
         };
-        let mut gathered = Gathered::default();
+        let route = routes.borrow().get(&node_id).cloned();
+        let turn = route.as_ref().map(|route| route.begin());
+        let clusters = route
+            .as_ref()
+            .map(|route| route.clusters.clone())
+            .unwrap_or_default();
+        // Its device began another report, or is watched afresh.
+        let given_up = || {
+            route.as_ref().is_some_and(|route| {
+                Some(route.turn.get()) != turn
+                    || !routes
+                        .borrow()
+                        .get(&node_id)
+                        .is_some_and(|current| Rc::ptr_eq(current, route))
+            })
+        };
+        let mut gathered = Gathered::new(&clusters);
+        let ends = Instant::now() + StdDuration::from_secs(REPORT_SECS);
         loop {
-            let (id, more, quiet) = {
-                let received = select(
+            let (id, more, quiet, fits) = {
+                let left = ends
+                    .saturating_duration_since(Instant::now())
+                    .min(StdDuration::from_secs(PIECE_SECS));
+                let received = select3(
                     pin!(exchange.recv()),
-                    Timer::after(Duration::from_secs(PIECE_SECS)),
+                    Timer::after(embassy(left)),
+                    core::future::poll_fn(|_| {
+                        if given_up() {
+                            core::task::Poll::Ready(())
+                        } else {
+                            core::task::Poll::Pending
+                        }
+                    }),
                 )
                 .await;
                 let message = match received {
-                    Either::First(message) => message?,
-                    Either::Second(()) => return Ok(()),
+                    Either3::First(message) => message?,
+                    Either3::Second(()) | Either3::Third(()) => return Ok(()),
                 };
                 let meta = message.meta();
                 if meta.proto_id != PROTO_ID_INTERACTION_MODEL
@@ -779,22 +1042,29 @@ impl<C: Crypto> Node<'_, C> {
                 }
                 let element = TLVElement::new(message.payload());
                 let report = ReportDataResp::from_tlv(&element)?;
-                gathered.add(&report);
                 (
                     report.subscription_id,
                     report.more_chunks.unwrap_or(false),
                     report.suppress_response.unwrap_or(false),
+                    gathered.add(&report).is_ok(),
                 )
             };
-            let route = routes.borrow().get(&node_id).cloned();
-            let followed = route.filter(|route| {
+            let followed = route.as_ref().filter(|route| {
                 id.is_some() && (route.subscribing.get() || route.current.get() == id)
             });
-            let status = match (&followed, id) {
+            let status = match (followed, id) {
+                (Some(_), Some(_)) if !fits => {
+                    log::warn!(
+                        "matter: node {node_id:016X}'s report went on past {} messages or {} values, so it was dropped",
+                        answers::PIECES,
+                        answers::VALUES
+                    );
+                    IMStatusCode::ResourceExhausted
+                }
                 (Some(route), Some(id)) => {
                     if !more {
-                        let whole = core::mem::take(&mut gathered);
-                        let _ = route.told.try_send((id, whole));
+                        let whole = core::mem::replace(&mut gathered, Gathered::new(&clusters));
+                        route.hand(id, whole.whole());
                     }
                     IMStatusCode::Success
                 }
@@ -817,12 +1087,13 @@ impl<C: Crypto> Node<'_, C> {
 }
 
 /// Subscribes over `exchange`: the subscription's id, the longest the
-/// device goes without a report, and its first report.
+/// device goes without a report, and its first report; `None` when that
+/// goes on past the limits.
 async fn subscribe_on(
     exchange: Exchange<'_>,
     watch: &Watch,
     everything: bool,
-) -> Result<(u32, StdDuration, Gathered), Error> {
+) -> Result<Option<(u32, StdDuration, Whole)>, Error> {
     let paths = paths(&watch.clusters, everything);
     let leave = [EventPath {
         is_urgent: Some(true),
@@ -846,20 +1117,29 @@ async fn subscribe_on(
                 .end()
         })
         .await?;
-    let mut gathered = Gathered::default();
+    let mut gathered = Gathered::new(&watch.clusters);
     loop {
-        gathered.add(&chunk.response()?);
+        if gathered.add(&chunk.response()?).is_err() {
+            return Ok(None);
+        }
         match chunk.complete().await? {
             SubscribeOutcome::NextChunk(next) => chunk = next,
             SubscribeOutcome::Established(agreed) => {
-                return Ok((
+                return Ok(Some((
                     agreed.subscription_id,
-                    StdDuration::from_secs(u64::from(agreed.max_int)),
-                    gathered,
-                ));
+                    quiet_for(agreed.max_int, longest),
+                    gathered.whole(),
+                )));
             }
         }
     }
+}
+
+/// How long a device that says `agreed` seconds, asked for `asked`, is
+/// taken to go without a report.
+fn quiet_for(agreed: u16, asked: u16) -> StdDuration {
+    let seconds = |count: u16| StdDuration::from_secs(u64::from(count));
+    seconds(agreed).min(seconds(asked).max(LONGEST_QUIET))
 }
 
 #[cfg(test)]
@@ -898,37 +1178,34 @@ mod tests {
     #[test]
     fn a_devices_own_clusters_say_what_it_is_and_a_later_report_changes_part_of_it() {
         let mut identity = Identity::default();
-        let mut first = Gathered {
-            clusters: vec![
-                reported(0, DESCRIPTOR, vec![(PARTS_LIST, list(&[1]))]),
-                reported(
-                    0,
-                    BASIC_INFORMATION,
-                    vec![
-                        (VENDOR_NAME, Tlv::Text("Example".into())),
-                        (SOFTWARE_VERSION, Tlv::Text("1.0".into())),
-                    ],
-                ),
-                reported(
-                    1,
-                    DESCRIPTOR,
-                    vec![
-                        (
-                            DEVICE_TYPE_LIST,
-                            Tlv::List(vec![Tlv::Struct(vec![
-                                (0, Tlv::Unsigned(0x010A)),
-                                (1, Tlv::Unsigned(3)),
-                            ])]),
-                        ),
-                        (SERVER_LIST, list(&[0x1D, 0x06])),
-                    ],
-                ),
-                reported(1, 0x0006, vec![(0, Tlv::Bool(true))]),
-            ],
-            leaving: Vec::new(),
-        };
+        let mut first = vec![
+            reported(0, DESCRIPTOR, vec![(PARTS_LIST, list(&[1]))]),
+            reported(
+                0,
+                BASIC_INFORMATION,
+                vec![
+                    (VENDOR_NAME, Tlv::Text("Example".into())),
+                    (SOFTWARE_VERSION, Tlv::Text("1.0".into())),
+                ],
+            ),
+            reported(
+                1,
+                DESCRIPTOR,
+                vec![
+                    (
+                        DEVICE_TYPE_LIST,
+                        Tlv::List(vec![Tlv::Struct(vec![
+                            (0, Tlv::Unsigned(0x010A)),
+                            (1, Tlv::Unsigned(3)),
+                        ])]),
+                    ),
+                    (SERVER_LIST, list(&[0x1D, 0x06])),
+                ],
+            ),
+            reported(1, 0x0006, vec![(0, Tlv::Bool(true))]),
+        ];
         assert!(identity.take(&mut first));
-        assert_eq!(first.clusters.len(), 1, "the plug's switch is left");
+        assert_eq!(first.len(), 1, "the plug's switch is left");
         let before = identity.description().expect("it said what it is");
         assert_eq!(before.software_version.as_deref(), Some("1.0"));
         assert_eq!(
@@ -941,20 +1218,14 @@ mod tests {
             }]
         );
 
-        let mut switched = Gathered {
-            clusters: vec![reported(1, 0x0006, vec![(0, Tlv::Bool(false))])],
-            leaving: Vec::new(),
-        };
+        let mut switched = vec![reported(1, 0x0006, vec![(0, Tlv::Bool(false))])];
         assert!(!identity.take(&mut switched));
 
-        let mut updated = Gathered {
-            clusters: vec![reported(
-                0,
-                BASIC_INFORMATION,
-                vec![(SOFTWARE_VERSION, Tlv::Text("1.1".into()))],
-            )],
-            leaving: Vec::new(),
-        };
+        let mut updated = vec![reported(
+            0,
+            BASIC_INFORMATION,
+            vec![(SOFTWARE_VERSION, Tlv::Text("1.1".into()))],
+        )];
         assert!(identity.take(&mut updated));
         let after = identity.description().expect("it said what it is");
         assert_eq!(after.software_version.as_deref(), Some("1.1"));
@@ -967,11 +1238,91 @@ mod tests {
     #[test]
     fn a_device_that_hasnt_said_its_endpoints_isnt_described() {
         let mut identity = Identity::default();
-        let mut gathered = Gathered {
-            clusters: vec![reported(0, DESCRIPTOR, vec![(PARTS_LIST, list(&[1, 2]))])],
-            leaving: Vec::new(),
-        };
-        assert!(identity.take(&mut gathered));
+        let mut said = vec![reported(0, DESCRIPTOR, vec![(PARTS_LIST, list(&[1, 2]))])];
+        assert!(identity.take(&mut said));
         assert!(identity.description().is_none());
+    }
+
+    #[test]
+    fn a_device_is_quiet_for_an_hour_at_most_whatever_it_says() {
+        assert_eq!(quiet_for(300, 60), StdDuration::from_secs(300));
+        assert_eq!(quiet_for(u16::MAX, 60), LONGEST_QUIET);
+        assert_eq!(quiet_for(3_600, 3_600), LONGEST_QUIET);
+    }
+
+    #[test]
+    fn what_a_device_says_of_itself_is_kept_for_so_many_endpoints() {
+        let mut identity = Identity::default();
+        for endpoint in 0..u16::MAX {
+            identity.take(&mut vec![reported(
+                endpoint,
+                DESCRIPTOR,
+                vec![(SERVER_LIST, list(&[0x1D]))],
+            )]);
+        }
+        assert_eq!(identity.said.len(), 2 * (device::MAX_ENDPOINTS + 1));
+    }
+
+    #[test]
+    fn the_runtime_is_told_no_sooner_than_the_least_time_after_the_last() {
+        let start = Instant::now();
+        let at = |ms: u64| start + StdDuration::from_millis(ms);
+        let switched = |on| vec![reported(1, 0x0006, vec![(0, Tlv::Bool(on))])];
+        let mut pace = Pace::new(StdDuration::from_secs(1), start);
+        assert!(pace.wait(at(0)).is_none(), "nothing is held");
+        // A device that reports a change every ten milliseconds.
+        let mut told = Vec::new();
+        for ms in (10..=3_000).step_by(10) {
+            pace.add(switched(ms % 20 == 0), None, i64::try_from(ms).unwrap());
+            if let Some(untold) = pace.take(at(ms)) {
+                told.push((untold.received_at_ms, untold.clusters));
+            }
+        }
+        assert_eq!(
+            told,
+            vec![
+                (1_000, switched(true)),
+                (2_000, switched(true)),
+                (3_000, switched(true)),
+            ]
+        );
+        // One after a quiet time is told at once, and one held as the
+        // subscription ends is told then.
+        pace.add(switched(false), None, 9_000);
+        assert!(pace.take(at(9_000)).is_some());
+        pace.add(switched(true), None, 9_010);
+        assert_eq!(pace.wait(at(9_010)), Some(StdDuration::from_millis(990)));
+        assert!(pace.take(at(9_010)).is_none());
+        assert!(pace.rest().is_some());
+    }
+
+    #[test]
+    fn a_later_report_goes_over_an_earlier_one_attribute_by_attribute() {
+        let mut clusters = vec![reported(
+            1,
+            0x0201,
+            vec![(0, Tlv::Signed(2100)), (0x50, list(&[1, 2]))],
+        )];
+        let mut news = reported(1, 0x0201, vec![(0x50, list(&[3])), (1, Tlv::Null)]);
+        news.version = Some(2);
+        let switched = reported(2, 0x0006, vec![(0, Tlv::Bool(true))]);
+        merge(&mut clusters, vec![news.clone(), switched.clone()]);
+        assert_eq!(
+            clusters,
+            vec![
+                Reported {
+                    version: Some(2),
+                    ..reported(
+                        1,
+                        0x0201,
+                        vec![(0, Tlv::Signed(2100)), (0x50, list(&[3])), (1, Tlv::Null)],
+                    )
+                },
+                switched.clone(),
+            ]
+        );
+        let once = clusters.clone();
+        merge(&mut clusters, vec![news, switched]);
+        assert_eq!(clusters, once, "the same again changes nothing");
     }
 }

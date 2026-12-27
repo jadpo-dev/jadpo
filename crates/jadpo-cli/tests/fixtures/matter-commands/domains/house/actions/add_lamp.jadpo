@@ -10,6 +10,7 @@ action add_lamp(lamp: NewLamp) fails DeviceMissing, LampTaken -> LampView {
         set: {
             endpoint: endpoint
             shared: lamp.shared
+            toggled: 0
         }
         conflict: {
             Lamp.endpoint: LampTaken

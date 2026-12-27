@@ -2008,15 +2008,11 @@ impl Lower<'_> {
                     .iter()
                     .map(|arg| arg.expr().map(|value| self.expr(&value)))
                     .collect();
-                let record = arguments
-                    .iter()
-                    .find(|arg| arg.name().is_none())
-                    .and_then(ast::Arg::expr)
-                    .and_then(|endpoint| match endpoint {
-                        Expr::FieldExpr(field) => field.expr(),
-                        _ => None,
-                    })
-                    .map(|receiver| self.expr(&receiver));
+                let record = self
+                    .facts
+                    .commanded
+                    .get(&key)
+                    .map(|record| self.expr(record));
                 args.push(record);
                 args
             }

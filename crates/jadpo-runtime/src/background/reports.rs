@@ -28,8 +28,11 @@
 //! The state is kept as an object of the attributes the device has, by
 //! name, each as Matter carries it ([`as_json`]): a number, `true`, text, a
 //! list, bytes as `{"hex": "…"}`, a struct as an object of its fields by
-//! number. An attribute Jadpo doesn't know, or that isn't what the
-//! specification says it is, is left out.
+//! number. An attribute Jadpo doesn't know is left out, and so is one the
+//! specification doesn't allow, of another kind or outside its bounds,
+//! which is logged ([`crate::commands::decode`]): what is kept always makes
+//! an event. A cluster on an endpoint the device's record doesn't have it
+//! on is left out too, until the record is read afresh.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -119,7 +122,7 @@ fn number(endpoint: &Json) -> Option<u16> {
 /// Runs `work` in a transaction of its own in the events store: the
 /// deliveries of the events it writes are left for once it has committed,
 /// and none when it hasn't.
-async fn in_transaction<'c, T>(
+pub(crate) async fn in_transaction<'c, T>(
     ctx: &mut Ctx<'c>,
     store: &str,
     work: impl AsyncFnOnce(&mut Ctx<'c>, &mut dyn Transaction) -> Result<T, StoreError>,
@@ -239,6 +242,11 @@ pub(crate) async fn reported(
             ) else {
                 continue;
             };
+            // A device reports what it was asked for, on endpoints its
+            // record has. Another endpoint is kept once the record has it.
+            if !endpoints_with(&device.record, report.cluster).contains(&report.endpoint) {
+                continue;
+            }
             let before = kept
                 .iter()
                 .find(|row| {
@@ -248,7 +256,19 @@ pub(crate) async fn reported(
                 .and_then(|row| json_text(row.get(2)))
                 .and_then(|state| serde_json::from_str(&state).ok())
                 .unwrap_or_default();
-            let (state, changed) = merged(cluster, before, &report.attributes);
+            let Merged {
+                state,
+                changed,
+                refused,
+            } = merged(cluster, before, &report.attributes);
+            if !refused.is_empty() {
+                let mut fields = Map::new();
+                fields.insert("node_id".into(), json!(node));
+                fields.insert("endpoint".into(), json!(report.endpoint));
+                fields.insert("cluster".into(), json!(cluster.snake));
+                fields.insert("attributes".into(), json!(refused));
+                ctx.host().log("matter.attributes_refused", fields);
+            }
             if changed.is_empty() {
                 continue;
             }
@@ -411,7 +431,7 @@ const SAYS: [&str; 5] = [
 /// `record` as what the device says of itself now makes it: its id, its
 /// label, what its certificates proved, its network and when it paired
 /// stay as they were.
-fn redescribed(record: &Json, said: &Description) -> Json {
+pub(crate) fn redescribed(record: &Json, said: &Description) -> Json {
     let mut now = record.clone();
     let id = record["id"].as_str().unwrap_or_default();
     if let Some(fields) = now.as_object_mut() {
@@ -511,28 +531,43 @@ fn reachability_event(
     )
 }
 
-/// The state `before` with what a report gave over it, and which of the
-/// cluster's attributes that changed, by their places in it.
-fn merged(
-    cluster: &model::Cluster,
-    mut before: Map<String, Json>,
+/// The state before a report with what it gave over it.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Merged {
+    pub(crate) state: Map<String, Json>,
+    /// Which of the cluster's attributes that changed, by their places in
+    /// it.
+    pub(crate) changed: Vec<usize>,
+    /// The attributes whose value the specification doesn't allow, left as
+    /// they were.
+    pub(crate) refused: Vec<&'static str>,
+}
+
+/// The state `before` with what a report gave over it.
+pub(crate) fn merged(
+    cluster: &'static model::Cluster,
+    before: Map<String, Json>,
     reported: &[(u32, Element)],
-) -> (Map<String, Json>, Vec<usize>) {
-    let mut changed = Vec::new();
+) -> Merged {
+    let mut merged = Merged {
+        state: before,
+        ..Merged::default()
+    };
     for (at, attribute) in cluster.attributes.iter().enumerate() {
         let Some((_, element)) = reported.iter().find(|(id, _)| *id == attribute.id) else {
             continue;
         };
-        if commands::decode(element, &attribute.value, cluster).is_none() {
+        if commands::read(element, attribute, cluster).is_none() {
+            merged.refused.push(attribute.name);
             continue;
         }
-        let now = as_json(element);
-        if before.get(attribute.name) != Some(&now) {
-            before.insert(attribute.name.to_string(), now);
-            changed.push(at);
+        let now = as_json(&commands::known(element, &attribute.value, cluster));
+        if merged.state.get(attribute.name) != Some(&now) {
+            merged.state.insert(attribute.name.to_string(), now);
+            merged.changed.push(at);
         }
     }
-    (before, changed)
+    merged
 }
 
 /// What a report changed, for its event.
@@ -620,6 +655,28 @@ fn changed_event(
     }))
 }
 
+/// The payload of the event a report changing `changed` of `cluster` makes
+/// of `state`, for [`super::fuzzing`].
+pub(crate) fn event(
+    executor: &dyn Executor,
+    cluster: &'static model::Cluster,
+    state: &Map<String, Json>,
+    changed: &[usize],
+) -> Result<Option<String>, String> {
+    let Some(key) = crate::devices::plan(executor).and_then(|plan| plan.events.report(cluster.id))
+    else {
+        return Ok(None);
+    };
+    let report = Changed {
+        device: &[1; 16],
+        endpoint: 1,
+        state,
+        changed,
+        received_at: 1_798_340_400_000,
+    };
+    changed_event(executor, key, cluster, &report).map(|event| event.map(|event| event.payload))
+}
+
 /// The outbox id of the event for version `version` of a cluster: the
 /// first 16 bytes of the SHA-256 of what names it, as a version 8 UUID.
 fn event_id(device: &[u8; 16], endpoint: u16, cluster: u32, version: u32) -> [u8; 16] {
@@ -639,7 +696,7 @@ fn event_id(device: &[u8; 16], endpoint: u16, cluster: u32, version: u32) -> [u8
 
 /// An attribute's value as the state is kept: what [`from_json`] reads
 /// back.
-fn as_json(element: &Element) -> Json {
+pub(crate) fn as_json(element: &Element) -> Json {
     match element {
         Element::Null => Json::Null,
         Element::Bool(flag) => json!(flag),
@@ -663,7 +720,7 @@ fn as_json(element: &Element) -> Json {
 
 /// The value [`as_json`] kept; a whole number that isn't negative is
 /// unsigned, whichever it came as, which reads the same.
-fn from_json(kept: &Json) -> Option<Element> {
+pub(crate) fn from_json(kept: &Json) -> Option<Element> {
     Some(match kept {
         Json::Null => Element::Null,
         Json::Bool(flag) => Element::Bool(*flag),
@@ -726,7 +783,7 @@ mod tests {
             (setpoint, Element::Signed(2000)),
         ];
         // Nothing kept: all of it is a change.
-        let (state, changed) = merged(thermostat, Map::new(), &first);
+        let Merged { state, changed, .. } = merged(thermostat, Map::new(), &first);
         assert_eq!(
             names(thermostat, &changed),
             ["local_temperature", "occupied_heating_setpoint"]
@@ -737,22 +794,27 @@ mod tests {
             (temperature, Element::Unsigned(1800)),
             (setpoint, Element::Signed(2000)),
         ];
-        let (state, changed) = merged(thermostat, state, &again);
+        let Merged { state, changed, .. } = merged(thermostat, state, &again);
         assert!(changed.is_empty());
         // One attribute, the rest kept.
-        let (state, changed) = merged(thermostat, state, &[(temperature, Element::Signed(-50))]);
+        let Merged { state, changed, .. } =
+            merged(thermostat, state, &[(temperature, Element::Signed(-50))]);
         assert_eq!(names(thermostat, &changed), ["local_temperature"]);
         assert_eq!(state["local_temperature"], -50);
         assert_eq!(state["occupied_heating_setpoint"], 2000);
         // To null is a change.
-        let (_, changed) = merged(thermostat, state, &[(temperature, Element::Null)]);
+        let Merged { changed, .. } = merged(thermostat, state, &[(temperature, Element::Null)]);
         assert_eq!(names(thermostat, &changed), ["local_temperature"]);
     }
 
     #[test]
     fn an_attribute_jadpo_cant_read_is_left_out() {
         let on_off = cluster("on_off");
-        let (state, changed) = merged(
+        let Merged {
+            state,
+            changed,
+            refused,
+        } = merged(
             on_off,
             Map::new(),
             &[
@@ -762,6 +824,73 @@ mod tests {
         );
         assert!(state.is_empty());
         assert!(changed.is_empty());
+        assert_eq!(refused, ["on_off"]);
+    }
+
+    /// Whatever a device sends, what is kept reads as the app's own types
+    /// take it, and a store keeps it.
+    #[test]
+    fn a_value_the_specification_doesnt_allow_is_never_kept() {
+        let power = cluster("power_source");
+        let level = cluster("level_control");
+        let thermostat = cluster("thermostat");
+        let on_off = cluster("on_off");
+        let entry = |fields: Vec<(u8, Element)>| Element::List(vec![Element::Struct(fields)]);
+        for (cluster, attribute, element) in [
+            (power, "description", Element::Text("Battery\0".to_string())),
+            (power, "description", Element::Text("B".repeat(61))),
+            (level, "current_level", Element::Unsigned(255)),
+            (level, "current_level", Element::Signed(-1)),
+            (level, "options", Element::Null),
+            (thermostat, "local_temperature", Element::Signed(-27_316)),
+            (thermostat, "local_temperature", Element::Signed(i64::MAX)),
+            (on_off, "on_off", Element::Null),
+            (
+                thermostat,
+                "presets",
+                entry(vec![(0, Element::Bytes(vec![1; 17]))]),
+            ),
+        ] {
+            let Merged {
+                state,
+                changed,
+                refused,
+            } = merged(cluster, Map::new(), &[(id(cluster, attribute), element)]);
+            assert!(state.is_empty(), "{attribute}: {state:?}");
+            assert!(changed.is_empty());
+            assert_eq!(refused, [attribute]);
+        }
+        for (cluster, attribute, element) in [
+            (power, "description", Element::Text("ä".repeat(60))),
+            (level, "current_level", Element::Unsigned(254)),
+            (level, "current_level", Element::Null),
+            (thermostat, "local_temperature", Element::Signed(-27_315)),
+        ] {
+            let Merged { changed, .. } =
+                merged(cluster, Map::new(), &[(id(cluster, attribute), element)]);
+            assert_eq!(names(cluster, &changed), [attribute]);
+        }
+    }
+
+    /// A struct's field the specification doesn't name isn't kept, and one
+    /// sent twice is kept as it was read: the first.
+    #[test]
+    fn a_struct_is_kept_as_it_was_read() {
+        let thermostat = cluster("thermostat");
+        let presets = id(thermostat, "presets");
+        let sent = Element::List(vec![Element::Struct(vec![
+            (0, Element::Bytes(vec![1])),
+            (0, Element::Bytes(vec![2; 40])),
+            (1, Element::Unsigned(1)),
+            (2, Element::Null),
+            (5, Element::Null),
+            (9, Element::Text("\0".to_string())),
+        ])]);
+        let Merged { state, .. } = merged(thermostat, Map::new(), &[(presets, sent)]);
+        assert_eq!(
+            state["presets"],
+            json!([{ "0": { "hex": "01" }, "1": 1, "2": null, "5": null }])
+        );
     }
 
     #[test]

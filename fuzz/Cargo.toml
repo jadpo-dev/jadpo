@@ -24,6 +24,7 @@ jadpo-db = { path = "../crates/jadpo-db" }
 jadpo-check = { path = "../crates/jadpo-check" }
 jadpo-graph = { path = "../crates/jadpo-graph" }
 jadpo-interp = { path = "../crates/jadpo-interp" }
+jadpo-matter = { path = "../crates/jadpo-matter" }
 jadpo-runtime = { path = "../crates/jadpo-runtime" }
 jadpo-std = { path = "../crates/jadpo-std" }
 
@@ -49,6 +50,15 @@ bench = false
 [[bin]]
 name = "request"
 path = "fuzz_targets/request.rs"
+test = false
+doc = false
+bench = false
+
+# What a Matter device sends: its messages read as the controller reads
+# them, and what they report kept as the runtime keeps it.
+[[bin]]
+name = "matter"
+path = "fuzz_targets/matter.rs"
 test = false
 doc = false
 bench = false

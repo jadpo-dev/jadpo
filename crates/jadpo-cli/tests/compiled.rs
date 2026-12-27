@@ -995,6 +995,14 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
             .expect("it checks"),
         ),
         (
+            "a Matter command held to its record".into(),
+            corpus_project(
+                &crate::matter_commands::records_files(),
+                "compiled-matter-records",
+            )
+            .expect("it checks"),
+        ),
+        (
             "a file's bytes deleted".into(),
             corpus_project(&crate::file_deletes::files(), "compiled-file-deletes")
                 .expect("it checks"),
@@ -1337,6 +1345,9 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
         "an erasure logged in a store of files",
         "a person's export",
         "ai calls kept",
+        // Each way a command reaches a record's endpoint refused to whoever
+        // may not update the record.
+        "a Matter command held to its record",
         "a file's bytes deleted",
         "an audit trail",
         "what an audit trail keeps",

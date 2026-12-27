@@ -29,9 +29,9 @@ use serde_json::{Value, json};
 
 use crate::http::Dev;
 
-const APP: &str = "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n        home: {\n            driver: Driver.matter\n            fabric: config.home_fabric\n            label: \"Jadpo tests\"\n            test_devices: true\n            domains: [lighting]\n        }\n    }\n    events: {\n        store: main\n    }\n    receiving: {\n        home: {\n            events: [Matter.DeviceAdded, Matter.DeviceRemoved, Matter.PairingFailed]\n        }\n    }\n}\n";
+pub(super) const APP: &str = "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n        home: {\n            driver: Driver.matter\n            fabric: config.home_fabric\n            label: \"Jadpo tests\"\n            test_devices: true\n            domains: [lighting]\n        }\n    }\n    events: {\n        store: main\n    }\n    receiving: {\n        home: {\n            events: [Matter.DeviceAdded, Matter.DeviceRemoved, Matter.PairingFailed]\n        }\n    }\n}\n";
 
-const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n}\n";
+pub(super) const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n}\n";
 
 const FILES: &[(&str, &str)] = &[
     (
@@ -112,7 +112,7 @@ const FILES: &[(&str, &str)] = &[
     ),
 ];
 
-fn write(root: &Path, path: &str, text: &str) {
+pub(super) fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().expect("parent")).expect("folders");
     fs::write(path, text).expect("write");
@@ -128,7 +128,7 @@ fn write_project(root: &Path) {
 
 /// The app at a fresh folder called `name`, its migration written and,
 /// with `fabric`, a fabric made for it.
-fn project(name: &str, fabric: bool) -> PathBuf {
+pub(super) fn project(name: &str, fabric: bool) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("matter-mt3-{name}"));
     let _ = fs::remove_dir_all(&root);
     write_project(&root);
@@ -185,6 +185,8 @@ pub(super) struct Device {
     child: Child,
     lines: mpsc::Receiver<Value>,
     ready: Value,
+    /// It is on a Bluetooth adapter, which it lets go of before it stops.
+    on_adapter: bool,
 }
 
 impl Device {
@@ -221,6 +223,7 @@ impl Device {
             child,
             lines,
             ready,
+            on_adapter: extra.contains(&"--bluetooth"),
         }
     }
 
@@ -267,17 +270,27 @@ impl Device {
         let stdin = self.child.stdin.as_mut().expect("its input");
         writeln!(stdin, "{command}").expect("the device reads its input");
         stdin.flush().expect("the device reads its input");
+        self.said(answer)
+    }
+
+    /// What it says next of `what`, within ten seconds.
+    pub(super) fn said(&self, what: &str) -> Value {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let line = self
                 .lines
                 .recv_timeout(left)
-                .unwrap_or_else(|_| panic!("the device didn't take `{command}`"));
-            if !line[answer].is_null() {
-                return line[answer].clone();
+                .unwrap_or_else(|_| panic!("the device said nothing of `{what}`"));
+            if !line[what].is_null() {
+                return line[what].clone();
             }
         }
+    }
+
+    /// All it has said that nothing here has read.
+    pub(super) fn unread(&self) -> Vec<Value> {
+        self.lines.try_iter().collect()
     }
 
     /// Its passcode and discriminator, for a controller that isn't the
@@ -319,6 +332,18 @@ impl Device {
 
 impl Drop for Device {
     fn drop(&mut self) {
+        use std::io::Write as _;
+        if self.on_adapter
+            && let Some(stdin) = &mut self.child.stdin
+            && writeln!(stdin, "quiet").is_ok()
+        {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while let Ok(line) = self
+                .lines
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                && line["quiet"].is_null()
+            {}
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -853,7 +878,7 @@ pub(super) fn holding(root: &Path, url: &str) -> Dev {
 }
 
 /// Starts pairing `code` through the app's route: the pairing's id.
-fn pair(dev: &Dev, code: &str, label: Option<&str>) -> String {
+pub(super) fn pair(dev: &Dev, code: &str, label: Option<&str>) -> String {
     let body = json!({"code": code, "label": label}).to_string();
     let started = dev.send(
         "POST",

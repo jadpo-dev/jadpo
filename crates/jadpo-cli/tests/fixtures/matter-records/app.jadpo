@@ -1,0 +1,23 @@
+use house/entities { Person }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [house]
+        }
+    }
+    events: {
+        store: main
+    }
+}
+
+principal {
+    user: {
+        subject: Person.handle
+    }
+}

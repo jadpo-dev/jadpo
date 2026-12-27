@@ -23,8 +23,12 @@
 //!   another issuer.
 //!
 //! A point whose list couldn't be read, or failed a check, is named in the
-//! store's `unread` with why, and the serial numbers the previous store
-//! held under its issuer are kept, since a revocation stays one.
+//! store's `unread` with why. So is one whose list was to be replaced by
+//! the time it was read: its own serial numbers are kept, but later ones may
+//! be missing. Every serial number the previous store held is kept, whatever
+//! the lists read now say, since a revocation stays one and an older list
+//! still carries its signer's signature; to withdraw one, take it out of the
+//! store's file.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -104,15 +108,14 @@ pub struct Made {
     pub left_out: Vec<String>,
 }
 
-/// The half `read` makes, keeping what `previous` revoked under the
-/// issuer of each point whose list couldn't be read now.
+/// The half `read` makes, keeping everything `previous` revoked.
 pub fn make(read: &DclRead, half: Half, previous: Option<&StoreFile>) -> Result<Made, StoreError> {
-    if unix_time(&read.read_at).is_none() {
+    let Some(read_at) = unix_time(&read.read_at) else {
         return Err(StoreError(format!(
             "`{}` isn't a time the DCL was read at",
             read.read_at
         )));
-    }
+    };
     let mut left_out = Vec::new();
 
     // The authorities.
@@ -184,24 +187,27 @@ pub fn make(read: &DclRead, half: Half, previous: Option<&StoreFile>) -> Result<
     // The revocations.
     let mut revoked: Revocations = BTreeMap::new();
     let mut unread = Vec::new();
-    let mut unread_issuers = BTreeSet::new();
     for point in &read.revocation_points {
-        match revocations(point, &roots, &read.revocation_points) {
-            Ok((key_id, issuer, serials)) => {
-                revoked.entry((key_id, issuer)).or_default().extend(serials);
-            }
-            Err(why) => {
-                if let Some(key_id) = key_id(&point.issuer_key_id) {
-                    unread_issuers.insert(key_id);
+        let why = match revocations(point, &roots, &read.revocation_points) {
+            Ok(list) => {
+                revoked
+                    .entry((list.authority_key_id, list.authority_name))
+                    .or_default()
+                    .extend(list.serials);
+                if list.next_update.is_none_or(|next| next >= read_at) {
+                    continue;
                 }
-                unread.push(Unread {
-                    vendor_id: point.vendor_id,
-                    label: point.label.clone(),
-                    url: point.url.clone(),
-                    why,
-                });
+                "its list is out of date: a later one was due before it was read, so what was revoked since may be missing"
+                    .to_string()
             }
-        }
+            Err(why) => why,
+        };
+        unread.push(Unread {
+            vendor_id: point.vendor_id,
+            label: point.label.clone(),
+            url: point.url.clone(),
+            why,
+        });
     }
     for entry in previous
         .map(|file| file.revoked.as_slice())
@@ -213,9 +219,6 @@ pub fn make(read: &DclRead, half: Half, previous: Option<&StoreFile>) -> Result<
         ) else {
             continue;
         };
-        if !unread_issuers.contains(&key_id) {
-            continue;
-        }
         let serials = revoked.entry((key_id, issuer)).or_default();
         serials.extend(entry.serials.iter().filter_map(|serial| unhex(serial)));
     }
@@ -259,16 +262,22 @@ fn subject_of(der: &[u8]) -> String {
     )
 }
 
-/// A point's authority's key id and name, and the serials its list revokes.
-type PointRevocations = (Vec<u8>, Vec<u8>, Vec<Vec<u8>>);
+/// What a point's list says.
+struct List {
+    /// The authority whose certificates it revokes.
+    authority_key_id: Vec<u8>,
+    authority_name: Vec<u8>,
+    serials: Vec<Vec<u8>>,
+    /// By when a later one replaces it, in seconds since 1970, when it says.
+    next_update: Option<u64>,
+}
 
-/// What `point`'s list revokes: its authority's key id and name and each
-/// serial number; or why it is left out.
+/// What `point`'s list says, or why it is left out.
 fn revocations(
     point: &Point,
     roots: &[crate::trust_store::Authority],
     points: &[Point],
-) -> Result<PointRevocations, String> {
+) -> Result<List, String> {
     if point.revocation_type != CRL_TYPE {
         return Err("not a revocation list".to_string());
     }
@@ -399,5 +408,10 @@ fn revocations(
         })
         .map(|(serial, _)| serial)
         .collect();
-    Ok((authority_key_id, authority_name, serials))
+    Ok(List {
+        authority_key_id,
+        authority_name,
+        serials,
+        next_update: crl.next_update(),
+    })
 }

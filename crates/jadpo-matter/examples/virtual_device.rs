@@ -40,6 +40,8 @@
 //! | `humidity <n>` | Its sensor now measures `n` hundredths of a percent. | `{"humidity":n}` |
 //! | `battery <n>` | Its battery is now at `n` half percents. | `{"battery":n}` |
 //! | `window` | Its pairing window opens again, for another controller. | `{"window":true}` |
+//! | `advertise` | It starts to advertise on the Bluetooth adapter it was given. | `{"advertising":true}` |
+//! | `quiet` | It takes back what it registered on that adapter. | `{"quiet":true}` |
 //!
 //! `--keep <file>` keeps its fabrics and its switch's state in a file, so
 //! that stopped and started again it is the same device; it then opens its
@@ -49,11 +51,52 @@
 //! longest silence as short as that, where it otherwise takes at least 40
 //! seconds.
 //!
+//! Three flags make it hostile, as anything on the network may be:
+//!
+//! - `--iterations <n>` answers a pairing with `n` rounds of key derivation,
+//!   whatever it uses itself.
+//! - `--disowns` answers every request for an operational session that it
+//!   shares no fabric with the asker, which it says unsigned, though it holds
+//!   the fabric still.
+//! - `--endless` gives a thermostat's list of presets no end.
+//!
 //! `--deaf-after-pairing-ms <ms>` makes it ignore every message for that
 //! long from the first that comes once a new fabric's certificate is
 //! installed, as a device that drops off the network mid-pairing does, so
 //! a test can stop a server between the certificate and
 //! `CommissioningComplete`.
+//!
+//! `--bluetooth <where>` makes it a device out of its box: a plug on no
+//! network, found over Bluetooth and given one. `<where>` is the Bluetooth
+//! adapter it advertises on, such as `hci1`, on Linux with BlueZ; or
+//! `rig`, a TCP port on this machine that stands in for Bluetooth
+//! (`jadpo_matter::Bluetooth::Rig`), which its first line then names.
+//!
+//! ```text
+//! {"ready":true,"bluetooth":"127.0.0.1:52114",…}
+//! {"wifi":{"ssid":"…","password":"…"}}
+//! {"thread":"0e08…"}
+//! ```
+//!
+//! On an adapter it advertises once told to, so that a test can have the
+//! scan begin first. A radio is heard several times a second, but the
+//! Linux kernel's virtual controllers pass an advertisement on once, as it
+//! starts or as a scan does, and Linux drops one that comes before it has
+//! noted that the scan began. It advertises again after each connection, so
+//! it is told to be quiet before it is stopped: BlueZ 5.72 keeps for good
+//! an advertisement whose program goes as it registers it, and an adapter
+//! has room for three.
+//!
+//! It answers on this machine's network only once it is told to join one,
+//! printing the name and password it was given, and joins whatever they
+//! are. Three flags change that:
+//!
+//! - `--needs thread` makes it a device that joins a Thread network: it
+//!   prints the dataset it was given, in hexadecimal, and is then on this
+//!   machine's network as a device behind a border router is.
+//! - `--unwelcome` has the network refuse its password, or its key.
+//! - `--leaves` drops Bluetooth as it joins, before it says that it has, as
+//!   a device whose radio does one at a time.
 //!
 //! Built on rs-matter 0.5.1's own device side (Apache-2.0): the wiring of
 //! its `tests/src/bin/thermostat_tests.rs` (a `Matter`, an
@@ -65,12 +108,13 @@
 use core::cell::Cell;
 use core::pin::pin;
 
-use std::net::UdpSocket;
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicI16, AtomicU8, AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use async_io::Async;
+use futures_lite::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use rs_matter::basic_info::BasicInfoConfig;
 use rs_matter::crypto::{Crypto, default_crypto};
@@ -104,6 +148,11 @@ use rs_matter::dm::clusters::decl::thermostat_user_interface_configuration::{
     self as controls_cluster, KeypadLockoutEnum, TemperatureDisplayModeEnum,
 };
 use rs_matter::dm::clusters::desc::{self, ClusterHandler as _};
+use rs_matter::dm::clusters::net_comm::{
+    NetCtl, NetCtlError, NetworkScanInfo, NetworkType, WirelessCreds,
+};
+use rs_matter::dm::clusters::thread_diag::ThreadDiag;
+use rs_matter::dm::clusters::wifi_diag::{WifiDiag, WirelessDiag};
 use rs_matter::dm::devices::test::{DAC_PRIVKEY, TEST_DEV_ATT, TEST_DEV_DET};
 use rs_matter::dm::devices::{
     DEV_TYPE_DIMMABLE_LIGHT, DEV_TYPE_ELECTRICAL_SENSOR, DEV_TYPE_HUMIDITY_SENSOR,
@@ -111,7 +160,10 @@ use rs_matter::dm::devices::{
     DEV_TYPE_THERMOSTAT,
 };
 use rs_matter::dm::endpoints;
-use rs_matter::dm::networks::SysNetifs;
+use rs_matter::dm::networks::wireless::{
+    NetCtlState, NetCtlWithStatusImpl, ThreadNetworks, WifiNetworks,
+};
+use rs_matter::dm::networks::{NetChangeNotif, SysNetifs};
 use rs_matter::dm::{
     Async as AsyncHandler, AsyncHandler as Handles, AttrChangeNotifier, Cluster, Dataver,
     EVENT_DATA_TAG, Endpoint, HandlerContext, InvokeContext, InvokeReply, LifecycleOp,
@@ -128,8 +180,11 @@ use rs_matter::sc::pase::{
 };
 use rs_matter::tlv::{Nullable, TLVBuilderParent, TLVTag, TLVWrite, Utf8StrBuilder};
 use rs_matter::transport::MatterBuffers;
-use rs_matter::transport::network::{Address, NetworkReceive};
-use rs_matter::utils::futures::{Coalesce, select3, select4};
+#[cfg(target_os = "linux")]
+use rs_matter::transport::network::btp::bluez;
+use rs_matter::transport::network::btp::{AdvData, Btp};
+use rs_matter::transport::network::{Address, BtAddr, ChainedNetwork, NetworkReceive, NetworkSend};
+use rs_matter::utils::futures::{Coalesce, select4};
 use rs_matter::utils::init::InitMaybeUninit;
 use rs_matter::utils::sync::blocking::Mutex;
 use rs_matter::utils::timers::{Duration, Instant, Timer};
@@ -155,6 +210,12 @@ type Line<T> = LazyLock<(async_channel::Sender<T>, async_channel::Receiver<T>)>;
 
 /// Its switch, pressed: on or off.
 static PRESSED: Line<bool> = LazyLock::new(async_channel::unbounded);
+
+/// That it is to advertise over Bluetooth.
+static ADVERTISE: Line<()> = LazyLock::new(async_channel::unbounded);
+
+/// That it is to leave its Bluetooth adapter.
+static QUIET: Line<()> = LazyLock::new(async_channel::unbounded);
 
 /// What else it was told.
 static TOLD: Line<Told> = LazyLock::new(async_channel::unbounded);
@@ -232,7 +293,23 @@ struct Args {
     switch: Option<bool>,
     software: String,
     max_interval: Option<u16>,
+    iterations: Option<u32>,
+    disowns: bool,
+    bluetooth: Option<String>,
+    needs_thread: bool,
 }
+
+/// Whether it is on the network, as a device out of its box isn't yet.
+static JOINED: AtomicBool = AtomicBool::new(true);
+
+/// Whether the network refuses its password: `--unwelcome`.
+static UNWELCOME: AtomicBool = AtomicBool::new(false);
+
+/// Whether it drops Bluetooth as it joins: `--leaves`.
+static LEAVES: AtomicBool = AtomicBool::new(false);
+
+/// Whether a thermostat's presets have no end: `--endless`.
+static ENDLESS: AtomicBool = AtomicBool::new(false);
 
 impl Args {
     fn parse() -> Result<Args, String> {
@@ -245,6 +322,10 @@ impl Args {
         let mut switch = None;
         let mut software = "1.0".to_string();
         let mut max_interval = None;
+        let mut iterations = None;
+        let mut disowns = false;
+        let mut bluetooth = None;
+        let mut needs_thread = false;
         let mut words = std::env::args().skip(1);
         while let Some(word) = words.next() {
             let mut value = || words.next().ok_or(format!("{word} needs a value"));
@@ -283,11 +364,36 @@ impl Args {
                             .map_err(|_| "--max-interval is a number of seconds")?,
                     )
                 }
+                "--iterations" => {
+                    iterations = Some(
+                        value()?
+                            .parse()
+                            .map_err(|_| "--iterations is a number of rounds")?,
+                    )
+                }
+                "--disowns" => disowns = true,
+                "--endless" => ENDLESS.store(true, Ordering::SeqCst),
+                "--bluetooth" => bluetooth = Some(value()?),
+                "--needs" => {
+                    needs_thread = match value()?.as_str() {
+                        "thread" => true,
+                        "wifi" => false,
+                        _ => return Err("--needs is wifi or thread".into()),
+                    }
+                }
+                "--unwelcome" => UNWELCOME.store(true, Ordering::SeqCst),
+                "--leaves" => LEAVES.store(true, Ordering::SeqCst),
                 other => return Err(format!("unknown argument `{other}`")),
             }
         }
         if discriminator > 0xFFF {
             return Err("--discriminator is at most 4095".into());
+        }
+        if bluetooth.is_some() {
+            if kind != Some(Kind::Plug) {
+                return Err("--bluetooth goes with --device plug".into());
+            }
+            JOINED.store(false, Ordering::SeqCst);
         }
         Ok(Args {
             kind: kind.ok_or("--device is required")?,
@@ -299,6 +405,10 @@ impl Args {
             switch,
             software,
             max_interval,
+            iterations,
+            disowns,
+            bluetooth,
+            needs_thread,
         })
     }
 }
@@ -424,8 +534,10 @@ fn run(mut args: Args) -> Result<(), Error> {
         no_optional_data,
     )
     .as_str(&mut qr)?;
+    let radio = args.bluetooth.as_deref().map(Radio::open).transpose()?;
     let ready = serde_json::json!({
         "ready": true,
+        "bluetooth": radio.as_ref().map(Radio::shown),
         "port": args.port,
         "discriminator": args.discriminator,
         "passcode": args.passcode,
@@ -438,6 +550,7 @@ fn run(mut args: Args) -> Result<(), Error> {
         kv: &kv,
         args: &args,
         socket,
+        radio,
     };
 
     match args.kind {
@@ -497,31 +610,60 @@ fn run(mut args: Args) -> Result<(), Error> {
                 rs_matter::persist::VENDOR_KEYS_START,
                 Switch::<false>::new(),
             );
-            let node = Node {
-                endpoints: &[
-                    root_endpoint!(eth),
-                    Endpoint::new(
-                        PART,
-                        devices!(DEV_TYPE_ON_OFF_PLUG_IN_UNIT),
-                        clusters!(desc::DescHandler::CLUSTER, Switch::<false>::CLUSTER),
-                    ),
-                ],
-            };
-            let model = (
-                node,
-                endpoints::EthSysHandlerBuilder::new()
-                    .netif_diag(&SysNetifs)
-                    .build(matter, rand)
-                    .chain(
-                        |e, c| e == PART && c == desc::DescHandler::CLUSTER.id,
-                        AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
+            // A plug whose root endpoint is on the network `$root` names,
+            // by the handler `$system` builds.
+            macro_rules! plug {
+                ($root:ident, $system:expr) => {{
+                    let node = Node {
+                        endpoints: &[
+                            root_endpoint!($root),
+                            Endpoint::new(
+                                PART,
+                                devices!(DEV_TYPE_ON_OFF_PLUG_IN_UNIT),
+                                clusters!(desc::DescHandler::CLUSTER, Switch::<false>::CLUSTER),
+                            ),
+                        ],
+                    };
+                    let model = (
+                        node,
+                        $system
+                            .netif_diag(&SysNetifs)
+                            .build(matter, rand)
+                            .chain(
+                                |e, c| e == PART && c == desc::DescHandler::CLUSTER.id,
+                                AsyncHandler(
+                                    desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt(),
+                                ),
+                            )
+                            .chain(
+                                |e, c| e == PART && c == Switch::<false>::CLUSTER.id,
+                                AsyncHandler(on_off::HandlerAdaptor(&on_off)),
+                            ),
+                    );
+                    device.serve(model, &ready)
+                }};
+            }
+            if args.bluetooth.is_none() {
+                plug!(eth, endpoints::EthSysHandlerBuilder::new())
+            } else if args.needs_thread {
+                let state = NetCtlState::new_with_mutex();
+                let radio = NetCtlWithStatusImpl::new(&state, Wireless(NetworkType::Thread));
+                plug!(
+                    thread,
+                    endpoints::ThreadSysHandlerBuilder::new(
+                        ThreadNetworks::<1>::new(),
+                        &radio,
+                        &radio
                     )
-                    .chain(
-                        |e, c| e == PART && c == Switch::<false>::CLUSTER.id,
-                        AsyncHandler(on_off::HandlerAdaptor(&on_off)),
-                    ),
-            );
-            device.serve(model, &ready)
+                )
+            } else {
+                let state = NetCtlState::new_with_mutex();
+                let radio = NetCtlWithStatusImpl::new(&state, Wireless(NetworkType::Wifi));
+                plug!(
+                    wifi,
+                    endpoints::WifiSysHandlerBuilder::new(WifiNetworks::<1>::new(), &radio, &radio)
+                )
+            }
         }
         Kind::MeteringPlug => {
             let load = Load::new();
@@ -747,6 +889,7 @@ struct Device<'a, C: Crypto> {
     kv: &'a rs_matter::persist::MatterKvBlobStoreAccess<'a, Store>,
     args: &'a Args,
     socket: &'a Async<UdpSocket>,
+    radio: Option<Radio>,
 }
 
 impl<C: Crypto> Device<'_, C> {
@@ -778,8 +921,29 @@ impl<C: Crypto> Device<'_, C> {
         println!("{ready}");
         listen(self.args.kind);
 
-        let mut transport = pin!(matter.run(self.crypto, socket, &deaf, socket));
-        let mut mdns = pin!(run_mdns(matter, self.crypto, self.args.discriminator));
+        let saying = Saying {
+            socket,
+            iterations: self.args.iterations,
+            disowns: self.args.disowns,
+        };
+        let btp = Btp::new();
+        let mut transport = pin!(matter.run(
+            self.crypto,
+            ChainedNetwork::new(Address::is_btp, &btp, &saying),
+            ChainedNetwork::new(Address::is_btp, &btp, &deaf),
+            socket
+        ));
+        let mut mdns = pin!(async {
+            joined().await;
+            run_mdns(matter, self.crypto, self.args.discriminator).await
+        });
+        let advertised = AdvData::new(matter.dev_det(), self.args.discriminator);
+        let mut radio = pin!(async {
+            match &self.radio {
+                Some(radio) => radio.run(&advertised, &btp).await,
+                None => core::future::pending().await,
+            }
+        });
         let mut respond = pin!(responder.run::<4, 4>());
         let mut model = pin!(im.run());
         let mut watch = pin!(watch_fabrics(matter));
@@ -798,10 +962,11 @@ impl<C: Crypto> Device<'_, C> {
             }
         });
         futures_lite::future::block_on(
-            select3(
+            select4(
                 select4(&mut transport, &mut mdns, &mut respond, &mut model).coalesce(),
                 &mut watch,
                 &mut told,
+                &mut radio,
             )
             .coalesce(),
         )
@@ -850,11 +1015,276 @@ impl NetworkReceive for &Deaf<'_> {
     async fn recv_from(&mut self, buffer: &mut [u8]) -> Result<(usize, Address), Error> {
         loop {
             let (len, from) = self.socket.recv_from(buffer).await?;
-            if !self.deaf() {
+            if JOINED.load(Ordering::SeqCst) && !self.deaf() {
                 return Ok((len, Address::Udp(from)));
             }
         }
     }
+}
+
+/// The device's socket, some of what it sends in the clear changed on its
+/// way out: what a hostile device says before a session, which nothing
+/// signs.
+struct Saying<'a> {
+    socket: &'a Async<UdpSocket>,
+    iterations: Option<u32>,
+    disowns: bool,
+}
+
+/// The secure channel's opcodes a hostile device changes.
+const PBKDF_PARAM_RESPONSE: u8 = 0x21;
+const CASE_SIGMA2: u8 = 0x31;
+const STATUS_REPORT: u8 = 0x40;
+
+impl Saying<'_> {
+    /// `data`, as the device says it: `None` to say it unchanged. A
+    /// message of an unsecured session has its session id, 0, at its second
+    /// byte and its security flags, 0, at its fourth.
+    fn changed(&self, data: &[u8]) -> Option<Vec<u8>> {
+        let &[flags, low, high, 0, ..] = data else {
+            return None;
+        };
+        if (low, high) != (0, 0) {
+            return None;
+        }
+        let source = if flags & 0x04 != 0 { 8 } else { 0 };
+        let destination = match flags & 0x03 {
+            1 => 8,
+            2 => 2,
+            _ => 0,
+        };
+        // Its counter, then the exchange's flags, opcode, id and protocol.
+        let at = 8 + source + destination;
+        let (exchange, opcode) = (*data.get(at)?, *data.get(at + 1)?);
+        if data.get(at + 4..at + 6)? != [0, 0] {
+            return None;
+        }
+        let payload = at + 6 + if exchange & 0x02 != 0 { 4 } else { 0 };
+        if opcode == PBKDF_PARAM_RESPONSE
+            && let Some(iterations) = self.iterations
+        {
+            return with_iterations(data, payload, iterations);
+        }
+        if opcode == CASE_SIGMA2 && self.disowns {
+            let mut said = data.get(..payload)?.to_vec();
+            *said.get_mut(at + 1)? = STATUS_REPORT;
+            // A failure of the secure channel: no shared trust roots.
+            said.extend([1, 0, 0, 0, 0, 0, 1, 0]);
+            return Some(said);
+        }
+        None
+    }
+}
+
+/// `data`, a PBKDFParamResponse whose TLV starts at `payload`, with its
+/// iteration count, the first member of its fourth, written over.
+fn with_iterations(data: &[u8], payload: usize, iterations: u32) -> Option<Vec<u8>> {
+    const PARAMS: [u8; 2] = [0x35, 0x04];
+    let found = data
+        .get(payload..)?
+        .windows(3)
+        .position(|at| at[..2] == PARAMS && matches!(at[2], 0x24..=0x26))?;
+    let count = payload + found + PARAMS.len();
+    // An unsigned integer of 1, 2 or 4 bytes, by its control byte.
+    let width = 1 << (data.get(count)? - 0x24);
+    let mut said = data.get(..count)?.to_vec();
+    said.extend([0x26, *data.get(count + 1)?]);
+    said.extend(iterations.to_le_bytes());
+    said.extend(data.get(count + 2 + width..)?);
+    Some(said)
+}
+
+impl NetworkSend for &Saying<'_> {
+    async fn send_to(&mut self, data: &[u8], to: Address) -> Result<(), Error> {
+        let mut socket = self.socket;
+        match self.changed(data) {
+            Some(said) => NetworkSend::send_to(&mut socket, &said, to).await,
+            None => NetworkSend::send_to(&mut socket, data, to).await,
+        }
+    }
+}
+
+/// Resolves once the device is on the network.
+async fn joined() {
+    while !JOINED.load(Ordering::SeqCst) {
+        Timer::after(Duration::from_millis(50)).await;
+    }
+}
+
+/// The device's Wi-Fi or Thread radio: the one network it sees is whichever
+/// it is told to join.
+struct Wireless(NetworkType);
+
+impl NetCtl for Wireless {
+    fn net_type(&self) -> NetworkType {
+        self.0
+    }
+
+    fn connect_max_time_seconds(&self) -> u8 {
+        20
+    }
+
+    async fn scan<F>(&self, _network: Option<&[u8]>, _found: F) -> Result<(), NetCtlError>
+    where
+        F: FnMut(&NetworkScanInfo) -> Result<(), Error>,
+    {
+        Err(NetCtlError::Other(ErrorCode::InvalidAction.into()))
+    }
+
+    async fn connect(&self, creds: &WirelessCreds<'_>) -> Result<(), NetCtlError> {
+        let given = match creds {
+            WirelessCreds::Wifi { ssid, pass } => serde_json::json!({ "wifi": {
+                "ssid": String::from_utf8_lossy(ssid),
+                "password": String::from_utf8_lossy(pass),
+            } }),
+            WirelessCreds::Thread { dataset_tlv } => {
+                let hex: String = dataset_tlv
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                serde_json::json!({ "thread": hex })
+            }
+        };
+        if JOINED.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        println!("{given}");
+        if UNWELCOME.load(Ordering::SeqCst) {
+            return Err(NetCtlError::AuthFailure);
+        }
+        JOINED.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+impl NetChangeNotif for Wireless {
+    async fn wait_changed(&self) {
+        core::future::pending().await
+    }
+}
+
+impl WirelessDiag for Wireless {
+    fn connected(&self) -> Result<bool, Error> {
+        Ok(JOINED.load(Ordering::SeqCst))
+    }
+}
+
+impl WifiDiag for Wireless {}
+
+impl ThreadDiag for Wireless {}
+
+/// Where a device out of its box is found: `--bluetooth`.
+enum Radio {
+    /// This adapter, through BlueZ.
+    Adapter(String),
+    /// The test rig's stand-in (`jadpo_matter::Bluetooth::Rig`).
+    Rig(Async<TcpListener>),
+}
+
+impl Radio {
+    fn open(at: &str) -> Result<Radio, Error> {
+        if at != "rig" {
+            return Ok(Radio::Adapter(at.to_string()));
+        }
+        Ok(Radio::Rig(Async::<TcpListener>::bind(([127, 0, 0, 1], 0))?))
+    }
+
+    fn shown(&self) -> String {
+        match self {
+            Radio::Adapter(name) => name.clone(),
+            Radio::Rig(listener) => listener
+                .get_ref()
+                .local_addr()
+                .map(|at| at.to_string())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Advertises, and carries the messages of whoever connects.
+    async fn run(&self, advertised: &AdvData, btp: &Btp) -> Result<(), Error> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Radio::Adapter(name) => {
+                let failed = |error: zbus::Error| {
+                    eprintln!("virtual_device: D-Bus: {error}");
+                    Error::from(ErrorCode::StdIoError)
+                };
+                let bus = zbus::Connection::system().await.map_err(failed)?;
+                let heard = async {
+                    let _ = ADVERTISE.1.recv().await;
+                    println!("{}", serde_json::json!({ "advertising": true }));
+                    bluez::run_peripheral(&bus, Some(name), "Jadpo", advertised, btp).await
+                };
+                let quiet = async {
+                    let _ = QUIET.1.recv().await;
+                    Ok(())
+                };
+                // Dropped, it has BlueZ take back what it registered.
+                futures_lite::future::or(heard, quiet).await?;
+                println!("{}", serde_json::json!({ "quiet": true }));
+                core::future::pending().await
+            }
+            #[cfg(not(target_os = "linux"))]
+            Radio::Adapter(name) => {
+                eprintln!("virtual_device: Bluetooth on {name} needs Linux");
+                Err(ErrorCode::StdIoError.into())
+            }
+            Radio::Rig(listener) => loop {
+                let (peer, _) = listener.accept().await?;
+                // Whoever leaves early leaves room for the next.
+                let _ = rig(&peer, advertised, btp).await;
+            },
+        }
+    }
+}
+
+/// One connection of the test rig's Bluetooth, in the frames
+/// `jadpo_matter`'s `bluetooth/rig.rs` describes.
+async fn rig(peer: &Async<TcpStream>, advertised: &AdvData, btp: &Btp) -> Result<(), Error> {
+    const MTU: Option<u16> = Some(247);
+    let say = async |value: &[u8]| -> Result<(), Error> {
+        let mut to = peer;
+        to.write_all(&(value.len() as u16).to_be_bytes()).await?;
+        to.write_all(value).await?;
+        Ok(())
+    };
+    let payload: Vec<u8> = advertised.service_payload_iter().collect();
+    say(&payload).await?;
+    btp.reset();
+    let listened = Cell::new(false);
+    let hear = async {
+        let mut from = peer;
+        loop {
+            let mut length = [0u8; 2];
+            from.read_exact(&mut length).await?;
+            let mut value = vec![0u8; usize::from(u16::from_be_bytes(length))];
+            from.read_exact(&mut value).await?;
+            if value.is_empty() {
+                listened.set(true);
+            } else {
+                btp.process_incoming(MTU, BtAddr([0, 0, 0, 0, 0, 9]), &value)?;
+            }
+        }
+    };
+    let speak = async {
+        let mut frame = [0u8; 512];
+        loop {
+            if LEAVES.load(Ordering::SeqCst) && JOINED.load(Ordering::SeqCst) {
+                return Err(ErrorCode::NoNetworkInterface.into());
+            }
+            let length = if listened.get() {
+                btp.process_outgoing(MTU, &mut frame)?
+            } else {
+                0
+            };
+            if length == 0 {
+                Timer::after(Duration::from_millis(5)).await;
+            } else {
+                say(&frame[..length]).await?;
+            }
+        }
+    };
+    futures_lite::future::or(hear, speak).await
 }
 
 /// Prints the fabric table each time it changes.
@@ -894,9 +1324,7 @@ async fn run_mdns<C: Crypto>(
     _crypto: C,
     _discriminator: u16,
 ) -> Result<(), Error> {
-    rs_matter::transport::network::mdns::astro::AstroMdns::new()
-        .run(matter)
-        .await
+    jadpo_matter::mdns::bonjour::run(matter).await
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1211,6 +1639,12 @@ fn obey(kind: Kind, line: &str) -> Option<()> {
         "on" | "off" => {
             let _ = PRESSED.0.try_send(command == "on");
         }
+        "advertise" => {
+            let _ = ADVERTISE.0.try_send(());
+        }
+        "quiet" => {
+            let _ = QUIET.0.try_send(());
+        }
         "window" => {
             let _ = TOLD.0.try_send(Told::Window);
         }
@@ -1446,8 +1880,15 @@ impl<'a, H: ThermostatHooks> Presetting<'a, H> {
                 Ok(w.end_container()?)
             })?;
         } else {
-            listed(&mut w, &tag, index, PRESETS.len(), |w, tag, at| {
-                let preset = &PRESETS[at];
+            let len = match (&index, ENDLESS.load(Ordering::SeqCst)) {
+                (Some(_), true) => usize::MAX,
+                // Asked for whole, it doesn't fit, so its items are asked
+                // for one by one.
+                (None, true) => return Err(ErrorCode::NoSpace.into()),
+                (_, false) => PRESETS.len(),
+            };
+            listed(&mut w, &tag, index, len, |w, tag, at| {
+                let preset = &PRESETS[at % PRESETS.len()];
                 w.start_struct(tag)?;
                 w.str(&TLVTag::Context(0), preset.handle)?;
                 w.u8(&TLVTag::Context(1), preset.scenario as u8)?;

@@ -147,8 +147,10 @@ mod manifest;
 mod manifest_protocol;
 mod marked_logs;
 mod matter;
+mod matter_bluetooth;
 mod matter_commands;
 mod matter_devices;
+mod matter_fuzz;
 mod matter_reports;
 mod mcp_tools;
 mod migrate;
@@ -260,6 +262,7 @@ mod tenant_moves;
 mod tenant_reach;
 #[path = "test.rs"]
 mod test_command;
+mod thread_dataset;
 mod thresholds;
 mod tick_deletes;
 mod time_series;

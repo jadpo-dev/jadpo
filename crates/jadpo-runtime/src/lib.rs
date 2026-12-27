@@ -128,6 +128,9 @@ pub use background::commands;
 pub use background::deliveries;
 pub use background::devices;
 pub use background::fabric;
+#[doc(hidden)]
+pub use background::fuzzing;
+pub(crate) use background::holding;
 pub use background::instance;
 pub use background::later;
 pub use background::lease;

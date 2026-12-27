@@ -19,6 +19,7 @@ use std::collections::BTreeSet;
 use jadpo_graph::body::{Body, Callee, Expr, Node, SiteId};
 use jadpo_std::batch::BatchOp;
 use jadpo_std::http::SessionOp;
+use jadpo_std::matter::DevicesOp;
 use jadpo_std::write::WriteOp;
 
 use super::body::{Callable, typed_body};
@@ -69,11 +70,16 @@ pub enum Fact {
     /// F3): the invitation entity's name. It deletes one record behind its
     /// token, never the entity's `delete:`.
     Redeems(String),
-    /// A Matter command or write to an endpoint read from a record (area
-    /// 9, "Commands to a Matter device"; chunk MT5): the record's entity,
-    /// and the call as written after the connection, `on_off.toggle`. It
-    /// updates the record, for policy, though no table changes.
-    Commands(String, String),
+    /// A Matter command or write (area 9, "Commands to a Matter device";
+    /// chunk MT5): the entity of the record its endpoint was read from, and
+    /// the call as written after the connection, `on_off.toggle`. It updates
+    /// the record, for policy, though no table changes; with no record, the
+    /// action's own line under `actions:` says who may send it.
+    Commands(Option<String>, String),
+    /// `home.devices.pair`, `list`, `get` or `remove`, by its name: the
+    /// devices of a Matter connection's fabric, which are no records of the
+    /// app's (area 9, "Commands to a Matter device"; chunk MT3).
+    Fabric(DevicesOp),
     /// `later.run`, by the action it runs, or `later.cancel` with none
     /// (area 12, "Running an action later"; chunk SC1): kept with the
     /// action's writes, where its events are kept, the run its own, as the
@@ -187,8 +193,9 @@ pub fn fact_of(node: &Node) -> Option<Fact> {
             Callee::Batch(op @ (BatchOp::Status | BatchOp::Cancel)) => Fact::Runs(*op),
             Callee::ChannelSend { channel } => Fact::Sends(channel.clone()),
             Callee::MatterCall { call, .. } if call.changes() => {
-                Fact::Commands(call.subject.clone()?, call.operation())
+                Fact::Commands(call.subject.clone(), call.operation())
             }
+            Callee::Matter { op, .. } if *op != DevicesOp::Make => Fact::Fabric(*op),
             Callee::Later { action, .. } => Fact::Later(action.clone()),
             _ => return None,
         },

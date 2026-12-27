@@ -1,0 +1,10 @@
+use app { home }
+use house/failures { LampOffline, LampUnplugged }
+
+/// Switches an endpoint on, whoever's it is.
+action switch_part(part: Matter.Endpoint) fails LampOffline, LampUnplugged -> Unit {
+    attempt home.on_off.on(part) {
+        unreachable: LampOffline
+        device_gone: LampUnplugged
+    }
+}

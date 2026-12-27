@@ -768,6 +768,9 @@ pub fn check_builtin_text(builtin: Builtin, text: &str) -> Result<(), String> {
             "isn't a Matter fabric, which starts `{}` and is made by `jadpo matter fabric new`",
             crate::matter::FABRIC_PREFIX
         )),
+        Builtin::MatterThreadDataset => {
+            crate::matter::dataset::check_text(text).map_err(|problem| problem.to_string())
+        }
         Builtin::IpAddress if !is_ip_address(text) => Err("isn't an IPv4 or IPv6 address".into()),
         Builtin::SignInCode if !is_sign_in_code(text) => {
             Err("isn't a sign-in code, which is six digits".into())

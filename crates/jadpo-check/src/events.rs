@@ -445,6 +445,25 @@ fn system_only(
                 ),
             )
         }
+        SystemRefused::Unlined { written, found } => (
+            if found.command {
+                format!(
+                    "nothing lets send `{}` to an endpoint read from no record",
+                    found.call
+                )
+            } else {
+                format!("nothing lets run `{}`", found.call)
+            },
+            if found.command {
+                format!(
+                    "`{}` doesn't read this endpoint from a record itself, so no record's `update:` decides the command, and only `{written}`'s own line under `actions:` can",
+                    found.action
+                )
+            } else {
+                "the devices on a Matter connection's fabric are none of the app's records, so only a line under `actions:` can".to_string()
+            },
+            format!("List `{written}: [Access.system]` under `actions:` in `policy.jadpo`"),
+        ),
         SystemRefused::ListedQuery { written } => {
             let place = format!("`{written}`'s line under `actions:`");
             (

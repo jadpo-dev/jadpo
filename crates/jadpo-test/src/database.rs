@@ -16,17 +16,21 @@
 //! migrations left rows or moved a sequence can't be put back that way, so
 //! its copies are dropped instead. Every name a process creates carries a
 //! tag of its own ([`crate::postgres::process_tag`]), so processes sharing
-//! one server never collide.
+//! one server never collide. A copy never given back is left like the rest
+//! when the run ends, and what runs leave on a server that outlives them is
+//! dropped once nothing has used it for a while ([`crate::leftovers`]).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use jadpo_runtime::{MigrateError, Migration};
 
 use jadpo_diag::{Diagnostic, rule};
 
+use crate::leftovers;
 use crate::postgres::{DATABASE_URL_VARIABLE, Server, ServerError};
 
 /// How many copies are kept ready beyond the ones tests hold.
@@ -116,9 +120,11 @@ impl std::fmt::Display for Unmade {
 }
 
 /// The templates built so far, by their server and name.
-type Built = BTreeMap<(String, String), Result<String, Unmade>>;
+type Built = BTreeMap<(String, String), (Instant, Result<String, Unmade>)>;
 
-/// The template of one store: built once per process, server and digest.
+/// The template of one store: built once per process, server and digest,
+/// and looked for again by a process that has run for an hour, such as
+/// `jadpo test --watch`, since a later run may have dropped it.
 fn template(server: &Server, store: &str, steps: &[Migration]) -> Result<String, Unmade> {
     static BUILT: OnceLock<Mutex<Built>> = OnceLock::new();
     let name = format!("jadpo_tpl_{}_{}", short(store), template_digest(steps));
@@ -128,11 +134,16 @@ fn template(server: &Server, store: &str, steps: &[Migration]) -> Result<String,
     let mut built = built
         .lock()
         .map_err(|_| Unmade::from("the template lock was poisoned".to_string()))?;
-    if let Some(done) = built.get(&key) {
+    if let Some((at, done)) = built.get(&key)
+        && at.elapsed() < Duration::from_secs(leftovers::STAMPED_FOR)
+    {
         return done.clone();
     }
     let done = build_template(server, &name, steps);
-    built.insert(key, done.clone());
+    if done.is_ok() {
+        leftovers::stamp(server, &name);
+    }
+    built.insert(key, (Instant::now(), done.clone()));
     done
 }
 
@@ -292,7 +303,7 @@ fn drop_database(server: &Server, name: &str) -> Result<(), String> {
 }
 
 /// One test's databases: a copy of each store's template.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Copy {
     /// Each store's database name and URL.
     pub stores: BTreeMap<String, (String, String)>,
@@ -301,6 +312,11 @@ pub struct Copy {
 impl Copy {
     fn names(self) -> impl Iterator<Item = String> {
         self.stores.into_values().map(|(name, _)| name)
+    }
+
+    /// Whether `other` is the same databases.
+    fn is(&self, other: &Copy) -> bool {
+        self.stores == other.stores
     }
 }
 
@@ -436,6 +452,8 @@ struct State {
     wanted: usize,
     /// How many copies workers are making or emptying for the pool.
     making: usize,
+    /// Copies tests hold.
+    held: Vec<Copy>,
     /// Copies tests gave back, to empty and use again.
     used: VecDeque<Copy>,
     /// Databases to drop.
@@ -581,6 +599,7 @@ impl TestDatabases {
             if let Some(copy) = state.pool.pop_front() {
                 state.wanted = state.wanted.saturating_sub(1);
                 state.remaining = state.remaining.saturating_sub(1);
+                state.held.push(copy.clone());
                 shared.changed.notify_all();
                 return Ok(copy);
             }
@@ -593,12 +612,16 @@ impl TestDatabases {
     /// failed and the run keeps failed tests' databases, when its names
     /// are given back to report.
     pub fn release(&self, mut copy: Copy, failed: bool) -> Vec<String> {
-        if failed && self.shared.keep_failed {
-            return copy.names().collect();
-        }
+        let kept = (failed && self.shared.keep_failed).then(|| copy.clone());
         // A test's D1 databases go with the local D1, at the end of the
         // run.
         copy.stores.retain(|store, _| !self.is_d1(store));
+        if let Ok(mut state) = self.shared.state.lock() {
+            state.held.retain(|held| !held.is(&copy));
+        }
+        if let Some(kept) = kept {
+            return kept.names().collect();
+        }
         if copy.stores.is_empty() {
             return Vec::new();
         }
@@ -666,6 +689,13 @@ impl Drop for TestDatabases {
     fn drop(&mut self) {
         if let Ok(mut state) = self.shared.state.lock() {
             state.done = true;
+            // A copy its test never gave back goes with the others.
+            let held = std::mem::take(&mut state.held);
+            if state.reusable {
+                state.used.extend(held);
+            } else {
+                state.drop.extend(held.into_iter().flat_map(Copy::names));
+            }
             self.shared.changed.notify_all();
         }
         if let Ok(mut worker) = self.worker.lock()
@@ -748,6 +778,7 @@ fn prepare(shared: &Arc<Shared>) {
     }
     shared.changed.notify_all();
     drop(state);
+    leftovers::sweep_once(&server);
     let others: Vec<JoinHandle<()>> = (1..WORKERS)
         .filter_map(|_| {
             let shared = Arc::clone(shared);

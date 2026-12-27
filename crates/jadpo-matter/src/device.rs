@@ -89,15 +89,27 @@ pub const NAME_MAX: usize = 32;
 /// The most characters of a software version's text (Matter Core 11.1.5).
 pub const VERSION_MAX: usize = 64;
 
-/// `text` as a record keeps it: at most `max` characters, with no control
-/// characters, so an escape sequence a device sends never reaches a
-/// terminal; `None` once nothing is left.
+/// Whether a character of a device's text is one no one sees, or turns the
+/// text after it around: a control character, a zero-width one or one that
+/// sets the text's direction (Unicode's `Default_Ignorable_Code_Point` and
+/// `Bidi_Control`, those a name has no use for).
+fn unseen(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{61C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
+/// `text` as a record keeps it: at most `max` characters, each one that is
+/// seen, so an escape sequence a device sends never reaches a terminal and
+/// its name never reads as another; `None` once nothing is left.
 pub fn cleaned(text: &str, max: usize) -> Option<String> {
-    let kept: String = text
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .take(max)
-        .collect();
+    let kept: String = text.chars().filter(|ch| !unseen(*ch)).take(max).collect();
     let kept = kept.trim().to_string();
     (!kept.is_empty()).then_some(kept)
 }
@@ -113,6 +125,10 @@ mod tests {
             Some("Acme[2J Lighting".to_string())
         );
         assert_eq!(cleaned("\u{7}\u{0}", NAME_MAX), None);
+        assert_eq!(
+            cleaned("Acme\u{202E}pmaL\u{200B} \u{2066}1\u{FEFF}", NAME_MAX),
+            Some("AcmepmaL 1".to_string())
+        );
         assert_eq!(
             cleaned(&"x".repeat(40), NAME_MAX).map(|t| t.len()),
             Some(32)

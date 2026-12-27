@@ -1289,6 +1289,9 @@ impl Decls<'_> {
                 );
             }
         }
+        if base == FieldsBase::Input {
+            self.picked_endpoints(host, lines, &member);
+        }
         let partial = base == FieldsBase::EmailPartial;
         // A failure's lines are settings. Otherwise a field is written once
         // whatever the type is built on; the rest is judged only for these.
@@ -1337,6 +1340,45 @@ impl Decls<'_> {
                     _ => None,
                 };
                 self.line_problem(&problem, &this, host, first, base);
+            }
+        }
+    }
+
+    /// `type.matter_endpoint_made` for each field an `Input` picks that
+    /// holds a `Matter.Endpoint`, as for one it declares (area 11).
+    fn picked_endpoints(
+        &mut self,
+        host: &str,
+        lines: &[Line],
+        member: &dyn Fn(usize) -> Option<ast::Member>,
+    ) {
+        for (index, line) in lines.iter().enumerate() {
+            let Line::Pick(paths) = line else {
+                continue;
+            };
+            let entries: Vec<Expr> = match member(index).and_then(|member| member.value()) {
+                Some(Expr::ListExpr(list)) => list.exprs().collect(),
+                _ => Vec::new(),
+            };
+            for (path, entry) in paths.iter().zip(&entries) {
+                let Some(name) = path.last() else {
+                    continue;
+                };
+                let held = self
+                    .table
+                    .fields(host)
+                    .and_then(|fields| fields.iter().find(|field| field.name == *name))
+                    .is_some_and(|field| {
+                        holds_endpoint(self.table, &field.declared, &mut Vec::new())
+                    });
+                if held {
+                    let span = self.span(entry.syntax());
+                    self.out.push(endpoint_taken(
+                        &format!("`{host}.{name}`"),
+                        "a request",
+                        span,
+                    ));
+                }
             }
         }
     }
@@ -3573,7 +3615,9 @@ pub(crate) fn contents_taken(what: &str, held: &str, span: Span) -> Diagnostic {
 }
 
 /// Whether a value of `ty` holds a `Matter.Endpoint`, however deep, where
-/// a request, a setting or a constant would carry it (area 11).
+/// something from outside would carry it (area 11, "Devices and
+/// endpoints"): a request, a document, a provider's answer or webhook, or
+/// a message. The app's own records and events hold them.
 pub(crate) fn holds_endpoint(table: &dyn TypeView, ty: &Ty, seen: &mut Vec<String>) -> bool {
     match ty {
         Ty::Opaque(_, args) => args.iter().any(|arg| holds_endpoint(table, arg, seen)),
@@ -3618,18 +3662,35 @@ pub(crate) fn holds_endpoint(table: &dyn TypeView, ty: &Ty, seen: &mut Vec<Strin
     }
 }
 
-/// `type.matter_endpoint_made`: `what`, read from `from` (a request, a
-/// setting or a constant), at `span`, holds a `Matter.Endpoint`.
+/// `type.matter_endpoint_made`: `what`, read from `from` (a request, an
+/// answer, a webhook or a message), at `span`, holds a `Matter.Endpoint`.
 pub(crate) fn endpoint_taken(what: &str, from: &str, span: Span) -> Diagnostic {
-    Diagnostic::new(
-        &rule::TYPE_MATTER_ENDPOINT_MADE,
+    endpoint_from_outside(
         format!("{what} holds a `Matter.Endpoint`, which {from} never carries"),
+        from,
+        span,
     )
-    .at(span, "a `Matter.Endpoint`")
-    .reason(format!(
-        "Only Jadpo makes a `Matter.Endpoint`, for each part of a device it paired, so a command can only reach a device the app's records name; one {from} gave could point a command at any device on the fabric."
-    ))
-    .next("Take the id of the record that keeps the endpoint, or the device's `Matter.DeviceId`, and read the endpoint from it")
+}
+
+/// `type.matter_endpoint_made`: the operation `written` reads `target`,
+/// which holds a `Matter.Endpoint`, from `from` (a document or an answer).
+pub(crate) fn endpoint_read(written: &str, target: &Ty, from: &str, span: Span) -> Diagnostic {
+    endpoint_from_outside(
+        format!(
+            "`{written}` reads `{target}`, which holds a `Matter.Endpoint`, and {from} never carries one"
+        ),
+        from,
+        span,
+    )
+}
+
+fn endpoint_from_outside(headline: String, from: &str, span: Span) -> Diagnostic {
+    Diagnostic::new(&rule::TYPE_MATTER_ENDPOINT_MADE, headline)
+        .at(span, "a `Matter.Endpoint`")
+        .reason(format!(
+            "Only Jadpo makes a `Matter.Endpoint`, for each part of a device it paired, so a command can only reach a device the app's records name; one {from} gave could point a command at any device on the fabric."
+        ))
+        .next("Take the id of the record that keeps the endpoint, or the device's `Matter.DeviceId`, and read the endpoint from it")
 }
 
 /// `type.batch_input`: `what`, an `Input`'s field or a route's

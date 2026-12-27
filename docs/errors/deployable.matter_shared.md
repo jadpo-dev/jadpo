@@ -31,6 +31,7 @@ use lighting
 
 policy {
     actions: {
+        lighting.check_devices: [Access.system]
         lighting.list_devices: [Access.public]
     }
 }
@@ -248,6 +249,7 @@ use lighting
 
 policy {
     actions: {
+        lighting.check_devices: [Access.system]
         lighting.list_devices: [Access.public]
     }
 }

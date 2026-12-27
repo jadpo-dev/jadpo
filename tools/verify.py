@@ -117,6 +117,9 @@ class Step:
     ok: bool | None = None
     output: str = ''
     seconds: float = 0.0
+    # What each of its test runs took by itself: `seconds` has the wait for
+    # a turn in it too.
+    ran: list[float] = field(default_factory=list)
 
 
 @dataclass
@@ -294,6 +297,9 @@ COMPILED_SHOWN = ('compared ', 'teaching examples:', 'skipped:')
 # what the tests prove doesn't depend on it, and the profile itself is
 # checked as `jadpo build` writes it (jadpo-codegen's tests).
 TEST_RELEASE_PROFILE = {'CARGO_PROFILE_RELEASE_LTO': 'false', 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS': '16'}
+# The one live test file whose deployable is built exactly as a user's is,
+# so the gate still runs an app built in the profile `jadpo build` writes.
+SHIPPED_PROFILE = ('jadpo-cli', 'mcp_tools')
 
 # The Workers host under workerd, Cloudflare's own Workers runtime, on this
 # machine (docs/compiler-runtime.md §2.6, "The Workers host"; chunk 8.2a):
@@ -525,10 +531,13 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
                            [python, 'benchmarks/golden-todo/typescript/adapter/verify.py'], postgres=True, alone=True))
         # Each prints its `skipped:` lines (a server too old for a test, on
         # a developer's machine), which libtest otherwise keeps to itself.
+        # Several build deployables, whose links decide how long they all
+        # take; the one that links longest starts first.
         checks += [Step(name, 'live', tests=modules(tests),
                         args=args if '--nocapture' in args else [*args, '--show-output'],
-                        show=True if '--nocapture' in args else 'skipped:', postgres=True)
-                   for name, tests, args in postgres]
+                        show=True if '--nocapture' in args else 'skipped:', postgres=True,
+                        env={} if SHIPPED_PROFILE in tests else dict(TEST_RELEASE_PROFILE))
+                   for name, tests, args in sorted(postgres, key=lambda step: SHIPPED_PROFILE not in step[1])]
         name, tests, args = COMPILED
         checks.append(Step(name, 'compiled', tests=modules(tests), args=[*args, '--show-output'],
                            show=COMPILED_SHOWN, postgres=True, env=dict(TEST_RELEASE_PROFILE)))
@@ -795,7 +804,9 @@ class Report:
     def finished(self, step: Step) -> None:
         with self.lock:
             word = 'ok' if step.ok else 'FAILED'
-            print(f'{word:<6} {step.seconds:6.1f} s  {step.name}', flush=True)
+            ran = sum(step.ran)
+            waited = f' (ran {ran:.1f} s)' if ran and step.seconds - ran > 1 else ''
+            print(f'{word:<6} {step.seconds:6.1f} s  {step.name}{waited}', flush=True)
             shown = step.output.strip('\n')
             if isinstance(step.show, (str, tuple)):
                 shown = '\n'.join(line for line in shown.splitlines() if line.startswith(step.show))
@@ -805,6 +816,14 @@ class Report:
 
 def indent(text: str) -> str:
     return '\n'.join(f'    {line}' for line in text.rstrip().splitlines())
+
+
+def timed(step: Step, command: list[str], env: dict[str, str] | None, cwd: Path | str) -> tuple[bool, str]:
+    """[`run`], adding the time it took to the step's own."""
+    start = time.monotonic()
+    done = run(command, env, cwd)
+    step.ran.append(time.monotonic() - start)
+    return done
 
 
 def run_step(step: Step, binaries: list[TestBinary], pool: ThreadPoolExecutor | None,
@@ -829,10 +848,10 @@ def run_step(step: Step, binaries: list[TestBinary], pool: ThreadPoolExecutor | 
             jobs, step.ok, step.output = [], False, str(error)
         if jobs:
             if pool:
-                futures = [(label, pool.submit(run, command, env, cwd)) for label, command, cwd, env in jobs]
+                futures = [(label, pool.submit(timed, step, command, env, cwd)) for label, command, cwd, env in jobs]
                 results = [(label, *future.result()) for label, future in futures]
             else:
-                results = [(label, *run(command, env, cwd)) for label, command, cwd, env in jobs]
+                results = [(label, *timed(step, command, env, cwd)) for label, command, cwd, env in jobs]
             if step.tests != 'everything':
                 # A step whose filter matches nothing would pass on nothing.
                 results = [(label, ok and not NOTHING_RAN.search(output),
@@ -916,6 +935,9 @@ def self_test() -> list[str]:
         os.environ.pop('CI', None)
         if ci is not None:
             os.environ['CI'] = ci
+    shipped = [step.name for step in steps('full') if step.group == 'live' and not step.env]
+    if len(shipped) != 1:
+        problems.append(f'live steps in the profile `jadpo build` writes, which should be one: {shipped}')
     quick = next(step for step in steps('quick') if step.tests == 'everything')
     if quick.env.get('JADPO_REQUIRE_LIVE') or quick.env.get('JADPO_SKIP_POSTGRES') != '1':
         problems.append('the quick profile\'s compiler tests don\'t skip live tests')

@@ -205,7 +205,7 @@ public type PairingId = Uuid {}
 
 /// Why a pairing didn't finish.
 public type PairingRefusal = Enum {
-    /// No device with the code's discriminator answered on the network.
+    /// No device with the code's discriminator answered.
     not_found
     /// A device answered, and the passcode didn't open a session.
     wrong_code

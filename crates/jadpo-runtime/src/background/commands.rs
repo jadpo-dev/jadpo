@@ -1,18 +1,29 @@
 //! A Matter cluster's commands, writes and reads (area 11, "Commands,
 //! reads and writes"; area 9, "Commands to a Matter device"; chunk MT5).
 //!
-//! A call finds its device by the endpoint's `device_id` among the
+//! A call checks the caller may update the record the endpoint was read
+//! from, before anything about the device, so a caller who may not learns
+//! nothing of it; finds its device by the endpoint's `device_id` among the
 //! fabric's paired devices (`device_gone` when it isn't there), checks the
 //! device's record has the cluster on that endpoint (`unsupported`,
-//! nothing sent), checks the caller may update the record the endpoint
-//! was read from, takes its place under the device's `rate_limit:`
+//! nothing sent), takes its place under the device's `rate_limit:`
 //! (`rate_limited`, nothing sent), writes its entry in the command log as
 //! `sending`, sends it over the device's session through the controller
 //! (or, on a test's simulated fabric, through the connection's fake) and
-//! writes how it ended. A command whose answer is lost is `unreachable`
-//! when Jadpo's definitions mark it safe to repeat, so whatever retries an
+//! writes how it ended, with `Matter.CommandRecorded` in the same
+//! transaction. A command whose answer is lost is `unreachable` when
+//! Jadpo's definitions mark it safe to repeat, so whatever retries an
 //! unavailable call sends it again, and `outcome_unknown` otherwise.
 //! Reads are never logged.
+//!
+//! One that isn't safe to repeat, a toggle or a step, is an unkeyed change
+//! to whatever runs it (area 16, "Parked, never sent again blindly"): it is
+//! logged on the invocation as one ([`Sending`]), and a delivery running it
+//! is marked `sending` first, so a run cut off, a store lost before the
+//! outcome is written, a worker that dies and an action run again after a
+//! concurrent change each stop for an operator rather than act twice. An
+//! entry nothing wrote an outcome of is given one by the server holding the
+//! fabric ([`settle`]).
 //!
 //! The values sent and read are Jadpo's own, turned into Matter's by the
 //! cluster's definitions ([`encode`], [`decode`]): a setpoint is a
@@ -22,18 +33,24 @@ use std::collections::HashMap;
 
 use jadpo_std::RuleKey;
 use jadpo_std::matter::{self, Answered, Ask, CallKind, Element, MatterCall, data as model};
+use jadpo_std::subscriber::Repeat;
 use jadpo_value::{Decimal, Quantity, Value};
 use serde_json::Value as Json;
 
-use crate::devices::{Held, held, int, json_text, uuid};
+use super::reports::in_transaction;
+use crate::devices::{Emitted, Held, held, int, json_text, uuid};
 use crate::{Ctx, Executor, Failure, SqlType, SqlValue, StoreError};
 
 /// The command log's entry, written before the command goes out.
 pub(crate) const LOG_SENDING: &str = "INSERT INTO \"jadpo_matter_log\" (\"id\", \"fabric_id\", \"device_id\", \"node_id\", \"endpoint\", \"cluster\", \"command\", \"fields\", \"principal\", \"trace\", \"action\", \"request_id\", \"outcome\", \"sent_at\", \"answered_at\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)";
 
-/// How it ended, once it did.
-pub(crate) const LOG_OUTCOME: &str =
-    "UPDATE \"jadpo_matter_log\" SET \"outcome\" = $2, \"answered_at\" = $3 WHERE \"id\" = $1";
+/// How it ended, once it did, written once.
+pub(crate) const LOG_OUTCOME: &str = "UPDATE \"jadpo_matter_log\" SET \"outcome\" = $2, \"answered_at\" = $3 WHERE \"id\" = $1 AND \"outcome\" = 'sending'";
+
+/// Entries sent from `$2` to before `$3` that nothing wrote an outcome of,
+/// oldest first, locked: one whose outcome is being written now is that
+/// writer's.
+pub(crate) const OVERDUE: &str = "SELECT \"id\", \"device_id\", \"node_id\", \"endpoint\", \"cluster\", \"command\", \"fields\", \"principal\", \"action\", \"request_id\", \"sent_at\" FROM \"jadpo_matter_log\" WHERE \"fabric_id\" = $1 AND \"sent_at\" >= $2 AND \"sent_at\" < $3 AND \"outcome\" = 'sending' ORDER BY \"sent_at\", \"id\" LIMIT 100 FOR UPDATE SKIP LOCKED";
 
 /// The device a call names, by its id: its node id and record.
 pub(crate) const DEVICE: &str = "SELECT \"node_id\", \"record\", \"certificate\" IS NULL FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired'";
@@ -78,10 +95,26 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
     let Some((device, number)) = args.first().and_then(endpoint) else {
         return Ended::Defect("a Matter call whose endpoint doesn't read".into());
     };
+    // A command to a record's endpoint updates the record, for policy
+    // (area 9): checked before anything about the device is.
+    if call.changes() && (call.subject.is_some() || site.gate.is_some()) {
+        match permitted(ctx, site.gate.as_ref(), args.last()).await {
+            Ok(true) => {}
+            Ok(false) => return Ended::Failed(Box::new(crate::not_permitted())),
+            Err(error) => return Ended::Store(error),
+        }
+    }
     let host = ctx.host();
     let Some(held) = held(executor, host, &site.connection) else {
-        // No fabric held here, as `jadpo dev`'s stand-in: no device on it.
-        return Ended::Broke(RuleKey::DeviceGone);
+        return Ended::Broke(
+            match crate::devices::known(executor, host, &site.connection) {
+                // Another server has just taken the fabric: its devices
+                // answer it, and this one no more.
+                Some(_) => RuleKey::Unreachable,
+                // `jadpo dev`'s stand-in has no device on it.
+                None => RuleKey::DeviceGone,
+            },
+        );
     };
     let Found {
         node,
@@ -97,21 +130,6 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
     if !has_cluster(&record, number, cluster.snake) {
         return Ended::Broke(RuleKey::Unsupported);
     }
-    // A command to a record's endpoint updates the record, for policy
-    // (area 9): checked before it is sent.
-    if call.changes()
-        && let Some((store, gated)) = &site.gate
-        && let Some(Value::Record(subject)) = args.last()
-    {
-        let Some(id) = subject.get("id").and_then(uuid) else {
-            return Ended::Defect("a command's record with no id".into());
-        };
-        match permitted(ctx, store, gated, id).await {
-            Ok(true) => {}
-            Ok(false) => return Ended::Failed(Box::new(crate::not_permitted())),
-            Err(error) => return Ended::Store(error),
-        }
-    }
     let given = given(call, args);
     let ask = match asked(call, cluster, number, &given) {
         Ok(ask) => ask,
@@ -120,41 +138,46 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
         Err(Unsendable::Value) => return Ended::Broke(RuleKey::Refused),
         Err(Unsendable::Defect(what)) => return Ended::Defect(what),
     };
-    let now = ctx.now();
-    let entry = if call.changes() {
-        let entry = Entry::of(ctx, executor, &held, &device, node, number, call, &given);
-        // Past the device's rate limit: kept, and never sent.
-        if !admitted(&held, &device, now) {
-            let kept = entry
-                .keep(ctx, &held.store, matter::OUTCOME_RATE_LIMITED, now)
-                .await;
-            if let Err(error) = kept {
-                return Ended::Store(error);
-            }
-            recorded(ctx, executor, &held, &entry, matter::OUTCOME_RATE_LIMITED).await;
-            return Ended::Failed(Box::new(rate_limited()));
-        }
-        if let Err(error) = entry
-            .keep(ctx, &held.store, matter::OUTCOME_SENDING, now)
-            .await
-        {
-            return Ended::Store(error);
-        }
-        Some(entry)
-    } else {
-        None
-    };
     let Some(endpoint) = args.first() else {
         return Ended::Defect("a cluster call with no endpoint".into());
     };
-    let answered = send(ctx, site, &held, (node, simulated), ask, &given, endpoint).await;
-    // What a simulated device changed it reports, as one on the network
-    // would (chunk MT6). A report that couldn't be kept is made again with
-    // its next change.
-    if simulated && call.changes() && matches!(answered, Sent::Answered(Answered::Done)) {
-        let only = Some((number, cluster.id));
-        let _ = super::reports::simulated(ctx, executor, &held, (node, &record), only).await;
+    if !call.changes() {
+        return ended(
+            call,
+            cluster,
+            send(ctx, site, &held, (node, simulated), ask, &given, endpoint).await,
+        );
     }
+    let sending = Sending::of(site);
+    // A batch item started before may have sent it (area 12, "Items that
+    // make outside calls"), and one started now says so first.
+    if sending.unkeyed() && ctx.unkeyed_in_doubt() {
+        return sending.refused(ctx, crate::outcome_unknown());
+    }
+    let entry = Entry::of(ctx, executor, &held, &device, node, number, call, &given);
+    // Past the device's rate limit: kept, and never sent.
+    if !admitted(ctx, &held, &device) {
+        return match entry
+            .keep(ctx, executor, &held, matter::OUTCOME_RATE_LIMITED)
+            .await
+        {
+            Ok(()) => sending.refused(ctx, rate_limited()),
+            Err(error) => Ended::Store(error),
+        };
+    }
+    if ctx.item_starting().await.is_err()
+        || (sending.unkeyed() && ctx.delivery_sending().await.is_err())
+    {
+        return sending.refused(ctx, crate::unavailable());
+    }
+    if let Err(error) = entry
+        .keep(ctx, executor, &held, matter::OUTCOME_SENDING)
+        .await
+    {
+        return Ended::Store(error);
+    }
+    let out = sending.sent(ctx, simulated || held.controller.simulated());
+    let answered = send(ctx, site, &held, (node, simulated), ask, &given, endpoint).await;
     // A lost answer: a command safe to repeat surely changed nothing it
     // wouldn't change again, so it is `unreachable` and sent again as any
     // call that is (a delivery's retry); another may have acted, and is
@@ -165,7 +188,29 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
         }
         other => other,
     };
-    let outcome = match &answered {
+    out.ended(ctx, &answered);
+    // What a simulated device changed it reports, as one on the network
+    // would (chunk MT6). A report that couldn't be kept is made again with
+    // its next change.
+    if simulated && matches!(answered, Sent::Answered(Answered::Done)) {
+        let only = Some((number, cluster.id));
+        let _ = super::reports::simulated(ctx, executor, &held, (node, &record), only).await;
+    }
+    if let Err(error) = entry.ended(ctx, executor, &held, &outcome(&answered)).await {
+        // The command went out all the same. One that acts again when it
+        // is sent again is never taken for one that didn't.
+        return if ctx.capabilities().may_have_acted(out.place) {
+            Ended::Failed(Box::new(crate::outcome_unknown()))
+        } else {
+            Ended::Store(error)
+        };
+    }
+    ended(call, cluster, answered)
+}
+
+/// How a command's entry in the log ends.
+fn outcome(answered: &Sent) -> String {
+    match answered {
         Sent::Answered(Answered::Done | Answered::Attributes(_)) | Sent::Read(_) => {
             matter::OUTCOME_DONE.to_string()
         }
@@ -176,31 +221,105 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
         Sent::Broke(RuleKey::Unsupported) => "unsupported".to_string(),
         Sent::Broke(RuleKey::Refused) => "refused".to_string(),
         Sent::Broke(_) => matter::OUTCOME_UNREACHABLE.to_string(),
-    };
-    if let Some(entry) = &entry {
-        let at = ctx.now();
-        if let Err(error) = entry.ended(ctx, &held.store, &outcome, at).await {
-            return Ended::Store(error);
-        }
-        recorded(ctx, executor, &held, entry, &outcome).await;
     }
+}
+
+/// What the call gives, as `answered`.
+fn ended(call: &matter::ClusterCall, cluster: &model::Cluster, answered: Sent) -> Ended {
     match answered {
         Sent::Read(value) => Ended::Value(value),
         Sent::Answered(Answered::Done) => Ended::Value(Value::Unit),
         Sent::Answered(Answered::Attributes(attributes)) => match state(cluster, &attributes) {
             Some(state) => Ended::Value(state),
-            None => Ended::Defect(format!(
-                "`{}`'s attributes as the device sent them don't read",
-                call.operation()
-            )),
+            // An answer the specification doesn't allow says nothing.
+            None => Ended::Broke(RuleKey::Refused),
         },
         Sent::Answered(Answered::Status(code)) if matter::UNSUPPORTED_STATUSES.contains(&code) => {
             Ended::Broke(RuleKey::Unsupported)
         }
         Sent::Answered(Answered::Status(_)) => Ended::Broke(RuleKey::Refused),
+        // A read whose answer is lost changed nothing.
+        Sent::Answered(Answered::Lost) if !call.changes() => Ended::Broke(RuleKey::Unreachable),
         Sent::Answered(Answered::Unreachable) => Ended::Broke(RuleKey::Unreachable),
         Sent::Answered(Answered::Lost) => Ended::Failed(Box::new(crate::outcome_unknown())),
         Sent::Broke(rule) => Ended::Broke(rule),
+    }
+}
+
+/// A command or write as the invocation logs what it sends outside (area
+/// 16, "Logged without its values"), which is what says whether a run that
+/// sent it may be run again.
+struct Sending(crate::capability::Call);
+
+/// One that went out: its place in that log, and when.
+struct Out {
+    place: usize,
+    began: Option<u64>,
+}
+
+impl Sending {
+    fn of(site: &MatterCall) -> Sending {
+        Sending(crate::capability::Call::new(
+            site.connection.clone(),
+            site.call.operation(),
+            Value::None,
+            if site.call.repeatable() {
+                Repeat::Safe
+            } else {
+                Repeat::Unkeyed
+            },
+        ))
+    }
+
+    /// Whether sending it again could act again.
+    fn unkeyed(&self) -> bool {
+        self.0.repeat == Repeat::Unkeyed
+    }
+
+    /// Never sent, for `failure`.
+    fn refused(&self, ctx: &mut Ctx<'_>, failure: Failure) -> Ended {
+        let now = ctx.now();
+        ctx.capabilities_mut().refused(&self.0, now);
+        Ended::Failed(Box::new(failure))
+    }
+
+    /// On its way out, to a simulated device or one on the network.
+    fn sent(&self, ctx: &mut Ctx<'_>, simulated: bool) -> Out {
+        use crate::capability::Source;
+        let now = ctx.now();
+        let began = ctx.host().monotonic_ms();
+        let source = if simulated {
+            Source::Fake
+        } else {
+            Source::Live
+        };
+        Out {
+            place: ctx.capabilities_mut().sent(&self.0, source, now),
+            began,
+        }
+    }
+}
+
+impl Out {
+    fn ended(&self, ctx: &mut Ctx<'_>, answered: &Sent) {
+        use crate::capability::Ended as Logged;
+        let took = self.began.and_then(|began| {
+            let now = ctx.host().monotonic_ms()?;
+            Some(now.saturating_sub(began))
+        });
+        let ended = match answered {
+            Sent::Answered(Answered::Done | Answered::Attributes(_)) | Sent::Read(_) => {
+                Logged::Answered
+            }
+            Sent::Answered(Answered::Unreachable) | Sent::Broke(RuleKey::Unreachable) => {
+                Logged::Unavailable
+            }
+            Sent::Answered(Answered::Lost) => Logged::Unknown,
+            Sent::Answered(Answered::Status(_)) | Sent::Broke(_) => {
+                Logged::Failed(outcome(answered))
+            }
+        };
+        ctx.capabilities_mut().settled(self.place, ended, took);
     }
 }
 
@@ -274,13 +393,26 @@ fn has_cluster(record: &Json, number: u16, snake: &str) -> bool {
     })
 }
 
-/// Whether the caller may update the record `id`, as `gated` decides.
+/// Whether the caller may update `record`, the one the endpoint was read
+/// from, as `gate` decides. With no gate, or no record to ask it of, nobody
+/// may: only a call a test makes without a caller goes unasked.
 async fn permitted(
     ctx: &mut Ctx<'_>,
-    store: &str,
-    gated: &jadpo_std::policy::Gated,
-    id: [u8; 16],
+    gate: Option<&(String, jadpo_std::policy::Gated)>,
+    record: Option<&Value>,
 ) -> Result<bool, StoreError> {
+    if ctx.unpoliced() {
+        return Ok(true);
+    }
+    let Some((store, gated)) = gate else {
+        return Ok(false);
+    };
+    let Some(Value::Record(record)) = record else {
+        return Ok(false);
+    };
+    let Some(id) = record.get("id").and_then(uuid) else {
+        return Ok(false);
+    };
     let Some((sql, params)) =
         crate::http::identity::policed(ctx, "SELECT 1", Some(gated), vec![SqlValue::Uuid(id)])
     else {
@@ -440,9 +572,9 @@ async fn faked(
         operation: call.operation(),
         input,
         repeat: if call.repeatable() {
-            jadpo_std::subscriber::Repeat::Safe
+            Repeat::Safe
         } else {
-            jadpo_std::subscriber::Repeat::Unkeyed
+            Repeat::Unkeyed
         },
         request: None,
         step: None,
@@ -523,18 +655,25 @@ fn request_value(
 
 // --- the rate limit -----------------------------------------------------------
 
-/// Whether the device takes another command at `now` under the
-/// connection's `rate_limit:`, counted by its controller, or for the whole
-/// process by fabric.
-fn admitted(held: &Held<'_>, device: &[u8; 16], now: i64) -> bool {
+/// Whether the device takes another command now under the connection's
+/// `rate_limit:`, counted by its controller, or for the whole process by
+/// fabric. Counted on the host's clock that never goes back, not the
+/// invocation's, which stands still while a request runs; a test's fabric
+/// counts on the test's own.
+fn admitted(ctx: &Ctx<'_>, held: &Held<'_>, device: &[u8; 16]) -> bool {
     use std::sync::OnceLock;
     static WINDOWS: OnceLock<
         std::sync::Mutex<HashMap<String, std::sync::Arc<crate::fabric::Window>>>,
     > = OnceLock::new();
     let limit = held.plan.rate_limit;
     if let Some(window) = held.controller.window() {
-        return window.take(device, now, limit);
+        return window.take(device, ctx.now(), limit);
     }
+    let now = ctx
+        .host()
+        .monotonic_ms()
+        .and_then(|now| i64::try_from(now).ok())
+        .unwrap_or_else(|| crate::steps::wall(ctx));
     let window = {
         let mut windows = match WINDOWS.get_or_init(Default::default).lock() {
             Ok(windows) => windows,
@@ -563,7 +702,7 @@ struct Entry {
     device: [u8; 16],
     node: i64,
     endpoint: u16,
-    cluster: &'static str,
+    cluster: String,
     command: String,
     fields: Option<String>,
     principal: String,
@@ -603,7 +742,9 @@ impl Entry {
             device: *device,
             node,
             endpoint,
-            cluster: call.model().map_or("", |cluster| cluster.snake),
+            cluster: call
+                .model()
+                .map_or_else(String::new, |cluster| cluster.snake.to_string()),
             command,
             fields,
             principal: ctx.caller().map_or_else(
@@ -613,92 +754,112 @@ impl Entry {
             trace: ctx.trace().map(|trace| hex(&trace.trace_id)),
             action: action_name(ctx, executor),
             request_id: ctx.request_id().map(str::to_string),
-            sent_at: ctx.now(),
+            sent_at: crate::steps::wall(ctx),
         }
     }
 
-    /// Writes the entry as `outcome`, before it is sent.
+    /// Writes the entry as `outcome`: `sending` before it is sent, or how
+    /// it ended when it never is, with its event.
     async fn keep(
         &self,
-        ctx: &Ctx<'_>,
-        store: &str,
+        ctx: &mut Ctx<'_>,
+        executor: &dyn Executor,
+        held: &Held<'_>,
         outcome: &str,
-        now: i64,
     ) -> Result<(), StoreError> {
-        let Some(database) = ctx.host().database(store) else {
-            return Err(StoreError::Unavailable);
-        };
         let text = |value: &Option<String>| {
             value
                 .clone()
                 .map_or(SqlValue::Null(SqlType::Text), SqlValue::Text)
         };
-        let answered = if outcome == matter::OUTCOME_SENDING {
-            SqlValue::Null(SqlType::Timestamp)
+        let (answered, event) = if outcome == matter::OUTCOME_SENDING {
+            (SqlValue::Null(SqlType::Timestamp), None)
         } else {
-            crate::outbox::micros(now)
-        };
-        let mut transaction = database.begin().await?;
-        let written = transaction
-            .execute(
-                LOG_SENDING,
-                &[
-                    SqlValue::Uuid(self.id),
-                    SqlValue::Text(self.fabric_id.clone()),
-                    SqlValue::Uuid(self.device),
-                    SqlValue::Int8(self.node),
-                    SqlValue::Int4(i32::from(self.endpoint)),
-                    SqlValue::Text(self.cluster.to_string()),
-                    SqlValue::Text(self.command.clone()),
-                    text(&self.fields),
-                    SqlValue::Text(self.principal.clone()),
-                    text(&self.trace),
-                    text(&self.action),
-                    text(&self.request_id),
-                    SqlValue::Text(outcome.to_string()),
-                    crate::outbox::micros(self.sent_at),
-                    answered,
-                ],
+            (
+                crate::outbox::micros(self.sent_at),
+                self.recorded(executor, held, outcome),
             )
-            .await;
-        match written {
-            Ok(_) => transaction.commit().await,
-            Err(error) => {
-                let _ = transaction.rollback().await;
-                Err(error)
-            }
-        }
+        };
+        let params = [
+            SqlValue::Uuid(self.id),
+            SqlValue::Text(self.fabric_id.clone()),
+            SqlValue::Uuid(self.device),
+            SqlValue::Int8(self.node),
+            SqlValue::Int4(i32::from(self.endpoint)),
+            SqlValue::Text(self.cluster.clone()),
+            SqlValue::Text(self.command.clone()),
+            text(&self.fields),
+            SqlValue::Text(self.principal.clone()),
+            text(&self.trace),
+            text(&self.action),
+            text(&self.request_id),
+            SqlValue::Text(outcome.to_string()),
+            crate::outbox::micros(self.sent_at),
+            answered,
+        ];
+        in_transaction(ctx, &held.store, async |ctx, transaction| {
+            transaction.execute(LOG_SENDING, &params).await?;
+            crate::devices::seal(ctx, &held.store, transaction, event.into_iter().collect()).await
+        })
+        .await
     }
 
-    /// Writes how it ended.
+    /// Writes how it ended, with its event, unless something wrote it
+    /// before.
     async fn ended(
         &self,
-        ctx: &Ctx<'_>,
-        store: &str,
+        ctx: &mut Ctx<'_>,
+        executor: &dyn Executor,
+        held: &Held<'_>,
         outcome: &str,
-        now: i64,
     ) -> Result<(), StoreError> {
-        let Some(database) = ctx.host().database(store) else {
-            return Err(StoreError::Unavailable);
-        };
-        let mut transaction = database.begin().await?;
-        let written = transaction
-            .execute(
-                LOG_OUTCOME,
-                &[
-                    SqlValue::Uuid(self.id),
-                    SqlValue::Text(outcome.to_string()),
-                    crate::outbox::micros(now),
-                ],
-            )
-            .await;
-        match written {
-            Ok(_) => transaction.commit().await,
-            Err(error) => {
-                let _ = transaction.rollback().await;
-                Err(error)
+        let params = [
+            SqlValue::Uuid(self.id),
+            SqlValue::Text(outcome.to_string()),
+            crate::outbox::micros(crate::steps::wall(ctx)),
+        ];
+        let event = self.recorded(executor, held, outcome);
+        in_transaction(ctx, &held.store, async |ctx, transaction| {
+            if transaction.execute(LOG_OUTCOME, &params).await? == 0 {
+                return Ok(());
             }
-        }
+            crate::devices::seal(ctx, &held.store, transaction, event.into_iter().collect()).await
+        })
+        .await
+    }
+
+    /// The entry of a row [`OVERDUE`] reads.
+    fn read(fabric_id: &str, row: &crate::Row) -> Option<Entry> {
+        let text = |at: usize| crate::devices::text(row.get(at));
+        let (Some(SqlValue::Uuid(id)), Some(SqlValue::Uuid(device))) = (row.first(), row.get(1))
+        else {
+            return None;
+        };
+        Some(Entry {
+            id: *id,
+            fabric_id: fabric_id.to_string(),
+            device: *device,
+            node: int(row.get(2))?,
+            endpoint: u16::try_from(int(row.get(3))?).ok()?,
+            cluster: text(4)?,
+            command: text(5)?,
+            fields: text(6),
+            principal: text(7)?,
+            trace: None,
+            action: text(8),
+            request_id: text(9),
+            sent_at: match row.get(10) {
+                Some(SqlValue::Timestamp(micros)) => micros.div_euclid(1000),
+                _ => return None,
+            },
+        })
+    }
+
+    /// The entry, ended as `outcome`, as `Matter.CommandRecorded`, when
+    /// something hears it.
+    fn recorded(&self, executor: &dyn Executor, held: &Held<'_>, outcome: &str) -> Option<Emitted> {
+        let key = held.plan.events.recorded.as_ref();
+        crate::devices::emitted(executor, key, &self.json(outcome))
     }
 
     /// The entry as `Matter.CommandRecorded`'s JSON.
@@ -719,17 +880,63 @@ impl Entry {
     }
 }
 
-/// Emits the entry as `Matter.CommandRecorded`, when something hears it.
-async fn recorded(
+/// How many times [`settle`] reads a batch before it leaves the rest for
+/// the next check.
+const SETTLE_BATCHES: usize = 20;
+
+/// Writes `outcome_unknown`, with its event, for each entry sent from
+/// `from` that still says `sending` once whatever sent it is surely gone
+/// ([`matter::SENDING_MAX_MS`]): its request was cut off, its server
+/// stopped, or the store was gone as it ended (area 11, "Every command is
+/// kept"). Gives from when to look next time.
+pub(crate) async fn settle(
     ctx: &mut Ctx<'_>,
     executor: &dyn Executor,
     held: &Held<'_>,
-    entry: &Entry,
-    outcome: &str,
-) {
-    let key = held.plan.events.recorded.as_ref();
-    let event = crate::devices::emitted(executor, key, &entry.json(outcome));
-    crate::devices::publish(ctx, &held.store, event).await;
+    from: i64,
+) -> i64 {
+    let now = crate::steps::wall(ctx);
+    let gone = i64::try_from(matter::SENDING_MAX_MS).unwrap_or(i64::MAX);
+    let before = now.saturating_sub(gone);
+    let params = [
+        SqlValue::Text(held.fabric_id.clone()),
+        crate::outbox::micros(from),
+        crate::outbox::micros(before),
+    ];
+    for _ in 0..SETTLE_BATCHES {
+        let settled = in_transaction(ctx, &held.store, async |ctx, transaction| {
+            let rows = transaction.query(OVERDUE, &params).await?;
+            let mut events = Vec::new();
+            for row in &rows {
+                let Some(id @ SqlValue::Uuid(_)) = row.first() else {
+                    continue;
+                };
+                let params = [
+                    id.clone(),
+                    SqlValue::Text(matter::OUTCOME_UNKNOWN.to_string()),
+                    crate::outbox::micros(now),
+                ];
+                transaction.execute(LOG_OUTCOME, &params).await?;
+                events.extend(
+                    Entry::read(&held.fabric_id, row)
+                        .and_then(|entry| entry.recorded(executor, held, matter::OUTCOME_UNKNOWN)),
+                );
+            }
+            crate::devices::seal(ctx, &held.store, transaction, events).await?;
+            Ok(rows.len())
+        })
+        .await;
+        match settled {
+            Ok(0) => {
+                // An entry is in the store a moment after the time it says
+                // it was sent.
+                return from.max(before.saturating_sub(gone));
+            }
+            Ok(_) => {}
+            Err(_) => return from,
+        }
+    }
+    from
 }
 
 /// The action running, by its domain and name: `lighting.switch_lamp`.
@@ -817,11 +1024,13 @@ pub fn encode(
     }
     match (of, value) {
         (model::Value::Bool, Value::Bool(flag)) => Some(Element::Bool(*flag)),
-        (model::Value::Int { min, .. }, Value::Int(number)) => {
-            Some(int_element(i128::from(*number), *min))
+        (model::Value::Int { min, max }, Value::Int(number)) => {
+            let raw = i128::from(*number);
+            (raw >= *min && raw <= *max).then(|| int_element(raw, *min))
         }
         (model::Value::EndpointNumber, Value::Int(number)) => {
-            Some(Element::Unsigned(u64::try_from(*number).ok()?))
+            let raw = u64::try_from(*number).ok()?;
+            (raw <= ENDPOINT_MAX).then_some(Element::Unsigned(raw))
         }
         (model::Value::Unit { unit, min, max }, value) => {
             let typed = match value {
@@ -906,8 +1115,13 @@ pub fn encode(
                 };
                 if &*variant.name == "other" {
                     match variant.get("value") {
+                        // A bit is named by its value, as a report names it.
                         Some(Value::Int(bit)) => {
-                            map |= 1u64.checked_shl(u32::try_from(*bit).ok()?)?
+                            let mask = u64::try_from(*bit).ok()?;
+                            if !mask.is_power_of_two() {
+                                return None;
+                            }
+                            map |= mask;
                         }
                         _ => return None,
                     }
@@ -930,40 +1144,73 @@ fn int_element(raw: i128, min: i128) -> Element {
     }
 }
 
+/// The greatest number an endpoint has.
+const ENDPOINT_MAX: u64 = 65_534;
+
 /// `element`, of the specification's `of`, as a Jadpo value; `None` when
-/// it isn't one.
-pub fn decode(element: &Element, of: &model::Value, cluster: &model::Cluster) -> Option<Value> {
+/// it isn't one: of another kind, outside the bounds the specification
+/// gives, or text holding a NUL, which no store keeps. Whatever this reads,
+/// the type the app sees takes.
+pub fn decode(
+    element: &Element,
+    of: &model::Value,
+    nullable: bool,
+    cluster: &model::Cluster,
+) -> Option<Value> {
     if matches!(element, Element::Null) {
-        return Some(Value::None);
+        // Null has a meaning of its own for some enums, `previous`.
+        if let model::Value::Data(name) = of {
+            let data = cluster.data_type(name)?;
+            if let (model::DataKind::Enum { values, .. }, Some(variant)) =
+                (&data.kind, data.kind.decode_enum(model::Raw::Null))
+            {
+                return Some(enum_value(
+                    &type_name(name),
+                    values.iter().map(|(_, name)| *name),
+                    variant,
+                ));
+            }
+        }
+        return nullable.then_some(Value::None);
     }
     let raw = || match element {
         Element::Signed(number) => Some(i128::from(*number)),
         Element::Unsigned(number) => Some(i128::from(*number)),
         _ => None,
     };
+    let within = |min: i128, max: i128| raw().filter(|raw| (min..=max).contains(raw));
     match of {
         model::Value::Bool => match element {
             Element::Bool(flag) => Some(Value::Bool(*flag)),
             _ => None,
         },
-        model::Value::Int { .. } | model::Value::EndpointNumber => {
-            Some(Value::Int(i64::try_from(raw()?).ok()?))
+        model::Value::Int { min, max } => {
+            Some(Value::Int(i64::try_from(within(*min, *max)?).ok()?))
         }
-        model::Value::Unit { unit, .. } => typed(unit.decode(raw()?)?),
-        model::Value::Text { .. } => match element {
-            Element::Text(text) => Some(Value::text(text)),
+        model::Value::EndpointNumber => Some(Value::Int(
+            i64::try_from(within(0, i128::from(ENDPOINT_MAX))?).ok()?,
+        )),
+        model::Value::Unit { unit, min, max } => typed(unit.decode(within(*min, *max)?)?),
+        model::Value::Text { max } => match element {
+            Element::Text(text)
+                if !text.contains('\0') && text.chars().take(past(*max)).count() < past(*max) =>
+            {
+                Some(Value::text(text))
+            }
             _ => None,
         },
-        model::Value::Bytes { .. } => match element {
-            Element::Bytes(bytes) => Some(Value::Bytes(std::rc::Rc::from(bytes.as_slice()))),
+        model::Value::Bytes { max } => match element {
+            Element::Bytes(bytes) if bytes.len() < past(*max) => {
+                Some(Value::Bytes(std::rc::Rc::from(bytes.as_slice())))
+            }
             _ => None,
         },
-        model::Value::Named { of, .. } => decode(element, of, cluster),
+        model::Value::Named { of, .. } => decode(element, of, nullable, cluster),
         model::Value::List(of) => match element {
             Element::List(items) => Some(Value::List(std::rc::Rc::from(
                 items
                     .iter()
-                    .map(|item| decode(item, of, cluster))
+                    .map(|item| decode(item, of, false, cluster))
                     .collect::<Option<Vec<_>>>()?,
             ))),
             _ => None,
@@ -991,7 +1238,12 @@ pub fn decode(element: &Element, of: &model::Value, cluster: &model::Cluster) ->
                             .find(|(tag, _)| u32::from(*tag) == field.id)
                             .map(|(_, value)| value);
                         let value = match found {
-                            Some(value) => decode(value, &field.value, cluster)?,
+                            Some(value) => decode(
+                                value,
+                                &field.value,
+                                field.nullable || field.optional,
+                                cluster,
+                            )?,
                             None if field.optional || field.nullable => Value::None,
                             None => return None,
                         };
@@ -1018,6 +1270,55 @@ pub fn decode(element: &Element, of: &model::Value, cluster: &model::Cluster) ->
             ))
         }
     }
+}
+
+/// One more than a value's greatest length.
+fn past(max: u32) -> usize {
+    usize::try_from(max).unwrap_or(usize::MAX).saturating_add(1)
+}
+
+/// What [`decode`] reads of `element`, a value it read: a struct's fields
+/// the specification names, each once, so that what is kept reads as it
+/// was.
+pub(crate) fn known(element: &Element, of: &model::Value, cluster: &model::Cluster) -> Element {
+    match (of, element) {
+        (model::Value::Named { of, .. }, element) => known(element, of, cluster),
+        (model::Value::List(of), Element::List(items)) => {
+            Element::List(items.iter().map(|item| known(item, of, cluster)).collect())
+        }
+        (model::Value::Data(name), Element::Struct(given)) => {
+            let Some(model::DataKind::Struct { fields }) =
+                cluster.data_type(name).map(|data| &data.kind)
+            else {
+                return element.clone();
+            };
+            Element::Struct(
+                fields
+                    .iter()
+                    .filter_map(|field| {
+                        let (tag, value) =
+                            given.iter().find(|(tag, _)| u32::from(*tag) == field.id)?;
+                        Some((*tag, known(value, &field.value, cluster)))
+                    })
+                    .collect(),
+            )
+        }
+        _ => element.clone(),
+    }
+}
+
+/// `attribute` as a device sent it, read.
+pub(crate) fn read(
+    element: &Element,
+    attribute: &model::Attribute,
+    cluster: &model::Cluster,
+) -> Option<Value> {
+    decode(
+        element,
+        &attribute.value,
+        attribute.nullable || attribute.optional,
+        cluster,
+    )
 }
 
 /// An enum's variant, among the variants `names` gives in order and
@@ -1074,8 +1375,10 @@ fn typed(typed: model::Typed) -> Option<Value> {
 }
 
 /// A read's attributes as the cluster's `State`, each field in the order
-/// the type declares them: one the device didn't send `none`, or its
-/// default for one every endpoint has.
+/// the type declares them: one the device didn't send, or sent as the
+/// specification doesn't allow, `none` or its default. `None` when that is
+/// one every endpoint has and gives a value for, whose default would say
+/// what the device didn't.
 pub fn state(cluster: &model::Cluster, attributes: &[(u32, Element)]) -> Option<Value> {
     let mut fields = Vec::new();
     for attribute in cluster.attributes {
@@ -1083,9 +1386,10 @@ pub fn state(cluster: &model::Cluster, attributes: &[(u32, Element)]) -> Option<
             .iter()
             .find(|(id, _)| *id == attribute.id)
             .map(|(_, element)| element);
-        let value = match sent.and_then(|element| decode(element, &attribute.value, cluster)) {
-            Some(value) => value,
-            None => default_of(cluster, attribute)?,
+        let value = match sent.map(|element| read(element, attribute, cluster)) {
+            Some(Some(value)) => value,
+            Some(None) if !attribute.optional && !attribute.nullable => return None,
+            Some(None) | None => default_of(cluster, attribute)?,
         };
         fields.push((std::rc::Rc::from(attribute.name), value));
     }
@@ -1124,7 +1428,10 @@ pub(crate) fn default_element(
     attribute: &model::Attribute,
 ) -> Option<Element> {
     let value = default_of(cluster, attribute)?;
-    if matches!(value, Value::None) && !attribute.nullable {
+    // An optional one with nothing said of it isn't there, whatever its
+    // null means.
+    let null = attribute.nullable && (!attribute.optional || attribute.default.is_some());
+    if matches!(value, Value::None) && !null {
         return None;
     }
     encode(&value, &attribute.value, attribute.nullable, cluster)
@@ -1136,7 +1443,7 @@ fn raw_value(cluster: &model::Cluster, of: &model::Value, raw: i128) -> Option<V
     } else {
         Element::Unsigned(u64::try_from(raw).ok()?)
     };
-    decode(&element, of, cluster)
+    decode(&element, of, false, cluster)
 }
 
 /// The least value of `of`: `false`, its minimum, empty text or list, an
@@ -1181,9 +1488,14 @@ fn least(cluster: &model::Cluster, of: &model::Value) -> Option<Value> {
 
 /// Deletes the command log's entries older than the connection's `audit:
 /// { retention: }`, a year when it doesn't say (area 11, "Every command is
-/// kept"), a thousand at a time on each tick: every instance's deletion,
-/// as the channel messages' is.
-pub(crate) const SWEEP: &str = "DELETE FROM \"jadpo_matter_log\" WHERE \"id\" IN (SELECT \"id\" FROM \"jadpo_matter_log\" WHERE \"sent_at\" < $1 ORDER BY \"sent_at\" LIMIT 1000)";
+/// kept"), a thousand at a time: every instance's deletion, as the channel
+/// messages' is.
+pub(crate) const SWEEP: &str = "DELETE FROM \"jadpo_matter_log\" WHERE \"id\" IN (SELECT \"id\" FROM \"jadpo_matter_log\" WHERE \"sent_at\" < $1 ORDER BY \"sent_at\" LIMIT 1000) RETURNING 1";
+
+/// How many thousands of entries a tick deletes, so a log that took more in
+/// a day than one batch a tick deletes doesn't fall behind, and a tick
+/// still ends.
+const SWEEP_BATCHES: usize = 50;
 
 /// Sweeps the command log of the app's Matter connection, if it has one.
 pub(crate) async fn sweep(
@@ -1213,13 +1525,17 @@ pub(crate) async fn sweep(
         })
         .unwrap_or(jadpo_std::matter::LOG_RETENTION_MS);
     let before = now.saturating_sub(kept);
-    match database
-        .query_once(SWEEP, &[crate::outbox::micros(before)])
-        .await
-    {
-        Ok(_) => Vec::new(),
-        Err(error) => vec![(store, error)],
+    for _ in 0..SWEEP_BATCHES {
+        match database
+            .query_once(SWEEP, &[crate::outbox::micros(before)])
+            .await
+        {
+            Ok(deleted) if deleted.is_empty() => break,
+            Ok(_) => {}
+            Err(error) => return vec![(store, error)],
+        }
     }
+    Vec::new()
 }
 #[cfg(test)]
 mod tests {
@@ -1234,6 +1550,31 @@ mod tests {
             .iter()
             .find(|cluster| cluster.name == name)
             .expect("a cluster Jadpo knows")
+    }
+
+    /// A record's command goes nowhere when the plan gives no statement to
+    /// ask, or the call no record to ask it of (area 9, "Commands to a
+    /// Matter device"): it is refused, never let through.
+    #[test]
+    fn a_command_with_nothing_to_ask_is_refused() {
+        let gate = (
+            "main".to_string(),
+            jadpo_std::policy::Gated {
+                sql: "SELECT 1".into(),
+                extra: Vec::new(),
+            },
+        );
+        let places = crate::Places::new();
+        let host = crate::MemoryHost::new();
+        let asked = |gate: Option<&(String, jadpo_std::policy::Gated)>, record: Option<&Value>| {
+            let mut ctx = Ctx::new(&places, &host, crate::Env::default());
+            crate::executor::block_on(permitted(&mut ctx, gate, record))
+                .expect("nothing waits")
+                .expect("no store is asked")
+        };
+        assert!(!asked(None, Some(&Value::Unit)));
+        assert!(!asked(Some(&gate), None));
+        assert!(!asked(Some(&gate), Some(&Value::Unit)));
     }
 
     #[test]
@@ -1254,7 +1595,7 @@ mod tests {
             Some(Element::Signed(2100))
         );
         assert_eq!(
-            decode(&Element::Signed(2100), &attribute.value, thermostat),
+            decode(&Element::Signed(2100), &attribute.value, false, thermostat),
             Some(value)
         );
     }
@@ -1268,7 +1609,7 @@ mod tests {
             .find(|attribute| attribute.name == "bat_percent_remaining")
             .expect("the battery");
         assert_eq!(
-            decode(&Element::Unsigned(160), &attribute.value, power),
+            decode(&Element::Unsigned(160), &attribute.value, true, power),
             Some(Value::Percentage(Decimal::new(800, 3)))
         );
     }
@@ -1303,6 +1644,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A bit the specification names, and one it doesn't, `other`, both go
+    /// back to the device as the bit they were.
+    #[test]
+    fn a_set_of_bits_is_sent_as_it_was_read() {
+        let mut others = 0;
+        for cluster in model::model::CLUSTERS {
+            for attribute in cluster.attributes {
+                if !matches!(attribute.value, model::Value::Bits(_)) {
+                    continue;
+                }
+                for bit in 0..8 {
+                    let sent = Element::Unsigned(1 << bit);
+                    let Some(read) = decode(&sent, &attribute.value, false, cluster) else {
+                        continue;
+                    };
+                    others += usize::from(format!("{read:?}").contains("other"));
+                    assert_eq!(
+                        encode(&read, &attribute.value, false, cluster),
+                        Some(sent),
+                        "{}.{}",
+                        cluster.name,
+                        attribute.name
+                    );
+                }
+            }
+        }
+        assert!(others > 0, "no bit was left unnamed");
     }
 
     #[test]

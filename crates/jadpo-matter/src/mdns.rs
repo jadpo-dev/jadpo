@@ -3,23 +3,41 @@
 //! loopback and those a container engine or VPN made.
 //!
 //! - **On a Mac** it is the system's own responder, Bonjour, which holds
-//!   port 5353 (rs-matter's `astro-dnssd`). Bonjour browses every
-//!   interface; with `interface:` an address on another is left out.
-//! - **On Linux** it is rs-matter's own responder and querier on one
-//!   interface, on port 5353 beside any other mDNS on the machine.
+//!   port 5353 ([`bonjour`]). Bonjour browses every interface; with
+//!   `interface:` an address on another is left out.
+//! - **On Linux** it is rs-matter's own responder and querier, on port
+//!   5353 beside any other mDNS on the machine: one on each interface,
+//!   with a socket of its own, so an address that means something only
+//!   there keeps its interface ([`Mdns::run`], chunk MT8).
+
+#[cfg(target_os = "macos")]
+pub mod bonjour;
 
 use rs_matter::Matter;
 use rs_matter::crypto::Crypto;
 use rs_matter::error::Error;
 use rs_matter::transport::network::Address;
+#[cfg(not(target_os = "macos"))]
+use rs_matter::transport::network::NetworkSend;
 
 /// The names of interfaces a container engine or VPN makes, which Jadpo
 /// leaves out unless `interface:` names one.
-const MADE: [&str; 16] = [
+const MADE: [&str; 27] = [
     "docker",
+    "podman",
+    "nerdctl",
     "br-",
+    "lxc",
+    "lxdbr",
+    "incusbr",
+    "cilium",
+    "kube",
+    "nodelocaldns",
+    "vmnet",
+    "vboxnet",
     "veth",
     "virbr",
+    "vnet",
     "cni",
     "flannel",
     "cali",
@@ -40,8 +58,8 @@ pub fn eligible(name: &str) -> bool {
     !name.starts_with("lo") && !MADE.iter().any(|made| name.starts_with(made))
 }
 
-/// The interface mDNS runs on, and its addresses.
-#[derive(Clone, Debug)]
+/// An interface mDNS runs on, and its addresses.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Interface {
     pub name: String,
     pub index: u32,
@@ -50,6 +68,21 @@ pub struct Interface {
 }
 
 impl Interface {
+    /// mDNS's group in each family it has an address in, IPv4 first.
+    #[cfg(any(not(target_os = "macos"), test))]
+    fn groups(&self) -> Vec<std::net::SocketAddr> {
+        use rs_matter::transport::network::mdns::{
+            MDNS_IPV4_BROADCAST_ADDR, MDNS_IPV6_BROADCAST_ADDR, MDNS_PORT,
+        };
+        let v4 = self
+            .ipv4
+            .map(|_| std::net::SocketAddr::from((MDNS_IPV4_BROADCAST_ADDR, MDNS_PORT)));
+        let v6 = (!self.ipv6.is_empty()).then(|| {
+            std::net::SocketAddrV6::new(MDNS_IPV6_BROADCAST_ADDR, MDNS_PORT, 0, self.index).into()
+        });
+        v4.into_iter().chain(v6).collect()
+    }
+
     /// Whether `addr` is on this interface's networks.
     pub fn holds(&self, addr: &Address) -> bool {
         let Some(addr) = addr.udp() else {
@@ -134,22 +167,19 @@ pub fn interfaces(named: Option<&str>) -> Result<Vec<Interface>, String> {
 pub struct Mdns {
     /// `interface:`'s, when it names one.
     pub only: Option<Interface>,
-    #[cfg(not(target_os = "macos"))]
-    on: Interface,
 }
 
+/// How often the machine's interfaces are read again, so one plugged in,
+/// or given another address, is used from then on.
+#[cfg(not(target_os = "macos"))]
+const READ_AGAIN: std::time::Duration = std::time::Duration::from_secs(15);
+
 impl Mdns {
-    /// mDNS on `interface`, or on the machine's first eligible one.
+    /// mDNS on `interface`, or on each of the machine's eligible ones.
     pub fn open(interface: Option<&str>) -> Result<Mdns, String> {
         let found = interfaces(interface)?;
-        let first = found
-            .into_iter()
-            .next()
-            .ok_or_else(|| "no network interface".to_string())?;
         Ok(Mdns {
-            only: interface.map(|_| first.clone()),
-            #[cfg(not(target_os = "macos"))]
-            on: first,
+            only: interface.and(found.into_iter().next()),
         })
     }
 
@@ -161,31 +191,141 @@ impl Mdns {
 
     #[cfg(target_os = "macos")]
     pub async fn run<C: Crypto>(&self, matter: &Matter<'_>, _crypto: C) -> Result<(), Error> {
-        rs_matter::transport::network::mdns::astro::AstroMdns::new()
-            .run(matter)
-            .await
+        bonjour::run(matter).await
     }
 
+    /// rs-matter's mDNS on each interface, each question asked on all of
+    /// them ([`Asking`]) and each answer taken where it came. It starts
+    /// over when the machine's interfaces change; one that can't be used is
+    /// left out, and it ends when none can.
     #[cfg(not(target_os = "macos"))]
     pub async fn run<C: Crypto>(&self, matter: &Matter<'_>, crypto: C) -> Result<(), Error> {
         use rs_matter::error::ErrorCode;
 
-        let socket = socket(&self.on).map_err(|error| {
-            log::warn!("matter: mDNS on {} can't start: {error}", self.on.name);
-            ErrorCode::StdIoError
-        })?;
         let mut suffix = [0u8; 4];
         let _ = getrandom::fill(&mut suffix);
         let hostname = format!("JADPO{:08X}", u32::from_le_bytes(suffix));
-        respond(&socket, &self.on, &hostname, matter, crypto).await
+        let named = self.only.as_ref().map(|only| only.name.as_str());
+        loop {
+            let found = interfaces(named).map_err(|why| {
+                log::warn!("matter: mDNS can't start: {why}");
+                ErrorCode::StdIoError
+            })?;
+            let open: Vec<Open> = found
+                .iter()
+                .filter_map(|on| match socket(on) {
+                    Ok(socket) => Some(Open {
+                        on: on.clone(),
+                        socket,
+                    }),
+                    Err(error) => {
+                        log::warn!("matter: mDNS on {} can't start: {error}", on.name);
+                        None
+                    }
+                })
+                .collect();
+            let mut running: Vec<_> = (0..open.len())
+                .filter_map(|at| {
+                    let own = open.get(at)?;
+                    let asking = Asking { open: &open, own };
+                    Some(Box::pin(answer(
+                        asking,
+                        &own.socket,
+                        &own.on,
+                        &hostname,
+                        matter,
+                        &crypto,
+                    )))
+                })
+                .collect();
+            if running.is_empty() {
+                return Err(ErrorCode::StdIoError.into());
+            }
+            // Resolves once the last has ended.
+            let mut all = core::pin::pin!(core::future::poll_fn(|cx| {
+                running.retain_mut(|one| one.as_mut().poll(cx).is_pending());
+                match running.len() {
+                    0 => core::task::Poll::Ready(()),
+                    _ => core::task::Poll::Pending,
+                }
+            }));
+            loop {
+                let mut read = core::pin::pin!(async {
+                    async_io::Timer::after(READ_AGAIN).await;
+                });
+                match rs_matter::utils::futures::select(&mut all, &mut read).await {
+                    rs_matter::utils::futures::Either::First(()) => {
+                        return Err(ErrorCode::StdIoError.into());
+                    }
+                    rs_matter::utils::futures::Either::Second(()) => {}
+                }
+                // An interface list that can't be read, or is empty for a
+                // moment, changes nothing yet.
+                if interfaces(named).is_ok_and(|now| now != found) {
+                    break;
+                }
+            }
+        }
     }
+}
+
+/// An interface's mDNS socket.
+#[cfg(not(target_os = "macos"))]
+struct Open {
+    on: Interface,
+    socket: async_io::Async<std::net::UdpSocket>,
+}
+
+/// The way out of one interface's mDNS. rs-matter hands each question to
+/// one responder of the several running, so a question goes out on every
+/// interface; what it says of itself goes out on its own.
+#[cfg(not(target_os = "macos"))]
+struct Asking<'a> {
+    open: &'a [Open],
+    own: &'a Open,
+}
+
+#[cfg(not(target_os = "macos"))]
+impl NetworkSend for Asking<'_> {
+    async fn send_to(&mut self, data: &[u8], addr: Address) -> Result<(), Error> {
+        if !question(data) {
+            return NetworkSend::send_to(&mut &self.own.socket, data, addr).await;
+        }
+        // rs-matter asks once in each family the interface has: the first
+        // time does for all.
+        if addr.udp() != self.own.on.groups().first().copied() {
+            return Ok(());
+        }
+        let mut sent = Err(rs_matter::error::ErrorCode::NoNetworkInterface.into());
+        for open in self.open {
+            for group in open.on.groups() {
+                match NetworkSend::send_to(&mut &open.socket, data, Address::Udp(group)).await {
+                    Ok(()) => sent = Ok(()),
+                    Err(error) => log::info!(
+                        "matter: an mDNS question on {} didn't go: {:?}",
+                        open.on.name,
+                        error.code()
+                    ),
+                }
+            }
+        }
+        sent
+    }
+}
+
+/// Whether an mDNS message asks something, by its header's QR bit.
+#[cfg(any(not(target_os = "macos"), test))]
+fn question(message: &[u8]) -> bool {
+    message.get(2).is_some_and(|flags| flags & 0x80 == 0)
 }
 
 /// The socket rs-matter's own mDNS runs on, on Linux: port 5353 beside any
 /// other mDNS on the machine, in the multicast groups of either family the
-/// interface `on` has, since a machine may have only one. The virtual
-/// devices of the tests open theirs here too, so they meet the controller
-/// on the interface it chose (chunk MT3).
+/// interface `on` has, since a machine may have only one. It sends to the
+/// groups on `on` and hears them from there alone, whatever other sockets
+/// of the machine have joined. The virtual devices of the tests open theirs
+/// here too, so they meet the controller on the interface they chose (chunk
+/// MT3).
 #[cfg(not(target_os = "macos"))]
 pub fn socket(on: &Interface) -> std::io::Result<async_io::Async<std::net::UdpSocket>> {
     use rs_matter::transport::network::mdns::{
@@ -196,6 +336,17 @@ pub fn socket(on: &Interface) -> std::io::Result<async_io::Async<std::net::UdpSo
     let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_reuse_address(true)?;
     socket.set_only_v6(false)?;
+    // Left at the system's default where it refuses: the machine's own
+    // choice of interface, as before there were several.
+    #[cfg(target_os = "linux")]
+    let _ = (
+        socket.set_multicast_all_v4(false),
+        socket.set_multicast_all_v6(false),
+    );
+    if let Some((ipv4, _)) = on.ipv4 {
+        let _ = socket.set_multicast_if_v4(&ipv4);
+    }
+    let _ = socket.set_multicast_if_v6(on.index);
     socket.bind(&MDNS_SOCKET_DEFAULT_BIND_ADDR.into())?;
     let socket = async_io::Async::<std::net::UdpSocket>::new_nonblocking(socket.into())?;
     let v6 = if on.ipv6.is_empty() {
@@ -230,13 +381,26 @@ pub async fn respond<C: Crypto>(
     matter: &Matter<'_>,
     crypto: C,
 ) -> Result<(), Error> {
+    answer(socket, socket, on, hostname, matter, crypto).await
+}
+
+/// rs-matter's mDNS for `on`, out through `send` and in from `socket`.
+#[cfg(not(target_os = "macos"))]
+async fn answer<S: rs_matter::transport::network::NetworkSend, C: Crypto>(
+    send: S,
+    socket: &async_io::Async<std::net::UdpSocket>,
+    on: &Interface,
+    hostname: &str,
+    matter: &Matter<'_>,
+    crypto: C,
+) -> Result<(), Error> {
     use rs_matter::transport::network::mdns::builtin::{BuiltinMdns, Host};
 
     let ipv4 = on.ipv4.map(|(ip, _)| ip);
     let ipv6: Vec<std::net::Ipv6Addr> = on.ipv6.iter().map(|(ip, _)| *ip).collect();
     BuiltinMdns::new()
         .run(
-            socket,
+            send,
             socket,
             &Host {
                 hostname,
@@ -251,6 +415,11 @@ pub async fn respond<C: Crypto>(
         .await
 }
 
+#[cfg(target_os = "macos")]
+fn embassy(duration: std::time::Duration) -> embassy_time::Duration {
+    embassy_time::Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +428,9 @@ mod tests {
     fn container_and_vpn_interfaces_are_left_out() {
         for made in [
             "docker0",
+            "podman1",
+            "lxdbr0",
+            "cilium_host",
             "br-1a2b",
             "veth12",
             "utun3",
@@ -269,9 +441,42 @@ mod tests {
         ] {
             assert!(!eligible(made), "{made}");
         }
-        for kept in ["eth0", "en0", "enp3s0", "wlan0", "wlp2s0"] {
+        for kept in ["eth0", "en0", "enp3s0", "wlan0", "wlp2s0", "br0", "bond0"] {
             assert!(eligible(kept), "{kept}");
         }
+    }
+
+    #[test]
+    fn a_question_is_told_from_an_answer() {
+        assert!(question(&[0, 0, 0x00, 0]));
+        assert!(!question(&[0, 0, 0x84, 0]));
+        assert!(!question(&[0, 0]));
+    }
+
+    #[test]
+    fn an_interface_is_asked_in_each_family_it_has() {
+        let mut interface = Interface {
+            name: "eth0".to_string(),
+            index: 7,
+            ipv4: Some((
+                "192.0.2.20".parse().unwrap(),
+                "255.255.255.0".parse().unwrap(),
+            )),
+            ipv6: Vec::new(),
+        };
+        assert_eq!(
+            interface.groups(),
+            ["224.0.0.251:5353".parse::<std::net::SocketAddr>().unwrap()]
+        );
+        interface.ipv6 = vec![(
+            "fe80::20".parse().unwrap(),
+            "ffff:ffff:ffff:ffff::".parse().unwrap(),
+        )];
+        interface.ipv4 = None;
+        assert_eq!(
+            interface.groups(),
+            ["[ff02::fb%7]:5353".parse::<std::net::SocketAddr>().unwrap()]
+        );
     }
 
     #[test]

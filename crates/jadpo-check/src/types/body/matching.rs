@@ -212,7 +212,7 @@ impl Body<'_> {
         if outcome {
             return self.outcome_match(node, mode, &arms, head);
         }
-        let subject = self.subject(subject_expr);
+        let subject = self.subject(subject_expr.clone());
         let mut seen: BTreeMap<Case, Span> = BTreeMap::new();
         let mut wildcard: Option<Span> = None;
         let mut closed_wildcard: Option<Span> = None;
@@ -282,12 +282,15 @@ impl Body<'_> {
                 }
                 if let Some((name, ty, brackets)) = reading.binding {
                     self.declare(
-                        Some(name),
+                        Some(name.clone()),
                         ty,
                         LocalKind::Binding,
                         Some(brackets),
                         "variable",
                     );
+                    if let Some(subject) = &subject_expr {
+                        self.reads_endpoint(&name, subject);
+                    }
                 }
             }
             completes |= self.arm_body(arm, mode, &mut value, &mut deferred);

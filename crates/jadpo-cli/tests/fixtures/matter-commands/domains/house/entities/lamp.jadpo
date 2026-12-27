@@ -6,6 +6,8 @@ entity Lamp {
     }
     /// Whether anyone may switch it.
     shared: Bool
+    /// How often it was switched the other way on asking.
+    toggled: Int
 
     policy: {
         read: [Access.public, Access.system]

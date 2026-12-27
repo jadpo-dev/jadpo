@@ -1,0 +1,16 @@
+use app { home }
+use house/entities { Lamp, LampNotFound }
+use house/failures { LampOffline, LampUnplugged }
+
+/// Switches a lamp's spare part on, or the lamp's own.
+action switch_either(lamp_id: Lamp.id) fails LampNotFound, LampOffline, LampUnplugged -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    var part: Matter.Endpoint = match lamp.spare {
+        some(spare) -> spare
+        none -> lamp.endpoint
+    }
+    attempt home.on_off.on(part) {
+        unreachable: LampOffline
+        device_gone: LampUnplugged
+    }
+}

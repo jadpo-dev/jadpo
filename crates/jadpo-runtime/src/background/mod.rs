@@ -10,6 +10,8 @@ pub mod commands;
 pub mod deliveries;
 pub mod devices;
 pub mod fabric;
+pub mod fuzzing;
+pub(crate) mod holding;
 pub mod instance;
 pub mod later;
 pub mod lease;

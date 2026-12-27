@@ -15,7 +15,11 @@
 //! `unreachable`, `unsupported`, `refused` and `device_gone`, mapped at
 //! the call; one its `attempt` doesn't map is a fault when it comes. A
 //! command to an endpoint read from a record of an entity is an update of
-//! that record, checked before it is sent ([`ClusterCall::subject`]).
+//! that record, checked before it is sent ([`ClusterCall::subject`]). The
+//! endpoint is followed back to that record through the names that hold it
+//! ([`ReadFrom`]); one that can't be is of no record, and its command
+//! needs the action's own line under `actions:`
+//! ([`crate::policy::reach::Act::Commands`]).
 
 use jadpo_diag::{Diagnostic, nearest, rule};
 use jadpo_std::matter::{CALL_CONDITIONS, CallKind as Kind, ClusterCall, ENDPOINT};
@@ -26,7 +30,21 @@ use super::super::shape::FieldsBase;
 use super::super::table::Def;
 use super::super::ty::{Prim, Ty};
 use super::facts::Reach;
-use super::{Body, CallKind, Context, Fallible, node_key};
+use super::{Body, CallKind, Context, Fallible, LocalKind, node_key};
+
+/// The record an endpoint was read from (area 9, "Commands to a Matter
+/// device"): `lamp`, a `Lamp`, for `lamp.endpoint`.
+#[derive(Clone, Debug)]
+pub(super) struct ReadFrom {
+    /// The record's entity.
+    entity: String,
+    /// The record, as it is written: names alone, which read again give
+    /// the same record while the local they start at holds it.
+    pub(super) record: Expr,
+    /// The local it starts at, and the fields after it.
+    local: usize,
+    fields: Vec<String>,
+}
 
 /// The Matter cluster whose calls `group` names, in snake case.
 pub(super) fn cluster_named(group: &str) -> Option<&'static Cluster> {
@@ -297,8 +315,13 @@ impl Body<'_> {
                 continue;
             };
             self.check(&value, ty);
-            if at == 0 {
-                subject = self.endpoint_subject(&value);
+            if at == 0
+                && let Some(from) = self.read_from(&value)
+            {
+                subject = Some(from.entity);
+                self.facts
+                    .commanded
+                    .insert(node_key(call.syntax()), from.record);
             }
         }
         for (name, arg) in &named_args {
@@ -340,33 +363,144 @@ impl Body<'_> {
         (result, CallKind::Effect(written.to_string()), reach)
     }
 
-    /// The entity whose record the endpoint `value` is a field of, when it
-    /// is one read from a value the body holds: `lamp.endpoint`, `lamp`
-    /// a `Lamp` (area 9, "Commands to a Matter device").
-    fn endpoint_subject(&mut self, value: &Expr) -> Option<String> {
-        let Expr::FieldExpr(field) = value else {
-            return None;
-        };
-        let receiver = field.expr()?;
-        crate::tree::dotted(&receiver)?;
-        // A variable's type is known by its name: inferring it again
-        // reports nothing.
-        let ty = match self.facts.types.get(&node_key(receiver.syntax())) {
-            Some(ty) => ty.clone(),
-            None => self.infer(&receiver),
-        };
-        let Ty::Named(name) = ty.strip_nullable() else {
-            return None;
-        };
-        matches!(
-            self.table.def(name),
-            Some(Def::Fields {
-                base: FieldsBase::Entity,
-                ..
-            })
-        )
-        .then(|| name.clone())
+    /// The record the endpoint `value` was read from, when every step from
+    /// one to the other is sure (area 9, "Commands to a Matter device"): a
+    /// field of a record, of an `Object` a record holds, or a name that
+    /// never changes and was given one ([`Self::reads_endpoint`]). `None`
+    /// for any other, such as a parameter, an item of a list, what a call
+    /// gives or a `var mut`.
+    fn read_from(&self, value: &Expr) -> Option<ReadFrom> {
+        match value {
+            Expr::ParenExpr(paren) => self.read_from(&paren.expr()?),
+            Expr::NameRef(name) => {
+                let local = self.facts.reads.get(&node_key(name.syntax()))?;
+                self.endpoints.get(local).cloned()
+            }
+            Expr::FieldExpr(field) => self.record_of(field),
+            // A `match` that gives one record's endpoint whichever arm
+            // runs, the arms that stop the action aside.
+            Expr::MatchExpr(node) => {
+                let mut found: Option<ReadFrom> = None;
+                for arm in node.match_arm_list()?.match_arms() {
+                    let from = match arm.expr() {
+                        Some(Expr::RejectExpr(_) | Expr::PropagateExpr(_)) => continue,
+                        Some(value) => self.read_from(&value)?,
+                        // A block gives no value: it stops the action.
+                        None => continue,
+                    };
+                    let agrees = found.as_ref().is_none_or(|first| {
+                        first.local == from.local && first.fields == from.fields
+                    });
+                    // An arm's own name means nothing outside the arm.
+                    if !agrees || !self.settled(&from) {
+                        return None;
+                    }
+                    found = Some(from);
+                }
+                found
+            }
+            _ => None,
+        }
     }
+
+    /// The record `field` is read from: `lamp` of `lamp.endpoint`, or of
+    /// `lamp.place.endpoint` where `place` is an `Object` it holds.
+    fn record_of(&self, field: &ast::FieldExpr) -> Option<ReadFrom> {
+        let mut record = bare(field.expr()?);
+        loop {
+            let (local, fields, ty) = self.names_value(&record)?;
+            let host = self.object_of(&ty)?;
+            match self.table.def(&host) {
+                Some(Def::Fields {
+                    base: FieldsBase::Entity,
+                    ..
+                }) => {
+                    return Some(ReadFrom {
+                        entity: host,
+                        record,
+                        local,
+                        fields,
+                    });
+                }
+                Some(Def::Fields {
+                    base: FieldsBase::Object,
+                    ..
+                }) => match record {
+                    Expr::FieldExpr(outer) => record = bare(outer.expr()?),
+                    _ => return None,
+                },
+                _ => return None,
+            }
+        }
+    }
+
+    /// What names alone read, `lamp` or `visit.lamp`: the local they start
+    /// at, the fields after it and the value's type. Everything is what the
+    /// check already found, so nothing is reported again.
+    fn names_value(&self, value: &Expr) -> Option<(usize, Vec<String>, Ty)> {
+        match value {
+            Expr::NameRef(name) => {
+                let local = *self.facts.reads.get(&node_key(name.syntax()))?;
+                let ty = self.facts.locals.get(local)?.ty.clone();
+                Some((local, Vec::new(), ty))
+            }
+            Expr::FieldExpr(field) => {
+                let (local, mut fields, receiver) = self.names_value(&bare(field.expr()?))?;
+                let name = crate::tree::name_ref_text(&field.name_ref()?)?;
+                let host = self.object_of(&receiver)?;
+                let ty = self
+                    .table
+                    .fields(&host)?
+                    .iter()
+                    .find(|known| known.name == name)?
+                    .declared
+                    .clone();
+                fields.push(name);
+                Some((local, fields, ty))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the record stays the one its name holds from here on: the
+    /// name is in scope, and is no `var mut`, which may be given another
+    /// record before the command is sent.
+    fn settled(&self, from: &ReadFrom) -> bool {
+        self.scopes
+            .iter()
+            .flatten()
+            .any(|local| local.id == from.local && local.kind != LocalKind::VarMut)
+    }
+
+    /// Notes that the local `name` brings in, given `value` (a variable) or
+    /// what `some` holds of it (a `match` binding), is an endpoint read
+    /// from a record, when it is one for good.
+    pub(super) fn reads_endpoint(&mut self, name: &ast::Name, value: &Expr) {
+        let Some(local) = self.facts.declared.get(&node_key(name.syntax())).copied() else {
+            return;
+        };
+        let endpoint = self.facts.locals.get(local).is_some_and(|local| {
+            local.kind != LocalKind::VarMut
+                && self.object_of(&local.ty).as_deref() == Some(ENDPOINT)
+        });
+        if endpoint
+            && let Some(from) = self.read_from(value)
+            && self.settled(&from)
+        {
+            self.endpoints.insert(local, from);
+        }
+    }
+}
+
+/// `value` without the parentheses around it.
+fn bare(mut value: Expr) -> Expr {
+    while let Expr::ParenExpr(paren) = &value {
+        match paren.expr() {
+            Some(inner) => value = inner,
+            None => break,
+        }
+    }
+    value
 }
 
 /// The attributes a client may write of `cluster`, as calls.

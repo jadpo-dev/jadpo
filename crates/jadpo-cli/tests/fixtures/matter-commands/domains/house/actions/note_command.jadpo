@@ -1,0 +1,2 @@
+/// Hears a command that ended.
+action note_command(entry: Matter.CommandRecorded) -> Unit {}

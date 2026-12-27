@@ -1,0 +1,5 @@
+/// The lamp's plug isn't paired.
+type LampUnplugged = Failure {
+    kind: FailureKind.not_found
+    message: "That lamp's plug isn't paired."
+}

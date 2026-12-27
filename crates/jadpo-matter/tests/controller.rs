@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use jadpo_matter::controller::{Refusal, Step};
 use jadpo_matter::{
-    Code, Config, Controller, DeviceReport, Discriminator, Happening, PairRequest, Removal,
-    TrustStore, new_fabric,
+    Bluetooth, Code, Config, Controller, DeviceReport, Discriminator, Happening, PairRequest,
+    Removal, ThreadDataset, TrustStore, Wifi, new_fabric,
 };
 use serde_json::Value;
 
@@ -40,7 +40,7 @@ impl Device {
     }
 
     /// A device of `kind` advertising `discriminator`, another's.
-    fn start_at(kind: &str, discriminator: u16, extra: &[&str]) -> Device {
+    pub(crate) fn start_at(kind: &str, discriminator: u16, extra: &[&str]) -> Device {
         let short = hold(Some(usize::from(discriminator >> 8)));
         Device::spawn(kind, discriminator, short, extra)
     }
@@ -86,6 +86,11 @@ impl Device {
         }
     }
 
+    /// Whether it still runs: one that failed has stopped.
+    pub(crate) fn running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
     /// Sends it `command` on stdin and waits for the line saying it took
     /// it, the one with `answer` in it.
     pub(crate) fn tell(&mut self, command: &str, answer: &str) -> Value {
@@ -103,6 +108,27 @@ impl Device {
         }
     }
 
+    /// The next line it prints with `name` in it, or `None` after `within`.
+    pub(crate) fn said(&self, name: &str, within: Duration) -> Option<Value> {
+        let deadline = Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) if !line[name].is_null() => return Some(line[name].clone()),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+
+    /// Where a device started with `--bluetooth rig` is found.
+    pub(crate) fn bluetooth(&self) -> std::net::SocketAddr {
+        self.ready["bluetooth"]
+            .as_str()
+            .and_then(|at| at.parse().ok())
+            .expect("its Bluetooth's address")
+    }
+
     /// Its pairing code, read as `Matter.SetupCode` is.
     pub(crate) fn code(&self) -> Code {
         let text = self.ready["manual_code"].as_str().expect("a manual code");
@@ -116,7 +142,14 @@ impl Device {
         Code::new(parts.passcode, discriminator)
     }
 
-    fn discriminator(&self) -> u16 {
+    /// A code that finds it, and whose passcode isn't its own.
+    pub(crate) fn wrong_code(&self) -> Code {
+        let passcode =
+            u32::try_from(self.ready["passcode"].as_u64().expect("its passcode")).expect("27 bits");
+        Code::new(passcode + 1, self.code().discriminator())
+    }
+
+    pub(crate) fn discriminator(&self) -> u16 {
         u16::try_from(
             self.ready["discriminator"]
                 .as_u64()
@@ -228,6 +261,17 @@ fn examples_dir() -> std::path::PathBuf {
 }
 
 pub(crate) fn controller(test_devices: bool) -> Controller {
+    controller_over(test_devices, None, None, Bluetooth::System)
+}
+
+/// A controller that gives devices out of their box `wifi` and `thread`,
+/// and finds them over `bluetooth`.
+pub(crate) fn controller_over(
+    test_devices: bool,
+    wifi: Option<Wifi>,
+    thread: Option<ThreadDataset>,
+    bluetooth: Bluetooth,
+) -> Controller {
     let (fabric, _root) =
         new_fabric(TEST_VENDOR, jadpo_matter::controller::now_unix()).expect("a fabric");
     Controller::start(Config {
@@ -235,12 +279,15 @@ pub(crate) fn controller(test_devices: bool) -> Controller {
         label: "Jadpo tests".to_string(),
         interface: None,
         test_devices,
+        wifi,
+        thread,
+        bluetooth,
         trust: TrustStore::built_in().expect("the trust store"),
     })
     .expect("the controller starts")
 }
 
-fn request(node_id: u64, code: Code) -> PairRequest {
+pub(crate) fn request(node_id: u64, code: Code) -> PairRequest {
     let mut pairing = [0u8; 16];
     getrandom::fill(&mut pairing).expect("randomness");
     PairRequest {
@@ -250,22 +297,26 @@ fn request(node_id: u64, code: Code) -> PairRequest {
     }
 }
 
-/// Every happening up to the pairing's end, or panics after `within`.
-fn ended(controller: &Controller, within: Duration) -> (Vec<Step>, Happening) {
+/// Every happening up to the pairing's end, or panics after `within`. As
+/// the runtime does, it says that the pairing is kept before it completes.
+pub(crate) fn ended(controller: &Controller, within: Duration) -> (Vec<Step>, Happening) {
     let happenings = controller.happenings();
     let mut steps = Vec::new();
     let deadline = Instant::now() + within;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        let next = futures_lite::future::block_on(futures_lite::future::or(
-            async { happenings.recv().await.ok() },
-            async {
+        let next =
+            futures_lite::future::block_on(futures_lite::future::or(happenings.recv(), async {
                 async_io::Timer::after(left).await;
                 None
-            },
-        ));
+            }));
         match next {
-            Some(Happening::Step { step, .. }) => steps.push(step),
+            Some(Happening::Step { step, pairing, .. }) => {
+                steps.push(step);
+                if step == Step::Completing {
+                    controller.handle().keeps(pairing, true);
+                }
+            }
             Some(other) => return (steps, other),
             None => panic!("the pairing didn't end within {within:?}; steps {steps:?}"),
         }
@@ -520,14 +571,14 @@ fn a_controller_stopped_mid_pairing_leaves_the_device_without_its_certificate() 
     // The steps it reported before it stopped, then how it ended.
     let failed = loop {
         match happenings.try_recv() {
-            Ok(Happening::Step { .. }) => {}
+            Some(Happening::Step { .. }) => {}
             other => break other,
         }
     };
     assert!(
         matches!(
             failed,
-            Ok(Happening::Failed {
+            Some(Happening::Failed {
                 refusal: Refusal::Interrupted,
                 holds: false,
                 ..
