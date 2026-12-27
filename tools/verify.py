@@ -584,6 +584,12 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # tools/fixtures/openapi/, which it installs there the first time.
         checks.append(Step('OpenAPI documents are valid OpenAPI 3.1', 'tests',
                            [python, 'tools/checks/openapi_valid.py'], jadpo=True))
+        # `jadpo thread dataset fetch` against OpenThread's own border
+        # router (area 11, "Through a border router on your network"), in a
+        # container built from its pinned commit
+        # (tools/fixtures/openthread/). Linux alone; elsewhere it says so.
+        checks.append(Step('a Thread border router\'s dataset, read with its one-time code', 'tests',
+                           [python, 'tools/checks/border_router.py'], jadpo=True, show=('skipped:', 'passed:')))
         checks.append(Step('golden todo: all 44 workerd cases', 'wasm32',
                            [python, 'benchmarks/contract/run.py', '--targets', 'workerd'],
                            jadpo=True, postgres=True, lane='cargo', env=dict(TEST_RELEASE_PROFILE), show=True))

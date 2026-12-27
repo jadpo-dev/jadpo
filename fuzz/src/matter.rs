@@ -24,16 +24,29 @@
 //! dataset's bounds, each part once; one that doesn't is refused in words
 //! that repeat nothing of it.
 //!
+//! And what anything on the network may say as a border router (area 11,
+//! "Through a border router on your network"): to the search for one, and
+//! to the session a one-time code opens, whose keys are the same on every
+//! run, so a whole session can be a seed. The session opens once at most,
+//! gives nothing before it does, and says why it stopped in Jadpo's own
+//! words.
+//!
 //! An input's first byte picks what is read ([`run`]); the rest is pieces,
 //! each its length in two bytes, most significant first, then its bytes.
 
-use std::collections::BTreeSet;
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_interp::{Prepared, Program};
+use jadpo_matter::border_router::{Refusal, Seen, addresses_kept, coap, dtls::Client};
 use jadpo_matter::{Answered, Reported, Tlv, fuzzing as controller};
 use jadpo_runtime::fuzzing as runtime;
 use jadpo_std::matter::{Element, data as model, dataset as thread};
 use serde_json::{Map, Value as Json, json};
+
+// The tests' own border router, whose side of a session is a seed: a module
+// of whichever crate holds this one, the fuzz crate or `jadpo`'s tests.
+use crate::border_router_server as server;
 
 /// What an input's pieces are.
 const REPORT: u8 = 0;
@@ -44,7 +57,9 @@ const READ: u8 = 4;
 const VALUE: u8 = 5;
 const NEARBY: u8 = 6;
 const DATASET: u8 = 7;
-const MODES: u8 = 8;
+const SESSION: u8 = 8;
+const FOUND: u8 = 9;
+const MODES: u8 = 10;
 
 /// How deep a value read may nest.
 const DEEPEST: usize = 16;
@@ -227,11 +242,110 @@ pub fn run(data: &[u8]) {
                 dataset(&hexadecimal(piece));
             }
         }
+        SESSION => {
+            session(&pieces);
+        }
+        FOUND => found(&pieces),
         _ => {
             for piece in &pieces {
                 value(piece);
             }
         }
+    }
+}
+
+/// Bytes that are the same on every run, for both sides of a session no
+/// one else sees.
+struct Drawn(Cell<u64>);
+
+impl Drawn {
+    fn fill(&self, bytes: &mut [u8]) -> bool {
+        for byte in bytes {
+            // SplitMix64, a byte of each.
+            let next = self.0.get().wrapping_add(0x9E37_79B9_7F4A_7C15);
+            self.0.set(next);
+            let mixed = (next ^ (next >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            *byte = mixed.to_be_bytes()[0];
+        }
+        true
+    }
+}
+
+/// What the client draws from, and the request it makes.
+const CLIENT: u64 = 1;
+const REQUEST: ([u8; 2], coap::Token) = ([0, 1], [2, 3, 4, 5]);
+
+/// A code that opens nothing: both sides of it are here.
+fn opens_nothing() -> Vec<u8> {
+    let mut code = vec![0; 16];
+    Drawn(Cell::new(0)).fill(&mut code);
+    code
+}
+
+/// What a border router sends, a datagram a piece, to a client that asks
+/// for the dataset once the session is open; whether it gave one.
+fn session(datagrams: &[&[u8]]) -> bool {
+    let drawn = Drawn(Cell::new(CLIENT));
+    let random = |bytes: &mut [u8]| drawn.fill(bytes);
+    let mut client = Client::new(&opens_nothing(), &random).expect("a client");
+    let (mut open, mut given) = (false, false);
+    for datagram in datagrams {
+        // Also as what a sealed record could hold.
+        let _ = answered(datagram);
+        match client.receive(datagram) {
+            Ok(heard) => {
+                assert!(!(open && heard.opened), "opened twice");
+                assert!(!(open && heard.answer), "a handshake once it was open");
+                open |= heard.opened;
+                assert!(open || heard.data.is_empty(), "heard before it opened");
+                given |= heard.data.iter().any(|said| answered(said).is_some());
+                assert!(client.flight().is_ok());
+                assert_eq!(client.send(&[0]).is_ok(), open);
+                if heard.ended {
+                    break;
+                }
+            }
+            Err(why) => {
+                assert!(!open, "{why:?} once it was open");
+                assert!(
+                    matches!(why, Refusal::Code | Refusal::Ended | Refusal::Unreadable(_)),
+                    "{why:?}"
+                );
+                break;
+            }
+        }
+    }
+    given
+}
+
+/// The dataset an answer holds, within the message it came in.
+fn answered(message: &[u8]) -> Option<&[u8]> {
+    match coap::reply(message, REQUEST.0, REQUEST.1) {
+        coap::Reply::Answer(held, _) => {
+            assert!(message.ends_with(held));
+            Some(held)
+        }
+        _ => None,
+    }
+}
+
+/// What answers the search for border routers, a message a piece.
+fn found(messages: &[&[u8]]) {
+    let (routers, addresses) = addresses_kept();
+    let mut seen = Seen::default();
+    for message in messages {
+        seen.read(message);
+        assert!(seen.missing() <= routers);
+        assert!(seen.questions().len() <= 1400, "a question past a packet");
+        let mut of: BTreeMap<String, usize> = BTreeMap::new();
+        for (name, _) in seen.addresses(1) {
+            assert!((1..=63).contains(&name.chars().count()), "{name:?}");
+            assert!(!name.chars().any(char::is_control), "{name:?}");
+            *of.entry(name).or_default() += 1;
+        }
+        assert!(of.len() <= routers);
+        // Two may show one name once it is cleaned, so all are counted.
+        assert!(of.values().sum::<usize>() <= routers * 2 * addresses);
     }
 }
 
@@ -489,8 +603,9 @@ fn tlv(element: &Element) -> Tlv {
 /// Seed inputs: what a device says it is; each cluster's attributes as a
 /// device starts with them, reported and read; answers to a command and a
 /// write; values of each kind; a new device's advertisement with what it
-/// says over Bluetooth; and a Thread network's dataset, as text and as
-/// bytes.
+/// says over Bluetooth; a Thread network's dataset, as text and as bytes;
+/// and a border router's answer to the search with its side of a whole
+/// session.
 pub fn seeds() -> Vec<Vec<u8>> {
     let list = |numbers: &[u64]| Tlv::List(numbers.iter().map(|n| Tlv::Unsigned(*n)).collect());
     let mut servers: Vec<u64> = vec![0x1D];
@@ -588,11 +703,87 @@ pub fn seeds() -> Vec<Vec<u8>> {
             let two = std::str::from_utf8(two).expect("digits");
             u8::from_str_radix(two, 16).expect("a byte")
         })
-        .collect();
+        .collect::<Vec<u8>>();
+    let sent = whole_session(&bytes);
+    let datagrams: Vec<&[u8]> = sent.iter().map(Vec::as_slice).collect();
+    assert!(session(&datagrams), "the session's seed gives no dataset");
+    out.push(input(SESSION, &sent));
+    out.push(input(FOUND, &answers_to_the_search()));
     out.push(input(DATASET, &[bytes]));
     out.push(input(DATASET, &[digits]));
     out.push(input(DATASET, &[made.to_uppercase().into_bytes()]));
     out
+}
+
+/// What a border router sends the client of [`session`] from its first
+/// message to its dataset and its goodbye.
+fn whole_session(dataset: &[u8]) -> Vec<Vec<u8>> {
+    let drawn = Drawn(Cell::new(CLIENT));
+    let random = |bytes: &mut [u8]| drawn.fill(bytes);
+    let mut client = Client::new(&opens_nothing(), &random).expect("a client");
+    let mut router = server::Server::new(&opens_nothing(), dataset, server::Way::Well);
+    let mut sent = Vec::new();
+    let mut waiting = vec![client.flight().expect("a hello")];
+    while let Some(next) = waiting.pop() {
+        for datagram in router.receive(&next) {
+            let heard = client.receive(&datagram).expect("a session that opens");
+            if heard.answer {
+                waiting.push(client.flight().expect("an answer"));
+            }
+            if heard.opened {
+                let ask = coap::request(REQUEST.0, REQUEST.1);
+                waiting.push(client.send(&ask).expect("a request"));
+            }
+            for said in &heard.data {
+                assert_eq!(answered(said), Some(dataset));
+                sent.push(said.to_vec());
+            }
+            sent.push(datagram);
+        }
+    }
+    assert!(router.open, "the session never opened");
+    sent
+}
+
+/// An mDNS answer that names two border routers, one with its port and
+/// addresses, and a second message with the rest.
+fn answers_to_the_search() -> Vec<Vec<u8>> {
+    const SERVICE: &[u8] = b"\x0a_meshcop-e\x04_udp\x05local\x00";
+    const HOST: &[u8] = b"\x03hub\x05local\x00";
+    let instance = |called: &[u8]| {
+        let length = u8::try_from(called.len()).expect("a label");
+        [&[length], called, SERVICE].concat()
+    };
+    let (one, two) = (instance(b"Hall hub"), instance(b"Study hub"));
+    let port = |port: u16| [&[0, 0, 0, 0], &port.to_be_bytes()[..], HOST].concat();
+    // Each its name, type and data, in class `IN` for two minutes.
+    let message = |records: &[(&[u8], u16, Vec<u8>)]| {
+        let count = u16::try_from(records.len()).expect("a few records");
+        let mut out = vec![0, 0, 0x84, 0, 0, 0];
+        out.extend_from_slice(&count.to_be_bytes());
+        out.extend_from_slice(&[0; 4]);
+        for (name, kind, data) in records {
+            out.extend_from_slice(name);
+            out.extend_from_slice(&kind.to_be_bytes());
+            out.extend_from_slice(&[0, 1, 0, 0, 0, 120]);
+            let length = u16::try_from(data.len()).expect("a short record");
+            out.extend_from_slice(&length.to_be_bytes());
+            out.extend_from_slice(data);
+        }
+        out
+    };
+    vec![
+        message(&[
+            (SERVICE, 12, one.clone()),
+            (SERVICE, 12, two.clone()),
+            (&one, 33, port(49191)),
+            (HOST, 1, vec![192, 0, 2, 7]),
+        ]),
+        message(&[
+            (&two, 33, port(49192)),
+            (HOST, 28, [&[0xfe, 0x80][..], &[0; 13], &[1]].concat()),
+        ]),
+    ]
 }
 
 fn input(mode: u8, pieces: &[Vec<u8>]) -> Vec<u8> {

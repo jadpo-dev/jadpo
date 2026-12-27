@@ -1213,15 +1213,16 @@ pub fn set(args: &SetArgs, env: &Environment) -> u8 {
     let question = format!("Enter {}", field.variable);
     let hint = if field.secret { "hidden" } else { "visible" };
     let mut err = std::io::stderr();
-    let _ = write!(
-        err,
-        "{} {} {}  ",
-        paint(Token::Accent, "?"),
-        question,
-        paint(Token::Muted, hint)
-    );
-    let _ = err.flush();
-    let typed = match read_value(field.secret) {
+    let typed = match read_value(field.secret, || {
+        let _ = write!(
+            err,
+            "{} {} {}  ",
+            paint(Token::Accent, "?"),
+            question,
+            paint(Token::Muted, hint)
+        );
+        let _ = err.flush();
+    }) {
         Ok(typed) => typed,
         Err(why) => {
             let _ = writeln!(err);
@@ -1335,14 +1336,17 @@ fn dataset_diagnostic(
     )
 }
 
-/// One line typed at the terminal, without echo for a secret. The terminal
-/// is put back as it was whatever happens.
-pub(crate) fn read_value(secret: bool) -> Result<String, String> {
+/// One line typed at the terminal, without echo for a secret. `prompt`
+/// writes the question, which is there only once the echo is off: whoever
+/// answers it at once, as by pasting, has none of a secret shown. The
+/// terminal is put back as it was whatever happens.
+pub(crate) fn read_value(secret: bool, prompt: impl FnOnce()) -> Result<String, String> {
     let stdin = std::io::stdin();
     if !stdin.is_terminal() {
         return Err("Standard input isn't a terminal.".to_string());
     }
     let saved = if secret { Some(hide_echo()?) } else { None };
+    prompt();
     let mut line = String::new();
     let read = stdin.lock().read_line(&mut line);
     if let Some(saved) = saved {

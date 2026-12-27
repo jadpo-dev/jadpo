@@ -16,6 +16,9 @@ members = ["."]
 
 [dependencies]
 libfuzzer-sys = "=0.4.13"
+# The tests' border router draws and hashes with these, as `jadpo` does.
+getrandom = "=0.4.3"
+sha2 = "=0.11.1"
 http = "=1.5.0"
 serde_json = "1"
 jadpo-syntax = { path = "../crates/jadpo-syntax" }
@@ -24,7 +27,7 @@ jadpo-db = { path = "../crates/jadpo-db" }
 jadpo-check = { path = "../crates/jadpo-check" }
 jadpo-graph = { path = "../crates/jadpo-graph" }
 jadpo-interp = { path = "../crates/jadpo-interp" }
-jadpo-matter = { path = "../crates/jadpo-matter" }
+jadpo-matter = { path = "../crates/jadpo-matter", features = ["border-router"] }
 jadpo-runtime = { path = "../crates/jadpo-runtime" }
 jadpo-std = { path = "../crates/jadpo-std" }
 

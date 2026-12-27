@@ -70,7 +70,7 @@ pub struct Interface {
 impl Interface {
     /// mDNS's group in each family it has an address in, IPv4 first.
     #[cfg(any(not(target_os = "macos"), test))]
-    fn groups(&self) -> Vec<std::net::SocketAddr> {
+    pub(crate) fn groups(&self) -> Vec<std::net::SocketAddr> {
         use rs_matter::transport::network::mdns::{
             MDNS_IPV4_BROADCAST_ADDR, MDNS_IPV6_BROADCAST_ADDR, MDNS_PORT,
         };
@@ -334,6 +334,9 @@ pub fn socket(on: &Interface) -> std::io::Result<async_io::Async<std::net::UdpSo
     use socket2::{Domain, Protocol, Socket, Type};
 
     let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+    // `new_nonblocking` below takes it as it is, and a read that waited
+    // would stop its whole thread.
+    socket.set_nonblocking(true)?;
     socket.set_reuse_address(true)?;
     socket.set_only_v6(false)?;
     // Left at the system's default where it refuses: the machine's own

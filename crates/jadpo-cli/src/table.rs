@@ -2334,6 +2334,75 @@ pub static COMMANDS: &[Command] = &[
         run: commands::matter,
     },
     Command {
+        name: "thread",
+        synonyms: &[],
+        group: "Production",
+        summary: "Read a Thread dataset",
+        description: "Reads a Thread network's credentials, its dataset, from a border router on this \
+                      network (External services, \"Thread networks\"), so new Thread devices can join \
+                      through the app's Matter connection. Ask the border router's own app for a \
+                      one-time code, then run `dataset fetch <setting>` while it is shown: it finds \
+                      the border router, asks for the code at a hidden prompt, reads the dataset over \
+                      the secure session the code opens, and writes the setting to `.env.local`, or \
+                      with `--stdout` into a pipe. `--border-router` names one when several take a \
+                      code. A code is tried once, and nothing is written unless the dataset was read \
+                      whole; a setting that has a value is left alone.",
+        arguments: &[
+            Argument {
+                name: "command",
+                description: "What to do: dataset",
+                required: false,
+                values: Values::Fixed(crate::thread::COMMANDS),
+            },
+            Argument {
+                name: "action",
+                description: "For dataset: fetch",
+                required: false,
+                values: Values::Id,
+            },
+            Argument {
+                name: "setting",
+                description: "For dataset fetch: the Matter.ThreadDataset setting to write",
+                required: false,
+                values: Values::Id,
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--border-router",
+                value: Some("name"),
+                description: "Ask the border router with this name",
+                values: &[],
+            },
+            Flag {
+                name: "--stdout",
+                value: None,
+                description: "Write the dataset to a pipe, not .env.local",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Read the dataset of the border router showing a code",
+                command: "jadpo thread dataset fetch home_thread_dataset",
+            },
+            Example {
+                description: "Name the border router, when several show one",
+                command: "jadpo thread dataset fetch home_thread_dataset --border-router \"Hall hub\"",
+            },
+        ],
+        arguments_rule: &rule::CLI_THREAD_ARGUMENTS,
+        raises: &[
+            &rule::CLI_CONFIG_GENERATE_REFUSED,
+            &rule::THREAD_BORDER_ROUTER_UNAVAILABLE,
+            &rule::THREAD_CODE_REFUSED,
+            &rule::THREAD_FETCH_FAILED,
+            &rule::TOOLCHAIN_NOT_BUILT_YET,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::thread,
+    },
+    Command {
         name: "deliveries",
         synonyms: &["delivery"],
         group: "Production",

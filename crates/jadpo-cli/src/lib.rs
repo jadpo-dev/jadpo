@@ -112,6 +112,7 @@ mod suggestions;
 mod table;
 pub mod telemetry;
 mod test;
+pub mod thread;
 mod toolchain;
 mod toolchains;
 pub mod trace;

@@ -723,14 +723,15 @@ pub fn serve(args: &MatterArgs, env: &Environment) -> u8 {
             ));
             let _ = err.write_all(header.render(&err_style).as_bytes());
             let paint = |token: jadpo_term::Token, text: &str| token.painted(text, &err_style);
-            let _ = write!(
-                err,
-                "{} Pairing code {}  ",
-                paint(jadpo_term::Token::Accent, "?"),
-                paint(jadpo_term::Token::Muted, "hidden")
-            );
-            let _ = err.flush();
-            let typed = crate::config::read_value(true);
+            let typed = crate::config::read_value(true, || {
+                let _ = write!(
+                    err,
+                    "{} Pairing code {}  ",
+                    paint(jadpo_term::Token::Accent, "?"),
+                    paint(jadpo_term::Token::Muted, "hidden")
+                );
+                let _ = err.flush();
+            });
             let _ = writeln!(err);
             let mut typed = match typed {
                 Ok(typed) => zeroize::Zeroizing::new(typed),
@@ -755,14 +756,16 @@ pub fn serve(args: &MatterArgs, env: &Environment) -> u8 {
         }
         Doing::Forget { device } => {
             let paint = |token: jadpo_term::Token, text: &str| token.painted(text, &err_style);
-            let _ = write!(
-                err,
-                "{} Forget {device} if it can't be reached? It keeps your certificate until it is reset {}  ",
-                paint(jadpo_term::Token::Accent, "?"),
-                paint(jadpo_term::Token::Muted, "y/N")
-            );
-            let _ = err.flush();
-            let typed = crate::config::read_value(false).unwrap_or_default();
+            let typed = crate::config::read_value(false, || {
+                let _ = write!(
+                    err,
+                    "{} Forget {device} if it can't be reached? It keeps your certificate until it is reset {}  ",
+                    paint(jadpo_term::Token::Accent, "?"),
+                    paint(jadpo_term::Token::Muted, "y/N")
+                );
+                let _ = err.flush();
+            })
+            .unwrap_or_default();
             if !matches!(typed.trim(), "y" | "Y" | "yes") {
                 let screen = Screen::new().with(Block::summary(
                     Outcome::Success,

@@ -54,6 +54,7 @@ pub use crate::suggestions::suggest;
 use crate::table::{self, SHELLS};
 pub use crate::telemetry::{logs, metrics, traces};
 pub use crate::test::test;
+pub use crate::thread::thread;
 pub use crate::trace::trace;
 pub use crate::translations::translations;
 pub use crate::watching::watch;

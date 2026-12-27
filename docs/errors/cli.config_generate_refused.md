@@ -11,6 +11,8 @@ context. And `jadpo config set <field> --generate` won't replace a key already
 set: everything the old key sealed would be unreadable, for good. Nor will it
 replace a Thread network's dataset, which holds that network's key: the
 devices on the network would stay on it, out of the new one's reach.
+`jadpo thread dataset fetch` keeps to both: it writes a dataset over no other,
+and with `--stdout` only into a pipe.
 
 ## What it looks like
 
@@ -80,6 +82,16 @@ jadpo config set home_thread_dataset --generate
 ```
 
 Pair each device again to move it to the new network.
+
+**If you want the dataset a border router has now**, after its network's key or
+channel changed, do the same with the old value, then fetch it with a new
+one-time code:
+
+```sh
+jadpo thread dataset fetch home_thread_dataset
+```
+
+`.env.local` then holds the network's dataset as it is now.
 
 **If you want a key for somewhere else**, pipe it there:
 

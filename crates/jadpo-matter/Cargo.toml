@@ -49,6 +49,28 @@ async-channel.workspace = true
 socket2.workspace = true
 if-addrs.workspace = true
 log.workspace = true
+# Reading a border router's dataset (chunk MT10), with the feature
+# `border-router`: the root manifest says why each.
+aes = { workspace = true, optional = true }
+ccm = { workspace = true, optional = true }
+hmac = { workspace = true, features = ["zeroize"], optional = true }
+subtle = { workspace = true, optional = true }
+verhoeff = { workspace = true, optional = true }
+domain = { workspace = true, optional = true }
+
+[features]
+# `jadpo thread dataset fetch`'s side of a border router. Only `jadpo`
+# takes it: an app that runs never opens such a session, so a deployable
+# doesn't compile it.
+border-router = [
+    "dep:aes",
+    "dep:ccm",
+    "dep:hmac",
+    "sha2/zeroize",
+    "dep:subtle",
+    "dep:verhoeff",
+    "dep:domain",
+]
 
 # On a Mac devices are found through the system's own mDNS responder,
 # Bonjour (`astro-dnssd`, over the dns_sd API in libSystem), which holds
