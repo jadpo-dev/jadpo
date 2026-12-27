@@ -31,6 +31,7 @@ use std::collections::BTreeSet;
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, AstNode, Expr};
 
+use super::super::decl::{endpoint_read, holds_endpoint};
 use super::super::json_form::{JsonUse, no_json_form};
 use super::super::rules::Const;
 use super::super::shape::FieldsBase;
@@ -338,6 +339,13 @@ impl Body<'_> {
                 ))
                 .next("Ask for the parts that aren't secret, and make the secret where the app keeps it"),
             );
+            return None;
+        }
+        // Only Jadpo makes a `Matter.Endpoint` (area 11, "Devices and
+        // endpoints").
+        if holds_endpoint(self.table, &target, &mut Vec::new()) {
+            self.out
+                .push(endpoint_read(written, &target, "an answer", at));
             return None;
         }
         let shown = target.to_string();

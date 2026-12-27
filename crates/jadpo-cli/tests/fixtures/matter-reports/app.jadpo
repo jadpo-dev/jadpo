@@ -1,0 +1,36 @@
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            label: "Jadpo tests"
+            test_devices: true
+            domains: [house]
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        home: {
+            events: [
+                Matter.DeviceAdded,
+                Matter.DeviceChanged,
+                Matter.DeviceRemoved,
+                Matter.ReachabilityChanged,
+                Matter.OnOff.Changed,
+                Matter.ElectricalPowerMeasurement.Changed,
+                Matter.ElectricalEnergyMeasurement.Changed,
+                Matter.Thermostat.Changed,
+                Matter.TemperatureMeasurement.Changed,
+                Matter.RelativeHumidityMeasurement.Changed,
+                Matter.PowerSource.Changed
+            ]
+            min_interval: 1s
+            max_interval: 3s
+        }
+    }
+}

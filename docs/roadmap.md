@@ -91,60 +91,27 @@ devices built on rs-matter's own device side, a plug, a metering plug, a
 thermostat and a radiator valve among them, and OpenThread's simulated
 radios.
 
-- [ ] **MT6 Device reports as events** `opus · xhigh` after MT5: area 11,
-  "What devices report" and "Subscriptions"; area 12, "Matter devices".
-  `receiving:` for a Matter connection and `receiving.invalid` for an
-  event that isn't one of its own; one subscription for each device,
-  over the clusters listed and its descriptor and basic information;
-  `min_interval:`, `max_interval:` and the device's own choice; the state
-  kept and the event written only on a change, in one transaction, its id
-  from the data version; subscribing again with a new session;
-  reachability, the backoff and its jitter, a fresh read when the device
-  returns, `ReachabilityChanged`; `DeviceChanged`. Done when the virtual
-  plug, switched by another controller, emits one `Matter.OnOff.Changed`;
-  the metering plug's power and energy, the thermostat's and radiator
-  valve's local temperature, the sensor's temperature and humidity and
-  the valve's battery each arrive as their cluster's `Changed`, and a
-  power reading is kept in a time-series entity; a renewed subscription
-  emits none; and a device stopped past its maximum interval emits
-  `ReachabilityChanged` and, started again in another state, emits the
-  change, natively.
-  Rows: area 11, "Matter device reports"; area 12, "Events from Matter
-  devices".
-- [ ] **MT7 Security review of the Matter controller** `opus · xhigh`
-  after MT6, **needs a maintainer** at the end, with real certified
-  devices: area 11, "Matter devices", "Pairing Matter devices" and
-  "Controlling Matter devices". Two reviewers go over MT1 to MT6 against
-  the pages: where the fabric's keys go and never go (the setting, memory,
-  logs, crash reports, `--json`), every attestation check and refusal,
-  the setup code's path, policy on every path to a command, the log's
-  completeness, the rate limit, node ids, removal, and the session and
-  subscription code against malformed and hostile messages, with a fuzz
-  target for the message decoder; and rs-matter's pinned version against
-  its advisories. Fixes go in the same pull request. Then a maintainer
-  shares certified devices from Apple Home or Google Home: a plug socket,
-  a metering one if they have it, on Wi-Fi, and a thermostat or radiator
-  valve on Thread behind a border router. They pair each, switch the plug,
-  set the thermostat's setpoint, hear the reports, and remove one. Done
-  when both reviews' findings are fixed or written on the pages, and the
-  maintainer's devices pair with production attestation, answer commands,
-  report, and stay in the other app's control.
-  Rows: area 11, "Pairing and removing a Matter device on the network",
-  "Matter device attestation".
-- [ ] **MT8 Bluetooth pairing, and Wi-Fi credentials** `opus · xhigh`
-  after MT7: area 11, "Pairing a new device". `wifi:` and its checks;
-  finding a device by its discriminator over Bluetooth through BlueZ on
-  Linux, Matter's transport over Bluetooth, the network commissioning
-  cluster's Wi-Fi commands, then finding the device on the network;
-  `no_network`; macOS's refusal named. Check what rs-matter's Bluetooth
-  transport gives a controller, and build the central's side through
-  `bluer` where it doesn't. Done when a device simulated over Linux's
-  virtual Bluetooth controller pairs from its code to `DeviceAdded` and
-  is handed the credentials `wifi:` gives, and a connection without
-  `wifi:` fails `no_network`, natively on Linux.
+- [ ] **MT7 The Matter controller against real certified devices**
+  `opus · xhigh`, **needs a maintainer**: area 11, "Matter devices", "Pairing Matter
+  devices" and "Controlling Matter devices". A maintainer shares certified
+  devices from Apple Home or Google Home: a plug socket, a metering one if
+  they have it, on Wi-Fi, and a thermostat or radiator valve on Thread
+  behind a border router. They pair each, switch the plug, set the
+  thermostat's setpoint, hear the reports, and remove one. Done when the
+  devices pair with production attestation, answer commands, report, and
+  stay in the other app's control.
+  Rows: area 11, "Matter device attestation".
+- [ ] **MT8 Bluetooth pairing with a real device on a Mac** `opus · high`,
+  **needs a maintainer**: area 11, "Pairing a new device". On a Mac with
+  Apple's "Bluetooth Central Matter Client Developer Mode" profile
+  installed and the terminal allowed Bluetooth, a maintainer pairs a
+  certified Wi-Fi device out of its box from the code on its label; then,
+  with the profile removed, tries another and reads what the failure says.
+  Done when the device pairs onto the network `wifi:` names and answers a
+  command, and the failure without the profile names it.
   Rows: area 11, "Pairing a new Matter device over Bluetooth".
-- [ ] **MT9 Thread datasets, and pairing a Thread device** `opus · xhigh`
-  after MT8: area 11, "Through a border router on your network" and
+- [ ] **MT9 Thread datasets, and pairing a Thread device** `opus · xhigh`:
+  area 11, "Through a border router on your network" and
   "Pairing a new device" (`thread:`). `Matter.ThreadDataset`, read from
   its hexadecimal TLVs and checked; `jadpo config set` and `--generate`,
   a network key, ids, mesh-local prefix, key and channel of its own; the
@@ -275,12 +242,19 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
-- [ ] **9.2 Password hashing off the request's core:** `opus · high` Argon2
-  verification and hashing (`jadpo-value/src/crypto.rs`) run inline and hold
-  the request's core for their whole cost; move them to a blocking pool on
-  native and measure sign-in throughput and p95 under concurrent sign-ins
-  before and after. Done when a sign-in burst no longer stalls other requests
-  on the same core and the measurement is in the pull request.
+- [ ] **9.2b No database connection held while a password is hashed:**
+  `opus · high` **needs a maintainer**: whether hashing or checking a
+  password closes what an action has read, as an outside call does. An
+  action that loads a user and checks their password keeps its
+  transaction, and so its connection, while the password waits its turn.
+  A worker's pool holds 10, so past 10 sign-ins a core at once, another
+  request there that reads the database waits for one of them.
+  Recommended: yes, by the rules of area 6, "Outside calls hold no
+  transaction": the snapshot closes first, later writes check the versions
+  of the rows it loaded, and reads after the password see a new snapshot.
+  Unlike an outside call, a password after a write stays allowed, and holds
+  the transaction. Done when a read beside 256 concurrent sign-ins takes
+  about as long as beside 64.
 - [ ] **9.3 Database connections kept across requests on Workers:** `opus · xhigh`
   `host-workers` opens a PostgreSQL pool or Redis connection per request
   (`host-workers/src/lib.rs`); keep them for the isolate's life where the
@@ -380,8 +354,7 @@ what is left on either side. R13 to R15 are **parked**.
   Jadpo's tests to a repository of its own under jadpo-dev and released as
   the other model packages are, the tests keeping their own server. Done
   when `jadpo package add @jadpo/gemini` installs it.
-  Rows: area 21, "The Gemini package"; area 19, "The rest of geospatial and
-  AI".
+  Rows: area 21, "The Gemini package"; area 19, "The rest of AI".
 - [ ] **R15 The bot-check packages on the registry** `sonnet · high`, once
   the registry takes releases again: area 16, "Jadpo's bot-check
   packages". `Turnstile.v0`, `Hcaptcha.v1` and `Recaptcha.v1` moved from

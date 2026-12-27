@@ -218,8 +218,8 @@ release added each, `| Release | Standard types it adds |`, which a compiler tes
 reads.
 
 `python3 tools/docs/language_docs.py --bundle <dir>` builds it; the gate builds
-it into `build/docs-bundle/`, and on `main` CI keeps that folder as the
-`docs-bundle` artifact. A release attaches the bundle to its GitHub
+it into `build/docs-bundle/`, and every push to `main` builds it again and
+keeps it as the `docs-bundle` artifact (`.github/workflows/docs-bundle.yml`). A release attaches the bundle to its GitHub
 Release.
 
 ## The reference's manifest

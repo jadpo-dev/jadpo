@@ -1,0 +1,7 @@
+use house/actions { note_part }
+
+/// Hears each thermostat and radiator valve.
+subscriber hear_thermostats {
+    on: Matter.Thermostat.Changed
+    run: note_part(event.endpoint)
+}

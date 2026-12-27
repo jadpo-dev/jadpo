@@ -56,8 +56,10 @@ they followed.
 ### One idea per paragraph, and sentences that read
 
 A paragraph makes one point. A sentence carries one fact, or two joined
-by "and" or "so". Don't stack clauses, and don't cut words to save
-space: a telegraphic sentence costs the reader more time, not less.
+by "and" or "so". Don't stack clauses, and don't drop the small words
+that make a sentence read: a telegraphic one costs the reader more time,
+not less. To make a page shorter, cut a whole point, never the words that
+hold one together.
 
 > Bad: Calls are bare in their own domain; another domain's `public`
 > actions are called through it, `billing.charge(...)`.
@@ -72,8 +74,44 @@ A page that brings in more than about eight new ideas is two pages.
 
 Write "stored record", not "persisted aggregate"; "refuses", not
 "rejects with a diagnostic". When a Jadpo term is the right word, define
-it in the sentence that first uses it, or link the topic that does.
+it once, on the page that owns it, and link that page's topic from
+everywhere else. A few plain words beside the link are enough. Don't
+define what a backend developer already knows, such as a migration or a
+webhook.
 Where TypeScript has a near equivalent, name it: `var` is like `const`.
+
+### Say it once, then cut
+
+Each fact has one page that states it in full. Other pages link it, or
+give the one sentence their reader needs. A rule, its reason and its
+example are three things: don't add a fourth sentence that says the rule
+again.
+
+When a page is finished, read it as someone in a hurry and take out what
+they'd skip: the opening that says what the page will cover, the sentence
+that repeats the code above it, the caveat another page already gives.
+
+> Bad: "`limit:` sets how many records a query returns. A query with
+> `limit: 20` returns at most 20 records. This means your route never
+> sends more than 20."
+>
+> Good: "A query with `limit: 20` returns at most 20 records."
+
+### Don't sound generated
+
+Most of these pages are drafted by a model, and readers notice. What they
+notice is sameness, more than any one word:
+
+- Give the thing that trips people up the most room, and the obvious
+  things a line. Sections of equal length are a sign nobody chose. Where
+  this guide fixes a page's parts, a part with little to say is one
+  sentence.
+- Explain in paragraphs. Use a list for things a reader compares or
+  follows in order, without a bold label on every item.
+- Don't use "it's not X, it's Y", threes for rhythm, a colon before each
+  reveal, or a last line that sums up.
+- Let sentences be as long as what they say. A run of equally short ones
+  reads as badly as a run of long ones.
 
 ### Link by name, never by number
 

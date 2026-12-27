@@ -413,6 +413,8 @@ keeps it on the server:
 - a connection's `url:`;
 - an integration's `credential:`, and its webhook `secret:`
   ([Connecting in `app.jadpo`](11-integrations.md#connecting-in-appjadpo));
+- a Matter connection's `fabric:` and its `wifi:`
+  ([Keys and secrets](11-integrations.md#keys-and-secrets));
 - an authentication `signing_key:`
   ([The application and revocation](08-identity.md#the-application-and-revocation));
 - the application's `field_encryption_key:`
@@ -662,7 +664,7 @@ Wrangler file doesn't list, and never deletes a secret, so a value stored
 as a secret survives the next deploy.
 
 It reaches Cloudflare through Wrangler: the `wrangler` on `PATH`, or else
-Wrangler 4.155.0 through `npx`. Sign in to Wrangler first, with `npx
+Wrangler 4.168.0 through `npx`. Sign in to Wrangler first, with `npx
 wrangler login`. It asks with `wrangler secret list`, which gives names and
 never values. It stores with one `wrangler secret bulk`, handed the values
 as JSON on its standard input, so a value is never written to a file, an

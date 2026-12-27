@@ -324,6 +324,15 @@ impl<'p> Capabilities<'p> {
         }
     }
 
+    /// Logs that the call at `place` ended as `ended` after `took_ms`, for
+    /// a call a recording keeps no answer of, as a Matter command's.
+    pub(crate) fn settled(&mut self, place: usize, ended: Ended, took_ms: Option<u64>) {
+        if let Some(logged) = self.calls.get_mut(place) {
+            logged.ended = ended;
+            logged.took_ms = took_ms;
+        }
+    }
+
     /// Logs `call` at `at` as refused before it went out.
     pub(crate) fn refused(&mut self, call: &Call, at: i64) {
         let place = self.sent(call, Source::Live, at);

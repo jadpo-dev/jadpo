@@ -40,6 +40,10 @@ pub struct MatterPlan {
     /// 11, "Test devices"). A plan written before it reads as `false`.
     #[serde(default)]
     pub test_devices: bool,
+    /// `wifi:`, the network a device paired over Bluetooth is given
+    /// (chunk MT8); a plan written before it reads as `None`.
+    #[serde(default)]
+    pub wifi: Option<MatterWifi>,
     /// The JSON codec a device's record, a `Matter.Device`, is read with
     /// (chunk MT3); `None` where the app names no Matter type.
     #[serde(default)]
@@ -60,10 +64,34 @@ pub struct MatterPlan {
     /// command log's entries are kept for, by number; `None` for a year.
     #[serde(default)]
     pub retention: Option<u32>,
+    /// `receiving: { <connection>: { min_interval: max_interval: } }`: the
+    /// least time between two of a device's reports and the longest it may
+    /// go without one, in milliseconds (area 11, "What devices report";
+    /// chunk MT6).
+    #[serde(default = "default_min_interval")]
+    pub min_interval_ms: u64,
+    #[serde(default = "default_max_interval")]
+    pub max_interval_ms: u64,
+}
+
+/// `wifi: { ssid: password: }`: the numbers of the settings holding the
+/// network's name and its password, which is secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatterWifi {
+    pub ssid: u32,
+    pub password: u32,
 }
 
 fn default_timeout() -> u64 {
     TIMEOUT_MS
+}
+
+fn default_min_interval() -> u64 {
+    MIN_INTERVAL_MS
+}
+
+fn default_max_interval() -> u64 {
+    MAX_INTERVAL_MS
 }
 
 fn default_rate() -> (u32, u64) {
@@ -71,9 +99,11 @@ fn default_rate() -> (u32, u64) {
 }
 
 /// The identity keys of `Matter.DeviceAdded`, `Matter.PairingFailed`,
-/// `Matter.DeviceChanged` and `Matter.DeviceRemoved`, each `None` where the
-/// app's code names none (chunk MT3), and of `Matter.CommandRecorded`
-/// (chunk MT5).
+/// `Matter.DeviceChanged`, `Matter.DeviceRemoved` and
+/// `Matter.ReachabilityChanged`, each `None` where the connection's entry
+/// in `receiving:` doesn't list it (chunks MT3 and MT6), of
+/// `Matter.CommandRecorded` (chunk MT5), `None` where the app's code names
+/// it nowhere, and of the cluster reports the entry lists.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatterEvents {
     pub added: Option<String>,
@@ -82,7 +112,30 @@ pub struct MatterEvents {
     pub removed: Option<String>,
     #[serde(default)]
     pub recorded: Option<String>,
+    #[serde(default)]
+    pub reachability: Option<String>,
+    /// Each `Matter.<Cluster>.Changed` listed: its cluster's id, and its
+    /// identity key, in the clusters' order.
+    #[serde(default)]
+    pub reports: Vec<(u32, String)>,
 }
+
+impl MatterEvents {
+    /// The identity key of the report of the cluster `id`, where it is
+    /// listed.
+    pub fn report(&self, id: u32) -> Option<&String> {
+        self.reports
+            .iter()
+            .find(|(cluster, _)| *cluster == id)
+            .map(|(_, key)| key)
+    }
+}
+
+/// `min_interval:` and `max_interval:` without them, and the longest
+/// either may be (area 11, "What devices report").
+pub const MIN_INTERVAL_MS: u64 = 1_000;
+pub const MAX_INTERVAL_MS: u64 = 60_000;
+pub const INTERVAL_MAX_MS: u64 = 60 * 60 * 1_000;
 
 /// Who started a pairing, as `jadpo_matter_pairings` keeps it: an
 /// action's `home.devices.pair`, whose `Matter.PairingFailed` it hears, or
@@ -104,6 +157,8 @@ impl MatterPlan {
         [
             Some(self.fabric),
             self.interface.as_ref().and_then(Said::setting),
+            self.wifi.as_ref().map(|wifi| wifi.ssid),
+            self.wifi.as_ref().map(|wifi| wifi.password),
         ]
         .into_iter()
         .flatten()
@@ -151,6 +206,10 @@ pub fn interface_ok(name: &str) -> bool {
 /// and a standby tries to take it: within ten seconds of the holder
 /// stopping, a standby holds it.
 pub const LOCK_CHECK_MS: u64 = 5_000;
+
+/// How long the holder waits for that check's answer: without one the
+/// lock counts as lost, and the server stops running the fabric.
+pub const LOCK_ANSWER_MS: u64 = 5_000;
 
 /// The identity of the lock in the events store whose holder holds the
 /// fabric of connection `connection`: the first eight bytes of a hash of
@@ -261,6 +320,7 @@ pub const DEVICE_ADDED: &str = "Matter.DeviceAdded";
 pub const PAIRING_FAILED: &str = "Matter.PairingFailed";
 pub const DEVICE_CHANGED: &str = "Matter.DeviceChanged";
 pub const DEVICE_REMOVED: &str = "Matter.DeviceRemoved";
+pub const REACHABILITY_CHANGED: &str = "Matter.ReachabilityChanged";
 
 /// How many devices one page of `home.devices.list()` holds.
 pub const PAGE_SIZE: usize = 100;
@@ -290,10 +350,12 @@ pub struct ClusterCall {
     /// A command's fields given, by name, in the order their arguments
     /// follow the endpoint; a write's one value follows it unnamed.
     pub given: Vec<String>,
-    /// The entity whose record the endpoint was read from, when it was:
-    /// a command to it is an update of that record (area 9, "Commands to
-    /// a Matter device"), checked before it is sent. Its record is the
-    /// call's last argument.
+    /// The entity whose record the endpoint was read from, when the checker
+    /// can follow it back to one: a command to it is an update of that
+    /// record (area 9, "Commands to a Matter device"), checked before
+    /// anything about the device is. Its record is the call's last
+    /// argument. With none, only the action's own line under `actions:`
+    /// lets anyone send it, which the checker asks of every way in.
     pub subject: Option<String>,
     /// The conditions the call's `attempt` maps, by their words; one it
     /// doesn't is a fault when it comes, never passed on.
@@ -384,7 +446,8 @@ pub struct MatterCall {
     /// The statement that says whether the caller may update the record
     /// the endpoint was read from, with the store it runs in: the
     /// record's `update:` grants, or the action's line under `actions:`
-    /// (area 9). `None` for an endpoint read from no record.
+    /// (area 9). `None` for an endpoint read from no record; for one read
+    /// from a record, a call without it is refused.
     pub gate: Option<(String, crate::policy::Gated)>,
 }
 
@@ -393,6 +456,16 @@ pub struct MatterCall {
 /// call waits, and how often").
 pub const TIMEOUT_MS: u64 = 5_000;
 pub const TIMEOUT_MAX_MS: u64 = 30_000;
+
+/// How long after a command was sent its entry in the log may still say
+/// `sending`: past it, whatever sent it has gone, and the server holding
+/// the fabric writes `outcome_unknown` in its place.
+pub const SENDING_MAX_MS: u64 = 2 * TIMEOUT_MAX_MS;
+
+/// How long after a device was marked `removing` whatever asked for it may
+/// still be telling it: past it, the server holding the fabric finishes the
+/// removal, or puts the device back when it doesn't answer.
+pub const REMOVING_MAX_MS: u64 = 120_000;
 
 /// How many commands and writes each device takes in `RATE_WITHIN_MS`
 /// when `rate_limit:` doesn't say.

@@ -1,0 +1,13 @@
+use house/types { Handle }
+
+/// Someone who signs in.
+entity Person {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [id]
+    }
+}

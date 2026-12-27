@@ -1,0 +1,5 @@
+/// The socket's plug didn't answer.
+type SocketOffline = Failure {
+    kind: FailureKind.unavailable
+    message: "That socket didn't answer."
+}

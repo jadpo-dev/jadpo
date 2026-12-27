@@ -3,8 +3,9 @@
 //! (`fabric:`), the domains whose actions may call it (`domains:`), the
 //! name other apps show for this one among a device's controllers
 //! (`label:`), the network interface devices are found on
-//! (`interface:`) and whether devices with the CSA's test certificates
-//! may join (`test_devices:`, chunk MT2). An app has at most one
+//! (`interface:`), whether devices with the CSA's test certificates may
+//! join (`test_devices:`, chunk MT2) and the Wi-Fi network a new device is
+//! given (`wifi:`, chunk MT8). An app has at most one
 //! (`connection.matter_repeated`), its devices are kept in the events
 //! store, and it runs natively only: a deployable built for Workers that
 //! reaches it is refused, and so is a second deployable reaching it
@@ -39,10 +40,17 @@ pub const MATTER_KEYS: [&str; 11] = [
 
 /// The keys the language decides and this compiler doesn't build yet,
 /// each with what comes with it.
-const LATER: [(&str, &str); 2] = [
-    ("wifi", "pairing a new device over Bluetooth"),
-    ("thread", "Thread networks"),
-];
+const LATER: [(&str, &str); 1] = [("thread", "Thread networks")];
+
+/// `wifi: { ssid: password: }`: the network a new device is given, each a
+/// setting's name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MatterWifi {
+    /// The network's name, a `Text` setting.
+    pub ssid: String,
+    /// Its password, a secret one.
+    pub password: String,
+}
 
 /// `interface:`, written out or read from a setting.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -74,6 +82,9 @@ pub struct MatterConnection {
     /// `audit: { retention: { after: } }`: the `Duration` setting the
     /// command log's entries are kept for, by name; a year without it.
     pub retention: Option<String>,
+    /// `wifi:`, the network a device paired over Bluetooth is given
+    /// (area 11, "Pairing a new device"; chunk MT8).
+    pub wifi: Option<MatterWifi>,
     /// Where its name is written.
     pub at: Span,
     /// Whether every part it gives read, so the controller can be built.
@@ -94,7 +105,7 @@ impl MatterConnections {
     }
 }
 
-pub(crate) const REASON: &str = "A connection with `driver: Driver.matter` gives `fabric:`, the `Matter.Fabric` setting `jadpo matter fabric new` writes, and may give `domains:`, the domains whose actions call it, `label:`, the name other apps show for this one among a device's controllers, `interface:`, the network interface devices are found on, and `test_devices: true`, which lets in devices whose certificates are the CSA's test authorities'.";
+pub(crate) const REASON: &str = "A connection with `driver: Driver.matter` gives `fabric:`, the `Matter.Fabric` setting `jadpo matter fabric new` writes, and may give `domains:`, the domains whose actions call it, `label:`, the name other apps show for this one among a device's controllers, `interface:`, the network interface devices are found on, `wifi:`, the network a new device is given, and `test_devices: true`, which lets in devices whose certificates are the CSA's test authorities'.";
 
 const TEST_DEVICES_REASON: &str = "`test_devices: true` lets in devices whose certificates are the CSA's test authorities', which anyone can sign with, so nobody certified them; their certificates are still checked in full. Left out, such a device is refused `test_device`.";
 
@@ -105,6 +116,8 @@ const TIMEOUT_REASON: &str = "`timeout:` is how long a call waits for its device
 const RATE_REASON: &str = "`rate_limit:` caps the commands and writes each device takes from the app, `commands:` of them, from 1, `within:` a duration of at most a minute; without it a device takes 10 each second.";
 
 const AUDIT_REASON: &str = "`audit: { retention: { after: } }` says how long the connection's command log keeps its entries, read from a `Duration` setting; without it they are kept a year.";
+
+const WIFI_REASON: &str = "`wifi:` is the Wi-Fi network a new device is given as it is paired over Bluetooth: `ssid:`, the network's name, a `Text` setting, and `password:`, a `secret: true` setting read from each deployment's environment. Only the connection reads them, and only a device whose certificates it has verified is given them.";
 
 const INTERFACE_REASON: &str = "`interface:` names the network interface devices are found on, such as `eth0`, as the machine names it: 1 to 15 letters, digits, `.`, `_`, `-` and `:`, written out or read from a `Text` setting. Without it every interface but loopback and those a container engine or VPN made is used.";
 
@@ -234,6 +247,7 @@ impl Reading<'_, '_> {
                 jadpo_std::matter::RATE_WITHIN_MS,
             ),
             retention: None,
+            wifi: None,
             at: head.clone(),
             complete: false,
         };
@@ -283,6 +297,7 @@ impl Reading<'_, '_> {
                     }
                 }
                 "audit" => found.retention = self.audit(&option, span),
+                "wifi" => found.wifi = self.wifi(&option, span),
                 other => {
                     let near = nearest(other, MATTER_KEYS.iter().copied())
                         .filter(|near| *near != "driver");
@@ -458,6 +473,140 @@ impl Reading<'_, '_> {
                 None
             }
         }
+    }
+
+    /// `wifi: { ssid: config.<name> password: config.<name> }`: a `Text`
+    /// setting and a secret one, since neither belongs in source.
+    fn wifi(&mut self, option: &ast::Member, span: Span) -> Option<MatterWifi> {
+        let connection = self.connection;
+        let Some(block) = option.block() else {
+            self.invalid(
+                format!("`{connection}`'s `wifi:` holds no block"),
+                span,
+                "not a block",
+                WIFI_REASON,
+                format!(
+                    "Write `wifi: {{ ssid: config.{connection}_wifi_name password: config.{connection}_wifi_password }}`"
+                ),
+            );
+            return None;
+        };
+        let mut ssid = None;
+        let mut password = None;
+        let (mut named, mut passworded) = (false, false);
+        for (part, value) in tree::members(Some(block)) {
+            let at = self.span_of(&value);
+            match name_text(&part).unwrap_or_default().as_str() {
+                "ssid" => {
+                    named = true;
+                    ssid = self.wifi_setting("ssid", "wifi_name", &value, at);
+                }
+                "password" => {
+                    passworded = true;
+                    password = self.wifi_setting("password", "wifi_password", &value, at);
+                }
+                other => {
+                    let key = node_span(self.path, part.syntax());
+                    let problem = Diagnostic::new(
+                        &rule::CONNECTION_KEY_INVALID,
+                        format!("`{connection}`'s `wifi:` takes no `{other}:`"),
+                    )
+                    .at(key.clone(), "not a part of `wifi:`")
+                    .reason(WIFI_REASON);
+                    self.problems
+                        .push(match nearest(other, ["ssid", "password"]) {
+                            Some(near) => problem
+                                .next(format!("Use `{near}:` instead of `{other}:`"))
+                                .edit(key, near),
+                            None => problem.next(format!("Remove `{other}:`")),
+                        });
+                }
+            }
+        }
+        for (given, what, next) in [
+            (
+                named,
+                "name",
+                format!("Add `ssid: config.{connection}_wifi_name`, a `Text` setting"),
+            ),
+            (
+                passworded,
+                "password",
+                format!(
+                    "Add `password: config.{connection}_wifi_password`, a `secret: true` setting"
+                ),
+            ),
+        ] {
+            if !given {
+                self.problems.push(
+                    Diagnostic::new(
+                        &rule::CONNECTION_KEY_MISSING,
+                        format!("`{connection}`'s `wifi:` doesn't say its network's {what}"),
+                    )
+                    .at(span.clone(), format!("no {what}"))
+                    .reason(WIFI_REASON)
+                    .next(next),
+                );
+            }
+        }
+        Some(MatterWifi {
+            ssid: ssid?,
+            password: password?,
+        })
+    }
+
+    /// `wifi:`'s `key:`, a `Text` setting by name, which a password must be
+    /// secret; `name` ends the setting's name in what to write instead.
+    fn wifi_setting(
+        &mut self,
+        key: &str,
+        name: &str,
+        option: &ast::Member,
+        span: Span,
+    ) -> Option<String> {
+        let connection = self.connection;
+        let secret = key == "password";
+        let declared = if secret {
+            "Text { secret: true }"
+        } else {
+            "Text"
+        };
+        let Some(field) = option.value().as_ref().and_then(reads) else {
+            self.invalid(
+                format!("`{connection}`'s `wifi:` reads its `{key}:` from a setting"),
+                span,
+                "not a setting",
+                WIFI_REASON,
+                format!(
+                    "Declare `{connection}_{name}: {declared}` in `config.jadpo`, and write `{key}: config.{connection}_{name}`"
+                ),
+            );
+            return None;
+        };
+        // An unknown setting is reported where it is read.
+        let found = config(self.db, self.project).setting(&field)?;
+        if self.lookup.base_prim(&found.ty) != Some(Prim::Text) {
+            let label = format!("`{field}` is `{}`", found.ty);
+            self.invalid(
+                format!("`{connection}`'s `wifi:` needs a `Text` setting for its `{key}:`"),
+                span,
+                &label,
+                WIFI_REASON,
+                format!("Declare `{field}: {declared}` in `config.jadpo`"),
+            );
+            return None;
+        }
+        if secret && !found.secret {
+            self.invalid(
+                format!("`{connection}`'s `wifi:` needs a secret setting for its `password:`"),
+                span,
+                &format!("`{field}` isn't secret"),
+                WIFI_REASON,
+                format!("Add `secret: true` to `{field}` in `config.jadpo`"),
+            );
+            return None;
+        }
+        Some(field)
     }
 
     /// `test_devices:`, `true` or `false` written out.

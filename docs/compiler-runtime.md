@@ -162,7 +162,7 @@ Rust 1.88 or later).
 | `jadpo-runtime` | Everything in §2.6, behind a `Host` trait | yes |
 | `jadpo-drivers` | Capability drivers over a host-supplied transport, a cargo feature each: PostgreSQL, the package driver (JSON over HTTP), the S3 driver over the same HTTP, SMTP, and Redis | yes |
 | `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver, the container engine's client for services run by Jadpo; the inbox with email | |
-| `jadpo-matter` | The Matter controller (area 11), native only, on rs-matter: a fabric's keys and certificates, made and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger; the controller on a thread of its own, pairing a device on the network step by step and removing one; and the test rig's virtual devices, an example built on rs-matter's device side | |
+| `jadpo-matter` | The Matter controller (area 11), native only, on rs-matter: a fabric's keys and certificates, made and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger; the controller on a thread of its own, pairing a device on the network, or out of its box over Bluetooth, step by step, commanding, watching and removing one, with a bound on everything a device sends; and the test rig's virtual devices, an example built on rs-matter's device side | |
 | `jadpo-host-workers` | wasm-bindgen and Jadpo's own bindings to Workers: `connect()` sockets, `fetch()`, timers, `waitUntil`, bindings (§2.6, "The Workers host"); with `testing`, a test Worker's handler (§2.6, "Route tests on workerd") | yes |
 | `jadpo-term` | The [CLI design language](cli-design-language.md): rich, plain and JSON output | |
 | `jadpo-test` | Test runner, PostgreSQL harness, field-by-field value diffs; the differential comparison with compiled code, natively and inside workerd | |
@@ -1959,6 +1959,15 @@ deadline every 4,096 calls, the interpreter's interval in tasks: an
 one, and a function, which can't, stops with `deadline_exceeded` once it
 has passed.
 
+A function that reaches a password operation (`Op::runs_aside`), itself or
+through one it calls, is written twice: as the plain `fn` that an inline
+function, a policy and everything else that can't wait calls, and as an
+`async fn`, `c12_function_signs_in_aside`, that a body that can wait calls
+(`body::asides`). So an action gives its thread back for a password
+wherever its code keeps the call (§2.6, "Passwords off the worker's
+thread"). The interpreter needs no second form: its machine pauses there
+(`Target::Aside`) when whoever runs it can wait.
+
 What isn't compiled is refused by name: `generate` gives every
 `Refusal` (the form, `` `for` ``, `` `list.count` ``, `` `Type(value)` ``,
 and where it is written) rather than a crate that faults where a test
@@ -3093,7 +3102,10 @@ value under neither key is the problem `field_key_missing`.
 runtime records about a person's data through `Host::log`: a deployable's
 standard output or console, or a test's record so the two executors'
 events are compared line by line. `Hasher` keys a value's hash with the
-record's key in a test, `JADPO_LOG_HASH_KEY`, else one drawn per process.
+record's key in a test, else the run's own (`test_run::HashKey`, which
+`jadpo-test` draws once a process and gives every run, record or not, and
+a test Worker with each test), else `JADPO_LOG_HASH_KEY`, else one drawn
+per process.
 A plan's `FailurePlan` field says it is `hashed` when the flow walk finds
 personal data reaches it, by the same walk that follows values to a
 connection (`exits::failure_fields_holding`); a `Select` carries
@@ -5281,6 +5293,20 @@ path. *Rejected:*
 multi-threaded tokio with `Send` bounds switched off on wasm32, which
 doubles the async signatures and lets bugs hide on one target.
 
+**Passwords off the worker's thread** (chunk 9.2). Argon2id holds a core
+for its whole cost, so `crypto.hash_password` and `crypto.verify_password`
+don't run on the worker that asks. `effects::aside` draws a new hash's salt
+from the invocation, copies the password into work that wipes its copy when
+dropped (`crypto::PasswordWork`), and awaits `Host::aside`. The native host
+runs the work on tokio's blocking pool, at most one a core at once for the
+whole process, which bounds its memory at 19 MiB a core for the release's
+hashes; the rest wait in order without a thread. A request that runs out of
+time while its password waits gives its place up, and one already running
+finishes and keeps its place until then. An action's transaction stays open
+while it waits, as it does for any work of its own. Every other host runs
+the work where it is: a Worker's isolate has one thread. So does an inline
+function, a policy or anything else that can't wait, natively too.
+
 | Component | Does | On Workers |
 |---|---|---|
 | HTTP | Router from the route table, input decoding, body limit, deadline, health, idempotency keys, failure envelope, `request_id` | fetch event |
@@ -6566,7 +6592,7 @@ than acknowledging it as a handler that ends well does.
 `jadpo build` adds `queues: { consumers: [ ] }` to the Wrangler file from
 the deployable's plan (one part of `workers::wrangler`, through `jadpo_std::receiving::wrangler_queues`), which keeps the queues only
 where subscribers run. The file is checked against Wrangler itself:
-Wrangler 4.155.0 is pinned in `tools/fixtures/workers/` beside workerd, whose
+Wrangler 4.168.0 is pinned in `tools/fixtures/workers/` beside workerd, whose
 release it is held to by an npm override, and installed with it by the
 shared installer (`jadpo_test::workerd_install::wrangler`), about 70 MB
 more in `tools/fixtures/workers/`; the test runs
@@ -7288,8 +7314,8 @@ commit, and sends what is due every second. `BrokerStates` answers
 **The Matter connection and its fabric** (area 11, "Matter devices").
 The checker reads the one `driver: Driver.matter` connection in
 `matter::matter_connections` (`fabric:`, a `Matter.Fabric` setting,
-`domains:`, `label:` and `interface:`; the keys later chunks build are
-`toolchain.not_built_yet`), refuses a second
+`domains:`, `label:`, `interface:`, `wifi:`'s two settings; the keys later
+chunks build are `toolchain.not_built_yet`), refuses a second
 (`connection.matter_repeated`) and one with no events store, puts the
 `jadpo_matter_*` tables (`jadpo_std::system::MATTER`) in that store, lists
 the connection in the network report as reaching `the local network`, and
@@ -7308,7 +7334,16 @@ share, which is the runtime's `fabric::Controller` (`Host::matter`).
 `jadpo_runtime::fabric::hold`, which `Serving::holding` starts on the
 first worker beside `Serving::hold_sockets`, takes `Database::hold`'s lock on
 `jadpo_std::matter::lock_key`, makes and reads the fabric's row and checks
-the lock every five seconds; while another server holds it,
+the lock every `LOCK_CHECK_MS`, an answer later than `LOCK_ANSWER_MS`
+counting as a lost lock. What the holder does is pieces of work
+(`background::holding`): what the controller says happened, what an
+operator asks and what each check finds, those about one device or pairing
+in order and the rest beside each other (`crew`), and the deliveries of
+the events they write in tasks of their own (`Lanes`), so nothing a device
+or a subscriber does delays the check. The check also starts a controller
+that stopped again, ends log entries left `sending`
+(`commands::settle`), and finishes or puts back removals whose caller is
+gone (`devices::Work::check`). While another server holds the lock,
 `fabric::standby` answers every request but the health checks 503
 `unavailable` and skips the tick, and `/health/ready` is `not_ready`.
 `jadpo dev` runs the same, or an empty stand-in while no fabric is set;
@@ -7340,8 +7375,9 @@ certification key as DER, checked again as it is read, and the revoked
 serial numbers under each issuer's key id and name; `TrustStore::read`
 refuses a production half sharing a key with the test half.
 `jadpo_matter::dcl::make` turns a reading of the ledger (`DclRead`) into one
-half, checking every revocation list's signer chain and signature and
-keeping what an unreadable list revoked before;
+half, checking every revocation list's signer chain and signature,
+naming one that can't be read or is past its `nextUpdate`, and keeping
+every serial an earlier half had revoked;
 `tools/release/matter_trust_store.py` does the reading, from the CSA's
 ledger's REST API or the pinned connectedhomeip commit's test files, and
 runs the `trust_store` example, and `--check`, the gate's release-group
@@ -7350,6 +7386,27 @@ release-please's pull request. The connection's `test_devices:` is
 `MatterConnection::test_devices` and `MatterPlan::test_devices`, and the
 access record's `matter <connection>` entry, compared for
 `PolicyChange.matter_test_devices`.
+
+**A device out of its box** (area 11, "Pairing a new device"). `wifi:` is
+`MatterPlan::wifi`, two setting numbers, read as the server starts into a
+`jadpo_matter::Wifi`, wiped when dropped and redacted in `Debug`. Beside a
+pairing's steps `bluetooth::Nearby` runs what they last asked of the
+radio: to look for the code's discriminator, to talk to the device found,
+or to rest. `bluetooth::Machine` is the system's: `bluez` over D-Bus in
+Rust on Linux (rs-matter's `zbus` feature, no C library), `mac` through
+btleplug on a thread with a Tokio runtime of its own, and `rig`, a TCP
+stand-in only tests name (`Config::bluetooth`). Each gives a `Link`, two
+characteristics to write to and hear, over which `bluetooth::carry` runs
+rs-matter's `Btp`; `bluetooth::Radio` joins it to the controller's
+network beside its UDP socket, dropping at once what is for a device no
+connection is open to, so one that takes nothing holds up no other. BlueZ
+remembers devices, so `bluez` has it forget the new Matter devices nothing
+uses before a search and the one it talked to after, and a search finds
+only what it hears.
+`controller::joining` opens the PASE session over it, asks what network
+the device needs, and gives it the credentials (`Step::Joining`). On Linux
+`mdns::Mdns::run` runs one of rs-matter's responders on each eligible
+interface, a question going out on all of them.
 
 **Commands, reads and writes** (area 11, "Commands, reads and writes").
 The checker reads `home.<cluster>.<call>` against the generated data
@@ -7364,12 +7421,55 @@ the device's rate window, writes the log entry as `sending`, asks the
 `fabric::Controller` (`jadpo_host_native::matter` turns the ask into
 `jadpo_matter` TLV), writes the outcome and emits `Matter.CommandRecorded`;
 a lost answer to a repeatable command is `unreachable`, to any other
-`outcome_unknown`. Each tick deletes entries past the connection's
+`outcome_unknown`, and so is an outcome the log couldn't be given.
+Before a command that isn't repeatable goes out, `Ctx::delivery_sending`
+marks the delivery it runs for `sending`, in the store, as an unkeyed
+send's is, so the sweep parks it when its worker is lost
+(`outbox::RELEASE`, `runner::run_job`), and the call counts among those
+that may have acted, so a run cut off or started again at a commit is
+`outcome_unknown`. An answer's values are read against the model's types
+and bounds (`commands::decode`), and a state holding one the
+specification doesn't allow for an attribute the cluster must have is
+none. Each tick deletes entries past the connection's
 `audit:` retention (`commands::sweep`). A test's fabric is
 `fabric::SimulatedFabric`, whose devices `make.Matter.Device` pairs and
 whose answers the connection's fake scripts; `jadpo dev`'s simulated
 devices are rows with no certificate, answered by
 `background::simulated`, which keeps their attributes in the process.
+
+**Reports** (area 11, "What devices report" and "Subscriptions"). The
+checker reads a Matter connection's entry in `receiving:`
+(`receiving::matter`) into `MatterPlan`'s `events` and its two intervals.
+The server holding the fabric asks its controller to watch each paired
+device (`background::reports::watch`, `fabric::Controller::watch`), and
+`jadpo_matter::controller::subscriptions` keeps one task for each, on the
+controller's thread: a subscription over the clusters listed that the
+device has, its descriptor and its basic information, whose reports are
+gathered whole before they are told, within the limits of
+`controller::answers` and of its own, and told no sooner than
+`min_interval:` after the last, the ones between put together; opened
+again, with a new session, after a wait drawn from a second doubling to a
+minute; and `Happening::Unreachable` once the interval the device granted
+has passed with no report and it can't be reached. What waits for the
+runtime is one report for each device, later ones merged into it
+(`controller::happenings`). `Happening::Left` is a device that
+said it was leaving this fabric and then refused a new session, or that
+answers over an authenticated session that it doesn't hold it; one that
+says so unsigned is only marked (`Controller::disowned`).
+`reports::reported` locks the device's
+row, passes over an endpoint or a cluster its record lacks and a value the
+specification doesn't allow, compares each attribute with
+`jadpo_matter_state` and writes the
+state, the reachability and the events in one transaction, each event's
+outbox id a version 8 UUID of the device, endpoint, cluster and data
+version; `reports::described` rewrites the device's record. A write that
+fails leaves the device to be watched afresh, so its whole state is
+compared again. A simulated device's calls report through the same
+`reports::reported` (`reports::simulated`). The rig,
+`crates/jadpo-matter/examples/virtual_device.rs`, stands in for devices,
+one out of its box among them, over the `rig` radio or a Linux Bluetooth
+adapter: `crates/jadpo-cli/tests/matter_bluetooth.rs` pairs it over the
+kernel's virtual controllers, ignored where there are none.
 
 **Embeddings and recordings** (area 21). The checker reads `embedding_dimensions:` into
 `ai::AiSettings` and checks `ai.embed` and `ai.embed_all`
@@ -8160,9 +8260,18 @@ a time or when the run ends, since every drop waits for a checkpoint of
 the whole server. When a run ends its copies are not dropped but left,
 emptied, under `jadpo_free_<template hash>_…` names, and a later run on
 the same server (a later `jadpo test`, or the next test binary) takes one
-by renaming it to a name of its own before it makes a new one. Every
-database a process creates is named with a tag of its own (its id and
-start time), so names never collide. A test whose database couldn't be
+by renaming it to a name of its own before it makes a new one. A copy its
+test never gave back is left the same way. Every
+database a process creates is named with a tag of its own (its
+start time, and a digest of that and its id), so names never collide and
+say how old they are. On a server that outlives the run, the first store a
+process uses starts a sweep in the background (`jadpo_test::leftovers`),
+one process at a time: it drops emptied copies made, and templates last
+used, over a day ago, and anything else of a run's after a week, unless
+somebody is connected to it. A template's last use is in its database
+comment, since its name is a digest. A name with no time in it, as an
+older Jadpo gave, is left alone, but for a template, whose day starts
+when a sweep first sees it. A test whose database couldn't be
 made faults at the store operation with the reason. `--keep-failed` keeps
 a failed test's copy and names it in the report (`data: kept as …`).
 Reusing emptied copies makes each further copy cost milliseconds rather
@@ -8341,7 +8450,8 @@ every other binary keeps libtest's default, since `compiler tests` is the
 longest step and mostly waits on the processes its tests start, and
 capping it as well makes the whole gate slower. The gate finds what cargo built, and the wasm32
 examples, where cargo says they are, so `CARGO_TARGET_DIR` holds.
-`--group lint|docs|tests|compiled|wasm32` runs one CI job's share (a run
+`--group lint|docs|tests|live|compiled|deployables|wasm32|release` runs one
+CI job's share (a run
 whose steps need fewer packages' tests than the workspace's builds only
 those: `--group compiled` builds `jadpo-cli`'s, and `jadpo-test`'s when
 it starts the server), and
@@ -8376,13 +8486,15 @@ workerd") share the step's test file but are a step of the `wasm32`
 group, skipped by this one, since the `wasm32` job builds the runtime
 crates for wasm32 already.
 
-**CI.** GitHub Actions on Linux runs the gate's six groups as parallel
-jobs, each with the pinned toolchain and its own cargo cache: `lint`
+**CI.** GitHub Actions on Linux runs the gate's eight groups as parallel
+jobs, each with the pinned toolchain and a cargo cache, and the gate
+refuses to run if one of its groups has no job: `lint`
 (formatting, clippy, the name ban, the editor grammar), `docs` (the pages
-and the teaching examples), `tests` (every test, with the live PostgreSQL
-steps running at once on one PostgreSQL container named by
-`JADPO_TEST_DATABASE_URL`), `compiled` (the differential run above) and
-`wasm32` (the runtime crates for wasm32, their checks under Node, the
+and the teaching examples), `tests` (every test but the live PostgreSQL
+steps), `live` (those steps, running at once on one PostgreSQL container
+named by `JADPO_TEST_DATABASE_URL`), `compiled` (the differential run
+above), `deployables` (the golden todo's cases interpreted and native, and
+a released `jadpo` building outside the checkout), `wasm32` (the runtime crates for wasm32, their checks under Node, the
 Workers host, a Workers deployable and the route tests under workerd,
 which its tests install into `tools/fixtures/workers/` with `npm ci` the runner's
 Node provides) and `release` (the next release rehearsed:
@@ -8391,8 +8503,8 @@ minor version as release-please would, brings the lock files into step
 as `release-please.yml` does, then builds `jadpo` with `--locked` and runs
 the docs check and the teaching examples without PostgreSQL, reusing the
 build folder's dependencies; [documentation](documentation.md),
-"Versions and releases"); `docs`, `tests`, `compiled` and `wasm32` each build and
-start their own container from `tools/fixtures/postgres/Dockerfile`, PostgreSQL 16
+"Versions and releases"); `docs`, `tests`, `live`, `compiled`, `deployables`
+and `wasm32` each build and start their own container from `tools/fixtures/postgres/Dockerfile`, PostgreSQL 16
 with pgvector, PostGIS and TimescaleDB (Apache edition, preloaded) at
 pinned versions (area 21, "Without pgvector"), while the toolchain
 installs. A local run's disposable server comes from the machine's own
@@ -8402,9 +8514,16 @@ TimescaleDB where it is installed beside them, and the time-series tests
 and examples are skipped, saying so, where it isn't. The harness's workspace is kept under
 `target/`, so the `compiled` job's cache keeps the registry crates built
 in its target folder as well as the workspace's: the cache action keeps
-every registry crate's build in each target folder it finds there. The
-`supported-language` job needs all six and passes only when each did; it
-is the check branch protection requires. Beside the gate, the
+every registry crate's build in each target folder it finds there. `live`
+reads the `tests` job's cache and `deployables` the `compiled` job's, since
+a cache of their own would pass the 10 GB GitHub keeps. The
+`supported-language` job needs all of them and passes only when each did; it
+is the check branch protection requires, on a pull request and again on
+what the merge queue would make of `main`. release-please's own pull
+request, rewritten at every merge, runs only `lint`, `docs` and `release`
+until it is queued, when every job runs. `main` itself runs them only when
+a change gives the build caches new keys, since the queue tested that very
+commit. Beside the gate, the
 `commit-type` workflow checks a pull request's Conventional Commit title
 against what it changes, rerunning alone when the title is edited, and
 release-please's and dist's workflows make releases

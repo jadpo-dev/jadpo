@@ -66,7 +66,7 @@ use crate::run::{Call, Reply, Session, both, quoted};
 /// The Wrangler release Jadpo pins (`tools/fixtures/workers`), whose
 /// `secret list` and `secret bulk` this command is written against. With
 /// no `wrangler` on `PATH`, `npx` runs this release.
-pub const WRANGLER_RELEASE: &str = "4.155.0";
+pub const WRANGLER_RELEASE: &str = "4.168.0";
 
 /// The most secrets `wrangler secret bulk` takes at once.
 const BULK_LIMIT: usize = 100;

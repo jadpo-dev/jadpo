@@ -276,7 +276,7 @@ impl Serving {
         crate::fabric::connection(program.as_ref())?;
         let host = Rc::clone(&self.host);
         Some(Box::pin(async move {
-            crate::fabric::hold(program.as_ref(), host.as_ref()).await;
+            crate::fabric::hold(program, host).await;
         }))
     }
 

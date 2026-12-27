@@ -47,11 +47,25 @@ if-addrs.workspace = true
 log.workspace = true
 
 # On a Mac devices are found through the system's own mDNS responder,
-# Bonjour (rs-matter's `astro-dnssd`, over the dns_sd API in libSystem),
-# which holds port 5353; on Linux rs-matter's own mDNS runs beside any
-# other on the port.
+# Bonjour (`astro-dnssd`, over the dns_sd API in libSystem), which holds
+# port 5353; on Linux rs-matter's own mDNS runs beside any other on the
+# port.
 [target.'cfg(target_os = "macos")'.dependencies]
-rs-matter = { workspace = true, features = ["astro-dnssd"] }
+astro-dnssd.workspace = true
+# A device out of its box is reached over Bluetooth (chunk MT8): through
+# CoreBluetooth here, on a thread that runs the Tokio btleplug needs.
+btleplug.workspace = true
+corebluetooth.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "macros"] }
+
+# And through BlueZ on Linux, over D-Bus: see the root manifest for why
+# this links no C library.
+[target.'cfg(target_os = "linux")'.dependencies]
+rs-matter = { workspace = true, features = ["zbus"] }
+zbus.workspace = true
+# mDNS runs on several interfaces at once, each socket hearing its own
+# alone (`IP_MULTICAST_ALL`).
+socket2 = { workspace = true, features = ["all"] }
 
 [dev-dependencies]
 # The controller's tests read each virtual device's pairing code as the

@@ -28,6 +28,9 @@ use jadpo_value::Value;
 /// single-threaded by design (§2.6), so nothing it awaits needs `Send`.
 pub type LocalFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
+/// Work a host may run on another thread ([`Host::aside`]).
+pub type Aside = Box<dyn FnOnce() + Send>;
+
 /// The future `make` makes, made in this function's own frame and boxed,
 /// so the async function awaiting it keeps a pointer in its frame rather
 /// than the future whole. Unoptimised, as tests are built, each future an
@@ -640,6 +643,14 @@ pub trait Host {
         None
     }
 
+    /// The key a test run's hashes are made with (area 15, "Marked fields
+    /// in logs"): only a test's host has one ([`crate::capability::Faked`]),
+    /// with a record or without. Only with the `testing` feature.
+    #[cfg(feature = "testing")]
+    fn test_hash_key(&self) -> Option<crate::test_run::HashKey> {
+        None
+    }
+
     /// The passkey ceremonies (area 8, "Passkeys"): `None` on a host that
     /// carries none, such as a test's with no store, whose passkey routes
     /// answer `authentication_misconfigured`.
@@ -796,6 +807,18 @@ pub trait Host {
         Box::pin(crate::yield_now())
     }
 
+    /// Runs `work`, which holds a core for as long as it takes and never
+    /// waits, and finishes once it is done: a password hashed or checked
+    /// ([`crate::effects::aside`]; chunk 9.2). A native host runs it off the
+    /// worker's thread, so the other requests there carry on. The default
+    /// runs it here, as a Worker's one thread must and a test's may.
+    /// Dropped, the future gives up its result; work already begun still
+    /// runs to its end.
+    fn aside(&self, work: Aside) -> LocalFuture<'_, ()> {
+        work();
+        Box::pin(std::future::ready(()))
+    }
+
     /// Milliseconds on the platform's monotonic clock, from any start it
     /// likes: what a route's deadline is checked against while work runs
     /// that never waits (area 7, "Time limits"), and how old the last
@@ -940,6 +963,11 @@ impl<H: Host + ?Sized> Host for &H {
         (**self).record()
     }
 
+    #[cfg(feature = "testing")]
+    fn test_hash_key(&self) -> Option<crate::test_run::HashKey> {
+        (**self).test_hash_key()
+    }
+
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         (**self).passkeys()
     }
@@ -1007,6 +1035,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn yield_now(&self) -> LocalFuture<'_, ()> {
         (**self).yield_now()
+    }
+
+    fn aside(&self, work: Aside) -> LocalFuture<'_, ()> {
+        (**self).aside(work)
     }
 
     fn monotonic_ms(&self) -> Option<u64> {

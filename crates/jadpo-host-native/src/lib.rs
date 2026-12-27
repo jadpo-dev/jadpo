@@ -64,6 +64,7 @@
     )
 )]
 
+mod aside;
 pub mod channels;
 pub mod control;
 pub mod deployable;
@@ -737,6 +738,11 @@ impl Host for NativeHost {
     /// `LocalSet`'s whole tick, so other requests' replies would wait.
     fn yield_now(&self) -> LocalFuture<'_, ()> {
         Box::pin(tokio::task::yield_now())
+    }
+
+    /// tokio's blocking pool, at most one a core at once for the process.
+    fn aside(&self, work: jadpo_runtime::Aside) -> LocalFuture<'_, ()> {
+        Box::pin(aside::run(work))
     }
 
     /// The process's monotonic clock, from when it was first read.

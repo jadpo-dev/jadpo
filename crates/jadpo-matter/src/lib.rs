@@ -16,6 +16,9 @@
 //!   [`trust_store::TrustStore`] each release carries; [`x509`] reads the
 //!   certificates and revocation lists, and [`dcl`] makes the store
 //!   from a reading of the CSA's ledger, as a release does.
+//! - [`controller`]: the controller itself (chunk MT3), which finds
+//!   devices over [`mdns`] and, out of the box, over Bluetooth, and gives
+//!   those the network [`wifi`] holds (chunk MT8).
 //!
 //! Every private key and the group key is held in memory that is wiped
 //! when it is dropped, none of them is shown by `Debug`, and none appears
@@ -37,22 +40,28 @@
 )]
 
 pub mod attestation;
+mod bluetooth;
 pub mod controller;
 pub mod dcl;
 pub mod device;
 pub mod fabric;
+#[doc(hidden)]
+pub mod fuzzing;
 pub mod mdns;
 pub mod route;
 pub mod tlv;
 pub mod trust_store;
+pub mod wifi;
 pub mod x509;
 
 pub use attestation::{Attestation, Attested, Evidence, Refusal, verify};
+pub use bluetooth::Bluetooth;
 pub use controller::{
-    Answered, Asking, Code, Config, Controller, Discriminator, Handle, Happening, PairRequest,
-    Removal, Step,
+    Answered, Asking, Code, Config, Controller, Discriminator, Handle, Happening, Happenings,
+    PairRequest, Removal, Reported, Step, Watch,
 };
-pub use device::{DeviceReport, EndpointReport, Network};
+pub use device::{Description, DeviceReport, EndpointReport, Network};
 pub use fabric::{Fabric, FabricError, FabricSummary, RootKey, RootKeyError, new_fabric};
 pub use tlv::Tlv;
 pub use trust_store::TrustStore;
+pub use wifi::{Wifi, WifiError};

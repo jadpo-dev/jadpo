@@ -1,0 +1,5 @@
+/// The lamp can't do that.
+type LampWont = Failure {
+    kind: FailureKind.rejected
+    message: "That lamp can't do that."
+}

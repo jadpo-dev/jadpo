@@ -636,6 +636,9 @@ struct Body<'a> {
     /// Each `var mut` assigned so far, in order, so a block forgets what
     /// it knew of the ones assigned inside it.
     assigned: Vec<usize>,
+    /// The locals that hold an endpoint read from a record, which a command
+    /// to it is an update of (area 9, "Commands to a Matter device").
+    endpoints: BTreeMap<usize, clusters::ReadFrom>,
     /// The callable's name and failure set, once checked.
     set: Option<(String, FailureSet)>,
     out: Vec<Diagnostic>,
@@ -731,6 +734,7 @@ impl<'a> Body<'a> {
             facts: Facts::default(),
             known: known::Known::default(),
             assigned: Vec::new(),
+            endpoints: BTreeMap::new(),
             set: None,
             out: Vec::new(),
             deferred: Vec::new(),
@@ -1548,6 +1552,9 @@ impl Body<'_> {
                     LocalKind::Var
                 };
                 self.declare(var.name(), ty, kind, None, "variable");
+                if let (Some(name), Some(value)) = (var.name(), var.expr()) {
+                    self.reads_endpoint(&name, &value);
+                }
                 true
             }
             Stmt::AssignStmt(assign) => {

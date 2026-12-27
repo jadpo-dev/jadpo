@@ -865,6 +865,10 @@ fn looking(nightly: bool) -> Vec<(&'static str, &'static str)> {
     let mut files = vec![
         HOME_CONFIG,
         (
+            "policy.jadpo",
+            "use cafe\n\npolicy {\n    actions: {\n        cafe.keep_sheet: [Access.public]\n        cafe.look_devices: [Access.system]\n    }\n}\n",
+        ),
+        (
             "domains/cafe/actions/look_devices.jadpo",
             "use app { home }\n\n/// Looks at the fabric's devices.\naction look_devices() -> Unit {\n    var page: Page<Matter.Device> = home.devices.list()\n}\n",
         ),

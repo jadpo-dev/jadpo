@@ -222,6 +222,13 @@ error: `send_due` runs as the system, which `Reminder`'s `delete:` doesn't let i
 check failed: 1 error, 1 file
 ```
 
+A command to a Matter device is an update of the record its endpoint was
+read from, so that record's `update:` names `Access.system`. One to an
+endpoint read from no record, such as one an action is given or one from
+an event's `Matter.Device`, and any call on `home.devices`, needs a line
+under `actions:` that names it
+([Commands to a Matter device](../language/09-policy.md#commands-to-a-matter-device)).
+
 The magic-link `send:` action, a webhook's reply action and the
 `on_first_sign_in:` action run as the system too, and are checked the
 same way, where each is named. Every action background work reaches lets

@@ -25,8 +25,11 @@
 //! Cloudflare pushes its messages to the Workers host's consumer in
 //! batches, so no package fetches it. A Kafka topic is a connection with
 //! `driver: Driver.kafka` (chunk L2g, [`crate::kafka`]), read on the tick
-//! through the consumer group its `group:` names.
+//! through the consumer group its `group:` names. A Matter connection's
+//! entry lists its devices' reports and events instead of a queue's
+//! ([`matter`]; chunk MT6).
 
+pub mod matter;
 pub(crate) mod topics;
 
 use std::collections::BTreeMap;
@@ -415,6 +418,8 @@ pub fn cloudflare_queues(db: &dyn Db, project: Project) -> CloudflareQueues {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Receiving {
     pub queues: Vec<QueueModel>,
+    /// What the Matter connection's devices report (chunk MT6).
+    pub matter: Option<matter::MatterReceivingModel>,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -436,6 +441,7 @@ pub fn receiving(db: &dyn Db, project: Project) -> Receiving {
                 project,
                 path: &found.path,
                 lookup: &lookup,
+                reason: REASON,
                 out: &mut out.problems,
             };
             let Some(block) = member.block() else {
@@ -458,6 +464,17 @@ pub fn receiving(db: &dyn Db, project: Project) -> Receiving {
                     // A connection that doesn't read is reported where it is.
                     if broker.complete {
                         out.queues.extend(reader.topics(&connection, span, &entry));
+                    }
+                    continue;
+                }
+                if let Some(home) =
+                    crate::matter::matter_connections(db, project).named(&connection)
+                {
+                    // A connection that doesn't read is reported where it is.
+                    if home.complete {
+                        let read = reader.matter(&connection, span, &entry);
+                        reader.reason = REASON;
+                        out.matter = out.matter.or(read);
                     }
                     continue;
                 }
@@ -494,6 +511,9 @@ struct Reader<'r, 'db> {
     project: Project,
     path: &'r str,
     lookup: &'r Lookup<'db>,
+    /// Why, on each problem [`Reader::invalid`] reports: what an entry of
+    /// the connection's kind holds.
+    reason: &'static str,
     out: &'r mut Vec<Diagnostic>,
 }
 
@@ -504,7 +524,7 @@ impl Reader<'_, '_> {
         self.out.push(
             Diagnostic::new(&rule::RECEIVING_INVALID, message)
                 .at(span, label.to_string())
-                .reason(REASON)
+                .reason(self.reason)
                 .next(next.to_string()),
         );
     }
@@ -627,7 +647,7 @@ impl Reader<'_, '_> {
                 }
                 "events" => {
                     listed = true;
-                    events = self.events(&member);
+                    events = self.events(&member, false);
                 }
                 other => {
                     ok = false;
@@ -779,7 +799,13 @@ impl Reader<'_, '_> {
     }
 
     /// `events: [...]`: each an event, with where it is written.
-    fn events(&mut self, member: &ast::Member) -> Option<Vec<(QueueEventModel, Span)>> {
+    /// `from_matter` for a Matter connection's, which Jadpo makes itself
+    /// rather than reading them from a message.
+    fn events(
+        &mut self,
+        member: &ast::Member,
+        from_matter: bool,
+    ) -> Option<Vec<(QueueEventModel, Span)>> {
         let Some(Expr::ListExpr(list)) = member.value() else {
             self.invalid(
                 self.span(member),
@@ -862,6 +888,19 @@ impl Reader<'_, '_> {
                 self.out.push(crate::types::decl::contents_taken(
                     &format!("`{}`", tree::written(expr.syntax())),
                     &held,
+                    at,
+                ));
+                continue;
+            }
+            // Only Jadpo makes a `Matter.Endpoint`: a Matter connection's own
+            // events carry them, and no message does (area 11, "Devices and
+            // endpoints").
+            if !from_matter && crate::types::decl::holds_endpoint(self.lookup, &ty, &mut Vec::new())
+            {
+                ok = false;
+                self.out.push(crate::types::decl::endpoint_taken(
+                    &format!("`{}`", tree::written(expr.syntax())),
+                    "a message",
                     at,
                 ));
                 continue;

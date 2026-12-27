@@ -1,0 +1,7 @@
+use house/actions { note_command }
+
+/// Hears each command sent to a device, once it ended.
+subscriber hear_commands {
+    on: Matter.CommandRecorded
+    run: note_command(event)
+}

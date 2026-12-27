@@ -315,6 +315,12 @@ impl<'a> Crl<'a> {
         })
     }
 
+    /// By when a later one replaces it, in seconds since 1970, when it says.
+    pub fn next_update(&self) -> Option<u64> {
+        let next = self.parsed.tbs_cert_list.next_update?;
+        Some(next.to_unix_duration().as_secs())
+    }
+
     /// Whether `signer`'s key signed it.
     pub fn signed_by(&self, signer: &VerifyingKey) -> bool {
         verifies(signer, self.signed, &self.signature)

@@ -950,3 +950,70 @@ fn a_run_makes_no_more_copies_than_its_tests_can_use() {
     assert_eq!(databases.copies(), 1);
     host.finish(false);
 }
+
+/// Whether the server has a database called `name`.
+fn there(runtime: &Runtime, name: &str) -> bool {
+    !database_ids(runtime, name).is_empty()
+}
+
+#[test]
+fn a_copy_never_given_back_is_left_with_the_others_when_the_run_ends() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let runtime = Runtime::new().unwrap();
+    let databases = TestDatabases::new(note_steps("lost_note"), false);
+    let host = TestHost::new(&databases);
+    let name = runtime.block_on(async {
+        add_note(&host, "lost_note", "lost").await.unwrap();
+        database_name(&host).await
+    });
+    // Its test ends without giving it back.
+    drop(host);
+    assert!(there(&runtime, &name));
+    drop(databases);
+    assert!(
+        !there(&runtime, &name),
+        "{name} was left under a test's name"
+    );
+}
+
+#[test]
+fn what_runs_left_long_ago_is_dropped() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let runtime = Runtime::new().unwrap();
+    let server = jadpo_test::database::server().unwrap();
+    let unique = &jadpo_test::postgres::process_tag()[8..];
+    // Named by processes of 2001, and a template last used then.
+    let old = [
+        format!("jadpo_test_3b9aca00{unique}_0"),
+        format!("jadpo_free_b489b64a3cd0_jadpo_left_3b9aca00{unique}_0"),
+        format!("jadpo_tpl_old_{unique}"),
+    ];
+    let new = format!("jadpo_tpl_new_{unique}");
+    for name in old.iter().chain([&new]) {
+        server
+            .admin(&format!("CREATE DATABASE \"{name}\""))
+            .unwrap();
+    }
+    server
+        .admin(&format!(
+            "COMMENT ON DATABASE \"{}\" IS 'a jadpo test template, last used 1000000000'",
+            old[2]
+        ))
+        .unwrap();
+    // Another process may have its turn first.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while old.iter().any(|name| there(&runtime, name)) {
+        assert!(std::time::Instant::now() < until, "still there: {old:?}");
+        jadpo_test::leftovers::sweep(&server);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        there(&runtime, &new),
+        "one nobody has dated counts from now"
+    );
+    server.admin(&format!("DROP DATABASE \"{new}\"")).unwrap();
+}

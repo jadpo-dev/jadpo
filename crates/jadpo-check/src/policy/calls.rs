@@ -133,6 +133,8 @@ fn guards(db: &dyn Db, project: Project, access: &Policies<'_>, callee: &str) ->
                 | Act::Calls(_)
                 | Act::SignsIn
                 | Act::KeepsClients
+                | Act::Commands(_)
+                | Act::Fabric(_)
                 | Act::MaySet(..) => {}
             }
         }

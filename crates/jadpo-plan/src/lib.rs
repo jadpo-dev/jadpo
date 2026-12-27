@@ -1380,7 +1380,7 @@ impl Plan {
         } else {
             Vec::new()
         };
-        matter_codecs(&graph, &mut connections, &mut json_types);
+        matter_codecs(db, project, &graph, &mut connections, &mut json_types);
         let mut json = routes::json_table(db, project, &mut types, &json_types);
         json.events = events;
         let mut routes =
@@ -2026,20 +2026,28 @@ fn project_types(db: &dyn Db, project: Project, graph: &Arc<jadpo_graph::Graph>)
         )
 }
 
-/// The Matter connection's codec for a device's record, and its events'
-/// keys (area 11, "Devices and endpoints"; chunk MT3), once the app names
-/// a Matter type, whose types the graph then holds.
+/// The Matter connection's codec for a device's record, once the app names
+/// a Matter type, whose types the graph then holds (area 11, "Devices and
+/// endpoints"; chunk MT3), and the keys of the events it emits: the
+/// reports and device events `receiving:` lists, no others, with how often
+/// a device reports (area 11, "What devices report"; chunk MT6), and the
+/// command log's.
 fn matter_codecs(
+    db: &dyn Db,
+    project: Project,
     graph: &jadpo_graph::Graph,
     connections: &mut [jadpo_std::connections::Connection],
     json_types: &mut Vec<TypeRef>,
 ) {
-    let Some(plan) = connections
-        .iter_mut()
-        .find_map(|connection| match &mut connection.driver {
-            jadpo_std::connections::ConnectionDriver::Matter(plan) => Some(plan),
-            _ => None,
-        })
+    let Some((connection, plan)) =
+        connections
+            .iter_mut()
+            .find_map(|connection| match &mut connection.driver {
+                jadpo_std::connections::ConnectionDriver::Matter(plan) => {
+                    Some((&connection.name, plan))
+                }
+                _ => None,
+            })
     else {
         return;
     };
@@ -2054,14 +2062,34 @@ fn matter_codecs(
         let number = json_number(json_types, TypeRef::Node(device));
         plan.device_json = u32::try_from(number).ok();
     }
-    let name = |written: &str| key(written).map(|key| key.as_str().to_string());
-    plan.events = jadpo_std::matter::MatterEvents {
-        added: name(jadpo_std::matter::DEVICE_ADDED),
-        failed: name(jadpo_std::matter::PAIRING_FAILED),
-        changed: name(jadpo_std::matter::DEVICE_CHANGED),
-        removed: name(jadpo_std::matter::DEVICE_REMOVED),
-        recorded: name(jadpo_std::matter::COMMAND_RECORDED),
+    plan.events.recorded =
+        key(jadpo_std::matter::COMMAND_RECORDED).map(|key| key.as_str().to_string());
+    let Some(receiving) = jadpo_check::receiving::receiving(db, project)
+        .matter
+        .as_ref()
+        .filter(|receiving| receiving.connection == *connection)
+    else {
+        return;
     };
+    let listed = |name: &str| {
+        receiving
+            .device_events
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, key)| key.as_str().to_string())
+    };
+    plan.events.added = listed(jadpo_std::matter::DEVICE_ADDED);
+    plan.events.failed = listed(jadpo_std::matter::PAIRING_FAILED);
+    plan.events.changed = listed(jadpo_std::matter::DEVICE_CHANGED);
+    plan.events.removed = listed(jadpo_std::matter::DEVICE_REMOVED);
+    plan.events.reachability = listed(jadpo_std::matter::REACHABILITY_CHANGED);
+    plan.events.reports = receiving
+        .reports
+        .iter()
+        .map(|(cluster, key)| (*cluster, key.as_str().to_string()))
+        .collect();
+    plan.min_interval_ms = receiving.min_interval_ms;
+    plan.max_interval_ms = receiving.max_interval_ms;
 }
 
 /// The place of `ty` in the JSON table's types, added at the end when

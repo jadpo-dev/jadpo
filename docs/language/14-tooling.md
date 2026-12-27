@@ -1384,7 +1384,7 @@ arrived. It deletes nothing, and lists a secret the app doesn't declare as
 `left as it is`.
 
 The Worker is `<app>-<deployable>`, as `jadpo build` names it, given to
-Wrangler as `--name`. Wrangler is the `wrangler` on `PATH`, else 4.155.0
+Wrangler as `--name`. Wrangler is the `wrangler` on `PATH`, else 4.168.0
 through `npx`.
 
 - `--set <setting>` also asks for a setting with a default that Cloudflare
@@ -2704,7 +2704,10 @@ themselves, as `jadpo services` does: the project's running `jadpo dev`,
 or with `--deployable <name>` that native deployable running on this
 machine, through the socket it listens on in the folder
 `JADPO_MATTER_SOCKETS` names, else `jadpo-matter` in the system's
-temporary folder. Each action takes `--json`.
+temporary folder. The folder must belong to the user who runs the app and
+the command, with no one else able to change it: otherwise the app doesn't
+listen there and the command sends nothing, since whoever answered could
+take a pairing code. Each action takes `--json`.
 
 - `fabric new <setting> --root-key <file>` makes a fabric's keys and
   writes the setting to `.env.local`, or with `--stdout` to its output
@@ -2712,7 +2715,9 @@ temporary folder. Each action takes `--json`.
   ([Making a fabric](11-integrations.md#making-a-fabric)). `--vendor-id`
   gives your company's vendor ID in place of the test one, in hex
   (`0x130D`) or decimal. With `--stdout` it writes the setting alone,
-  never to a terminal and never with `--json`.
+  never to a terminal and never with `--json`. A root key written inside
+  the project's folder is made all the same, with an alert to move it out,
+  so it is never committed.
 - `fabric rotate <setting> --root-key <file>` gives the fabric a new
   intermediate key and Jadpo a new certificate, signed by the root key, and
   writes the setting again.
@@ -2725,15 +2730,19 @@ temporary folder. Each action takes `--json`.
   its short id, label, product, network, state (`● reachable`, `▲
   unreachable`, `○ pairing` or `– removing`), endpoints and when it was
   paired, a device with test certificates marked `test` after its
-  product. `devices show <device>` gives one device's record, then a table
-  of its endpoints with their device types and clusters. A device is named
+  product. `devices show <device>` gives one device's record and when it
+  last answered, then a table of its endpoints with their device types and
+  clusters. An unreachable device that says it no longer holds the fabric,
+  which nothing proves, is still listed: `devices show` says so, with the
+  command that removes it if it was reset. A device is named
   by its id, the first eight characters of it, or its label when one
   device has it.
 - `pair` asks for the pairing code at a hidden prompt, and refuses to run
   without a terminal, since a code in an argument stays in the shell's
   history. `--label` names the device. It prints each step as it finishes
-  and ends with the device's id, or the step that failed and the
-  `Matter.PairingRefusal`.
+  and ends with the device's id, or the step that failed, the
+  `Matter.PairingRefusal` and what exactly was wrong, such as which check
+  of its attestation failed.
 - `remove <device>` asks the device to forget the fabric, then deletes its
   record. `--forget` deletes the record of one that can't be reached,
   after a prompt that says the device keeps your certificate until it is
@@ -2743,8 +2752,9 @@ temporary folder. Each action takes `--json`.
   text.
 - `log` lists the command log's entries, newest first, the last day's by
   default: `--since` a while ago or a time in UTC, `--device` one
-  device's, `--by` one person's id, `--follow` each entry as it is
-  written.
+  device's, `--by` one person's id, `--follow` each entry once it has
+  ended, as one line that never changes. It gives at most the newest 1,000,
+  and says `the newest of more` when there are others.
 - `simulate <device type>` adds a simulated device of a `Matter.DeviceType`
   to `jadpo dev`'s fabric, with `--label`. It takes no `--deployable`.
 
@@ -2753,7 +2763,7 @@ $ jadpo matter fabric show
   fabric    5A3C9E01D2F4B687
   vendor    0xFFF1, a test vendor ID
   root      9c41e07b2d5a8f36c0e1b74a2f9d6385e7b0c4a1d29f8e6b3c57a0d4f1e8b263
-  next id   5
+  next id   1798340400005
   devices   3
 
 ✓ fabric home  held · 3 devices
@@ -2761,12 +2771,13 @@ $ jadpo matter fabric show
 
 ```text
 $ jadpo matter devices
-  device    label        product                     network  state          endpoints  paired
-  4c1e77a0  Desk lamp    Example Lighting A19        wifi     ● reachable            2  3 d
-  9b20d3f1  Hall sensor  Example Sensors TH1         thread   ● reachable            1  12 d
-  e7a5c044  Radiator     Example Heating TRV         thread   ▲ unreachable          1  40 d
+  device    label        product               network  state          endpoints  paired
+  4c1e77a0  Desk lamp    Example Lighting A19  wifi     ● reachable            2  3 d
+  9b20d3f1  Hall sensor  Example Sensors TH1   thread   ● reachable            1  12 d
+  e7a5c044  Radiator     Example Heating TRV   thread   ▲ unreachable          1  40 d
 
 ▲ 3 devices  2 reachable · 1 unreachable
+
 → jadpo matter devices show e7a5c044  says when it last answered
 ```
 
@@ -2781,11 +2792,14 @@ $ jadpo matter log --device 4c1e77a0
 ```
 
 With `--json`, `devices` lists each device's record as `Matter.Device`
-gives it in JSON, with `reachable` and `last_report_at`, and `log` each
-entry's `sent_at`, `principal`, `action`, `request_id`, `device_id`,
-`endpoint`, `cluster`, `command`, `fields` and `outcome`. An action or
+gives it in JSON, with `reachable`, `last_report_at` and `disowned`,
+whether it says it no longer holds the fabric, and `log` each
+entry's `id`, `sent_at`, `principal`, `action`, `request_id`, `device_id`,
+`endpoint`, `cluster`, `command`, `fields` and `outcome`, with `more` when
+there are older ones. An action or
 option it doesn't take is `cli.matter_arguments`; a running app that can't
-be reached, has no Matter connection, or can't do what was asked is
+be reached, has no Matter connection, is answering as many requests as it
+takes at once, or can't do what was asked is
 `matter.unavailable`; removing a device that can't be reached without
 `--forget` is `matter.remove_unreachable`.
 
@@ -5449,7 +5463,7 @@ Each row says what is built and what is specified but not built yet.
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
 | Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `console` and `incidents`. |
-| `jadpo matter` and `jadpo thread` | Partly built: `matter fabric new`, and `fabric show`, `devices`, `devices show`, `pair` and `remove` with `--forget` and `--yes`, `log` with `--since`, `--device`, `--by` and `--follow`, and `simulate` on `jadpo dev`, asking the running app over its socket, `pair` the code at a hidden prompt that goes nowhere but the socket; until reports are built a paired device's state is `● paired`, and `--json` gives no `reachable` or `last_report_at`. Not built yet: `fabric rotate` and `share`, each `toolchain.not_built_yet`; `thread` and `thread dataset fetch` ([Commands for Matter devices and Thread](#commands-for-matter-devices-and-thread)). |
+| `jadpo matter` and `jadpo thread` | Partly built: `matter fabric new`, and `fabric show`, `devices`, `devices show`, `pair` and `remove` with `--forget` and `--yes`, `log` with `--since`, `--device`, `--by` and `--follow`, and `simulate` on `jadpo dev`, asking the running app over its socket, `pair` the code at a hidden prompt that goes nowhere but the socket, in a folder that is the user's alone. Not built yet: `fabric rotate` and `share`, each `toolchain.not_built_yet`; `thread` and `thread dataset fetch` ([Commands for Matter devices and Thread](#commands-for-matter-devices-and-thread)). |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init`, with GitHub's weekly contract run for an app whose contract run sends through a connection, its settings named as repository secrets ([Generated CI](#generated-ci)). GitLab's file has no scheduled contract run. |

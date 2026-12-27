@@ -1,0 +1,20 @@
+use house/entities { Socket }
+use house/failures { SocketTaken }
+
+/// Adds a socket for each part of a new device that switches on and off.
+action add_sockets(device: Matter.Device) fails SocketTaken -> Unit {
+    for part in device.endpoints {
+        if (list.contains(part.clusters, Matter.Cluster.on_off)) {
+            attempt Socket.create {
+                set: {
+                    endpoint: part.endpoint
+                    on: false
+                    reported_at: device.paired_at
+                }
+                conflict: {
+                    Socket.endpoint: SocketTaken
+                }
+            }
+        }
+    }
+}

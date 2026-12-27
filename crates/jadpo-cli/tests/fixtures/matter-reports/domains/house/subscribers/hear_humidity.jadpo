@@ -1,0 +1,7 @@
+use house/actions { note_part }
+
+/// Hears each humidity sensor.
+subscriber hear_humidity {
+    on: Matter.RelativeHumidityMeasurement.Changed
+    run: note_part(event.endpoint)
+}

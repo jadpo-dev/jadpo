@@ -1665,8 +1665,9 @@ pub const MATTER_FABRIC: SystemTable = SystemTable {
 /// Each device on a fabric (area 11, "What is kept"): its node id, its
 /// `Matter.DeviceId`, never given to another, the
 /// operational certificate Jadpo issued it, which is public, its record
-/// once it is read, and its state, `pairing`, `paired` or `removing`. No
-/// private key is kept here.
+/// once it is read, its state, `pairing`, `paired` or `removing`, and,
+/// once it is paired, whether it answered when last heard from. No private
+/// key is kept here.
 pub const MATTER_DEVICES: SystemTable = SystemTable {
     table: "jadpo_matter_devices",
     columns: &[
@@ -1676,6 +1677,7 @@ pub const MATTER_DEVICES: SystemTable = SystemTable {
         column("state", SqlType::Text, false),
         column("certificate", SqlType::Bytes, true),
         column("record", SqlType::Json, true),
+        column("reachable", SqlType::Bool, true),
         column("changed_at", SqlType::Timestamp, false),
     ],
     primary_key: &["fabric_id", "node_id"],
@@ -1688,8 +1690,9 @@ pub const MATTER_DEVICES: SystemTable = SystemTable {
 };
 
 /// Each subscribed endpoint's last state, by cluster, with the device's
-/// data version (area 11, "What is kept"): what a report is compared
-/// with.
+/// data version when it last changed (area 11, "What is kept"): what a
+/// report is compared with. The state is an object of the attributes the
+/// device has, by name, each value as Matter carries it.
 pub const MATTER_STATE: SystemTable = SystemTable {
     table: "jadpo_matter_state",
     columns: &[

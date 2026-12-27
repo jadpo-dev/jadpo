@@ -15,6 +15,8 @@
 //! `reject` keeps as its cause. A form not compiled yet is refused by name
 //! ([`Refusal`]) and gives no code.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use jadpo_graph::body::{
     Arm, ArmBody, BinaryOp, Body, Callee, Expr, IfArm, LocalId, Node, Pattern, RuleArm, SiteId,
     Stmt, UnaryOp,
@@ -116,6 +118,55 @@ pub(crate) struct Emitter<'a> {
     /// Inside an inline function's body, its site: a closure, where
     /// nothing waits.
     pub inline: Option<SiteId>,
+    /// The functions that reach an operation that [runs
+    /// aside](jadpo_std::Op::runs_aside), by number, each with the path of
+    /// its second function, which a body that waits calls ([`asides`]).
+    pub asides: &'a BTreeMap<u32, TokenStream>,
+    /// Whether it is that second function being written, so its body
+    /// waits though its callable is a function.
+    pub aside: bool,
+}
+
+/// The functions of `plan` that reach an operation that runs aside, by
+/// number (chunk 9.2). A function never waits, so an action calling one
+/// that checks a password would hold its thread for all of it: each is
+/// written twice, as the plain `fn` everything that can't wait calls, and
+/// as an `async fn` for a body that can.
+pub(crate) fn asides(plan: &Plan) -> BTreeSet<u32> {
+    let functions = || {
+        (0u32..)
+            .zip(plan.callables())
+            .filter(|(_, callable)| !Shape::of(callable.kind).waits())
+    };
+    let runs_aside = |callable: &CallablePlan| {
+        callable.body.sites.iter().any(|site| {
+            matches!(
+                &site.node,
+                Node::Expr(Expr::Call { callee: Callee::Std(op), .. }) if op.runs_aside()
+            )
+        })
+    };
+    let mut found: BTreeSet<u32> = functions()
+        .filter(|(_, callable)| runs_aside(callable))
+        .map(|(number, _)| number)
+        .collect();
+    // Then whatever calls one of those, until nothing more does.
+    while !found.is_empty() {
+        let calling: Vec<u32> = functions()
+            .filter(|(number, callable)| {
+                !found.contains(number)
+                    && callable.sites.iter().any(|site| {
+                        matches!(&site.decoded, Decoded::Callable(Some(to)) if found.contains(to))
+                    })
+            })
+            .map(|(number, _)| number)
+            .collect();
+        if calling.is_empty() {
+            break;
+        }
+        found.extend(calling);
+    }
+    found
 }
 
 /// A labelled block's label, `'name`.
@@ -281,7 +332,41 @@ impl Emitter<'_> {
         }
     }
 
+    /// Whether the site being written may wait: in an `async fn`, outside
+    /// any inline function.
+    fn may_wait(&self) -> bool {
+        (self.shape.waits() || self.aside) && self.inline.is_none()
+    }
+
     // --- callables --------------------------------------------------------------
+
+    /// A function's second one, `name`, for a body that waits ([`asides`]):
+    /// the same body, giving the thread back while a slow operation runs.
+    pub fn callable_aside(&mut self, name: &Ident) -> TokenStream {
+        let body = &self.callable.body;
+        let params: Vec<Ident> = body
+            .params
+            .iter()
+            .map(|param| format_ident!("l{}", param.0))
+            .collect();
+        let locals: Vec<Ident> = (0..body.locals.len())
+            .filter(|at| !body.params.iter().any(|param| param.0 as usize == *at))
+            .map(|at| format_ident!("l{}", at))
+            .collect();
+        let block = self.block(&self.callable.body.block.clone());
+        let doc = text(&format!(
+            " `{}`, {}:{}, for a body that waits.",
+            self.callable.label, self.callable.file, self.callable.line
+        ));
+        quote! {
+            #[doc = #doc]
+            pub(crate) async fn #name(cx: &mut Ctx<'_>, p: &Program, #(mut #params: Value),*) -> Ran {
+                #(let mut #locals = Value::Unit;)*
+                #block
+                Ok(Value::Unit)
+            }
+        }
+    }
 
     /// The callable's function and its table entry.
     pub fn callable(&mut self, number_of: u32, name: &proc_macro2::Ident) -> TokenStream {
@@ -517,7 +602,7 @@ impl Emitter<'_> {
     /// function's, where nothing waits, carries on.
     fn paced(&self) -> TokenStream {
         let passed = self.fail(quote!(stop));
-        if self.shape.waits() && self.inline.is_none() {
+        if self.may_wait() {
             quote!(match rt::pace(cx, p) {
                 rt::Pace::Running => {}
                 rt::Pace::Yield => cx.host().yield_now().await,
@@ -2411,7 +2496,11 @@ impl Emitter<'_> {
                     }
                     _ => quote!(None),
                 };
-                quote!(rt::standard(cx, p, jadpo_std::Op::#path, #json, &[#(#names),*], #at))
+                if op.runs_aside() && self.may_wait() {
+                    quote!(rt::aside(cx, jadpo_std::Op::#path, &[#(#names),*], #at).await)
+                } else {
+                    quote!(rt::standard(cx, p, jadpo_std::Op::#path, #json, &[#(#names),*], #at))
+                }
             }
         };
         let value = self.tri(ran);
@@ -2510,13 +2599,20 @@ impl Emitter<'_> {
                 None => quote!(Value::Unit),
             })
             .collect();
-        let path = self.paths.get(target as usize).cloned().unwrap_or_default();
+        let ran = match self.asides.get(&target) {
+            // Boxed, since a function may call itself.
+            Some(path) if self.may_wait() => quote!(Box::pin(#path(cx, p, #(#given),*)).await),
+            _ => {
+                let path = self.paths.get(target as usize).cloned().unwrap_or_default();
+                quote!(#path(cx, p, #(#given),*))
+            }
+        };
         let target = number(target);
         let frame = self.tri(quote!(rt::enter(cx, p, #target, #at)));
         quote!({
             #(#lets)*
             #frame;
-            let ran = #path(cx, p, #(#given),*);
+            let ran = #ran;
             rt::left(cx, ran)
         })
     }
