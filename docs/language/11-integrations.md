@@ -13338,6 +13338,13 @@ device on its own network, and over IP through a border router for the
 rest. A device it finds both ways is reached through its radio, and over
 IP when the radio can't reach it.
 
+When the radio is lost, as when it is unplugged, the devices also found
+over IP answer there from the next command on, and their reports follow
+soon after. They go back to the radio once it has lasted 15 seconds,
+or longer each time it is lost again within ten minutes, up to 15 minutes.
+A command that was under way isn't sent again the other way: like any
+whose answer is lost, it may have been done.
+
 ### Where Thread runs
 
 A radio of Jadpo's own works on Linux and macOS. The border router needs
@@ -13350,10 +13357,8 @@ more than Rust ([What it compiles
 with](14-tooling.md#what-it-compiles-with)). A released `jadpo` for Linux
 or macOS has it, for `jadpo dev`.
 
-Choosing between the radio and IP for a device found both ways isn't built
-yet: it is reached over IP when mDNS finds it, and through the radio
-otherwise. Nor are `border_router:` (`toolchain.not_built_yet`) and `jadpo
-thread`'s account of the radio.
+`border_router:` (`toolchain.not_built_yet`) and `jadpo thread`'s account
+of the radio aren't built yet.
 
 ## How the Matter controller works
 <!-- topic: how-the-matter-controller-works -->
@@ -13452,12 +13457,22 @@ doesn't answer.
   services with Jadpo (RFC 9665), signed with a key of its own, which holds
   its names from then on: no other key can register them until a week or so
   after it was last heard, unless room is short and the name has had nothing
-  registered the longest. mDNS is given eight tenths of a second to find a
-  device first. An address is kept only while it is on the Thread network
-  and not on a network of one of the server's own interfaces. A registration says only where to look: the session proves
+  registered the longest. While pairing, mDNS is given eight tenths of a
+  second to find a device first. An address is kept only while it is on
+  the Thread network and not on a network of one of the server's own
+  interfaces. A registration says only where to look: the session proves
   who the device is, as over any network. Jadpo keeps at most 256 devices'
   registrations, each of 32 services and 8 addresses on that network, for
   the time asked, between 30 seconds and 27 hours.
+- **A device registered there and found by mDNS too** has its session
+  opened through the radio, and over IP as well when that fails or takes
+  more than a second and a half; the first to open is the one used. One
+  only IP reached is tried there first for a minute, doubling to an hour
+  each time it happens again. When a device changes its way, the new
+  session opens before the old one closes, its subscription is opened again
+  on the new one, and a request stays on the session it was sent on. While
+  Jadpo has a radio, a session that left a command without an answer isn't
+  used for the next, which opens another.
 - **Messages** go over UDP, the machine's own or, for a device on that
   network, OpenThread's by the radio, each sent again until the device
   acknowledges it, at the intervals the device advertises, with a random
@@ -14121,7 +14136,7 @@ package's name, as its types are.
 | Matter commands, reads and writes | Built: each cluster's calls on the connection; the Matter failures; commands that set a value marked safe to repeat, and those that step one unkeyed; a delivery parked whenever such a one's outcome is lost; `timeout:` and `rate_limit:`; the command log, written before each command is sent and ended for one whose sender is gone, `audit:` and `Matter.CommandRecorded` ([Controlling Matter devices](#controlling-matter-devices)); `jadpo dev`'s development fabric and `jadpo matter simulate`, and a test's simulated fabric, `make.Matter.Device`, the connection's fake and `.requests` ([Matter in development and tests](#matter-in-development-and-tests)). |
 | Matter device reports | Built: a Matter connection in `receiving:`, its events and its keys checked (`receiving.invalid`); one subscription for each device covering the clusters `receiving:` lists, its descriptor and its basic information, `min_interval:`, held to, `max_interval:` and the device's own choice; values the specification doesn't allow left out; each change emitted as its cluster's `Changed` event in the transaction that keeps the state, its id from the device's data version; a subscription opened again with a new session, after a wait that doubles to a minute; reachability with `Matter.ReachabilityChanged`, `Matter.DeviceChanged`, and `Matter.DeviceRemoved` for a device that left by itself; and a simulated device's reports on `jadpo dev` ([What devices report](#what-devices-report), [Subscriptions](#subscriptions)). |
 | Thread through a border router on the network | Built: `thread: { dataset: }` and `Matter.ThreadDataset` settings, pasted and checked, made with `--generate`, or read from a border router with `jadpo thread dataset fetch`, against OpenThread's own border router over a simulated radio; and a Thread device out of its box paired with them, against the test rig's virtual device ([Through a border router on your network](#through-a-border-router-on-your-network)). |
-| A Thread radio of Jadpo's own | Partly built: `thread: { radio: }`, on Linux and macOS: OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset as a router, the firmware check, and a radio lost and found again; devices registering with Jadpo, a Thread device paired out of its box onto that network, and its commands and reports through the radio, all against OpenThread's simulated radio. Not built yet: a device found both ways reached through the radio, and over IP when that can't, and `jadpo thread` ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
+| A Thread radio of Jadpo's own | Partly built: `thread: { radio: }`, on Linux and macOS: OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset as a router, the firmware check, and a radio lost and found again; devices registering with Jadpo, a Thread device paired out of its box onto that network, and its commands and reports through the radio; and a device found both ways reached through the radio, and over IP while that can't; all against OpenThread's simulated radio. Not built yet: `jadpo thread` ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
 | Jadpo as a Thread border router | Not built yet: `border_router: true` and `NetworkChange.border_router`, on Linux; announcing routes to the Thread network, publishing its devices on mDNS, forwarding and NAT64; the permissions checked as the deployable starts ([Jadpo as a border router](#jadpo-as-a-border-router)). |
 | Importers other than OpenAPI | Not built yet. |
 | Choosing a provider when deploying | Not built yet. |

@@ -1,13 +1,15 @@
 //! Matter through a Thread radio of Jadpo's own (area 11, "Through a radio
 //! of Jadpo's own"; chunk MT13): a device out of its box is paired onto
 //! Jadpo's network, registers there, and answers and reports through the
-//! radio, which is OpenThread's simulated one.
+//! radio, which is OpenThread's simulated one. One that is found on this
+//! machine's network too is reached there while the radio is gone (chunk
+//! MT14; jadpo-matter's `ways.rs` has which way each message goes).
 //!
 //! The device is jadpo-matter's virtual device, whose Matter is rs-matter's,
 //! with a radio and an OpenThread of its own in a process beside it
 //! (jadpo-thread's example `thread_device`), since OpenThread's state is one
-//! a process. It says nothing on this machine's network, so only its
-//! registration finds it. Its Bluetooth is the test rig's; jadpo-cli's
+//! a process. Unless it is to be found both ways, it says nothing on this
+//! machine's network, so only its registration finds it. Its Bluetooth is the test rig's; jadpo-cli's
 //! `matter_bluetooth.rs` runs the same over BlueZ.
 
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -48,8 +50,8 @@ struct Device {
 
 impl Device {
     /// A plug on this machine's network, or out of its box with the radio
-    /// `thread` names.
-    fn new(thread: Option<&Path>) -> Device {
+    /// `thread` names, and then on both where it is found `both_ways`.
+    fn new(thread: Option<&Path>, both_ways: bool) -> Device {
         let mut random = [0; 4];
         getrandom::fill(&mut random).unwrap();
         let discriminator = u16::from_le_bytes([random[0], random[1] % 16]);
@@ -66,6 +68,9 @@ impl Device {
                 .args(["--bluetooth", "rig", "--needs", "thread", "--thread"])
                 .arg(example("jadpo-thread", "thread_device", &features))
                 .arg(radio);
+        }
+        if both_ways {
+            command.arg("--both-ways");
         }
         let mut running = command
             .stdin(Stdio::piped())
@@ -183,8 +188,9 @@ fn hears(controller: &Controller, node_id: u64, on: bool) {
 fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its_radio() {
     const BULB: u64 = 0x51;
     const PLUG: u64 = 0x52;
+    const LAMP: u64 = 0x53;
     let air = Air::new(5);
-    let (mut own, others) = (air.radio(1), air.radio(2));
+    let (mut own, others, lamps) = (air.radio(1), air.radio(2), air.radio(3));
     let made = jadpo_std::matter::dataset::generate(&|bytes| getrandom::fill(bytes).is_ok());
     let made = made.unwrap();
     let mesh = Mesh::default();
@@ -202,7 +208,10 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
         while !wanted(&said.recv_timeout(PATIENCE).unwrap()) {}
     };
 
-    let (mut bulb, plug) = (Device::new(Some(others.path())), Device::new(None));
+    let mut bulb = Device::new(Some(others.path()), false);
+    let plug = Device::new(None, false);
+    let mut lamp = Device::new(Some(lamps.path()), true);
+    let at = |device: &Device| device.ready["bluetooth"].as_str().unwrap().parse().unwrap();
     let (fabric, _) = new_fabric(0xFFF1, jadpo_matter::controller::now_unix()).unwrap();
     let mut controller = Controller::start(Config {
         fabric,
@@ -211,9 +220,7 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
         test_devices: true,
         wifi: None,
         thread: Some(ThreadDataset::read(&made).unwrap()),
-        bluetooth: Bluetooth::Rig(vec![
-            bulb.ready["bluetooth"].as_str().unwrap().parse().unwrap(),
-        ]),
+        bluetooth: Bluetooth::Rig(vec![at(&bulb), at(&lamp)]),
         mesh: Some(jadpo_host_native::over_radio(&mesh)),
         trust: TrustStore::built_in().unwrap(),
     })
@@ -236,22 +243,42 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
     pairs(&controller, &plug, PLUG);
     assert_eq!(switch(&controller, 0x52, true), Answered::Done);
 
-    let watch = Watch {
-        node_id: BULB,
+    let watch = |node_id: u64| Watch {
+        node_id,
         clusters: vec![ON_OFF],
         min_interval_ms: 0,
         max_interval_ms: 4_000,
     };
-    assert!(controller.watch(watch));
+    assert!(controller.watch(watch(BULB)));
     hears(&controller, BULB, true);
     bulb.press("off");
     hears(&controller, BULB, false);
 
-    // The radio lost, its device answers no more, and the other still does.
+    // One on both networks registers on Jadpo's as the first did.
+    assert_eq!(pairs(&controller, &lamp, LAMP), Network::Thread);
+    let joining = Instant::now();
+    let registered = |mesh: &Mesh| {
+        let mut all = mesh.registered().into_iter();
+        all.any(|one| one.instance.ends_with("-0000000000000053"))
+    };
+    while !registered(&mesh) {
+        assert!(joining.elapsed() < PATIENCE, "it never registered");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(controller.watch(watch(LAMP)));
+    assert_eq!(switch(&controller, 0x53, true), Answered::Done);
+    hears(&controller, LAMP, true);
+
+    // The radio lost, its device answers no more, and the others still do,
+    // the one found both ways over IP alone.
     own.stop();
     until(|happened| matches!(happened, Happened::Lost(_)));
     assert!(mesh.registered().is_empty());
     assert_eq!(switch(&controller, 0x52, false), Answered::Done);
+    assert_eq!(switch(&controller, 0x53, false), Answered::Done);
+    hears(&controller, LAMP, false);
+    lamp.press("on");
+    hears(&controller, LAMP, true);
     assert_ne!(switch(&controller, 0x51, true), Answered::Done);
     assert_eq!(switch(&controller, 0x52, true), Answered::Done);
 
@@ -264,6 +291,7 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
     }
     hears(&controller, BULB, true);
     assert_eq!(switch(&controller, 0x52, false), Answered::Done);
+    assert_eq!(switch(&controller, 0x53, false), Answered::Done);
 
     assert_eq!(block_on(controller.remove(BULB)), Removal::Removed);
     controller.stop();
