@@ -80,7 +80,7 @@ pinned, wrapped in a native-only crate behind Jadpo's own types; Jadpo's
 own Thread radio is OpenThread, embedded through esp-rs/openthread over
 Spinel. Neither the C++ SDK nor ot-br-posix is used. The stages are taken
 in order: devices on the network (to MT7), Bluetooth and Thread
-datasets (MT8 to MT11), a radio of Jadpo's own (MT14 and MT15), and Jadpo
+datasets (MT8 to MT11), a radio of Jadpo's own (MT15), and Jadpo
 as a border router (MT16 to MT20). Each
 chunk turns the fragments of the topics it builds into checked examples,
 and designs each CLI screen it builds with the design skills first.
@@ -110,14 +110,7 @@ radios.
   Done when the device pairs onto the network `wifi:` names and answers a
   command, and the failure without the profile names it.
   Rows: area 11, "Pairing a new Matter device over Bluetooth".
-- [ ] **MT14 Reaching Thread devices both ways** `opus · high`:
-  area 11, "Both at once". Each device's route: the radio for one on
-  Jadpo's network, IP for the rest, and IP when the radio can't reach a
-  device found both ways. Done when one app reaches a device over IP and
-  another through its radio, and a device found both ways is reached over
-  IP once its radio route goes.
-  Rows: area 11, "A Thread radio of Jadpo's own".
-- [ ] **MT15 Radio checks, and `jadpo thread`** `opus · high` after MT14:
+- [ ] **MT15 Radio checks, and `jadpo thread`** `opus · high`:
   area 11, "Radios Jadpo works with" and "Where Thread runs"; area 14,
   "`jadpo thread`". `jadpo thread` and its `--json`; the serial device
   checked as the app starts (present, readable and writable, with the
