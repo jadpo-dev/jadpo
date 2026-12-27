@@ -532,7 +532,12 @@ needs, or use a local clone with a file-reading coding agent.
 - The release then gets the docs bundle as `docs-bundle.tar.gz`, and
   dist's workflow (`.github/workflows/release.yml`) builds the installers,
   attaches them, publishes the release, then the Homebrew formula and the
-  npm package. The site publishes `/v/X.Y.Z/`.
+  npm package.
+- jadpo.dev is built and deployed as soon as the release is published
+  (`.github/workflows/website.yml`), and the workflow fails if the site
+  doesn't offer the new version within ten minutes. The site then has the
+  release's own docs at `/v/X.Y/`. If it fails, fix the site and run the
+  workflow again for the tag.
 - The VS Code extension (`editors/vscode`) is packaged at the release's
   version and attached to the release, then published to the VS Code
   Marketplace and Open VSX once the release is out
@@ -559,6 +564,10 @@ needs, or use a local clone with a file-reading coding agent.
     stores, which needs no token: the Marketplace publisher `jadpo` has a
     trusted publishing policy for `vscode-extension.yml`, and the Open VSX
     namespace `jadpo` a trusted publisher for it.
+  - The site's deploy needs a `WEBSITE_DEPLOY_TOKEN` secret: a
+    fine-grained token for `jadpo-dev/jadpo-website` alone, with Actions
+    read and write and nothing else, so it can start the site's build and
+    can't change its code.
   - The egress gateway's container image (`deploy/gateway/`), which a
     service run by Jadpo reaches its granted hosts through, is built for
     amd64 and arm64 and tested with the release's own `jadpo` on each

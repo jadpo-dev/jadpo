@@ -8,7 +8,8 @@ name: Release Please
 # attaches the docs bundle and starts release.yml, dist's, which builds the
 # installers for the tag, attaches them and publishes the release, and
 # vscode-extension.yml, which packages the VS Code extension at the same
-# version and publishes it once the release is out.
+# version and publishes it once the release is out. website.yml then has
+# jadpo.dev build and deploy.
 #
 # Switched off until the repository variable JADPO_RELEASES is `on`, which
 # needs the RELEASE_PLEASE_TOKEN secret first: a pull request opened with
@@ -189,3 +190,18 @@ jobs:
     steps:
       - name: Build, test and publish the image for the tag
         run: gh workflow run gateway-image.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$TAG"
+
+  # jadpo.dev at this release, started as dist's is: it waits for dist's
+  # workflow to publish the release, then has the site build and deploy.
+  website:
+    needs: [release-please, installers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      TAG: ${{ needs.release-please.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Deploy the site for the tag
+        run: gh workflow run website.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$TAG"
