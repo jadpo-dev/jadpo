@@ -558,7 +558,7 @@ fn has(devices: &[Vec<String>], wanted: &str) -> bool {
 /// fails `not_found`, and `jadpo matter devices` says there is no fabric.
 #[test]
 fn the_stand_in_answers_the_calls_as_a_fabric_with_no_devices() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("stand-in", false);
@@ -623,7 +623,7 @@ fn the_stand_in_answers_the_calls_as_a_fabric_with_no_devices() {
 /// is removed, holding the fabric no more.
 #[test]
 fn each_virtual_device_pairs_from_its_code_and_is_removed() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("pairs", true);
@@ -898,7 +898,7 @@ pub(super) fn pair(dev: &Dev, code: &str, label: Option<&str>) -> String {
 /// fails the pairing `interrupted` once its fail-safe has passed.
 #[test]
 fn a_server_stopped_mid_pairing_leaves_no_certificate_jadpo_doesnt_know() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("stopped", true);

@@ -1540,7 +1540,7 @@ fn tests_pass(root: &Path) {
 
 #[test]
 fn data_requests_pass_their_tests() {
-    if std::env::var("JADPO_SKIP_POSTGRES").is_ok() {
+    if !jadpo_test::live() {
         return;
     }
     tests_pass(&project("routes", files()));
@@ -1548,7 +1548,7 @@ fn data_requests_pass_their_tests() {
 
 #[test]
 fn the_applications_own_routes_pass_their_tests() {
-    if std::env::var("JADPO_SKIP_POSTGRES").is_ok() {
+    if !jadpo_test::live() {
         return;
     }
     tests_pass(&project("own", own_route_files()));
@@ -1556,7 +1556,7 @@ fn the_applications_own_routes_pass_their_tests() {
 
 #[test]
 fn the_applications_own_emails_and_sending_pass_their_tests() {
-    if std::env::var("JADPO_SKIP_POSTGRES").is_ok() {
+    if !jadpo_test::live() {
         return;
     }
     tests_pass(&project("own-mail", own_mail_files()));
@@ -1564,7 +1564,7 @@ fn the_applications_own_emails_and_sending_pass_their_tests() {
 
 #[test]
 fn a_subscriber_delivers_the_export_with_no_mail_connection() {
-    if std::env::var("JADPO_SKIP_POSTGRES").is_ok() {
+    if !jadpo_test::live() {
         return;
     }
     tests_pass(&project("no-mail", no_mail_files()));
@@ -1572,7 +1572,7 @@ fn a_subscriber_delivers_the_export_with_no_mail_connection() {
 
 #[test]
 fn a_provider_holding_a_request_up_is_overdue_and_held_for_it() {
-    if std::env::var("JADPO_SKIP_POSTGRES").is_ok() {
+    if !jadpo_test::live() {
         return;
     }
     tests_pass(&project("provider", provider_files()));
@@ -1605,7 +1605,7 @@ fn an_operator_sees_each_request_and_how_close_its_deadline_is() {
         "{}",
         none.stderr
     );
-    if std::env::var("JADPO_SKIP_POSTGRES").is_ok() || !jadpo_test::live() {
+    if !jadpo_test::live() {
         return;
     }
     for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {

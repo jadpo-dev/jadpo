@@ -471,7 +471,7 @@ fn until_ready(dev: &Dev, status: u16, within: Duration) -> (Duration, serde_jso
 
 #[test]
 fn a_second_server_waits_as_a_standby_and_takes_the_fabric() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let first_root = project("standby-first");
@@ -592,7 +592,7 @@ fn a_second_server_waits_as_a_standby_and_takes_the_fabric() {
 
 #[test]
 fn jadpo_dev_runs_an_empty_stand_in_with_no_fabric_set() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("stand-in");
