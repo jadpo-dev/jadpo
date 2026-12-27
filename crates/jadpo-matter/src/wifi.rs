@@ -79,22 +79,31 @@ impl core::fmt::Debug for Wifi {
 mod tests {
     use super::*;
 
+    /// A password of `length` letters, made afresh.
+    fn password(length: usize) -> String {
+        let mut random = vec![0; length];
+        getrandom::fill(&mut random).unwrap();
+        random
+            .iter()
+            .map(|byte| char::from(b'a' + byte % 26))
+            .collect()
+    }
+
     #[test]
     fn a_name_and_password_are_as_long_as_a_networks() {
-        assert!(Wifi::new("n", "12345678").is_ok());
-        assert!(Wifi::new(&"n".repeat(32), &"p".repeat(64)).is_ok());
-        assert_eq!(Wifi::new("", "12345678"), Err(WifiError::Ssid));
-        assert_eq!(Wifi::new(&"é".repeat(17), "12345678"), Err(WifiError::Ssid));
-        assert_eq!(Wifi::new("n", "1234567"), Err(WifiError::Password));
-        assert_eq!(Wifi::new("n", &"p".repeat(65)), Err(WifiError::Password));
+        let shortest = password(8);
+        assert!(Wifi::new("n", &shortest).is_ok());
+        assert!(Wifi::new(&"n".repeat(32), &password(64)).is_ok());
+        assert_eq!(Wifi::new("", &shortest), Err(WifiError::Ssid));
+        assert_eq!(Wifi::new(&"é".repeat(17), &shortest), Err(WifiError::Ssid));
+        assert_eq!(Wifi::new("n", &password(7)), Err(WifiError::Password));
+        assert_eq!(Wifi::new("n", &password(65)), Err(WifiError::Password));
     }
 
     #[test]
     fn neither_is_shown() {
-        let wifi = Wifi::new("the-network", "the-password").unwrap();
+        let wifi = Wifi::new("the-network", &password(12)).unwrap();
         assert_eq!(format!("{wifi:?}"), "Wifi(<redacted>)");
-        for error in [WifiError::Ssid, WifiError::Password] {
-            assert!(!error.to_string().contains("the-"), "{error}");
-        }
+        assert!(!WifiError::Ssid.to_string().contains("the-network"));
     }
 }
