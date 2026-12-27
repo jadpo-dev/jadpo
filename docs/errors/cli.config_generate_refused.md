@@ -12,7 +12,10 @@ set: everything the old key sealed would be unreadable, for good. Nor will it
 replace a Thread network's dataset, which holds that network's key: the
 devices on the network would stay on it, out of the new one's reach.
 `jadpo thread dataset fetch` keeps to both: it writes a dataset over no other,
-and with `--stdout` only into a pipe.
+and with `--stdout` only into a pipe. So does `jadpo matter fabric new`.
+`jadpo matter fabric rotate` does replace its setting, since every device
+answers the old one and the new, but not where the environment sets it and the
+new one would go unused.
 
 ## What it looks like
 

@@ -12113,8 +12113,8 @@ $ jadpo matter fabric new home_fabric --root-key ~/keys/home-fabric-root.pem
 - **The root key** signs the intermediate key, and nothing else. It goes
   to the file `--root-key` names, which is made readable by you only and
   never overwritten, and the running app never holds it. Keep it offline:
-  it is needed only to give the fabric a new intermediate key, if that
-  key leaks ([Sharing a device, and its access](#sharing-a-device-and-its-access)).
+  it is needed only to give the fabric a new intermediate key
+  ([A new intermediate key](#a-new-intermediate-key)).
 - **The vendor ID** is the one the CSA keeps for testing, `0xFFF1`, which
   other apps may show as an unknown vendor. `--vendor-id` gives one your
   company holds.
@@ -12716,15 +12716,60 @@ minutes and prints a pairing code, so another app can control it too:
 the same multi-admin pairing another app gives Jadpo. A device's access
 list holds an entry for each fabric, and Jadpo writes only its own, so
 sharing a device, or pairing one another app shares, never changes what
-another app may do.
+another app may do. Removing it from either app leaves it in the other.
+
+```text
+$ jadpo matter share 4c1e77a0
+  code     1398-710-2657
+  qr code  MT:-24J0C0R15MZ5T5I300
+  window   15 minutes, or until an app pairs with the code
+
+✓ shared  Desk lamp · 4c1e77a0
+
+→ jadpo matter share 4c1e77a0  makes a new code if this one is lost
+```
+
+- **The code is a new one each time**, made at random for that window,
+  never the one on the device's label. It is shown once, to whoever ran
+  the command: Jadpo keeps it nowhere and logs only that the device was
+  shared. It works for one pairing, and the device closes the window by
+  itself when that ends or the time is up.
+- **Sharing a device again** while the window Jadpo opened is still open
+  replaces it. The earlier code stops working, which the command says, and
+  a pairing under way with it ends.
+- **A window something else opened**, another app or the device's own
+  button, is left open. The command says so and shows no code, since the
+  device takes one window at a time.
+- **A device that doesn't answer**, is being changed by another app or
+  refuses isn't shared (`matter.unavailable`). If its answer is lost, its
+  window may have opened with a code nobody has: it closes by itself, and
+  sharing it again replaces it.
+
+#### A new intermediate key
 
 `jadpo matter fabric rotate home_fabric --root-key <file>` gives the
 fabric a new intermediate key, signed by the root key, and Jadpo a new
-certificate, writing the setting again as `fabric new` does. Devices
-already paired keep working, since they trust the root.
+certificate and key, writing the setting again as `fabric new` does. Every
+device already paired keeps working, since it trusts the root, which stays.
 
-Sharing a device, `jadpo matter share`, and `fabric rotate` aren't built
-yet.
+No device is told anything, so none can be missed. A device accepts
+Jadpo's old certificate and its new one alike, whether or not it was
+switched on at the time. The setting is replaced whole or not at all, so a
+rotation that is refused or stops half-way leaves one that works, and you
+can run it again.
+
+A running app read its setting as it started, so it uses the new keys once
+it is started again. A deployable's servers can take the new setting one
+at a time, and an app put back on the old setting still reaches its
+devices.
+
+A rotation doesn't shut out someone who has the old setting. Matter gives
+a device no way to be told that an intermediate key is no longer good, so
+whoever holds one can command every device on that fabric for as long as
+the device trusts its root. If a fabric's setting leaks, take its devices
+off it and pair them with a new fabric: remove each with `jadpo matter
+remove`, delete the setting's line, make another with `jadpo matter fabric
+new`, and pair them again.
 
 ## Controlling Matter devices
 <!-- topic: controlling-matter-devices -->
@@ -13991,7 +14036,7 @@ package's name, as its types are.
 | Pairing and removing a Matter device on the network | Built: `home.devices.pair`, `get`, `list` and `remove`, natively, and `jadpo matter pair`, `devices` and `remove`; pairing from a device's manual code or its QR code's text, a `Matter.SetupCode` never kept, logged or shown, one pairing at a time, each device's attestation checked as it pairs and kept as its `attestation`, Jadpo's own access-list entry, the fabric's label, its endpoints and basic information read into its `Matter.Device`; `Matter.DeviceAdded`, `Matter.PairingFailed` and `Matter.DeviceRemoved`; the `pairing` record and its clean-up once the fail-safe has passed, a pairing stopped by the server's stopping failed `interrupted`; removal with `forget:`, an interrupted one finished or put back, `left` only for a device that says so over an authenticated session, node ids never reused, even after a restore; `type.matter_endpoint_made`; and the route check for a device behind a border router, naming the host's settings; against the test rig's virtual devices, a light, a plug, a metering plug, a thermostat, a radiator valve and a temperature and humidity sensor ([Pairing Matter devices](#pairing-matter-devices)). |
 | Matter device attestation | Partly built: the controller's check of a device's certificate chain, its revocation, its signature of a fresh challenge and its product's certification against the trust store each release carries, run as each device pairs, each failure refused with its reason and the result kept as the device's `attestation`; the store's production half read from the CSA's ledger as a release step and its test half from the CSA's published test credentials, with the check that fails a release whose store is stale; test devices only with `test_devices: true`, and `PolicyChange.matter_test_devices` ([Attestation](#attestation), [The trust store](#the-trust-store)). Not built yet: a certified device's attestation checked against the production half with the device in hand. |
 | Pairing a new Matter device over Bluetooth | Partly built: `wifi:` and `thread:` and their checks; finding a device out of its box over Bluetooth, through BlueZ on Linux and CoreBluetooth on a Mac, at the same time as on the network; Matter's transport over Bluetooth; the Wi-Fi or Thread network given once the device is attested, and the device then found on it; `no_network` for one that needs a network the connection doesn't have; against the test rig's virtual device out of its box, over a stand-in for the radio and, on Linux, over the kernel's virtual Bluetooth controllers ([Pairing a new device](#pairing-a-new-device)). Not built yet: the same with a device in hand, on a Mac with Apple's profile. |
-| Sharing a Matter device, and a fabric's new intermediate key | Not built yet: `jadpo matter share`, opening a device's pairing window for another app, and `jadpo matter fabric rotate` ([Sharing a device, and its access](#sharing-a-device-and-its-access)). |
+| Sharing a Matter device, and a fabric's new intermediate key | Built: `jadpo matter share`, opening a device's pairing window for another app with a new code each time, replacing the window Jadpo opened before and leaving one another app opened; `jadpo matter fabric rotate`, signing a new intermediate key and Jadpo's own certificate with the root key and replacing the setting whole, every device answering the old setting and the new ([Sharing a device, and its access](#sharing-a-device-and-its-access)). |
 | Matter commands, reads and writes | Built: each cluster's calls on the connection; the Matter failures; commands that set a value marked safe to repeat, and those that step one unkeyed; a delivery parked whenever such a one's outcome is lost; `timeout:` and `rate_limit:`; the command log, written before each command is sent and ended for one whose sender is gone, `audit:` and `Matter.CommandRecorded` ([Controlling Matter devices](#controlling-matter-devices)); `jadpo dev`'s development fabric and `jadpo matter simulate`, and a test's simulated fabric, `make.Matter.Device`, the connection's fake and `.requests` ([Matter in development and tests](#matter-in-development-and-tests)). |
 | Matter device reports | Built: a Matter connection in `receiving:`, its events and its keys checked (`receiving.invalid`); one subscription for each device covering the clusters `receiving:` lists, its descriptor and its basic information, `min_interval:`, held to, `max_interval:` and the device's own choice; values the specification doesn't allow left out; each change emitted as its cluster's `Changed` event in the transaction that keeps the state, its id from the device's data version; a subscription opened again with a new session, after a wait that doubles to a minute; reachability with `Matter.ReachabilityChanged`, `Matter.DeviceChanged`, and `Matter.DeviceRemoved` for a device that left by itself; and a simulated device's reports on `jadpo dev` ([What devices report](#what-devices-report), [Subscriptions](#subscriptions)). |
 | Thread through a border router on the network | Built: `thread: { dataset: }` and `Matter.ThreadDataset` settings, pasted and checked, made with `--generate`, or read from a border router with `jadpo thread dataset fetch`, against OpenThread's own border router over a simulated radio; and a Thread device out of its box paired with them, against the test rig's virtual device ([Through a border router on your network](#through-a-border-router-on-your-network)). |

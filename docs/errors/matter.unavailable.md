@@ -4,7 +4,7 @@ The running app couldn't be asked about its Matter devices, because it isn't run
 
 ## Why Jadpo refuses it
 
-Every `jadpo matter` action but `fabric new` asks the running app, which
+Every `jadpo matter` action but `fabric new` and `fabric rotate` asks the running app, which
 holds the fabric, never the devices themselves: in development the
 project's running `jadpo dev`, and with `--deployable <name>` a native
 deployable running on this machine. Each listens on a socket only the
@@ -112,6 +112,16 @@ jadpo matter fabric show
 ```
 
 It answers once one of those requests has ended.
+
+**If the device's pairing window is already open**, opened by another app or
+the device's own button, wait for it to close, 15 minutes at most, or close it
+where it was opened, then share the device again:
+
+```sh
+jadpo matter share 4c1e77a0
+```
+
+It opens the window again and prints a new code for the other app.
 
 ## Related
 

@@ -8,7 +8,8 @@ A `jadpo matter` command names an action it doesn't have, or an option its actio
 fabric. `fabric new` writes one `Matter.Fabric` setting and one root key
 file, and never picks either for you: the setting must be one the
 project declares as a fabric, and the root key file must be new, since a
-root key is never written over.
+root key is never written over. `fabric rotate` needs that same file again,
+and refuses another fabric's.
 
 ## What it looks like
 
