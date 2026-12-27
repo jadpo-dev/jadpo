@@ -300,7 +300,10 @@ radios.
   virtual Bluetooth controller pairs from its code to `DeviceAdded` and
   is handed the credentials `wifi:` gives, and a connection without
   `wifi:` fails `no_network`, natively on Linux.
-  Rows: area 11, "Pairing a new Matter device over Bluetooth".
+  Also devices found on every eligible interface on Linux when
+  `interface:` names none, as on a Mac.
+  Rows: area 11, "Pairing a new Matter device over Bluetooth", "Finding
+  Matter devices on several interfaces on Linux".
 - [ ] **MT9 Thread datasets, and pairing a Thread device** `opus · xhigh`
   after MT8: area 11, "Through a border router on your network" and
   "Pairing a new device" (`thread:`). `Matter.ThreadDataset`, read from
