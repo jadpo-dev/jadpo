@@ -234,6 +234,10 @@ fn space_between(parent: SyntaxKind, left: SyntaxKind, right: SyntaxKind) -> boo
     if matches!(left, COMMA | COLON) {
         return true;
     }
+    // Touching a path, a `.` would be part of its last segment.
+    if left == ROUTE_PATH_EXPR && right == DOT {
+        return true;
+    }
     if tight(parent) {
         return false;
     }

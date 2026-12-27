@@ -147,3 +147,17 @@ fn a_word_that_starts_an_item_is_a_method_wherever_it_is_written() {
     let text = "x = {\n    MAX\n        / 2\n}\ny = total / 2\nz = MAX / 2\n";
     assert_eq!(holds(text), Ok(()), "{text}");
 }
+
+/// A `.` after a path value, which a mutation of an example found: written
+/// touching the path it would be part of its last segment.
+#[test]
+fn a_dot_after_a_path_stays_apart_from_it() {
+    for text in ["prefix: / .t\n", "prefix: /a .t\n", "prefix: /a/ .t(b).c\n"] {
+        assert!(!parse_snippet(text).has_errors(), "{text}");
+        assert_eq!(holds(text), Ok(()), "{text}");
+    }
+    assert_eq!(
+        format_snippet("prefix: /a  .t\n").expect("formats"),
+        "prefix: /a .t\n"
+    );
+}
