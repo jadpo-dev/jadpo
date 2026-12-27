@@ -185,6 +185,8 @@ pub(super) struct Device {
     child: Child,
     lines: mpsc::Receiver<Value>,
     ready: Value,
+    /// It is on a Bluetooth adapter, which it lets go of before it stops.
+    on_adapter: bool,
 }
 
 impl Device {
@@ -221,6 +223,7 @@ impl Device {
             child,
             lines,
             ready,
+            on_adapter: extra.contains(&"--bluetooth"),
         }
     }
 
@@ -329,6 +332,18 @@ impl Device {
 
 impl Drop for Device {
     fn drop(&mut self) {
+        use std::io::Write as _;
+        if self.on_adapter
+            && let Some(stdin) = &mut self.child.stdin
+            && writeln!(stdin, "quiet").is_ok()
+        {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while let Ok(line) = self
+                .lines
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                && line["quiet"].is_null()
+            {}
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

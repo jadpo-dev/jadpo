@@ -41,6 +41,7 @@
 //! | `battery <n>` | Its battery is now at `n` half percents. | `{"battery":n}` |
 //! | `window` | Its pairing window opens again, for another controller. | `{"window":true}` |
 //! | `advertise` | It starts to advertise on the Bluetooth adapter it was given. | `{"advertising":true}` |
+//! | `quiet` | It takes back what it registered on that adapter. | `{"quiet":true}` |
 //!
 //! `--keep <file>` keeps its fabrics and its switch's state in a file, so
 //! that stopped and started again it is the same device; it then opens its
@@ -81,7 +82,10 @@
 //! scan begin first. A radio is heard several times a second, but the
 //! Linux kernel's virtual controllers pass an advertisement on once, as it
 //! starts or as a scan does, and Linux drops one that comes before it has
-//! noted that the scan began.
+//! noted that the scan began. It advertises again after each connection, so
+//! it is told to be quiet before it is stopped: BlueZ 5.72 keeps for good
+//! an advertisement whose program goes as it registers it, and an adapter
+//! has room for three.
 //!
 //! It answers on this machine's network only once it is told to join one,
 //! printing the name and password it was given, and joins whatever they
@@ -209,6 +213,9 @@ static PRESSED: Line<bool> = LazyLock::new(async_channel::unbounded);
 
 /// That it is to advertise over Bluetooth.
 static ADVERTISE: Line<()> = LazyLock::new(async_channel::unbounded);
+
+/// That it is to leave its Bluetooth adapter.
+static QUIET: Line<()> = LazyLock::new(async_channel::unbounded);
 
 /// What else it was told.
 static TOLD: Line<Told> = LazyLock::new(async_channel::unbounded);
@@ -1203,9 +1210,19 @@ impl Radio {
                     Error::from(ErrorCode::StdIoError)
                 };
                 let bus = zbus::Connection::system().await.map_err(failed)?;
-                let _ = ADVERTISE.1.recv().await;
-                println!("{}", serde_json::json!({ "advertising": true }));
-                bluez::run_peripheral(&bus, Some(name), "Jadpo", advertised, btp).await
+                let heard = async {
+                    let _ = ADVERTISE.1.recv().await;
+                    println!("{}", serde_json::json!({ "advertising": true }));
+                    bluez::run_peripheral(&bus, Some(name), "Jadpo", advertised, btp).await
+                };
+                let quiet = async {
+                    let _ = QUIET.1.recv().await;
+                    Ok(())
+                };
+                // Dropped, it has BlueZ take back what it registered.
+                futures_lite::future::or(heard, quiet).await?;
+                println!("{}", serde_json::json!({ "quiet": true }));
+                core::future::pending().await
             }
             #[cfg(not(target_os = "linux"))]
             Radio::Adapter(name) => {
@@ -1624,6 +1641,9 @@ fn obey(kind: Kind, line: &str) -> Option<()> {
         }
         "advertise" => {
             let _ = ADVERTISE.0.try_send(());
+        }
+        "quiet" => {
+            let _ = QUIET.0.try_send(());
         }
         "window" => {
             let _ = TOLD.0.try_send(Told::Window);
