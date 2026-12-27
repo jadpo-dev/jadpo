@@ -1,8 +1,18 @@
 name: Validation
 
 on:
+  # The merge queue tested every commit that reaches `main`, that very
+  # commit, so `main` runs again only to save the build caches every other
+  # run restores: when a change here gives them new keys. Dispatched on
+  # `main`, it saves any GitHub has dropped.
   push:
     branches: [main]
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'benchmarks/golden-todo/typescript/package-lock.json'
+      - '.github/workflows/validation.yml'
   # `ready_for_review` too: a draft the issue agent opens starts no run of
   # its own, so marking it ready is what starts CI (docs/security.md,
   # "The issue agent").
