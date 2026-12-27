@@ -6,7 +6,7 @@
 //! it).
 //!
 //! - [`find()`] looks for the border routers that take a code now, over
-//!   mDNS.
+//!   mDNS. [`networks`] looks for every one, for `jadpo thread`.
 //! - [`dataset`] opens the session, [`dtls`], whose key exchange is
 //!   [`ecjpake`], and asks for the dataset over it, [`coap`].
 //!
@@ -34,7 +34,7 @@ mod find;
 #[doc(hidden)]
 pub mod wire;
 
-pub use find::{Found, find};
+pub use find::{BorderRouter, Found, find, networks};
 #[doc(hidden)]
 pub use find::{Seen, addresses_kept};
 

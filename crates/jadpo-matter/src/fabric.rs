@@ -48,8 +48,8 @@ use rs_matter_cert::r#gen::{
 use rs_matter_cert::{CertRef, MAX_CERT_TLV_AND_ASN1_LEN, MAX_CERT_TLV_LEN};
 use rs_matter_crypto::backend::rustcrypto::RustCrypto;
 use rs_matter_crypto::{
-    CanonPkcPublicKey, CanonPkcSecretKey, CanonPkcSecretKeyRef, Crypto, PublicKey as _,
-    SecretKey as _, SigningSecretKey as _,
+    CanonPkcPublicKey, CanonPkcPublicKeyRef, CanonPkcSecretKey, CanonPkcSecretKeyRef, Crypto,
+    PublicKey as _, SecretKey as _, SigningSecretKey as _,
 };
 use rs_matter_tlv::TLVElement;
 use rs_matter_utils::epoch::UtcTime;
@@ -439,6 +439,25 @@ impl Fabric {
     /// Jadpo's own node id on the fabric.
     pub fn node_id(&self) -> u64 {
         self.node_id
+    }
+
+    /// The name devices on the fabric go by on the network, before the
+    /// hyphen and their node id (Matter Core 4.3.2.2): worked out from the
+    /// root's public key and the fabric's id.
+    pub fn compressed_id(&self) -> Result<u64, FabricError> {
+        let root = CertRef::new(TLVElement::new(&self.root_cert));
+        let key = root
+            .pubkey()
+            .ok()
+            .and_then(|key| <&[u8; PUBLIC_KEY_LEN]>::try_from(key).ok())
+            .ok_or(FabricError::Certificate(
+                "the root certificate has no public key",
+            ))?;
+        Ok(rs_matter::fabric::Fabric::compute_compressed_fabric_id(
+            crypto()?,
+            CanonPkcPublicKeyRef::new(key),
+            self.fabric_id,
+        ))
     }
 
     /// The root certificate, Matter TLV: public, the trust every device

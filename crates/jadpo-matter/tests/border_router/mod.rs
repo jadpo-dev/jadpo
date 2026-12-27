@@ -834,3 +834,63 @@ fn a_strangers_records_are_bounded_and_cleaned() {
     seen.read(&one);
     assert_eq!(seen.missing(), 1);
 }
+
+#[test]
+fn every_border_router_is_found_with_the_network_it_is_on() {
+    const TXT: u16 = 16;
+    let service = || name(&[b"_meshcop", b"_udp", b"local"]);
+    let instance = |called: &[u8]| name(&[called, b"_meshcop", b"_udp", b"local"]);
+    let said = |of: &[&[u8]]| {
+        let mut out = Vec::new();
+        for one in of {
+            out.push(u8::try_from(one.len()).unwrap());
+            out.extend_from_slice(one);
+        }
+        out
+    };
+    let of = |seen: &Seen| -> Vec<(String, Option<String>)> {
+        let routers = seen.border_routers().into_iter();
+        routers.map(|one| (one.name, one.network)).collect()
+    };
+    let mut seen = Seen::of_networks();
+    seen.read(&answer(&[
+        // One that takes a code is no more on a network for it.
+        (self::service(), PTR, 120, self::instance(b"Coded")),
+        (
+            instance(b"one"),
+            TXT,
+            120,
+            said(&[b"rv=1", b"NN=Example", b"xp=\x01\x02"]),
+        ),
+        (service(), PTR, 120, instance(b"One")),
+        (service(), PTR, 120, instance(b"Two")),
+    ]));
+    let one = || ("One".to_string(), Some("Example".to_string()));
+    assert_eq!(of(&seen), [one(), ("Two".to_string(), None)]);
+    // The one that said nothing of its network is asked.
+    assert_eq!(seen.missing(), 1);
+    let questions = seen.questions();
+    let asked = [&instance(b"two")[..], &TXT.to_be_bytes(), &[0, 1]].concat();
+    assert!(questions.ends_with(&asked), "{questions:?}");
+    // A stranger's words are cut and cleaned, and one with none has none.
+    let long = [&b"nn=\x1b[2J"[..], &[b'x'; 40]].concat();
+    seen.read(&answer(&[(instance(b"Two"), TXT, 120, said(&[&long]))]));
+    let two = Some(format!("[2J{}", "x".repeat(13)));
+    assert_eq!(of(&seen), [one(), ("Two".to_string(), two)]);
+    seen.read(&answer(&[(instance(b"Two"), TXT, 120, said(&[b"rv=1"]))]));
+    assert_eq!(of(&seen), [one(), ("Two".to_string(), None)]);
+    assert_eq!(seen.missing(), 0);
+    seen.read(&answer(&[(service(), PTR, 0, instance(b"One"))]));
+    assert_eq!(of(&seen), [("Two".to_string(), None)]);
+    // No more are kept than of those that take a code.
+    for at in 0..=255_u8 {
+        let called = format!("Many {at}");
+        seen.read(&answer(&[(
+            service(),
+            PTR,
+            120,
+            instance(called.as_bytes()),
+        )]));
+    }
+    assert_eq!(of(&seen).len(), addresses_kept().0);
+}
