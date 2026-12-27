@@ -8236,9 +8236,18 @@ a time or when the run ends, since every drop waits for a checkpoint of
 the whole server. When a run ends its copies are not dropped but left,
 emptied, under `jadpo_free_<template hash>_…` names, and a later run on
 the same server (a later `jadpo test`, or the next test binary) takes one
-by renaming it to a name of its own before it makes a new one. Every
-database a process creates is named with a tag of its own (its id and
-start time), so names never collide. A test whose database couldn't be
+by renaming it to a name of its own before it makes a new one. A copy its
+test never gave back is left the same way. Every
+database a process creates is named with a tag of its own (its
+start time, and a digest of that and its id), so names never collide and
+say how old they are. On a server that outlives the run, the first store a
+process uses starts a sweep in the background (`jadpo_test::leftovers`),
+one process at a time: it drops emptied copies made, and templates last
+used, over a day ago, and anything else of a run's after a week, unless
+somebody is connected to it. A template's last use is in its database
+comment, since its name is a digest. A name with no time in it, as an
+older Jadpo gave, is left alone, but for a template, whose day starts
+when a sweep first sees it. A test whose database couldn't be
 made faults at the store operation with the reason. `--keep-failed` keeps
 a failed test's copy and names it in the report (`data: kept as …`).
 Reusing emptied copies makes each further copy cost milliseconds rather
