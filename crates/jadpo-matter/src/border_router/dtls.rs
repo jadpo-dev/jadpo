@@ -17,8 +17,11 @@
 //!   a retransmission too, and each heard is opened once ([`Replay`]);
 //! - a record whose tag doesn't hold is dropped, as RFC 6347 has it
 //!   (4.1.2.7), and what it held is never seen;
-//! - every message is bounded ([`MESSAGE_MAX`], [`WINDOW`], [`RECORDS`]),
-//!   and every secret is wiped when the session is dropped.
+//! - every message is bounded ([`MESSAGE_MAX`], [`WINDOW`], [`RECORDS`]);
+//! - every secret held here, the cipher's key schedules and the hash's
+//!   states among them, is wiped when it is dropped. What RustCrypto works
+//!   out on the way isn't: `hmac` leaves the block it pads a key into on
+//!   the stack, and `p256` the steps of its arithmetic.
 
 use aes::Aes128;
 use ccm::aead::inout::InOutBuf;
@@ -130,6 +133,15 @@ pub fn plain(out: &mut Vec<u8>, kind: u8, epoch: u16, sequence: u64, body: &[u8]
 }
 
 type Cipher = ccm::Ccm<Aes128, U8, U12>;
+
+/// The cipher's key schedule and the hash's state, two of which are HMAC's
+/// keyed ones, are wiped only with their crates' `zeroize` features on:
+/// without either this doesn't compile.
+const _: () = {
+    const fn wiped<T: zeroize::ZeroizeOnDrop>() {}
+    wiped::<Aes128>();
+    wiped::<Sha256>();
+};
 
 /// The bytes of a record's number and its tag, which a sealed body has
 /// before and after what it holds.

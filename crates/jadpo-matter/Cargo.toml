@@ -66,6 +66,7 @@ border-router = [
     "dep:aes",
     "dep:ccm",
     "dep:hmac",
+    "sha2/zeroize",
     "dep:subtle",
     "dep:verhoeff",
     "dep:domain",
