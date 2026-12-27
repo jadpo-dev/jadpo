@@ -529,10 +529,18 @@ needs, or use a local clone with a file-reading coding agent.
   merge in the package's repository before the release, so push it to a
   `next-jadpo` branch there, which is checked instead of the default one,
   and publish it once the release is out.
+- jadpo.dev has to be ready before a release goes out
+  (`tools/release/site_rehearsal.py`). When the release pull request is in
+  the merge queue, CI's `website` job has the website's
+  `release-rehearsal.yml` build the site from this release's docs, hold the
+  code and compiler output on its own pages to this release's `jadpo`, and
+  check that those pages have been read against the release. A maintainer
+  can release anyway by putting the label `website-can-wait` on the release
+  pull request; the problem is then a warning.
 - The registry behind jadpo.dev is a Jadpo app, `registry/` in
   `jadpo-dev/jadpo-website`, and moves to each release
   (`tools/release/registry.py`). When the release pull request is in the
-  merge queue, CI's `registry` job builds this release's `jadpo` and has
+  merge queue, CI's `website` job builds this release's `jadpo` and has
   the website's `registry-upgrade.yml` move the registry to it, test it and
   build it, keeping nothing. When the registry needs a change to its code or a
   person's acceptance, make it on that repository's `registry-next-jadpo`

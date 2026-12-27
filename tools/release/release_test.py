@@ -2,7 +2,8 @@
 """Tests for tools/release/: what may change in a lock file when the
 version moves on, the version the rehearsal moves to, when the Matter
 trust store is too old to release, what the published packages' checks
-add up to, and which run of the registry's workflow is the one started.
+add up to, which run of the registry's workflow is the one started, and
+which pull request the merge queue is testing.
 
   python3 tools/release/release_test.py
 """
@@ -18,6 +19,7 @@ import matter_trust_store
 import packages
 import registry
 import rehearsal
+import site_rehearsal
 import versions
 
 CRATES = {'jadpo-cli': '0.3.0', 'jadpo-check': '0.3.0'}
@@ -160,6 +162,17 @@ class RegistryRun(unittest.TestCase):
                 {'databaseId': 1, 'displayTitle': 'mine'}]
         self.assertEqual(registry.named(runs, 'mine', {1}), 2)
         self.assertIsNone(registry.named(runs, 'mine', {1, 2}))
+
+
+class SiteRehearsal(unittest.TestCase):
+    def test_the_queue_s_branch_names_the_pull_request(self):
+        ref = 'refs/heads/gh-readonly-queue/main/pr-932-56ce8927a1b2c3d4e5f60718293a4b5c6d7e8f90'
+        self.assertEqual(site_rehearsal.queued_pull_request(ref), '932')
+        self.assertIsNone(site_rehearsal.queued_pull_request('refs/heads/main'))
+        self.assertIsNone(site_rehearsal.queued_pull_request(''))
+
+    def test_a_ref_that_names_no_pull_request_can_t_wait(self):
+        self.assertFalse(site_rehearsal.can_wait('refs/heads/main'))
 
 
 if __name__ == '__main__':
