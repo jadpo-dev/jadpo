@@ -92,12 +92,26 @@ JADPO_MATTER_SOCKETS=/run/house jadpo matter fabric show --deployable app
 A deployable that logged `matter.control_failed` as it started says why it
 couldn't listen.
 
-**If the folder isn't yours alone**, run the command as the user the app
-runs as. When someone else made the folder, give the app and the command
-one of the app's own with `JADPO_MATTER_SOCKETS`.
+**If the folder isn't yours alone**, make one that only the user the app
+runs as can open, and give it to the app and the command, both run as that
+user:
+
+```sh
+mkdir -m 700 "$HOME/matter-sockets"
+JADPO_MATTER_SOCKETS="$HOME/matter-sockets" jadpo dev
+JADPO_MATTER_SOCKETS="$HOME/matter-sockets" jadpo matter fabric show
+```
+
+The last is run in another terminal, while the app runs.
 
 **If the app is busy**, answering as many requests as it takes at once, run
-the command again in a few seconds.
+the command again in a few seconds:
+
+```sh
+jadpo matter fabric show
+```
+
+It answers once one of those requests has ended.
 
 ## Related
 
