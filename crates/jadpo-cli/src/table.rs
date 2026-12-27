@@ -3891,7 +3891,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--generate",
                 value: None,
-                description: "With `set`, make a key or a Thread dataset, printing nothing",
+                description: "With `set`, make a value, printing nothing",
                 values: &[],
             },
             Flag {

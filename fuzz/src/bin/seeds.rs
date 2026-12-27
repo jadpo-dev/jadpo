@@ -4,8 +4,8 @@
 //! files and each `jadpo` block of the error pages; for `check`, each
 //! teaching example whole too; for `request`, each route of each app
 //! `request` serves; for `matter`, each cluster's attributes, what a device
-//! says it is, and its answers. Run it after `cargo fuzz build`, from its build
-//! (docs/security.md, "Fuzzing").
+//! says it is, its answers, and a Thread dataset. Run it after `cargo fuzz
+//! build`, from its build (docs/security.md, "Fuzzing").
 
 use std::path::{Path, PathBuf};
 
