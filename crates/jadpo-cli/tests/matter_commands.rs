@@ -28,7 +28,7 @@ use crate::matter_devices::{Device, events, holding, jadpo, labelled, of_pairing
 
 /// The app at a fresh folder called `name`, its migration written and a
 /// fabric made for it.
-fn project(name: &str) -> PathBuf {
+pub(super) fn project(name: &str) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("matter-mt5-{name}"));
     let _ = fs::remove_dir_all(&root);
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/matter-commands");
@@ -66,7 +66,7 @@ pub(super) fn copy(from: &Path, to: &Path) {
     }
 }
 
-fn post(dev: &Dev, path: &str, body: &Value) -> crate::http::Reply {
+pub(super) fn post(dev: &Dev, path: &str, body: &Value) -> crate::http::Reply {
     dev.send(
         "POST",
         path,
@@ -76,7 +76,7 @@ fn post(dev: &Dev, path: &str, body: &Value) -> crate::http::Reply {
 }
 
 /// Pairs `device` through the app's route, as `label`: its pairing's id.
-fn pair(dev: &Dev, device: &Device, label: &str) -> String {
+pub(super) fn pair(dev: &Dev, device: &Device, label: &str) -> String {
     let started = post(
         dev,
         "/lamps/devices",
@@ -90,7 +90,7 @@ fn pair(dev: &Dev, device: &Device, label: &str) -> String {
 }
 
 /// Adds a lamp switched by `device_id`'s first endpoint: its id.
-fn lamp(dev: &Dev, device_id: &str, shared: bool) -> String {
+pub(super) fn lamp(dev: &Dev, device_id: &str, shared: bool) -> String {
     let added = post(
         dev,
         "/lamps",
@@ -101,7 +101,7 @@ fn lamp(dev: &Dev, device_id: &str, shared: bool) -> String {
 }
 
 /// The log's outcomes for `device_id`, oldest first.
-fn outcomes(url: &str, device_id: &str) -> Vec<(String, String)> {
+pub(super) fn outcomes(url: &str, device_id: &str) -> Vec<(String, String)> {
     crate::deployable::rows(
         url,
         &format!(

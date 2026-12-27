@@ -25,6 +25,9 @@ miniz_oxide.workspace = true
 # Decodes the legacy encoding a file helper's `encoding:` declares (chunk
 # L2b); pure Rust, so it builds for wasm32.
 encoding_rs.workspace = true
+# Wipes the pairing code a shared Matter device is opened with once the
+# operator who asked has it (chunk MT11): already jadpo-value's, for keys.
+zeroize.workspace = true
 # The passkey ceremonies (area 8, "Passkeys"; `webauthn`): a device's CBOR
 # read with `serde_cbor_2`, the reader `webauthn-rs` reads it with, pure
 # Rust, so every host checks an answer alike; the signatures are

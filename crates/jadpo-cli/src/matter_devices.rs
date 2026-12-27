@@ -1,7 +1,8 @@
-//! `jadpo matter pair`, `devices` and `remove` (area 14, "`jadpo matter`";
-//! area 11, "Pairing Matter devices"; chunk MT3): each asks the running
-//! app, which holds the fabric, through the socket it listens on
-//! ([`jadpo_host_native::matter::listen`]), never the devices themselves.
+//! `jadpo matter pair`, `devices`, `remove` and `share` (area 14, "`jadpo
+//! matter`"; area 11, "Pairing Matter devices"; chunks MT3 and MT11): each
+//! asks the running app, which holds the fabric, through the socket it
+//! listens on ([`jadpo_host_native::matter::listen`]), never the devices
+//! themselves.
 //!
 //! Designed before it was built (impeccable's shape pass against the CLI
 //! design language, run unattended with no one to answer its questions,
@@ -55,6 +56,20 @@
 //!   fabric's certificate. `--forget` asks first, at a terminal, unless
 //!   `--yes`; forgotten, the footer is an alert: `▲ forgotten  Desk lamp
 //!   it keeps your certificate until it is reset`.
+//! - `share <device> [--window <minutes>]` prints what someone types or
+//!   turns into a QR code in another app, first: `code`, grouped as phones
+//!   show one, `qr code`, its text whole so it copies, and `window`, how
+//!   long both work. Then `✓ shared  Desk lamp · 4c1e77a0`, with `the
+//!   earlier code no longer works` when it replaced one, and the hint `→
+//!   jadpo matter share 4c1e77a0  makes a new code if this one is lost`,
+//!   since nothing keeps this one. The code is the point of the command, so
+//!   unlike `pair`'s it is on the screen (*assumption:* and in `--json`, as
+//!   the page gives every action, ungrouped): it opens the device for a few
+//!   minutes, once. A window another app opened, a device another app is
+//!   changing, one that refuses, one that doesn't answer and one still
+//!   pairing are `matter.unavailable`, each naming the device and what to
+//!   do; a simulated device and a window outside 3 to 15 minutes are
+//!   `cli.matter_arguments`.
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -232,6 +247,8 @@ fn refused(app: &App, command: &str, code: &str, answer: &Value) -> Diagnostic {
                 &short(device),
             )
         }
+        "window_open" | "device_busy" | "device_refused" | "share_unreachable" | "not_paired"
+        | "simulated" => not_shared(code, answer),
         "device_ambiguous" => arguments(
             "More than one device has that label".to_string(),
             "A label names a device only when one device has it.".to_string(),
@@ -1181,6 +1198,159 @@ fn removed_screen(removed: &Value) -> Screen {
             "removed",
             vec![Fact::plain(name), Fact::plain(short)],
         )),
+    }
+}
+
+// --- share -----------------------------------------------------------------------
+
+/// How many minutes a window is open unless `--window` says.
+const WINDOW_DEFAULT: u16 = 15;
+
+/// `jadpo matter share <device> [--window <minutes>]`.
+pub fn share(call: &Call) -> Reply {
+    if let Some(given) =
+        given_flags(call).find(|given| !["--window", "--deployable"].contains(given))
+    {
+        return Reply::failed(arguments(
+            format!("`jadpo matter share` takes no `{given}`"),
+            "It takes `--window` and `--deployable`.".to_string(),
+            format!("Run `jadpo matter share` without `{given}`"),
+        ));
+    }
+    let (Some(device), 2) = (call.arguments.get(1), call.arguments.len()) else {
+        return Reply::failed(arguments(
+            "`jadpo matter share` needs one device".to_string(),
+            "A device is named by its id, the first eight characters of it, or its label when one device has it.".to_string(),
+            "Run `jadpo matter share <device>`".to_string(),
+        ));
+    };
+    let allowed = jadpo_host_native::matter::WINDOW_MINUTES;
+    let minutes = match call.value("--window") {
+        None => WINDOW_DEFAULT,
+        Some(written) => match written.parse::<u16>() {
+            Ok(minutes) if allowed.contains(&minutes) => minutes,
+            _ => {
+                return Reply::failed(arguments(
+                    format!("`{written}` isn't how long a pairing window can be open"),
+                    format!(
+                        "A Matter device opens its window for {} to {} minutes.",
+                        allowed.start(),
+                        allowed.end()
+                    ),
+                    format!(
+                        "Give whole minutes, such as `--window {}`, or leave it out for {WINDOW_DEFAULT}",
+                        allowed.start()
+                    ),
+                ));
+            }
+        },
+    };
+    let app = match app(call, "share") {
+        Ok(app) => app,
+        Err(reply) => return *reply,
+    };
+    let request = json!({"do": "share", "device": device, "window": minutes});
+    match answer(&app, "share", &request) {
+        Ok(answer) => {
+            let data = crate::telemetry::to_json(&answer);
+            Reply::screen(shared_screen(&answer["shared"]), data)
+        }
+        Err(problem) => Reply::failed(*problem),
+    }
+}
+
+/// `share`'s screen: the one place the code is shown.
+pub fn shared_screen(shared: &Value) -> Screen {
+    let device = &shared["device"];
+    let short = short(device);
+    let minutes = shared["window_minutes"].as_u64().unwrap_or_default();
+    let mut facts = Vec::new();
+    if let Some(label) = device["label"].as_str() {
+        facts.push(Fact::plain(label));
+    }
+    facts.push(Fact::plain(short.clone()));
+    if shared["replaced"] == true {
+        facts.push(Fact::plain("the earlier code no longer works"));
+    }
+    Screen::new()
+        .with(Block::Fields(vec![
+            (
+                "code".to_string(),
+                grouped(shared["code"].as_str().unwrap_or_default()),
+            ),
+            (
+                "qr code".to_string(),
+                shared["qr_code"].as_str().unwrap_or_default().to_string(),
+            ),
+            (
+                "window".to_string(),
+                format!("{minutes} minutes, or until an app pairs with the code"),
+            ),
+        ]))
+        .with(Block::summary(Outcome::Success, "shared", facts))
+        .with(Block::hint(
+            format!("jadpo matter share {short}"),
+            "makes a new code if this one is lost",
+        ))
+}
+
+/// A manual code's eleven digits as phones show them: `3497-011-2332`.
+fn grouped(code: &str) -> String {
+    match (code.get(..4), code.get(4..7), code.get(7..)) {
+        (Some(first), Some(second), Some(rest)) => format!("{first}-{second}-{rest}"),
+        _ => code.to_string(),
+    }
+}
+
+/// Why the device `answer` names wasn't shared.
+fn not_shared(code: &str, answer: &Value) -> Diagnostic {
+    let device = &answer["device"];
+    let id = short(device);
+    let name = device["label"]
+        .as_str()
+        .map_or_else(|| id.clone(), str::to_string);
+    let again = format!("jadpo matter share {id}");
+    match code {
+        "window_open" => unavailable(
+            format!("{name}'s pairing window is already open"),
+            "A device has one window at a time, and another app, or the device's own button, opened this one, so it is left as it is.".to_string(),
+            format!("Use the code that app shows, or run `{again}` once that window closes, at most 15 minutes after it opened"),
+            Decider::Human,
+        ),
+        "device_busy" => unavailable(
+            format!("Another app is pairing with {name} or changing it"),
+            "A device takes one such change at a time, and said that one is under way.".to_string(),
+            format!("Run `{again}` in a minute"),
+            Decider::Agent,
+        ),
+        "device_refused" => unavailable(
+            format!("{name} refused to open its pairing window"),
+            match answer["status"].as_u64() {
+                // Matter's `UNSUPPORTED_ACCESS`.
+                Some(0x7E) => "It says your app may not administer it: another app that does may have changed what yours can do.".to_string(),
+                Some(status) => format!("It answered with Matter's status 0x{status:02X}."),
+                None => "It gave no reason.".to_string(),
+            },
+            "Open its pairing window from another app that controls it, or with its button".to_string(),
+            Decider::Human,
+        ),
+        "not_paired" => unavailable(
+            format!("{name} isn't paired"),
+            "Only a device that has joined the fabric, and isn't being removed, can be shared.".to_string(),
+            "Run `jadpo matter devices` to see where it stands".to_string(),
+            Decider::Agent,
+        ),
+        "simulated" => arguments(
+            format!("{name} is a simulated device"),
+            "`jadpo matter simulate` made it, so there is no device whose window could open.".to_string(),
+            "Share a device you paired, from `jadpo matter devices`".to_string(),
+        ),
+        _ => unavailable(
+            format!("{name} can't be reached, so it isn't shared"),
+            "It didn't answer. If its window did open, nobody has the code, and it closes by itself.".to_string(),
+            format!("Check that it is on and on the network, then run `{again}` again"),
+            Decider::Human,
+        ),
     }
 }
 

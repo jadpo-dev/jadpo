@@ -161,6 +161,7 @@ mod matter_commands;
 mod matter_devices;
 mod matter_fuzz;
 mod matter_reports;
+mod matter_sharing;
 mod mcp_tools;
 mod migrate;
 mod mqtt;

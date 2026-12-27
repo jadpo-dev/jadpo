@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use jadpo_runtime::fabric::{
     Asked, Controller, Description, Happening, Kept, Next, Pairing, Removed, Report,
-    ReportEndpoint, Reported, Request, Watch,
+    ReportEndpoint, Reported, Request, Shared as Sharing, SharingCode, Watch,
 };
 use jadpo_std::matter::Standing;
 use serde_json::{Value, json};
@@ -379,6 +379,36 @@ impl Controller for Shared {
         })
     }
 
+    fn share(
+        &self,
+        node_id: i64,
+        (vendor_id, product_id): (u16, u16),
+        seconds: u16,
+    ) -> jadpo_runtime::LocalFuture<'_, Sharing> {
+        let (Some(handle), Ok(node_id)) = (self.0.handle(), u64::try_from(node_id)) else {
+            return Box::pin(async { Sharing::Unreachable });
+        };
+        Box::pin(async move {
+            let request = jadpo_matter::ShareRequest {
+                node_id,
+                vendor_id,
+                product_id,
+                window_secs: seconds,
+            };
+            match handle.share(request).await {
+                jadpo_matter::Shared::Opened(code) => Sharing::Opened(SharingCode {
+                    manual: code.manual,
+                    qr: code.qr,
+                    replaced: code.replaced,
+                }),
+                jadpo_matter::Shared::WindowOpen => Sharing::WindowOpen,
+                jadpo_matter::Shared::Busy => Sharing::Busy,
+                jadpo_matter::Shared::Refused(status) => Sharing::Refused(status),
+                jadpo_matter::Shared::Unreachable => Sharing::Unreachable,
+            }
+        })
+    }
+
     fn watch(&self, watch: Watch) {
         if let (Some(handle), Ok(node_id)) = (self.0.handle(), u64::try_from(watch.node_id)) {
             handle.watch(jadpo_matter::Watch {
@@ -723,6 +753,7 @@ pub fn socket(folder: &Path, network: &str) -> PathBuf {
 /// | `{"do": "devices"}` | `{"devices": [...]}`, each device's record with its `state` |
 /// | `{"do": "device", "device": "..."}` | `{"device": {...}, "route": true \| false \| null}` |
 /// | `{"do": "remove", "device": "...", "forget": false}` | `{"removed": {"device", "reason"}}`, or `{"refused": "unreachable"}` |
+/// | `{"do": "share", "device": "...", "window": 15}` | `{"shared": {"device", "code", "qr_code", "window_minutes", "replaced"}}`, the one line with the code, wiped once sent, or `{"refused": "window_open" \| "device_busy" \| "device_refused" \| "share_unreachable" \| "not_paired" \| "simulated"}` |
 ///
 /// Anything else is `{"refused": "request_unknown", "message": "..."}`; a
 /// request to a server that doesn't hold the fabric `{"refused":
@@ -750,6 +781,11 @@ pub fn listen(
 /// The most operators' requests that wait for the worker holding the
 /// fabric: one more is answered `busy`.
 const REQUESTS_WAITING: usize = 64;
+
+/// How many minutes a shared device's pairing window may be open: what a
+/// device takes, [`jadpo_matter::WINDOW_SECS`], in minutes.
+pub const WINDOW_MINUTES: std::ops::RangeInclusive<u16> =
+    *jadpo_matter::WINDOW_SECS.start() / 60..=*jadpo_matter::WINDOW_SECS.end() / 60;
 
 /// The longest request line read: a code and a label are short.
 const LONGEST_REQUEST: u64 = 4096;
@@ -861,6 +897,25 @@ fn answer(stream: std::os::unix::net::UnixStream, fabric: &MatterFabric) {
                 }
             }
         }
+        Some("share") => {
+            let window = request
+                .get("window")
+                .and_then(Value::as_u64)
+                .and_then(|minutes| u16::try_from(minutes).ok())
+                .filter(|minutes| WINDOW_MINUTES.contains(minutes));
+            let (Some(device), Some(minutes)) =
+                (request.get("device").and_then(Value::as_str), window)
+            else {
+                return say(json!({
+                    "refused": "request_unknown",
+                    "message": format!("The request names no device, or a window that isn't {} to {} minutes", WINDOW_MINUTES.start(), WINDOW_MINUTES.end()),
+                }));
+            };
+            Asked::Share {
+                device: device.to_string(),
+                minutes,
+            }
+        }
         _ => {
             return say(json!({
                 "refused": "request_unknown",
@@ -883,7 +938,12 @@ fn answer(stream: std::os::unix::net::UnixStream, fabric: &MatterFabric) {
     };
     fabric.ask(Request {
         asked,
-        say: Box::new(move |line: String| say_to(&stream, &line)),
+        // A line may hold a shared device's code.
+        say: Box::new(move |mut line: String| {
+            let said = say_to(&stream, &line);
+            line.zeroize();
+            said
+        }),
     });
 }
 

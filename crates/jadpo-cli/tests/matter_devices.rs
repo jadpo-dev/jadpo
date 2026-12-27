@@ -13,8 +13,10 @@
 //! with `--forget` only; a server stopped mid-pairing leaves the device
 //! holding no certificate Jadpo doesn't know. The stand-in answers the
 //! calls as a fabric with no devices. Compiled, a native deployable holds
-//! the fabric and pairs, and its second server takes it over within ten
-//! seconds of the first stopping.
+//! the fabric and pairs, and its second server, started with the fabric
+//! rotated since (chunk MT11), takes it over within ten seconds of the
+//! first stopping, and shares the device with another controller, each
+//! commanding it.
 
 use std::fs;
 use std::io::{BufRead as _, BufReader};
@@ -933,6 +935,72 @@ fn a_server_stopped_mid_pairing_leaves_no_certificate_jadpo_doesnt_know() {
 
 // --- compiled ---------------------------------------------------------------------
 
+/// A controller of a fabric of its own, as another app runs.
+fn other_controller() -> jadpo_matter::Controller {
+    let now = jadpo_host_native::matter::now_unix();
+    let (fabric, _root) = jadpo_matter::new_fabric(0xFFF1, now).expect("a fabric");
+    jadpo_matter::Controller::start(jadpo_matter::Config {
+        fabric,
+        label: "Another app".to_string(),
+        interface: None,
+        test_devices: true,
+        wifi: None,
+        thread: None,
+        bluetooth: jadpo_matter::Bluetooth::System,
+        trust: jadpo_matter::TrustStore::built_in().expect("the trust store"),
+    })
+    .expect("the controller starts")
+}
+
+/// Pairs the device `code` opens with `controller`, as node `node_id`.
+fn joins(controller: &jadpo_matter::Controller, code: &str, node_id: u64) {
+    let parts = jadpo_std::matter::setup_code::parse(code).expect("the code reads");
+    let discriminator = match parts.discriminator {
+        jadpo_std::matter::setup_code::Discriminator::Long(long) => {
+            jadpo_matter::Discriminator::Long(long)
+        }
+        jadpo_std::matter::setup_code::Discriminator::Short(short) => {
+            jadpo_matter::Discriminator::Short(short)
+        }
+    };
+    assert!(controller.pair(jadpo_matter::PairRequest {
+        pairing: [0x51; 16],
+        node_id,
+        code: jadpo_matter::Code::new(parts.passcode, discriminator),
+    }));
+    let happenings = controller.happenings();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        assert!(Instant::now() < deadline, "the pairing didn't end in time");
+        match happenings.try_recv() {
+            Some(jadpo_matter::Happening::Step { step, pairing, .. }) => {
+                if step == jadpo_matter::Step::Completing {
+                    controller.handle().keeps(pairing, true);
+                }
+            }
+            Some(jadpo_matter::Happening::Paired { .. }) => return,
+            Some(other) => panic!("expected the device to pair, got {other:?}"),
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+/// Switches `controller`'s plug `node_id` on, and it says that it did.
+fn switches(controller: &jadpo_matter::Controller, node_id: i64) {
+    let on = jadpo_matter::Asking::Invoke {
+        endpoint: 1,
+        cluster: 0x0006,
+        command: 1,
+        fields: Vec::new(),
+    };
+    let answered = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(controller.ask(node_id, on, 20_000));
+    assert_eq!(answered, jadpo_matter::Answered::Done);
+}
+
 /// A built native deployable holds the fabric and pairs a device, and its
 /// second server, a standby, takes the fabric over within ten seconds of
 /// the first stopping and answers `jadpo matter devices`.
@@ -1021,7 +1089,27 @@ fn a_built_deployable_pairs_and_its_second_server_takes_the_fabric() {
         .as_str()
         .expect("its address")
         .to_string();
-    let (mut second, second_lines) = crate::deployable::start(&binary, &variables);
+    // A rotation half-way through a deployable's servers: the first holds
+    // the fabric with the keys it started with, and the second has the new.
+    let rotated = run(
+        &[
+            "matter".to_string(),
+            "fabric".to_string(),
+            "rotate".to_string(),
+            "home_fabric".to_string(),
+            "--root-key".to_string(),
+            "keys/root.pem".to_string(),
+        ],
+        &crate::deployable::at(&root, &crate::deployable::shared_cache()),
+    );
+    assert_eq!(rotated.code, 0, "{}{}", rotated.stdout, rotated.stderr);
+    let after = local(&root, "HOME_FABRIC").expect("the rotated fabric");
+    assert_ne!(after, setting);
+    let second_variables = variables.map(|(name, value)| match name {
+        "HOME_FABRIC" => (name, after.as_str()),
+        _ => (name, value),
+    });
+    let (mut second, second_lines) = crate::deployable::start(&binary, &second_variables);
     // The first answers `jadpo matter`'s socket, so the second says so.
     let waiting = crate::deployable::next(&second_lines, 60);
     assert_eq!(waiting["event"], "matter.control_failed", "{waiting}");
@@ -1091,6 +1179,32 @@ fn a_built_deployable_pairs_and_its_second_server_takes_the_fabric() {
     };
     assert_eq!(shown.code, 0, "{}{}", shown.stdout, shown.stderr);
     assert!(shown.stdout.contains("Kettle"), "{}", shown.stdout);
+
+    // With its new certificate the second has the plug open its window for
+    // another controller, which commands it; then the plug leaves the
+    // deployable's fabric and stays on the other's.
+    let asked = |args: &[&str]| {
+        let mut args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        args.extend(["--deployable".to_string(), "app".to_string()]);
+        run(
+            &args,
+            &crate::deployable::at(&root, &crate::deployable::shared_cache())
+                .with_var(jadpo_host_native::matter::FOLDER_VARIABLE, &sockets_text),
+        )
+    };
+    let shared = asked(&["matter", "share", "Kettle", "--json"]);
+    assert_eq!(shared.code, 0, "{}{}", shared.stdout, shared.stderr);
+    let shared: Value = serde_json::from_str(&shared.stdout).expect("JSON");
+    let code = shared["data"]["shared"]["code"].as_str().expect("a code");
+    let other = other_controller();
+    joins(&other, code, 0x51);
+    plug.fabrics_until(|fabrics| fabrics.len() == 2, Duration::from_secs(10));
+    switches(&other, 0x51);
+    let removed = asked(&["matter", "remove", "Kettle"]);
+    assert_eq!(removed.code, 0, "{}{}", removed.stdout, removed.stderr);
+    plug.fabrics_until(|fabrics| fabrics.len() == 1, Duration::from_secs(10));
+    switches(&other, 0x51);
+    drop(other);
     let killed = Command::new("kill")
         .args(["-TERM", &second.id().to_string()])
         .status()

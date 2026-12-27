@@ -337,15 +337,15 @@ fn endpoint(value: &Value) -> Option<([u8; 16], u16)> {
 }
 
 /// A paired device, as a call finds it.
-struct Found {
-    node: i64,
-    record: Json,
+pub(super) struct Found {
+    pub(super) node: i64,
+    pub(super) record: Json,
     /// Whether it is a simulated device, which holds no certificate.
-    simulated: bool,
+    pub(super) simulated: bool,
 }
 
 /// The device's node id and record, as JSON.
-async fn find(
+pub(super) async fn find(
     ctx: &Ctx<'_>,
     held: &Held<'_>,
     device: &[u8; 16],

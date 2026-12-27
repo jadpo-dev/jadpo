@@ -2192,14 +2192,18 @@ pub static COMMANDS: &[Command] = &[
                       <setting> --root-key <file>` makes its keys on this machine, with no network: \
                       the setting goes to `.env.local`, or with `--stdout` into a pipe, and the root \
                       key to its own file, readable by you only and never written over. \
-                      `--vendor-id` gives your company's vendor ID. The rest ask the running app, \
+                      `--vendor-id` gives your company's vendor ID. `fabric rotate <setting> \
+                      --root-key <file>` gives the fabric a new intermediate key, signed by the root \
+                      key in that file, and writes the setting again; its devices stay paired. The rest ask the running app, \
                       `jadpo dev` or with `--deployable` a native deployable on this machine: `fabric \
                       show` for the fabric's id, vendor, root fingerprint, next node id and devices, \
                       never a key; `pair` pairs a device on the network from the code it shows, typed \
                       at a hidden prompt, `--label` naming it; `devices` lists the fabric's devices \
                       and `devices show <device>` one's endpoints and clusters; `remove <device>` \
                       tells a device to forget the fabric, and `--forget` deletes the record of one \
-                      that can't be reached, which asks first unless `--yes`; `log` lists the \
+                      that can't be reached, which asks first unless `--yes`; `share <device>` \
+                      opens a device's pairing window for 15 minutes, or `--window`, and prints the \
+                      code another app pairs it with; `log` lists the \
                       commands sent, newest first, the last day's unless `--since`, one device's \
                       with `--device`, one caller's with `--by`, and `--follow` each as it is \
                       written; `simulate <device type>` adds a simulated device to `jadpo dev`'s \
@@ -2213,13 +2217,13 @@ pub static COMMANDS: &[Command] = &[
             },
             Argument {
                 name: "action",
-                description: "For fabric: new, rotate or show; for devices: list or show; for remove: the device",
+                description: "For fabric: new, rotate or show; for devices: list or show; for remove and share: the device",
                 required: false,
                 values: Values::Id,
             },
             Argument {
                 name: "setting",
-                description: "For fabric new: the Matter.Fabric setting to write; for devices show: the device",
+                description: "For fabric new and rotate: the Matter.Fabric setting to write; for devices show: the device",
                 required: false,
                 values: Values::Id,
             },
@@ -2228,7 +2232,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--root-key",
                 value: Some("file"),
-                description: "Write the fabric's root key to this new file",
+                description: "The fabric's root key file, which new makes",
                 values: &[],
             },
             Flag {
@@ -2265,6 +2269,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--yes",
                 value: None,
                 description: "For remove --forget: don't ask first",
+                values: &[],
+            },
+            Flag {
+                name: "--window",
+                value: Some("minutes"),
+                description: "For share: minutes open, 3 to 15",
                 values: &[],
             },
             Flag {
@@ -2314,6 +2324,14 @@ pub static COMMANDS: &[Command] = &[
                 command: "jadpo matter remove 4c1e77a0",
             },
             Example {
+                description: "Let another app pair a device too",
+                command: "jadpo matter share 4c1e77a0",
+            },
+            Example {
+                description: "Give the fabric a new intermediate key",
+                command: "jadpo matter fabric rotate home_fabric --root-key ~/keys/home-fabric-root.pem",
+            },
+            Example {
                 description: "The commands sent to one device in the last two hours",
                 command: "jadpo matter log --device 4c1e77a0 --since 2h",
             },
@@ -2328,7 +2346,6 @@ pub static COMMANDS: &[Command] = &[
             &rule::MATTER_REMOVE_UNREACHABLE,
             &rule::MATTER_UNAVAILABLE,
             &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
-            &rule::TOOLCHAIN_NOT_BUILT_YET,
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
         ],
         run: commands::matter,
