@@ -18,7 +18,7 @@ A code with two digits swapped:
 ```text
 $ jadpo thread dataset fetch home_thread_dataset
 error: What was typed isn't a one-time code
-  reason: The last of a code's nine digits is worked out from the rest, and here it doesn't follow from them, so a digit was mistyped. Nothing was sent to the border router, so none of its few tries was used, and nothing was written.
+  reason: The last digit of a code is worked out from the eight before it, and here it doesn't follow from them, so a digit was mistyped. Nothing was sent to the border router, so none of its few tries was used, and nothing was written.
   next: Run `jadpo thread dataset fetch home_thread_dataset` again and type the code as the border router's app shows it (human)
   rule: thread.code_refused
   help: https://jadpo.dev/docs/errors/thread.code_refused
@@ -36,8 +36,7 @@ jadpo thread dataset fetch home_thread_dataset
 ```
 
 **If the border router refused it**, check that its app shows the code you
-typed, not one from another border router, or ask it for a new one. A code
-opens one session, so one that has been used is refused too.
+typed, not one from another border router, or ask it for a new one.
 
 ## Related
 
