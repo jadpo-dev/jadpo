@@ -4,8 +4,9 @@ The running app couldn't be asked about its Matter devices, because it isn't run
 
 ## Why Jadpo refuses it
 
-Every `jadpo matter` action but `fabric new` and `fabric rotate` asks the running app, which
-holds the fabric, never the devices themselves: in development the
+Every `jadpo matter` action but `fabric new` and `fabric rotate`, and
+`jadpo thread` on its own, asks the running app, which holds the fabric and
+runs its Thread radio, never the devices or the radio themselves: in development the
 project's running `jadpo dev`, and with `--deployable <name>` a native
 deployable running on this machine. Each listens on a socket only the
 app's user can reach. When nothing answers there, there is nothing to
@@ -126,4 +127,5 @@ It opens the window again and prints a new code for the other app.
 ## Related
 
 - [`jadpo matter`](../language/14-tooling.md#jadpo-matter)
+- [`jadpo thread`](../language/14-tooling.md#jadpo-thread)
 - [Matter devices](../language/11-integrations.md#matter-devices)

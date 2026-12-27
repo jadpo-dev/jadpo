@@ -2354,9 +2354,15 @@ pub static COMMANDS: &[Command] = &[
         name: "thread",
         synonyms: &[],
         group: "Production",
-        summary: "Read a Thread dataset",
-        description: "Reads a Thread network's credentials, its dataset, from a border router on this \
-                      network (External services, \"Thread networks\"), so new Thread devices can join \
+        summary: "Show the Thread radio",
+        description: "Shows the running app's own Thread radio (External services, \"Thread \
+                      networks\"): its serial device and firmware, the network it is on, Jadpo's role \
+                      there and how many devices are reached through it and through border routers, or \
+                      why the radio isn't in use and what to do. It asks the running app, `jadpo dev` or \
+                      with `--deployable` a native deployable on this machine, and never opens the \
+                      radio itself; for an app without one it lists the border routers on this \
+                      network. `dataset fetch <setting>` reads a Thread network's credentials, its \
+                      dataset, from a border router on this network, so new Thread devices can join \
                       through the app's Matter connection. Ask the border router's own app for a \
                       one-time code, then run `dataset fetch <setting>` while it is shown: it finds \
                       the border router, asks for the code at a hidden prompt, reads the dataset over \
@@ -2392,6 +2398,12 @@ pub static COMMANDS: &[Command] = &[
                 values: &[],
             },
             Flag {
+                name: "--deployable",
+                value: Some("name"),
+                description: "Ask this deployable running here",
+                values: &[],
+            },
+            Flag {
                 name: "--stdout",
                 value: None,
                 description: "Write the dataset to a pipe, not .env.local",
@@ -2399,6 +2411,10 @@ pub static COMMANDS: &[Command] = &[
             },
         ],
         examples: &[
+            Example {
+                description: "See whether the app's radio is on its network",
+                command: "jadpo thread",
+            },
             Example {
                 description: "Read the dataset of the border router showing a code",
                 command: "jadpo thread dataset fetch home_thread_dataset",
@@ -2411,10 +2427,10 @@ pub static COMMANDS: &[Command] = &[
         arguments_rule: &rule::CLI_THREAD_ARGUMENTS,
         raises: &[
             &rule::CLI_CONFIG_GENERATE_REFUSED,
+            &rule::MATTER_UNAVAILABLE,
             &rule::THREAD_BORDER_ROUTER_UNAVAILABLE,
             &rule::THREAD_CODE_REFUSED,
             &rule::THREAD_FETCH_FAILED,
-            &rule::TOOLCHAIN_NOT_BUILT_YET,
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
         ],
         run: commands::thread,

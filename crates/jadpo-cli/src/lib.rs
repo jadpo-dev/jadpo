@@ -113,6 +113,7 @@ mod table;
 pub mod telemetry;
 mod test;
 pub mod thread;
+pub mod thread_radio;
 mod toolchain;
 mod toolchains;
 pub mod trace;

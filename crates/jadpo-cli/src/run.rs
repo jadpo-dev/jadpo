@@ -673,6 +673,9 @@ pub fn spinner(args: &[String], env: &Environment) -> jadpo_term::Spinner {
         (Some("search"), Some("reindex")) => "Rebuilding the index",
         // A schedule's run retried waits for the app's tick (chunk 6.12).
         (Some("deliveries"), Some("retry" | "resolve")) => "Acting on it",
+        // Without a radio it looks for border routers, which it then says
+        // (chunk MT15); `dataset fetch` has a line of its own.
+        (Some("thread"), None) => "Asking the app",
         _ => "",
     };
     if quiet || doing.is_empty() {

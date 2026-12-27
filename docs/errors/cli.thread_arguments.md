@@ -10,6 +10,10 @@ border router's one-time code at a hidden prompt, so it needs a terminal
 and takes no code as an argument: an argument stays in the shell's history,
 and piped input in whatever wrote it.
 
+`jadpo thread` on its own shows the running app's radio and network. It
+takes `--deployable`, which names one of the app's deployables, and none of
+`dataset fetch`'s flags.
+
 ## What it looks like
 
 ```jadpo check project=e-cli-thread-arguments file=config.jadpo hidden
@@ -115,6 +119,14 @@ jadpo thread dataset fetch home_thread_dataset --stdout | <your secret manager>
 ```
 
 The dataset goes straight into it, and `.env.local` isn't written.
+
+**If you want to see the radio and network**, leave the flags out:
+
+```sh
+jadpo thread
+```
+
+It shows the ones of the `jadpo dev` that is running.
 
 ## Related
 

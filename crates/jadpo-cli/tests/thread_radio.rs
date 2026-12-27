@@ -1,0 +1,406 @@
+//! `jadpo thread` (area 14, "`jadpo thread`"; chunk MT15): what it prints
+//! in each state of the app's radio, what it refuses, and, over
+//! OpenThread's simulated radio, a running app's own: refused as the app
+//! starts, on its network, lost, and in use again with no restart, with
+//! `/health/ready` following it and nothing secret in any of it.
+//!
+//! The last needs `--features radio`, which takes CMake and libclang to
+//! build, and PostgreSQL:
+//!
+//! ```text
+//! cargo test -p jadpo-cli --features radio --test integration thread_radio
+//! ```
+
+use jadpo_cli::thread_radio::{data, screen};
+use jadpo_matter::border_router::BorderRouter;
+use jadpo_term::{Mode, Style};
+use serde_json::{Value, json};
+
+use crate::matter_devices::{jadpo, project};
+
+type Searched = Result<Vec<BorderRouter>, String>;
+
+fn shown(radio: &Value, devices: &Value, routers: Option<&Searched>) -> String {
+    let thread = json!({"connection": "home", "radio": radio, "devices": devices});
+    screen(&thread, routers).render(&Style::new(Mode::Plain))
+}
+
+fn devices(radio: u64, router: u64, unreachable: u64) -> Value {
+    json!({
+        "reached": radio + router,
+        "through_radio": radio,
+        "through_border_router": router,
+        "unreachable": unreachable,
+    })
+}
+
+/// While the radio isn't on its network nobody knows which way.
+fn devices_somehow(reached: u64, unreachable: u64) -> Value {
+    json!({
+        "reached": reached,
+        "through_radio": null,
+        "through_border_router": null,
+        "unreachable": unreachable,
+    })
+}
+
+const RADIO: &str = "/dev/serial/by-id/usb-Nordic_Semiconductor_nRF52840-if00";
+
+fn radio(state: &str, role: Option<&str>, reason: Option<(&str, &str)>) -> Value {
+    let known = !["opening", "refused"].contains(&state);
+    json!({
+        "device": RADIO,
+        "state": state,
+        "firmware": known.then_some("OPENTHREAD/20261201; NRF52840"),
+        "network": known.then(|| json!({"name": "jadpo-4f1e", "channel": 15, "pan_id": 0x4f1e})),
+        "role": role,
+        "reason": reason.map(|(reason, _)| reason),
+        "next": reason.map(|(_, next)| next),
+    })
+}
+
+#[test]
+fn each_state_of_the_radio_has_its_screen() {
+    let on = [
+        "  radio: /dev/serial/by-id/usb-Nordic_Semiconductor_nRF52840-if00",
+        "  firmware: OPENTHREAD/20261201; NRF52840",
+        "  network: jadpo-4f1e · channel 15 · PAN 0x4f1e",
+    ];
+    let is = |radio: Value, devices: Value, expected: &[&str]| {
+        let mut lines = expected.join("\n");
+        lines.push('\n');
+        assert_eq!(shown(&radio, &devices, None), lines);
+    };
+    let [device, firmware, network] = on;
+    is(
+        radio("joined", Some("router"), None),
+        devices(4, 2, 0),
+        &[
+            device,
+            firmware,
+            network,
+            "  role: router",
+            "  devices: 6 reached · 4 through the radio · 2 through a border router",
+            "",
+            "thread up: router, 6 devices",
+        ],
+    );
+    is(
+        radio("joined", Some("leader"), None),
+        devices(1, 0, 1),
+        &[
+            device,
+            firmware,
+            network,
+            "  role: leader",
+            "  devices: 1 reached · 1 through the radio · 1 unreachable",
+            "",
+            "thread up: leader, 2 devices, 1 unreachable",
+            "",
+            "next: jadpo matter devices  says which don't answer",
+        ],
+    );
+    is(
+        radio("joined", Some("leader"), None),
+        devices(0, 0, 0),
+        &[
+            device,
+            firmware,
+            network,
+            "  role: leader",
+            "  devices: none on Thread yet",
+            "",
+            "thread up: leader, no devices",
+            "",
+            "next: jadpo matter pair  pairs a device",
+        ],
+    );
+    is(
+        radio("opening", None, None),
+        devices_somehow(0, 0),
+        &[
+            device,
+            "  devices: none on Thread yet",
+            "",
+            "radio opening: home, no devices",
+            "",
+            "next: jadpo thread  shows the network once it is on it",
+        ],
+    );
+    is(
+        radio("joining", None, None),
+        devices_somehow(2, 0),
+        &[
+            device,
+            firmware,
+            network,
+            "  devices: 2 reached",
+            "",
+            "thread joining: home, 2 devices",
+            "",
+            "next: jadpo thread  shows the network once it is on it",
+        ],
+    );
+    // Which is what the app holding the port already gives another program.
+    let busy = (
+        "Another program is using it.",
+        "Stop that program, or give Jadpo a radio of its own",
+    );
+    is(
+        radio("refused", None, Some(busy)),
+        devices_somehow(0, 1),
+        &[
+            device,
+            "  reason: Another program is using it.",
+            "  next: Stop that program, or give Jadpo a radio of its own",
+            "  devices: 0 reached · 1 unreachable",
+            "",
+            "radio refused: home, 1 device, 1 unreachable",
+        ],
+    );
+    let gone = (
+        "There is no such device.",
+        "Check that the radio is plugged in",
+    );
+    for state in ["lost", "stopped"] {
+        is(
+            radio(state, None, Some(gone)),
+            devices_somehow(2, 0),
+            &[
+                device,
+                firmware,
+                network,
+                "  reason: There is no such device.",
+                "  next: Check that the radio is plugged in",
+                "  devices: 2 reached",
+                "",
+                &format!("radio {state}: home, 2 devices"),
+            ],
+        );
+    }
+}
+
+#[test]
+fn an_app_with_no_radio_shows_the_border_routers() {
+    let one = |name: &str, network: Option<&str>| BorderRouter {
+        name: name.to_string(),
+        network: network.map(str::to_string),
+    };
+    let found = Ok(vec![
+        one("Example Border Router #1A2B", Some("Example")),
+        one("Hall hub", None),
+    ]);
+    let said = shown(&Value::Null, &devices(0, 3, 0), Some(&found));
+    assert_eq!(
+        said,
+        "  border router                network\n  Example Border Router #1A2B  Example\n  Hall hub                     –\n\n2 border routers: home has no radio, 3 devices\n"
+    );
+    let none = Ok(Vec::new());
+    let said = shown(&Value::Null, &devices(0, 0, 0), Some(&none));
+    assert_eq!(said, "No border routers: home has no radio, no devices\n");
+    let failed = Err("mDNS on eth0 can't start: Permission denied".to_string());
+    let said = shown(&Value::Null, &devices(0, 1, 0), Some(&failed));
+    assert!(said.contains("mDNS on eth0 can't start"), "{said}");
+
+    let thread = json!({"connection": "home", "radio": null, "devices": devices(0, 3, 0)});
+    let given = data(&thread, Some(&found));
+    assert_eq!(
+        given["border_routers"],
+        json!([
+            {"name": "Example Border Router #1A2B", "network": "Example"},
+            {"name": "Hall hub", "network": null},
+        ])
+    );
+    assert_eq!(given["search_failed"], Value::Null);
+    let given = data(&thread, Some(&failed));
+    assert_eq!(given["border_routers"], Value::Null);
+    assert!(given["search_failed"].is_string(), "{given}");
+}
+
+#[test]
+fn it_says_what_it_needs_by_its_own_name() {
+    let root = project("thread-alone", false);
+    let said = jadpo(&root, &["thread"], false);
+    assert_eq!(said.code, 1, "{}{}", said.stdout, said.stderr);
+    let said = format!("{}{}", said.stdout, said.stderr);
+    for words in [
+        "No `jadpo dev` is running for this project",
+        "`jadpo thread` asks the running app",
+        "Start `jadpo dev`, then run `jadpo thread` again",
+        "matter.unavailable",
+    ] {
+        assert!(said.contains(words), "{said}");
+    }
+    for (given, words) in [
+        (&["thread", "--stdout"][..], "takes no `--stdout`"),
+        (
+            &["thread", "--deployable", "nothing"],
+            "isn't one of the app's deployables",
+        ),
+        (&["thread", "up"], "isn't something `jadpo thread` does"),
+    ] {
+        let said = jadpo(&root, given, false);
+        let said = format!("{}{}", said.stdout, said.stderr);
+        assert!(said.contains(words), "{said}");
+        assert!(said.contains("cli.thread_arguments"), "{said}");
+    }
+}
+
+#[cfg(all(unix, feature = "radio"))]
+mod running {
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    use serde_json::Value;
+
+    use crate::http::Dev;
+    use crate::matter_bluetooth::{dataset, set, shows, with_radio};
+    use crate::matter_devices::{holding, jadpo};
+
+    /// Forming the network again as its leader takes OpenThread half of it.
+    const A_MINUTE: Duration = Duration::from_secs(60);
+
+    fn health(dev: &Dev) -> Value {
+        dev.send("GET", "/health/ready", &[], "").json()["integrations"]["home"].clone()
+    }
+
+    fn until(dev: &Dev, word: &str) -> Duration {
+        let began = Instant::now();
+        loop {
+            let home = health(dev);
+            if home["radio"] == word {
+                return began.elapsed();
+            }
+            assert!(
+                began.elapsed() < A_MINUTE,
+                "not `{word}` but {home}\n{}",
+                dev.log()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// What `jadpo logs` reads of the `jadpo dev` at `root`.
+    fn logged(root: &Path) -> String {
+        std::fs::read_to_string(root.join("build/dev/telemetry/logs.jsonl")).unwrap_or_default()
+    }
+
+    fn copied(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).expect("a folder");
+        for entry in std::fs::read_dir(from).expect("a folder") {
+            let entry = entry.expect("an entry");
+            let into = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copied(&entry.path(), &into);
+            } else {
+                std::fs::copy(entry.path(), into).expect("copied");
+            }
+        }
+    }
+
+    /// One test, since a process has one OpenThread.
+    #[test]
+    fn it_shows_a_running_apps_radio_and_network_as_they_come_and_go() {
+        if !jadpo_test::live() {
+            return;
+        }
+        let air = crate::simulated::Air::new(10);
+        let mut own = air.radio(1);
+        let root = with_radio("thread-status");
+        let waiting = root.with_extension("standby");
+        let _ = std::fs::remove_dir_all(&waiting);
+        // The radio's name, as udev gives one while it is plugged in.
+        let name = root.join("radio");
+        let dataset = dataset();
+        set(
+            &root,
+            &format!(
+                "THREAD_DATASET=\"{dataset}\"\nTHREAD_RADIO=\"{}\"\n",
+                name.display()
+            ),
+        );
+        copied(&root, &waiting);
+        let server = jadpo_test::database::server().expect("a PostgreSQL server");
+        let url = server.create_database("matter").expect("a database");
+        let mut all = String::new();
+        let mut thread = |root: &Path, args: &[&str]| {
+            let said = jadpo(root, &[&["thread"], args].concat(), false);
+            all.push_str(&said.stdout);
+            all.push_str(&said.stderr);
+            (said.code, format!("{}{}", said.stdout, said.stderr))
+        };
+
+        // Not plugged in as the app starts, which runs without it.
+        let dev = holding(&root, &url);
+        until(&dev, "refused");
+        let (code, said) = thread(&root, &[]);
+        assert_eq!(code, 0, "{said}");
+        for words in [
+            "  reason: There is no such device.\n",
+            "  next: Connect the radio, or give the setting its serial device's name\n",
+            "radio refused: home, no devices\n",
+        ] {
+            assert!(said.contains(words), "{said}");
+        }
+        // A standby has looked too, though it runs no radio.
+        let standby = Dev::start_on(&waiting, &url);
+        let began = Instant::now();
+        while !logged(&waiting).contains("matter.radio_refused") {
+            assert!(began.elapsed() < A_MINUTE, "{}", logged(&waiting));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(health(&standby)["fabric"], "standby");
+        assert_eq!(health(&standby)["radio"], Value::Null);
+        let (code, said) = thread(&waiting, &[]);
+        assert_eq!(code, 1, "{said}");
+        assert!(said.contains("waits as a standby"), "{said}");
+        drop(standby);
+
+        // Plugged in, and on the network the dataset describes.
+        std::os::unix::fs::symlink(own.path(), &name).expect("a name");
+        until(&dev, "joined");
+        let (code, said) = thread(&root, &["--json"]);
+        assert_eq!(code, 0, "{said}");
+        let given: Value = serde_json::from_str(&said).expect("JSON");
+        let given = &given["data"];
+        let pan_id = given["radio"]["network"]["pan_id"].as_u64().expect("a PAN");
+        let pan_id = format!("{pan_id:04x}");
+        assert!(dataset.contains(&format!("0102{pan_id}")), "{given}");
+        assert_eq!(given["radio"]["role"], "leader", "{given}");
+        let (_, said) = thread(&root, &[]);
+        let network = format!("  network: jadpo-{pan_id} · channel ");
+        for words in [
+            &format!("  radio: {}\n", name.display()),
+            "  firmware: OPENTHREAD/",
+            &network,
+            &format!(" · PAN 0x{pan_id}\n"),
+            "  role: leader\n",
+            "\nthread up: leader, no devices\n",
+        ] {
+            assert!(said.contains(words), "no `{words}` in\n{said}");
+        }
+
+        // Asking takes nothing from the app that has the radio.
+        assert_eq!(health(&dev)["radio"], "joined");
+
+        own.stop();
+        until(&dev, "lost");
+        let (code, said) = thread(&root, &[]);
+        assert_eq!(code, 0, "{said}");
+        for words in [&network, "  next: Check that", "radio lost: home"] {
+            assert!(said.contains(words), "no `{words}` in\n{said}");
+        }
+        own.start();
+        let back = until(&dev, "joined");
+        assert!(back < A_MINUTE, "{back:?}");
+
+        for shown in [&all, &dev.log(), &logged(&root), &health(&dev).to_string()] {
+            assert!(!shows(shown, &dataset), "{shown}");
+        }
+        // Strangers may read the one word, and no more.
+        let mut home = health(&dev);
+        let fields = home.as_object_mut().expect("a record");
+        fields.retain(|name, _| !["fabric", "reachable", "devices", "radio"].contains(&&**name));
+        assert!(fields.is_empty(), "{fields:?}");
+    }
+}

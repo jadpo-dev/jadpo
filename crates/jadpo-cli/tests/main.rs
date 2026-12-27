@@ -17,7 +17,7 @@ mod syntax_examples;
 #[path = "../../jadpo-matter/tests/border_router/server.rs"]
 mod border_router_server;
 
-// OpenThread's simulated radio, for `matter_bluetooth`.
+// OpenThread's simulated radio, for `matter_bluetooth` and `thread_radio`.
 #[cfg(all(unix, feature = "radio"))]
 #[allow(dead_code)]
 #[path = "../../jadpo-thread/tests/line.rs"]
@@ -285,6 +285,7 @@ mod tenant_reach;
 mod test_command;
 mod thread_dataset;
 mod thread_fetch;
+mod thread_radio;
 mod thresholds;
 mod tick_deletes;
 mod time_series;

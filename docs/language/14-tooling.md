@@ -2814,24 +2814,62 @@ takes at once, or can't do what was asked is
 
 ### `jadpo thread`
 
-Asks the running app, as `jadpo matter` does, and shows its Thread radio
-and the network it is on: the radio's serial device and firmware, the
-network's name, channel and PAN id, Jadpo's role on it (`child`, `router`
-or `leader`, and `border router`), and how many devices it reaches
-through the radio and through border routers.
+Asks the running app, as `jadpo matter` does, `jadpo dev` or with
+`--deployable <name>` a native deployable on this machine, and shows its
+Thread radio and the network it is on: the radio's serial device and
+firmware, the network's name, channel and PAN id, Jadpo's role on it
+(`child`, `router` or `leader`), and how many devices it reaches through
+the radio and through border routers.
 
 ```text
 $ jadpo thread
-  radio    /dev/serial/by-id/usb-Nordic_Semiconductor_nRF52840-if00
-  network  jadpo-4f1e · channel 15 · PAN 0x4f1e
-  role     router · border router
-  devices  6 reached · 4 through the radio · 2 through a border router
+  radio     /dev/serial/by-id/usb-Nordic_Semiconductor_nRF52840-if00
+  firmware  OPENTHREAD/20261201; NRF52840
+  network   jadpo-4f1e · channel 15 · PAN 0x4f1e
+  role      router
+  devices   6 reached · 4 through the radio · 2 through a border router
 
 ✓ thread up  router · 6 devices
 ```
 
-An app without a radio shows the border routers it has found on the
-network, and the devices behind them. `dataset fetch <setting>` finds a
+It never opens the radio itself, so it takes nothing from the app that has
+it. A radio that isn't in use has the reason and what to do, and the
+footer says how it stands: `radio refused` for a device the app can't use,
+`radio lost` for one that was in use and is looked for, and `radio stopped`
+for one it has given up until the app is started again. While the app is
+still finding out, it says `radio opening`, then `thread joining`. Each of
+these exits 0, since the app runs on:
+
+```text
+$ jadpo thread
+  radio     /dev/ttyACM0
+  reason    Another program is using it.
+  next      Stop that program, or give Jadpo a radio of its own
+  devices   none on Thread yet
+
+▲ radio refused  home · no devices
+```
+
+For an app without a radio it looks for the border routers on the network
+over mDNS, for three seconds at most, and shows each with the name of its
+Thread network, and how many Thread devices the app has:
+
+```text
+$ jadpo thread
+  border router                network
+  Example Border Router #1A2B  Example
+
+✓ 1 border router  home has no radio · 3 devices
+```
+
+`--json` gives the same as data: the `connection`; the `radio`, or `null`,
+with its `device`, `state`, `firmware`, `network`, `role`, `reason` and
+`next`; the `devices` counted; and the `border_routers` found, or why the
+search failed, `search_failed`. Neither shows a key, the dataset or which
+devices they are, which `jadpo matter devices` does. With no app running,
+and on a server that waits as a standby, it is `matter.unavailable`.
+
+`dataset fetch <setting>` finds a
 border router on the network, or the one `--border-router <name>` names,
 asks for the one-time code its own app shows at a hidden prompt, reads
 the network's dataset and writes the setting to `.env.local`, or with
@@ -2850,7 +2888,7 @@ jadpo thread dataset fetch · home_thread_dataset
 → jadpo config check  says it is set
 ```
 
-It asks no running app: it needs only the project and the network the
+`dataset fetch` asks no running app: it needs only the project and the network the
 border router is on. A border router can be found only while its app shows
 a code, so with none it stops before it asks
 (`thread.border_router_unavailable`), as it does when several take a code
@@ -2864,8 +2902,6 @@ A setting that has a value is refused before the code is asked for
 (`cli.config_generate_refused`), and `--stdout` writes only into a pipe.
 Neither the code nor anything of the dataset is shown, and `--json` gives
 the setting, its variable, the file and the border router's name.
-
-`jadpo thread` on its own isn't built yet (`toolchain.not_built_yet`).
 
 ## Commands for debugging, editors and help
 <!-- topic: commands-for-debugging-editors-and-help -->
@@ -5502,7 +5538,7 @@ Each row says what is built and what is specified but not built yet.
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
 | Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `console` and `incidents`. |
-| `jadpo matter` and `jadpo thread` | Partly built: `matter fabric new` and `fabric rotate`, and `fabric show`, `devices`, `devices show`, `pair` and `remove` with `--forget` and `--yes`, `log` with `--since`, `--device`, `--by` and `--follow`, `share` with `--window`, and `simulate` on `jadpo dev`, asking the running app over its socket, `pair` the code at a hidden prompt that goes nowhere but the socket, in a folder that is the user's alone; and `thread dataset fetch`, with `--border-router`, `--stdout` and `--json`, its code at a hidden prompt too. Not built yet: `thread` on its own, which shows the radio and network (`toolchain.not_built_yet`) ([Commands for Matter devices and Thread](#commands-for-matter-devices-and-thread)). |
+| `jadpo matter` and `jadpo thread` | Built: `matter fabric new` and `fabric rotate`, and `fabric show`, `devices`, `devices show`, `pair` and `remove` with `--forget` and `--yes`, `log` with `--since`, `--device`, `--by` and `--follow`, `share` with `--window`, and `simulate` on `jadpo dev`, asking the running app over its socket, `pair` the code at a hidden prompt that goes nowhere but the socket, in a folder that is the user's alone; and `thread dataset fetch`, with `--border-router`, `--stdout` and `--json`, its code at a hidden prompt too; and `thread` on its own, with `--deployable` and `--json`, which shows the radio and network or the border routers ([Commands for Matter devices and Thread](#commands-for-matter-devices-and-thread)). |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init`, with GitHub's weekly contract run for an app whose contract run sends through a connection, its settings named as repository secrets ([Generated CI](#generated-ci)). GitLab's file has no scheduled contract run. |

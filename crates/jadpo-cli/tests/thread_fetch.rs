@@ -355,12 +355,6 @@ fn what_cannot_end_well_is_refused_before_a_code_is_asked_for() {
             "cli.thread_arguments",
             "isn't something `jadpo thread dataset` does",
         ),
-        (
-            vec!["thread"],
-            (true, true),
-            "toolchain.not_built_yet",
-            "can't show the app's radio and network yet",
-        ),
     ] {
         let refused = jadpo(&root, &args, terminals);
         let all = format!("{}{}", refused.stdout, refused.stderr);

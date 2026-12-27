@@ -7486,6 +7486,20 @@ that holds the fabric starts and stops the radio with the controller
 (`host-native`'s `radio.rs`), and what happens to it comes to the same
 worker as `fabric::Happening::Radio`, for the log.
 
+How the radio is now is a `Status` its thread keeps and `Radio::status`
+reads: its state, its firmware, and its network's name, channel and PAN id.
+`/health/ready` gives the state's one word (`Controller::radio`). `jadpo
+thread` (`jadpo_cli::thread_radio`) asks `{"do": "thread"}` of the socket
+`jadpo matter` uses, and never opens the serial device; the answer has the
+status and how many Thread devices are reached which way, counted by
+`matter.rs` from the records and from what has registered under the
+fabric's compressed id, never which. With no radio the command looks for
+`_meshcop._udp` itself (`border_router::networks`). Between tries `stack`
+looks at the device's name every two seconds without opening it, so one
+plugged in again is taken up at once; `probe::look` does the same for a
+server waiting as a standby (`Controller::radio_refused`), which logs what it
+finds once each time it begins to wait.
+
 `srp` is the network's registration server (RFC 9665), in Rust over the
 `openthread` crate's UDP socket: a device's DNS Update read with `domain`,
 its SIG(0) signature checked with `p256`, and what it said kept in a
