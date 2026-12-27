@@ -20,7 +20,7 @@ credentials, at the connectedhomeip commit below.
 `--check` reads nothing from the network. It fails when the production
 half is older than MAX_AGE_DAYS and this is a release: `--release`, or
 JADPO_RELEASE_PULL_REQUEST=true, which validation.yml sets on
-release-please's pull request. Otherwise it says how old the half is and
+release-please's pull request and on its run in the merge queue. Otherwise it says how old the half is and
 passes, so a pull request that isn't a release never waits on the ledger.
 """
 from __future__ import annotations
