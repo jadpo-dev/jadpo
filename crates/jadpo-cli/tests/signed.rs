@@ -165,6 +165,10 @@ impl Host for Clocked {
         self.inner.yield_now()
     }
 
+    fn aside(&self, work: jadpo_runtime::Aside) -> LocalFuture<'_, ()> {
+        self.inner.aside(work)
+    }
+
     fn monotonic_ms(&self) -> Option<u64> {
         self.inner.monotonic_ms()
     }

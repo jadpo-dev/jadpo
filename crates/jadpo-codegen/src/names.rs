@@ -128,6 +128,12 @@ pub(crate) fn function(number: u32, callable: &CallablePlan) -> Ident {
     }
 }
 
+/// Function `number`'s second one, which a body that waits calls
+/// (`body::asides`): `c12_function_signs_in_aside`.
+pub(crate) fn aside(number: u32, callable: &CallablePlan) -> Ident {
+    format_ident!("{}_aside", function(number, callable))
+}
+
 /// The function callable `number`'s table entry runs, taking its values as
 /// a list.
 pub(crate) fn entry(number: u32) -> Ident {

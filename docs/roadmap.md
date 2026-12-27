@@ -119,12 +119,19 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
-- [ ] **9.2 Password hashing off the request's core:** `opus · high` Argon2
-  verification and hashing (`jadpo-value/src/crypto.rs`) run inline and hold
-  the request's core for their whole cost; move them to a blocking pool on
-  native and measure sign-in throughput and p95 under concurrent sign-ins
-  before and after. Done when a sign-in burst no longer stalls other requests
-  on the same core and the measurement is in the pull request.
+- [ ] **9.2b No database connection held while a password is hashed:**
+  `opus · high` **needs a maintainer**: whether hashing or checking a
+  password closes what an action has read, as an outside call does. An
+  action that loads a user and checks their password keeps its
+  transaction, and so its connection, while the password waits its turn.
+  A worker's pool holds 10, so past 10 sign-ins a core at once, another
+  request there that reads the database waits for one of them.
+  Recommended: yes, by the rules of area 6, "Outside calls hold no
+  transaction": the snapshot closes first, later writes check the versions
+  of the rows it loaded, and reads after the password see a new snapshot.
+  Unlike an outside call, a password after a write stays allowed, and holds
+  the transaction. Done when a read beside 256 concurrent sign-ins takes
+  about as long as beside 64.
 - [ ] **9.3 Database connections kept across requests on Workers:** `opus · xhigh`
   `host-workers` opens a PostgreSQL pool or Redis connection per request
   (`host-workers/src/lib.rs`); keep them for the isolate's life where the

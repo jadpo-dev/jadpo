@@ -998,6 +998,23 @@ pub fn standard(
         .map_err(|why| refused(cx, why, at))
 }
 
+/// [`standard`] where the body may wait, for an operation that [runs
+/// aside](Op::runs_aside): the thread is given back while the host
+/// runs it.
+pub fn aside<'a, 'p: 'a>(
+    cx: &'a mut Ctx<'p>,
+    op: Op,
+    values: &'a [Value],
+    at: u32,
+) -> LocalFuture<'a, Ran> {
+    crate::boxed(move || async move {
+        match effects::aside(cx, op, values).await {
+            Ok(value) => Ok(value),
+            Err(why) => Err(refused(cx, why, at)),
+        }
+    })
+}
+
 /// A collection operation `op` with `values` at site `at`, its inline
 /// function `each` run per item, each call counted toward the deadline's
 /// next look; a stop in it ends the operation with that stop.

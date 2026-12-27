@@ -1959,6 +1959,15 @@ deadline every 4,096 calls, the interpreter's interval in tasks: an
 one, and a function, which can't, stops with `deadline_exceeded` once it
 has passed.
 
+A function that reaches a password operation (`Op::runs_aside`), itself or
+through one it calls, is written twice: as the plain `fn` that an inline
+function, a policy and everything else that can't wait calls, and as an
+`async fn`, `c12_function_signs_in_aside`, that a body that can wait calls
+(`body::asides`). So an action gives its thread back for a password
+wherever its code keeps the call (§2.6, "Passwords off the worker's
+thread"). The interpreter needs no second form: its machine pauses there
+(`Target::Aside`) when whoever runs it can wait.
+
 What isn't compiled is refused by name: `generate` gives every
 `Refusal` (the form, `` `for` ``, `` `list.count` ``, `` `Type(value)` ``,
 and where it is written) rather than a crate that faults where a test
@@ -5280,6 +5289,20 @@ targets, with `Rc` instead of `Arc` and no other lock on the request
 path. *Rejected:*
 multi-threaded tokio with `Send` bounds switched off on wasm32, which
 doubles the async signatures and lets bugs hide on one target.
+
+**Passwords off the worker's thread** (chunk 9.2). Argon2id holds a core
+for its whole cost, so `crypto.hash_password` and `crypto.verify_password`
+don't run on the worker that asks. `effects::aside` draws a new hash's salt
+from the invocation, copies the password into work that wipes its copy when
+dropped (`crypto::PasswordWork`), and awaits `Host::aside`. The native host
+runs the work on tokio's blocking pool, at most one a core at once for the
+whole process, which bounds its memory at 19 MiB a core for the release's
+hashes; the rest wait in order without a thread. A request that runs out of
+time while its password waits gives its place up, and one already running
+finishes and keeps its place until then. An action's transaction stays open
+while it waits, as it does for any work of its own. Every other host runs
+the work where it is: a Worker's isolate has one thread. So does an inline
+function, a policy or anything else that can't wait, natively too.
 
 | Component | Does | On Workers |
 |---|---|---|
