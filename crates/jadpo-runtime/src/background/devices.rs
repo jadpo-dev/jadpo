@@ -1508,6 +1508,7 @@ impl<'p> Work<'p> {
                 step,
                 fail_safe_until,
                 bluetooth,
+                network,
             } => {
                 let kept = match self.host().database(&held.store) {
                     Some(database) => database
@@ -1531,11 +1532,13 @@ impl<'p> Work<'p> {
                 if step == "completing" {
                     self.fabric.controller.keeps(pairing, kept);
                 }
-                let line = if bluetooth {
-                    json!({ "step": step, "bluetooth": true })
-                } else {
-                    json!({ "step": step })
-                };
+                let mut line = json!({ "step": step });
+                if bluetooth {
+                    line["bluetooth"] = json!(true);
+                }
+                if let Some(network) = network {
+                    line["network"] = json!(network);
+                }
                 self.say(&pairing, &line, false);
             }
             Happening::Paired {

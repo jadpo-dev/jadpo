@@ -231,6 +231,8 @@ impl fmt::Display for Problem {
     }
 }
 
+impl core::error::Error for Problem {}
+
 /// A dataset [`read`] has checked.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Dataset<'r> {
@@ -366,16 +368,11 @@ pub fn generate(random: &dyn Fn(&mut [u8]) -> bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::hash::{BuildHasher as _, RandomState};
-
     use super::*;
 
     /// Bytes no other run has.
     fn random(bytes: &mut [u8]) -> bool {
-        for byte in bytes {
-            *byte = RandomState::new().hash_one(0) as u8;
-        }
-        true
+        getrandom::fill(bytes).is_ok()
     }
 
     fn generated() -> String {
@@ -522,7 +519,7 @@ mod tests {
 
     #[test]
     fn a_malformed_part_is_named() {
-        let malformed: [(Part, &[&[u8]]); 10] = [
+        let malformed: [(Part, &[&[u8]]); 8] = [
             (Part::ActiveTimestamp, &[&[], &[0; 7]]),
             (
                 Part::Channel,
@@ -543,13 +540,11 @@ mod tests {
             ),
             (Part::ExtendedPanId, &[&[1; 7], &[0; 8], &[0xff; 8]]),
             (Part::MeshLocalPrefix, &[&[0xfd; 7], &[0xfc; 8], &[0x20; 8]]),
-            (Part::NetworkKey, &[&[], &[1; 15]]),
             (
                 Part::NetworkName,
                 &[&[], &[b'n'; 17], &[0xc3], b"new\nline", &[b'n', 0]],
             ),
             (Part::PanId, &[&[1], &[0xff, 0xff]]),
-            (Part::Pskc, &[&[1; 15]]),
             (Part::SecurityPolicy, &[&[], &[2, 0xa0]]),
         ];
         for (part, values) in malformed {
@@ -560,6 +555,26 @@ mod tests {
                     "{value:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_key_of_another_length_is_malformed() {
+        let mut key = [0; 17];
+        assert!(random(&mut key));
+        for part in [Part::NetworkKey, Part::Pskc] {
+            assert_eq!(check_text(&with(part, &key[..16])), Ok(()));
+        }
+        for (part, length) in [
+            (Part::NetworkKey, 0),
+            (Part::NetworkKey, 15),
+            (Part::Pskc, 15),
+        ] {
+            assert_eq!(
+                check_text(&with(part, &key[..length])),
+                Err(Problem::Malformed(part)),
+                "{length}"
+            );
         }
     }
 

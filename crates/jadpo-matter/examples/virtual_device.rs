@@ -74,6 +74,7 @@
 //! ```text
 //! {"ready":true,"bluetooth":"127.0.0.1:52114",…}
 //! {"wifi":{"ssid":"…","password":"…"}}
+//! {"thread":"0e08…"}
 //! ```
 //!
 //! On an adapter it advertises once told to, so that a test can have the
@@ -86,8 +87,10 @@
 //! printing the name and password it was given, and joins whatever they
 //! are. Three flags change that:
 //!
-//! - `--needs thread` makes it a device that joins a Thread network.
-//! - `--unwelcome` has the network refuse its password.
+//! - `--needs thread` makes it a device that joins a Thread network: it
+//!   prints the dataset it was given, in hexadecimal, and is then on this
+//!   machine's network as a device behind a border router is.
+//! - `--unwelcome` has the network refuse its password, or its key.
 //! - `--leaves` drops Bluetooth as it joins, before it says that it has, as
 //!   a device whose radio does one at a time.
 //!
@@ -144,6 +147,7 @@ use rs_matter::dm::clusters::desc::{self, ClusterHandler as _};
 use rs_matter::dm::clusters::net_comm::{
     NetCtl, NetCtlError, NetworkScanInfo, NetworkType, WirelessCreds,
 };
+use rs_matter::dm::clusters::thread_diag::ThreadDiag;
 use rs_matter::dm::clusters::wifi_diag::{WifiDiag, WirelessDiag};
 use rs_matter::dm::devices::test::{DAC_PRIVKEY, TEST_DEV_ATT, TEST_DEV_DET};
 use rs_matter::dm::devices::{
@@ -153,7 +157,7 @@ use rs_matter::dm::devices::{
 };
 use rs_matter::dm::endpoints;
 use rs_matter::dm::networks::wireless::{
-    NetCtlState, NetCtlWithStatusImpl, NoopWirelessNetCtl, ThreadNetworks, WifiNetworks,
+    NetCtlState, NetCtlWithStatusImpl, ThreadNetworks, WifiNetworks,
 };
 use rs_matter::dm::networks::{NetChangeNotif, SysNetifs};
 use rs_matter::dm::{
@@ -635,7 +639,8 @@ fn run(mut args: Args) -> Result<(), Error> {
             if args.bluetooth.is_none() {
                 plug!(eth, endpoints::EthSysHandlerBuilder::new())
             } else if args.needs_thread {
-                let radio = NoopWirelessNetCtl::new(NetworkType::Thread);
+                let state = NetCtlState::new_with_mutex();
+                let radio = NetCtlWithStatusImpl::new(&state, Wireless(NetworkType::Thread));
                 plug!(
                     thread,
                     endpoints::ThreadSysHandlerBuilder::new(
@@ -646,7 +651,7 @@ fn run(mut args: Args) -> Result<(), Error> {
                 )
             } else {
                 let state = NetCtlState::new_with_mutex();
-                let radio = NetCtlWithStatusImpl::new(&state, Wireless);
+                let radio = NetCtlWithStatusImpl::new(&state, Wireless(NetworkType::Wifi));
                 plug!(
                     wifi,
                     endpoints::WifiSysHandlerBuilder::new(WifiNetworks::<1>::new(), &radio, &radio)
@@ -1099,13 +1104,13 @@ async fn joined() {
     }
 }
 
-/// The device's Wi-Fi radio: the one network it sees is whichever it is
-/// told to join.
-struct Wireless;
+/// The device's Wi-Fi or Thread radio: the one network it sees is whichever
+/// it is told to join.
+struct Wireless(NetworkType);
 
 impl NetCtl for Wireless {
     fn net_type(&self) -> NetworkType {
-        NetworkType::Wifi
+        self.0
     }
 
     fn connect_max_time_seconds(&self) -> u8 {
@@ -1120,19 +1125,23 @@ impl NetCtl for Wireless {
     }
 
     async fn connect(&self, creds: &WirelessCreds<'_>) -> Result<(), NetCtlError> {
-        let WirelessCreds::Wifi { ssid, pass } = creds else {
-            return Err(NetCtlError::Other(ErrorCode::InvalidAction.into()));
+        let given = match creds {
+            WirelessCreds::Wifi { ssid, pass } => serde_json::json!({ "wifi": {
+                "ssid": String::from_utf8_lossy(ssid),
+                "password": String::from_utf8_lossy(pass),
+            } }),
+            WirelessCreds::Thread { dataset_tlv } => {
+                let hex: String = dataset_tlv
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                serde_json::json!({ "thread": hex })
+            }
         };
         if JOINED.load(Ordering::SeqCst) {
             return Ok(());
         }
-        println!(
-            "{}",
-            serde_json::json!({ "wifi": {
-                "ssid": String::from_utf8_lossy(ssid),
-                "password": String::from_utf8_lossy(pass),
-            } })
-        );
+        println!("{given}");
         if UNWELCOME.load(Ordering::SeqCst) {
             return Err(NetCtlError::AuthFailure);
         }
@@ -1154,6 +1163,8 @@ impl WirelessDiag for Wireless {
 }
 
 impl WifiDiag for Wireless {}
+
+impl ThreadDiag for Wireless {}
 
 /// Where a device out of its box is found: `--bluetooth`.
 enum Radio {

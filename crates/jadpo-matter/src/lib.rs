@@ -18,9 +18,10 @@
 //!   from a reading of the CSA's ledger, as a release does.
 //! - [`controller`]: the controller itself (chunk MT3), which finds
 //!   devices over [`mdns`] and, out of the box, over Bluetooth, and gives
-//!   those the network [`wifi`] holds (chunk MT8).
+//!   those the network [`wifi`] (chunk MT8) or [`thread`] (chunk MT9)
+//!   holds.
 //!
-//! Every private key and the group key is held in memory that is wiped
+//! Every private key, the group key and a network's credentials are held in memory that is wiped
 //! when it is dropped, none of them is shown by `Debug`, and none appears
 //! in an error.
 
@@ -49,6 +50,7 @@ pub mod fabric;
 pub mod fuzzing;
 pub mod mdns;
 pub mod route;
+pub mod thread;
 pub mod tlv;
 pub mod trust_store;
 pub mod wifi;
@@ -62,6 +64,7 @@ pub use controller::{
 };
 pub use device::{Description, DeviceReport, EndpointReport, Network};
 pub use fabric::{Fabric, FabricError, FabricSummary, RootKey, RootKeyError, new_fabric};
+pub use thread::{ThreadDataset, ThreadDatasetError};
 pub use tlv::Tlv;
 pub use trust_store::TrustStore;
 pub use wifi::{Wifi, WifiError};

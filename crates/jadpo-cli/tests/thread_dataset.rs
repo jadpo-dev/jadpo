@@ -10,7 +10,7 @@
 //! reading of a dataset follows and named by `JADPO_TEST_OPENTHREAD`:
 //!
 //! ```text
-//! git clone --depth 1 --branch v2026.12.0 https://github.com/openthread/openthread
+//! git clone --depth 1 --branch v2026.12.0 --recurse-submodules --shallow-submodules https://github.com/openthread/openthread
 //! cd openthread && ./script/cmake-build simulation
 //! export JADPO_TEST_OPENTHREAD="$PWD/build/simulation/examples/apps/cli/ot-cli-ftd"
 //! cargo test -p jadpo-cli --test integration thread_dataset -- --ignored

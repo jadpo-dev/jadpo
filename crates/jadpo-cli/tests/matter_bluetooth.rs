@@ -1,8 +1,8 @@
 //! Pairing a Matter device out of its box (area 11, "Pairing a new
-//! device"; chunk MT8): the app's `wifi:` as `jadpo dev` starts, and the
-//! device itself over real Bluetooth, BlueZ to BlueZ.
+//! device"; chunks MT8 and MT9): the app's `wifi:` and `thread:` as `jadpo
+//! dev` starts, and the device itself over real Bluetooth, BlueZ to BlueZ.
 //!
-//! The two tests that need Bluetooth are ignored by name, not passed,
+//! The three tests that need Bluetooth are ignored by name, not passed,
 //! where they can't run: they want Linux with BlueZ running and two
 //! Bluetooth controllers, the app's `hci0` and the device's `hci1`, both
 //! on. The kernel makes such a pair with no hardware, here on Ubuntu
@@ -33,7 +33,8 @@ use jadpo_term::{ColorChoice, Environment};
 use serde_json::json;
 
 use crate::matter_devices::{
-    APP, CONFIG, Device, environment, events, holding, jadpo, of_pairing, pair, project, write,
+    APP, CONFIG, Device, environment, events, holding, jadpo, labelled, of_pairing, pair, project,
+    write,
 };
 
 /// The network the tests' app gives, which exists nowhere.
@@ -59,6 +60,38 @@ fn with_wifi(name: &str, fabric: bool) -> PathBuf {
     assert_ne!(config, CONFIG);
     write(&root, "config.jadpo", &config);
     root
+}
+
+/// The Matter project with `thread:`, a fabric made for it when `fabric`.
+fn with_thread(name: &str, fabric: bool) -> PathBuf {
+    let root = project(name, fabric);
+    let app = APP.replace(
+        "            label: \"Jadpo tests\"\n",
+        "            label: \"Jadpo tests\"\n            thread: {\n                dataset: config.thread_dataset\n            }\n",
+    );
+    assert_ne!(app, APP);
+    write(&root, "app.jadpo", &app);
+    let config = CONFIG.replace(
+        "    home_fabric: Matter.Fabric\n",
+        "    home_fabric: Matter.Fabric\n    /// The Thread network new devices join.\n    thread_dataset: Matter.ThreadDataset\n",
+    );
+    assert_ne!(config, CONFIG);
+    write(&root, "config.jadpo", &config);
+    root
+}
+
+/// A Thread network's dataset, of no network there is.
+fn dataset() -> String {
+    jadpo_std::matter::dataset::generate(&|bytes| getrandom::fill(bytes).is_ok())
+        .expect("a dataset")
+}
+
+/// Whether `shown` holds any eight bytes of `dataset`.
+fn shows(shown: &str, dataset: &str) -> bool {
+    let shown = shown.to_lowercase();
+    (0..=dataset.len().saturating_sub(16))
+        .step_by(2)
+        .any(|at| shown.contains(&dataset[at..at + 16]))
 }
 
 /// Adds `lines` to the project's `.env.local`.
@@ -151,6 +184,50 @@ fn the_wifi_settings_are_wanted_once_there_is_a_fabric() {
     assert!(said.contains("WIFI_PASSWORD"), "{said}");
 }
 
+/// A dataset that isn't one stops the start, whoever wrote it there, and
+/// what is wrong is said without it.
+#[test]
+fn a_dataset_that_isnt_one_stops_the_start_and_is_never_shown() {
+    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+        return;
+    }
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let whole = dataset();
+    let cut = &whole[..whole.len() - 2];
+    let twice = format!("{whole}{whole}");
+    for (name, value) in [("cut", cut), ("twice", &twice)] {
+        let root = with_thread(&format!("thread-{name}"), true);
+        set(&root, &format!("THREAD_DATASET=\"{value}\"\n"));
+        let said = refused(&root, &url);
+        assert!(said.contains("THREAD_DATASET"), "{said}");
+        assert!(!shows(&said, &whole), "{said}");
+    }
+}
+
+/// As the Wi-Fi settings are: not before there is a fabric, and never made
+/// up once there is one.
+#[test]
+fn the_dataset_is_wanted_once_there_is_a_fabric() {
+    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+        return;
+    }
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let without = with_thread("thread-unset", false);
+    let dev = crate::http::Dev::start_on(&without, &url);
+    let ready = dev.send("GET", "/health/ready", &[], "").json();
+    assert_eq!(
+        ready["integrations"]["home"]["fabric"], "no_fabric",
+        "{ready}"
+    );
+    drop(dev);
+
+    let fabric = with_thread("thread-unset-fabric", true);
+    let said = refused(&fabric, &url);
+    assert!(said.contains("THREAD_DATASET"), "{said}");
+}
+
 /// The Bluetooth controllers this machine has, or why the test can't run.
 fn controllers() {
     let root = Path::new("/sys/class/bluetooth");
@@ -240,6 +317,69 @@ fn a_device_out_of_its_box_pairs_over_bluetooth_and_joins_the_network() {
         for secret in [PASSWORD, &code] {
             assert!(!shown.contains(secret), "{shown}");
         }
+    }
+}
+
+/// A Thread device is given the dataset over Bluetooth, byte for byte, and
+/// is then reached where it advertises itself on the network, as one is
+/// through its border router: it answers there, and is removed there.
+#[test]
+#[ignore = "needs Linux with BlueZ and two Bluetooth controllers, as hci_vhci makes"]
+fn a_thread_device_is_given_the_dataset_and_reached_where_it_advertises() {
+    controllers();
+    let root = with_thread("bluetooth-thread", true);
+    let dataset = dataset();
+    set(&root, &format!("THREAD_DATASET=\"{dataset}\"\n"));
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let dev = holding(&root, &url);
+    let mut bulb = Device::start(
+        "plug",
+        &["--bluetooth", DEVICE_ADAPTER, "--needs", "thread"],
+    );
+    let code = bulb.manual_code();
+
+    let asked = jadpo(&root, &["matter", "pair", "--label", "Hall plug"], true);
+    let Some(Session::Matter(args)) = asked.session else {
+        panic!("a pairing session: {}{}", asked.stdout, asked.stderr);
+    };
+    let environment = environment(&root);
+    let paired = std::thread::scope(|scope| {
+        scope.spawn(|| advertise(&mut bulb));
+        jadpo_cli::matter_devices::pair_with(&args, &code, &environment)
+    });
+    assert_eq!(
+        paired.code,
+        0,
+        "{}{}\n{}",
+        paired.stdout,
+        paired.stderr,
+        dev.log()
+    );
+    for step in [
+        "Found the device over Bluetooth, discriminator ",
+        "Verified its attestation",
+        "Gave it the Thread network",
+    ] {
+        assert!(paired.stderr.contains(step), "{step}: {}", paired.stderr);
+    }
+    assert_eq!(bulb.said("thread"), json!(dataset));
+    bulb.fabrics_until(labelled, Duration::from_secs(10));
+
+    let added = events(&url, "DeviceAdded", 1, Duration::from_secs(10));
+    let device = &added[0]["device"];
+    assert_eq!(device["network"], "thread", "{device}");
+    let id = device["id"].as_str().expect("an id");
+    let shown = jadpo(&root, &["matter", "devices", "show", "Hall plug"], false);
+    assert_eq!(shown.code, 0, "{}", shown.stderr);
+    let removed = dev.send("DELETE", &format!("/devices/{id}"), &[], "");
+    assert_eq!(removed.status, 200, "{}\n{}", removed.text(), dev.log());
+    assert_eq!(removed.json()["reason"], "removed", "{}", removed.text());
+    bulb.fabrics_until(<[_]>::is_empty, Duration::from_secs(10));
+
+    for shown in [&paired.stdout, &paired.stderr, &shown.stdout, &dev.log()] {
+        assert!(!shows(shown, &dataset), "{shown}");
+        assert!(!shown.contains(&code), "{shown}");
     }
 }
 
