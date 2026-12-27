@@ -1384,7 +1384,7 @@ arrived. It deletes nothing, and lists a secret the app doesn't declare as
 `left as it is`.
 
 The Worker is `<app>-<deployable>`, as `jadpo build` names it, given to
-Wrangler as `--name`. Wrangler is the `wrangler` on `PATH`, else 4.155.0
+Wrangler as `--name`. Wrangler is the `wrangler` on `PATH`, else 4.168.0
 through `npx`.
 
 - `--set <setting>` also asks for a setting with a default that Cloudflare

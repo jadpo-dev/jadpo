@@ -20,21 +20,25 @@ function cancellable<T extends postgres.Sql | postgres.TransactionSql>(
     get(target, property, receiver) {
       if (property !== "unsafe")
         return Reflect.get(target, property, receiver) as unknown;
-      return (...args: Parameters<postgres.Sql["unsafe"]>) => {
+      return (
+        text: string,
+        parameters?: postgres.ParameterOrJSON<never>[],
+        options?: postgres.UnsafeQueryOptions,
+      ) => {
         const scope = scopes.getStore();
         scope?.check();
         // Drizzle calls unsafe() without options, which postgres-js leaves
         // unprepared. Prepare so repeated statements skip parsing on a
         // long-lived connection, as a strong baseline should; a connection
         // that lasts one request (Workers) gains nothing from it.
-        const [text, parameters, options] = args;
         const query = target.unsafe(text, parameters, {
           prepare,
           ...options,
         });
         if (scope) {
           const abort = () => {
-            query.cancel();
+            // The query's own rejection reaches its awaiters.
+            query.cancel().catch(() => {});
           };
           scope.signal.addEventListener("abort", abort, { once: true });
           // Query.cancel interrupts active PostgreSQL work. Awaiters still wait for
@@ -52,13 +56,15 @@ function cancellable<T extends postgres.Sql | postgres.TransactionSql>(
 }
 // postgres-js treats URL query keys as startup parameters and does not consume
 // libpq's explicit Unix-socket host. Map that already-valid URL form to its
-// driver option, removing only the consumed key; pool/security settings stay here.
+// driver options, removing only the consumed key; pool/security settings stay
+// here. With a host option the driver ignores the URL's port, so it goes too.
 function postgresConnection(url: string) {
   const parsed = new URL(url);
   const host = parsed.searchParams.get("host");
-  const options: { host?: string } = {};
+  const options: { host?: string; port?: number } = {};
   if (host?.startsWith("/")) {
     options.host = host;
+    if (parsed.port) options.port = Number(parsed.port);
     parsed.searchParams.delete("host");
     return { url: parsed.toString(), options };
   }
