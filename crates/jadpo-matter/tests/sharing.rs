@@ -55,6 +55,7 @@ fn code(text: &str) -> Code {
 }
 
 /// Switches `node_id`'s plug to `on` and reads it back.
+#[track_caller]
 fn switches(controller: &Controller, node_id: i64, on: bool) {
     let command = Asking::Invoke {
         endpoint: 1,
