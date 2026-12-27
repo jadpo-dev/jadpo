@@ -143,7 +143,7 @@ impl MatterFabric {
             simulates: AtomicBool::new(false),
             handle: Mutex::new(None),
             radio: Mutex::new(None),
-            mesh: Mesh::default(),
+            mesh: Default::default(),
             heard: async_channel::bounded(RADIO_WAITING),
             stopping: AtomicBool::new(false),
             asked: async_channel::bounded(REQUESTS_WAITING),
