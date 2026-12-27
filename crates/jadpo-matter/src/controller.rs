@@ -2408,7 +2408,15 @@ impl<C: Crypto> Node<'_, C> {
         ));
         let exchange = match select(&mut opening, Timer::after(embassy(left()))).await {
             Either::First(Ok(exchange)) => exchange,
-            Either::First(Err(_)) | Either::Second(()) => return Answered::Unreachable,
+            Either::First(Err(error)) => {
+                log::info!(
+                    "matter: node {:016X} couldn't be reached: rs-matter error {}",
+                    ask.node_id,
+                    error.code() as u32
+                );
+                return Answered::Unreachable;
+            }
+            Either::Second(()) => return Answered::Unreachable,
         };
         if left().is_zero() {
             return Answered::Unreachable;

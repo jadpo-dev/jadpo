@@ -51,16 +51,17 @@ properties are in `fuzz/src/`:
 | `parse` | Any text, as a file, a snippet and a template | The parser's guarantees (compiler/runtime §2.2): no panic, no lost text, one error a line with its edits inside the text, clean edits converging; what parses cleanly formats without `format.unsafe` |
 | `check` | A loose file, or a project's files each headed `//// <path>` | Loaded by the loader's rules, checked, and planned for the interpreter when it checks: no panic |
 | `request` | An application byte, then a request as text: `METHOD TARGET`, header lines, a blank line, the body | Only what hyper could hand over, made as the native host makes it, answered by a teaching example with routes or webhooks served by the interpreter, then read by the input reader of the route its path finds: no panic |
-| `matter` | A byte for what is read, then a Matter device's messages, each its length in two bytes and its bytes | Read as the controller reads a report, an answer to a command, a write or a read, or one value, then kept as the runtime keeps a report, or read as an advertisement and what a device nearby says over Bluetooth, as a pasted Thread dataset, as what answers the search for border routers, or as a border router's side of a session: no panic; values nest 16 deep at most and read back as they were written; no more clusters, attributes, endpoints or text than are kept, and none twice; the same report again changes nothing; what is kept is what a store takes, reads back as it was, and always makes an event the app's subscribers can read; a dataset that reads is what was pasted, byte for byte, within its bounds and each part once; a session opens once at most, gives nothing before it does, and stops for a reason in Jadpo's own words; no more border routers, addresses or names than are kept, no name with a control character |
+| `matter` | A byte for what is read, then a Matter device's messages, each its length in two bytes and its bytes | Read as the controller reads a report, an answer to a command, a write or a read, or one value, then kept as the runtime keeps a report, or read as an advertisement and what a device nearby says over Bluetooth, as an answer to where a device is, as a pasted Thread dataset, as what answers the search for border routers, or as a border router's side of a session: no panic; values nest 16 deep at most and read back as they were written; no more clusters, attributes, endpoints or text than are kept, and none twice; the same report again changes nothing; what is kept is what a store takes, reads back as it was, and always makes an event the app's subscribers can read; a dataset that reads is what was pasted, byte for byte, within its bounds and each part once; a session opens once at most, gives nothing before it does, and stops for a reason in Jadpo's own words; no more border routers, addresses or names than are kept, no name with a control character; an answer to where a device is gives a port and a bounded number of addresses |
 
 The seeds are the teaching examples, the golden todo, the parser's broken
 files, the error pages' `jadpo` blocks, and a request for each route of
 each served example, its placeholders and input made from their types; for
 `matter`, each cluster's attributes as a device starts with them, reported
 and read, what a device says it is, answers to a command and a write, a
-new device's advertisement with what it says over Bluetooth, a Thread
-dataset, answers to the search for border routers, and a border router's
-side of a whole session, whose keys are the same on every run.
+new device's advertisement with what it says over Bluetooth, an answer to
+where a device is, a Thread dataset, answers to the search for border
+routers, and a border router's side of a whole session, whose keys are the
+same on every run.
 With no sanitizer (the code forbids `unsafe`), cargo-fuzz runs on the
 pinned stable toolchain:
 

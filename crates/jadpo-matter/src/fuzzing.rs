@@ -37,6 +37,10 @@ pub fn report(
     })
 }
 
+/// Where a device is, by an answer to an mDNS question, as a Mac's
+/// controller asks one, and the most it takes of one.
+pub use crate::mdns::answer::{ADDRESSES, Answer, TEXTS};
+
 /// How a command went, by the messages that answer it.
 pub fn invoked(pieces: &[&[u8]]) -> Answered {
     let mut invoked = answers::Invoked::default();

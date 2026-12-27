@@ -3,13 +3,19 @@
 //! loopback and those a container engine or VPN made.
 //!
 //! - **On a Mac** it is the system's own responder, Bonjour, which holds
-//!   port 5353 ([`bonjour`]). Bonjour browses every interface; with
-//!   `interface:` an address on another is left out.
+//!   port 5353 ([`bonjour`]), and beside it a question of Jadpo's own
+//!   (`asking`), since a device that is gone, which Bonjour still lists,
+//!   holds up the ones after it. The question goes out on the interfaces
+//!   above alone. Bonjour browses every interface; with `interface:` an
+//!   address on another is left out when a device is paired.
 //! - **On Linux** it is rs-matter's own responder and querier, on port
 //!   5353 beside any other mDNS on the machine: one on each interface,
 //!   with a socket of its own, so an address that means something only
 //!   there keeps its interface ([`Mdns::run`], chunk MT8).
 
+pub(crate) mod answer;
+#[cfg(target_os = "macos")]
+mod asking;
 #[cfg(target_os = "macos")]
 pub mod bonjour;
 
@@ -191,7 +197,7 @@ impl Mdns {
 
     #[cfg(target_os = "macos")]
     pub async fn run<C: Crypto>(&self, matter: &Matter<'_>, _crypto: C) -> Result<(), Error> {
-        bonjour::run(matter).await
+        bonjour::run(matter, self.only.as_ref().map(|only| only.name.as_str())).await
     }
 
     /// rs-matter's mDNS on each interface, each question asked on all of

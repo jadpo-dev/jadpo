@@ -1324,7 +1324,7 @@ async fn run_mdns<C: Crypto>(
     _crypto: C,
     _discriminator: u16,
 ) -> Result<(), Error> {
-    jadpo_matter::mdns::bonjour::run(matter).await
+    jadpo_matter::mdns::bonjour::run(matter, None).await
 }
 
 #[cfg(not(target_os = "macos"))]
