@@ -47,6 +47,7 @@ pub mod generated;
 pub mod host;
 mod json;
 pub mod kept_trace;
+pub mod leftovers;
 mod live;
 pub mod local_d1;
 mod outcome;

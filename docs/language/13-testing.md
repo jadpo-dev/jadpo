@@ -3156,6 +3156,10 @@ it for each test (`CREATE DATABASE … TEMPLATE`). A copy takes tens of
 milliseconds, and lets tests run in parallel. Copies are prepared in the
 background while tests run.
 
+On a server `JADPO_TEST_DATABASE_URL` names, a run leaves the template and
+its emptied copies, so the next run starts sooner. A later `jadpo test`
+drops them, in the background, once they have gone a day unused.
+
 ### Real commits
 
 Each test's actions commit for real. So work that runs after a commit,
@@ -3168,6 +3172,8 @@ as in production.
 in the report: `trace  jadpo trace t-7f3a9c1e` shows exactly what the test
 did, as `jadpo trace` shows a request `jadpo dev` answered
 ([The request timeline](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)).
+The database stays on the server `JADPO_TEST_DATABASE_URL` names, until a
+`jadpo test` more than a week later drops it.
 The newest 500 traces are kept, in `build/test/traces/`. A test that fails
 when it runs again with a crash at a step boundary keeps the trace of the
 run that crashed, and `jadpo trace` shows the crash under the test's line.
