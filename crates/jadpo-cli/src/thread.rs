@@ -323,14 +323,16 @@ pub fn serve(args: &FetchArgs, env: &Environment) -> u8 {
     let _ = err.write_all(status(&err_style, format!("Found {}", router.name)).as_bytes());
 
     let paint = |token: Token, text: &str| token.painted(text, &err_style);
-    let _ = write!(
-        err,
-        "{} One-time code {}  ",
-        paint(Token::Accent, "?"),
-        paint(Token::Muted, "hidden")
-    );
-    let _ = err.flush();
-    let typed = crate::config::read_value(true).map(Zeroizing::new);
+    let typed = crate::config::read_value(true, || {
+        let _ = write!(
+            err,
+            "{} One-time code {}  ",
+            paint(Token::Accent, "?"),
+            paint(Token::Muted, "hidden")
+        );
+        let _ = err.flush();
+    })
+    .map(Zeroizing::new);
     let _ = writeln!(err);
     let typed = match typed {
         Ok(typed) => typed,

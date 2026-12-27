@@ -163,8 +163,9 @@ def fetch(jadpo: str, project: Path, router: Router, code: str, *flags: str) -> 
             shown += re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', more.decode(errors='replace'))
         elif process.poll() is not None:
             break
-        elif not typed and re.search(r'\? One-time code hidden\s*$', shown):
-            # The prompt is there and quiet, so its echo is off.
+        if not typed and re.search(r'\? One-time code hidden\s*$', shown):
+            # At once, as a paste would be: by the time it is asked for,
+            # what is typed must not show.
             typed = True
             os.write(ours, f'{code}\n'.encode())
     else:
