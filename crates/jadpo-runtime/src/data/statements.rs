@@ -40,6 +40,7 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "commands::LOG_OUTCOME",
             crate::commands::LOG_OUTCOME.to_string(),
         ),
+        ("commands::OVERDUE", crate::commands::OVERDUE.to_string()),
         ("commands::DEVICE", crate::commands::DEVICE.to_string()),
         ("commands::SWEEP", crate::commands::SWEEP.to_string()),
         ("devices::START", crate::devices::START.to_string()),
@@ -63,6 +64,10 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         (
             "devices::UNFINISHED",
             crate::devices::UNFINISHED.to_string(),
+        ),
+        (
+            "devices::INTERRUPTED_REMOVALS",
+            crate::devices::INTERRUPTED_REMOVALS.to_string(),
         ),
         ("devices::DEVICE", crate::devices::DEVICE.to_string()),
         ("devices::DEVICES", crate::devices::DEVICES.to_string()),

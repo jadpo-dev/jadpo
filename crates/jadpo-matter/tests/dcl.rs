@@ -2,8 +2,8 @@
 //! "The trust store"; chunk MT2), offline, as the release step's second
 //! half does: a revocation list is kept only when its signer chains to an
 //! authority the ledger approves and its signature verifies, what can't be
-//! read is named with why, and a revocation read before is kept while its
-//! list can't be read.
+//! read is named with why, and a revocation read before is kept whatever
+//! the lists read now say.
 
 use base64ct::{Base64, Encoding as _};
 use jadpo_matter::dcl::{DclRead, Half, Point, make};
@@ -111,6 +111,40 @@ fn a_revocation_read_before_is_kept_while_its_list_cant_be_read() {
     // Without the previous store there is nothing to keep.
     let made = make(&read(None, Some("timed out")), Half::Test, None).unwrap();
     assert_eq!(serials(&made.file), Vec::<String>::new());
+}
+
+/// Whoever serves a list can serve an older one, whose signature still
+/// verifies, and so bring a revoked certificate back.
+#[test]
+fn a_revocation_stays_one_when_an_older_list_is_served() {
+    let mut before = make(&read(Some(CRL), None), Half::Test, None).unwrap().file;
+    before.revoked[0].serials.push("7B".to_string());
+    let made = make(&read(Some(CRL), None), Half::Test, Some(&before)).unwrap();
+    let mut kept = REVOKED.map(str::to_string).to_vec();
+    kept.push("7B".to_string());
+    kept.sort();
+    let mut now = serials(&made.file);
+    now.sort();
+    assert_eq!(now, kept);
+    assert_eq!(made.file.unread, []);
+}
+
+/// What an out-of-date list revokes is still revoked, and the store says
+/// that later revocations may be missing.
+#[test]
+fn a_list_past_its_replacement_is_kept_and_named() {
+    let mut reading = read(Some(CRL), None);
+    reading.read_at = "2125-01-01T00:00:00Z".to_string();
+    let made = make(&reading, Half::Test, None).unwrap();
+    assert_eq!(serials(&made.file), REVOKED);
+    assert_eq!(made.file.unread.len(), 1);
+    assert!(
+        made.file.unread[0]
+            .why
+            .starts_with("its list is out of date"),
+        "{}",
+        made.file.unread[0].why
+    );
 }
 
 #[test]

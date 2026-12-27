@@ -3,10 +3,13 @@
 //! loopback and those a container engine or VPN made.
 //!
 //! - **On a Mac** it is the system's own responder, Bonjour, which holds
-//!   port 5353 (rs-matter's `astro-dnssd`). Bonjour browses every
-//!   interface; with `interface:` an address on another is left out.
+//!   port 5353 ([`bonjour`]). Bonjour browses every interface; with
+//!   `interface:` an address on another is left out.
 //! - **On Linux** it is rs-matter's own responder and querier on one
 //!   interface, on port 5353 beside any other mDNS on the machine.
+
+#[cfg(target_os = "macos")]
+pub mod bonjour;
 
 use rs_matter::Matter;
 use rs_matter::crypto::Crypto;
@@ -161,9 +164,7 @@ impl Mdns {
 
     #[cfg(target_os = "macos")]
     pub async fn run<C: Crypto>(&self, matter: &Matter<'_>, _crypto: C) -> Result<(), Error> {
-        rs_matter::transport::network::mdns::astro::AstroMdns::new()
-            .run(matter)
-            .await
+        bonjour::run(matter).await
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -249,6 +250,11 @@ pub async fn respond<C: Crypto>(
             crypto,
         )
         .await
+}
+
+#[cfg(target_os = "macos")]
+fn embassy(duration: std::time::Duration) -> embassy_time::Duration {
+    embassy_time::Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]

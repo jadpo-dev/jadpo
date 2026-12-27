@@ -47,11 +47,11 @@ if-addrs.workspace = true
 log.workspace = true
 
 # On a Mac devices are found through the system's own mDNS responder,
-# Bonjour (rs-matter's `astro-dnssd`, over the dns_sd API in libSystem),
-# which holds port 5353; on Linux rs-matter's own mDNS runs beside any
-# other on the port.
+# Bonjour (`astro-dnssd`, over the dns_sd API in libSystem), which holds
+# port 5353; on Linux rs-matter's own mDNS runs beside any other on the
+# port.
 [target.'cfg(target_os = "macos")'.dependencies]
-rs-matter = { workspace = true, features = ["astro-dnssd"] }
+astro-dnssd.workspace = true
 
 [dev-dependencies]
 # The controller's tests read each virtual device's pairing code as the

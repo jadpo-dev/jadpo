@@ -86,6 +86,11 @@ impl Device {
         }
     }
 
+    /// Whether it still runs: one that failed has stopped.
+    pub(crate) fn running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
     /// Sends it `command` on stdin and waits for the line saying it took
     /// it, the one with `answer` in it.
     pub(crate) fn tell(&mut self, command: &str, answer: &str) -> Value {
@@ -240,7 +245,7 @@ pub(crate) fn controller(test_devices: bool) -> Controller {
     .expect("the controller starts")
 }
 
-fn request(node_id: u64, code: Code) -> PairRequest {
+pub(crate) fn request(node_id: u64, code: Code) -> PairRequest {
     let mut pairing = [0u8; 16];
     getrandom::fill(&mut pairing).expect("randomness");
     PairRequest {
@@ -250,22 +255,26 @@ fn request(node_id: u64, code: Code) -> PairRequest {
     }
 }
 
-/// Every happening up to the pairing's end, or panics after `within`.
-fn ended(controller: &Controller, within: Duration) -> (Vec<Step>, Happening) {
+/// Every happening up to the pairing's end, or panics after `within`. As
+/// the runtime does, it says that the pairing is kept before it completes.
+pub(crate) fn ended(controller: &Controller, within: Duration) -> (Vec<Step>, Happening) {
     let happenings = controller.happenings();
     let mut steps = Vec::new();
     let deadline = Instant::now() + within;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        let next = futures_lite::future::block_on(futures_lite::future::or(
-            async { happenings.recv().await.ok() },
-            async {
+        let next =
+            futures_lite::future::block_on(futures_lite::future::or(happenings.recv(), async {
                 async_io::Timer::after(left).await;
                 None
-            },
-        ));
+            }));
         match next {
-            Some(Happening::Step { step, .. }) => steps.push(step),
+            Some(Happening::Step { step, pairing, .. }) => {
+                steps.push(step);
+                if step == Step::Completing {
+                    controller.handle().keeps(pairing, true);
+                }
+            }
             Some(other) => return (steps, other),
             None => panic!("the pairing didn't end within {within:?}; steps {steps:?}"),
         }
@@ -520,14 +529,14 @@ fn a_controller_stopped_mid_pairing_leaves_the_device_without_its_certificate() 
     // The steps it reported before it stopped, then how it ended.
     let failed = loop {
         match happenings.try_recv() {
-            Ok(Happening::Step { .. }) => {}
+            Some(Happening::Step { .. }) => {}
             other => break other,
         }
     };
     assert!(
         matches!(
             failed,
-            Ok(Happening::Failed {
+            Some(Happening::Failed {
                 refusal: Refusal::Interrupted,
                 holds: false,
                 ..

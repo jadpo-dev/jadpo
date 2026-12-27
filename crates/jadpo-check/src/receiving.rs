@@ -647,7 +647,7 @@ impl Reader<'_, '_> {
                 }
                 "events" => {
                     listed = true;
-                    events = self.events(&member);
+                    events = self.events(&member, false);
                 }
                 other => {
                     ok = false;
@@ -799,7 +799,13 @@ impl Reader<'_, '_> {
     }
 
     /// `events: [...]`: each an event, with where it is written.
-    fn events(&mut self, member: &ast::Member) -> Option<Vec<(QueueEventModel, Span)>> {
+    /// `from_matter` for a Matter connection's, which Jadpo makes itself
+    /// rather than reading them from a message.
+    fn events(
+        &mut self,
+        member: &ast::Member,
+        from_matter: bool,
+    ) -> Option<Vec<(QueueEventModel, Span)>> {
         let Some(Expr::ListExpr(list)) = member.value() else {
             self.invalid(
                 self.span(member),
@@ -882,6 +888,19 @@ impl Reader<'_, '_> {
                 self.out.push(crate::types::decl::contents_taken(
                     &format!("`{}`", tree::written(expr.syntax())),
                     &held,
+                    at,
+                ));
+                continue;
+            }
+            // Only Jadpo makes a `Matter.Endpoint`: a Matter connection's own
+            // events carry them, and no message does (area 11, "Devices and
+            // endpoints").
+            if !from_matter && crate::types::decl::holds_endpoint(self.lookup, &ty, &mut Vec::new())
+            {
+                ok = false;
+                self.out.push(crate::types::decl::endpoint_taken(
+                    &format!("`{}`", tree::written(expr.syntax())),
+                    "a message",
                     at,
                 ));
                 continue;

@@ -23,8 +23,9 @@ jadpo-matter = { workspace = true, optional = true }
 # The controller's pairings and operators' requests, read by the worker
 # holding the fabric (chunk MT3); the controller's own channels.
 async-channel = { workspace = true, optional = true }
-# Wipes the request line that carried a pairing code once it is read.
-zeroize = { workspace = true, optional = true }
+# Wipes the request line that carried a pairing code once it is sent or
+# read.
+zeroize.workspace = true
 # Every driver a native deployable may reach; Redis since chunk Q8, Kafka
 # since chunk L2g.
 jadpo-drivers = { workspace = true, features = ["postgres", "package", "smtp", "redis", "d1", "kafka", "websocket", "mqtt"] }
@@ -52,9 +53,10 @@ tokio-rustls.workspace = true
 webpki-roots.workspace = true
 
 # The disk driver's calls relative to a store's root, never following a
-# link, and its free space (chunk B2).
+# link, and its free space (chunk B2); and `process`, whose user this
+# process runs as, which a control socket's folder must belong to.
 [target.'cfg(unix)'.dependencies]
-rustix.workspace = true
+rustix = { workspace = true, features = ["process"] }
 
 [[test]]
 name = "integration"
@@ -77,7 +79,7 @@ testing = ["jadpo-runtime/testing"]
 # `jadpo build` writes its manifest (jadpo-codegen's `deployable`), and
 # into `jadpo` itself. Without it, a plan holding a Matter connection
 # stops the start (src/matter_absent.rs).
-matter = ["dep:jadpo-matter", "dep:async-channel", "dep:zeroize"]
+matter = ["dep:jadpo-matter", "dep:async-channel"]
 # A test's server on this machine standing in for AWS's SNS host
 # (`fetch::Outward::reaching`, chunk 7.7b): never built outside a test.
 test-outbound = []

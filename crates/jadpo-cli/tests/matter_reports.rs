@@ -250,13 +250,17 @@ impl Another {
         let paired = another.runtime.block_on(async {
             loop {
                 match happenings.recv().await {
-                    Ok(jadpo_matter::Happening::Step { .. }) => {}
+                    Some(jadpo_matter::Happening::Step { step, .. }) => {
+                        if step == jadpo_matter::Step::Completing {
+                            another.controller.handle().keeps(pairing, true);
+                        }
+                    }
                     other => return other,
                 }
             }
         });
         assert!(
-            matches!(paired, Ok(jadpo_matter::Happening::Paired { .. })),
+            matches!(paired, Some(jadpo_matter::Happening::Paired { .. })),
             "{paired:?}"
         );
         another

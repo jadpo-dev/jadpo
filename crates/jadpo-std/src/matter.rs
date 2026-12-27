@@ -193,6 +193,10 @@ pub fn interface_ok(name: &str) -> bool {
 /// stopping, a standby holds it.
 pub const LOCK_CHECK_MS: u64 = 5_000;
 
+/// How long the holder waits for that check's answer: without one the
+/// lock counts as lost, and the server stops running the fabric.
+pub const LOCK_ANSWER_MS: u64 = 5_000;
+
 /// The identity of the lock in the events store whose holder holds the
 /// fabric of connection `connection`: the first eight bytes of a hash of
 /// its name, as PostgreSQL's `pg_try_advisory_lock` takes a key.
@@ -332,10 +336,12 @@ pub struct ClusterCall {
     /// A command's fields given, by name, in the order their arguments
     /// follow the endpoint; a write's one value follows it unnamed.
     pub given: Vec<String>,
-    /// The entity whose record the endpoint was read from, when it was:
-    /// a command to it is an update of that record (area 9, "Commands to
-    /// a Matter device"), checked before it is sent. Its record is the
-    /// call's last argument.
+    /// The entity whose record the endpoint was read from, when the checker
+    /// can follow it back to one: a command to it is an update of that
+    /// record (area 9, "Commands to a Matter device"), checked before
+    /// anything about the device is. Its record is the call's last
+    /// argument. With none, only the action's own line under `actions:`
+    /// lets anyone send it, which the checker asks of every way in.
     pub subject: Option<String>,
     /// The conditions the call's `attempt` maps, by their words; one it
     /// doesn't is a fault when it comes, never passed on.
@@ -426,7 +432,8 @@ pub struct MatterCall {
     /// The statement that says whether the caller may update the record
     /// the endpoint was read from, with the store it runs in: the
     /// record's `update:` grants, or the action's line under `actions:`
-    /// (area 9). `None` for an endpoint read from no record.
+    /// (area 9). `None` for an endpoint read from no record; for one read
+    /// from a record, a call without it is refused.
     pub gate: Option<(String, crate::policy::Gated)>,
 }
 
@@ -435,6 +442,16 @@ pub struct MatterCall {
 /// call waits, and how often").
 pub const TIMEOUT_MS: u64 = 5_000;
 pub const TIMEOUT_MAX_MS: u64 = 30_000;
+
+/// How long after a command was sent its entry in the log may still say
+/// `sending`: past it, whatever sent it has gone, and the server holding
+/// the fabric writes `outcome_unknown` in its place.
+pub const SENDING_MAX_MS: u64 = 2 * TIMEOUT_MAX_MS;
+
+/// How long after a device was marked `removing` whatever asked for it may
+/// still be telling it: past it, the server holding the fabric finishes the
+/// removal, or puts the device back when it doesn't answer.
+pub const REMOVING_MAX_MS: u64 = 120_000;
 
 /// How many commands and writes each device takes in `RATE_WITHIN_MS`
 /// when `rate_limit:` doesn't say.

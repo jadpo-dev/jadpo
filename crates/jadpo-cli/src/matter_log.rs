@@ -23,18 +23,22 @@
 //!   sending` for one still out, and `✗` with the device's status or the
 //!   failure for the rest. The footer is `✓ 3 commands  Desk lamp · since
 //!   24 h ago`, the device's label with `--device` and `by <who>` with
-//!   `--by`; with none, `✓ No commands  since 24 h ago`. The action and
+//!   `--by`; with none, `✓ No commands  since 24 h ago`. The app answers
+//!   with the newest 1,000, so a footer for more says `the newest of more`.
+//!   The action and
 //!   command columns cut with `…`; `--json` has each whole.
-//! - `--follow` prints the table, then each entry as it is written, one
-//!   line in the table's columns and append-only, until it is stopped
-//!   (*assumption*: entries are read again each second). With `--json`,
-//!   one entry a line.
+//! - `--follow` prints the table, then each entry once it has ended, one
+//!   line in the table's columns and append-only, until it is stopped: an
+//!   entry still `sending` waits for its outcome, since a line once printed
+//!   never changes (*assumption*: entries are read again each second). With
+//!   `--json`, one entry a line.
 //! - `simulate <device type>` adds the device and says so: `✓ simulated
 //!   Desk plug · 4c1e77a0 · on_off_plug_in_unit`, then the hint `→ jadpo
 //!   matter devices show 4c1e77a0  shows its endpoints and clusters`. A
 //!   device type Jadpo doesn't know is `cli.matter_arguments`, naming the
 //!   nearest. It takes `--label` and no `--deployable`.
 
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::time::{Duration, SystemTime};
 
@@ -116,10 +120,12 @@ pub fn log(call: &Call) -> Reply {
     match answer(&app, "log", &query.request(since)) {
         Ok(answer) => {
             let entries = answer["entries"].as_array().cloned().unwrap_or_default();
+            let more = answer["more"] == true;
             let data = crate::telemetry::to_json(&json!({
                 "entries": entries.iter().map(shown_entry).collect::<Vec<_>>(),
+                "more": more,
             }));
-            Reply::screen(log_screen(&entries, &query, now), data)
+            Reply::screen(log_screen(&entries, more, &query, now), data)
         }
         Err(problem) => Reply::failed(*problem),
     }
@@ -185,8 +191,9 @@ fn shown_entry(entry: &Value) -> Value {
     Value::Object(shown)
 }
 
-/// The log's table of `entries`, as `jadpo matter log` prints it at `now`.
-pub fn log_screen(entries: &[Value], query: &Query, now: i64) -> Screen {
+/// The log's table of `entries`, as `jadpo matter log` prints it at `now`,
+/// `more` when there are older ones the app left out.
+pub fn log_screen(entries: &[Value], more: bool, query: &Query, now: i64) -> Screen {
     if entries.is_empty() {
         return Screen::new().with(Block::summary(
             Outcome::Success,
@@ -198,10 +205,14 @@ pub fn log_screen(entries: &[Value], query: &Query, now: i64) -> Screen {
     for entry in entries {
         table = table.row(entry_cells(entry, now));
     }
+    let mut facts = query.facts(entries);
+    if more {
+        facts.insert(0, Fact::plain("the newest of more"));
+    }
     Screen::new().with(Block::Table(table)).with(Block::summary(
         Outcome::Success,
         crate::package::plural(entries.len(), "command", "commands"),
-        query.facts(entries),
+        facts,
     ))
 }
 
@@ -267,30 +278,72 @@ fn outcome_cell(outcome: &str) -> Cell {
     }
 }
 
-/// `jadpo matter log --follow`: the entries since `--since`, then each as
-/// it is written, until the command is stopped.
+/// How far back of the newest entry printed each read of the log reaches:
+/// an entry is written before it is sent and ended up to a minute after,
+/// by the clock of the server that sent it.
+const REACH_MS: i64 = 120_000;
+
+/// What `--follow` has printed: each entry once, when it has ended.
+#[derive(Debug, Default)]
+struct Followed {
+    /// The entries printed that a read may give again: their ids, and when
+    /// each was sent.
+    printed: BTreeMap<String, i64>,
+    newest: Option<i64>,
+}
+
+impl Followed {
+    /// From when the next read looks, `asked` at the earliest.
+    fn since(&self, asked: i64) -> i64 {
+        self.newest
+            .map_or(asked, |newest| asked.max(newest.saturating_sub(REACH_MS)))
+    }
+
+    /// Those of `entries`, newest first as the app gives them, not printed
+    /// before that have ended, oldest first.
+    fn fresh(&mut self, entries: &[Value], asked: i64) -> Vec<Value> {
+        let mut fresh = Vec::new();
+        for entry in entries.iter().rev() {
+            if entry["outcome"] == "sending" {
+                continue;
+            }
+            let id = entry["id"].as_str().unwrap_or_default().to_string();
+            let sent = entry["sent_at"]
+                .as_str()
+                .and_then(jadpo_std::instant_millis)
+                .unwrap_or_default();
+            if self.printed.insert(id, sent).is_none() {
+                self.newest = self.newest.max(Some(sent));
+                fresh.push(entry.clone());
+            }
+        }
+        let since = self.since(asked);
+        self.printed.retain(|_, sent| *sent >= since);
+        fresh
+    }
+}
+
+/// `jadpo matter log --follow`: the entries since `--since`, then each
+/// once it has ended, until the command is stopped.
 pub fn follow(args: &MatterArgs, query: &Query, env: &Environment) -> u8 {
     let style = Style::detect(env, args.json, args.choice, Stream::Stdout);
+    let err_style = Style::detect(env, false, args.choice, Stream::Stderr);
     let mut out = std::io::stdout();
-    let mut seen: Vec<Value> = Vec::new();
-    let mut since = query.since;
+    let mut followed = Followed::default();
     let mut first = true;
     loop {
-        let entries = match answer(&args.app, "log", &query.request(since)) {
-            Ok(answer) => answer["entries"].as_array().cloned().unwrap_or_default(),
+        let request = query.request(followed.since(query.since));
+        let answer = match answer(&args.app, "log", &request) {
+            Ok(answer) => answer,
             Err(problem) => {
                 let screen = Screen::new().with(Block::diagnostic(&problem, &()));
-                let err_style = Style::detect(env, false, args.choice, Stream::Stderr);
                 let _ = std::io::stderr().write_all(screen.render(&err_style).as_bytes());
                 return 1;
             }
         };
-        // Oldest first, each once.
-        let fresh: Vec<Value> = entries
-            .into_iter()
-            .rev()
-            .filter(|entry| !seen.contains(entry))
-            .collect();
+        let entries = answer["entries"].as_array().cloned().unwrap_or_default();
+        let more = answer["more"] == true;
+        let fresh = followed.fresh(&entries, query.since);
         let now = now_ms();
         if args.json {
             for entry in &fresh {
@@ -299,7 +352,8 @@ pub fn follow(args: &MatterArgs, query: &Query, env: &Environment) -> u8 {
         } else if first {
             let mut newest = fresh.clone();
             newest.reverse();
-            let _ = out.write_all(log_screen(&newest, query, now).render(&style).as_bytes());
+            let screen = log_screen(&newest, more, query, now);
+            let _ = out.write_all(screen.render(&style).as_bytes());
         } else if !fresh.is_empty() {
             let mut table = log_table();
             for entry in &fresh {
@@ -312,26 +366,14 @@ pub fn follow(args: &MatterArgs, query: &Query, env: &Environment) -> u8 {
             }
         }
         let _ = out.flush();
-        first = false;
-        if let Some(newest) = fresh
-            .iter()
-            .filter_map(|entry| {
-                entry["sent_at"]
-                    .as_str()
-                    .and_then(jadpo_std::instant_millis)
-            })
-            .max()
-        {
-            since = since.max(newest);
+        // Commands come faster than they are read: some were never seen.
+        if more && !first && fresh.len() == entries.len() {
+            let screen = Screen::new().with(Block::Alerts(vec![
+                "More commands than one read gives: some aren't shown. `--device` or `--by` follows fewer".to_string(),
+            ]));
+            let _ = std::io::stderr().write_all(screen.render(&err_style).as_bytes());
         }
-        seen.extend(fresh);
-        // What a second's entries might repeat.
-        seen.retain(|entry| {
-            entry["sent_at"]
-                .as_str()
-                .and_then(jadpo_std::instant_millis)
-                .is_some_and(|at| at >= since)
-        });
+        first = false;
         std::thread::sleep(Duration::from_secs(1));
     }
 }
@@ -410,4 +452,66 @@ fn now_ms() -> i64 {
         .map_or(0, |since| {
             i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: u32, sent: i64, outcome: &str) -> Value {
+        json!({
+            "id": id.to_string(),
+            "sent_at": jadpo_std::format_instant(sent),
+            "outcome": outcome,
+        })
+    }
+
+    fn ids(entries: &[Value]) -> Vec<&str> {
+        entries
+            .iter()
+            .filter_map(|entry| entry["id"].as_str())
+            .collect()
+    }
+
+    /// An entry is printed when it ends, and one a slower server wrote
+    /// late with an earlier time is printed too.
+    #[test]
+    fn following_prints_each_command_once_with_how_it_ended() {
+        let at = 1_798_340_400_000;
+        let mut followed = Followed::default();
+        assert_eq!(followed.since(at), at);
+        let first = [
+            entry(2, at + 2_000, "sending"),
+            entry(1, at + 1_000, "done"),
+        ];
+        assert_eq!(ids(&followed.fresh(&first, at)), ["1"]);
+        // Nothing before what was asked for is.
+        assert_eq!(followed.since(at), at);
+        let second = [
+            entry(4, at + 200_000, "done"),
+            entry(3, at + 1_500, "unreachable"),
+            entry(2, at + 2_000, "outcome_unknown"),
+            entry(1, at + 1_000, "done"),
+        ];
+        assert_eq!(ids(&followed.fresh(&second, at)), ["2", "3", "4"]);
+        assert_eq!(followed.since(at), at + 200_000 - REACH_MS);
+        assert!(followed.fresh(&second[..1], at).is_empty());
+        assert_eq!(followed.printed.len(), 1, "what can't come again is let go");
+    }
+
+    #[test]
+    fn a_log_cut_at_its_newest_says_so() {
+        let query = Query {
+            since: 0,
+            written_since: None,
+            device: None,
+            by: None,
+        };
+        let entries = [entry(1, 1_000, "done")];
+        let style = jadpo_term::Style::new(jadpo_term::Mode::Plain);
+        let whole = log_screen(&entries, false, &query, 1_000).render(&style);
+        assert!(!whole.contains("the newest of more"), "{whole}");
+        let cut = log_screen(&entries, true, &query, 1_000).render(&style);
+        assert!(cut.contains("the newest of more"), "{cut}");
+    }
 }

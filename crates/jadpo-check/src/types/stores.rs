@@ -87,6 +87,7 @@ fn reaches_of(fact: &Fact) -> Vec<Reach> {
         | Fact::Emits(_)
         | Fact::Sends(_)
         | Fact::Commands(..)
+        | Fact::Fabric(..)
         | Fact::Later(_)
         | Fact::Uploads(_) => {
             return Vec::new();

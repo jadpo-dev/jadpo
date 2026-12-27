@@ -1,0 +1,5 @@
+/// The lamp didn't answer.
+type LampOffline = Failure {
+    kind: FailureKind.unavailable
+    message: "That lamp didn't answer."
+}

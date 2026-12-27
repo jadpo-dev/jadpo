@@ -283,6 +283,497 @@ fn a_command_to_a_records_endpoint_needs_its_update_grant() {
     );
 }
 
+/// `Lamp` with a second endpoint it may have and a list of more, which
+/// anyone reads and `update` may change.
+fn lamp_of_parts(update: &str) -> String {
+    LAMP.replace(
+        "    on: Bool\n",
+        "    spare: Matter.Endpoint?\n    parts: List<Matter.Endpoint>\n    on: Bool\n",
+    )
+    .replace(
+        "read: [Access.authenticated]",
+        "read: [Access.public, Access.system]",
+    )
+    .replace(
+        "update: [Access.authenticated]",
+        &format!("update: [{update}]"),
+    )
+}
+
+/// The app's problems when a route anyone may call runs `go(lamp_id)`,
+/// written as `go`, with `update` on `Lamp`, `lines` under `actions:` and
+/// `extra` files.
+fn reached_problems(update: &str, lines: &[&str], go: &str, extra: &[(&str, &str)]) -> Vec<String> {
+    let lamp = lamp_of_parts(update);
+    let policy = if lines.is_empty() {
+        "policy {\n    actions: {}\n}\n".to_string()
+    } else {
+        format!(
+            "use lighting\n\npolicy {{\n    actions: {{\n        {}\n    }}\n}}\n",
+            lines.join("\n        ")
+        )
+    };
+    let route = "use lighting/actions { go }\nuse lighting/entities { Lamp }\n\n/// The lamps.\nroutes Lamps {\n    prefix: /lamps\n\n    /// Does it.\n    POST /{lamp_id: Lamp.id}/go {\n        authentication: RouteAuthentication.none\n        status: SuccessStatus.no_content\n        run: go(lamp_id)\n    }\n}\n";
+    let mut files = vec![
+        ("domains/lighting/actions/go.jadpo", go),
+        ("domains/lighting/routes/lamps.jadpo", route),
+    ];
+    if !lines.is_empty() {
+        files.push(("policy.jadpo", policy.as_str()));
+    }
+    files.extend_from_slice(extra);
+    let app = format!(
+        "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n"
+    );
+    let mut all = vec![
+        ("app.jadpo", app.as_str()),
+        ("config.jadpo", CONFIG),
+        ("domains/lighting/entities/lamp.jadpo", lamp.as_str()),
+        ("domains/lighting/failures/lamp_offline.jadpo", OFFLINE),
+        ("domains/lighting/failures/lamp_gone.jadpo", GONE),
+        ("domains/lighting/failures/setting_refused.jadpo", REFUSED),
+    ];
+    all.extend(files);
+    support::problems(Layout::Project, &all)
+        .into_iter()
+        .filter(|problem| {
+            ![
+                "layout.unused_declaration",
+                "config.unused",
+                "import.unused",
+                "event.never_emitted",
+            ]
+            .iter()
+            .any(|rule| problem.contains(&format!(" {rule}")))
+                && !problem.contains(" migration.")
+                && !problem.contains(" record.")
+        })
+        .collect()
+}
+
+/// Sends `on` to `endpoint`, as an action's statement.
+fn on(endpoint: &str) -> String {
+    format!("    attempt home.on_off.on({endpoint}) {{\n        unreachable: LampOffline\n    }}\n")
+}
+
+/// `on(endpoint)` in a `some(part)` arm of a match on `subject`.
+fn on_some(subject: &str) -> String {
+    format!(
+        "    match {subject} {{\n        some(part) -> {{\n            attempt home.on_off.on(part) {{\n                unreachable: LampOffline\n            }}\n        }}\n        none -> {{}}\n    }}\n"
+    )
+}
+
+/// An endpoint that came from a record's field through names that never
+/// change is that record's, however the call is written: the command
+/// updates it, so its `update:` decides and no line is needed.
+#[test]
+fn an_endpoint_is_followed_back_to_the_record_it_was_read_from() {
+    let bodies = [
+        ("written in place", on("lamp.endpoint")),
+        ("in parentheses", on("((lamp).endpoint)")),
+        (
+            "a variable",
+            format!(
+                "    var part: Matter.Endpoint = lamp.endpoint\n{}",
+                on("part")
+            ),
+        ),
+        (
+            "a variable of a variable",
+            format!(
+                "    var part: Matter.Endpoint = (lamp.endpoint)\n    var again: Matter.Endpoint = part\n{}",
+                on("(again)")
+            ),
+        ),
+        ("a nullable field's binding", on_some("lamp.spare")),
+        (
+            "a nullable variable's binding",
+            format!(
+                "    var spare: Matter.Endpoint? = lamp.spare\n{}",
+                on_some("spare")
+            ),
+        ),
+        (
+            "a match's value",
+            format!(
+                "    var part: Matter.Endpoint = match lamp.spare {{\n        some(spare) -> spare\n        none -> reject LampOffline\n    }}\n{}",
+                on("part")
+            ),
+        ),
+        (
+            "a match falling back to the same record",
+            format!(
+                "    var part: Matter.Endpoint = match lamp.spare {{\n        some(spare) -> spare\n        none -> lamp.endpoint\n    }}\n{}",
+                on("part")
+            ),
+        ),
+    ];
+    for (how, body) in &bodies {
+        let go = action("go", body);
+        assert_eq!(
+            reached_problems("Access.public", &[], &go, &[]),
+            Vec::<String>::new(),
+            "{how}\n{go}"
+        );
+        let refused = reached_problems("Access.system", &[], &go, &[]);
+        assert!(
+            has(
+                &refused,
+                "policy.effect_ungranted: `POST /lamps/{lamp_id}/go` changes `Lamp` records"
+            ),
+            "{how}\n{refused:#?}"
+        );
+    }
+}
+
+/// Any other endpoint is read from no record, so the command needs its
+/// action's
+/// own line under `actions:`, whatever else the action reaches.
+#[test]
+fn a_command_to_an_endpoint_of_no_record_always_needs_its_actions_line() {
+    let one = "use lighting/entities { Lamp }\n\n/// Which lamp to use.\nlibrary picking {\n    /// The lamp itself.\n    function one(lamp: Lamp) -> Lamp {\n        return lamp\n    }\n}\n";
+    let other = "    var other: Lamp = attempt Lamp.get(lamp_id)\n";
+    let bodies = [
+        ("the first of a list", on_some("list.first(lamp.parts)")),
+        ("a function's record", on("picking.one(lamp).endpoint")),
+        (
+            "a variable that may change",
+            format!(
+                "    var mut part: Matter.Endpoint = lamp.endpoint\n{other}    part = other.endpoint\n{}",
+                on("part")
+            ),
+        ),
+        (
+            "a record that may change after the endpoint was read",
+            format!(
+                "    var mut held: Lamp = lamp\n    var part: Matter.Endpoint = held.endpoint\n{other}    held = other\n{}",
+                on("part")
+            ),
+        ),
+        (
+            "one of two records",
+            format!(
+                "{other}    var part: Matter.Endpoint = match lamp.spare {{\n        some(spare) -> spare\n        none -> other.endpoint\n    }}\n{}",
+                on("part")
+            ),
+        ),
+    ];
+    for (how, body) in &bodies {
+        let mut go = action("go", body);
+        if body.contains("picking.one(") {
+            go = format!("use lighting/libraries {{ picking }}\n{go}");
+        }
+        let extra = [("domains/lighting/libraries/picking.jadpo", one)];
+        let extra: &[(&str, &str)] = if body.contains("picking.one(") {
+            &extra
+        } else {
+            &[]
+        };
+        assert_eq!(
+            reached_problems("Access.public", &[], &go, extra),
+            [
+                "domains/lighting/routes/lamps.jadpo policy.effect_ungranted: `POST /lamps/{lamp_id}/go` sends `home.on_off.on` to an endpoint read from no record"
+            ],
+            "{how}\n{go}"
+        );
+        assert_eq!(
+            reached_problems(
+                "Access.public",
+                &["lighting.go: [Access.public]"],
+                &go,
+                extra
+            ),
+            Vec::<String>::new(),
+            "{how}\n{go}"
+        );
+    }
+}
+
+const SWITCH_PART: &str = "use app { home }\nuse lighting/failures { LampOffline }\n\n/// Switches an endpoint on.\naction switch_part(part: Matter.Endpoint) fails LampOffline -> Unit {\n    attempt home.on_off.on(part) {\n        unreachable: LampOffline\n    }\n}\n";
+
+/// The line is the action's own that sends the command: one its caller
+/// has doesn't cover it.
+#[test]
+fn an_action_given_an_endpoint_needs_its_own_line_wherever_it_is_called_from() {
+    let go = format!(
+        "use lighting/actions {{ switch_part }}\n{}",
+        action("go", "    attempt switch_part(lamp.endpoint)\n").replace("use app { home }\n", "")
+    );
+    let extra = [("domains/lighting/actions/switch_part.jadpo", SWITCH_PART)];
+    let expected = [
+        "domains/lighting/routes/lamps.jadpo policy.effect_ungranted: `POST /lamps/{lamp_id}/go` sends `home.on_off.on` to an endpoint read from no record",
+    ];
+    assert_eq!(
+        reached_problems("Access.public", &[], &go, &extra),
+        expected
+    );
+    assert_eq!(
+        reached_problems(
+            "Access.public",
+            &["lighting.go: [Access.public]"],
+            &go,
+            &extra
+        ),
+        expected
+    );
+    assert_eq!(
+        reached_problems(
+            "Access.public",
+            &["lighting.switch_part: [Access.public]"],
+            &go,
+            &extra
+        ),
+        Vec::<String>::new()
+    );
+}
+
+/// An entry that depends on a record lets nobody send such a command,
+/// even in an action that writes a record of that kind: there is no
+/// record to check it on, and the command would go out before the write
+/// was refused.
+#[test]
+fn an_entry_that_depends_on_a_record_lets_nobody_command_an_endpoint_of_no_record() {
+    let lamp_owner = "use lighting/entities { Lamp }\n\nuse lighting\n\npolicy {\n    actions: {\n        lighting.go: [Lamp.owner_id]\n    }\n}\n";
+    let person = "/// Someone.\nentity Person {\n    id: Uuid\n    handle: Text {\n        max_length: 40\n        unique: true\n    }\n\n    policy: {\n        read: [Access.authenticated]\n    }\n}\n";
+    let app = format!(
+        "use lighting/entities {{ Person }}\n\napplication {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n\nprincipal {{\n    user: {{\n        subject: Person.handle\n    }}\n}}\n"
+    );
+    let lamp = lamp_of_parts("owner_id").replace(
+        "    on: Bool\n",
+        "    owner_id: Person.id {\n        on_delete: OnDelete.cascade\n    }\n    on: Bool\n",
+    );
+    let lamp = format!("use lighting/entities {{ Person }}\n\n{lamp}");
+    let changes =
+        "    Lamp.update(lamp) {\n        set: {\n            on: true\n        }\n    }\n";
+    let route = "use lighting/actions { go }\nuse lighting/entities { Lamp }\n\n/// The lamps.\nroutes Lamps {\n    prefix: /lamps\n\n    /// Does it.\n    POST /{lamp_id: Lamp.id}/go {\n        status: SuccessStatus.no_content\n        run: go(lamp_id)\n    }\n}\n";
+    let found = |body: &str| {
+        let go = action("go", body);
+        support::problems(
+            Layout::Project,
+            &[
+                ("app.jadpo", app.as_str()),
+                (
+                    "authentication.jadpo",
+                    "authentication {\n    browser_session: {\n        cookie: \"home_session\"\n    }\n}\n",
+                ),
+                ("config.jadpo", CONFIG),
+                ("policy.jadpo", lamp_owner),
+                ("domains/lighting/entities/person.jadpo", person),
+                ("domains/lighting/entities/lamp.jadpo", lamp.as_str()),
+                ("domains/lighting/failures/lamp_offline.jadpo", OFFLINE),
+                ("domains/lighting/actions/go.jadpo", go.as_str()),
+                ("domains/lighting/routes/lamps.jadpo", route),
+            ],
+        )
+        .into_iter()
+        .filter(|problem| problem.contains(" policy.") || problem.contains(" type."))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        found(&format!("{}{changes}", on("lamp.endpoint"))),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        found(&format!("{}{changes}", on_some("list.first(lamp.parts)"))),
+        [
+            "domains/lighting/routes/lamps.jadpo policy.effect_ungranted: `POST /lamps/{lamp_id}/go` runs `go`, which nobody may call"
+        ]
+    );
+}
+
+/// The system is let in the same way: a subscriber, a later run or any
+/// other work of its own needs the line to name `Access.system`.
+#[test]
+fn the_system_needs_the_line_too() {
+    let asked = "use lighting/entities { Lamp }\n\n/// Someone asked for a lamp to be switched on.\ntype LampOnAsked = Event {\n    lamp_id: Lamp.id\n}\n";
+    let answer = format!(
+        "use lighting/actions {{ switch_part }}\n{}",
+        action("answer", "    attempt switch_part(lamp.endpoint)\n")
+            .replace("use app { home }\n", "")
+    );
+    let subscriber = "use lighting/actions { answer }\nuse lighting/events { LampOnAsked }\n\n/// Switches it on.\nsubscriber switch_when_asked {\n    on: LampOnAsked\n    run: answer(event.lamp_id)\n}\n";
+    let go = "use lighting/entities { Lamp }\nuse lighting/events { LampOnAsked }\n\n/// Asks for it.\naction go(lamp_id: Lamp.id) -> Unit {\n    emit LampOnAsked {\n        lamp_id: lamp_id\n    }\n}\n";
+    let extra = [
+        ("domains/lighting/events/lamp_on_asked.jadpo", asked),
+        ("domains/lighting/actions/answer.jadpo", answer.as_str()),
+        ("domains/lighting/actions/switch_part.jadpo", SWITCH_PART),
+        (
+            "domains/lighting/subscribers/switch_when_asked.jadpo",
+            subscriber,
+        ),
+    ];
+    let public = "lighting.go: [Access.public]";
+    assert_eq!(
+        reached_problems("Access.system", &[public], go, &extra),
+        [
+            "domains/lighting/subscribers/switch_when_asked.jadpo policy.system_grant_missing: `switch_when_asked` runs as the system, which nothing lets send `home.on_off.on` to an endpoint read from no record"
+        ]
+    );
+    assert_eq!(
+        reached_problems(
+            "Access.system",
+            &[public, "lighting.switch_part: [Access.system]"],
+            go,
+            &extra
+        ),
+        Vec::<String>::new()
+    );
+    // A later run is the system's, so asking for one is no way round it.
+    let later = format!(
+        "use lighting/actions {{ switch_part }}\n{}",
+        action(
+            "go",
+            "    later.run(after: 1m, key: lamp_id, run: switch_part(lamp.endpoint))\n"
+        )
+        .replace("use app { home }\n", "")
+        .replace("use lighting/failures { LampOffline }\n", "")
+        .replace(", LampOffline", "")
+    );
+    let extra = [("domains/lighting/actions/switch_part.jadpo", SWITCH_PART)];
+    let found = reached_problems("Access.system", &[], &later, &extra);
+    assert!(
+        has(
+            &found,
+            "domains/lighting/actions/go.jadpo policy.system_grant_missing: `switch_part` runs as the system, which nothing lets send `home.on_off.on` to an endpoint read from no record"
+        ),
+        "{found:#?}"
+    );
+}
+
+/// A tool an agent calls over MCP needs the line as a route does: for a
+/// command to an endpoint read from no record, and to reach the fabric.
+#[test]
+fn a_tool_needs_the_line_as_a_route_does() {
+    let app = format!(
+        "use lighting/entities {{ Person }}\n\napplication {{\n    field_encryption_key: config.field_encryption_key\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n\nprincipal {{\n    user: {{\n        subject: Person.handle\n    }}\n}}\n"
+    );
+    let config = CONFIG.replace(
+        "config {\n",
+        "config {\n    field_encryption_key: EncryptionKey\n    site: Url\n",
+    );
+    let authentication = "authentication {\n    browser_session: {\n        cookie: \"home_session\"\n        origin: config.site\n    }\n    oauth_provider: {\n        issuer: config.site\n        consent: \"/oauth/consent\"\n        scopes: {\n            lamps: {\n                token: \"lamps\"\n                description: \"Switch your lamps\"\n            }\n        }\n    }\n}\n";
+    let person = "/// Someone.\nentity Person {\n    id: Uuid\n    handle: Text {\n        max_length: 40\n        unique: true\n    }\n\n    policy: {\n        read: [id]\n    }\n}\n";
+    let first = action("switch_first", &on_some("list.first(lamp.parts)"));
+    let direct = action("switch_lamp", &on("lamp.endpoint"));
+    let count = "use app { home }\nuse lighting/types { DeviceCount }\n\n/// How many devices there are.\naction count_devices() -> DeviceCount {\n    var devices: Page<Matter.Device> = home.devices.list()\n    return DeviceCount {\n        devices: list.count(devices.items)\n    }\n}\n";
+    let lamp = lamp_of_parts("Access.authenticated");
+    let tools = "use lighting/actions { count_devices, switch_first, switch_lamp }\n\n/// The lamps an agent may switch.\ntools LampTools {\n    actions: [count_devices, switch_first, switch_lamp]\n}\n";
+    let found = |policy: Option<&str>| {
+        let mut files = vec![
+            ("app.jadpo", app.as_str()),
+            ("config.jadpo", config.as_str()),
+            ("authentication.jadpo", authentication),
+            ("domains/lighting/entities/person.jadpo", person),
+            ("domains/lighting/entities/lamp.jadpo", lamp.as_str()),
+            ("domains/lighting/failures/lamp_offline.jadpo", OFFLINE),
+            (
+                "domains/lighting/types/device_count.jadpo",
+                "/// How many devices there are.\ntype DeviceCount = Output {\n    devices: Int\n}\n",
+            ),
+            (
+                "domains/lighting/actions/switch_first.jadpo",
+                first.as_str(),
+            ),
+            (
+                "domains/lighting/actions/switch_lamp.jadpo",
+                direct.as_str(),
+            ),
+            ("domains/lighting/actions/count_devices.jadpo", count),
+            ("domains/lighting/tools/lamp_tools.jadpo", tools),
+        ];
+        files.extend(policy.map(|policy| ("policy.jadpo", policy)));
+        let mut found: Vec<String> = support::problems(Layout::Project, &files)
+            .into_iter()
+            .filter(|problem| problem.contains(" policy.") || problem.contains(" tools."))
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(
+        found(None),
+        [
+            "domains/lighting/tools/lamp_tools.jadpo policy.effect_ungranted: `tool count_devices` runs `home.devices.list`, and no line under `actions:` lets it",
+            "domains/lighting/tools/lamp_tools.jadpo policy.effect_ungranted: `tool switch_first` sends `home.on_off.on` to an endpoint read from no record"
+        ]
+    );
+    assert_eq!(
+        found(Some(
+            "use lighting\n\npolicy {\n    actions: {\n        lighting.count_devices: [Access.authenticated]\n        lighting.switch_first: [Access.authenticated]\n    }\n}\n"
+        )),
+        Vec::<String>::new()
+    );
+}
+
+/// The permissions report lists each command to an endpoint read from no
+/// record with the action that sends it and who its line lets send it.
+#[test]
+fn the_permissions_report_lists_commands_to_an_endpoint_of_no_record() {
+    let app = format!(
+        "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n"
+    );
+    let lamp = LAMP.replace(
+        "    endpoint: Matter.Endpoint {\n        unique: true\n    }\n",
+        "    spare: Matter.Endpoint?\n    place: LampPlace\n",
+    );
+    let lamp = format!("use lighting/types {{ LampPlace }}\n\n{lamp}");
+    let placed = action("switch_placed", &on("lamp.place.endpoint"));
+    let unlisted = SWITCH_PART
+        .replace("switch_part", "dim_part")
+        .replace("on_off.on", "on_off.off");
+    let spare = action("switch_spare", &on_some("lamp.spare"));
+    let files = [
+        ("app.jadpo", app.as_str()),
+        ("config.jadpo", CONFIG),
+        (
+            "policy.jadpo",
+            "use lighting\n\npolicy {\n    actions: {\n        lighting.switch_part: [Access.authenticated, Access.system]\n    }\n}\n",
+        ),
+        ("domains/lighting/entities/lamp.jadpo", lamp.as_str()),
+        (
+            "domains/lighting/types/lamp_place.jadpo",
+            "/// Where a lamp is.\ntype LampPlace = Object {\n    endpoint: Matter.Endpoint\n}\n",
+        ),
+        ("domains/lighting/failures/lamp_offline.jadpo", OFFLINE),
+        (
+            "domains/lighting/actions/switch_placed.jadpo",
+            placed.as_str(),
+        ),
+        ("domains/lighting/actions/switch_part.jadpo", SWITCH_PART),
+        ("domains/lighting/actions/dim_part.jadpo", unlisted.as_str()),
+        (
+            "domains/lighting/actions/switch_spare.jadpo",
+            spare.as_str(),
+        ),
+    ];
+    let db = jadpo_db::Database::default();
+    let project = support::project(&db, Layout::Project, &files);
+    let report = jadpo_check::policy::report::report(&db, project);
+    for line in [
+        "Commands to its `spare` and `place.endpoint`, `on_off.on`, update the record: whoever may update it may send them, or an action's line under `actions:`.",
+        "## Commands to an endpoint read from no record",
+        "| `on_off.off` | `lighting.dim_part` | nobody |",
+        "| `on_off.on` | `lighting.switch_part` | `Access.authenticated`, `Access.system` |",
+    ] {
+        assert!(
+            report.markdown.lines().any(|found| found == line),
+            "{line}\n{}",
+            report.markdown
+        );
+    }
+    let json: String = report
+        .json
+        .to_document()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        json.contains(
+            "\"commands\":[{\"action\":\"lighting.dim_part\",\"command\":\"on_off.off\",\"who\":[]},{\"action\":\"lighting.switch_part\",\"command\":\"on_off.on\",\"who\":[\"Access.authenticated\",\"Access.system\"]}]"
+        ),
+        "{json}"
+    );
+}
+
 const SWITCH_ON: &str = "use app { home }\nuse lighting/failures { LampOffline }\n\n/// Switches an endpoint on.\naction switch_on(endpoint: Matter.Endpoint) fails LampOffline -> Unit {\n    attempt home.on_off.on(endpoint) {\n        unreachable: LampOffline\n    }\n}\n";
 
 /// A test of `switch_on` whose body is `body`, with `fakes` scripted.

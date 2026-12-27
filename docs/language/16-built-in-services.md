@@ -8344,6 +8344,13 @@ claiming it again.
 - **A lost worker.** A subscriber's action whose worker is lost while
   its call is out is handled by the step record
   ([Several changing calls in one action](12-jobs-and-events.md#several-changing-calls-in-one-action)).
+  One lost with a [Matter command](11-integrations.md#commands-that-are-safe-to-send-again)
+  out that steps a value, such as `toggle`, has its delivery parked, as an
+  unkeyed send's is: the delivery is marked `sending` before the command
+  goes out.
+- **An outcome that couldn't be kept.** A Matter command's outcome is
+  written to its log. When it can't be, a command that steps a value is
+  `outcome_unknown`, whatever the device answered.
 - **A schedule's run** has no retry to stop, since its next run is the
   next tick's, so its run record keeps how it ended.
 

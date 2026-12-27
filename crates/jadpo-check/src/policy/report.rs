@@ -18,6 +18,7 @@ use super::{
     Access, ActionGrants, Effect, EntityPolicy, FieldPolicy, Grant, GrantList, Membership,
 };
 use crate::lookups::{Lookup, NameView};
+use crate::types::{Def, FieldsBase, TypeView};
 
 /// The report as Markdown and as JSON.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -277,7 +278,7 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
         }
         // The Matter commands sent to its endpoints, and who may send
         // them (area 9, "Commands to a Matter device"; chunk MT5).
-        let endpoints = endpoint_fields(db, project, &policy.entity);
+        let endpoints = endpoint_fields(db, project, &lookup, &policy.entity);
         let sent = commands.get(&policy.entity);
         if !endpoints.is_empty() {
             let fields: Vec<String> = endpoints.iter().map(|f| format!("`{f}`")).collect();
@@ -398,6 +399,30 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
             ));
         }
     }
+    // The commands to a Matter endpoint no record decides, when there are
+    // any (area 9, "Commands to a Matter device").
+    let unrecorded = unrecorded_commands(db, project, &lookup, access);
+    if !unrecorded.is_empty() {
+        markdown.push_str(
+            "\n## Commands to an endpoint read from no record\n\n\
+             No record's `update:` decides these, so only the line of the action that \
+             sends each one does, wherever that action is called from.\n\n\
+             | command | action | who may send it |\n|---|---|---|\n",
+        );
+        for row in &unrecorded {
+            let who: Vec<String> = row.who.iter().map(|who| format!("`{who}`")).collect();
+            markdown.push_str(&format!(
+                "| `{}` | `{}` | {} |\n",
+                row.call,
+                row.action,
+                if who.is_empty() {
+                    "nobody".to_string()
+                } else {
+                    who.join(", ")
+                }
+            ));
+        }
+    }
     // The queries listed separately (area 9, "Listing a query"), when
     // there are any.
     let mut queries: Vec<&ActionGrants> = access.root.queries.iter().collect();
@@ -505,6 +530,21 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
             })
             .collect::<Vec<_>>(),
     );
+    if !unrecorded.is_empty() {
+        json.set(
+            "commands",
+            unrecorded
+                .iter()
+                .map(|row| {
+                    let mut entry = Value::object();
+                    entry.set("command", row.call.as_str());
+                    entry.set("action", row.action.as_str());
+                    entry.set("who", row.who.clone());
+                    entry
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
     if !channels.is_empty() {
         json.set(
             "channels",
@@ -540,21 +580,57 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
     Report { markdown, json }
 }
 
-/// The fields of `entity` holding a `Matter.Endpoint`, in order.
-fn endpoint_fields(db: &dyn Db, project: Project, entity: &str) -> Vec<String> {
-    crate::data::data_model(db, project)
-        .entity(entity)
-        .map(|model| {
-            model
-                .fields
-                .iter()
-                .filter(|field| {
-                    matches!(&field.ty, crate::types::Ty::Named(name) if name == jadpo_std::matter::ENDPOINT)
-                })
-                .map(|field| field.name.clone())
-                .collect()
-        })
-        .unwrap_or_default()
+/// Where a record of `entity` holds a `Matter.Endpoint`, or one that may
+/// be `none`: a field, `endpoint`, or one of an `Object` it holds,
+/// `place.endpoint`, in order.
+fn endpoint_fields(
+    db: &dyn Db,
+    project: Project,
+    lookup: &Lookup<'_>,
+    entity: &str,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(model) = crate::data::data_model(db, project).entity(entity) {
+        for field in &model.fields {
+            endpoints_in(lookup, &field.ty, &field.name, &mut Vec::new(), &mut out);
+        }
+    }
+    out
+}
+
+/// Adds to `out` where the value of type `ty` that `path` reads holds an
+/// endpoint, itself or in the `Object`s in it; `within` are those it is in.
+fn endpoints_in(
+    lookup: &Lookup<'_>,
+    ty: &crate::types::Ty,
+    path: &str,
+    within: &mut Vec<String>,
+    out: &mut Vec<String>,
+) {
+    let crate::types::Ty::Named(name) = ty.strip_nullable() else {
+        return;
+    };
+    if name == jadpo_std::matter::ENDPOINT {
+        out.push(path.to_string());
+        return;
+    }
+    if within.contains(name) {
+        return;
+    }
+    let Some(Def::Fields {
+        base: FieldsBase::Object,
+        fields,
+        ..
+    }) = lookup.def(name)
+    else {
+        return;
+    };
+    within.push(name.clone());
+    for field in fields {
+        let path = format!("{path}.{}", field.name);
+        endpoints_in(lookup, &field.declared, &path, within, out);
+    }
+    within.pop();
 }
 
 /// The Matter commands and writes the app's actions send to each entity's
@@ -569,13 +645,55 @@ fn endpoint_commands(
     for &file in project.files(db) {
         for callable in crate::types::callables_of(db, file) {
             for fact in &crate::types::body_facts(db, project, callable).facts {
-                if let crate::types::Fact::Commands(entity, call) = fact {
+                if let crate::types::Fact::Commands(Some(entity), call) = fact {
                     out.entry(entity.clone()).or_default().insert(call.clone());
                 }
             }
         }
     }
     out
+}
+
+/// A Matter command or write an action sends to an endpoint read from no
+/// record, as written after the connection, with who the action's own line
+/// under `actions:` lets send it: nobody, when it has none.
+struct UnrecordedCommand {
+    call: String,
+    action: String,
+    who: Vec<String>,
+}
+
+/// Every command to an endpoint read from no record, by the command and
+/// then the action (area 9, "Commands to a Matter device").
+fn unrecorded_commands(
+    db: &dyn Db,
+    project: Project,
+    lookup: &Lookup<'_>,
+    access: &Access,
+) -> Vec<UnrecordedCommand> {
+    let mut out = std::collections::BTreeMap::new();
+    for &file in project.files(db) {
+        for item in &jadpo_db::item_tree(db, file).items {
+            if item.kind != ItemKind::Action {
+                continue;
+            }
+            let name = item.name.as_str();
+            for act in super::reach::acts(db, project, name) {
+                if let super::reach::Act::Commands(call) = act {
+                    let who = access
+                        .root
+                        .action(name)
+                        .map(|line| line.written_who.clone())
+                        .unwrap_or_default();
+                    let action = super::reach::written_action(lookup, name);
+                    out.insert((call.clone(), action), who);
+                }
+            }
+        }
+    }
+    out.into_iter()
+        .map(|((call, action), who)| UnrecordedCommand { call, action, who })
+        .collect()
 }
 
 /// One channel in the report: its domain and name, the entity whose `id`

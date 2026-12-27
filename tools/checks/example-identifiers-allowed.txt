@@ -61,6 +61,11 @@ product_name
 measurement
 humidity
 
+# rs-matter's own names for its mDNS side, which the controller calls:
+# `mdns_responder` and `try_deposit_mdns_resolve`.
+deposit
+responder
+
 # mDNS's own word for looking up the services on a network, which the
 # Matter controller's search for a device uses, as rs-matter names it
 # (`MdnsBrowseQuery`; chunk MT3)

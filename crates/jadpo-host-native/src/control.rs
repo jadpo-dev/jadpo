@@ -7,7 +7,11 @@
 //!
 //! The socket is in a folder only the app's user may change, made
 //! readable and writable by that user alone, so reaching it is as
-//! private as the engine's own socket. Each connection carries one
+//! private as the engine's own socket. Both sides check the folder, which
+//! may be in one every user can write to ([`theirs_alone`]): the app before
+//! it listens there, and whoever asks before it connects, so another user
+//! who made the folder first never hears a request. Each connection carries
+//! one
 //! request, a JSON object on one line, and its answer: one JSON object a
 //! line, the last `{"end": true}` for output that streams.
 //!
@@ -184,23 +188,40 @@ impl Drop for Control {
 /// one other users can change.
 #[cfg(unix)]
 fn private_folder(folder: &Path, variable: &str) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    use std::os::unix::fs::DirBuilderExt as _;
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true).mode(0o700);
     builder
         .create(folder)
         .map_err(|error| format!("it couldn't make `{}`: {error}", folder.display()))?;
-    let mode = std::fs::metadata(folder)
+    theirs_alone(folder)
         .map_err(|error| format!("it couldn't read `{}`: {error}", folder.display()))?
-        .permissions()
-        .mode();
-    if mode & 0o022 != 0 {
-        return Err(format!(
-            "`{}` can be changed by other users, so its control socket isn't put there; set `{variable}` to a folder only the app's user can change",
-            folder.display()
-        ));
-    }
-    Ok(())
+        .map_err(|why| {
+            format!(
+                "`{}` {why}, so its control socket isn't put there; set `{variable}` to a folder only the app's user can change",
+                folder.display()
+            )
+        })
+}
+
+/// Whether `folder` is the user's this process runs as, and theirs alone to
+/// change; `Err` within why not. A link isn't, wherever it leads: whoever
+/// made it could lead it elsewhere.
+#[cfg(unix)]
+fn theirs_alone(folder: &Path) -> std::io::Result<Result<(), &'static str>> {
+    use std::os::unix::fs::MetadataExt as _;
+    let found = std::fs::symlink_metadata(folder)?;
+    Ok(if found.is_symlink() {
+        Err("is a link")
+    } else if !found.is_dir() {
+        Err("isn't a folder")
+    } else if found.uid() != rustix::process::geteuid().as_raw() {
+        Err("belongs to another user")
+    } else if found.mode() & 0o022 != 0 {
+        Err("can be changed by other users")
+    } else {
+        Ok(())
+    })
 }
 
 #[cfg(unix)]
@@ -284,17 +305,30 @@ fn answer(stream: std::os::unix::net::UnixStream, controlled: &dyn Controlled, s
 }
 
 /// Sends `request` to the process at `path`, handing each line of its
-/// answer to `each` until it ends or `each` says to stop.
+/// answer to `each` until it ends or `each` says to stop. Nothing is sent
+/// when the socket's folder isn't this user's alone, for which the error
+/// is `PermissionDenied`: whoever answered there might not be the app.
 #[cfg(unix)]
 pub fn ask(
     path: &Path,
     request: &Value,
     each: &mut dyn FnMut(Value) -> bool,
 ) -> std::io::Result<()> {
+    use zeroize::Zeroize as _;
+    let folder = path.parent().unwrap_or_else(|| Path::new("."));
+    if let Err(why) = theirs_alone(folder)? {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("`{}` {why}", folder.display()),
+        ));
+    }
     let mut stream = std::os::unix::net::UnixStream::connect(path)?;
     let mut line = request.to_string();
     line.push('\n');
-    stream.write_all(line.as_bytes())?;
+    // The line may carry a pairing code.
+    let sent = stream.write_all(line.as_bytes());
+    line.zeroize();
+    sent?;
     stream.flush()?;
     for line in BufReader::new(stream).lines() {
         let line = line?;
@@ -320,4 +354,96 @@ pub fn ask(
     Err(std::io::Error::other(
         "a control socket needs a Unix system",
     ))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("jadpo-ctl-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        folder
+    }
+
+    /// An app that says what it was asked.
+    fn echo() -> Answer {
+        Arc::new(|stream, _stop: &AtomicBool| {
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+            let _ = (&stream).write_all(line.as_bytes());
+        })
+    }
+
+    fn asked(socket: &Path) -> std::io::Result<Value> {
+        let mut answer = Value::Null;
+        ask(socket, &json!({ "do": "list" }), &mut |value| {
+            answer = value;
+            false
+        })?;
+        Ok(answer)
+    }
+
+    #[test]
+    fn a_folder_of_the_users_own_answers() {
+        let folder = folder("own");
+        let socket = folder.join("a.sock");
+        let control = Control::answering(&socket, FOLDER_VARIABLE, echo()).unwrap();
+        assert_eq!(asked(&socket).unwrap(), json!({ "do": "list" }));
+        drop(control);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Whoever leads the link could lead it elsewhere, so neither side
+    /// follows one.
+    #[test]
+    fn a_folder_that_is_a_link_is_neither_listened_in_nor_asked() {
+        let folder = folder("led");
+        let real = folder.join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let link = folder.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let refused = Control::answering(&link.join("a.sock"), FOLDER_VARIABLE, echo())
+            .expect_err("a link was listened in");
+        assert!(refused.contains("is a link"), "{refused}");
+        let _control = Control::answering(&real.join("a.sock"), FOLDER_VARIABLE, echo()).unwrap();
+        let error = asked(&link.join("a.sock")).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        drop(_control);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// As on a shared server, where another user made the folder and
+    /// listens in it: a pairing code typed is never sent there.
+    #[test]
+    fn a_folder_others_can_change_isnt_asked() {
+        let folder = folder("open");
+        let socket = folder.join("a.sock");
+        let _control = Control::answering(&socket, FOLDER_VARIABLE, echo()).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let error = asked(&socket).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(
+            error.to_string().contains("can be changed by other users"),
+            "{error}"
+        );
+        drop(_control);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// The root folder is root's, whoever runs this; root owns it itself.
+    #[test]
+    fn a_folder_of_another_user_isnt_theirs() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        assert_eq!(
+            theirs_alone(Path::new("/")).unwrap(),
+            Err("belongs to another user")
+        );
+    }
 }

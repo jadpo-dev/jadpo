@@ -2448,6 +2448,7 @@ dependencies = [
 name = "jadpo-matter"
 version = "0.9.0"
 dependencies = [
+ "astro-dnssd",
  "async-channel",
  "async-io",
  "base64ct",
@@ -4306,7 +4307,6 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4305700910d4a605b1db6bf798ba0cc3972bfe25dbe8ecb519a9b00ef35b9688"
 dependencies = [
- "astro-dnssd",
  "async-channel",
  "async-io",
  "bitflags 2.13.2",

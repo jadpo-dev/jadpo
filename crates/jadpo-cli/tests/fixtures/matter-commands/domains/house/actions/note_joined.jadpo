@@ -1,2 +1,10 @@
-/// Hears a device that joined.
-action note_joined(device: Matter.Device) -> Unit {}
+use house/entities { Arrival }
+
+/// Keeps that a device joined.
+action note_joined(device: Matter.Device) -> Unit {
+    Arrival.create {
+        set: {
+            device_id: device.id
+        }
+    }
+}

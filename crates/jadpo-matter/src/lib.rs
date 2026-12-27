@@ -41,6 +41,8 @@ pub mod controller;
 pub mod dcl;
 pub mod device;
 pub mod fabric;
+#[doc(hidden)]
+pub mod fuzzing;
 pub mod mdns;
 pub mod route;
 pub mod tlv;
@@ -49,8 +51,8 @@ pub mod x509;
 
 pub use attestation::{Attestation, Attested, Evidence, Refusal, verify};
 pub use controller::{
-    Answered, Asking, Code, Config, Controller, Discriminator, Handle, Happening, PairRequest,
-    Removal, Reported, Step, Watch,
+    Answered, Asking, Code, Config, Controller, Discriminator, Handle, Happening, Happenings,
+    PairRequest, Removal, Reported, Step, Watch,
 };
 pub use device::{Description, DeviceReport, EndpointReport, Network};
 pub use fabric::{Fabric, FabricError, FabricSummary, RootKey, RootKeyError, new_fabric};
