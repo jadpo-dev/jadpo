@@ -35,8 +35,9 @@ jadpo-graph.workspace = true
 jadpo-host-native = { workspace = true, features = ["testing", "matter"] }
 jadpo-interp.workspace = true
 # `jadpo matter fabric new` makes a fabric's keys and certificates (area
-# 11, "Making a fabric"; chunk MT1).
-jadpo-matter.workspace = true
+# 11, "Making a fabric"; chunk MT1), and `jadpo thread dataset fetch`
+# reads a border router's dataset (chunk MT10).
+jadpo-matter = { workspace = true, features = ["border-router"] }
 # Wipes a pairing code typed at `jadpo matter pair`'s prompt once it is sent.
 zeroize.workspace = true
 # The fakes, recordings, crash points, the test authenticator and the

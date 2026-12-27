@@ -4,6 +4,8 @@
 mod asking;
 mod attestation;
 mod bluetooth;
+#[cfg(feature = "border-router")]
+mod border_router;
 mod controller;
 mod dcl;
 mod fabric;

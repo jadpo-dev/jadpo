@@ -406,6 +406,24 @@ rand_core = { version = "=0.10.1", default-features = false }
 # dropped (jadpo-matter only): RustCrypto's, already in the lock under the
 # ciphers above.
 zeroize = { version = "=1.9.1", default-features = false, features = ["alloc"] }
+# Reading a border router's dataset (jadpo-matter's feature
+# `border-router`, which only jadpo-cli takes; chunk MT10). All six are in
+# the lock already, under rs-matter. The one cipher suite a border router's
+# one-time code opens, TLS_ECJPAKE_WITH_AES_128_CCM_8, is AES-128
+# (`zeroize` wipes the key's schedule) in CCM; HMAC-SHA-256 (`hmac` above)
+# makes its keys and `subtle` compares them. No crate that has the suite
+# would do: `mbedtls-rs` builds Mbed TLS with CMake and libclang, which
+# this workspace needs for nothing else, at a release behind its security
+# fixes, and `rs-thread-dtls` is new and used by nobody yet.
+# crates/jadpo-matter/src/border_router/dtls.rs has the rest.
+aes = { version = "=0.9.4", default-features = false, features = ["zeroize"] }
+ccm = { version = "=0.6.1", default-features = false }
+# The check digit of Thread's nine-digit one-time code (Verhoeff's), as
+# rs-matter takes it for a pairing code's.
+verhoeff = { version = "=1.0.0", default-features = false }
+# Reads the mDNS messages that name the border routers taking a code
+# (on Linux, where rs-matter's own mDNS reads its devices' with it).
+domain = { version = "=0.12.3", default-features = false, features = ["std"] }
 # The fabric setting's text (jadpo-matter only): RustCrypto's
 # constant-time Base64url, already in the lock under the PEM readers, so
 # decoding the keys a setting holds takes the same time whatever they are.

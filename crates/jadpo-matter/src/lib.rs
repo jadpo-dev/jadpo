@@ -20,6 +20,8 @@
 //!   devices over [`mdns`] and, out of the box, over Bluetooth, and gives
 //!   those the network [`wifi`] (chunk MT8) or [`thread`] (chunk MT9)
 //!   holds.
+//! - `border_router`: reading a Thread network's dataset from its border
+//!   router (chunk MT10), built for `jadpo` alone.
 //!
 //! Every private key, the group key and a network's credentials are held in memory that is wiped
 //! when it is dropped, none of them is shown by `Debug`, and none appears
@@ -42,6 +44,8 @@
 
 pub mod attestation;
 mod bluetooth;
+#[cfg(feature = "border-router")]
+pub mod border_router;
 pub mod controller;
 pub mod dcl;
 pub mod device;

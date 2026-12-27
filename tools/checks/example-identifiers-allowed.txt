@@ -840,3 +840,7 @@ subscriptions
 # Words the language itself defines: `Matter`, the namespace every Matter type
 # is under and a name an app can't take (area 19, "Matter types")
 matter
+
+# TLS's own messages, `ClientHello` and `ServerHello`, which the session with
+# a border router sends and reads (area 11, chunk MT10)
+hello
