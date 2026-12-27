@@ -7317,9 +7317,9 @@ commit, and sends what is due every second. `BrokerStates` answers
 **The Matter connection and its fabric** (area 11, "Matter devices").
 The checker reads the one `driver: Driver.matter` connection in
 `matter::matter_connections` (`fabric:`, a `Matter.Fabric` setting,
-`domains:`, `label:`, `interface:`, `wifi:`'s two settings; the keys later
-chunks build are `toolchain.not_built_yet`), refuses a second
-(`connection.matter_repeated`) and one with no events store, puts the
+`domains:`, `label:`, `interface:`, `wifi:`'s two settings, `thread:`'s
+one; the keys later chunks build are `toolchain.not_built_yet`), refuses a
+second (`connection.matter_repeated`) and one with no events store, puts the
 `jadpo_matter_*` tables (`jadpo_std::system::MATTER`) in that store, lists
 the connection in the network report as reaching `the local network`, and
 refuses it on Workers in `deployables::target_problems`. The plan carries
@@ -7391,25 +7391,32 @@ access record's `matter <connection>` entry, compared for
 `PolicyChange.matter_test_devices`.
 
 **A device out of its box** (area 11, "Pairing a new device"). `wifi:` is
-`MatterPlan::wifi`, two setting numbers, read as the server starts into a
-`jadpo_matter::Wifi`, wiped when dropped and redacted in `Debug`. Beside a
-pairing's steps `bluetooth::Nearby` runs what they last asked of the
-radio: to look for the code's discriminator, to talk to the device found,
-or to rest. `bluetooth::Machine` is the system's: `bluez` over D-Bus in
-Rust on Linux (rs-matter's `zbus` feature, no C library), `mac` through
-btleplug on a thread with a Tokio runtime of its own, and `rig`, a TCP
-stand-in only tests name (`Config::bluetooth`). Each gives a `Link`, two
-characteristics to write to and hear, over which `bluetooth::carry` runs
-rs-matter's `Btp`; `bluetooth::Radio` joins it to the controller's
-network beside its UDP socket, dropping at once what is for a device no
-connection is open to, so one that takes nothing holds up no other. BlueZ
-remembers devices, so `bluez` has it forget the new Matter devices nothing
-uses before a search and the one it talked to after, and a search finds
-only what it hears.
-`controller::joining` opens the PASE session over it, asks what network
-the device needs, and gives it the credentials (`Step::Joining`). On Linux
-`mdns::Mdns::run` runs one of rs-matter's responders on each eligible
-interface, a question going out on all of them.
+`MatterPlan::wifi`, two setting numbers, and `thread:` `MatterPlan::thread`,
+one, read as the server starts into a `jadpo_matter::Wifi` and a
+`jadpo_matter::ThreadDataset`, wiped when dropped and redacted in `Debug`.
+`jadpo_std::matter::dataset` is the one reader of a dataset, for the checker's
+test values, `jadpo config`, the server's start and the controller: it holds a
+dataset to OpenThread's own rules (`ValidateTlvs`), allows the parts a device
+can join without to be left out, and keeps every byte. It also makes one for
+`--generate`, from randomness its caller gives it. Beside a pairing's steps
+`bluetooth::Nearby` runs what they last asked of the radio: to look for the
+code's discriminator, to talk to the device found, or to rest.
+`bluetooth::Machine` is the system's: `bluez` over D-Bus in Rust on Linux
+(rs-matter's `zbus` feature, no C library), `mac` through btleplug on a thread
+with a Tokio runtime of its own, and `rig`, a TCP stand-in only tests name
+(`Config::bluetooth`). Each gives a `Link`, two characteristics to write to and
+hear, over which `bluetooth::carry` runs rs-matter's `Btp`; `bluetooth::Radio`
+joins it to the controller's network beside its UDP socket, dropping at once
+what is for a device no connection is open to, so one that takes nothing holds
+up no other. BlueZ remembers devices, so `bluez` has it forget the new Matter
+devices nothing uses before a search and the one it talked to after, and a
+search finds only what it hears. `controller::joining` opens the PASE session
+over it, asks what network the device needs, and gives it the credentials
+(`Step::Joining`, which says which kind): a Wi-Fi network by its name, a Thread
+one by its extended PAN ID. A device that joined and is found only at addresses
+this machine has no route to fails saying so. On Linux `mdns::Mdns::run` runs
+one of rs-matter's responders on each eligible interface, a question going out
+on all of them.
 
 **Commands, reads and writes** (area 11, "Commands, reads and writes").
 The checker reads `home.<cluster>.<call>` against the generated data

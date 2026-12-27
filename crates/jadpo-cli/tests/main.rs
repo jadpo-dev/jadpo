@@ -263,6 +263,7 @@ mod tenant_moves;
 mod tenant_reach;
 #[path = "test.rs"]
 mod test_command;
+mod thread_dataset;
 mod thresholds;
 mod tick_deletes;
 mod time_series;

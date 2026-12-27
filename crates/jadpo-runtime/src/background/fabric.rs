@@ -125,12 +125,14 @@ pub enum Happening {
     /// `reading`, `joining` for a device given a network, or
     /// `completing`); the device's fail-safe, once armed, passes at
     /// `fail_safe_until`, in milliseconds. `bluetooth`: it is reached over
-    /// Bluetooth, being on no network yet.
+    /// Bluetooth, being on no network yet. `network`: at `joining`, the
+    /// kind it is given, `wifi` or `thread`.
     Step {
         pairing: [u8; 16],
         step: &'static str,
         fail_safe_until: Option<i64>,
         bluetooth: bool,
+        network: Option<&'static str>,
     },
     /// The device joined, holding `certificate`, Matter TLV.
     Paired {

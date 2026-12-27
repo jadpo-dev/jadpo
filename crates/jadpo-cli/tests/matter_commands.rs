@@ -153,7 +153,7 @@ fn delivery(url: &str, subscriber: &str, wanted: &str, within: Duration) -> Stri
 /// commanded through the app on `jadpo dev`.
 #[test]
 fn commands_reads_and_writes_reach_the_rigs_virtual_devices() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("rig");
@@ -409,7 +409,7 @@ pub(crate) fn records_files() -> Vec<(String, String)> {
 /// nor that it is gone. `compiled.rs` runs the same test compiled.
 #[test]
 fn a_command_is_held_to_the_record_its_endpoint_was_read_from() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("matter-records");
@@ -434,7 +434,7 @@ fn a_command_is_held_to_the_record_its_endpoint_was_read_from() {
 /// sent; a deployable takes none.
 #[test]
 fn a_simulated_device_on_jadpo_dev_answers_as_its_clusters_say() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("simulated");
@@ -600,7 +600,7 @@ fn later(dev: &Dev, url: &str, lamp: &str, command: &str, wanted: &str) {
 /// whose outcome was never written.
 #[test]
 fn a_toggle_whose_outcome_is_lost_is_never_sent_twice() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("outcomes");
@@ -678,7 +678,7 @@ fn a_toggle_whose_outcome_is_lost_is_never_sent_twice() {
 /// one that takes long keeps no operator waiting, nor the fabric's lock.
 #[test]
 fn a_slow_subscriber_holds_up_nothing_else_of_the_fabric() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("slow");
@@ -718,7 +718,7 @@ fn a_slow_subscriber_holds_up_nothing_else_of_the_fabric() {
 /// caller is gone is finished by the server holding the fabric.
 #[test]
 fn a_restored_store_gives_no_node_id_again_and_a_removal_is_finished() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("restored");

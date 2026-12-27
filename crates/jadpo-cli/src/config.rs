@@ -789,7 +789,7 @@ fn set_command(call: &Call) -> Reply {
 }
 
 /// A setting's name as a key's: why it isn't one, when it isn't.
-fn key_setting(loaded: &jadpo_db::Loaded, field: &str, command: &str) -> Result<(), Reply> {
+fn key_setting(loaded: &jadpo_db::Loaded, field: &str, command: &str) -> Result<Generated, Reply> {
     use jadpo_check::types::TypeView;
     let lookup = jadpo_check::lookups::Lookup::new(&loaded.db, loaded.project);
     let model = jadpo_check::config::config(&loaded.db, loaded.project);
@@ -799,11 +799,12 @@ fn key_setting(loaded: &jadpo_db::Loaded, field: &str, command: &str) -> Result<
             format!("`{field}` isn't a setting"),
         )));
     };
-    if lookup
-        .base_prim(&setting.ty)
-        .is_some_and(|prim| prim.is_key())
-    {
-        return Ok(());
+    match lookup.base_prim(&setting.ty) {
+        Some(prim) if prim.is_key() => return Ok(Generated::Key),
+        Some(jadpo_check::types::Prim::MatterThreadDataset) => {
+            return Ok(Generated::ThreadDataset);
+        }
+        _ => {}
     }
     Err(Reply::failed(
         Diagnostic::new(
@@ -811,7 +812,7 @@ fn key_setting(loaded: &jadpo_db::Loaded, field: &str, command: &str) -> Result<
             format!("`{field}` isn't a key, so `jadpo config {command}` can't make one"),
         )
         .reason(format!(
-            "It makes 32 random bytes for a setting of a key type, an `EncryptionKey`, a `PrivateKey` or a `SigningKey`; `{field}` is `{}`, whose value only you know.",
+            "It makes 32 random bytes for a setting of a key type, an `EncryptionKey`, a `PrivateKey` or a `SigningKey`, and a new network for a `Matter.ThreadDataset`; `{field}` is `{}`, whose value only you know.",
             setting.ty
         ))
         .next_for(
@@ -819,6 +820,26 @@ fn key_setting(loaded: &jadpo_db::Loaded, field: &str, command: &str) -> Result<
             jadpo_diag::Decider::Human,
         ),
     ))
+}
+
+/// What `--generate` and `jadpo config generate` make for a setting.
+#[derive(Clone, Copy)]
+enum Generated {
+    /// 32 random bytes, for a setting of a key type.
+    Key,
+    /// A new Thread network's credentials (area 11, "Thread networks";
+    /// chunk MT9).
+    ThreadDataset,
+}
+
+impl Generated {
+    /// A new value; `None` when the operating system gives no randomness.
+    fn text(self) -> Option<String> {
+        match self {
+            Generated::Key => new_key_text(),
+            Generated::ThreadDataset => jadpo_std::matter::dataset::generate(&random),
+        }
+    }
 }
 
 /// A new key's text: 32 bytes from the operating system, as the unpadded
@@ -843,9 +864,10 @@ pub(crate) fn no_randomness() -> Diagnostic {
 /// `jadpo config set <field> --generate`: a new key in `.env.local`, seen
 /// by no one, and nothing printed.
 fn set_generated(call: &Call, root: &Path, field: &str, loaded: &jadpo_db::Loaded) -> Reply {
-    if let Err(reply) = key_setting(loaded, field, "set --generate") {
-        return reply;
-    }
+    let generated = match key_setting(loaded, field, "set --generate") {
+        Ok(generated) => generated,
+        Err(reply) => return reply,
+    };
     let layered = match Layered::new(root, &call.environment) {
         Ok(layered) => layered,
         Err(problem) => return Reply::failed(*problem),
@@ -855,24 +877,35 @@ fn set_generated(call: &Call, root: &Path, field: &str, loaded: &jadpo_db::Loade
         .setting(field)
         .map_or_else(|| field.to_uppercase(), |setting| setting.variable.clone());
     // Replacing a key would strand all it sealed (area 15, "Rotating the
-    // key"), so only a setting with no value gets one.
+    // key"), and replacing a Thread network its devices, so only a setting
+    // with no value gets one.
     if layered.variable(&variable).is_some() {
+        let (reason, next) = match generated {
+            Generated::Key => (
+                "Replacing a key leaves every value sealed with it unreadable, for good, and no backup brings them back without the old key.",
+                format!(
+                    "To rotate it, move its value to `{variable}_PREVIOUS` in `{}`, remove `{variable}`, and run this again; to start again with no data, delete the line yourself",
+                    local::FILE
+                ),
+            ),
+            Generated::ThreadDataset => (
+                "Another dataset is another Thread network: every device on the one this holds would stay on it, and a lost dataset can't be made again.",
+                format!(
+                    "Keep it to stay on its network; to start a new one, move its value somewhere safe, remove `{variable}` from `{}`, and run this again",
+                    local::FILE
+                ),
+            ),
+        };
         return Reply::failed(
             Diagnostic::new(
                 &rule::CLI_CONFIG_GENERATE_REFUSED,
                 format!("`{variable}` already has a value, so `--generate` leaves it alone"),
             )
-            .reason("Replacing a key leaves every value sealed with it unreadable, for good, and no backup brings them back without the old key.")
-            .next_for(
-                format!(
-                    "To rotate it, move its value to `{variable}_PREVIOUS` in `{}`, remove `{variable}`, and run this again; to start again with no data, delete the line yourself",
-                    local::FILE
-                ),
-                jadpo_diag::Decider::Human,
-            ),
+            .reason(reason)
+            .next_for(next, jadpo_diag::Decider::Human),
         );
     }
-    let Some(key) = new_key_text() else {
+    let Some(made) = generated.text() else {
         return Reply::failed(no_randomness());
     };
     let args = SetArgs {
@@ -880,7 +913,7 @@ fn set_generated(call: &Call, root: &Path, field: &str, loaded: &jadpo_db::Loade
         field: field.to_string(),
         choice: ColorChoice::Auto,
     };
-    match store(&args, &key) {
+    match store(&args, &made) {
         Ok(_) => Reply::Done {
             text: crate::run::Text::Raw(String::new()),
             data: Json::object([
@@ -930,13 +963,14 @@ fn generate_command(call: &Call) -> Reply {
     if let Err(problems) = Prepared::load(&loaded.db, loaded.project) {
         return blocked(&loaded, &cwd, problems, "config stopped");
     }
-    if let Err(reply) = key_setting(&loaded, field, "generate") {
-        return reply;
-    }
-    let Some(key) = new_key_text() else {
+    let generated = match key_setting(&loaded, field, "generate") {
+        Ok(generated) => generated,
+        Err(reply) => return reply,
+    };
+    let Some(made) = generated.text() else {
         return Reply::failed(no_randomness());
     };
-    Reply::Pipe(format!("{key}\n"))
+    Reply::Pipe(format!("{made}\n"))
 }
 
 /// `jadpo config rotation`: how each sealed field's rows stand against the
@@ -1246,6 +1280,11 @@ pub fn store(args: &SetArgs, typed: &str) -> Result<Screen, Box<Diagnostic>> {
         let ty = jadpo_check::config::config(&loaded.db, loaded.project)
             .setting(&field.name)
             .map_or_else(String::new, |s| s.ty.to_string());
+        if ty == jadpo_std::Builtin::MatterThreadDataset.name()
+            && let Err(problem) = jadpo_std::matter::dataset::check_text(typed)
+        {
+            return Err(Box::new(dataset_diagnostic(field, problem)));
+        }
         return Err(Box::new(value_diagnostic(
             &field.name,
             &field.variable,
@@ -1272,6 +1311,28 @@ pub fn store(args: &SetArgs, typed: &str) -> Result<Screen, Box<Diagnostic>> {
         text: format!("{} configured locally", field.name),
         rows,
     }))
+}
+
+/// What is wrong with a dataset pasted for `field`, which a person fixes
+/// by copying it again; nothing the dataset says is shown.
+fn dataset_diagnostic(
+    field: &jadpo_std::config::ConfigField,
+    problem: jadpo_std::matter::dataset::Problem,
+) -> Diagnostic {
+    let (name, variable) = (&field.name, &field.variable);
+    Diagnostic::new(
+        &rule::CONFIGURATION_VALUE_INVALID,
+        format!("`{variable}` isn't a valid value for `{name}`"),
+    )
+    .reason(format!(
+        "The value {problem}. Nothing was stored, and the value isn't shown, as it is secret."
+    ))
+    .next_for(
+        format!(
+            "Copy the network's active dataset again, whole, and run `jadpo config set {name}`"
+        ),
+        jadpo_diag::Decider::Human,
+    )
 }
 
 /// One line typed at the terminal, without echo for a secret. The terminal

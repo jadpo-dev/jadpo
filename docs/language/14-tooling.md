@@ -1349,13 +1349,15 @@ and only if the file hasn't changed since it was read. It adds
 
 `set <field> --generate` writes a new key for a setting of a key type in the
 same way, with no prompt and no terminal, and prints nothing, so no transcript
-holds it; with `--json`, a document naming the setting and never the value. A
-setting that isn't a key is `cli.config_arguments`, and one that already has a
-value, in the environment or the file, is `cli.config_generate_refused`.
+holds it; with `--json`, a document naming the setting and never the value. For
+a `Matter.ThreadDataset` it writes a new Thread network's dataset
+([Thread networks](11-integrations.md#thread-networks)). A setting of any other
+type is `cli.config_arguments`, and one that already has a value, in the
+environment or the file, is `cli.config_generate_refused`.
 
-`generate <field>` writes a new key alone to its output, for a pipe into a
-secret manager, and keeps nothing. At a terminal, or with `--json`, it is
-`cli.config_generate_refused`.
+`generate <field>` writes a new key, or a new dataset, alone to its output, for
+a pipe into a secret manager, and keeps nothing. At a terminal, or with
+`--json`, it is `cli.config_generate_refused`.
 
 `rotation` counts each sealed field's rows against the application's
 `field_encryption_key:` and its `_PREVIOUS`, read as `check` reads them, in the

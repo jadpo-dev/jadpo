@@ -31,6 +31,12 @@ html5ever.workspace = true
 # runtime and `jadpo path`; pure Rust, so it builds for wasm32.
 blake3.workspace = true
 
+# The unit tests make each Thread dataset and its keys as they run (chunk
+# MT9), from the system's randomness; the crate itself asks its caller for
+# it, so it still builds for wasm32.
+[dev-dependencies]
+getrandom.workspace = true
+
 [features]
 # The runtime plan's dev and test section (chunk 8.1e), which `jadpo test`
 # and `jadpo dev` read: a deployable built without it holds none.

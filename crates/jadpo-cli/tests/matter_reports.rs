@@ -232,6 +232,7 @@ impl Another {
             interface: None,
             test_devices: true,
             wifi: None,
+            thread: None,
             bluetooth: jadpo_matter::Bluetooth::System,
             trust: jadpo_matter::TrustStore::built_in().expect("the trust store"),
         })
@@ -289,7 +290,7 @@ impl Another {
 /// each heard by the app on `jadpo dev`.
 #[test]
 fn the_rigs_devices_report_as_events() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let Some(url) = timescale_database("matter-reports") else {
@@ -560,7 +561,7 @@ fn the_rigs_devices_report_as_events() {
 /// that changes nothing.
 #[test]
 fn a_simulated_device_on_jadpo_dev_reports_what_its_commands_change() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let Some(url) = timescale_database("matter-simulated") else {

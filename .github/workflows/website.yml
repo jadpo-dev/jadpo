@@ -1,0 +1,83 @@
+name: Website
+
+# jadpo.dev at the moment of each release (docs/documentation.md, "Versions
+# and releases"). It waits for dist's workflow to publish the release, starts
+# the site's own build and deploy (build.yml in jadpo-dev/jadpo-website, a
+# private repository), then checks that jadpo.dev offers the new version.
+# release-please.yml starts it for each release it makes; it can also be run
+# by hand for the newest release's tag, which deploys the site again.
+#
+# It is a workflow of its own so that a site that fails to build never fails
+# release.yml, which the VS Code extension waits on.
+#
+# WEBSITE_DEPLOY_TOKEN is a fine-grained token for jadpo-dev/jadpo-website
+# alone whose one permission is Actions: read and write. It can start that
+# repository's workflows and can't change its code.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The newest release's tag, vX.Y.Z
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 140
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      # A token that has expired or was never set is worth knowing before the
+      # release is out, not after.
+      - name: Check the token reaches the site's repository
+        env:
+          GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::WEBSITE_DEPLOY_TOKEN isn't set, so jadpo.dev can't be deployed for $TAG. Run the site's Build workflow by hand."
+            exit 1
+          fi
+          if ! gh workflow view build.yml --repo jadpo-dev/jadpo-website > /dev/null; then
+            echo "::error::WEBSITE_DEPLOY_TOKEN can't reach the site's Build workflow; it may have expired. Run that workflow by hand for $TAG."
+            exit 1
+          fi
+      # A draft isn't visible to a read-only token, so an error here means
+      # the release isn't out yet, as `true` does.
+      - name: Wait for the release to be published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 360); do
+            draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)"
+            [ "$draft" = "false" ] && exit 0
+            sleep 20
+          done
+          echo "::error::$TAG wasn't published within two hours. Once it is, run this workflow by hand for the tag."
+          exit 1
+      - name: Start the site's build and deploy
+        env:
+          GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
+        run: gh workflow run build.yml --repo jadpo-dev/jadpo-website --ref main
+      # The live page rather than the run: a push to the site's main cancels
+      # the run and deploys the same release itself.
+      - name: Check jadpo.dev offers the release
+        run: |
+          for _ in $(seq 40); do
+            page="$(curl --silent --show-error --fail --max-time 20 https://jadpo.dev/install || true)"
+            if [[ "$page" == *"/releases/download/$TAG/"* ]]; then
+              echo "jadpo.dev offers $TAG"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::jadpo.dev doesn't offer $TAG ten minutes after its build started. See https://github.com/jadpo-dev/jadpo-website/actions/workflows/build.yml"
+          exit 1

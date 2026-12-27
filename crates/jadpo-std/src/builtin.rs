@@ -120,6 +120,11 @@ pub enum Builtin {
     /// key, never its root key, as `jadpo matter fabric new` writes them.
     /// Always secret, and only a Matter connection's `fabric:` reads it.
     MatterFabric,
+    /// A Thread network's active operational dataset (area 11, "Thread
+    /// networks"; chunk MT9): its network key, ids, name, mesh-local
+    /// prefix and channel, in hexadecimal as a border router gives it.
+    /// Always secret, and only a Matter connection's `thread:` reads it.
+    MatterThreadDataset,
 }
 
 /// `RecordVersion`'s own rules: from 1 to 2^53 - 1, so it is a JSON
@@ -192,7 +197,7 @@ static PAGE_SIZE_RULES: crate::Rules = crate::Rules {
 };
 
 impl Builtin {
-    pub const ALL: [Builtin; 54] = [
+    pub const ALL: [Builtin; 55] = [
         Builtin::Bool,
         Builtin::Int,
         Builtin::Decimal,
@@ -247,6 +252,7 @@ impl Builtin {
         Builtin::RecordVersion,
         Builtin::SocketId,
         Builtin::MatterFabric,
+        Builtin::MatterThreadDataset,
     ];
 
     pub fn name(self) -> &'static str {
@@ -287,6 +293,7 @@ impl Builtin {
             Builtin::RecordVersion => "RecordVersion",
             Builtin::SocketId => "SocketId",
             Builtin::MatterFabric => "Matter.Fabric",
+            Builtin::MatterThreadDataset => "Matter.ThreadDataset",
         }
     }
 
@@ -315,7 +322,8 @@ impl Builtin {
             | Builtin::SigningKey
             | Builtin::EncryptionKey
             | Builtin::PrivateKey
-            | Builtin::MatterFabric => Builtin::Text,
+            | Builtin::MatterFabric
+            | Builtin::MatterThreadDataset => Builtin::Text,
             Builtin::PageSize | Builtin::PluralCount | Builtin::RecordVersion => Builtin::Int,
             Builtin::SocketId => Builtin::Uuid,
             other => other,
@@ -351,6 +359,7 @@ impl Builtin {
                 | Builtin::RecordVersion
                 | Builtin::SocketId
                 | Builtin::MatterFabric
+                | Builtin::MatterThreadDataset
         )
     }
 
@@ -366,6 +375,7 @@ impl Builtin {
                 | Builtin::EncryptionKey
                 | Builtin::PrivateKey
                 | Builtin::MatterFabric
+                | Builtin::MatterThreadDataset
         )
     }
 

@@ -413,7 +413,7 @@ keeps it on the server:
 - a connection's `url:`;
 - an integration's `credential:`, and its webhook `secret:`
   ([Connecting in `app.jadpo`](11-integrations.md#connecting-in-appjadpo));
-- a Matter connection's `fabric:` and its `wifi:`
+- a Matter connection's `fabric:`, its `wifi:` and its `thread:`
   ([Keys and secrets](11-integrations.md#keys-and-secrets));
 - an authentication `signing_key:`
   ([The application and revocation](08-identity.md#the-application-and-revocation));
@@ -590,6 +590,10 @@ so it only ever goes into a pipe:
 ```text
 $ jadpo config generate field_encryption_key | wrangler secret put FIELD_ENCRYPTION_KEY
 ```
+
+For a `Matter.ThreadDataset` setting both make a new Thread network's
+dataset the same way
+([Thread networks](11-integrations.md#thread-networks)).
 
 ### Checking values: `jadpo config check`
 

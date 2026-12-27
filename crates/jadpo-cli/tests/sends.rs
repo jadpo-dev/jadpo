@@ -103,7 +103,7 @@ pub fn posted(digest: &str, bytes: &[u8]) -> String {
 
 #[test]
 fn route_tests_read_what_is_sent_as_its_field() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("tests");
@@ -115,7 +115,7 @@ fn route_tests_read_what_is_sent_as_its_field() {
 
 #[test]
 fn a_real_server_sends_the_field_to_the_byte() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("dev");

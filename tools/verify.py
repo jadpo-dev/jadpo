@@ -341,6 +341,9 @@ WORKERS_SHOWN = ('skipped:', 'measured:')
 # A test file with a live part calls the one helper that says whether it
 # runs (crates/jadpo-test/src/live.rs).
 LIVE_CALL = re.compile(r'(?<![\w])live\(\)')
+# A test that reads the variable itself: it would pass, having run nothing
+# and said nothing, where `live()` is found and given a server.
+SILENT_SKIP = re.compile(r'\bvar(?:_os)?\(\s*"JADPO_SKIP_POSTGRES"')
 # A module of an integration binary's main.rs, with the file `#[path]` names.
 TEST_MODULE = re.compile(r'^[ \t]*(?:#\[path\s*=\s*"([^"]+)"\]\s*)?mod\s+(\w+)\s*;', re.MULTILINE)
 
@@ -750,24 +753,30 @@ class PostgresServer:
 
 
 def strays(binary: TestBinary, prefixes: list[str]) -> list[str]:
-    """`--skip` arguments for the tests `prefixes` would match by substring
-    but whose names don't start with one of them."""
+    """The tests `prefixes` would match by substring but whose names don't
+    start with one of them."""
     ok, out = run([binary.executable, '--list', '--format', 'terse'], cwd=binary.manifest_dir)
     if not ok:
         return []
     names = [line.rsplit(': ', 1)[0] for line in out.splitlines() if line.endswith(': test')]
-    stray = sorted({name for name in names
-                    if any(prefix in name for prefix in prefixes)
-                    and not any(name.startswith(prefix) for prefix in prefixes)})
-    return [arg for name in stray for arg in ('--skip', name)]
+    return sorted({name for name in names
+                   if any(prefix in name for prefix in prefixes)
+                   and not any(name.startswith(prefix) for prefix in prefixes)})
 
 
 def test_jobs(step: Step, binaries: list[TestBinary]):
     """The (label, command, cwd, env) of each binary `step` runs, as `cargo
     test` would run it: from its package's folder."""
     if step.tests == 'everything':
-        chosen = [(b, [arg for package, filter in sorted(step.owned) if package == b.package
-                       and b.kind == 'test' for arg in ('--skip', filter)]) for b in binaries]
+        chosen = []
+        for b in binaries:
+            owned = [filter for package, filter in sorted(step.owned) if package == b.package and b.kind == 'test']
+            chosen.append((b, [arg for filter in owned for arg in ('--skip', filter)]))
+            # `--skip` matches anywhere in a name too, so a test of
+            # `dev_provider_calls::` goes with `provider_calls::`, which
+            # another step runs: each such test is run by its own name.
+            if owned and (left := strays(b, owned)):
+                chosen.append((b, ['--exact', *left]))
     else:
         packages = sorted({package for package, _ in step.tests})
         integration = {b.package: b for b in binaries if b.kind == 'test' and b.target == INTEGRATION}
@@ -777,7 +786,8 @@ def test_jobs(step: Step, binaries: list[TestBinary]):
         # libtest matches a filter anywhere in a test's name, so `deliveries::`
         # would also run `step_deliveries::`; skip every listed test whose
         # module only ends with the one asked for.
-        chosen = [(integration[package], [*prefixes, *strays(integration[package], prefixes)])
+        chosen = [(integration[package], [*prefixes, *(arg for name in strays(integration[package], prefixes)
+                                                          for arg in ('--skip', name))])
                   for package in packages
                   for prefixes in [[filter for p, filter in step.tests if p == package]]]
     for binary, filters in chosen:
@@ -899,6 +909,10 @@ def self_test() -> list[str]:
         named = [name for name, _, _ in postgres_steps([], Path(tmp))]
         if len(named) != 2:
             problems.append(f'steps for a sample tree\'s live files with an empty table: {named}')
+    silent = [str(file.relative_to(ROOT)) for file in sorted(ROOT.glob('crates/*/tests/**/*.rs'))
+              if SILENT_SKIP.search(file.read_text())]
+    if silent:
+        problems.append(f'tests that skip without jadpo_test::live(), so no step runs them: {", ".join(silent)}')
     live = modules(live_test_files())
     if not live:
         problems.append('no test file calls jadpo_test::live()')

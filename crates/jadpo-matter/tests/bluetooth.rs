@@ -1,7 +1,8 @@
 //! Pairing a device out of its box (area 11, "Pairing a new device";
-//! chunk MT8), against virtual devices on no network: each is found over
-//! the test rig's Bluetooth, given the Wi-Fi network the connection names,
-//! and then found on this machine's network, where it answers from then on.
+//! chunks MT8 and MT9), against virtual devices on no network: each is
+//! found over the test rig's Bluetooth, given the Wi-Fi or Thread network
+//! the connection names, and then found on this machine's network, where it
+//! answers from then on, as a Thread device does through its border router.
 //! The rig stands in for the radio alone (`jadpo_matter::Bluetooth::Rig`):
 //! Matter's transport over Bluetooth and everything above it run as they
 //! do over BlueZ, which jadpo-cli's `matter_bluetooth.rs` runs.
@@ -9,7 +10,7 @@
 use std::time::Duration;
 
 use jadpo_matter::controller::{Refusal, Step};
-use jadpo_matter::{Bluetooth, Controller, Happening, Wifi};
+use jadpo_matter::{Bluetooth, Controller, Happening, Network, ThreadDataset, Wifi};
 use serde_json::{Value, json};
 
 use crate::controller::{Device, controller_over, ended, has_node, request};
@@ -26,9 +27,24 @@ fn wifi() -> Option<Wifi> {
     Some(Wifi::new(SSID, PASSWORD).expect("a network"))
 }
 
+/// A Thread network of this test's own: its dataset, as a border router
+/// that knows a part this release doesn't gives it, and how it reads.
+fn thread() -> (String, Option<ThreadDataset>) {
+    let made = jadpo_std::matter::dataset::generate(&|bytes| getrandom::fill(bytes).is_ok())
+        .expect("a dataset");
+    let text = format!("4a0300000f{made}");
+    let read = ThreadDataset::read(&text).expect("it reads");
+    (text, Some(read))
+}
+
 fn over(devices: &[&Device], wifi: Option<Wifi>) -> Controller {
+    networks(devices, wifi, None)
+}
+
+/// A controller that gives both networks to whichever device needs each.
+fn networks(devices: &[&Device], wifi: Option<Wifi>, thread: Option<ThreadDataset>) -> Controller {
     let at = devices.iter().map(|device| device.bluetooth()).collect();
-    controller_over(true, wifi, Bluetooth::Rig(at))
+    controller_over(true, wifi, thread, Bluetooth::Rig(at))
 }
 
 /// Why pairing `device` failed, having shown neither the network nor the
@@ -55,30 +71,49 @@ fn refused(controller: &Controller, device: &Device) -> (Vec<Step>, Refusal, Str
     }
 }
 
-const ALL: [Step; 7] = [
-    Step::Finding,
-    Step::Opening,
-    Step::Attesting,
-    Step::Issuing,
-    Step::Reading,
-    Step::Joining,
-    Step::Completing,
-];
+/// Every step of a device that joins `network`.
+fn all(network: Network) -> [Step; 7] {
+    [
+        Step::Finding,
+        Step::Opening,
+        Step::Attesting,
+        Step::Issuing,
+        Step::Reading,
+        Step::Joining(network),
+        Step::Completing,
+    ]
+}
 
-/// `device` pairs as `node_id`, given the network, through every step.
+/// `device` pairs as `node_id`, given the Wi-Fi network, through every
+/// step.
 fn joins(controller: &Controller, device: &Device, node_id: u64) {
-    assert!(controller.pair(request(node_id, device.code())));
-    let (steps, end) = ended(controller, Duration::from_secs(120));
-    let Happening::Paired { report, .. } = end else {
-        panic!("expected the device to pair, got {end:?} after {steps:?}");
-    };
-    assert_eq!(steps, ALL);
-    assert_eq!(report.network, jadpo_matter::Network::Wifi);
+    pairs(controller, device, node_id, Network::Wifi);
     assert_eq!(
         device.said("wifi", Duration::from_secs(5)),
         Some(json!({ "ssid": SSID, "password": PASSWORD }))
     );
     device.fabrics_until(has_node(node_id), Duration::from_secs(10));
+}
+
+/// `device` pairs as `node_id`, given the Thread network `dataset` is, byte
+/// for byte, through every step.
+fn joins_thread(controller: &Controller, device: &Device, node_id: u64, dataset: &str) {
+    pairs(controller, device, node_id, Network::Thread);
+    assert_eq!(
+        device.said("thread", Duration::from_secs(5)),
+        Some(json!(dataset))
+    );
+    device.fabrics_until(has_node(node_id), Duration::from_secs(10));
+}
+
+fn pairs(controller: &Controller, device: &Device, node_id: u64, network: Network) {
+    assert!(controller.pair(request(node_id, device.code())));
+    let (steps, end) = ended(controller, Duration::from_secs(120));
+    let Happening::Paired { report, .. } = end else {
+        panic!("expected the device to pair, got {end:?} after {steps:?}");
+    };
+    assert_eq!(steps, all(network));
+    assert_eq!(report.network, network);
 }
 
 #[test]
@@ -107,17 +142,100 @@ fn without_wifi_a_device_that_needs_it_fails_no_network() {
     assert_eq!(refusal, Refusal::NoNetwork, "{detail}");
     assert!(detail.contains("no `wifi:`"), "{detail}");
     // Before it is given a certificate.
-    assert_eq!(steps, ALL[..3]);
+    assert_eq!(steps, all(Network::Wifi)[..3]);
     // It is as it was, and pairs once there is a network for it.
     joins(&over(&[&device], wifi()), &device, 0x23);
 }
 
 #[test]
-fn a_thread_device_isnt_given_wifi() {
+fn a_thread_device_is_given_the_dataset_and_reached_where_it_joins() {
     let device = boxed(&["--needs", "thread"]);
-    let (_, refusal, detail) = refused(&over(&[&device], wifi()), &device);
+    let (text, dataset) = thread();
+    let controller = networks(&[&device], None, dataset);
+    joins_thread(&controller, &device, 0x31, &text);
+    // It is on the network now, and answers there.
+    let described = futures_lite::future::block_on(controller.describe(0x31));
+    let described = described.expect("it answers");
+    assert_eq!(described.endpoints.len(), 1, "{described:?}");
+    let removal = futures_lite::future::block_on(controller.remove(0x31));
+    assert_eq!(removal, jadpo_matter::Removal::Removed);
+}
+
+#[test]
+fn a_thread_device_that_drops_bluetooth_as_it_joins_still_pairs() {
+    let device = boxed(&["--needs", "thread", "--leaves"]);
+    let (text, dataset) = thread();
+    let controller = networks(&[&device], None, dataset);
+    joins_thread(&controller, &device, 0x32, &text);
+}
+
+/// One connection may have both networks: each device is given the one it
+/// joins, and is told nothing of the other.
+#[test]
+fn each_device_is_given_the_network_it_needs() {
+    let (plug, bulb) = (boxed(&[]), boxed(&["--needs", "thread"]));
+    let (text, dataset) = thread();
+    let controller = networks(&[&plug, &bulb], wifi(), dataset);
+    joins(&controller, &plug, 0x33);
+    joins_thread(&controller, &bulb, 0x34, &text);
+    assert_eq!(plug.said("thread", Duration::from_millis(200)), None);
+    assert_eq!(bulb.said("wifi", Duration::from_millis(200)), None);
+}
+
+#[test]
+fn a_device_isnt_given_the_other_kind_of_network() {
+    let (text, dataset) = thread();
+    let bulb = boxed(&["--needs", "thread"]);
+    let (steps, refusal, detail) = refused(&over(&[&bulb], wifi()), &bulb);
     assert_eq!(refusal, Refusal::NoNetwork, "{detail}");
-    assert!(detail.contains("Thread"), "{detail}");
+    assert!(detail.contains("no `thread:`"), "{detail}");
+    // Before it is given a certificate.
+    assert_eq!(steps, all(Network::Thread)[..3]);
+    assert_eq!(bulb.said("wifi", Duration::from_millis(200)), None);
+    // It is as it was, and pairs once there is a network for it.
+    let controller = networks(&[&bulb], None, dataset.clone());
+    joins_thread(&controller, &bulb, 0x35, &text);
+
+    let plug = boxed(&[]);
+    let (_, refusal, detail) = refused(&networks(&[&plug], None, dataset), &plug);
+    assert_eq!(refusal, Refusal::NoNetwork, "{detail}");
+    assert!(detail.contains("no `wifi:`"), "{detail}");
+    assert_eq!(plug.said("thread", Duration::from_millis(200)), None);
+}
+
+#[test]
+fn a_thread_network_that_refuses_the_key_is_named_without_it() {
+    let device = boxed(&["--needs", "thread", "--unwelcome"]);
+    let (text, dataset) = thread();
+    let (steps, refusal, detail) = refused(&networks(&[&device], None, dataset), &device);
+    assert_eq!(refusal, Refusal::Refused, "{detail}");
+    assert!(detail.contains("the key `thread:` gives"), "{detail}");
+    for at in (0..text.len() - 8).step_by(2) {
+        assert!(!detail.contains(&text[at..at + 8]), "{detail}");
+    }
+    assert_eq!(steps, all(Network::Thread)[..6]);
+    // The certificate it was given is undone.
+    device.fabrics_until(<[Value]>::is_empty, Duration::from_secs(20));
+}
+
+/// A device that nobody certified isn't given the network's key, whatever
+/// it says it needs.
+#[test]
+fn a_device_whose_attestation_fails_is_given_nothing() {
+    let device = boxed(&["--needs", "thread"]);
+    let (_, dataset) = thread();
+    let controller = controller_over(
+        false,
+        wifi(),
+        dataset,
+        Bluetooth::Rig(vec![device.bluetooth()]),
+    );
+    let (steps, refusal, detail) = refused(&controller, &device);
+    assert_eq!(refusal, Refusal::TestDevice, "{detail}");
+    assert_eq!(steps, all(Network::Thread)[..3]);
+    for network in ["thread", "wifi"] {
+        assert_eq!(device.said(network, Duration::from_millis(200)), None);
+    }
 }
 
 #[test]
@@ -126,7 +244,7 @@ fn a_network_that_refuses_the_password_is_named_without_it() {
     let (steps, refusal, detail) = refused(&over(&[&device], wifi()), &device);
     assert_eq!(refusal, Refusal::Refused, "{detail}");
     assert!(detail.contains("password"), "{detail}");
-    assert_eq!(steps, ALL[..6]);
+    assert_eq!(steps, all(Network::Wifi)[..6]);
     // The certificate it was given is undone.
     device.fabrics_until(<[Value]>::is_empty, Duration::from_secs(20));
 }
@@ -176,6 +294,7 @@ fn what_isnt_a_device_is_left_alone() {
             });
         }
     });
-    let controller = controller_over(true, wifi(), Bluetooth::Rig(vec![at, device.bluetooth()]));
+    let rig = Bluetooth::Rig(vec![at, device.bluetooth()]);
+    let controller = controller_over(true, wifi(), None, rig);
     joins(&controller, &device, 0x25);
 }

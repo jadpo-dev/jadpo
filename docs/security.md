@@ -19,8 +19,8 @@ carry the weight. How to report a vulnerability is in
 | Someone whose text reaches a call | Values in a provider's path, query or body | Placeholders escaped as one path segment each (`.`, `..` and empty refused); query and body as JSON |
 | A model | Its answers | No tool calling; data blocks escaped against closing tags in every encoding ([AI](language/21-ai.md)) |
 | Another user on the app's server | Files and links planted on its disk | [Built-in services](language/16-built-in-services.md), "The disk driver": only keys the runtime makes; every folder and file opened relative to the one above without following a link, and only a regular file read; folders `0700` and files `0600`; a store whose folder others can write to isn't built; `path:` never inside the project |
-| A Matter device, or anything on the network or in Bluetooth's reach that answers as one | Any message to the controller: before it pairs, as anyone may; once paired, over a session its certificate opened | [How the Matter controller works](language/11-integrations.md#how-the-matter-controller-works): its certificates and its signature of a fresh challenge checked before it is given any of the fabric's, or the Wi-Fi network's password, with no setting that skips a check; over Bluetooth one device at a time, only while a pairing runs, each scan, connection and message bounded in time and size; the key derivation it may ask for bounded; an unsigned answer never removing a device; every answer, report, queue and wait bounded, in count and in time, and one device's holding up no other's; each value held to the specification before it is kept, and only for the endpoints of the device's record; text kept without control characters; each command under policy, rate-limited, logged before it is sent, and never sent twice when that would act twice |
-| Whoever reads the app's database | Its rows, or a backup of them | The Matter fabric's keys are only in its setting, as the Wi-Fi network's name and password are, and pairing codes nowhere; a restored copy never gives a device's node id to another |
+| A Matter device, or anything on the network or in Bluetooth's reach that answers as one | Any message to the controller: before it pairs, as anyone may; once paired, over a session its certificate opened | [How the Matter controller works](language/11-integrations.md#how-the-matter-controller-works): its certificates and its signature of a fresh challenge checked before it is given any of the fabric's, or the Wi-Fi network's password or the Thread network's key, with no setting that skips a check; over Bluetooth one device at a time, only while a pairing runs, each scan, connection and message bounded in time and size; the key derivation it may ask for bounded; an unsigned answer never removing a device; every answer, report, queue and wait bounded, in count and in time, and one device's holding up no other's; each value held to the specification before it is kept, and only for the endpoints of the device's record; text kept without control characters; each command under policy, rate-limited, logged before it is sent, and never sent twice when that would act twice |
+| Whoever reads the app's database | Its rows, or a backup of them | The Matter fabric's keys are only in its setting, as the Wi-Fi network's name and password and the Thread network's dataset are, and pairing codes nowhere; a restored copy never gives a device's node id to another |
 | A package the app installs | Its own code, run inside the app's actions | [External services](language/11-integrations.md), "What package code may do": it calls only its own API, through the connection the app gave it, and reads none of the app's settings or keys, data or sign-in |
 
 On Workers the same runtime runs: secrets are Wrangler secrets, never
@@ -50,14 +50,15 @@ properties are in `fuzz/src/`:
 | `parse` | Any text, as a file, a snippet and a template | The parser's guarantees (compiler/runtime §2.2): no panic, no lost text, one error a line with its edits inside the text, clean edits converging; what parses cleanly formats without `format.unsafe` |
 | `check` | A loose file, or a project's files each headed `//// <path>` | Loaded by the loader's rules, checked, and planned for the interpreter when it checks: no panic |
 | `request` | An application byte, then a request as text: `METHOD TARGET`, header lines, a blank line, the body | Only what hyper could hand over, made as the native host makes it, answered by a teaching example with routes or webhooks served by the interpreter, then read by the input reader of the route its path finds: no panic |
-| `matter` | A byte for what is read, then a Matter device's messages, each its length in two bytes and its bytes | Read as the controller reads a report, an answer to a command, a write or a read, or one value, then kept as the runtime keeps a report, or read as an advertisement and what a device nearby says over Bluetooth: no panic; values nest 16 deep at most and read back as they were written; no more clusters, attributes, endpoints or text than are kept, and none twice; the same report again changes nothing; what is kept is what a store takes, reads back as it was, and always makes an event the app's subscribers can read |
+| `matter` | A byte for what is read, then a Matter device's messages, each its length in two bytes and its bytes | Read as the controller reads a report, an answer to a command, a write or a read, or one value, then kept as the runtime keeps a report, or read as an advertisement and what a device nearby says over Bluetooth, or as a pasted Thread dataset: no panic; values nest 16 deep at most and read back as they were written; no more clusters, attributes, endpoints or text than are kept, and none twice; the same report again changes nothing; what is kept is what a store takes, reads back as it was, and always makes an event the app's subscribers can read; a dataset that reads is what was pasted, byte for byte, within its bounds and each part once |
 
 The seeds are the teaching examples, the golden todo, the parser's broken
 files, the error pages' `jadpo` blocks, and a request for each route of
 each served example, its placeholders and input made from their types; for
 `matter`, each cluster's attributes as a device starts with them, reported
-and read, what a device says it is, answers to a command and a write, and
-a new device's advertisement with what it says over Bluetooth.
+and read, what a device says it is, answers to a command and a write, a
+new device's advertisement with what it says over Bluetooth, and a Thread
+dataset.
 With no sanitizer (the code forbids `unsafe`), cargo-fuzz runs on the
 pinned stable toolchain:
 
@@ -103,8 +104,9 @@ them (`JADPO_FUZZ_MESSAGES` for more).
   No workflow runs on `pull_request_target` or `workflow_run`, and no
   checkout keeps its credentials.
 - A pull request from a fork gets a read-only token and no secrets; the
-  secrets (release-please's token, the extension's publishing tokens) are
-  read only on a push to `main` or a release started by hand, and the
+  secrets (release-please's token, the extension's publishing tokens, the
+  site's deploy token, which can start the site's workflows and nothing
+  else) are read only on a push to `main` or a release started by hand, and the
   issue agent's model key only beside a read-only token ("The issue
   agent", below).
 - The verifier's image runs code from anyone's repository, so the job that

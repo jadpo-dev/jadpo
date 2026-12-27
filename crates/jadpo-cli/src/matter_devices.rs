@@ -820,7 +820,7 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     let started = Instant::now();
     let mut node = None;
     let mut step: Option<String> = None;
-    let mut bluetooth = false;
+    let mut way = Way::default();
     let mut ended: Option<Value> = None;
     let mut refusal: Option<Diagnostic> = None;
     let mut request = json!({"do": "pair", "code": code, "label": label});
@@ -834,10 +834,11 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
             return true;
         }
         if let Some(next) = line.get("step").and_then(Value::as_str) {
-            bluetooth = line.get("bluetooth") == Some(&Value::Bool(true));
+            way.bluetooth = line.get("bluetooth") == Some(&Value::Bool(true));
+            way.thread |= line.get("network").and_then(Value::as_str) == Some("thread");
             if let Some(done) = step
                 .as_deref()
-                .and_then(|done| finished(done, &discriminator, bluetooth, node))
+                .and_then(|done| finished(done, &discriminator, way, node))
             {
                 stderr.push_str(&status(Outcome::Success, done));
             }
@@ -887,7 +888,7 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     if let Some(record) = ended.get("paired") {
         if let Some(done) = step
             .as_deref()
-            .and_then(|done| finished(done, &discriminator, bluetooth, node))
+            .and_then(|done| finished(done, &discriminator, way, node))
         {
             stderr.push_str(&status(Outcome::Success, done));
         }
@@ -931,7 +932,11 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
         &Screen::new()
             .with(Block::Status {
                 outcome: Outcome::Failure,
-                text: format!("{}: {reason}, {}", doing_words(at), refusal_words(reason)),
+                text: format!(
+                    "{}: {reason}, {}",
+                    doing_words(at, way),
+                    refusal_words(reason)
+                ),
                 rows: detail
                     .map(|detail| ("because".to_string(), detail.to_string()))
                     .into_iter()
@@ -970,12 +975,27 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     }
 }
 
+/// The way a device was paired, as its steps said.
+#[derive(Clone, Copy, Default)]
+struct Way {
+    /// It was found over Bluetooth, being on no network.
+    bluetooth: bool,
+    /// The network it was given is a Thread one.
+    thread: bool,
+}
+
+impl Way {
+    fn network(self) -> &'static str {
+        if self.thread { "Thread" } else { "Wi-Fi" }
+    }
+}
+
 /// The status line of step `step` once it has finished; `None` for one
-/// the screen doesn't list. `bluetooth` says how the device was found.
-fn finished(step: &str, discriminator: &str, bluetooth: bool, node: Option<u64>) -> Option<String> {
+/// the screen doesn't list.
+fn finished(step: &str, discriminator: &str, way: Way, node: Option<u64>) -> Option<String> {
     match step {
         "finding" => {
-            let place = if bluetooth {
+            let place = if way.bluetooth {
                 "over Bluetooth"
             } else {
                 "on the network"
@@ -989,7 +1009,7 @@ fn finished(step: &str, discriminator: &str, bluetooth: bool, node: Option<u64>)
             Some(node) => format!("Issued its certificate, node 0x{node:016X}"),
             None => "Issued its certificate".to_string(),
         }),
-        "joining" => Some("Gave it the Wi-Fi network".to_string()),
+        "joining" => Some(format!("Gave it the {} network", way.network())),
         _ => None,
     }
 }
@@ -1013,12 +1033,13 @@ fn read_line(record: &Value) -> String {
 }
 
 /// What step `step` was doing, for the line that says it failed.
-fn doing_words(step: &str) -> &'static str {
+fn doing_words(step: &str, way: Way) -> &'static str {
     match step {
         "opening" => "Opening a session",
         "attesting" => "Verifying its attestation",
         "issuing" => "Issuing its certificate",
         "reading" => "Reading its endpoints",
+        "joining" if way.thread => "Joining the Thread network",
         "joining" => "Joining the Wi-Fi network",
         "completing" => "Completing the pairing",
         _ => "Finding the device",
@@ -1059,7 +1080,7 @@ fn refusal_hint(reason: &str) -> (&'static str, &'static str) {
         ),
         "no_network" => (
             "jadpo help matter",
-            "says how `wifi:` gives a new device its network",
+            "says how `wifi:` and `thread:` give a new device its network",
         ),
         _ => ("jadpo matter pair", "tries again"),
     }
@@ -1459,6 +1480,42 @@ mod tests {
         );
     }
 
+    /// The network a step names is kept from the step that gives it to the
+    /// line that says it was given, or that joining it failed.
+    #[cfg(unix)]
+    #[test]
+    fn a_pairing_names_the_network_it_gave() {
+        let joining = [
+            json!({"started": {"node_id": 7}}),
+            json!({"step": "finding"}),
+            json!({"step": "reading", "bluetooth": true}),
+            json!({"step": "joining", "bluetooth": true, "network": "thread"}),
+        ];
+        let env = Environment::empty().with_var("NO_COLOR", "1");
+        let mut lines = joining.to_vec();
+        lines.push(json!({"step": "completing", "bluetooth": true}));
+        lines.push(json!({"paired": {"id": "4c1e77a0-0000-4000-8000-000000000001"}}));
+        let (args, _control, _) = answering("thread", &lines);
+        let ran = pair_with(&args, CODE, &env);
+        assert_eq!(ran.code, 0, "{}", ran.stderr);
+        assert!(
+            ran.stderr.contains("Gave it the Thread network"),
+            "{}",
+            ran.stderr
+        );
+
+        let mut lines = joining.to_vec();
+        lines.push(json!({"failed": {"reason": "refused", "detail": "it left"}}));
+        let (args, _control, _) = answering("unjoined", &lines);
+        let ran = pair_with(&args, CODE, &env);
+        assert_eq!(ran.code, 1);
+        assert!(
+            ran.stderr.contains("Joining the Thread network: refused"),
+            "{}",
+            ran.stderr
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_app_answering_all_it_takes_is_busy() {
@@ -1502,21 +1559,34 @@ mod tests {
     #[test]
     fn a_finished_step_says_what_it_found() {
         assert_eq!(
-            finished("finding", "3840", false, None).as_deref(),
+            finished("finding", "3840", Way::default(), None).as_deref(),
             Some("Found the device on the network, discriminator 3840")
         );
+        let wifi = Way {
+            bluetooth: true,
+            thread: false,
+        };
         assert_eq!(
-            finished("finding", "3840", true, None).as_deref(),
+            finished("finding", "3840", wifi, None).as_deref(),
             Some("Found the device over Bluetooth, discriminator 3840")
         );
         assert_eq!(
-            finished("issuing", "", true, Some(7)).as_deref(),
+            finished("issuing", "", wifi, Some(7)).as_deref(),
             Some("Issued its certificate, node 0x0000000000000007")
         );
         assert_eq!(
-            finished("joining", "", true, None).as_deref(),
+            finished("joining", "", wifi, None).as_deref(),
             Some("Gave it the Wi-Fi network")
         );
-        assert_eq!(finished("opening", "", true, None), None);
+        let thread = Way {
+            thread: true,
+            ..wifi
+        };
+        assert_eq!(
+            finished("joining", "", thread, None).as_deref(),
+            Some("Gave it the Thread network")
+        );
+        assert_eq!(doing_words("joining", thread), "Joining the Thread network");
+        assert_eq!(finished("opening", "", wifi, None), None);
     }
 }

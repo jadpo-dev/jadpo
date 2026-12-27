@@ -32,8 +32,8 @@
 //!    the one access-list entry Jadpo writes.
 //! 6. **Reading** its endpoints and basic information, still under the
 //!    fail-safe, so a device whose answers don't read leaves as it came.
-//! 7. **Joining** the network `wifi:` names, for a device found over
-//!    Bluetooth ([`joining`], chunk MT8).
+//! 7. **Joining** the network `wifi:` or `thread:` names, for a device
+//!    found over Bluetooth ([`joining`], chunks MT8 and MT9).
 //! 8. **CASE and `CommissioningComplete`**, which ends the fail-safe, then
 //!    the fabric's label, which is no reason to fail when the device
 //!    refuses it.
@@ -95,6 +95,7 @@ use zeroize::Zeroizing;
 use crate::attestation::{self, Evidence, NONCE_LEN};
 use crate::bluetooth::{Bluetooth, Nearby, Radio};
 use crate::device::{self, Description, DeviceReport, EndpointReport, Network};
+use crate::thread::ThreadDataset;
 use crate::tlv::Tlv;
 use crate::wifi::Wifi;
 use crate::{Fabric, TrustStore};
@@ -182,8 +183,10 @@ pub struct Config {
     pub interface: Option<String>,
     /// `test_devices: true`.
     pub test_devices: bool,
-    /// `wifi:`, the network a device out of its box is given.
+    /// `wifi:`, the Wi-Fi network a device out of its box is given.
     pub wifi: Option<Wifi>,
+    /// `thread:`, the Thread network such a device is given.
+    pub thread: Option<ThreadDataset>,
     /// Whose Bluetooth finds that device: this machine's, but for a test.
     pub bluetooth: Bluetooth,
     pub trust: TrustStore,
@@ -197,6 +200,7 @@ impl core::fmt::Debug for Config {
             .field("interface", &self.interface)
             .field("test_devices", &self.test_devices)
             .field("wifi", &self.wifi)
+            .field("thread", &self.thread)
             .field("bluetooth", &self.bluetooth)
             .finish_non_exhaustive()
     }
@@ -277,9 +281,10 @@ pub enum Step {
     Attesting,
     Issuing,
     Reading,
-    /// A device found over Bluetooth is given the network `wifi:` names,
-    /// its fail-safe armed again for as long as joining takes.
-    Joining,
+    /// A device found over Bluetooth is given this network, the one
+    /// `wifi:` or `thread:` names, its fail-safe armed again for as long as
+    /// joining takes.
+    Joining(Network),
     /// `CommissioningComplete` is about to be sent: from here a device
     /// may hold the fabric's certificate for good, so the controller waits
     /// until the runtime has kept this ([`Handle::keeps`]).
@@ -294,23 +299,9 @@ impl Step {
             Step::Attesting => "attesting",
             Step::Issuing => "issuing",
             Step::Reading => "reading",
-            Step::Joining => "joining",
+            Step::Joining(_) => "joining",
             Step::Completing => "completing",
         }
-    }
-
-    pub fn from_name(name: &str) -> Option<Step> {
-        [
-            Step::Finding,
-            Step::Opening,
-            Step::Attesting,
-            Step::Issuing,
-            Step::Reading,
-            Step::Joining,
-            Step::Completing,
-        ]
-        .into_iter()
-        .find(|step| step.name() == name)
     }
 }
 
@@ -1287,7 +1278,7 @@ impl<C: Crypto> Node<'_, C> {
         let nearby = Nearby::new(
             self.radio,
             request.code.discriminator.filter(),
-            self.config.wifi.is_some(),
+            self.gives_a_network(),
         );
         let pairing = async {
             let mut pase = None;
@@ -1427,7 +1418,7 @@ impl<C: Crypto> Node<'_, C> {
 
         // 7. Its network.
         let fail_safe_until = match network {
-            Some(wifi) => self.join(request, nearby, session, wifi).await?,
+            Some(network) => self.join(request, nearby, session, network).await?,
             None => fail_safe_until,
         };
 
@@ -1524,7 +1515,7 @@ impl<C: Crypto> Node<'_, C> {
                     discriminator,
                     unroutable,
                     nearby,
-                    self.config.wifi.is_some(),
+                    self.gives_a_network(),
                 ));
             }
         }
@@ -2211,12 +2202,14 @@ impl<C: Crypto> Node<'_, C> {
                 }),
             };
         }
-        let doing = if found_by.is_some() {
-            "finding it on the network it joined and opening its operational session"
-        } else {
-            "opening its operational session"
-        };
-        Err(last.ended(doing, Refusal::TimedOut))
+        if found_by.is_none() {
+            return Err(last.ended("opening its operational session", Refusal::TimedOut));
+        }
+        let ended = last.ended(
+            "finding it on the network it joined and opening its operational session",
+            Refusal::TimedOut,
+        );
+        Err(joining::stranded(ended, self.route(node_id).await))
     }
 
     /// The fabric's label, set over the device's operational session: a
