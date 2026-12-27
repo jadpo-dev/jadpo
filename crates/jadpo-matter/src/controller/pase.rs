@@ -201,16 +201,15 @@ mod tests {
     #[test]
     fn a_key_is_derived_only_in_as_many_rounds_as_matter_allows() {
         let crypto = test_only_crypto();
+        let mut passcode = [0u8; 4];
+        let mut salt = [0u8; 16];
+        getrandom::fill(&mut passcode).expect("randomness");
+        getrandom::fill(&mut salt).expect("randomness");
         let derive = |rounds: usize| {
             let bounded = Bounded::new(&crypto);
             let mut key = CryptoSensitive::<32>::new();
             let derived = bounded.pbkdf().and_then(|derivation| {
-                derivation.derive(
-                    CryptoSensitiveRef::new(&[7u8; 4]),
-                    rounds,
-                    &[9u8; 16],
-                    &mut key,
-                )
+                derivation.derive(CryptoSensitiveRef::new(&passcode), rounds, &salt, &mut key)
             });
             (derived.is_ok(), bounded.refused())
         };
