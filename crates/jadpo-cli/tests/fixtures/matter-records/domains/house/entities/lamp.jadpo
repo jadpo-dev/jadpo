@@ -1,0 +1,18 @@
+use house/entities { Person }
+use house/types { LampPlace }
+
+/// A lamp everyone sees and its owner switches.
+entity Lamp {
+    id: Uuid
+    owner_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+    endpoint: Matter.Endpoint
+    spare: Matter.Endpoint?
+    place: LampPlace
+
+    policy: {
+        read: [Access.authenticated]
+        update: [owner_id]
+    }
+}

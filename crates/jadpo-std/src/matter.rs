@@ -336,10 +336,12 @@ pub struct ClusterCall {
     /// A command's fields given, by name, in the order their arguments
     /// follow the endpoint; a write's one value follows it unnamed.
     pub given: Vec<String>,
-    /// The entity whose record the endpoint was read from, when it was:
-    /// a command to it is an update of that record (area 9, "Commands to
-    /// a Matter device"), checked before it is sent. Its record is the
-    /// call's last argument.
+    /// The entity whose record the endpoint was read from, when the checker
+    /// can follow it back to one: a command to it is an update of that
+    /// record (area 9, "Commands to a Matter device"), checked before
+    /// anything about the device is. Its record is the call's last
+    /// argument. With none, only the action's own line under `actions:`
+    /// lets anyone send it, which the checker asks of every way in.
     pub subject: Option<String>,
     /// The conditions the call's `attempt` maps, by their words; one it
     /// doesn't is a fault when it comes, never passed on.
@@ -430,7 +432,8 @@ pub struct MatterCall {
     /// The statement that says whether the caller may update the record
     /// the endpoint was read from, with the store it runs in: the
     /// record's `update:` grants, or the action's line under `actions:`
-    /// (area 9). `None` for an endpoint read from no record.
+    /// (area 9). `None` for an endpoint read from no record; for one read
+    /// from a record, a call without it is refused.
     pub gate: Option<(String, crate::policy::Gated)>,
 }
 

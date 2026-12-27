@@ -246,6 +246,10 @@ pub(crate) struct Facts {
     pub reads: BTreeMap<NodeKey, usize>,
     /// What each call reaches.
     pub reaches: BTreeMap<NodeKey, Reach>,
+    /// Each Matter cluster call to an endpoint read from a record, with the
+    /// record as names (area 9, "Commands to a Matter device"): lowered with
+    /// it as its last argument.
+    pub commanded: BTreeMap<NodeKey, jadpo_syntax::ast::Expr>,
     /// Each call through a connection whose credential is an OAuth grant
     /// that names its owner with `on_behalf_of:` (area 11, "Calling with a
     /// grant"; chunk K12b): lowered with the owner as its last argument.

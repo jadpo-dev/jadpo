@@ -366,6 +366,33 @@ fn a_queue_name_is_lowercase_letters_digits_and_dashes() {
     }
 }
 
+/// Nor does it hold a `Matter.Endpoint`, which would let the sender point a
+/// command at any device (area 11, "Devices and endpoints").
+#[test]
+fn a_queues_event_holding_an_endpoint_is_refused() {
+    for holds in [
+        "part: Matter.Endpoint",
+        "parts: List<Matter.Endpoint>",
+        "device: Matter.Device",
+    ] {
+        let shipped = SHIPPED.replace("order: Text {\n        max_length: 40\n    }", holds);
+        let found = problems(&Project {
+            shipped: &shipped,
+            ..PROJECT
+        });
+        assert_eq!(
+            found
+                .iter()
+                .filter(|problem| problem.contains(
+                    " type.matter_endpoint_made: `OrderShipped` holds a `Matter.Endpoint`, which a message never carries"
+                ))
+                .count(),
+            1,
+            "{holds}: {found:?}"
+        );
+    }
+}
+
 /// A message is read from outside as its event, so an event a queue lists
 /// holds no `File`, which would let the sender name any file's store and
 /// key (area 16, "What a `File` holds").

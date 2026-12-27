@@ -1,11 +1,12 @@
 //! A Matter cluster's commands, writes and reads (area 11, "Commands,
 //! reads and writes"; area 9, "Commands to a Matter device"; chunk MT5).
 //!
-//! A call finds its device by the endpoint's `device_id` among the
+//! A call checks the caller may update the record the endpoint was read
+//! from, before anything about the device, so a caller who may not learns
+//! nothing of it; finds its device by the endpoint's `device_id` among the
 //! fabric's paired devices (`device_gone` when it isn't there), checks the
 //! device's record has the cluster on that endpoint (`unsupported`,
-//! nothing sent), checks the caller may update the record the endpoint
-//! was read from, takes its place under the device's `rate_limit:`
+//! nothing sent), takes its place under the device's `rate_limit:`
 //! (`rate_limited`, nothing sent), writes its entry in the command log as
 //! `sending`, sends it over the device's session through the controller
 //! (or, on a test's simulated fabric, through the connection's fake) and
@@ -94,6 +95,15 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
     let Some((device, number)) = args.first().and_then(endpoint) else {
         return Ended::Defect("a Matter call whose endpoint doesn't read".into());
     };
+    // A command to a record's endpoint updates the record, for policy
+    // (area 9): checked before anything about the device is.
+    if call.changes() && (call.subject.is_some() || site.gate.is_some()) {
+        match permitted(ctx, site.gate.as_ref(), args.last()).await {
+            Ok(true) => {}
+            Ok(false) => return Ended::Failed(Box::new(crate::not_permitted())),
+            Err(error) => return Ended::Store(error),
+        }
+    }
     let host = ctx.host();
     let Some(held) = held(executor, host, &site.connection) else {
         return Ended::Broke(
@@ -119,21 +129,6 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
     // is never sent.
     if !has_cluster(&record, number, cluster.snake) {
         return Ended::Broke(RuleKey::Unsupported);
-    }
-    // A command to a record's endpoint updates the record, for policy
-    // (area 9): checked before it is sent.
-    if call.changes()
-        && let Some((store, gated)) = &site.gate
-        && let Some(Value::Record(subject)) = args.last()
-    {
-        let Some(id) = subject.get("id").and_then(uuid) else {
-            return Ended::Defect("a command's record with no id".into());
-        };
-        match permitted(ctx, store, gated, id).await {
-            Ok(true) => {}
-            Ok(false) => return Ended::Failed(Box::new(crate::not_permitted())),
-            Err(error) => return Ended::Store(error),
-        }
     }
     let given = given(call, args);
     let ask = match asked(call, cluster, number, &given) {
@@ -398,13 +393,26 @@ fn has_cluster(record: &Json, number: u16, snake: &str) -> bool {
     })
 }
 
-/// Whether the caller may update the record `id`, as `gated` decides.
+/// Whether the caller may update `record`, the one the endpoint was read
+/// from, as `gate` decides. With no gate, or no record to ask it of, nobody
+/// may: only a call a test makes without a caller goes unasked.
 async fn permitted(
     ctx: &mut Ctx<'_>,
-    store: &str,
-    gated: &jadpo_std::policy::Gated,
-    id: [u8; 16],
+    gate: Option<&(String, jadpo_std::policy::Gated)>,
+    record: Option<&Value>,
 ) -> Result<bool, StoreError> {
+    if ctx.unpoliced() {
+        return Ok(true);
+    }
+    let Some((store, gated)) = gate else {
+        return Ok(false);
+    };
+    let Some(Value::Record(record)) = record else {
+        return Ok(false);
+    };
+    let Some(id) = record.get("id").and_then(uuid) else {
+        return Ok(false);
+    };
     let Some((sql, params)) =
         crate::http::identity::policed(ctx, "SELECT 1", Some(gated), vec![SqlValue::Uuid(id)])
     else {
@@ -1542,6 +1550,31 @@ mod tests {
             .iter()
             .find(|cluster| cluster.name == name)
             .expect("a cluster Jadpo knows")
+    }
+
+    /// A record's command goes nowhere when the plan gives no statement to
+    /// ask, or the call no record to ask it of (area 9, "Commands to a
+    /// Matter device"): it is refused, never let through.
+    #[test]
+    fn a_command_with_nothing_to_ask_is_refused() {
+        let gate = (
+            "main".to_string(),
+            jadpo_std::policy::Gated {
+                sql: "SELECT 1".into(),
+                extra: Vec::new(),
+            },
+        );
+        let places = crate::Places::new();
+        let host = crate::MemoryHost::new();
+        let asked = |gate: Option<&(String, jadpo_std::policy::Gated)>, record: Option<&Value>| {
+            let mut ctx = Ctx::new(&places, &host, crate::Env::default());
+            crate::executor::block_on(permitted(&mut ctx, gate, record))
+                .expect("nothing waits")
+                .expect("no store is asked")
+        };
+        assert!(!asked(None, Some(&Value::Unit)));
+        assert!(!asked(Some(&gate), None));
+        assert!(!asked(Some(&gate), Some(&Value::Unit)));
     }
 
     #[test]

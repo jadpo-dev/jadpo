@@ -10,6 +10,7 @@ use jadpo_diag::{Diagnostic, rule};
 use jadpo_std::standard::standard_type;
 use jadpo_syntax::ast::{self, AstNode, Expr};
 
+use super::super::decl::{endpoint_read, holds_endpoint};
 use super::super::json_form::{JsonUse, no_json_form};
 use super::super::shape::FieldsBase;
 use super::super::table::Def;
@@ -70,6 +71,14 @@ impl Body<'_> {
             return None;
         };
         if target.has_error() {
+            return None;
+        }
+        // Only Jadpo makes a `Matter.Endpoint` (area 11, "Devices and
+        // endpoints"), and reading one from a document would make it.
+        if holds_endpoint(self.table, &target, &mut Vec::new()) {
+            let span = self.span(value);
+            self.out
+                .push(endpoint_read(written, &target, "a document", span));
             return None;
         }
         if let Some((offending, what)) = self.unwritable(&target, &mut BTreeSet::new(), true) {

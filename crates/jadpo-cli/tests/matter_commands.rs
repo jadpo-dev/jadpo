@@ -378,6 +378,57 @@ fn commands_reads_and_writes_reach_the_rigs_virtual_devices() {
     assert_eq!(entries[0]["principal"], "system", "{}", entries[0]);
 }
 
+/// The files of `fixtures/matter-records`, whose lamps are everyone's to
+/// see and their owner's to switch, and whose test sends each of a lamp's
+/// endpoints a command however the endpoint was reached.
+pub(crate) fn records_files() -> Vec<(String, String)> {
+    fn read(root: &Path, folder: &Path, out: &mut Vec<(String, String)>) {
+        for entry in fs::read_dir(folder).expect("the fixture") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                read(root, &path, out);
+            } else {
+                let name = path.strip_prefix(root).expect("inside it");
+                let text = fs::read_to_string(&path).expect("its text");
+                out.push((name.to_string_lossy().replace('\\', "/"), text));
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/matter-records");
+    let mut out = Vec::new();
+    read(&root, &root, &mut out);
+    out.sort();
+    out
+}
+
+/// A command to a record's endpoint is refused to whoever may not update
+/// the record, whether the endpoint is written in place, named first, held
+/// in an object of the record's or bound by a `match`; one to an endpoint
+/// an action is given is let in by that action's line; and someone refused
+/// learns nothing of the device, neither that it can't do what they asked
+/// nor that it is gone. `compiled.rs` runs the same test compiled.
+#[test]
+fn a_command_is_held_to_the_record_its_endpoint_was_read_from() {
+    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("matter-records");
+    let _ = fs::remove_dir_all(&root);
+    for (path, text) in records_files() {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
+        fs::write(path, text).expect("a file");
+    }
+    for args in [
+        &["migrate", "new", "initial"][..],
+        &["records", "update"],
+        &["test"],
+    ] {
+        let run = jadpo(&root, args, false);
+        assert_eq!(run.code, 0, "{args:?}\n{}{}", run.stdout, run.stderr);
+    }
+}
+
 /// `jadpo matter simulate` adds a device to `jadpo dev`'s fabric that
 /// answers as its clusters say, and `jadpo matter log` lists what it was
 /// sent; a deployable takes none.

@@ -1,0 +1,4 @@
+/// Where a lamp hangs, and the part that lights it there.
+type LampPlace = Object {
+    part: Matter.Endpoint
+}

@@ -12159,9 +12159,12 @@ A `Matter.Endpoint` is the address a command goes to: the device's `id`
 and the endpoint's number. Your records keep one in a field, as `Lamp`
 keeps `endpoint`, stored in two columns. Only Jadpo makes one: it is in a
 `Matter.Device` and in every event a device sends. Your code can't build
-one from its parts, and no request, setting or constant holds one
-(`type.matter_endpoint_made`), so a caller can never point a command at a
-device your records don't name.
+one from its parts, and nothing read from outside holds one: a request, a
+document `json.read` or a token's claims are read from, a model's answer
+or a queue's message (`type.matter_endpoint_made`). No setting or
+constant holds one, and a package can't name one. So nobody outside can
+point a command at a device your records don't name. Your own records,
+events and later runs hold endpoints as they hold any value.
 
 An action reads the fabric's devices with `home.devices.get(device_id)`,
 which fails `device_gone` for one no longer on it, and
@@ -12467,6 +12470,10 @@ action add_device(pairing: DevicePairing) -> Matter.PairingId {
   a [secret value](19-standard-library.md#secret-values), so it arrives
   in a request's body, as `DevicePairing`'s field does, and goes no
   further than the call: it is never stored, logged or put in an event.
+- **Who may pair.** The fabric's devices are none of your records, so an
+  action that calls `home.devices` always needs a line under `actions:`,
+  its own or that of an action that calls it
+  ([The fabric's devices](09-policy.md#the-fabrics-devices)).
 - **It takes a while.** Pairing can take a minute, so the call gives a
   `Matter.PairingId` straight away and pairs in the background. A
   `Matter.DeviceAdded` event carrying that id follows once the device has
@@ -12740,9 +12747,18 @@ policy, as an update of that record: switching a lamp changes the lamp.
 So the caller needs the record's `update` grant, or the action's line
 under `actions:` names who may run it, as for an action's own writes
 ([Commands to a Matter device](09-policy.md#commands-to-a-matter-device)).
-A command to an endpoint read from `home.devices` needs the action's line,
-since the action touches none of your records, and one from a device's
-event runs in a subscriber, as the system.
+
+- **The gate follows the record the endpoint was read from.** Copying an
+  endpoint into another record lets whoever may update that one command
+  the device.
+- **An endpoint read from no record** has no grant to decide it: one from
+  `home.devices` or a device's event, one an action is given as a
+  parameter, or one out of a list. The action that sends the command
+  needs its own line under `actions:`, wherever it is called from.
+- **A subscriber, a schedule or a later run** sends as the system, so the
+  record's `update:`, or the action's line, names `Access.system`.
+- **The check comes first**, before the device is looked up, so a caller
+  who is refused learns nothing about the device.
 
 ### What devices report
 

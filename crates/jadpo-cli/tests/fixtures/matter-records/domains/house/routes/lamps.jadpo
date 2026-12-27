@@ -1,0 +1,55 @@
+use house/actions { dim_lamp, forget_plug, switch_direct, switch_either, switch_given, switch_named, switch_placed, switch_spare }
+use house/entities { Lamp }
+
+/// The lamps.
+routes Lamps {
+    prefix: /lamps
+
+    /// Written in place.
+    POST /{lamp_id: Lamp.id}/direct {
+        status: SuccessStatus.no_content
+        run: switch_direct(lamp_id)
+    }
+
+    /// Through a variable.
+    POST /{lamp_id: Lamp.id}/named {
+        status: SuccessStatus.no_content
+        run: switch_named(lamp_id)
+    }
+
+    /// In an object the lamp holds.
+    POST /{lamp_id: Lamp.id}/placed {
+        status: SuccessStatus.no_content
+        run: switch_placed(lamp_id)
+    }
+
+    /// Through a match.
+    POST /{lamp_id: Lamp.id}/spare {
+        status: SuccessStatus.no_content
+        run: switch_spare(lamp_id)
+    }
+
+    /// Whichever the lamp has.
+    POST /{lamp_id: Lamp.id}/either {
+        status: SuccessStatus.no_content
+        run: switch_either(lamp_id)
+    }
+
+    /// Through an action given the endpoint.
+    POST /{lamp_id: Lamp.id}/given {
+        status: SuccessStatus.no_content
+        run: switch_given(lamp_id)
+    }
+
+    /// A plug doesn't dim.
+    POST /{lamp_id: Lamp.id}/dim {
+        status: SuccessStatus.no_content
+        run: dim_lamp(lamp_id)
+    }
+
+    /// Takes its plug off the fabric.
+    POST /{lamp_id: Lamp.id}/forget {
+        status: SuccessStatus.no_content
+        run: forget_plug(lamp_id)
+    }
+}

@@ -22,6 +22,7 @@ use jadpo_db::{Db, File, ItemKind, Project, item_tree};
 use jadpo_diag::{Diagnostic, rule};
 use jadpo_graph::Kind;
 use jadpo_std::http::{PrincipalKind, SessionOp};
+use jadpo_std::matter::DevicesOp;
 use jadpo_std::write::WriteOp;
 
 use super::{ActionWho, Effect, Grant, LineGate, Policies};
@@ -48,6 +49,16 @@ pub enum Act {
     /// people for access, which only an action root `policy { actions: }`
     /// lists may do, whatever else it reaches.
     KeepsClients,
+    /// A Matter command or write to an endpoint read from no record, as
+    /// written after the connection: `on_off.toggle` (area 9, "Commands to
+    /// a Matter device"). No record's `update:` decides it, so only the
+    /// action's own line under `actions:` lets anyone send it, wherever the
+    /// action is called from and whatever else it reaches.
+    Commands(String),
+    /// `home.devices.pair`, `list`, `get` or `remove`: the devices of the
+    /// fabric are no records of the app's, so only a line under `actions:`
+    /// lets anyone reach them, the action's own or that of one calling it.
+    Fabric(DevicesOp),
     /// A field its own body always changes, by entity and field name: an
     /// update's `set:`, or a create giving a field that can't be `none`.
     Field(String, String, Effect),
@@ -167,7 +178,9 @@ pub fn acts_of<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> BTree
                 Fact::Queries(query) => Act::Queries(query.clone()),
                 // A command to a record's endpoint updates the record
                 // (area 9, "Commands to a Matter device"; chunk MT5).
-                Fact::Commands(entity, _) => Act::Entity(entity.clone(), Effect::Update),
+                Fact::Commands(Some(entity), _) => Act::Entity(entity.clone(), Effect::Update),
+                Fact::Commands(None, call) => Act::Commands(call.clone()),
+                Fact::Fabric(op) => Act::Fabric(*op),
                 // An outgoing webhook's address is its record's: listing
                 // them reads the record, registering or removing one
                 // changes it (area 16; chunk C1b).
@@ -325,14 +338,143 @@ pub fn writes(db: &dyn Db, project: Project, action: &str) -> bool {
 
 /// Who the line under `actions:` for the action called `action` lets call
 /// it as it starts, when it is listed (area 9, "Actions").
+///
+/// An action that does something no record decides ([`Unrecorded`]) is
+/// checked as it starts whatever its line names (area 9, "Lines that
+/// depend on a record"): a write of its own would refuse a caller only
+/// after the command went out.
 pub fn line_gate(db: &dyn Db, project: Project, action: &str) -> Option<LineGate> {
     let policies = Policies::new(db, project);
     let line = policies.root().action(action)?;
     let entities = crate::data::Entities::new(db, project);
-    let names = own_writes(db, project, action);
+    let names = if unrecorded(db, project, policies.root(), action).is_some() {
+        Vec::new()
+    } else {
+        own_writes(db, project, action)
+    };
     let writes: Vec<&crate::data::EntityModel> =
         names.iter().filter_map(|name| entities.get(name)).collect();
     Some(line.gate(&writes, policies.memberships()))
+}
+
+/// Something an action does with a Matter device that no record of the
+/// app's decides, so only a line under `actions:` lets anyone do it (area
+/// 9, "Commands to a Matter device").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unrecorded {
+    /// The action whose body does it.
+    pub action: String,
+    /// The call as written: `home.on_off.toggle`, `home.devices.list`.
+    pub call: String,
+    /// Whether it is a command or write to an endpoint, rather than a call
+    /// on the fabric's devices.
+    pub command: bool,
+}
+
+impl Unrecorded {
+    /// What `action` does itself: a command before the fabric's devices.
+    fn of(db: &dyn Db, project: Project, action: &str) -> Option<Unrecorded> {
+        let (call, command) = acts(db, project, action).iter().find_map(|act| match act {
+            Act::Commands(call) => Some((call.clone(), true)),
+            Act::Fabric(op) => Some((format!("devices.{}", op.name()), false)),
+            _ => None,
+        })?;
+        let connections = crate::data::connections(db, project);
+        let connection = connections
+            .declared
+            .iter()
+            .find(|(_, kind)| *kind == crate::data::ConnectionKind::Matter)
+            .map_or("Matter", |(name, _)| name.as_str());
+        Some(Unrecorded {
+            action: action.to_string(),
+            call: format!("{connection}.{call}"),
+            command,
+        })
+    }
+
+    /// What it does, for a sentence: "sends `home.on_off.toggle` to an
+    /// endpoint read from no record".
+    pub(crate) fn doing(&self) -> String {
+        if self.command {
+            format!("sends `{}` to an endpoint read from no record", self.call)
+        } else {
+            format!("runs `{}`", self.call)
+        }
+    }
+}
+
+/// The action called `action` and every action it calls with no line under
+/// `actions:` between them: what its own line, when it has one, lets its
+/// callers do where a line is needed.
+fn under_line(
+    db: &dyn Db,
+    project: Project,
+    root: &super::RootPolicy,
+    action: &str,
+) -> Vec<String> {
+    let mut out = vec![action.to_string()];
+    let mut at = 0;
+    while let Some(current) = out.get(at).cloned() {
+        for act in acts(db, project, &current) {
+            if let Act::Calls(callee) = act
+                && root.action(callee).is_none()
+                && !out.contains(callee)
+            {
+                out.push(callee.clone());
+            }
+        }
+        at += 1;
+    }
+    out
+}
+
+/// The first thing the action called `action` does, itself or through the
+/// actions it calls that have no line of their own, that no record decides.
+pub(super) fn unrecorded(
+    db: &dyn Db,
+    project: Project,
+    root: &super::RootPolicy,
+    action: &str,
+) -> Option<Unrecorded> {
+    under_line(db, project, root, action)
+        .iter()
+        .find_map(|current| Unrecorded::of(db, project, current))
+}
+
+/// Whether the action called `action` reaches the devices of a Matter
+/// connection's fabric, itself or through the actions it calls that have no
+/// line of their own.
+pub(super) fn reaches_fabric(
+    db: &dyn Db,
+    project: Project,
+    root: &super::RootPolicy,
+    action: &str,
+) -> bool {
+    under_line(db, project, root, action).iter().any(|current| {
+        acts(db, project, current)
+            .iter()
+            .any(|act| matches!(act, Act::Fabric(_)))
+    })
+}
+
+/// The first thing running the action called `run` does that only a line
+/// under `actions:` lets anyone do, and none does: a command to an endpoint
+/// read from no record, by an action without a line of its own, or a call
+/// on the fabric's devices with no line on the way to it.
+fn unlined(db: &dyn Db, project: Project, run: &str) -> Option<Unrecorded> {
+    let policies = Policies::new(db, project);
+    let root = policies.root();
+    calls_from(db, project, run)
+        .iter()
+        .filter(|action| root.action(action).is_none())
+        .filter_map(|action| Unrecorded::of(db, project, action))
+        .find(|found| found.command)
+        .or_else(|| {
+            root.action(run)
+                .is_none()
+                .then(|| unrecorded(db, project, root, run))
+                .flatten()
+        })
 }
 
 /// What the query called `name` reads: its entity and every included one.
@@ -524,7 +666,7 @@ pub(super) fn reached(
                     }
                 }
                 Act::SignsIn => any = true,
-                Act::KeepsClients => {}
+                Act::KeepsClients | Act::Commands(_) | Act::Fabric(_) => {}
                 Act::Field(entity, field, effect) | Act::MaySet(entity, field, effect) => {
                     let may = matches!(act, Act::MaySet(..));
                     let narrowed = access
@@ -758,7 +900,26 @@ pub(crate) fn route_reach(
     if let Some(line) = listed
         && line_gate(db, project, &run) == Some(LineGate::Nobody)
     {
-        out.push(nobody_passes(&label, span, &called.name, line, access));
+        // The line's own problem says it once (`policy.matter_devices_tenant`).
+        if super::fabric_line_refused(db, project, access, line) {
+            return;
+        }
+        out.push(nobody_passes(
+            &label,
+            span,
+            &called.name,
+            line,
+            access,
+            unrecorded(db, project, access.root(), &run).as_ref(),
+        ));
+        return;
+    }
+    // A device's own is decided by no record (area 9, "Commands to a Matter
+    // device").
+    if !called.query
+        && let Some(found) = unlined(db, project, &run)
+    {
+        out.push(unlined_problem(&label, span, lookup, &found));
         return;
     }
     // Keeping OAuth clients is let in by the action's own line
@@ -1089,6 +1250,9 @@ pub enum SystemRefused {
     },
     /// An action's line under `actions:` naming only people.
     PeopleLine { written: String },
+    /// Something with a Matter device that no record decides, done by the
+    /// action `written` with no line that lets anyone.
+    Unlined { written: String, found: Unrecorded },
     /// A listed query's line, which can't name `Access.system`.
     ListedQuery { written: String },
 }
@@ -1128,6 +1292,12 @@ pub fn system_refused(db: &dyn Db, project: Project, run: &str) -> Option<System
     }
     if let Some(found) = system_refused_reached(db, project, access, run, false) {
         return Some(found);
+    }
+    if let Some(found) = unlined(db, project, run) {
+        return Some(SystemRefused::Unlined {
+            written: written_action(&Lookup::new(db, project), &found.action),
+            found,
+        });
     }
     if let Some(written) = line_naming(None) {
         return Some(SystemRefused::PeopleLine { written });
@@ -1287,6 +1457,7 @@ fn nobody_passes(
     run: &str,
     line: &super::ActionGrants,
     access: &Policies<'_>,
+    unrecorded: Option<&Unrecorded>,
 ) -> Diagnostic {
     let system_only = line.who.iter().all(|who| *who == ActionWho::System);
     let why = if system_only {
@@ -1311,10 +1482,24 @@ fn nobody_passes(
                 _ => None,
             })
             .collect();
-        format!(
-            "names {}, and `{run}` changes no such record itself",
-            crate::and_list(&held)
-        )
+        match unrecorded {
+            // Its own writes don't decide it: the command would go out
+            // before they were refused.
+            Some(found) => format!(
+                "names {}, and {} {}, which no record decides",
+                crate::and_list(&held),
+                if found.action == run {
+                    format!("`{run}`")
+                } else {
+                    format!("`{}`, which `{run}` calls,", found.action)
+                },
+                found.doing()
+            ),
+            None => format!(
+                "names {}, and `{run}` changes no such record itself",
+                crate::and_list(&held)
+            ),
+        }
     };
     Diagnostic::new(
         &rule::POLICY_EFFECT_UNGRANTED,
@@ -1329,6 +1514,49 @@ fn nobody_passes(
         "List `Access.authenticated` or a role held across the whole application for `{}` under `actions:`",
         line.written
     ))
+}
+
+/// `policy.effect_ungranted`: a route reaching a Matter device in a way no
+/// record decides, `found`, with no line that lets anyone.
+fn unlined_problem(
+    label: &str,
+    span: jadpo_diag::Span,
+    lookup: &Lookup<'_>,
+    found: &Unrecorded,
+) -> Diagnostic {
+    let action = &found.action;
+    let list = format!(
+        "ist `{}: [...]` under `actions:` in `policy.jadpo`",
+        written_action(lookup, action)
+    );
+    let problem = Diagnostic::new(
+        &rule::POLICY_EFFECT_UNGRANTED,
+        if found.command {
+            format!("`{label}` {}", found.doing())
+        } else {
+            format!(
+                "`{label}` {}, and no line under `actions:` lets it",
+                found.doing()
+            )
+        },
+    )
+    .at(span, "no line under `actions:`");
+    if found.command {
+        problem
+            .reason(format!(
+                "A command to an endpoint read from a record is an update of that record, which the record's `update:` decides. `{action}` doesn't read this endpoint from a record itself, so only `{action}`'s own line under `actions:` in root `policy {{ }}` can say who may send it, wherever `{action}` is called from and whatever else it reaches."
+            ))
+            .next(format!(
+                "Read the endpoint from its record where the command is sent, as in `{}(lamp.endpoint)`, or l{list}",
+                found.call
+            ))
+    } else {
+        problem
+            .reason(format!(
+                "The devices on a Matter connection's fabric are none of the app's records, so only a line under `actions:` in root `policy {{ }}` can say who may reach them: `{action}`'s own, or that of an action that calls it, whatever else either reaches."
+            ))
+            .next(format!("L{list}"))
+    }
 }
 
 fn public_missing(label: &str, span: jadpo_diag::Span, what: &str, next: &str) -> Diagnostic {

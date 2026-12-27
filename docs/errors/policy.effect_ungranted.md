@@ -142,6 +142,114 @@ error: `POST /tidings` runs `note_tidings`, which nobody may call
 check failed: 1 error, 1 file
 ```
 
+A command to a Matter device is an update of the record its endpoint was
+read from. An endpoint Jadpo can't follow back to one record has no
+`update:` to decide, so the action that sends the command needs a line of
+its own, wherever it is called from and whatever else it touches. Reaching
+the fabric's devices with `home.devices` needs one too. Here a lamp keeps
+a list of parts, and the command goes to one out of the list, though
+anyone may update a `Lamp`:
+
+```jadpo check project=e-effect-ungranted-matter file=config.jadpo hidden
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+}
+```
+
+```jadpo check project=e-effect-ungranted-matter file=app.jadpo hidden
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+        }
+    }
+    events: {
+        store: main
+    }
+}
+```
+
+```jadpo check project=e-effect-ungranted-matter file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+/// A lamp, and the parts of Matter devices that light it.
+entity Lamp {
+    id: Uuid
+    parts: List<Matter.Endpoint>
+
+    policy: {
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-effect-ungranted-matter file=domains/lighting/failures/lamp_offline.jadpo hidden
+/// The lamp didn't answer.
+type LampOffline = Failure {
+    kind: FailureKind.unavailable
+    message: "That lamp didn't answer."
+}
+```
+
+`domains/lighting/actions/switch_lamp.jadpo`:
+
+```jadpo check project=e-effect-ungranted-matter file=domains/lighting/actions/switch_lamp.jadpo
+use app { home }
+use lighting/entities { Lamp, LampNotFound }
+use lighting/failures { LampOffline }
+
+/// Switches on the first part that lights a lamp.
+action switch_lamp(lamp_id: Lamp.id) fails LampNotFound, LampOffline -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    match list.first(lamp.parts) {
+        some(part) -> {
+            attempt home.on_off.on(part) {
+                unreachable: LampOffline
+            }
+        }
+        none -> {}
+    }
+}
+```
+
+`domains/lighting/routes/lamps.jadpo`:
+
+```jadpo check project=e-effect-ungranted-matter file=domains/lighting/routes/lamps.jadpo expect=policy.effect_ungranted
+use lighting/entities { Lamp }
+use lighting/actions { switch_lamp }
+
+/// The lamps.
+routes Lamps {
+    prefix: /lamps
+
+    /// Switches one on.
+    POST /{lamp_id: Lamp.id}/on {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: switch_lamp(lamp_id)
+    }
+}
+```
+
+```text output
+error: `POST /lamps/{lamp_id}/on` sends `home.on_off.on` to an endpoint read from no record
+ --> domains/lighting/routes/lamps.jadpo:9:5
+  |
+9 |     POST /{lamp_id: Lamp.id}/on {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ no line under `actions:`
+  reason: A command to an endpoint read from a record is an update of that record, which the record's `update:` decides. `switch_lamp` doesn't read this endpoint from a record itself, so only `switch_lamp`'s own line under `actions:` in root `policy { }` can say who may send it, wherever `switch_lamp` is called from and whatever else it reaches.
+  next: Read the endpoint from its record where the command is sent, as in `home.on_off.on(lamp.endpoint)`, or list `lighting.switch_lamp: [...]` under `actions:` in `policy.jadpo` (human)
+  rule: policy.effect_ungranted
+  help: https://jadpo.dev/docs/errors/policy.effect_ungranted
+
+check failed: 1 error, 6 files
+```
+
 A field's own `policy:` can let nobody change it, as a field only the
 identity provider sets does. A route whose action may set such a field
 could only be refused, whether it always sets it or only when the
@@ -345,6 +453,110 @@ To let in only some people, list a role they hold across the whole
 application, such as `StaffRole.operator`, a membership whose scope is
 the application ([A membership role](../language/09-policy.md#a-membership-role)).
 A role held in one record lets nobody in here, for the reason above.
+
+**If the action commands a Matter device no record decides**, keep the
+endpoint in a field of the record whose `update:` should decide, and read
+it from the record where the command is sent, as in
+`home.on_off.on(lamp.endpoint)`. When the action is meant to reach any
+device, as an installer's is, list the action that sends the command:
+
+```jadpo check project=e-effect-ungranted-matter-fix file=config.jadpo hidden
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+}
+```
+
+```jadpo check project=e-effect-ungranted-matter-fix file=app.jadpo hidden
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+        }
+    }
+    events: {
+        store: main
+    }
+}
+```
+
+```jadpo check project=e-effect-ungranted-matter-fix file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+/// A lamp, and the parts of Matter devices that light it.
+entity Lamp {
+    id: Uuid
+    parts: List<Matter.Endpoint>
+
+    policy: {
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-effect-ungranted-matter-fix file=domains/lighting/failures/lamp_offline.jadpo hidden
+/// The lamp didn't answer.
+type LampOffline = Failure {
+    kind: FailureKind.unavailable
+    message: "That lamp didn't answer."
+}
+```
+
+```jadpo check project=e-effect-ungranted-matter-fix file=domains/lighting/actions/switch_lamp.jadpo hidden
+use app { home }
+use lighting/entities { Lamp, LampNotFound }
+use lighting/failures { LampOffline }
+
+/// Switches on the first part that lights a lamp.
+action switch_lamp(lamp_id: Lamp.id) fails LampNotFound, LampOffline -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    match list.first(lamp.parts) {
+        some(part) -> {
+            attempt home.on_off.on(part) {
+                unreachable: LampOffline
+            }
+        }
+        none -> {}
+    }
+}
+```
+
+```jadpo check project=e-effect-ungranted-matter-fix file=domains/lighting/routes/lamps.jadpo hidden
+use lighting/entities { Lamp }
+use lighting/actions { switch_lamp }
+
+/// The lamps.
+routes Lamps {
+    prefix: /lamps
+
+    /// Switches one on.
+    POST /{lamp_id: Lamp.id}/on {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: switch_lamp(lamp_id)
+    }
+}
+```
+
+`policy.jadpo`:
+
+```jadpo check project=e-effect-ungranted-matter-fix file=policy.jadpo
+use lighting
+
+policy {
+    actions: {
+        lighting.switch_lamp: [Access.public]
+    }
+}
+```
+
+A line that names a user field or a role held in a record lets nobody in
+here, since the device would be reached before a write was refused
+([Commands to a Matter device](../language/09-policy.md#commands-to-a-matter-device)).
 
 **If a route sets a field nobody may change**, leave the field out of
 what its action writes. For a patch, take it out of the `Input`:
