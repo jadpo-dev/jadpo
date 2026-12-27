@@ -4450,6 +4450,15 @@ The screen's `services` line names them and `compose` gives the file;
 `--json` gives each deployable's `compose`, the file or null, and
 `services`, each one's `service` and `image`.
 
+One that is a Thread network's border router needs two of Linux's
+permissions and a device, which its service manager gives it, so the
+screen's `needs` line lists them (`CAP_NET_ADMIN, CAP_NET_RAW,
+/dev/net/tun`) and `--json` gives each deployable's `needs`, its
+`capabilities` and `devices` ([Jadpo as a border
+router](11-integrations.md#jadpo-as-a-border-router)). On another system
+than Linux the build stops before it compiles anything
+(`deployable.target_unsupported`).
+
 cargo failing to compile it is `toolchain.build_failed`, since the Rust
 Jadpo writes always compiles; crates it can't fetch first are
 `toolchain.fetch_failed`. A file it can't write is `toolchain.artifact_write_failed`.
@@ -4544,6 +4553,12 @@ So does a sealed field holding a value sealed with a key it wasn't given,
 the problem `field_key_missing` naming the field
 ([What a restore needs](15-personal-data.md#what-a-restore-needs)).
 
+A Matter connection's settings are read next, and a deployable that is a
+Thread network's border router checks its permissions and brings up its
+network interface, stopping when it can't, each thing it lacks named with
+its fix ([Jadpo as a border
+router](11-integrations.md#jadpo-as-a-border-router)).
+
 Then it starts the services its connections run, through the machine's
 container engine, using one already running its image under its name, and
 listens for `jadpo services` on its control socket ([How a native
@@ -4592,6 +4607,8 @@ with the stamp's fields (`build`, `commit`, `modified`, `compiler`,
   (`problems`, each with a `problem` code, the setting, variable or store
   it is about, and a `message`);
 - `runtime.waiting`, while a database can't be reached;
+- `matter.border_router_opened`, with the name of the network interface it
+  brought up as a Thread network's border router (`interface`);
 - `runtime.erasures_replayed`, with how many entries the erasure log holds and
   how many times the replay found someone still there, only when it did;
 - `telemetry.unsent_in_memory`, when the folder its telemetry would wait
