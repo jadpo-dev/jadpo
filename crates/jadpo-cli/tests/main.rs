@@ -180,6 +180,7 @@ mod package_upgrades;
 mod packages;
 mod passkey_tokens;
 mod passkeys;
+mod password_snapshots;
 mod path_coverage;
 mod path_ids;
 mod personal_data_export;

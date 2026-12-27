@@ -4699,6 +4699,25 @@ This is done where every outside call goes through Jadpo's runtime
   write placed before a later call is refused at compile time
   ([Several outside calls](#several-outside-calls), below).
 
+### Passwords hold no snapshot
+
+`crypto.hash_password` and `crypto.verify_password` take tens of
+milliseconds, and longer when many people sign in at once. So what an
+action has only read closes before either one runs, as it does before an
+outside call, and no database connection is held meanwhile:
+
+- A write to a record loaded before the password checks its row version.
+  A record changed or deleted meanwhile reruns the action, which checks
+  the password again.
+- A read after the password gets a new snapshot, so it can see changes
+  the reads before it didn't.
+
+Unlike an outside call, a password may come after a write. It then runs
+inside the transaction, which stays open and keeps its connection, so
+hash or check the password before the action's first write when you can.
+A password inside an inline function, such as a `list.filter`'s, or in a
+batch whose items make no outside calls keeps the connection too.
+
 ### Several outside calls
 
 An action may make up to 8 changing calls, one after another

@@ -2368,7 +2368,8 @@ impl<'p> Ctx<'p> {
     /// Closes the running action's transaction when it has only read,
     /// once the versions of the rows it loaded are read: what an outside
     /// call does before it goes out, so no transaction is open while it is
-    /// out (area 6, "Outside calls hold no transaction"; chunk 7.4). A
+    /// out (area 6, "Outside calls hold no transaction"; chunk 7.4), and
+    /// what a password does before it is hashed or checked (chunk 9.2b). A
     /// transaction that has written stays open.
     pub async fn close_snapshot(&mut self) -> Result<(), StoreError> {
         match &mut self.boundary {

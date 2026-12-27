@@ -1161,6 +1161,8 @@ impl<'p> Machine<'p> {
             Refused::Fault(fault) => self.value_fault(ctx, fault, at),
             Refused::Defect(what) => self.defect(ctx, &what, at),
             Refused::TooDeep => self.fault(ctx, FaultKind::RecursionLimit, at),
+            Refused::Store(effects::Stopped::Failed(failure)) => Stop::Failed(failure),
+            Refused::Store(effects::Stopped::Fault(fault)) => Stop::Fault(fault),
         }
     }
 

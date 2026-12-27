@@ -7175,7 +7175,8 @@ name.
 Either takes a core tens of milliseconds, by design. On a native server
 it runs beside the thread serving requests, so sign-ins don't hold up the
 others. Inside an inline function, such as a `list.filter`'s, and on
-Cloudflare Workers, it runs where it is.
+Cloudflare Workers, it runs where it is. An action's reads
+[close first](06-reads-and-writes.md#passwords-hold-no-snapshot).
 
 ### Signatures
 

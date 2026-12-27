@@ -240,7 +240,8 @@ async fn walked(
                     }
                     // No step of a test: nothing it emits or brings due.
                     Target::Aside(op) => {
-                        let ran = jadpo_runtime::boxed(|| effects::aside(ctx, op, &args)).await;
+                        let ran =
+                            jadpo_runtime::boxed(|| effects::aside(ctx, op, &args, at.0)).await;
                         let ran = ran.map_err(|refused| machine.refused(ctx, refused, at));
                         step = machine.resume(ctx, ran);
                         continue;
