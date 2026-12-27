@@ -23,6 +23,13 @@ every event the filter lists, and no two may match one topic, so each
 message belongs to one filter and is kept once ([The MQTT
 driver](../language/11-integrations.md#the-mqtt-driver)).
 
+A Matter connection's entry lists the events the app takes from its
+devices: `Matter.<Cluster>.Changed` for each cluster it hears, and the
+device events, such as `Matter.DeviceAdded`. What a device reports is
+Jadpo's own to read, so the entry has no `id_at:` or `type_at:`, and no
+event of the app's own can come from a device ([What devices
+report](../language/11-integrations.md#what-devices-report)).
+
 ## What it looks like
 
 app.jadpo:
@@ -121,6 +128,98 @@ error: `warehouse_queue` lists 2 events but doesn't say where each message's typ
    |         ^^^^^^^^^^^^^^^ no `type_at:`
   reason: A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues`, `driver: Driver.kafka` or `driver: Driver.websocket`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.
   next: Add `type_at:` with the member holding each message's type, such as `type_at: "type"` (agent)
+  rule: receiving.invalid
+  help: https://jadpo.dev/docs/errors/receiving.invalid
+
+check failed: 1 error, 4 files
+```
+
+A Matter connection that lists an event no device sends is the same error:
+
+```jadpo check project=e-receiving-invalid-matter file=domains/lighting/events/lamp_moved.jadpo hidden
+/// A lamp was moved to another room.
+type LampMoved = Event {
+    room: Text {
+        max_length: 40
+    }
+}
+```
+
+```jadpo check project=e-receiving-invalid-matter file=config.jadpo hidden
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+}
+```
+
+```jadpo check project=e-receiving-invalid-matter file=app.jadpo hidden
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        home: {
+            events: [Matter.OnOff.Changed]
+        }
+    }
+}
+```
+
+```jadpo check project=e-receiving-invalid-matter file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+/// A lamp, and the part of a Matter device that switches it.
+entity Lamp {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+
+    policy: {
+        read: [Access.authenticated]
+    }
+}
+```
+
+```jadpo check project=e-receiving-invalid-matter file=app.jadpo expect=receiving.invalid
+use lighting/events { LampMoved }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        home: {
+            events: [Matter.OnOff.Changed, LampMoved]
+        }
+    }
+}
+```
+
+```text output
+error: `LampMoved` isn't an event a Matter connection receives
+ --> app.jadpo:18:44
+   |
+18 |             events: [Matter.OnOff.Changed, LampMoved]
+   |                                            ^^^^^^^^^ not one of its events
+  reason: A Matter connection's entry in `receiving:` gives `events:`, the connection's own events the app takes: `Matter.<Cluster>.Changed` for each cluster whose reports it wants, which Jadpo subscribes to on every device that has it, and the device events, `Matter.DeviceAdded`, `Matter.PairingFailed`, `Matter.DeviceChanged`, `Matter.DeviceRemoved` and `Matter.ReachabilityChanged`. `min_interval:`, 1 second without it, is the least time between a device's reports, and `max_interval:`, 1 minute without it, the longest it goes without one: each a duration written out, at most an hour, the longest no shorter than the least.
+  next: List `Matter.<Cluster>.Changed` for a cluster whose reports the app takes, or a device event, such as `Matter.DeviceAdded` (agent)
   rule: receiving.invalid
   help: https://jadpo.dev/docs/errors/receiving.invalid
 
@@ -293,8 +392,64 @@ A message whose `type` is `order.shipped` is now kept as an
 `OrderShipped`, and one whose `type` is `stock.low` as a `StockLow`. A
 message of a type the queue doesn't list is parked for an operator.
 
+**If the connection is a Matter one**, list only what its devices send,
+and emit your own events from your actions. In `app.jadpo`:
+
+```jadpo fragment
+        home: {
+            events: [Matter.OnOff.Changed]
+        }
+```
+
+```jadpo check project=e-receiving-invalid-fix-3 file=app.jadpo hidden
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        home: {
+            events: [Matter.OnOff.Changed]
+        }
+    }
+}
+```
+
+```jadpo check project=e-receiving-invalid-fix-3 file=config.jadpo hidden
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+}
+```
+
+```jadpo check project=e-receiving-invalid-fix-3 file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+/// A lamp, and the part of a Matter device that switches it.
+entity Lamp {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+
+    policy: {
+        read: [Access.authenticated]
+    }
+}
+```
+
+Each change a device makes to whether it is on is now kept as a
+`Matter.OnOff.Changed`.
+
 ## Related
 
 - [Queues, through `receiving`](../language/12-jobs-and-events.md#queues-through-receiving)
 - [Events from outside](../language/12-jobs-and-events.md#events-from-outside)
 - [Queues](../language/11-integrations.md#queues)
+- [What devices report](../language/11-integrations.md#what-devices-report)

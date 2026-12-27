@@ -313,6 +313,7 @@ pub(crate) fn has_node(node_id: u64) -> impl Fn(&[Value]) -> bool {
 
 fn endpoint(report: &DeviceReport, number: u16) -> &jadpo_matter::EndpointReport {
     report
+        .description
         .endpoints
         .iter()
         .find(|endpoint| endpoint.number == number)
@@ -345,12 +346,12 @@ fn each_virtual_device_pairs_from_its_code_with_its_endpoints() {
         let report = paired(&controller, &device, node_id);
         assert_eq!(report.vendor_id, TEST_VENDOR, "{kind}");
         assert_eq!(
-            report.vendor_name.as_deref(),
+            report.description.vendor_name.as_deref(),
             Some("Jadpo test rig"),
             "{kind}"
         );
         assert_eq!(
-            report.serial_number.as_deref(),
+            report.description.serial_number.as_deref(),
             Some(format!("JADPO-{:04}", device.discriminator()).as_str()),
             "{kind}"
         );

@@ -44,6 +44,10 @@
 //! The pairing code never leaves this module: it is held in memory that
 //! is wiped when it is dropped, shown by `Debug` as redacted and named by
 //! no error.
+//!
+//! Beside the pairings it keeps a subscription on each device it is told
+//! to watch ([`Controller::watch`]), and says what each reports and when
+//! one stops answering ([`subscriptions`], chunk MT6).
 
 use core::num::NonZeroU8;
 use core::pin::pin;
@@ -85,9 +89,15 @@ use rs_matter::{BasicCommData, Matter};
 use zeroize::Zeroizing;
 
 use crate::attestation::{self, Evidence, NONCE_LEN};
-use crate::device::{self, DeviceReport, EndpointReport, Network};
+use crate::device::{self, Description, DeviceReport, EndpointReport, Network};
 use crate::tlv::Tlv;
 use crate::{Fabric, TrustStore};
+
+mod subscriptions;
+
+pub use subscriptions::{Reported, Watch};
+
+use subscriptions::Watching;
 
 /// How long a device's fail-safe is armed for: the pairing undoes itself
 /// unless it finishes within this (area 11, "Pairing, step by step").
@@ -281,8 +291,8 @@ impl Refusal {
     }
 }
 
-/// What happens to a pairing, in order.
-#[derive(Clone, Debug)]
+/// What happens to a pairing, in order, and to a device watched.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Happening {
     /// It started `step`; the device's fail-safe, once armed, passes at
     /// `fail_safe_until`, in seconds since 1970.
@@ -312,6 +322,23 @@ pub enum Happening {
         holds: bool,
         route: bool,
     },
+    /// A device watched reported: `clusters` as the report gave them, none
+    /// when it only said that the device answers, and `description`, what
+    /// the device says it is now without its feature maps, in a
+    /// subscription's first report and when it changes after. The
+    /// controller had it at `received_at_ms`, in milliseconds since 1970.
+    Reported {
+        node_id: u64,
+        received_at_ms: i64,
+        clusters: Vec<Reported>,
+        description: Option<Description>,
+    },
+    /// A device watched has gone without a report for longer than it said
+    /// it would, and doesn't answer. It is still tried.
+    Unreachable { node_id: u64 },
+    /// A device watched no longer holds the fabric: it was reset, or
+    /// another app removed Jadpo. It is watched no longer.
+    Left { node_id: u64 },
 }
 
 /// How a removal went.
@@ -413,6 +440,10 @@ enum Request {
         node_id: u64,
         answer: async_channel::Sender<Option<bool>>,
     },
+    Describe {
+        node_id: u64,
+        answer: async_channel::Sender<Description>,
+    },
 }
 
 /// Why a controller couldn't start.
@@ -432,6 +463,8 @@ pub struct Controller {
     pairs: async_channel::Sender<Request>,
     others: async_channel::Sender<Request>,
     asks: async_channel::Sender<Ask>,
+    watches: async_channel::Sender<Watching>,
+    heard: Heard,
     happenings: async_channel::Receiver<Happening>,
     stopping: Arc<AtomicBool>,
     stop: async_channel::Sender<()>,
@@ -450,6 +483,9 @@ impl Controller {
         let (pairs, pair_requests) = async_channel::unbounded();
         let (others, other_requests) = async_channel::unbounded();
         let (asks, ask_requests) = async_channel::unbounded();
+        let (watches, watch_requests) = async_channel::unbounded();
+        let heard = Heard::default();
+        let hearing = heard.clone();
         let (happened, happenings) = async_channel::unbounded();
         let (stop, stopped) = async_channel::bounded(1);
         let (ready, started) = std::sync::mpsc::channel();
@@ -464,6 +500,8 @@ impl Controller {
                     pairs: pair_requests,
                     others: other_requests,
                     asks: ask_requests,
+                    watches: watch_requests,
+                    heard: hearing,
                     happened,
                     stopped,
                     stopping: flag,
@@ -478,6 +516,8 @@ impl Controller {
                 pairs,
                 others,
                 asks,
+                watches,
+                heard,
                 happenings,
                 stopping,
                 stop,
@@ -517,17 +557,36 @@ impl Controller {
         self.handle().ask(node_id, asking, timeout_ms).await
     }
 
+    /// Keeps a subscription on a device, as [`Handle::watch`] does.
+    pub fn watch(&self, watch: Watch) -> bool {
+        self.handle().watch(watch)
+    }
+
+    /// Watches the device with node id `node_id` no longer.
+    pub fn unwatch(&self, node_id: u64) -> bool {
+        self.handle().unwatch(node_id)
+    }
+
+    /// Reads what the device with node id `node_id` is, as
+    /// [`Handle::describe`] does.
+    pub async fn describe(&self, node_id: u64) -> Option<Description> {
+        self.handle().describe(node_id).await
+    }
+
     /// A handle that asks it from any thread, for as long as it runs.
     pub fn handle(&self) -> Handle {
         Handle {
             pairs: self.pairs.clone(),
             others: self.others.clone(),
             asks: self.asks.clone(),
+            watches: self.watches.clone(),
+            heard: self.heard.clone(),
             happenings: self.happenings.clone(),
         }
     }
 
-    /// What happens to each pairing, for one reader.
+    /// What happens to each pairing and each device watched, for one
+    /// reader.
     pub fn happenings(&self) -> async_channel::Receiver<Happening> {
         self.happenings.clone()
     }
@@ -540,6 +599,7 @@ impl Controller {
         self.pairs.close();
         self.others.close();
         self.asks.close();
+        self.watches.close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -553,7 +613,28 @@ pub struct Handle {
     pairs: async_channel::Sender<Request>,
     others: async_channel::Sender<Request>,
     asks: async_channel::Sender<Ask>,
+    watches: async_channel::Sender<Watching>,
+    heard: Heard,
     happenings: async_channel::Receiver<Happening>,
+}
+
+/// When each device watched last reported, in milliseconds since 1970, by
+/// node id: a report that only says the device is there too.
+#[derive(Clone, Default)]
+struct Heard(Arc<std::sync::Mutex<std::collections::BTreeMap<u64, i64>>>);
+
+impl Heard {
+    fn now(&self, node_id: u64) {
+        if let Ok(mut heard) = self.0.lock() {
+            heard.insert(node_id, now_unix_ms());
+        }
+    }
+
+    fn forget(&self, node_id: u64) {
+        if let Ok(mut heard) = self.0.lock() {
+            heard.remove(&node_id);
+        }
+    }
 }
 
 impl core::fmt::Debug for Handle {
@@ -569,7 +650,38 @@ impl Handle {
         self.pairs.try_send(Request::Pair(request)).is_ok()
     }
 
-    /// What happens to each pairing, for one reader.
+    /// Keeps a subscription on `watch`'s device from now on, in place of
+    /// any it was watched with before, saying what it reports and whether
+    /// it answers as [`Happening`]s; `false` when the controller has
+    /// stopped.
+    pub fn watch(&self, watch: Watch) -> bool {
+        self.watches.try_send(Watching::Start(watch)).is_ok()
+    }
+
+    /// Watches the device with node id `node_id` no longer.
+    pub fn unwatch(&self, node_id: u64) -> bool {
+        self.watches.try_send(Watching::Stop(node_id)).is_ok()
+    }
+
+    /// When the device with node id `node_id` last reported, in
+    /// milliseconds since 1970, a report that only says it is there too;
+    /// `None` for one not watched, or not heard since it was.
+    pub fn heard(&self, node_id: u64) -> Option<i64> {
+        self.heard.0.lock().ok()?.get(&node_id).copied()
+    }
+
+    /// Reads what the device with node id `node_id` is now, as it was read
+    /// when it paired: `None` when it doesn't answer.
+    pub async fn describe(&self, node_id: u64) -> Option<Description> {
+        let (answer, answered) = async_channel::bounded(1);
+        self.others
+            .try_send(Request::Describe { node_id, answer })
+            .ok()?;
+        answered.recv().await.ok()
+    }
+
+    /// What happens to each pairing and each device watched, for one
+    /// reader.
     pub fn happenings(&self) -> async_channel::Receiver<Happening> {
         self.happenings.clone()
     }
@@ -632,6 +744,8 @@ struct Lines {
     pairs: async_channel::Receiver<Request>,
     others: async_channel::Receiver<Request>,
     asks: async_channel::Receiver<Ask>,
+    watches: async_channel::Receiver<Watching>,
+    heard: Heard,
     happened: async_channel::Sender<Happening>,
     stopped: async_channel::Receiver<()>,
     stopping: Arc<AtomicBool>,
@@ -761,6 +875,7 @@ fn run(config: Config, lines: Lines, ready: &std::sync::mpsc::Sender<Result<(), 
         config: &config,
         lines: &lines,
         mdns: &mdns,
+        removing: std::cell::RefCell::default(),
     };
     futures_lite::future::block_on(async {
         let mut transport = pin!(matter.run(&crypto, &socket, &socket, NoNetwork));
@@ -787,17 +902,24 @@ struct Node<'a, C: Crypto> {
     config: &'a Config,
     lines: &'a Lines,
     mdns: &'a crate::mdns::Mdns,
+    /// The devices being removed now, whose sessions their subscriptions
+    /// leave alone: a device says it is leaving before it answers.
+    removing: std::cell::RefCell<Vec<u64>>,
 }
 
 impl<C: Crypto> Node<'_, C> {
-    /// Pairings one at a time, beside removals and route checks, until
-    /// the controller is stopped.
+    /// Pairings one at a time, beside removals and route checks, calls and
+    /// subscriptions, until the controller is stopped.
     async fn work(&self) -> Result<(), Error> {
         let mut pairing = pin!(self.pairings());
         // Removals end when the controller stops; a pairing under way
         // still has its device to disarm.
         let mut others = pin!(async {
-            let _ = futures_lite::future::zip(self.others(), self.asks()).await;
+            let _ = futures_lite::future::zip(
+                futures_lite::future::zip(self.others(), self.asks()),
+                self.subscriptions(),
+            )
+            .await;
             core::future::pending::<Result<(), Error>>().await
         });
         let mut stopped = pin!(self.lines.stopped.recv());
@@ -850,6 +972,12 @@ impl<C: Crypto> Node<'_, C> {
                 Ok(Request::Route { node_id, answer }) => {
                     let route = self.route(node_id).await;
                     let _ = answer.send(route).await;
+                }
+                Ok(Request::Describe { node_id, answer }) => {
+                    // Dropped unanswered, it is `None`.
+                    if let Some(description) = self.describe(node_id).await {
+                        let _ = answer.send(description).await;
+                    }
                 }
                 Ok(Request::Pair(_)) => {}
             }
@@ -1048,7 +1176,7 @@ impl<C: Crypto> Node<'_, C> {
         log::info!(
             "matter: paired node {:016X}, {} endpoints",
             request.node_id,
-            report.endpoints.len()
+            report.description.endpoints.len()
         );
         self.tell(Happening::Paired {
             pairing: request.pairing,
@@ -1482,9 +1610,43 @@ impl<C: Crypto> Node<'_, C> {
         Ok(noc)
     }
 
-    /// Step 6: its basic information and each endpoint's device types,
-    /// clusters and feature maps.
+    /// Step 6: what the device says it is, and how it is reached.
     async fn read(&self, session: u32, attested: &Attested) -> Result<DeviceReport, Failure> {
+        let network = self
+            .bounded(STEP_SECS, async {
+                Ok(self
+                    .exchange(session)?
+                    .network_commissioning()
+                    .feature_map_read(ROOT)
+                    .await
+                    .map_or(Network::Ethernet, Network::from_features))
+            })
+            .await?;
+        Ok(DeviceReport {
+            vendor_id: attested.vendor_id,
+            product_id: attested.product_id,
+            network,
+            attestation: attested.attestation,
+            description: self.described(session).await?,
+        })
+    }
+
+    /// What a paired device says it is now, over its operational session;
+    /// `None` when it doesn't answer within a step's time.
+    async fn describe(&self, node_id: u64) -> Option<Description> {
+        let reading = async {
+            let exchange =
+                Exchange::initiate(self.matter, self.crypto, self.fab_idx, node_id).await?;
+            let session = exchange.id().session_id();
+            drop(exchange);
+            Ok::<_, Error>(self.described(session).await.ok())
+        };
+        self.bounded(STEP_SECS, reading).await.ok().flatten()
+    }
+
+    /// Its basic information and each endpoint's device types, clusters
+    /// and feature maps.
+    async fn described(&self, session: u32) -> Result<Description, Failure> {
         let text = |max: usize| {
             move |read: Result<rs_matter::tlv::Utf8Str<'_>, Error>| {
                 read.ok().and_then(|text| device::cleaned(text, max))
@@ -1539,16 +1701,6 @@ impl<C: Crypto> Node<'_, C> {
                     .await
             })
             .await?;
-        let network = self
-            .bounded(STEP_SECS, async {
-                Ok(self
-                    .exchange(session)?
-                    .network_commissioning()
-                    .feature_map_read(ROOT)
-                    .await
-                    .map_or(Network::Ethernet, Network::from_features))
-            })
-            .await?;
         let parts: Vec<u16> = self
             .bounded(STEP_SECS, async {
                 self.exchange(session)?
@@ -1569,16 +1721,12 @@ impl<C: Crypto> Node<'_, C> {
         for number in dedup(parts) {
             endpoints.push(self.read_endpoint(session, number).await?);
         }
-        Ok(DeviceReport {
-            vendor_id: attested.vendor_id,
+        Ok(Description {
             vendor_name,
-            product_id: attested.product_id,
             product_name,
             serial_number,
             unique_id,
             software_version,
-            network,
-            attestation: attested.attestation,
             endpoints,
         })
     }
@@ -1790,6 +1938,13 @@ impl<C: Crypto> Node<'_, C> {
     // --- removal -----------------------------------------------------------
 
     async fn remove(&self, node_id: u64) -> Removal {
+        self.removing.borrow_mut().push(node_id);
+        let removal = self.remove_fabric(node_id).await;
+        self.removing.borrow_mut().retain(|known| *known != node_id);
+        removal
+    }
+
+    async fn remove_fabric(&self, node_id: u64) -> Removal {
         let opened = self
             .cancellable(
                 STEP_SECS,
@@ -2290,4 +2445,13 @@ pub fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
+}
+
+/// The milliseconds since 1970 now.
+fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+        })
 }

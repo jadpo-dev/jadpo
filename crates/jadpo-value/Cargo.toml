@@ -55,6 +55,9 @@ argon2.workspace = true
 hmac.workspace = true
 ed25519-dalek.workspace = true
 subtle.workspace = true
+# Wipes the copy of a password hashed or checked on another thread
+# (`crypto::PasswordWork`).
+zeroize.workspace = true
 pulldown-cmark.workspace = true
 x509-parser.workspace = true
 rsa.workspace = true

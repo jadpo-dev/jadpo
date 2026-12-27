@@ -7172,6 +7172,11 @@ string and never leaves the server (`type.password_hash_exposed`).
 `PasswordCheck` is a standard enum, written and stored as its variant's
 name.
 
+Either takes a core tens of milliseconds, by design. On a native server
+it runs beside the thread serving requests, so sign-ins don't hold up the
+others. Inside an inline function, such as a `list.filter`'s, and on
+Cloudflare Workers, it runs where it is.
+
 ### Signatures
 
 A `PublicKey` is an Ed25519 key's 32 bytes as unpadded Base64url, the
@@ -14489,7 +14494,8 @@ what Jadpo took from each, is in the
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Built: each stored text is read by the standard type's own reader, with no `backfill:` to write ([Swap to the standard type](#swap-to-the-standard-type)) |
 | A backfill of a new required amount of money | Built: worked out in Jadpo, filling both its columns, with the amount `jadpo migrate new` suggests where the type fixes the currency ([Storing money](#storing-money)) |
 | What [Personal data](15-personal-data.md) does with each standard type's personal data category | Built: a field of such a type is hashed in logs and histories, and when its category is sensitive it is kept out of caches and its reads are recorded ([What is built: Personal data](15-personal-data.md#what-is-built)) |
-| The rest of geospatial and AI | Partly built: [What is built: Geospatial](20-geospatial.md#what-is-built) and [What is built: AI](21-ai.md#what-is-built) say which parts |
+| The rest of geospatial | Built: [What is built: Geospatial](20-geospatial.md#what-is-built) lists it |
+| The rest of AI | Partly built: [What is built: AI](21-ai.md#what-is-built) says which parts |
 
 ## Errors
 

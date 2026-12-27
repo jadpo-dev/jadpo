@@ -218,8 +218,8 @@ release added each, `| Release | Standard types it adds |`, which a compiler tes
 reads.
 
 `python3 tools/docs/language_docs.py --bundle <dir>` builds it; the gate builds
-it into `build/docs-bundle/`, and on `main` CI keeps that folder as the
-`docs-bundle` artifact. A release attaches the bundle to its GitHub
+it into `build/docs-bundle/`, and every push to `main` builds it again and
+keeps it as the `docs-bundle` artifact (`.github/workflows/docs-bundle.yml`). A release attaches the bundle to its GitHub
 Release.
 
 ## The reference's manifest
@@ -531,8 +531,8 @@ needs, or use a local clone with a file-reading coding agent.
   and publish it once the release is out.
 - The registry behind jadpo.dev is a Jadpo app, `registry/` in
   `jadpo-dev/jadpo-website`, and moves to each release
-  (`tools/release/registry.py`). On the release pull request, CI's
-  `registry` job builds this release's `jadpo` and has the website's
+  (`tools/release/registry.py`). When the release pull request is in the
+  merge queue, CI's `registry` job builds this release's `jadpo` and has the website's
   `registry-upgrade.yml` move the registry to it, test it and build it,
   keeping nothing. When the registry needs a change to its code or a
   person's acceptance, make it on that repository's `registry-next-jadpo`

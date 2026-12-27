@@ -3147,6 +3147,14 @@ impl Op {
                 | Op::RandomToken
         )
     }
+
+    /// Whether it holds a core long enough to stall every other request on
+    /// its thread, so a body that may wait has the host run it aside (chunk
+    /// 9.2): the two that run Argon2id, whose cost is what protects a
+    /// stolen hash.
+    pub fn runs_aside(self) -> bool {
+        matches!(self, Op::CryptoHashPassword | Op::CryptoVerifyPassword)
+    }
 }
 
 #[cfg(test)]

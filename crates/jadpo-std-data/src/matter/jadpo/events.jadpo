@@ -17,7 +17,7 @@ public type PairingFailed = Event {
     reason: Matter.PairingRefusal
 }
 
-/// A device's endpoints, label or software changed.
+/// A device's endpoints, names or software changed.
 public type DeviceChanged = Event {
     /// Its record, as it now is.
     device: Matter.Device
@@ -29,6 +29,14 @@ public type DeviceRemoved = Event {
     device_id: Matter.DeviceId
     /// Why.
     reason: Matter.RemovalReason
+}
+
+/// A device stopped answering, or answered again.
+public type ReachabilityChanged = Event {
+    /// Jadpo's id for it.
+    device_id: Matter.DeviceId
+    /// Whether it answers now.
+    reachable: Bool
 }
 
 /// A command or write the app sent a device, once it ended: an entry of the connection's command log.

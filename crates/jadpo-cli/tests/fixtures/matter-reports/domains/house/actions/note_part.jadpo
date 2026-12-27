@@ -1,0 +1,2 @@
+/// Hears a part of a device that reported.
+action note_part(endpoint: Matter.Endpoint) -> Unit {}

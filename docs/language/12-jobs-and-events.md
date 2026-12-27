@@ -5174,13 +5174,49 @@ lists a queue's, and each cluster event it lists, such as
 `Matter.Thermostat.Changed`, is a subscription Jadpo holds with every
 device that has the cluster:
 
-```jadpo fragment
-// app.jadpo
-receiving: {
-    home: {
-        events: [Matter.DeviceAdded, Matter.Thermostat.Changed]
-        min_interval: 10s
-        max_interval: 5m
+`app.jadpo`:
+
+```jadpo check project=matter-thermostats file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        home: {
+            events: [Matter.DeviceAdded, Matter.Thermostat.Changed]
+            min_interval: 10s
+            max_interval: 5m
+        }
+    }
+}
+```
+
+```jadpo check project=matter-thermostats file=config.jadpo hidden
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+}
+```
+
+```jadpo check project=matter-thermostats file=domains/heating/entities/radiator.jadpo hidden migrate=initial
+/// A radiator, and the valve that heats it.
+entity Radiator {
+    id: Uuid
+    valve: Matter.Endpoint {
+        unique: true
+    }
+
+    policy: {
+        read: [Access.authenticated]
     }
 }
 ```
@@ -5188,16 +5224,15 @@ receiving: {
 Jadpo keeps each endpoint's last state, and a report that changes it
 writes the event to the outbox in the same transaction, so a device's
 event is delivered at least once and a report that changes nothing is
-none. There is no id from outside to drop repeats by: the outbox's id is
-made from the device, the endpoint, the cluster and the device's data
+none. A device's first report, with nothing kept to compare it with, is a
+change. There is no id from outside to drop repeats by: the outbox's id
+is made from the device, the endpoint, the cluster and the device's data
 version. As for every delivery no order is promised, so a subscriber
 that keeps a reading compares the event's `received_at` with the one it
 has. The device events, `Matter.DeviceAdded`, `Matter.DeviceRemoved` and
 the rest, are emitted by Jadpo itself, in the transaction that changes
 its record of the device, and are received only when `receiving:` lists
 them.
-
-Matter devices' events aren't built yet, with the Matter controller.
 
 ## Retries and giving up
 <!-- topic: retries-and-giving-up -->
@@ -5684,7 +5719,7 @@ These limits may change once they have been measured on real runs.
 | Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
 | Sending the metrics and the alerts' log events to a monitoring tool | Built: each schedule run and delivery a span of its own with its duration, lateness and failure, the tick's skipped ticks and queue, and each alert raised as a log event, sent by the `telemetry:` section once the tick or invocation has ended, natively and from a Worker's cron ([What is sent](16-built-in-services.md#what-is-sent)). |
 | Channels | Built: `type X = Channel { }` in `channels/` (`channel.settings_invalid`, which a channel without a key is in an app with a `tenant:`), `<Channel>.send` from an action (`channel.send_invalid`), kept in its boundary and sent once it commits, natively with PostgreSQL's `NOTIFY` in the action's transaction to every server of the deployable, a message past 8,000 bytes as a row the tick deletes after five minutes; `subscribe:`, who may hear by the key's record or `channels:`, asked as a socket opens, at each message and once a minute; a message held to what everyone who may subscribe may read (`policy.output_field_unproved`); `assert sent` and a test socket's `.received`; a `GET` that sends is `route.run_kind`; OpenAPI's and the record's `channel`, the permissions report's channels and the manifest's channel nodes; interpreted, compiled and in `jadpo dev` ([Channels](#channels)). Channels on Workers are [WebSockets](07-http.md#websockets)' row "WebSockets on Workers". |
-| Events from Matter devices | Not built yet: `receiving:` for a Matter connection, each report that changes an endpoint's state kept with its event in one transaction, its id from the device's data version, and the device events ([Matter devices](#matter-devices)). |
+| Events from Matter devices | Built, natively: `receiving:` for a Matter connection, each report that changes an endpoint's state kept with its event in one transaction, its id from the device's data version, and the device events ([Matter devices](#matter-devices)). |
 | The console's timeline | Not built yet ([Debugging](17-debugging-and-review.md)). |
 
 ## Errors

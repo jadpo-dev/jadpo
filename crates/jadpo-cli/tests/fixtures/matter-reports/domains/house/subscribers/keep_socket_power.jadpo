@@ -1,0 +1,7 @@
+use house/actions { keep_power }
+
+/// Keeps what each socket draws.
+subscriber keep_socket_power {
+    on: Matter.ElectricalPowerMeasurement.Changed
+    run: keep_power(event)
+}

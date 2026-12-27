@@ -1004,6 +1004,14 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "reads a Matter connection's `timeout:` and `rate_limit: { within: }` as durations in milliseconds, by the contract's own reader (chunk MT5)",
     ),
     (
+        "crates/jadpo-check/src/receiving/matter.rs",
+        "checks a Matter connection's `min_interval:` and `max_interval:`, durations read by the contract's own reader (chunk MT6)",
+    ),
+    (
+        "crates/jadpo-runtime/src/background/reports.rs",
+        "makes a Matter report's event with when it was received, which the event's own codec writes (chunk MT6)",
+    ),
+    (
         "crates/jadpo-cli/src/matter_log.rs",
         "reads a command log entry's `sent_at` by the contract's own reader and shows it to an operator, a report read by people and never read back as data (chunk MT5)",
     ),

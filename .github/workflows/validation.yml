@@ -1,13 +1,27 @@
 name: Validation
 
 on:
+  # The merge queue tested every commit that reaches `main`, that very
+  # commit, so `main` runs again only to save the build caches every other
+  # run restores: when a change here gives them new keys. Dispatched on
+  # `main`, it saves any GitHub has dropped.
   push:
     branches: [main]
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'benchmarks/golden-todo/typescript/package-lock.json'
+      - '.github/workflows/validation.yml'
   # `ready_for_review` too: a draft the issue agent opens starts no run of
   # its own, so marking it ready is what starts CI (docs/security.md,
   # "The issue agent").
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue's test of what `main` would become: the pull requests
+  # ahead in the queue merged onto it. Every job runs, so what reaches
+  # `main` passed the whole gate as it will stand there.
+  merge_group:
   workflow_dispatch:
     inputs:
       require-examples:
@@ -120,20 +134,22 @@ jobs:
         env:
           JADPO_TEST_DATABASE_URL: postgresql://jadpo:jadpo@127.0.0.1:5432/postgres
         run: python3 tools/verify.py --group docs
-      # The docs bundle the gate built (docs/documentation.md, "The
-      # bundle"): main's is what the site reads until a release has one.
-      - name: Keep main's docs bundle
-        if: github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: docs-bundle
-          path: build/docs-bundle/
-          if-no-files-found: error
-          retention-days: 30
 
   tests:
+    # release-please's own pull request changes only versions and notes, and
+    # is rewritten at every merge to `main`: until it is queued, when every
+    # job runs, `lint`, `docs` and `release` are what it can break.
+    if: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # Each group on a runner of its own. A failure leaves the other running,
+    # so one run shows both.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: tests
+          - group: live
     # The live PostgreSQL steps share one server, named by
     # JADPO_TEST_DATABASE_URL, and run at once; local runs start one
     # disposable server for the run instead.
@@ -160,7 +176,7 @@ jobs:
       # The tests build enough to fill the runner's disk, so make room first;
       # nothing here uses these toolchains.
       - name: Free the runner's disk
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > "$RUNNER_TEMP/free-disk.log" 2>&1 &
       # PostgreSQL 16 with pgvector, PostGIS and TimescaleDB (preloaded), built from
       # tools/fixtures/postgres/Dockerfile (chunk 5.5v1), with durability off, as the
       # disposable servers local runs start have it (docs/compiler-runtime.md
@@ -180,9 +196,12 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # One cache for both groups, which build nearly the same crates:
+          # two would pass the repository's 10 GB, and evict each other.
+          shared-key: tests
           # Only main saves: the repository's 10 GB of caches otherwise fill
           # with each pull request's own, which evicts main's.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 'tests' }}
           cache-on-failure: true
       - name: Wait for PostgreSQL
         timeout-minutes: 6
@@ -218,7 +237,7 @@ jobs:
           # Pull requests note a feature no example uses yet; a run started
           # by hand with require-examples fails on it.
           REQUIRE_EXAMPLES: ${{ inputs.require-examples && '--require-examples' || '' }}
-        run: python3 tools/verify.py --group tests $REQUIRE_EXAMPLES
+        run: python3 tools/verify.py --group ${{ matrix.group }} $REQUIRE_EXAMPLES
 
   # The differential run (docs/compiler-runtime.md §2.5 and §2.7, chunk
   # 8.1j): every page's project and teaching example compiled as modules
@@ -231,10 +250,23 @@ jobs:
   # and 5 min 41 s in two runs). Route tests on workerd (chunk 8.2e) run
   # in the `wasm32` job, which the 12 minutes couldn't hold.
   compiled:
+    # release-please's own pull request changes only versions and notes, and
+    # is rewritten at every merge to `main`: until it is queued, when every
+    # job runs, `lint`, `docs` and `release` are what it can break.
+    if: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
-    # The corpus and the golden todo's native cases run side by side, each
-    # about 10 to 16 minutes, plus building and saving the cache.
+    # `compiled` is the differential run and a deployable; `deployables` the
+    # golden todo's native cases and a released `jadpo` building outside the
+    # checkout.
     timeout-minutes: 60
+    # Each group on a runner of its own. A failure leaves the other running,
+    # so one run shows both.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: compiled
+          - group: deployables
     # Redis for the tests that count rate limits in a real server (chunk
     # Q8), named by JADPO_TEST_REDIS_URL: a deployable's, a Worker's and the
     # native host's. The rest count in the in-process double.
@@ -258,7 +290,7 @@ jobs:
       # Unpacking this job's cache can fill the runner's disk before anything
       # runs, so make room first; nothing here uses these toolchains.
       - name: Free the runner's disk
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > "$RUNNER_TEMP/free-disk.log" 2>&1 &
       # PostgreSQL 16 with pgvector, PostGIS and TimescaleDB (preloaded), as the `tests` job has it:
       # the corpus's projects with vectors and geometries need both, and
       # teaching example 22 pgvector 0.8 or later.
@@ -280,9 +312,12 @@ jobs:
       # workspace's; the repository's own crates are built afresh.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # One cache for both groups, which build nearly the same crates:
+          # two would pass the repository's 10 GB, and evict each other.
+          shared-key: compiled
           # Only main saves: the repository's 10 GB of caches otherwise fill
           # with each pull request's own, which evicts main's.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 'compiled' }}
           cache-on-failure: true
       - name: Wait for PostgreSQL
         timeout-minutes: 6
@@ -306,7 +341,7 @@ jobs:
           done) &
           logger=$!
           trap 'kill "$logger"' EXIT
-          python3 tools/verify.py --group compiled
+          python3 tools/verify.py --group ${{ matrix.group }}
       # The projects the step wrote into target/tmp/ hold folders called
       # `tests`, which the cache action takes for cargo's own and fails to
       # clean, with an error for each; nothing needs them again.
@@ -315,6 +350,10 @@ jobs:
         run: rm -rf target/tmp
 
   wasm32:
+    # release-please's own pull request changes only versions and notes, and
+    # is rewritten at every merge to `main`: until it is queued, when every
+    # job runs, `lint`, `docs` and `release` are what it can break.
+    if: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     # The Workers deployable's test serves teaching example 23 under
@@ -343,7 +382,7 @@ jobs:
       # Unpacking this job's cache can fill the runner's disk before anything
       # runs, so make room first; nothing here uses these toolchains.
       - name: Free the runner's disk
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup > "$RUNNER_TEMP/free-disk.log" 2>&1 &
       # PostgreSQL 16 with pgvector, PostGIS and TimescaleDB (preloaded), as the `tests` job has it,
       # built and started in the background while the toolchain installs.
       - name: Start PostgreSQL
@@ -389,10 +428,29 @@ jobs:
   release:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      release: ${{ steps.kind.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A queue run doesn't name its pull request, so there the release is
+      # the entry that changes the version in release-please's manifest.
+      # Its base holds the entries ahead of it.
+      - name: Whether this is the release
+        id: kind
+        env:
+          PULL_REQUEST: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          release="$PULL_REQUEST"
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            git fetch --quiet --no-tags --depth=1 origin "$BASE"
+            before="$(git show "$BASE:.release-please-manifest.json" | jq --exit-status --raw-output '."."')"
+            after="$(jq --exit-status --raw-output '."."' .release-please-manifest.json)"
+            if [ "$before" != "$after" ]; then release=true; fi
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
       # Everything rust-toolchain.toml lists, which rustup would add anyway.
       - name: Install the pinned Rust toolchain
         run: |
@@ -406,9 +464,10 @@ jobs:
           cache-on-failure: true
       - name: The next release rehearsed
         env:
-          # release-please's own pull request, on which a stale Matter
-          # trust store fails (tools/release/matter_trust_store.py).
-          JADPO_RELEASE_PULL_REQUEST: ${{ startsWith(github.head_ref, 'release-please--') }}
+          # release-please's own pull request, there and in the merge queue,
+          # on which a stale Matter trust store fails
+          # (tools/release/matter_trust_store.py).
+          JADPO_RELEASE_PULL_REQUEST: ${{ steps.kind.outputs.release }}
           # Jadpo's published packages and the live registry, with the next
           # version's `jadpo` (tools/release/packages.py): a problem fails
           # the release pull request and is a warning on any other.
@@ -421,11 +480,13 @@ jobs:
         if: always()
         run: rm -rf target/release-rehearsal
 
-  # On the release pull request alone: the package registry, a Jadpo app in
-  # the website's repository, moved to this release's `jadpo`, tested and
-  # built there, and nothing kept (tools/release/registry.py).
+  # For the release in the merge queue alone, since its pull request is
+  # rewritten at every merge: the package registry, a Jadpo app in the
+  # website's repository, moved to this release's `jadpo`, tested and built
+  # there, and nothing kept (tools/release/registry.py).
   registry:
-    if: startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository
+    needs: release
+    if: github.event_name == 'merge_group' && needs.release.outputs.release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -464,14 +525,17 @@ jobs:
       - name: Every job passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-          # Skipped on every pull request but the release's.
-          REGISTRY: ${{ needs.registry.result }}
-          RELEASE: ${{ startsWith(github.head_ref, 'release-please--') }}
+          # Only the jobs release-please's own pull request leaves to the
+          # merge queue may be skipped, and only on it. `registry` runs for
+          # the release in the queue and nowhere else.
+          RELEASE_PULL_REQUEST: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository }}
+          RELEASE_QUEUED: ${{ github.event_name == 'merge_group' && needs.release.outputs.release == 'true' }}
         run: |
           echo "lint, docs, tests, compiled, wasm32, release, registry: $RESULTS"
-          if [ "$REGISTRY" = skipped ] && [ "$RELEASE" = false ]; then
-            RESULTS="${RESULTS% skipped}"
+          expected='success success success success success success skipped'
+          if [ "$RELEASE_PULL_REQUEST" = true ]; then
+            expected='success success skipped skipped skipped success skipped'
+          elif [ "$RELEASE_QUEUED" = true ]; then
+            expected='success success success success success success success'
           fi
-          for result in $RESULTS; do
-            [ "$result" = success ] || exit 1
-          done
+          [ "$RESULTS" = "$expected" ]

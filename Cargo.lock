@@ -2623,6 +2623,7 @@ dependencies = [
  "subtle",
  "writeable",
  "x509-parser 0.16.0",
+ "zeroize",
 ]
 
 [[package]]

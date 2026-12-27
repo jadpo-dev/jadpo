@@ -261,6 +261,9 @@ pub enum Outcome {
     /// Neither yet: work still going on, which the footer says how far has
     /// got (`jadpo config rotation`'s rows still to move).
     Running,
+    /// It works, with something in it that needs a look (`jadpo matter
+    /// devices`' one that doesn't answer).
+    Alert,
 }
 
 /// One fact in a summary footer: a count, usually. A problem count takes
@@ -863,6 +866,7 @@ fn block_lines(block: &Block, grid: &Grid, style: &Style) -> Vec<Line> {
                     Outcome::Success => (Symbol::Success, Token::Success),
                     Outcome::Failure => (Symbol::Failure, Token::Failure),
                     Outcome::Running => (Symbol::Running, Token::Accent),
+                    Outcome::Alert => (Symbol::Warning, Token::Warning),
                 };
                 lines.push(vec![
                     paint(token, symbol.text(style.symbols)),
@@ -1345,6 +1349,7 @@ fn summary_line(
         Outcome::Success => (Symbol::Success, Token::Success),
         Outcome::Failure => (Symbol::Failure, Token::Failure),
         Outcome::Running => (Symbol::Running, Token::Accent),
+        Outcome::Alert => (Symbol::Warning, Token::Warning),
     };
     let mut line = vec![strong(
         token,

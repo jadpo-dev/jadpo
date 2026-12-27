@@ -1,0 +1,7 @@
+use house/actions { note_part }
+
+/// Hears each battery.
+subscriber hear_batteries {
+    on: Matter.PowerSource.Changed
+    run: note_part(event.endpoint)
+}

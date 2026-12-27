@@ -378,6 +378,8 @@ class Page:
         self.catalogue = catalogue
         text = path.read_text()
         self.meta, self.body = parse_front_matter(text)
+        # What `topics` read, beside the body it read it from.
+        self.read_topics = None
         # File lines before the body, so messages give the file's line numbers.
         self.offset = text[:len(text) - len(self.body)].count('\n')
         self.blocks = []
@@ -763,7 +765,14 @@ class Page:
         `## Errors`, with the ID on the line after it, up to the next of
         them or `## Errors`. Each is a dict of `id` (None when missing),
         `aliases` (the IDs it had before a rename), `title`, `level`, and
-        its `start` and `end` lines in the body."""
+        its `start` and `end` lines in the body. The bundle asks for them
+        thousands of times, so they are read once for each body; callers
+        don't change them."""
+        if self.read_topics is None or self.read_topics[0] is not self.body:
+            self.read_topics = (self.body, self.find_topics())
+        return self.read_topics[1]
+
+    def find_topics(self):
         lines = self.body.split('\n')
         found = []
         for i, line, fenced in body_lines(lines):

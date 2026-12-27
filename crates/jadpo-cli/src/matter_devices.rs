@@ -35,12 +35,15 @@
 //!   settings. `--json` writes one document at the end, the record or the
 //!   refusal, never the code.
 //! - `devices` is the table area 14 shows: short id, label, product (`test`
-//!   after it for a test device), network, state, endpoints, age. *Until
-//!   reachability is built* (chunk MT6) a paired device's state is `●
-//!   paired`; `○ pairing` and `– removing` as they are. The footer counts
-//!   them (`✓ 3 devices  3 paired`); an empty fabric is `✓ No devices
-//!   home has none` with the hint that pairs one.
-//! - `devices show <device>` gives the record as fields, then its
+//!   after it for a test device), network, state, endpoints, age. The
+//!   state is the one thing to look for: `● reachable` or `▲ unreachable`
+//!   for a paired device, `○ pairing` and `– removing` for the rest. The
+//!   footer counts them (`✓ 3 devices  3 reachable`), an alert once one
+//!   doesn't answer (`▲ 3 devices  2 reachable · 1 unreachable`), whose
+//!   hint then names that device, the one worth looking at; an empty
+//!   fabric is `✓ No devices  home has none` with the hint that pairs one.
+//! - `devices show <device>` gives the record as fields, the last of them
+//!   when it last answered (`answered  2 min ago`), then its
 //!   endpoints as a table (endpoint, device types, clusters), then, for a
 //!   device whose addresses are all on a network this machine has no route
 //!   to, an alert naming the host's settings. A device is named by its id,
@@ -301,7 +304,7 @@ pub fn devices_screen(devices: &[Value], connection: &str, now: i64) -> Screen {
             Cell::text(device["label"].as_str().unwrap_or("–")),
             product_cell(device),
             Cell::text(device["network"].as_str().unwrap_or("–")),
-            state_cell(device["state"].as_str().unwrap_or_default()),
+            state_cell(standing(device)),
             Cell::text(if device["state"] == "paired" {
                 endpoints.to_string()
             } else {
@@ -318,32 +321,48 @@ pub fn devices_screen(devices: &[Value], connection: &str, now: i64) -> Screen {
     let count = |state: &str| {
         devices
             .iter()
-            .filter(|device| device["state"] == state)
+            .filter(|device| standing(device) == state)
             .count()
     };
-    let mut facts = Vec::new();
-    for (state, word) in [
-        ("paired", "paired"),
-        ("pairing", "pairing"),
-        ("removing", "removing"),
-    ] {
-        let n = count(state);
-        if n > 0 {
-            facts.push(Fact::plain(format!("{n} {word}")));
-        }
-    }
-    let first = short(&devices[0]);
+    let facts: Vec<Fact> = ["reachable", "unreachable", "pairing", "removing"]
+        .into_iter()
+        .filter_map(|state| match count(state) {
+            0 => None,
+            n => Some(Fact::plain(format!("{n} {state}"))),
+        })
+        .collect();
+    let away = devices
+        .iter()
+        .find(|device| standing(device) == "unreachable");
+    let (outcome, named, reason) = match away {
+        Some(device) => (Outcome::Alert, device, "says when it last answered"),
+        None => (
+            Outcome::Success,
+            &devices[0],
+            "shows its endpoints and clusters",
+        ),
+    };
     Screen::new()
         .with(Block::Table(table))
         .with(Block::summary(
-            Outcome::Success,
+            outcome,
             crate::package::plural(devices.len(), "device", "devices"),
             facts,
         ))
         .with(Block::hint(
-            format!("jadpo matter devices show {first}"),
-            "shows its endpoints and clusters",
+            format!("jadpo matter devices show {}", short(named)),
+            reason,
         ))
+}
+
+/// Where a device stands: paired, whether it answers, or what is happening
+/// to it.
+fn standing(device: &Value) -> &str {
+    match device["state"].as_str().unwrap_or_default() {
+        "paired" if device["reachable"] == false => "unreachable",
+        "paired" => "reachable",
+        state => state,
+    }
 }
 
 fn product_cell(device: &Value) -> Cell {
@@ -371,7 +390,8 @@ fn product_cell(device: &Value) -> Cell {
 
 fn state_cell(state: &str) -> Cell {
     match state {
-        "paired" => Cell::state(Symbol::Running, "paired"),
+        "reachable" => Cell::state(Symbol::Running, "reachable"),
+        "unreachable" => Cell::state(Symbol::Warning, "unreachable"),
         "pairing" => Cell::state(Symbol::Pending, "pairing"),
         _ => Cell::state(Symbol::Skipped, "removing"),
     }
@@ -419,12 +439,15 @@ fn show(call: &Call, device: &str) -> Reply {
         Err(problem) => return Reply::failed(*problem),
     };
     let data = crate::telemetry::to_json(&answer);
-    Reply::screen(device_screen(&answer["device"], &answer["route"]), data)
+    Reply::screen(
+        device_screen(&answer["device"], &answer["route"], now_ms()),
+        data,
+    )
 }
 
-/// One device's record, its endpoints, and whether this machine has a
-/// route to it.
-pub fn device_screen(device: &Value, route: &Value) -> Screen {
+/// One device's record, when it last answered before `now`, its endpoints,
+/// and whether this machine has a route to it.
+pub fn device_screen(device: &Value, route: &Value, now: i64) -> Screen {
     let text = |name: &str| device[name].as_str().unwrap_or("–").to_string();
     let vendor = match (device["vendor_name"].as_str(), device["vendor_id"].as_u64()) {
         (Some(name), Some(id)) => format!("{name}, 0x{id:04X}"),
@@ -453,6 +476,19 @@ pub fn device_screen(device: &Value, route: &Value) -> Screen {
         ("software".to_string(), text("software_version")),
         ("serial".to_string(), text("serial_number")),
         ("paired".to_string(), text("paired_at")),
+        (
+            "answered".to_string(),
+            device["last_report_at"]
+                .as_str()
+                .and_then(jadpo_std::instant_millis)
+                .map_or_else(
+                    || "–".to_string(),
+                    |at| match age(at, now).as_str() {
+                        "now" => "just now".to_string(),
+                        age => format!("{age} ago"),
+                    },
+                ),
+        ),
     ];
     let mut screen = Screen::new().with(Block::Fields(fields));
     let endpoints = device["endpoints"].as_array().cloned().unwrap_or_default();
@@ -478,11 +514,16 @@ pub fn device_screen(device: &Value, route: &Value) -> Screen {
     let name = device["label"]
         .as_str()
         .map_or_else(|| short(device), str::to_string);
+    let standing = standing(device);
     screen.push(Block::summary(
-        Outcome::Success,
+        if standing == "unreachable" {
+            Outcome::Alert
+        } else {
+            Outcome::Success
+        },
         name,
         vec![
-            Fact::plain(device["state"].as_str().unwrap_or("paired")),
+            Fact::plain(standing),
             Fact::plain(crate::package::plural(
                 endpoints.len(),
                 "endpoint",
@@ -1027,7 +1068,7 @@ fn removed_screen(removed: &Value) -> Screen {
     match removed["reason"].as_str() {
         Some("forgotten") => Screen::new().with(
             Block::summary(
-                Outcome::Running,
+                Outcome::Alert,
                 "forgotten",
                 vec![
                     Fact::plain(name),
@@ -1157,6 +1198,91 @@ pub fn unavailable(message: String, reason: String, next: String, decider: Decid
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A screen at a terminal 100 columns wide, its bold taken out.
+    fn at_a_terminal(screen: &Screen) -> String {
+        let mut style = jadpo_term::Style::new(jadpo_term::Mode::Rich);
+        style.width = 100;
+        let mut text = String::new();
+        let mut coded = false;
+        for c in screen.render(&style).chars() {
+            match c {
+                '\u{1b}' => coded = true,
+                'm' if coded => coded = false,
+                _ if coded => {}
+                c => text.push(c),
+            }
+        }
+        text
+    }
+
+    fn device(id: &str, label: &str, product: (&str, &str), network: &str, paired: &str) -> Value {
+        json!({
+            "id": format!("{id}-2f0b-4c57-9d1e-5b8a7c6d4e3f"),
+            "label": label,
+            "vendor_name": product.0,
+            "product_name": product.1,
+            "network": network,
+            "attestation": "production",
+            "state": "paired",
+            "reachable": true,
+            "last_report_at": "1970-02-19T23:58:00Z",
+            "paired_at": format!("{paired}T00:00:00Z"),
+            "endpoints": [{}],
+        })
+    }
+
+    /// The listing area 14 shows, with one device that doesn't answer.
+    #[test]
+    fn a_device_that_doesnt_answer_is_what_the_listing_points_at() {
+        // 1970-02-20.
+        let now = 50 * 86_400_000;
+        let mut lamp = device(
+            "4c1e77a0",
+            "Desk lamp",
+            ("Example", "Lighting A19"),
+            "wifi",
+            "1970-02-17",
+        );
+        lamp["endpoints"] = json!([{}, {}]);
+        let sensor = device(
+            "9b20d3f1",
+            "Hall sensor",
+            ("Example", "Sensors TH1"),
+            "thread",
+            "1970-02-08",
+        );
+        let mut radiator = device(
+            "e7a5c044",
+            "Radiator",
+            ("Example", "Heating TRV"),
+            "thread",
+            "1970-01-11",
+        );
+        radiator["reachable"] = json!(false);
+        let shown = at_a_terminal(&devices_screen(
+            &[lamp.clone(), sensor, radiator.clone()],
+            "home",
+            now,
+        ));
+        let page = include_str!("../../../docs/language/14-tooling.md");
+        let after = page
+            .split_once("$ jadpo matter devices\n")
+            .expect("the page's listing")
+            .1;
+        let listing = after.split_once("```").expect("its end").0;
+        assert_eq!(shown.trim_end(), listing.trim_end(), "{shown}");
+
+        let all = at_a_terminal(&devices_screen(&[lamp], "home", now));
+        assert!(all.contains("✓ 1 device  1 reachable"), "{all}");
+        let one = at_a_terminal(&device_screen(&radiator, &Value::Null, now));
+        assert!(
+            one.contains("▲ Radiator  unreachable · 1 endpoint"),
+            "{one}"
+        );
+        assert!(one.contains("answered"), "{one}");
+        assert!(one.contains("2 min ago"), "{one}");
+    }
 
     #[test]
     fn an_age_is_in_its_largest_unit() {

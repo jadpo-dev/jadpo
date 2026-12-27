@@ -1,0 +1,872 @@
+//! What devices report, as events (area 11, "What devices report" and
+//! "Subscriptions"; chunk MT6).
+//!
+//! The server holding the fabric has its controller keep a subscription on
+//! each paired device ([`watch`]), for the clusters `receiving:` lists that
+//! the device has, and handles each report in one transaction
+//! ([`reported`]): the device's row is locked, each cluster's attributes
+//! are compared with what `jadpo_matter_state` keeps of it, and where any
+//! changed the state is kept and the cluster's `Changed` event written to
+//! the outbox. A report that changes nothing writes nothing, so a
+//! subscription opened again, whose first report is the whole state, emits
+//! only what changed meanwhile, and one delivered twice emits once. With
+//! nothing kept, as after a device is paired, all it reports is a change.
+//!
+//! An event's outbox id is made from the device, the endpoint, the cluster
+//! and the device's data version ([`event_id`]). A device may count its
+//! versions afresh, so an id the outbox already holds isn't used again:
+//! the change is written under a new one, never lost.
+//!
+//! A device that stops answering is marked so with
+//! `Matter.ReachabilityChanged`, once, and again when it next reports
+//! ([`unreachable`], [`reported`]); one whose descriptor or basic
+//! information no longer matches its record is read afresh and its record
+//! changed with `Matter.DeviceChanged` ([`differs`], [`described`]); one
+//! that no longer holds the fabric is deleted with `Matter.DeviceRemoved`
+//! ([`left`]).
+//!
+//! The state is kept as an object of the attributes the device has, by
+//! name, each as Matter carries it ([`as_json`]): a number, `true`, text, a
+//! list, bytes as `{"hex": "…"}`, a struct as an object of its fields by
+//! number. An attribute Jadpo doesn't know, or that isn't what the
+//! specification says it is, is left out.
+
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use jadpo_std::matter::{Element, data as model};
+use jadpo_value::Value;
+use serde_json::{Map, Value as Json, json};
+
+use crate::commands;
+use crate::devices::{Emitted, Held, emitted, int, json_text, removed_event, seal};
+use crate::fabric::{Description, Reported, Watch};
+use crate::{Ctx, Executor, SqlType, SqlValue, StoreError, Transaction};
+
+/// Each paired device, with its record and whether it is a simulated one,
+/// which holds no certificate.
+pub(crate) const WATCHED: &str = "SELECT \"node_id\", \"record\", \"certificate\" IS NULL FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"state\" = 'paired' ORDER BY \"node_id\"";
+
+/// A device that has a record, its row locked: one being removed may still
+/// be kept.
+pub(crate) const LOCK: &str = "SELECT \"device_id\", \"record\", \"reachable\" FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"node_id\" = $2 AND \"record\" IS NOT NULL FOR UPDATE";
+
+/// What is kept of the device's endpoints, by cluster.
+pub(crate) const STATE: &str = "SELECT \"endpoint\", \"cluster\", \"state\" FROM \"jadpo_matter_state\" WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
+
+/// A cluster's state, changed.
+pub(crate) const KEEP_STATE: &str = "INSERT INTO \"jadpo_matter_state\" (\"fabric_id\", \"node_id\", \"endpoint\", \"cluster\", \"state\", \"data_version\", \"reported_at\") VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (\"fabric_id\", \"node_id\", \"endpoint\", \"cluster\") DO UPDATE SET \"state\" = EXCLUDED.\"state\", \"data_version\" = EXCLUDED.\"data_version\", \"reported_at\" = EXCLUDED.\"reported_at\"";
+
+/// Whether the outbox holds an event with this id.
+pub(crate) const WRITTEN: &str = "SELECT 1 FROM \"jadpo_outbox\" WHERE \"id\" = $1";
+
+/// Whether the device answers, changed.
+pub(crate) const REACHABLE: &str = "UPDATE \"jadpo_matter_devices\" SET \"reachable\" = $3, \"changed_at\" = $4 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
+
+/// The device's record, changed.
+pub(crate) const RECORD: &str = "UPDATE \"jadpo_matter_devices\" SET \"record\" = $3, \"changed_at\" = $4 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
+
+/// A device that left by itself: one being removed is the removal's.
+pub(crate) const LEFT: &str = "DELETE FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"node_id\" = $2 AND \"state\" = 'paired' RETURNING \"device_id\"";
+
+/// Has the controller watch device `node`, whose record is `record`, for
+/// the clusters `receiving:` lists that it has. A device with none is
+/// watched all the same: whether it answers, and what it is, are its
+/// record's.
+pub(crate) fn watch(held: &Held<'_>, node: i64, record: &Json) {
+    held.controller.watch(Watch {
+        node_id: node,
+        clusters: held
+            .plan
+            .events
+            .reports
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| !endpoints_with(record, *id).is_empty())
+            .collect(),
+        min_interval_ms: held.plan.min_interval_ms,
+        max_interval_ms: held.plan.max_interval_ms,
+    });
+}
+
+/// The endpoints of the device `record` describes that have the cluster
+/// `id`.
+fn endpoints_with(record: &Json, id: u32) -> Vec<u16> {
+    let Some(cluster) = model::model::CLUSTERS.iter().find(|known| known.id == id) else {
+        return Vec::new();
+    };
+    record["endpoints"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|endpoint| {
+            endpoint["clusters"]
+                .as_array()
+                .is_some_and(|clusters| clusters.iter().any(|known| known == cluster.snake))
+        })
+        .filter_map(number)
+        .collect()
+}
+
+/// The number of an endpoint in a device's record.
+fn number(endpoint: &Json) -> Option<u16> {
+    endpoint
+        .pointer("/endpoint/number")
+        .and_then(Json::as_u64)
+        .and_then(|number| u16::try_from(number).ok())
+}
+
+/// Runs `work` in a transaction of its own in the events store: the
+/// deliveries of the events it writes are left for once it has committed,
+/// and none when it hasn't.
+async fn in_transaction<'c, T>(
+    ctx: &mut Ctx<'c>,
+    store: &str,
+    work: impl AsyncFnOnce(&mut Ctx<'c>, &mut dyn Transaction) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    let Some(database) = ctx.host().database(store) else {
+        return Err(StoreError::Unavailable);
+    };
+    let mut transaction = database.begin().await?;
+    let before = ctx.take_deferred();
+    let written = work(ctx, transaction.as_mut()).await;
+    let kept = match written {
+        Ok(value) => transaction.commit().await.map(|()| value),
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            Err(error)
+        }
+    };
+    let mine = ctx.take_deferred();
+    for work in before {
+        ctx.defer(work);
+    }
+    let value = kept?;
+    for work in mine {
+        ctx.defer(work);
+    }
+    Ok(value)
+}
+
+/// A device's row, locked by the transaction that read it.
+struct Locked {
+    device: [u8; 16],
+    record: Json,
+    /// Whether it answered when last heard from: `None` for one paired by
+    /// a Jadpo that didn't keep it.
+    reachable: Option<bool>,
+}
+
+async fn lock(
+    transaction: &mut dyn Transaction,
+    fabric: &SqlValue,
+    node: i64,
+) -> Result<Option<Locked>, StoreError> {
+    let rows = transaction
+        .query(LOCK, &[fabric.clone(), SqlValue::Int8(node)])
+        .await?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let (Some(SqlValue::Uuid(device)), Some(record)) = (row.first(), json_text(row.get(1))) else {
+        return Ok(None);
+    };
+    Ok(Some(Locked {
+        device: *device,
+        record: serde_json::from_str(&record)
+            .map_err(|_| StoreError::Fault("a device's record that isn't JSON".into()))?,
+        reachable: match row.get(2) {
+            Some(SqlValue::Bool(reachable)) => Some(*reachable),
+            _ => None,
+        },
+    }))
+}
+
+/// What a report left of the device it came from.
+pub(crate) struct Heard {
+    pub(crate) record: Json,
+    /// It wasn't known to answer, and now is.
+    pub(crate) returned: bool,
+}
+
+/// Keeps what device `node` reported at `received_at`, with the events for
+/// what changed: `None` when the device is no longer on the fabric.
+pub(crate) async fn reported(
+    ctx: &mut Ctx<'_>,
+    executor: &dyn Executor,
+    held: &Held<'_>,
+    node: i64,
+    received_at: i64,
+    clusters: &[Reported],
+) -> Result<Option<Heard>, StoreError> {
+    let fabric = SqlValue::Text(held.fabric_id.clone());
+    in_transaction(ctx, &held.store, async |ctx, transaction| {
+        let Some(device) = lock(transaction, &fabric, node).await? else {
+            return Ok(None);
+        };
+        let at = crate::outbox::micros(received_at);
+        let mut events = Vec::new();
+        let returned = device.reachable != Some(true);
+        if returned {
+            transaction
+                .execute(
+                    REACHABLE,
+                    &[
+                        fabric.clone(),
+                        SqlValue::Int8(node),
+                        SqlValue::Bool(true),
+                        at.clone(),
+                    ],
+                )
+                .await?;
+        }
+        if device.reachable == Some(false) {
+            events.extend(reachability_event(executor, held, &device.device, true));
+        }
+        let kept = if clusters.is_empty() {
+            Vec::new()
+        } else {
+            transaction
+                .query(STATE, &[fabric.clone(), SqlValue::Int8(node)])
+                .await?
+        };
+        for report in clusters {
+            let (Some(key), Some(cluster)) = (
+                held.plan.events.report(report.cluster),
+                model::model::CLUSTERS
+                    .iter()
+                    .find(|known| known.id == report.cluster),
+            ) else {
+                continue;
+            };
+            let before = kept
+                .iter()
+                .find(|row| {
+                    int(row.first()) == Some(i64::from(report.endpoint))
+                        && int(row.get(1)) == Some(i64::from(report.cluster))
+                })
+                .and_then(|row| json_text(row.get(2)))
+                .and_then(|state| serde_json::from_str(&state).ok())
+                .unwrap_or_default();
+            let (state, changed) = merged(cluster, before, &report.attributes);
+            if changed.is_empty() {
+                continue;
+            }
+            transaction
+                .execute(
+                    KEEP_STATE,
+                    &[
+                        fabric.clone(),
+                        SqlValue::Int8(node),
+                        SqlValue::Int4(i32::from(report.endpoint)),
+                        SqlValue::Int8(i64::from(report.cluster)),
+                        SqlValue::Json(Json::Object(state.clone()).to_string()),
+                        report
+                            .version
+                            .map_or(SqlValue::Null(SqlType::Int8), |version| {
+                                SqlValue::Int8(i64::from(version))
+                            }),
+                        at.clone(),
+                    ],
+                )
+                .await?;
+            let event = changed_event(
+                executor,
+                key,
+                cluster,
+                &Changed {
+                    device: &device.device,
+                    endpoint: report.endpoint,
+                    state: &state,
+                    changed: &changed,
+                    received_at,
+                },
+            );
+            let mut event = match event {
+                Ok(Some(event)) => event,
+                Ok(None) => continue,
+                Err(why) => {
+                    let mut fields = Map::new();
+                    fields.insert("node_id".into(), json!(node));
+                    fields.insert("cluster".into(), json!(cluster.snake));
+                    fields.insert("message".into(), json!(why));
+                    ctx.host().log("matter.report_dropped", fields);
+                    continue;
+                }
+            };
+            if let Some(version) = report.version {
+                let id = event_id(&device.device, report.endpoint, report.cluster, version);
+                let written = transaction.query(WRITTEN, &[SqlValue::Uuid(id)]).await?;
+                event.id = written.is_empty().then_some(id);
+            }
+            events.push(event);
+        }
+        seal(ctx, &held.store, transaction, events).await?;
+        Ok(Some(Heard {
+            record: device.record,
+            returned,
+        }))
+    })
+    .await
+}
+
+/// Marks device `node` as not answering, with its event: `false` when it
+/// was so already.
+pub(crate) async fn unreachable(
+    ctx: &mut Ctx<'_>,
+    executor: &dyn Executor,
+    held: &Held<'_>,
+    node: i64,
+) -> Result<bool, StoreError> {
+    let fabric = SqlValue::Text(held.fabric_id.clone());
+    in_transaction(ctx, &held.store, async |ctx, transaction| {
+        let Some(device) = lock(transaction, &fabric, node)
+            .await?
+            .filter(|device| device.reachable != Some(false))
+        else {
+            return Ok(false);
+        };
+        transaction
+            .execute(
+                REACHABLE,
+                &[
+                    fabric.clone(),
+                    SqlValue::Int8(node),
+                    SqlValue::Bool(false),
+                    crate::outbox::micros(ctx.now()),
+                ],
+            )
+            .await?;
+        let event = reachability_event(executor, held, &device.device, false);
+        seal(ctx, &held.store, transaction, event.into_iter().collect()).await?;
+        Ok(true)
+    })
+    .await
+}
+
+/// Deletes device `node`, which no longer holds the fabric, with its
+/// event: `false` when it wasn't there, or is being removed.
+pub(crate) async fn left(
+    ctx: &mut Ctx<'_>,
+    executor: &dyn Executor,
+    held: &Held<'_>,
+    node: i64,
+) -> Result<bool, StoreError> {
+    let device = [SqlValue::Text(held.fabric_id.clone()), SqlValue::Int8(node)];
+    in_transaction(ctx, &held.store, async |ctx, transaction| {
+        let rows = transaction.query(LEFT, &device).await?;
+        let Some(SqlValue::Uuid(id)) = rows.first().and_then(|row| row.first()) else {
+            return Ok(false);
+        };
+        transaction
+            .execute(crate::devices::DROP_STATE, &device)
+            .await?;
+        let event = removed_event(executor, id, "left");
+        seal(ctx, &held.store, transaction, event.into_iter().collect()).await?;
+        Ok(true)
+    })
+    .await
+}
+
+/// Whether the device says it is something other than `record` keeps: its
+/// names, its software, or an endpoint's device types or clusters, in any
+/// order.
+pub(crate) fn differs(record: &Json, said: &Description) -> bool {
+    let set = |value: &Json| -> BTreeSet<String> {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(Json::to_string)
+            .collect()
+    };
+    let endpoints = |record: &Json| -> BTreeSet<(Option<u16>, BTreeSet<String>, BTreeSet<String>)> {
+        record["endpoints"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|endpoint| {
+                (
+                    number(endpoint),
+                    set(&endpoint["device_types"]),
+                    set(&endpoint["clusters"]),
+                )
+            })
+            .collect()
+    };
+    let now = redescribed(record, said);
+    SAYS.iter().any(|name| now.get(*name) != record.get(*name))
+        || endpoints(&now) != endpoints(record)
+}
+
+/// What a record keeps that the device says of itself, but its endpoints.
+const SAYS: [&str; 5] = [
+    "vendor_name",
+    "product_name",
+    "serial_number",
+    "unique_id",
+    "software_version",
+];
+
+/// `record` as what the device says of itself now makes it: its id, its
+/// label, what its certificates proved, its network and when it paired
+/// stay as they were.
+fn redescribed(record: &Json, said: &Description) -> Json {
+    let mut now = record.clone();
+    let id = record["id"].as_str().unwrap_or_default();
+    if let Some(fields) = now.as_object_mut() {
+        fields.extend(crate::devices::described(id, said));
+    }
+    now
+}
+
+/// Keeps what device `node` says it is, read afresh, as its record, with
+/// `Matter.DeviceChanged`: the record as it now is, or `None` when nothing
+/// in it changed.
+pub(crate) async fn described(
+    ctx: &mut Ctx<'_>,
+    executor: &dyn Executor,
+    held: &Held<'_>,
+    node: i64,
+    said: &Description,
+) -> Result<Option<Json>, StoreError> {
+    let fabric = SqlValue::Text(held.fabric_id.clone());
+    in_transaction(ctx, &held.store, async |ctx, transaction| {
+        let Some(device) = lock(transaction, &fabric, node).await? else {
+            return Ok(None);
+        };
+        let record = redescribed(&device.record, said);
+        if record == device.record {
+            return Ok(None);
+        }
+        transaction
+            .execute(
+                RECORD,
+                &[
+                    fabric.clone(),
+                    SqlValue::Int8(node),
+                    SqlValue::Json(record.to_string()),
+                    crate::outbox::micros(ctx.now()),
+                ],
+            )
+            .await?;
+        let event = emitted(
+            executor,
+            held.plan.events.changed.as_ref(),
+            &json!({ "device": record }),
+        );
+        seal(ctx, &held.store, transaction, event.into_iter().collect()).await?;
+        Ok(Some(record))
+    })
+    .await
+}
+
+/// Reports what simulated device `node` now is, as a device on the network
+/// would: every cluster `receiving:` lists that its record has, or only
+/// `only`'s endpoint and cluster. `jadpo dev`'s alone.
+pub(crate) async fn simulated(
+    ctx: &mut Ctx<'_>,
+    executor: &dyn Executor,
+    held: &Held<'_>,
+    (node, record): (i64, &Json),
+    only: Option<(u16, u32)>,
+) -> Result<(), StoreError> {
+    let clusters: Vec<Reported> = held
+        .plan
+        .events
+        .reports
+        .iter()
+        .flat_map(|(cluster, _)| {
+            endpoints_with(record, *cluster)
+                .into_iter()
+                .map(|endpoint| (endpoint, *cluster))
+        })
+        .filter(|at| only.is_none_or(|only| only == *at))
+        .map(|(endpoint, cluster)| Reported {
+            endpoint,
+            cluster,
+            version: None,
+            attributes: super::simulated::attributes(&held.fabric_id, node, endpoint, cluster),
+        })
+        .collect();
+    if clusters.is_empty() {
+        return Ok(());
+    }
+    let now = ctx.now();
+    reported(ctx, executor, held, node, now, &clusters)
+        .await
+        .map(|_| ())
+}
+
+fn reachability_event(
+    executor: &dyn Executor,
+    held: &Held<'_>,
+    device: &[u8; 16],
+    reachable: bool,
+) -> Option<Emitted> {
+    emitted(
+        executor,
+        held.plan.events.reachability.as_ref(),
+        &json!({ "device_id": crate::uuid_text(device), "reachable": reachable }),
+    )
+}
+
+/// The state `before` with what a report gave over it, and which of the
+/// cluster's attributes that changed, by their places in it.
+fn merged(
+    cluster: &model::Cluster,
+    mut before: Map<String, Json>,
+    reported: &[(u32, Element)],
+) -> (Map<String, Json>, Vec<usize>) {
+    let mut changed = Vec::new();
+    for (at, attribute) in cluster.attributes.iter().enumerate() {
+        let Some((_, element)) = reported.iter().find(|(id, _)| *id == attribute.id) else {
+            continue;
+        };
+        if commands::decode(element, &attribute.value, cluster).is_none() {
+            continue;
+        }
+        let now = as_json(element);
+        if before.get(attribute.name) != Some(&now) {
+            before.insert(attribute.name.to_string(), now);
+            changed.push(at);
+        }
+    }
+    (before, changed)
+}
+
+/// What a report changed, for its event.
+struct Changed<'a> {
+    device: &'a [u8; 16],
+    endpoint: u16,
+    state: &'a Map<String, Json>,
+    /// The places of the attributes that changed among the cluster's.
+    changed: &'a [usize],
+    received_at: i64,
+}
+
+/// `Matter.<Cluster>.Changed`, for the subscribers that hear it; `None`
+/// when none does, `Err` why it can't be an event.
+fn changed_event(
+    executor: &dyn Executor,
+    key: &str,
+    cluster: &model::Cluster,
+    report: &Changed<'_>,
+) -> Result<Option<Emitted>, String> {
+    let Some(events) = executor.plan().events() else {
+        return Ok(None);
+    };
+    let number = events.numbers.iter().find(|known| known.key == *key);
+    let (Some(_), Some(number)) = (events.plan.subscribers_of(key).next(), number) else {
+        return Ok(None);
+    };
+    let number = number.number;
+    let attributes: Vec<(u32, Element)> = cluster
+        .attributes
+        .iter()
+        .filter_map(|attribute| {
+            let kept = report.state.get(attribute.name)?;
+            Some((attribute.id, from_json(kept)?))
+        })
+        .collect();
+    let state = commands::state(cluster, &attributes)
+        .ok_or_else(|| "a state that doesn't read".to_string())?;
+    let changed = report
+        .changed
+        .iter()
+        .filter_map(|at| {
+            let attribute = cluster.attributes.get(*at)?;
+            Some(Value::variant(
+                "Attribute",
+                u32::try_from(*at).ok()?,
+                attribute.name,
+                Vec::new(),
+            ))
+        })
+        .collect();
+    let made = Value::record(
+        key,
+        vec![
+            (
+                Rc::from("endpoint"),
+                Value::record(
+                    "Endpoint",
+                    vec![
+                        (
+                            Rc::from("device_id"),
+                            Value::uuid(&crate::uuid_text(report.device)),
+                        ),
+                        (Rc::from("number"), Value::Int(i64::from(report.endpoint))),
+                    ],
+                ),
+            ),
+            (Rc::from("state"), state),
+            (Rc::from("changed"), Value::set(changed)),
+            (Rc::from("received_at"), Value::Instant(report.received_at)),
+        ],
+    );
+    let SqlValue::Json(payload) = events.json.write(number, &made)? else {
+        return Err("a report that made no event".to_string());
+    };
+    if payload.len() > crate::outbox::MAX_EVENT_BYTES {
+        return Err("a report past 64 KB".to_string());
+    }
+    let value = events.json.read(number, &payload)?;
+    Ok(Some(Emitted {
+        id: None,
+        key: key.to_string(),
+        payload,
+        value,
+    }))
+}
+
+/// The outbox id of the event for version `version` of a cluster: the
+/// first 16 bytes of the SHA-256 of what names it, as a version 8 UUID.
+fn event_id(device: &[u8; 16], endpoint: u16, cluster: u32, version: u32) -> [u8; 16] {
+    let mut named = b"jadpo matter report".to_vec();
+    named.extend_from_slice(device);
+    named.extend_from_slice(&endpoint.to_be_bytes());
+    named.extend_from_slice(&cluster.to_be_bytes());
+    named.extend_from_slice(&version.to_be_bytes());
+    let mut id = [0u8; 16];
+    for (to, from) in id.iter_mut().zip(jadpo_value::hash::sha256(&named)) {
+        *to = from;
+    }
+    id[6] = (id[6] & 0x0F) | 0x80;
+    id[8] = (id[8] & 0x3F) | 0x80;
+    id
+}
+
+/// An attribute's value as the state is kept: what [`from_json`] reads
+/// back.
+fn as_json(element: &Element) -> Json {
+    match element {
+        Element::Null => Json::Null,
+        Element::Bool(flag) => json!(flag),
+        Element::Signed(number) => json!(number),
+        Element::Unsigned(number) => json!(number),
+        Element::Float(number) => json!(number),
+        Element::Text(text) => json!(text),
+        Element::Bytes(bytes) => {
+            let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            json!({ "hex": hex })
+        }
+        Element::Struct(fields) => Json::Object(
+            fields
+                .iter()
+                .map(|(tag, value)| (tag.to_string(), as_json(value)))
+                .collect(),
+        ),
+        Element::List(items) => Json::Array(items.iter().map(as_json).collect()),
+    }
+}
+
+/// The value [`as_json`] kept; a whole number that isn't negative is
+/// unsigned, whichever it came as, which reads the same.
+fn from_json(kept: &Json) -> Option<Element> {
+    Some(match kept {
+        Json::Null => Element::Null,
+        Json::Bool(flag) => Element::Bool(*flag),
+        Json::Number(number) => match (number.as_u64(), number.as_i64()) {
+            (Some(number), _) => Element::Unsigned(number),
+            (None, Some(number)) => Element::Signed(number),
+            (None, None) => Element::Float(number.as_f64()?),
+        },
+        Json::String(text) => Element::Text(text.clone()),
+        Json::Array(items) => {
+            Element::List(items.iter().map(from_json).collect::<Option<Vec<_>>>()?)
+        }
+        Json::Object(fields) => match fields.get("hex") {
+            Some(Json::String(hex)) => Element::Bytes(
+                hex.as_bytes()
+                    .chunks(2)
+                    .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+            _ => Element::Struct(
+                fields
+                    .iter()
+                    .map(|(tag, value)| Some((tag.parse().ok()?, from_json(value)?)))
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fabric::ReportEndpoint;
+
+    fn cluster(snake: &str) -> &'static model::Cluster {
+        model::model::CLUSTERS
+            .iter()
+            .find(|cluster| cluster.snake == snake)
+            .expect("a cluster Jadpo knows")
+    }
+
+    fn id(cluster: &model::Cluster, attribute: &str) -> u32 {
+        cluster.attribute(attribute).expect("an attribute").id
+    }
+
+    fn names(cluster: &model::Cluster, places: &[usize]) -> Vec<&'static str> {
+        places
+            .iter()
+            .map(|at| cluster.attributes[*at].name)
+            .collect()
+    }
+
+    #[test]
+    fn a_report_changes_only_what_differs_from_the_state_kept() {
+        let thermostat = cluster("thermostat");
+        let temperature = id(thermostat, "local_temperature");
+        let setpoint = id(thermostat, "occupied_heating_setpoint");
+        let first = [
+            (temperature, Element::Signed(1800)),
+            (setpoint, Element::Signed(2000)),
+        ];
+        // Nothing kept: all of it is a change.
+        let (state, changed) = merged(thermostat, Map::new(), &first);
+        assert_eq!(
+            names(thermostat, &changed),
+            ["local_temperature", "occupied_heating_setpoint"]
+        );
+        // The same again, as a renewed subscription sends it, whichever
+        // signedness a number comes as: none.
+        let again = [
+            (temperature, Element::Unsigned(1800)),
+            (setpoint, Element::Signed(2000)),
+        ];
+        let (state, changed) = merged(thermostat, state, &again);
+        assert!(changed.is_empty());
+        // One attribute, the rest kept.
+        let (state, changed) = merged(thermostat, state, &[(temperature, Element::Signed(-50))]);
+        assert_eq!(names(thermostat, &changed), ["local_temperature"]);
+        assert_eq!(state["local_temperature"], -50);
+        assert_eq!(state["occupied_heating_setpoint"], 2000);
+        // To null is a change.
+        let (_, changed) = merged(thermostat, state, &[(temperature, Element::Null)]);
+        assert_eq!(names(thermostat, &changed), ["local_temperature"]);
+    }
+
+    #[test]
+    fn an_attribute_jadpo_cant_read_is_left_out() {
+        let on_off = cluster("on_off");
+        let (state, changed) = merged(
+            on_off,
+            Map::new(),
+            &[
+                (id(on_off, "on_off"), Element::Text("on".into())),
+                (0xFFFD, Element::Unsigned(6)),
+            ],
+        );
+        assert!(state.is_empty());
+        assert!(changed.is_empty());
+    }
+
+    #[test]
+    fn a_kept_value_reads_back_as_it_came() {
+        for element in [
+            Element::Null,
+            Element::Bool(true),
+            Element::Signed(-40),
+            Element::Unsigned(u64::MAX),
+            Element::Text("Heizkörper".into()),
+            Element::Bytes(vec![0, 255, 16]),
+            Element::Bytes(Vec::new()),
+            Element::List(vec![
+                Element::Struct(vec![
+                    (0, Element::Bytes(b"home".to_vec())),
+                    (3, Element::Signed(-1)),
+                    (4, Element::List(Vec::new())),
+                ]),
+                Element::Struct(Vec::new()),
+            ]),
+        ] {
+            let kept: Json = serde_json::from_str(&as_json(&element).to_string()).expect("JSON");
+            assert_eq!(from_json(&kept), Some(element));
+        }
+    }
+
+    #[test]
+    fn an_events_id_is_its_versions_alone() {
+        let device = [7; 16];
+        let id = event_id(&device, 1, 6, 40);
+        assert_eq!(id, event_id(&device, 1, 6, 40));
+        for other in [
+            event_id(&device, 1, 6, 41),
+            event_id(&device, 2, 6, 40),
+            event_id(&device, 1, 8, 40),
+            event_id(&[8; 16], 1, 6, 40),
+        ] {
+            assert_ne!(id, other);
+        }
+        assert_eq!(id[6] >> 4, 8, "a version 8 UUID");
+    }
+
+    #[test]
+    fn a_device_differs_by_its_software_and_endpoints_not_their_order() {
+        let said = Description {
+            vendor_name: Some("Example".into()),
+            product_name: Some("Plug".into()),
+            serial_number: None,
+            unique_id: None,
+            software_version: Some("1.0".into()),
+            endpoints: vec![ReportEndpoint {
+                number: 1,
+                device_types: vec![0x010A, 0x0510],
+                clusters: vec![0x001D, 0x0006, 0x0090],
+                features: Vec::new(),
+            }],
+        };
+        let report = crate::fabric::Report {
+            vendor_id: 0xFFF1,
+            product_id: 0x8000,
+            network: "wifi",
+            attestation: "test",
+            description: Description {
+                endpoints: vec![ReportEndpoint {
+                    features: vec![(0x0090, 0b10)],
+                    ..said.endpoints[0].clone()
+                }],
+                ..said.clone()
+            },
+        };
+        let record = crate::devices::record_json(&[7; 16], 3, Some("Heater"), &report, 0);
+        // Feature maps aren't subscribed to, so they never differ.
+        assert!(!differs(&record, &said));
+        let mut other_order = said.clone();
+        other_order.endpoints[0].clusters.reverse();
+        assert!(!differs(&record, &other_order));
+
+        let mut updated = said.clone();
+        updated.software_version = Some("1.1".into());
+        assert!(differs(&record, &updated));
+        let mut grown = said.clone();
+        grown.endpoints[0].clusters.push(0x0091);
+        assert!(differs(&record, &grown));
+        // What the device doesn't say of itself stays.
+        let now = redescribed(&record, &grown);
+        for kept in [
+            "id",
+            "node_id",
+            "label",
+            "vendor_id",
+            "network",
+            "paired_at",
+        ] {
+            assert_eq!(now[kept], record[kept], "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_device_is_watched_for_the_clusters_it_has() {
+        let record = json!({ "endpoints": [
+            { "endpoint": { "number": 1 }, "clusters": ["on_off", { "tag": "other", "value": 29 }] },
+            { "endpoint": { "number": 2 }, "clusters": ["on_off", "level_control"] },
+        ]});
+        assert_eq!(endpoints_with(&record, 0x0006), [1, 2]);
+        assert_eq!(endpoints_with(&record, 0x0008), [2]);
+        assert!(endpoints_with(&record, 0x0201).is_empty());
+    }
+}

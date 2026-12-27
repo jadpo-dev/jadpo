@@ -1,0 +1,5 @@
+/// A plug reported before its socket was added, so its report is taken again.
+type SocketNotKeptYet = Failure {
+    kind: FailureKind.unavailable
+    message: "That plug's socket isn't kept yet."
+}

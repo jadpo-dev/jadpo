@@ -5,9 +5,10 @@
 The registry is a Jadpo app in jadpo-dev/jadpo-website, whose
 `registry-upgrade.yml` does the work. This starts it and waits for it:
 
-- on release-please's pull request, with the `jadpo` CI built from it
-  (`rehearse`): the registry is moved to it, tested and built, and nothing
-  is kept, so a release the registry can't move to fails before it is out;
+- when release-please's pull request is in the merge queue, with the
+  `jadpo` CI built from it (`rehearse`): the registry is moved to it,
+  tested and built, and nothing is kept, so a release the registry can't
+  move to fails before it is out;
 - once the release is out (`upgrade`): the registry moves to it on staging,
   then in production, and goes back by itself if that fails.
 

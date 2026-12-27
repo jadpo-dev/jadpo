@@ -1,0 +1,11 @@
+use app { home }
+use house/entities { Socket, SocketNotFound }
+use house/failures { SocketOffline }
+
+/// Switches a socket on. Its plug's report says when it has.
+action switch_on(socket_id: Socket.id) fails SocketNotFound, SocketOffline -> Unit {
+    var socket: Socket = attempt Socket.get(socket_id)
+    attempt home.on_off.on(socket.endpoint) {
+        unreachable: SocketOffline
+    }
+}

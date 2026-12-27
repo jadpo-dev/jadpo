@@ -6,7 +6,9 @@
 //! keep what was written to them and what their commands change, in this
 //! process: a write sets its attribute, a read gives every attribute, and
 //! the commands below change the attributes they name. Any other command
-//! is done and changes nothing. A restart starts them afresh.
+//! is done and changes nothing. A restart starts them afresh. What each
+//! now is it reports as a device on the network does
+//! ([`super::reports::simulated`], chunk MT6).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};
@@ -69,6 +71,42 @@ pub(crate) fn answer(fabric: &str, node: i64, ask: &Ask) -> Answered {
             Answered::Done
         }
     }
+}
+
+/// Every attribute the simulated device `node`'s cluster on `endpoint` has,
+/// as it now is: what was changed over what each starts with. An optional
+/// one with no start isn't one it has until something sets it.
+pub(crate) fn attributes(
+    fabric: &str,
+    node: i64,
+    endpoint: u16,
+    cluster: u32,
+) -> Vec<(u32, Element)> {
+    let Some(model) = model::model::CLUSTERS
+        .iter()
+        .find(|known| known.id == cluster)
+    else {
+        return Vec::new();
+    };
+    let changed = kept()
+        .lock()
+        .ok()
+        .and_then(|kept| {
+            kept.get(&(fabric.to_string(), node, endpoint, cluster))
+                .cloned()
+        })
+        .unwrap_or_default();
+    model
+        .attributes
+        .iter()
+        .filter_map(|attribute| {
+            let now = match changed.get(&attribute.id) {
+                Some(element) => element.clone(),
+                None => crate::commands::default_element(model, attribute)?,
+            };
+            Some((attribute.id, now))
+        })
+        .collect()
 }
 
 /// What `command` changes of `state`.
@@ -158,6 +196,37 @@ mod tests {
         assert_eq!(
             answer(fabric, 7, &read),
             Answered::Attributes(vec![(0, Element::Bool(false))])
+        );
+    }
+
+    #[test]
+    fn a_simulated_plug_reports_its_start_and_then_what_changed() {
+        let fabric = "simulated-report-test";
+        let on_off = |attributes: Vec<(u32, Element)>| {
+            attributes
+                .into_iter()
+                .find(|(id, _)| *id == 0)
+                .map(|(_, element)| element)
+        };
+        assert_eq!(
+            on_off(attributes(fabric, 7, 1, 0x0006)),
+            Some(Element::Bool(false))
+        );
+        let on = Ask::Invoke {
+            endpoint: 1,
+            cluster: 0x0006,
+            command: 1,
+            fields: Vec::new(),
+        };
+        assert_eq!(answer(fabric, 7, &on), Answered::Done);
+        assert_eq!(
+            on_off(attributes(fabric, 7, 1, 0x0006)),
+            Some(Element::Bool(true))
+        );
+        // Another endpoint of the same device is its own.
+        assert_eq!(
+            on_off(attributes(fabric, 7, 2, 0x0006)),
+            Some(Element::Bool(false))
         );
     }
 }

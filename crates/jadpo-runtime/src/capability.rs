@@ -1065,6 +1065,10 @@ impl<H: Host> Host for Faked<H> {
         self.host.yield_now()
     }
 
+    fn aside(&self, work: crate::Aside) -> LocalFuture<'_, ()> {
+        self.host.aside(work)
+    }
+
     fn monotonic_ms(&self) -> Option<u64> {
         if self.clock {
             self.host.monotonic_ms()

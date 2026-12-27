@@ -1384,7 +1384,7 @@ arrived. It deletes nothing, and lists a secret the app doesn't declare as
 `left as it is`.
 
 The Worker is `<app>-<deployable>`, as `jadpo build` names it, given to
-Wrangler as `--name`. Wrangler is the `wrangler` on `PATH`, else 4.155.0
+Wrangler as `--name`. Wrangler is the `wrangler` on `PATH`, else 4.168.0
 through `npx`.
 
 - `--set <setting>` also asks for a setting with a default that Cloudflare
@@ -2725,8 +2725,9 @@ temporary folder. Each action takes `--json`.
   its short id, label, product, network, state (`● reachable`, `▲
   unreachable`, `○ pairing` or `– removing`), endpoints and when it was
   paired, a device with test certificates marked `test` after its
-  product. `devices show <device>` gives one device's record, then a table
-  of its endpoints with their device types and clusters. A device is named
+  product. `devices show <device>` gives one device's record and when it
+  last answered, then a table of its endpoints with their device types and
+  clusters. A device is named
   by its id, the first eight characters of it, or its label when one
   device has it.
 - `pair` asks for the pairing code at a hidden prompt, and refuses to run
@@ -2761,12 +2762,13 @@ $ jadpo matter fabric show
 
 ```text
 $ jadpo matter devices
-  device    label        product                     network  state          endpoints  paired
-  4c1e77a0  Desk lamp    Example Lighting A19        wifi     ● reachable            2  3 d
-  9b20d3f1  Hall sensor  Example Sensors TH1         thread   ● reachable            1  12 d
-  e7a5c044  Radiator     Example Heating TRV         thread   ▲ unreachable          1  40 d
+  device    label        product               network  state          endpoints  paired
+  4c1e77a0  Desk lamp    Example Lighting A19  wifi     ● reachable            2  3 d
+  9b20d3f1  Hall sensor  Example Sensors TH1   thread   ● reachable            1  12 d
+  e7a5c044  Radiator     Example Heating TRV   thread   ▲ unreachable          1  40 d
 
 ▲ 3 devices  2 reachable · 1 unreachable
+
 → jadpo matter devices show e7a5c044  says when it last answered
 ```
 

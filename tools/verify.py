@@ -8,6 +8,7 @@ here, so this script stays the single gate that CI and every session run
   python3 tools/verify.py                  # everything
   python3 tools/verify.py --profile quick  # without live PostgreSQL, compiled code or the wasm32 steps
   python3 tools/verify.py --group lint     # one CI job's share (repeatable)
+  python3 tools/verify.py --group live     # the live PostgreSQL steps alone
   python3 tools/verify.py --group compiled # the differential run alone
   python3 tools/verify.py --group release  # the next release rehearsed
   python3 tools/verify.py --require-examples  # fail on a feature no example uses
@@ -43,7 +44,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WASM = 'wasm32-unknown-unknown'
 # The CI jobs a step belongs to (.github/workflows/validation.yml).
-GROUPS = ('lint', 'docs', 'tests', 'compiled', 'wasm32', 'release')
+GROUPS = ('lint', 'docs', 'tests', 'live', 'compiled', 'deployables', 'wasm32', 'release')
 # Each test binary is a process of its own and runs its tests on threads;
 # this many run at once.
 JOBS = os.cpu_count() or 4
@@ -326,7 +327,7 @@ WORKERS_DEPLOYABLE = ('a Workers deployable built and served by workerd', [('jad
 # cache, fetching its pinned toolchain and its crates from stand-ins on the
 # loopback address (crates/jadpo-cli/tests/support/rust_dist.rs), then
 # building a native and a Workers deployable, the runtime compiled from
-# nothing. The `compiled` group, beside its other steps; it takes minutes.
+# nothing. The `deployables` group; it takes minutes.
 RELEASED = ('a released jadpo builds outside this checkout', [('jadpo-cli', 'released')])
 WORKERS_SHOWN = ('skipped:', 'measured:')
 
@@ -376,7 +377,7 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # `jadpo test` (Phase 2) and are exported to build/spec-corpus/
         # (docs/compiler-runtime.md §2.7). It checks the topic IDs, a page
         # per rule and every link, and builds the docs bundle into
-        # build/docs-bundle/, which CI keeps on main (docs/documentation.md).
+        # build/docs-bundle/ (docs/documentation.md).
         Step('language specification and jadpo test over the spec corpus', 'docs',
              [python, 'tools/docs/language_docs.py', '--check', '--export-corpus', '--bundle', 'build/docs-bundle'], jadpo=True,
              postgres=full, env=no_postgres, show='skipped:'),
@@ -524,17 +525,17 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
                            [python, 'benchmarks/golden-todo/typescript/adapter/verify.py'], postgres=True, alone=True))
         # Each prints its `skipped:` lines (a server too old for a test, on
         # a developer's machine), which libtest otherwise keeps to itself.
-        checks += [Step(name, 'tests', tests=modules(tests),
+        checks += [Step(name, 'live', tests=modules(tests),
                         args=args if '--nocapture' in args else [*args, '--show-output'],
                         show=True if '--nocapture' in args else 'skipped:', postgres=True)
                    for name, tests, args in postgres]
         name, tests, args = COMPILED
         checks.append(Step(name, 'compiled', tests=modules(tests), args=[*args, '--show-output'],
                            show=COMPILED_SHOWN, postgres=True, env=dict(TEST_RELEASE_PROFILE)))
-        checks.append(Step(RELEASED[0], 'compiled', tests=modules(RELEASED[1])))
+        checks.append(Step(RELEASED[0], 'deployables', tests=modules(RELEASED[1])))
         # The interpreter and generated native code run the same contract
         # through one controller binary, built once (chunk 10.1).
-        checks.append(Step('golden todo: all 44 cases interpreted and native', 'compiled',
+        checks.append(Step('golden todo: all 44 cases interpreted and native', 'deployables',
                            [python, 'benchmarks/contract/run.py', '--targets', 'interpreted,native'], jadpo=True, postgres=True, lane='cargo',
                            env=dict(TEST_RELEASE_PROFILE), show=True))
         # rust-toolchain.toml lists the target, so rustup installs it with
@@ -858,6 +859,13 @@ def self_test() -> list[str]:
     """What the gate promises about live PostgreSQL tests (chunk 5.8), checked
     before it runs: the problems found, if any."""
     problems = []
+    # Every group is a CI job's, so no step is left out of CI.
+    workflow = (ROOT / '.github/workflows/validation.yml').read_text()
+    unrun = [group for group in GROUPS if f'verify.py --group {group}\n' not in workflow
+             and not re.search(rf'^ +- group: {group}$', workflow, re.MULTILINE)
+             and f'verify.py --group {group} ' not in workflow]
+    if unrun:
+        problems.append(f'groups no job of validation.yml runs: {", ".join(unrun)}')
     with tempfile.TemporaryDirectory() as tmp:
         tests = Path(tmp) / 'crates/jadpo-x/tests'
         tests.mkdir(parents=True)

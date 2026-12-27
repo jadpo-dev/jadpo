@@ -1,0 +1,2 @@
+/// Hears a device that changed.
+action note_device(device_id: Matter.DeviceId) -> Unit {}

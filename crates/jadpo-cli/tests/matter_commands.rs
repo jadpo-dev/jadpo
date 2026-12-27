@@ -52,7 +52,7 @@ fn project(name: &str) -> PathBuf {
     root
 }
 
-fn copy(from: &Path, to: &Path) {
+pub(super) fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("a folder");
     for entry in fs::read_dir(from).expect("the fixture") {
         let entry = entry.expect("an entry");

@@ -28,6 +28,7 @@
 //! the outside, where [`run`] never waits.
 
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use jadpo_std::config::ConfigPlan;
 use jadpo_std::http::EventJson;
@@ -207,6 +208,28 @@ pub fn standard(
         jadpo_value::Fault::Broke(rule) => broke(rule),
         fault => Refused::Fault(fault),
     })
+}
+
+/// [`standard`] for an operation that [runs aside](Op::runs_aside), waiting while the
+/// host runs it, off the worker's thread on a native host
+/// ([`crate::Host::aside`]; chunk 9.2). It gives what [`standard`] gives,
+/// having read the same random bytes. A function and an inline function,
+/// which never wait, run it through [`standard`].
+pub async fn aside(ctx: &mut Ctx<'_>, op: Op, values: &[Value]) -> Result<Value, Refused> {
+    let work = jadpo_value::crypto::password_work(op, values, &mut |bytes| ctx.random_bytes(bytes))
+        .map_err(Refused::Fault)?;
+    let done = Arc::new(Mutex::new(None));
+    let kept = Arc::clone(&done);
+    let run = move || {
+        let ran = work.run();
+        *kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(ran);
+    };
+    ctx.host().aside(Box::new(run)).await;
+    let done = done.lock().unwrap_or_else(PoisonError::into_inner).take();
+    match done {
+        Some(done) => done.value().map_err(Refused::Fault),
+        None => Err(defect("a password's work that never finished")),
+    }
 }
 
 /// A collection operation's inline function, given each item's values:
