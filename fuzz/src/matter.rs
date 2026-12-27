@@ -517,9 +517,11 @@ pub fn seeds() -> Vec<Vec<u8>> {
         let bytes = controller::bytes(&value).expect("a value's bytes");
         out.push(input(VALUE, &[bytes]));
     }
-    for messages in [vec![vec![7; 40]], vec![vec![1; 900], vec![2; 3]]] {
+    for messages in [vec![vec![7; 40]], vec![vec![1; 400], vec![2; 3]]] {
         let mut pieces = vec![vec![0, 0x01, 0x0F, 0xF1, 0xFF, 0x01, 0x80, 0]];
-        pieces.extend(controller::nearby_frames(&messages));
+        let frames = controller::nearby_frames(&messages);
+        assert!(!frames.is_empty(), "a device's messages have frames");
+        pieces.extend(frames);
         out.push(input(NEARBY, &pieces));
     }
     out

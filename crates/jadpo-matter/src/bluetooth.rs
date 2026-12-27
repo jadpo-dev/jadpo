@@ -476,6 +476,8 @@ pub(crate) mod fuzzed {
     use rs_matter::transport::network::MAX_RX_PACKET_SIZE;
     use rs_matter::transport::network::btp::AdvData;
 
+    use futures_lite::future::{block_on, or, poll_once};
+
     use super::{BtAddr, Btp, FRAME_MAX, Link, carry};
 
     const DEVICE: BtAddr = BtAddr([0, 0, 0, 0, 0, 1]);
@@ -524,12 +526,13 @@ pub(crate) mod fuzzed {
         let carried = async {
             let _ = carry(&btp, DEVICE, &Taking, &mut said).await;
         };
-        futures_lite::future::block_on(futures_lite::future::or(hears, carried));
+        block_on(or(hears, carried));
         lengths
     }
 
     /// The values a device says `messages` in, its answer to the handshake
-    /// first; none when it can't.
+    /// first; none when it can't at once, as when one follows a message so
+    /// long that it waits for an acknowledgement, which comes with time.
     pub fn nearby_frames(messages: &[Vec<u8>]) -> Vec<Vec<u8>> {
         let (controller, device) = (Btp::new(), Btp::new());
         controller.set_initiator(true);
@@ -559,11 +562,14 @@ pub(crate) mod fuzzed {
         }
         for message in messages {
             let mut heard = vec![0u8; MAX_RX_PACKET_SIZE];
-            let sent = futures_lite::future::block_on(device.send(message, DEVICE));
-            if sent.is_err() || settle(&mut said).is_none() {
+            let sent = block_on(poll_once(device.send(message, DEVICE)));
+            if !matches!(sent, Some(Ok(()))) || settle(&mut said).is_none() {
                 return Vec::new();
             }
-            let _ = futures_lite::future::block_on(controller.recv(&mut heard));
+            let heard = block_on(poll_once(controller.recv(&mut heard)));
+            if !matches!(heard, Some(Ok(_))) {
+                return Vec::new();
+            }
         }
         said
     }
@@ -757,5 +763,18 @@ mod tests {
             nearby.lost().await;
             nearby.close().await;
         });
+    }
+
+    /// The fuzz target's seeds are heard as they were said, and one that
+    /// can't be made is none and never waited for.
+    #[test]
+    fn a_devices_frames_carry_its_messages() {
+        for messages in [vec![vec![7; 40]], vec![vec![1; 400], vec![2; 3]]] {
+            let frames = fuzzed::nearby_frames(&messages);
+            let said: Vec<&[u8]> = frames.iter().map(Vec::as_slice).collect();
+            let lengths: Vec<usize> = messages.iter().map(Vec::len).collect();
+            assert_eq!(fuzzed::nearby(&said), lengths);
+        }
+        assert!(fuzzed::nearby_frames(&[vec![1; 900], vec![2; 3]]).is_empty());
     }
 }
