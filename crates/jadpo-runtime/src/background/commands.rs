@@ -266,7 +266,7 @@ impl Sending {
     fn of(site: &MatterCall) -> Sending {
         Sending(crate::capability::Call::new(
             site.connection.clone(),
-            &site.call.operation(),
+            site.call.operation(),
             Value::None,
             if site.call.repeatable() {
                 Repeat::Safe

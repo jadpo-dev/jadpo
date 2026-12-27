@@ -408,8 +408,7 @@ mod tests {
         let link = folder.join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let refused = Control::answering(&link.join("a.sock"), FOLDER_VARIABLE, echo())
-            .err()
-            .expect("a link was listened in");
+            .expect_err("a link was listened in");
         assert!(refused.contains("is a link"), "{refused}");
         let _control = Control::answering(&real.join("a.sock"), FOLDER_VARIABLE, echo()).unwrap();
         let error = asked(&link.join("a.sock")).unwrap_err();
