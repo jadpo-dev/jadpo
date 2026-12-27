@@ -665,6 +665,10 @@ fn said(change: &str, family: &Family) -> (&'static str, &'static str) {
             "a new outside host the app can send data to needs a person",
             "Data the app holds can now leave for a host it couldn't reach before.",
         ),
+        compare::BORDER_ROUTER => (
+            "making Jadpo a border router changes how your network routes",
+            "Other computers and phones on the network then reach its Thread network's devices through Jadpo, and those devices reach them.",
+        ),
         "PackageChange.git_source" => (
             "a package installed from git has no verified publisher",
             "Nothing verifies who published a package from git, as the registry does.",

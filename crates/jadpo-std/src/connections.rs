@@ -460,6 +460,15 @@ pub fn radio(table: &[Connection]) -> bool {
         .is_some_and(|thread| thread.radio.is_some())
 }
 
+/// The Matter connection in `table`, by name, where it makes Jadpo its
+/// Thread network's border router (`thread: { border_router: true }`,
+/// chunk MT16).
+pub fn border_router(table: &[Connection]) -> Option<&str> {
+    let (name, plan) = matter_plan(table)?;
+    let thread = plan.thread.as_ref()?;
+    thread.border_router.then_some(name)
+}
+
 /// The Redis connections in `table`, by name: what a test's host and
 /// `jadpo dev` keep an entity in Redis in memory for (area 5, "Entities in
 /// Redis"; chunk Q10).

@@ -87,16 +87,27 @@ pub struct MatterWifi {
     pub password: u32,
 }
 
-/// `thread: { dataset: radio: }`: the number of the `Matter.ThreadDataset`
-/// setting holding the network's credentials, which is secret, and of the
-/// `FilePath` setting naming the serial device of Jadpo's own radio on it
-/// (chunk MT12), which a plan written before it has none of.
+/// `thread: { dataset: radio: border_router: }`: the number of the
+/// `Matter.ThreadDataset` setting holding the network's credentials, which
+/// is secret, and of the `FilePath` setting naming the serial device of
+/// Jadpo's own radio on it (chunk MT12); and whether Jadpo is that
+/// network's border router (chunk MT16). A plan written before either has
+/// neither.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatterThread {
     pub dataset: u32,
     #[serde(default)]
     pub radio: Option<u32>,
+    #[serde(default)]
+    pub border_router: bool,
 }
+
+/// What a border router of Jadpo's own needs of Linux, as `jadpo build`
+/// lists it and the deployable checks it as it starts (area 11, "Jadpo as
+/// a border router"; chunk MT16): two of its permissions, and the device a
+/// TUN interface is made with.
+pub const BORDER_ROUTER_CAPABILITIES: [&str; 2] = ["CAP_NET_ADMIN", "CAP_NET_RAW"];
+pub const BORDER_ROUTER_DEVICE: &str = "/dev/net/tun";
 
 /// How OpenThread's C++ is compiled for a radio of Jadpo's own
 /// (`jadpo-thread`), beyond what the `openthread-sys` crate says: the flags
