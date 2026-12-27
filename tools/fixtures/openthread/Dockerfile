@@ -10,16 +10,12 @@
 # stays inside its own simulated network, where nothing else reaches it.
 FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS build
 
-ARG OPENTHREAD_COMMIT=bc967cb5ef3f9a5cc880d2327b1c7a222768bb99
-
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates cmake g++ git ninja-build
+    && apt-get install --yes --no-install-recommends cmake g++ ninja-build
 
 WORKDIR /openthread
-RUN git init --quiet \
-    && git fetch --quiet --depth 1 https://github.com/openthread/openthread "$OPENTHREAD_COMMIT" \
-    && git checkout --quiet FETCH_HEAD \
-    && git submodule --quiet update --init --recursive --depth 1 third_party/mbedtls/repo
+# With its submodules, each at the commit this one names.
+ADD https://github.com/openthread/openthread.git#bc967cb5ef3f9a5cc880d2327b1c7a222768bb99 .
 
 # The daemon and its command line from the POSIX host, and the radio they
 # drive from the simulation, with no other of OpenThread's programs.
