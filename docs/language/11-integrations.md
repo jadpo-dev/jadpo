@@ -13451,14 +13451,17 @@ doesn't answer.
 - **A device on Jadpo's own Thread network** registers its address and
   services with Jadpo (RFC 9665), signed with a key of its own, which holds
   its names from then on: no other key can register them until a week or so
-  after it was last heard. mDNS is given four tenths of a second to find a
-  device first. A registration says only where to look: the session proves
+  after it was last heard, unless room is short and the name has had nothing
+  registered the longest. mDNS is given eight tenths of a second to find a
+  device first. An address is kept only while it is on the Thread network
+  and not on a network of one of the server's own interfaces. A registration says only where to look: the session proves
   who the device is, as over any network. Jadpo keeps at most 256 devices'
   registrations, each of 32 services and 8 addresses on that network, for
   the time asked, between 30 seconds and 27 hours.
 - **Messages** go over UDP, the machine's own or, for a device on that
-  network, OpenThread's by the radio, each sent again until the device acknowledges
-  it, at the intervals the device advertises, with a random spread.
+  network, OpenThread's by the radio, each sent again until the device
+  acknowledges it, at the intervals the device advertises, with a random
+  spread.
 - **Commands to one device** go in the order the calls were made, and
   those to at most 16 devices at once.
 - **One device holds up no other**, nor the app: each device's reports,

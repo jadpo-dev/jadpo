@@ -31,6 +31,9 @@ embassy-time-queue-utils = { workspace = true, optional = true }
 critical-section = { workspace = true, optional = true }
 async-channel = { workspace = true, optional = true }
 rand_core = { workspace = true, optional = true }
+# The machine's own networks, which no address on the radio's may be of. In
+# the lock already, under jadpo-matter.
+if-addrs = { workspace = true, optional = true }
 getrandom = { workspace = true, features = ["sys_rng"], optional = true }
 
 [features]
@@ -44,6 +47,7 @@ openthread = [
     "dep:async-channel",
     "dep:rand_core",
     "dep:getrandom",
+    "dep:if-addrs",
 ]
 # A Thread device for tests to pair (src/testing.rs), registering as devices
 # do, by OpenThread's own client: never built outside a test.

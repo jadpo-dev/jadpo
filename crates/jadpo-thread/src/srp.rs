@@ -13,10 +13,12 @@
 //!   each one's services and addresses, and both leases.
 //! - **A name is its first holder's.** The key a host first came with is
 //!   kept until its key lease ends, and a name it holds is given to no
-//!   other key. The signature is checked over exactly the bytes signed, and
+//!   other key, unless room is short: then names nothing is registered
+//!   under go first, the oldest before the others. The signature is checked over exactly the bytes signed, and
 //!   nothing changes before it is.
-//! - **An address is on the network** or isn't kept, so nobody registers
-//!   one of the machine's other networks to have its messages sent here.
+//! - **An address is on the network** or isn't kept. Whoever holds the key
+//!   can say which those are too, so none is ever one of this machine's
+//!   other networks (`Prefixes` in src/mesh.rs).
 //! - **None of it is believed.** It only says where to look: a device
 //!   proves who it is over Matter, with its operational certificate.
 //!
@@ -296,20 +298,26 @@ impl Registry {
             return Ok(granted);
         }
 
-        let kept = known
-            .and_then(|at| self.hosts.get(at))
-            .map_or(0, |host| host.services.len());
-        let new = update
-            .services
-            .iter()
-            .filter(|(name, _)| {
-                known
-                    .and_then(|at| self.hosts.get(at))
-                    .is_none_or(|host| host.services.iter().all(|known| known.instance != *name))
-            })
-            .count();
-        if kept + new > SERVICES_MAX || (known.is_none() && self.hosts.len() >= HOSTS_MAX) {
+        // Only what is registered counts: a device takes a new name each time
+        // it can be paired, and one it only holds still makes room for the
+        // next.
+        let named = |instance: &Owned| update.services.iter().any(|(name, _)| name == instance);
+        let kept = known.and_then(|at| self.hosts.get(at)).map_or(0, |host| {
+            let live = host.services.iter().filter(|known| known.at.is_some());
+            live.filter(|known| !named(&known.instance)).count()
+        });
+        let new = update.services.iter().filter(|(_, at)| at.is_some());
+        if kept + new.count() > SERVICES_MAX {
             return Err(Rcode::SERVFAIL);
+        }
+        if known.is_none() && self.hosts.len() >= HOSTS_MAX {
+            // So does the host that has had nothing registered the longest.
+            let empty = self.hosts.iter().enumerate();
+            let empty = empty.filter(|(_, host)| host.addresses.is_empty());
+            let (oldest, _) = empty
+                .min_by_key(|(_, host)| host.until)
+                .ok_or(Rcode::SERVFAIL)?;
+            self.hosts.remove(oldest);
         }
         // A key that gave its host another name brings its services along.
         for host in &mut self.hosts {
@@ -347,6 +355,12 @@ impl Registry {
                 until,
                 held_until,
             });
+        }
+        // The first are those it has said nothing of the longest.
+        while host.services.len() > SERVICES_MAX
+            && let Some(held) = host.services.iter().position(|known| known.at.is_none())
+        {
+            host.services.remove(held);
         }
         Ok(granted)
     }

@@ -3108,6 +3108,7 @@ dependencies = [
  "embassy-time-queue-utils",
  "futures-lite",
  "getrandom 0.4.3",
+ "if-addrs 0.16.0",
  "jadpo-std",
  "openthread",
  "p256",

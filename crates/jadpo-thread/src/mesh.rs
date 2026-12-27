@@ -41,28 +41,48 @@ struct Known {
     registered: Vec<Registered>,
 }
 
-/// The addresses of a network's devices.
+/// The addresses of a network's devices, by their first halves.
+///
+/// Anything that holds the network's key can say what they are, so one that
+/// would take in the devices of another network of this machine's isn't
+/// kept: messages to those would go to the radio.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Prefixes {
-    /// The first half of those that mean nothing off the network.
-    pub(crate) mesh_local: [u8; 8],
-    /// Those a border router gave it, with their lengths in bits.
-    pub(crate) others: Vec<(Ipv6Addr, u8)>,
+    /// Of those that mean nothing off the network.
+    mesh_local: Option<[u8; 8]>,
+    /// Of those a border router gave it.
+    others: Vec<[u8; 8]>,
 }
 
 impl Prefixes {
+    /// The network's, where it says its own is `mesh_local` and that
+    /// `announced` are on it, each with its length in bits, on a machine
+    /// whose interfaces have the addresses `machine`, each with its
+    /// network's length.
+    pub(crate) fn new(
+        mesh_local: [u8; 8],
+        announced: &[(Ipv6Addr, u8)],
+        machine: &[(Ipv6Addr, u8)],
+    ) -> Prefixes {
+        let ours = |half: &[u8; 8]| is_threads(*half, machine);
+        // Thread's devices make addresses in prefixes of this length alone.
+        let whole = announced.iter().filter(|(_, length)| *length == 64);
+        let halves = whole.filter_map(|(prefix, _)| prefix.octets().first_chunk().copied());
+        Prefixes {
+            mesh_local: Some(mesh_local).filter(ours),
+            others: halves.filter(ours).collect(),
+        }
+    }
+
     pub(crate) fn is_mesh_local(&self, address: &Ipv6Addr) -> bool {
-        address.octets().starts_with(&self.mesh_local)
+        self.mesh_local
+            .is_some_and(|half| address.octets().starts_with(&half))
     }
 
     /// Whether `address` is one a device on the network can have.
     pub(crate) fn hold(&self, address: &Ipv6Addr) -> bool {
-        self.is_mesh_local(address)
-            || self.others.iter().any(|(prefix, length)| {
-                let mask = u128::MAX.checked_shl(128_u32.saturating_sub((*length).into()));
-                // One of no length would hold every address there is.
-                mask.is_some_and(|mask| address.to_bits() & mask == prefix.to_bits() & mask)
-            })
+        let octets = address.octets();
+        self.is_mesh_local(address) || self.others.iter().any(|half| octets.starts_with(half))
     }
 
     /// Whether a device can register `address`: not one that says where on
@@ -70,6 +90,24 @@ impl Prefixes {
     pub(crate) fn can_register(&self, address: &Ipv6Addr) -> bool {
         self.hold(address) && !(self.is_mesh_local(address) && is_locator(address))
     }
+}
+
+/// Whether the addresses that start with `half` can be a Thread network's
+/// alone: they aren't of a kind each network has its own of, nor on a
+/// network of the machine's, whose addresses `machine` gives.
+fn is_threads(half: [u8; 8], machine: &[(Ipv6Addr, u8)]) -> bool {
+    let half = u64::from_be_bytes(half);
+    let first = Ipv6Addr::from_bits(u128::from(half) << 64);
+    // Those of zeros hold the loopback address, and IPv4's.
+    half != 0
+        && !first.is_multicast()
+        && !first.is_unicast_link_local()
+        && machine.iter().all(|(address, length)| {
+            // An interface with no network of its own is on its address's.
+            let length = if *length == 0 { 64 } else { (*length).min(64) };
+            let own = u64::try_from(address.to_bits() >> 64).unwrap_or_default();
+            (own ^ half).leading_zeros() < u32::from(length)
+        })
 }
 
 /// Whether a mesh-local address is made of a place in the network.
@@ -108,14 +146,19 @@ impl Mesh {
     }
 
     /// The Matter services devices have registered, none while the radio
-    /// isn't on the network.
+    /// isn't on the network, each at the addresses that are the network's
+    /// still.
     pub fn registered(&self) -> Vec<Registered> {
         let known = self.known();
-        if known.joined {
-            known.registered.clone()
-        } else {
-            Vec::new()
-        }
+        let Some(on) = known.prefixes.as_ref().filter(|_| known.joined) else {
+            return Vec::new();
+        };
+        let mut registered = known.registered.clone();
+        registered.retain_mut(|one| {
+            one.addresses.retain(|address| on.hold(address));
+            !one.addresses.is_empty()
+        });
+        registered
     }
 
     /// Whether `address` is reached through the radio: one that means
@@ -126,6 +169,7 @@ impl Mesh {
         let on = known.prefixes.as_ref();
         on.is_some_and(|on| on.is_mesh_local(address))
             || known.joined
+                && on.is_some_and(|on| on.hold(address))
                 && known
                     .registered
                     .iter()
@@ -182,11 +226,80 @@ mod tests {
 
     fn joined() -> Mesh {
         let mesh = Mesh::default();
-        mesh.joined(Prefixes {
-            mesh_local: [0xFD, 0x11, 0, 0, 0, 0, 0, 0],
-            others: vec![("fd22::".parse().unwrap(), 64), ("::".parse().unwrap(), 0)],
-        });
+        mesh.joined(on(&[("fd22::", 64)], &[]));
         mesh
+    }
+
+    /// A network whose own addresses start with `fd11::`.
+    fn on(announced: &[(&str, u8)], machine: &[(&str, u8)]) -> Prefixes {
+        let read = |all: &[(&str, u8)]| -> Vec<(Ipv6Addr, u8)> {
+            let read = |&(address, length): &(&str, u8)| (address.parse().unwrap(), length);
+            all.iter().map(read).collect()
+        };
+        let own = [0xFD, 0x11, 0, 0, 0, 0, 0, 0];
+        Prefixes::new(own, &read(announced), &read(machine))
+    }
+
+    #[test]
+    fn no_network_of_the_machines_is_taken_for_the_radios() {
+        let device: Ipv6Addr = "2001:db8:1:2::7".parse().unwrap();
+        let lan = [("2001:db8:1:2::", 64)];
+        assert!(on(&lan, &[]).hold(&device));
+        // An address of the machine's there, however long its network is.
+        for (address, length) in [
+            ("2001:db8:1:2::1", 64),
+            ("2001:db8:1:2::1", 128),
+            ("2001:db8:1:2::1", 0),
+            ("2001:db8:1:9::1", 48),
+        ] {
+            let on = on(&lan, &[(address, length)]);
+            assert!(!on.hold(&device), "{address}/{length}");
+            assert!(on.hold(&"fd11::1".parse().unwrap()));
+        }
+        // A border router's own prefix beside the network's isn't on it.
+        assert!(on(&lan, &[("2001:db8:1:3::1", 64), ("fe80::1", 64)]).hold(&device));
+        // Those that would hold more than a network, or each has its own of.
+        for (announced, length, address) in [
+            ("2001:db8:1::", 48, "2001:db8:1:2::7"),
+            ("::", 0, "2001:db8:1:2::7"),
+            ("2001:db8:1:2::", 96, "2001:db8:1:2::7"),
+            ("fe80::", 64, "fe80::1"),
+            ("ff02::", 64, "ff02::fb"),
+            ("::", 64, "::1"),
+            ("::", 64, "::ffff:192.0.2.1"),
+        ] {
+            let on = on(&[(announced, length)], &[]);
+            assert!(!on.hold(&address.parse().unwrap()), "{announced}/{length}");
+        }
+        // Nor is its own prefix kept once it is a network of the machine's.
+        let own = on(&[], &[("fd11::9", 64)]);
+        assert!(!own.is_mesh_local(&"fd11::1".parse().unwrap()));
+    }
+
+    /// An interface may come after the device registered.
+    #[test]
+    fn a_device_isnt_reached_by_the_radio_once_its_network_is_the_machines() {
+        let mesh = Mesh::default();
+        let lan = [("2001:db8:1:2::", 64)];
+        let (own, shared) = (at("fd11::1"), at("2001:db8:1:2::7"));
+        mesh.joined(on(&lan, &[]));
+        let registered = |addresses| Registered {
+            instance: "1-1".to_string(),
+            kind: Kind::Operational,
+            port: 5540,
+            addresses,
+            text: Vec::new(),
+        };
+        mesh.register(vec![
+            registered(vec![*own.ip(), *shared.ip()]),
+            registered(vec![*shared.ip()]),
+        ]);
+        assert!(mesh.carries(shared.ip()) && mesh.registered().len() == 2);
+        mesh.joined(on(&lan, &[("2001:db8:1:2::1", 64)]));
+        assert!(!mesh.carries(shared.ip()) && !mesh.send(shared, b"one"));
+        assert_eq!(mesh.registered(), [registered(vec![*own.ip()])]);
+        mesh.joined(on(&lan, &[]));
+        assert_eq!(mesh.registered().len(), 2);
     }
 
     #[test]

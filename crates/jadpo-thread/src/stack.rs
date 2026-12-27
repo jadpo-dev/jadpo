@@ -215,6 +215,17 @@ impl Lasting {
     }
 }
 
+/// The IPv6 addresses of the machine's interfaces, with their networks'
+/// lengths.
+fn networks() -> std::io::Result<Vec<(Ipv6Addr, u8)>> {
+    let all = if_addrs::get_if_addrs()?.into_iter();
+    let v6 = all.filter_map(|one| match one.addr {
+        if_addrs::IfAddr::V6(v6) => Some((v6.ip, v6.prefixlen)),
+        if_addrs::IfAddr::V4(_) => None,
+    });
+    Ok(v6.collect())
+}
+
 /// One of `ports`, at random where the system gives any randomness.
 fn port(ports: &Range<u16>) -> u16 {
     let mut random = [0; 2];
@@ -504,7 +515,12 @@ impl On<'_, '_> {
             others.extend(prefix.filter(|prefix| prefix.on_mesh).map(|on| on.prefix));
             Ok(())
         });
-        let prefixes = Prefixes { mesh_local, others };
+        // Read each time, since an interface may come later. While they
+        // can't be, nothing announced is trusted not to be one's.
+        let prefixes = match networks() {
+            Ok(machine) => Prefixes::new(mesh_local, &others, &machine),
+            Err(_) => Prefixes::new(mesh_local, &[], &[]),
+        };
         let mut own = None;
         let _ = self.thread.ipv6_addrs(|address| {
             own = own.or(address
@@ -513,13 +529,15 @@ impl On<'_, '_> {
             Ok(())
         });
         self.mesh.joined(prefixes);
-        if let Some(own) = own
-            && !self.lasting.stopped.is_closed()
-        {
-            let mut advert = self.advert.borrow_mut();
-            advert.keep(self.thread, own, self.lasting.registering);
-            self.lasting.serving.set(advert.is_said());
+        if self.lasting.stopped.is_closed() {
+            return;
         }
+        let mut advert = self.advert.borrow_mut();
+        match own {
+            Some(own) => advert.keep(self.thread, own, self.lasting.registering),
+            None => advert.withdraw(self.thread),
+        }
+        self.lasting.serving.set(advert.is_said());
     }
 
     /// Says each change of role, has a child become a router, and keeps up

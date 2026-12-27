@@ -473,6 +473,88 @@ fn what_is_kept_and_for_how_long_is_bounded() {
     );
 }
 
+/// A device takes a new name each time it can be paired, and gives the last
+/// one back: its own registration outlasts any number of them.
+#[test]
+fn names_only_held_make_room_for_a_devices_next() {
+    let (mut registry, now) = (Registry::default(), Instant::now());
+    let (own, other) = (key(), key());
+    let of = "_matterc._udp";
+    let pairing = |number: usize| format!("{number:016X}.{of}");
+    let taken = |registry: &mut Registry, instance: &str| {
+        let thief = Update::of("thief", &other, address(9)).service("thief", instance, of, 1);
+        code(registry.update(&thief.signed(&other), now, on_network)) == YXDOMAIN
+    };
+    let windows = 3 * SERVICES_MAX;
+    for number in 0..windows {
+        let mut update = plug(&own).service("plug", &pairing(number), of, 5540);
+        if let Some(last) = number.checked_sub(1) {
+            let last = pairing(last);
+            update = update
+                .with(record(of, PTR, NONE, &name(&last)))
+                .with(record(&last, ANY, ANY, &[]));
+        }
+        let answer = registry.update(&update.signed(&own), now, on_network);
+        assert_eq!(code(answer), OK, "{number}");
+        assert_eq!(registry.matter(now).len(), 2, "{number}");
+    }
+    // The newest are held still, and the oldest are anyone's.
+    assert!(taken(&mut registry, &pairing(windows - 2)));
+    assert!(taken(&mut registry, &pairing(windows - SERVICES_MAX + 1)));
+    assert!(!taken(&mut registry, &pairing(0)));
+
+    // Those whose lease ended go as well, and what is registered never does.
+    let (mut registry, own) = (Registry::default(), key());
+    let many = |registry: &mut Registry, from: usize, count: usize, at: Instant| {
+        let host = Update::of("plug", &own, address(1)).leased(60, 86400);
+        let update = (from..from + count).fold(host, |update, number| {
+            update.service("plug", &pairing(number), of, 5540)
+        });
+        code(registry.update(&update.signed(&own), at, on_network))
+    };
+    for from in (0..SERVICES_MAX).step_by(2) {
+        assert_eq!(many(&mut registry, from, 2, now), OK);
+    }
+    assert_eq!(many(&mut registry, SERVICES_MAX, 1, now), SERVFAIL);
+    assert_eq!(registry.matter(now).len(), SERVICES_MAX);
+    let later = now + Duration::from_secs(61);
+    assert_eq!(many(&mut registry, SERVICES_MAX, 1, later), OK);
+    assert_eq!(registry.matter(later).len(), 1);
+}
+
+/// The same of devices that are gone, whose names are held for a week.
+#[test]
+fn hosts_with_nothing_registered_make_room_the_oldest_first() {
+    let (mut registry, now) = (Registry::default(), Instant::now());
+    let after = |secs: usize| now + Duration::from_secs(secs.try_into().unwrap());
+    let host = |number: usize| format!("host{number}");
+    // The first stays, and each other leaves a second after the one before.
+    let staying = key();
+    let update = plug(&staying).signed(&staying);
+    assert_eq!(code(registry.update(&update, now, on_network)), OK);
+    for number in 1..HOSTS_MAX {
+        let own = key();
+        let update = Update::of(&host(number), &own, address(1));
+        for update in [update.signed(&own), update.leased(0, 86400).signed(&own)] {
+            let answer = registry.update(&update, after(number), on_network);
+            assert_eq!(code(answer), OK, "{number}");
+        }
+    }
+    let (new, later) = (key(), after(HOSTS_MAX));
+    let mut asks = |name: &str| {
+        let update = Update::of(name, &new, address(2)).signed(&new);
+        code(registry.update(&update, later, on_network))
+    };
+    assert_eq!(asks(&host(1)), YXDOMAIN);
+    assert_eq!(asks("new"), OK);
+    // The oldest went for it, and the next goes for the oldest's name.
+    assert_eq!(asks(&host(2)), YXDOMAIN);
+    assert_eq!(asks(&host(1)), OK);
+    assert_eq!(asks(&host(2)), OK);
+    assert_eq!(asks(&host(HOSTS_MAX - 1)), YXDOMAIN);
+    assert_eq!(registry.matter(later).len(), 1);
+}
+
 #[test]
 fn what_isnt_an_update_is_not_answered() {
     let (mut registry, now, own) = (Registry::default(), Instant::now(), key());
