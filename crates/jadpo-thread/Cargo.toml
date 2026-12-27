@@ -23,6 +23,7 @@ rustix = { workspace = true, features = ["fs", "termios"] }
 openthread = { workspace = true, optional = true }
 embassy-time = { workspace = true, optional = true }
 embassy-time-queue-utils = { workspace = true, optional = true }
+critical-section = { workspace = true, optional = true }
 async-channel = { workspace = true, optional = true }
 rand_core = { workspace = true, optional = true }
 getrandom = { workspace = true, features = ["sys_rng"], optional = true }
@@ -35,6 +36,7 @@ openthread = [
     "dep:openthread",
     "dep:embassy-time",
     "dep:embassy-time-queue-utils",
+    "dep:critical-section",
     "dep:async-channel",
     "dep:rand_core",
     "dep:getrandom",

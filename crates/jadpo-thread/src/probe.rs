@@ -101,7 +101,7 @@ impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Refusal::Missing => f.write_str(
-                "there is no such device. Plug the radio in, or give the setting its serial device's name",
+                "there is no such device. Connect the radio, or give the setting its serial device's name",
             ),
             Refusal::Forbidden => f.write_str(
                 "this user can't read and write it. Give the app's user access, through the `dialout` group on most Linux systems",

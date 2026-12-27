@@ -67,6 +67,19 @@ jadpo build
 On Debian or Ubuntu, `sudo apt install build-essential` installs one.
 The build then links the program and writes it to `build/target/`.
 
+**If the reason names a Thread radio**, the deployable's Matter
+connection has one of its own (`radio:`), and Jadpo compiles OpenThread
+into it, which takes CMake, a C++ compiler and libclang. On macOS:
+
+```sh
+xcode-select --install
+brew install cmake
+jadpo build
+```
+
+On Debian or Ubuntu, `sudo apt install cmake g++ libclang-dev` installs
+them.
+
 **If they name a compiler error in the Rust Jadpo wrote**, run
 `jadpo build` once more, and if it fails the same way, report it to
 Jadpo's maintainers with the whole output:

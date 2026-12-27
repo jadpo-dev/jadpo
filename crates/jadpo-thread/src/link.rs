@@ -111,6 +111,8 @@ pub(crate) struct Guard<'a> {
     radio: SpinelRadio<'a, Line>,
     broken: Rc<Broken>,
     failed: u8,
+    /// The frame counter OpenThread last gave the radio to go on from.
+    counter: u32,
 }
 
 impl<'a> Guard<'a> {
@@ -119,6 +121,7 @@ impl<'a> Guard<'a> {
             radio,
             broken: Rc::clone(broken),
             failed: 0,
+            counter: 0,
         }
     }
 }
@@ -188,17 +191,31 @@ impl Radio for Guard<'_> {
         held(&self.broken, done).await
     }
 
+    /// The keys, then the counter again. OpenThread gives the counter
+    /// first, and a radio may start counting from nothing under the keys it
+    /// is given, as its own simulated one does. After a reset, whose keys
+    /// are the ones it had, that would use each counter a second time under
+    /// one key: frames nobody takes, and a cipher that hides them no
+    /// longer. A key that is new has a counter of 0 given before it.
     async fn set_mac_keys(&mut self, keys: Option<&MacKeys>) -> Result<(), Self::Error> {
-        let done = self.radio.set_mac_keys(keys).await;
+        let mut done = self.radio.set_mac_keys(keys).await;
+        if done.is_ok() {
+            done = self.radio.set_mac_frame_counter(self.counter, true).await;
+        }
         held(&self.broken, done).await
     }
 
     async fn set_mac_frame_counter(
         &mut self,
         counter: u32,
-        if_larger: bool,
+        raise_only: bool,
     ) -> Result<(), Self::Error> {
-        let done = self.radio.set_mac_frame_counter(counter, if_larger).await;
+        self.counter = if raise_only {
+            self.counter.max(counter)
+        } else {
+            counter
+        };
+        let done = self.radio.set_mac_frame_counter(counter, raise_only).await;
         held(&self.broken, done).await
     }
 

@@ -80,7 +80,7 @@ pinned, wrapped in a native-only crate behind Jadpo's own types; Jadpo's
 own Thread radio is OpenThread, embedded through esp-rs/openthread over
 Spinel. Neither the C++ SDK nor ot-br-posix is used. The stages are taken
 in order: devices on the network (to MT7), Bluetooth and Thread
-datasets (MT8 to MT11), a radio of Jadpo's own (MT12 to MT15), and Jadpo
+datasets (MT8 to MT11), a radio of Jadpo's own (MT13 to MT15), and Jadpo
 as a border router (MT16 to MT20). Each
 chunk turns the fragments of the topics it builds into checked examples,
 and designs each CLI screen it builds with the design skills first.
@@ -110,22 +110,8 @@ radios.
   Done when the device pairs onto the network `wifi:` names and answers a
   command, and the failure without the profile names it.
   Rows: area 11, "Pairing a new Matter device over Bluetooth".
-- [ ] **MT12 OpenThread over a dongle** `opus · xhigh`: area 11, "Through a
-  radio of Jadpo's own" and "Radios Jadpo works with".
-  OpenThread in the native crate on a host platform layer: Spinel over USB
-  serial, its framing, the radio's capabilities and protocol version
-  checked, resets and recovery, timers and randomness from the host;
-  `thread: { radio: }` and its checks; forming a network from a dataset,
-  and joining one as a router. Before building, check that
-  esp-rs/openthread and what it needs are on crates.io under licences
-  `deny.toml` takes and run on a host with a Spinel radio; if not, stop and
-  ask with a recommendation. Done when two Jadpo processes, each on
-  OpenThread's simulated radio, form and join one network from one
-  dataset, and a radio on other firmware is refused naming what it found,
-  natively on Linux and macOS.
-  Rows: area 11, "A Thread radio of Jadpo's own".
-- [ ] **MT13 Matter over Jadpo's own Thread network** `opus · xhigh` after
-  MT12: area 11, "Through a radio of Jadpo's own". A service registration
+- [ ] **MT13 Matter over Jadpo's own Thread network** `opus · xhigh`: area
+  11, "Through a radio of Jadpo's own". A service registration
   server in-process, so devices register their Matter service with
   Jadpo; Matter's messages over OpenThread's own UDP, so Jadpo needs no
   network interface of the host for its own devices; pairing a Thread

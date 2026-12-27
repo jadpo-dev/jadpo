@@ -98,11 +98,9 @@ mod tests {
     fn all(kept: &mut Kept, key: u16) -> Vec<Vec<u8>> {
         let mut room = [0; 8];
         (0..)
-            .map_while(|at| kept.get(key, at, &mut room).unwrap())
-            .zip(0..)
-            .map(|(length, at)| {
-                kept.get(key, at, &mut room).unwrap();
-                room[..length.min(8)].to_vec()
+            .map_while(|at| {
+                let length = kept.get(key, at, &mut room).unwrap()?;
+                Some(room[..length.min(8)].to_vec())
             })
             .collect()
     }

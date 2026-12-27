@@ -9,9 +9,12 @@
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use jadpo_thread::hdlc::{Decoder, encoded};
 use jadpo_thread::{Config, Happened, Radio};
 use zeroize::Zeroizing;
 
@@ -211,65 +214,118 @@ fn a_radio_on_other_firmware_is_refused_naming_what_it_found() {
     process.closed();
 }
 
+/// A radio of the test's own that OpenThread takes for one, which hears
+/// nobody. After its answer to each frame it sends what `more` gives for
+/// that frame.
+fn alone(mut more: impl FnMut(&[u8]) -> Vec<u8> + Send + 'static) -> line::Radio {
+    let mut decoder = Decoder::default();
+    line::Radio::answering(move |bytes| {
+        let mut out = Vec::new();
+        for frame in bytes.iter().filter_map(|&byte| decoder.take(byte)) {
+            let value: &[u8] = match frame[..] {
+                [_, 1, ..] => {
+                    out.extend(encoded(&RESET));
+                    continue;
+                }
+                [_, 2, 1, ..] => &[4, 3],
+                [_, 2, 2, ..] => b"OPENTHREAD/alone\0",
+                [_, 2, 5, ..] => &[0x22, 0x81, 0x04],
+                // It counts and secures its frames itself.
+                [_, 2, 0x8B, 0x24, ..] => &[0x20],
+                [_, 2, 8, ..] => &[2; 8],
+                _ => &[0; 8],
+            };
+            // The property asked for or set, one or two bytes long.
+            let long = 1 + frame[2..]
+                .iter()
+                .take_while(|&&byte| byte & 0x80 != 0)
+                .count();
+            let property = &frame[2..(2 + long).min(frame.len())];
+            out.extend(encoded(&[&[frame[0], 6][..], property, value].concat()));
+            out.extend(more(&frame));
+        }
+        out
+    })
+}
+
+/// A reset nobody asked for, or one that was.
+const RESET: [u8; 4] = [0x80, 6, 0, 114];
+
+/// The counter a radio secures its frames with never goes back under one
+/// key, or the cipher would hide nothing: after a reset it goes on past
+/// any it can have used, and is given after the keys, since a radio may
+/// count from nothing under the keys it is given.
+#[test]
+fn a_radio_that_reset_counts_on_from_where_it_was() {
+    let sets = Arc::new(Mutex::new(Vec::new()));
+    let resets = Arc::new(AtomicBool::new(false));
+    let (kept, asked) = (Arc::clone(&sets), Arc::clone(&resets));
+    let radio = alone(move |frame| {
+        match frame[1..] {
+            [3, 0x80, 0x10, ..] => kept.lock().unwrap().push(None),
+            [3, 0x81, 0x10, a, b, c, d, ..] => {
+                let counter = u32::from_le_bytes([a, b, c, d]);
+                kept.lock().unwrap().push(Some(counter));
+            }
+            _ => {}
+        }
+        if asked.swap(false, Ordering::SeqCst) {
+            return encoded(&RESET);
+        }
+        Vec::new()
+    });
+    let mut process = Process::new(&radio.path, &dataset());
+    process.says("leader");
+    let before = std::mem::take(&mut *sets.lock().unwrap());
+    resets.store(true, Ordering::SeqCst);
+    process.says("lost: it reset by itself");
+    process.says("leader");
+    process.closed();
+    let after = sets.lock().unwrap().clone();
+    for (sets, least) in [(before, 0), (after, 1000)] {
+        // The keys, then the counter.
+        let keys = sets.iter().rposition(Option::is_none).unwrap();
+        let counter = sets.get(keys + 1).copied().flatten();
+        assert!(counter.is_some_and(|counter| counter >= least), "{sets:?}");
+    }
+}
+
 /// A radio that starts as one should, then sends whatever it likes: the
 /// process neither stops nor takes any of it for the network's.
 #[test]
 fn a_radio_that_sends_nonsense_stops_nothing() {
-    use jadpo_thread::hdlc::{Decoder, encoded};
-    let (mut decoder, mut seed, mut started) = (Decoder::default(), 0x2545_F491_u32, false);
+    let (mut seed, mut started) = (0x2545_F491_u32, false);
     let mut random = move || {
         seed ^= seed << 13;
         seed ^= seed >> 17;
         seed ^= seed << 5;
         seed.to_le_bytes()[0]
     };
-    let radio = line::Radio::answering(move |bytes| {
+    let radio = alone(move |frame| {
+        // The radio's stream, from which its frames come, is on.
+        started |= frame[1..].starts_with(&[3, 0x37, 1]);
         let mut out = Vec::new();
-        for frame in bytes.iter().filter_map(|&byte| decoder.take(byte)) {
-            // The radio's stream, from which its frames come, is on.
-            started |= frame[1..].starts_with(&[3, 0x37, 1]);
-            let value: &[u8] = match frame[..] {
-                [_, 1, ..] => {
-                    out.extend(encoded(&[0x80, 6, 0, 114]));
-                    continue;
-                }
-                [_, 2, 1, ..] => &[4, 3],
-                [_, 2, 2, ..] => b"OPENTHREAD/nonsense\0",
-                [_, 2, 5, ..] => &[0x22, 0x81, 0x04],
-                [_, 2, 8, ..] => &[2; 8],
-                _ => &[0; 8],
+        for _ in 0..if started { 8 } else { 0 } {
+            // Received frames of any length and content, then anything.
+            let length = usize::from(random()) % 200;
+            let mut nonsense = match random() % 4 {
+                0 => vec![0x80, 6, 0x71, random(), random() % 2],
+                1 => vec![0x80, 6, 0x71, 127, 0],
+                2 => vec![0x80 | (random() % 16), 6, random(), random()],
+                _ => Vec::new(),
             };
-            let mut answer = vec![frame[0], 6];
-            // The property asked for or set, one or two bytes long.
-            let long = 1 + frame[2..]
-                .iter()
-                .take_while(|&&byte| byte & 0x80 != 0)
-                .count();
-            answer.extend(&frame[2..(2 + long).min(frame.len())]);
-            answer.extend(value);
-            out.extend(encoded(&answer));
-            for _ in 0..if started { 8 } else { 0 } {
-                // Received frames of any length and content, then anything.
-                let length = usize::from(random()) % 200;
-                let mut nonsense = match random() % 4 {
-                    0 => vec![0x80, 6, 0x71, random(), random() % 2],
-                    1 => vec![0x80, 6, 0x71, 127, 0],
-                    2 => vec![0x80 | random() % 16, 6, random(), random()],
-                    _ => Vec::new(),
-                };
-                nonsense.extend((0..length).map(|_| random()));
-                // A reset would only have it started again.
-                if !jadpo_thread::spinel::read(&nonsense).is_some_and(|told| told.is_reset()) {
-                    out.extend(encoded(&nonsense));
-                }
-                out.extend((0..length % 7).map(|_| random()));
+            nonsense.extend((0..length).map(|_| random()));
+            // A reset would only have it started again.
+            if !jadpo_thread::spinel::read(&nonsense).is_some_and(|told| told.is_reset()) {
+                out.extend(encoded(&nonsense));
             }
+            out.extend((0..length % 7).map(|_| random()));
         }
         out
     });
     let mut process = Process::new(&radio.path, &dataset());
     // It forms its own network over it: nothing it sent was believed.
-    process.says("leader: OPENTHREAD/nonsense");
+    process.says("leader: OPENTHREAD/alone");
     std::thread::sleep(Duration::from_secs(10));
     let heard = process.closed();
     assert!(

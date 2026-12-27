@@ -7,12 +7,14 @@
 //! [`SPEEDS`].
 
 use std::io::{Read as _, Write as _};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 
 use async_io::{Async, Timer};
 use futures_lite::future;
-use rustix::fs::FlockOperation;
+use rustix::fs::{FlockOperation, OFlags};
 use serial2::{CharSize, FlowControl, Parity, StopBits};
 
 use crate::hdlc;
@@ -45,36 +47,56 @@ pub struct Port {
 impl Port {
     /// Opens the serial device at `path` for this process alone.
     pub fn open(path: &Path) -> std::io::Result<Port> {
-        let settings = serial2::SerialPort::open(path, raw)?;
-        let file = std::fs::File::from(std::os::fd::OwnedFd::from(settings.try_clone()?));
-        // Held in both ways other programs that use a serial device look
-        // for: a lock on it, which some take as they open one, and the
-        // terminal's own mark, which refuses whoever opens it later.
+        // Not waiting for a line that says it is ready, nor taking the
+        // device as the terminal this process is run from.
+        let flags = OFlags::NONBLOCK | OFlags::NOCTTY;
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .custom_flags(flags.bits().cast_signed())
+            .open(path)?;
+        // Held, before anything of the line's is changed, in both ways
+        // other programs that use a serial device look for: a lock on it,
+        // which some take as they open one, and the terminal's own mark,
+        // which refuses whoever opens it later.
         if let Err(rustix::io::Errno::WOULDBLOCK) =
             rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive)
         {
             return Err(std::io::ErrorKind::ResourceBusy.into());
         }
         rustix::termios::ioctl_tiocexcl(&file)?;
-        Ok(Port {
+        let settings = serial2::SerialPort::from(OwnedFd::from(file.try_clone()?));
+        let port = Port {
             line: Async::new(file)?,
             settings,
             decoder: hdlc::Decoder::default(),
             came: Vec::new(),
             taken: 0,
             heard: Vec::new(),
-        })
+        };
+        port.set(raw)?;
+        Ok(port)
+    }
+
+    /// Changes the line's settings. The system first waits until what was
+    /// written has gone, which on a radio that takes nothing is for ever,
+    /// so what hasn't is dropped.
+    fn set(
+        &self,
+        change: impl FnOnce(serial2::Settings) -> std::io::Result<serial2::Settings>,
+    ) -> std::io::Result<()> {
+        self.settings.discard_output_buffer()?;
+        let settings = change(self.settings.get_configuration()?)?;
+        self.settings.set_configuration(&settings)
     }
 
     /// Sets the line's speed, dropping what came before: `false` when the
     /// device has none to set, as one with USB of its own.
     pub fn speed(&mut self, bits: u32) -> bool {
         let set = self
-            .settings
-            .get_configuration()
-            .and_then(|mut settings| {
+            .set(|mut settings| {
                 settings.set_baud_rate(bits)?;
-                self.settings.set_configuration(&settings)
+                Ok(settings)
             })
             .is_ok();
         self.forget();
@@ -152,8 +174,10 @@ impl Port {
 }
 
 impl Drop for Port {
-    /// The next to open the device may, even while another holds it open.
+    /// The next to open the device may, even while another holds it open;
+    /// and closing it waits for nothing a radio never took.
     fn drop(&mut self) {
+        let _ = self.settings.discard_output_buffer();
         let _ = rustix::termios::ioctl_tiocnxcl(self.line.get_ref());
     }
 }

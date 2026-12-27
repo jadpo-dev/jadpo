@@ -17,7 +17,8 @@ fn program() -> &'static Path {
     BUILT.get_or_init(|| {
         let manifest = env!("CARGO_MANIFEST_DIR");
         let about = Command::new(env!("CARGO"))
-            .args(["metadata", "--format-version", "1", "--offline", "--locked"])
+            .args(["metadata", "--format-version", "1", "--locked"])
+            .args(["--features", "openthread"])
             .current_dir(manifest)
             .output()
             .unwrap();
