@@ -1,0 +1,6 @@
+use stall/entities { Crate }
+
+/// A crate has gone.
+type CrateSold = Event {
+    crate_id: Crate.id
+}

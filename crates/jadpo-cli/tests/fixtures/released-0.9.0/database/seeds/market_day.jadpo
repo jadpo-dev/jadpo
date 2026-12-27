@@ -1,0 +1,18 @@
+use stall/entities { Crate }
+use stall/types { CrateLabel, Distance, Sterling }
+use stall
+
+/// Two crates, one of them sold.
+seed {
+    var plums: Crate = attempt stall.add_crate(
+        CrateLabel("Plums"),
+        Sterling(money.from_minor(450, Currency.gbp)),
+        Distance(3km)
+    )
+    attempt stall.add_crate(
+        CrateLabel("Beans"),
+        Sterling(money.from_minor(225, Currency.gbp)),
+        Distance(12km)
+    )
+    attempt stall.sell_crate(plums.id)
+}

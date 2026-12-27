@@ -1,0 +1,11 @@
+use stall/entities { BuyerNote, Crate, CrateNotFound }
+
+/// Notes that a crate went.
+action note_sale(crate_id: Crate.id) fails CrateNotFound {
+    attempt BuyerNote.create {
+        set: {
+            crate_id: crate_id
+            words: "Gone"
+        }
+    }
+}

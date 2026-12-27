@@ -1,0 +1,4 @@
+type LabelTaken = Failure {
+    kind: FailureKind.conflict
+    message: "There is already a crate with that label."
+}

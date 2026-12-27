@@ -1,0 +1,7 @@
+use stall/entities { Crate }
+
+query all_crates() -> List<Crate> {
+    from: Crate
+    limit: every
+    order: [Crate.label asc]
+}

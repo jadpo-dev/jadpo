@@ -31,13 +31,13 @@ fn checkout() -> PathBuf {
         .to_path_buf()
 }
 
-fn write(root: &Path, path: &str, text: &str) {
+pub(crate) fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().expect("parent")).expect("folders");
     fs::write(path, text).expect("write");
 }
 
-fn jadpo(cwd: &Path, args: &[&str]) -> Output {
+pub(crate) fn jadpo(cwd: &Path, args: &[&str]) -> Output {
     Jadpo::default().run(cwd, args)
 }
 
@@ -83,7 +83,7 @@ fn postgresql(name: &str) -> PathBuf {
 
 /// Runs `psql` against `address` with `args`, stopping at the first
 /// error, and gives what it printed.
-fn psql_run(address: &str, args: &[&str]) -> String {
+pub(crate) fn psql_run(address: &str, args: &[&str]) -> String {
     let output = Command::new(postgresql("psql"))
         .args(["-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", address])
         .args(args)
@@ -99,7 +99,7 @@ fn psql_run(address: &str, args: &[&str]) -> String {
 }
 
 /// Each row `sql` gives, its columns joined by `|`.
-fn psql_rows(address: &str, sql: &str) -> Vec<String> {
+pub(crate) fn psql_rows(address: &str, sql: &str) -> Vec<String> {
     psql_run(address, &["-A", "-t", "-F", "|", "-c", sql])
         .lines()
         .map(str::to_string)
@@ -109,7 +109,7 @@ fn psql_rows(address: &str, sql: &str) -> Vec<String> {
 /// A new, empty database on the test server, as a `postgresql://` URL
 /// both `psql` and a `PostgresUrl` setting take; `None` when live
 /// PostgreSQL is skipped.
-fn database(stem: &str) -> Option<String> {
+pub(crate) fn database(stem: &str) -> Option<String> {
     if !jadpo_test::live() {
         return None;
     }

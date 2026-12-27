@@ -529,6 +529,16 @@ needs, or use a local clone with a file-reading coding agent.
   merge in the package's repository before the release, so push it to a
   `next-jadpo` branch there, which is checked instead of the default one,
   and publish it once the release is out.
+- An app's data moves to the next release with nothing for a person to
+  decide. `crates/jadpo-cli/tests/released_data.rs` holds every change to
+  databases earlier releases left: each folder
+  `crates/jadpo-cli/tests/fixtures/released-<version>/` is a small app and
+  a dump of its database, both written by that release. The current
+  `jadpo` checks the app, migrates the database, reads every record as the
+  release did, handles the event it stopped in the middle of, and writes
+  on. A release that changes what a database holds adds a folder, made
+  with the released binary, and none is edited: a change that needs one
+  edited breaks someone's app.
 - jadpo.dev has to be ready before a release goes out
   (`tools/release/site_rehearsal.py`). When the release pull request is in
   the merge queue, CI's `website` job has the website's
