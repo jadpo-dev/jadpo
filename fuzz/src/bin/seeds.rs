@@ -5,8 +5,8 @@
 //! teaching example whole too; for `request`, each route of each app
 //! `request` serves; for `matter`, each cluster's attributes, what a device
 //! says it is, its answers, and a Thread dataset; for `radio`, each
-//! firmware's answers; for `registry`, a Thread device's registrations. Run it after `cargo fuzz
-//! build`, from its build (docs/security.md, "Fuzzing").
+//! firmware's answers; for `registry`, a Thread device's registrations. Run
+//! it after `cargo fuzz build`, from its build (docs/security.md, "Fuzzing").
 
 use std::path::{Path, PathBuf};
 

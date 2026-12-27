@@ -849,3 +849,8 @@ hello
 # command's own word, as `removed` is `jadpo matter remove`'s (area 14,
 # chunk MT11)
 rotated
+
+# OpenThread's own calls and a DNS service record's field, which say where a
+# Thread network's devices register and register one (area 11, chunk MT13)
+add_service
+priority

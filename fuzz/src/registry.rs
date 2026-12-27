@@ -15,7 +15,10 @@ pub fn seeds() -> Vec<Vec<u8>> {
     let subtype = record("_L3840._sub._matterc._udp", 12, 1, &name(pairable));
     let updates = [
         update(service(paired, "_matter._tcp"), 7200),
-        update([service(pairable, "_matterc._udp"), vec![subtype]].concat(), 30),
+        update(
+            [service(pairable, "_matterc._udp"), vec![subtype]].concat(),
+            30,
+        ),
         // One service taken back, then all.
         update(
             vec![
