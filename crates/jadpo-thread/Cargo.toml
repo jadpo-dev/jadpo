@@ -20,6 +20,10 @@ futures-lite.workspace = true
 serial2.workspace = true
 rustix = { workspace = true, features = ["fs", "termios"] }
 zeroize.workspace = true
+# The service registration server (src/srp.rs): a device's DNS Update read,
+# and its signature checked. Both are in the lock already, under rs-matter.
+domain.workspace = true
+p256.workspace = true
 # With `openthread`: the root manifest says what each is.
 openthread = { workspace = true, optional = true }
 embassy-time = { workspace = true, optional = true }
@@ -41,6 +45,9 @@ openthread = [
     "dep:rand_core",
     "dep:getrandom",
 ]
+# A Thread device for tests to pair (src/testing.rs), registering as devices
+# do, by OpenThread's own client: never built outside a test.
+testing = ["openthread", "openthread/srp-client"]
 
 [target.'cfg(unix)'.dev-dependencies]
 # The pseudo-terminals the tests' radios are on.
@@ -51,9 +58,22 @@ jadpo-std.workspace = true
 getrandom.workspace = true
 serde_json.workspace = true
 
+# The Thread radio of jadpo-matter's virtual device, a process beside it.
+[[example]]
+name = "thread_device"
+required-features = ["testing"]
+
 [[test]]
 name = "integration"
 path = "tests/main.rs"
 
-[lints]
-workspace = true
+# The workspace's own, but for `unsafe`, which it forbids: src/advert.rs has
+# four calls of OpenThread's the `openthread` crate has no safe one for, and
+# `forbid` can't be lifted for one file, as `deny` can.
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"

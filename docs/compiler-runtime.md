@@ -163,7 +163,7 @@ Rust 1.88 or later).
 | `jadpo-drivers` | Capability drivers over a host-supplied transport, a cargo feature each: PostgreSQL, the package driver (JSON over HTTP), the S3 driver over the same HTTP, SMTP, and Redis | yes |
 | `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver, the container engine's client for services run by Jadpo; the inbox with email | |
 | `jadpo-matter` | The Matter controller (area 11), native only, on rs-matter: a fabric's keys and certificates, made, issued again and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger; the controller on a thread of its own, pairing a device on the network, or out of its box over Bluetooth, step by step, commanding, watching, sharing and removing one, with a bound on everything a device sends; with its feature `border-router`, which only `jadpo` turns on, reading a Thread border router's dataset; and the test rig's virtual devices, an example built on rs-matter's device side | |
-| `jadpo-thread` | A Thread radio of Jadpo's own (area 11), native only, on Linux and macOS: a dongle's serial device, Spinel's framing and the questions that tell its firmware; and, with the feature `openthread`, OpenThread over it on a thread of its own, through the `openthread` crate's safe interface |
+| `jadpo-thread` | A Thread radio of Jadpo's own (area 11), native only, on Linux and macOS: a dongle's serial device, Spinel's framing and the questions that tell its firmware; and, with the feature `openthread`, OpenThread over it on a thread of its own, through the `openthread` crate, with the server its network's devices register with and Matter's messages to and from them |
 | `jadpo-host-workers` | wasm-bindgen and Jadpo's own bindings to Workers: `connect()` sockets, `fetch()`, timers, `waitUntil`, bindings (§2.6, "The Workers host"); with `testing`, a test Worker's handler (§2.6, "Route tests on workerd") | yes |
 | `jadpo-term` | The [CLI design language](cli-design-language.md): rich, plain and JSON output | |
 | `jadpo-test` | Test runner, PostgreSQL harness, field-by-field value diffs; the differential comparison with compiled code, natively and inside workerd | |
@@ -7486,11 +7486,35 @@ that holds the fabric starts and stops the radio with the controller
 (`host-native`'s `radio.rs`), and what happens to it comes to the same
 worker as `fabric::Happening::Radio`, for the log.
 
+`srp` is the network's registration server (RFC 9665), in Rust over the
+`openthread` crate's UDP socket: a device's DNS Update read with `domain`,
+its SIG(0) signature checked with `p256`, and what it said kept in a
+`Registry` until its lease ends, as strictly as OpenThread's own server
+reads one. That server isn't used: the crate has no safe calls for it, and
+it would check strangers' signatures with the Mbed TLS OpenThread carries.
+`advert` says in the network data that the server is here, unless another
+is there, and takes it back as the app stops. The crate has no call for that
+either, so `advert.rs` makes four of `openthread-sys`'s through
+`OpenThread::with_instance`; it is the one file of the workspace with
+`unsafe`, which the crate's own `[lints]` denies elsewhere.
+
+`Mesh` is what the rest of Jadpo holds of the network: two bounded queues of
+datagrams, what is registered now, and whether an address is reached through
+the radio, which outlast a radio lost and found, and a controller started
+again. `jadpo-matter`'s `mesh.rs` takes one as a trait, which `host-native`
+gives it: it stands beside the UDP socket and Bluetooth in rs-matter's
+`ChainedNetwork`, and gives each search rs-matter has under way the devices
+registered, as mDNS gives those it finds, a little after it.
+
 Without `openthread` the crate is Rust alone, which the workspace's lint and
-tests and the fuzz target `radio` build. `tools/checks/thread_radio.py`
-lints and tests the rest: processes that form and join a network, each over
-`ot-rcp`, OpenThread's simulated radio, built from the sources the crate
-carries, on a pseudo-terminal; radios that hang, reset or send nonsense.
+tests and the fuzz targets `radio` and `registry` build.
+`tools/checks/thread_radio.py` lints and tests the rest: processes that form
+and join a network, each over `ot-rcp`, OpenThread's simulated radio, built
+from the sources the crate carries, on a pseudo-terminal; radios that hang,
+reset or send nonsense; and the virtual device paired onto Jadpo's network,
+with an OpenThread of its own (`jadpo-thread`'s `testing`) that registers it
+by OpenThread's client and carries its messages, commanded and reporting
+through a radio that is lost and found (`host-native`'s `tests/radio.rs`).
 
 **Commands, reads and writes** (area 11, "Commands, reads and writes").
 The checker reads `home.<cluster>.<call>` against the generated data

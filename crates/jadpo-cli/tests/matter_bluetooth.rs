@@ -2,7 +2,7 @@
 //! device"; chunks MT8 and MT9): the app's `wifi:` and `thread:` as `jadpo
 //! dev` starts, and the device itself over real Bluetooth, BlueZ to BlueZ.
 //!
-//! The three tests that need Bluetooth are ignored by name, not passed,
+//! The tests that need Bluetooth are ignored by name, not passed,
 //! where they can't run: they want Linux with BlueZ running and two
 //! Bluetooth controllers, the app's `hci0` and the device's `hci1`, both
 //! on. The kernel makes such a pair with no hardware, here on Ubuntu
@@ -14,8 +14,11 @@
 //! sudo btvirt -l2 &
 //! sudo btmgmt --index 0 power on
 //! sudo btmgmt --index 1 power on
-//! cargo test -p jadpo-cli --test integration matter_bluetooth -- --ignored --test-threads=1
+//! cargo test -p jadpo-cli --features radio --test integration matter_bluetooth -- --ignored --test-threads=1
 //! ```
+//!
+//! `--features radio` adds the one over a Thread radio of the app's own,
+//! OpenThread's simulated one, which takes CMake and libclang to build.
 //!
 //! Run without them they fail, saying what is missing. What a pairing does
 //! step by step is tested on every machine, over a stand-in for the radio,
@@ -80,7 +83,30 @@ fn with_thread(name: &str, fabric: bool) -> PathBuf {
     root
 }
 
-/// A Thread network's dataset, of no network there is.
+/// The same with a radio of the app's own, and a fabric.
+fn with_radio(name: &str) -> PathBuf {
+    let root = with_thread(name, true);
+    for (path, from, to) in [
+        (
+            "app.jadpo",
+            "                dataset: config.thread_dataset\n",
+            "                dataset: config.thread_dataset\n                radio: config.thread_radio\n",
+        ),
+        (
+            "config.jadpo",
+            "    thread_dataset: Matter.ThreadDataset\n",
+            "    thread_dataset: Matter.ThreadDataset\n    /// The radio's serial device.\n    thread_radio: FilePath\n",
+        ),
+    ] {
+        let text = fs::read_to_string(root.join(path)).expect("the project's file");
+        let with = text.replace(from, to);
+        assert_ne!(with, text);
+        write(&root, path, &with);
+    }
+    root
+}
+
+/// A new Thread network's dataset.
 fn dataset() -> String {
     jadpo_std::matter::dataset::generate(&|bytes| getrandom::fill(bytes).is_ok())
         .expect("a dataset")
@@ -190,24 +216,7 @@ fn the_wifi_settings_are_wanted_once_there_is_a_fabric() {
 #[cfg(not(feature = "radio"))]
 #[test]
 fn a_radio_this_jadpo_cant_run_stops_the_start() {
-    let root = with_thread("thread-radio", true);
-    for (path, from, to) in [
-        (
-            "app.jadpo",
-            "                dataset: config.thread_dataset\n",
-            "                dataset: config.thread_dataset\n                radio: config.thread_radio\n",
-        ),
-        (
-            "config.jadpo",
-            "    thread_dataset: Matter.ThreadDataset\n",
-            "    thread_dataset: Matter.ThreadDataset\n    /// The radio's serial device.\n    thread_radio: FilePath\n",
-        ),
-    ] {
-        let text = fs::read_to_string(root.join(path)).expect("the project's file");
-        let with = text.replace(from, to);
-        assert_ne!(with, text);
-        write(&root, path, &with);
-    }
+    let root = with_radio("thread-radio");
     let whole = dataset();
     set(
         &root,
@@ -453,4 +462,88 @@ fn a_device_that_needs_wifi_fails_no_network_without_it() {
             "{line}"
         );
     }
+}
+
+/// The same with a radio of the app's own (chunk MT13): the device joins
+/// the network `jadpo dev` runs and registers with it, which is the only
+/// place it is found, and it is commanded, reports and is removed through
+/// the radio.
+#[cfg(feature = "radio")]
+#[test]
+#[ignore = "needs Linux with BlueZ and two Bluetooth controllers, as hci_vhci makes"]
+fn a_thread_device_joins_the_apps_own_network_and_is_reached_through_its_radio() {
+    controllers();
+    let air = crate::simulated::Air::new(9);
+    let (own, others) = (air.radio(1), air.radio(2));
+    let root = with_radio("bluetooth-radio");
+    let dataset = dataset();
+    set(
+        &root,
+        &format!(
+            "THREAD_DATASET=\"{dataset}\"\nTHREAD_RADIO=\"{}\"\n",
+            own.path().display()
+        ),
+    );
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let dev = holding(&root, &url);
+    let radio = thread_device();
+    let mut bulb = Device::start(
+        "plug",
+        &[
+            "--bluetooth",
+            DEVICE_ADAPTER,
+            "--needs",
+            "thread",
+            "--thread",
+            radio.to_str().expect("a path"),
+            others.path().to_str().expect("a path"),
+        ],
+    );
+    let code = bulb.manual_code();
+
+    let asked = jadpo(&root, &["matter", "pair", "--label", "Hall plug"], true);
+    let Some(Session::Matter(args)) = asked.session else {
+        panic!("a pairing session: {}{}", asked.stdout, asked.stderr);
+    };
+    let environment = environment(&root);
+    let paired = std::thread::scope(|scope| {
+        scope.spawn(|| advertise(&mut bulb));
+        jadpo_cli::matter_devices::pair_with(&args, &code, &environment)
+    });
+    assert_eq!(
+        paired.code,
+        0,
+        "{}{}\n{}",
+        paired.stdout,
+        paired.stderr,
+        dev.log()
+    );
+    let added = events(&url, "DeviceAdded", 1, Duration::from_secs(10));
+    let device = &added[0]["device"];
+    assert_eq!(device["network"], "thread", "{device}");
+    let id = device["id"].as_str().expect("an id");
+    let removed = dev.send("DELETE", &format!("/devices/{id}"), &[], "");
+    assert_eq!(removed.status, 200, "{}\n{}", removed.text(), dev.log());
+    assert_eq!(removed.json()["reason"], "removed", "{}", removed.text());
+    bulb.fabrics_until(<[_]>::is_empty, Duration::from_secs(10));
+    for shown in [&paired.stdout, &paired.stderr, &dev.log()] {
+        assert!(!shows(shown, &dataset), "{shown}");
+        assert!(!shown.contains(&code), "{shown}");
+    }
+}
+
+/// jadpo-thread's example that is a virtual device's radio, built if it
+/// isn't.
+#[cfg(feature = "radio")]
+fn thread_device() -> PathBuf {
+    let built = Command::new(env!("CARGO"))
+        .args(["build", "--locked", "-p", "jadpo-thread"])
+        .args(["--example", "thread_device", "--features", "testing"])
+        .status()
+        .expect("cargo runs");
+    assert!(built.success(), "the device's radio builds");
+    let exe = std::env::current_exe().expect("the test binary's path");
+    let profile = exe.ancestors().nth(2).expect("the profile folder");
+    profile.join("examples").join("thread_device")
 }

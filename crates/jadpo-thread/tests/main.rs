@@ -5,5 +5,6 @@ mod line;
 #[cfg(feature = "openthread")]
 mod network;
 mod refused;
+mod registry;
 #[cfg(feature = "openthread")]
 mod simulated;

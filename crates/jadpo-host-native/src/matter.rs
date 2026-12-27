@@ -19,7 +19,7 @@ use jadpo_runtime::fabric::{
 use jadpo_std::matter::Standing;
 use serde_json::{Value, json};
 
-use crate::radio::Radio;
+use crate::radio::{Mesh, Radio};
 
 /// What the connection says of how its controller runs: the name other
 /// apps show for this one, the interface devices are found on, whether
@@ -60,6 +60,8 @@ pub struct MatterFabric {
     handle: Mutex<Option<jadpo_matter::Handle>>,
     /// Its own Thread radio, in use while the controller runs.
     radio: Mutex<Option<Radio>>,
+    /// The network it is on, once it is, which outlasts it.
+    mesh: Mesh,
     /// What happened to that radio, for the worker holding the fabric.
     heard: (
         async_channel::Sender<jadpo_runtime::fabric::Radio>,
@@ -141,6 +143,7 @@ impl MatterFabric {
             simulates: AtomicBool::new(false),
             handle: Mutex::new(None),
             radio: Mutex::new(None),
+            mesh: Mesh::default(),
             heard: async_channel::bounded(RADIO_WAITING),
             stopping: AtomicBool::new(false),
             asked: async_channel::bounded(REQUESTS_WAITING),
@@ -226,6 +229,7 @@ impl MatterFabric {
             wifi: self.settings.wifi.clone(),
             thread: self.settings.thread.clone(),
             bluetooth: jadpo_matter::Bluetooth::System,
+            mesh: self.settings.radio.as_ref().and(self.mesh.shared()),
             trust,
         })
         .map_err(|error| error.to_string())?;
@@ -245,7 +249,7 @@ impl MatterFabric {
         };
         let mut radio = lock(&self.radio);
         if radio.is_none() {
-            *radio = Radio::start(setting, dataset, &self.heard.0);
+            *radio = Radio::start(setting, dataset, &self.mesh, &self.heard.0);
         }
     }
 

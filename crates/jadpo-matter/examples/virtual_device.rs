@@ -94,6 +94,10 @@
 //! - `--needs thread` makes it a device that joins a Thread network: it
 //!   prints the dataset it was given, in hexadecimal, and is then on this
 //!   machine's network as a device behind a border router is.
+//! - `--thread <program> <serial device>` puts it, once it has joined, on
+//!   the Thread network it was given, by the radio at that device, and not on
+//!   this machine's: the program, jadpo-thread's example `thread_device`,
+//!   registers its services there and carries its messages.
 //! - `--unwelcome` has the network refuse its password, or its key.
 //! - `--leaves` drops Bluetooth as it joins, before it says that it has, as
 //!   a device whose radio does one at a time.
@@ -109,7 +113,7 @@ use core::cell::Cell;
 use core::pin::pin;
 
 use std::net::{TcpListener, TcpStream, UdpSocket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
@@ -214,6 +218,9 @@ static PRESSED: Line<bool> = LazyLock::new(async_channel::unbounded);
 /// That it is to advertise over Bluetooth.
 static ADVERTISE: Line<()> = LazyLock::new(async_channel::unbounded);
 
+/// The Thread network it was given, in hexadecimal.
+static DATASET: Line<String> = LazyLock::new(async_channel::unbounded);
+
 /// That it is to leave its Bluetooth adapter.
 static QUIET: Line<()> = LazyLock::new(async_channel::unbounded);
 
@@ -297,6 +304,8 @@ struct Args {
     disowns: bool,
     bluetooth: Option<String>,
     needs_thread: bool,
+    /// The program that runs its Thread radio, and the radio's device.
+    thread: Option<(PathBuf, PathBuf)>,
 }
 
 /// Whether it is on the network, as a device out of its box isn't yet.
@@ -326,6 +335,7 @@ impl Args {
         let mut disowns = false;
         let mut bluetooth = None;
         let mut needs_thread = false;
+        let mut thread = None;
         let mut words = std::env::args().skip(1);
         while let Some(word) = words.next() {
             let mut value = || words.next().ok_or(format!("{word} needs a value"));
@@ -374,6 +384,10 @@ impl Args {
                 "--disowns" => disowns = true,
                 "--endless" => ENDLESS.store(true, Ordering::SeqCst),
                 "--bluetooth" => bluetooth = Some(value()?),
+                "--thread" => {
+                    let program = value()?.into();
+                    thread = Some((program, value()?.into()));
+                }
                 "--needs" => {
                     needs_thread = match value()?.as_str() {
                         "thread" => true,
@@ -409,6 +423,7 @@ impl Args {
             disowns,
             bluetooth,
             needs_thread,
+            thread,
         })
     }
 }
@@ -935,6 +950,9 @@ impl<C: Crypto> Device<'_, C> {
         ));
         let mut mdns = pin!(async {
             joined().await;
+            if let Some((program, radio)) = &self.args.thread {
+                return on_thread(matter, self.args.port, program, radio).await;
+            }
             run_mdns(matter, self.crypto, self.args.discriminator).await
         });
         let advertised = AdvData::new(matter.dev_det(), self.args.discriminator);
@@ -1142,6 +1160,7 @@ impl NetCtl for Wireless {
                     .iter()
                     .map(|byte| format!("{byte:02x}"))
                     .collect();
+                let _ = DATASET.0.try_send(hex.clone());
                 serde_json::json!({ "thread": hex })
             }
         };
@@ -1309,6 +1328,50 @@ async fn watch_fabrics(matter: &Matter<'_>) -> Result<(), Error> {
         if shown.as_ref() != Some(&fabrics) {
             println!("{}", serde_json::json!({ "fabrics": fabrics }));
             shown = Some(fabrics);
+        }
+        Timer::after(Duration::from_millis(50)).await;
+    }
+}
+
+/// Runs the program that has its Thread radio, given the port its Matter is
+/// at, the dataset it was, and each of its services as one is added.
+async fn on_thread(
+    node: &dyn rs_matter::transport::TransportHost,
+    port: u16,
+    program: &Path,
+    radio: &Path,
+) -> Result<(), Error> {
+    use std::io::Write as _;
+
+    let dataset = DATASET.1.recv().await.unwrap_or_default();
+    // It stops once its input ends, as this program does.
+    let mut running = std::process::Command::new(program)
+        .arg(radio)
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    let mut input = running.stdin.take().ok_or(ErrorCode::StdIoError)?;
+    writeln!(input, "{port}\n{dataset}")?;
+    let mut said = std::collections::HashSet::new();
+    loop {
+        let mut services = Vec::new();
+        node.mdns_services(&mut |service| {
+            services.push(service);
+            Ok(())
+        })?;
+        for service in services {
+            let mut buf = [0u8; 512];
+            let (one, _) = service.service(node, &mut buf)?;
+            if said.insert(one.name.to_string()) {
+                let text: Vec<_> = one.txt_kvs.clone().collect();
+                let subtypes: Vec<_> = one.service_subtypes.clone().collect();
+                let service = serde_json::json!({
+                    "instance": one.name,
+                    "kind": format!("{}.{}", one.service, one.protocol),
+                    "subtypes": subtypes,
+                    "text": text,
+                });
+                writeln!(input, "{service}")?;
+            }
         }
         Timer::after(Duration::from_millis(50)).await;
     }

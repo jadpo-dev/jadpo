@@ -8,12 +8,23 @@ use crate::matter::RadioSetting;
 
 pub(crate) const BUILT: bool = false;
 
+/// The network of no radio.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Mesh;
+
+impl Mesh {
+    pub(crate) fn shared(&self) -> Option<std::sync::Arc<dyn jadpo_matter::Mesh>> {
+        None
+    }
+}
+
 pub(crate) struct Radio;
 
 impl Radio {
     pub(crate) fn start(
         _setting: &RadioSetting,
         _dataset: &jadpo_matter::ThreadDataset,
+        _mesh: &Mesh,
         _told: &async_channel::Sender<Happened>,
     ) -> Option<Radio> {
         None

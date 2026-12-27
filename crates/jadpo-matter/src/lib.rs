@@ -19,7 +19,8 @@
 //! - [`controller`]: the controller itself (chunk MT3), which finds
 //!   devices over [`mdns`] and, out of the box, over Bluetooth, and gives
 //!   those the network [`wifi`] (chunk MT8) or [`thread`] (chunk MT9)
-//!   holds.
+//!   holds; [`mesh`] is how it reaches the devices on a Thread radio of
+//!   Jadpo's own (chunk MT13).
 //! - `border_router`: reading a Thread network's dataset from its border
 //!   router (chunk MT10), built for `jadpo` alone.
 //!
@@ -53,6 +54,7 @@ pub mod fabric;
 #[doc(hidden)]
 pub mod fuzzing;
 pub mod mdns;
+pub mod mesh;
 pub mod route;
 pub mod thread;
 pub mod tlv;
@@ -68,6 +70,7 @@ pub use controller::{
 };
 pub use device::{Description, DeviceReport, EndpointReport, Network};
 pub use fabric::{Fabric, FabricError, FabricSummary, RootKey, RootKeyError, new_fabric};
+pub use mesh::Mesh;
 pub use thread::{ThreadDataset, ThreadDatasetError};
 pub use tlv::Tlv;
 pub use trust_store::TrustStore;

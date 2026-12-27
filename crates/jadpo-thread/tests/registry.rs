@@ -1,0 +1,485 @@
+//! The service registration server (area 11, "Through a radio of Jadpo's
+//! own"; chunk MT13): updates as a Thread device signs them, and those
+//! nobody should send.
+
+use std::net::Ipv6Addr;
+use std::time::{Duration, Instant};
+
+use jadpo_thread::srp::{HOSTS_MAX, Kind, Registry, SERVICES_MAX, TEXT_MAX};
+use p256::ecdsa::signature::Signer as _;
+use p256::ecdsa::{Signature, SigningKey};
+
+const DEVICE: &str = "0A1B2C3D4E5F6071-0000000000000005._matter._tcp";
+const TYPE: &str = "_matter._tcp";
+
+const OK: u8 = 0;
+const FORMERR: u8 = 1;
+const SERVFAIL: u8 = 2;
+const REFUSED: u8 = 5;
+const YXDOMAIN: u8 = 6;
+const NOTAUTH: u8 = 9;
+
+const A: u16 = 1;
+const PTR: u16 = 12;
+const TXT: u16 = 16;
+const KEY: u16 = 25;
+const AAAA: u16 = 28;
+const SRV: u16 = 33;
+const ANY: u16 = 255;
+const IN: u16 = 1;
+const NONE: u16 = 254;
+
+fn key() -> SigningKey {
+    loop {
+        let mut bytes = [0; 32];
+        getrandom::fill(&mut bytes).unwrap();
+        if let Ok(key) = SigningKey::from_slice(&bytes) {
+            return key;
+        }
+    }
+}
+
+/// `text`, in the zone.
+fn name(text: &str) -> Vec<u8> {
+    let whole = format!("{text}.default.service.arpa");
+    let mut out = Vec::new();
+    for label in whole.split('.').filter(|label| !label.is_empty()) {
+        out.push(u8::try_from(label.len()).unwrap());
+        out.extend(label.as_bytes());
+    }
+    out.push(0);
+    out
+}
+
+fn record(owner: &str, kind: u16, class: u16, data: &[u8]) -> Vec<u8> {
+    let mut out = name(owner);
+    out.extend(kind.to_be_bytes());
+    out.extend(class.to_be_bytes());
+    out.extend(if class == IN { 7200_u32 } else { 0 }.to_be_bytes());
+    out.extend(u16::try_from(data.len()).unwrap().to_be_bytes());
+    out.extend(data);
+    out
+}
+
+/// An address on the network, as `on_network` below has it.
+fn address(last: u16) -> Ipv6Addr {
+    Ipv6Addr::new(0xFD11, 0, 0, 0, 0, 0, 0, last)
+}
+
+fn on_network(address: &Ipv6Addr) -> bool {
+    address.segments()[0] == 0xFD11
+}
+
+/// An update being written, before it is signed.
+struct Update {
+    zone: Vec<u8>,
+    records: Vec<Vec<u8>>,
+    lease: Vec<u8>,
+}
+
+impl Update {
+    fn empty() -> Update {
+        let mut zone = name("");
+        zone.extend([0, 6, 0, 1]);
+        Update {
+            zone,
+            records: Vec::new(),
+            lease: Vec::new(),
+        }
+        .leased(7200, 86400)
+    }
+
+    /// `host`'s registration at `address`, with no services yet.
+    fn of(host: &str, by: &SigningKey, address: Ipv6Addr) -> Update {
+        Update::empty()
+            .with(record(host, ANY, ANY, &[]))
+            .with(record(host, AAAA, IN, &address.octets()))
+            .with(record(host, KEY, IN, &key_data(by)))
+    }
+
+    fn with(mut self, record: Vec<u8>) -> Update {
+        self.records.push(record);
+        self
+    }
+
+    fn service(self, host: &str, instance: &str, of: &str, port: u16) -> Update {
+        self.service_with(host, instance, of, port, b"\x08SII=5000")
+    }
+
+    fn service_with(self, host: &str, instance: &str, of: &str, port: u16, text: &[u8]) -> Update {
+        let mut place = vec![0; 4];
+        place.extend(port.to_be_bytes());
+        place.extend(name(host));
+        self.with(record(of, PTR, IN, &name(instance)))
+            .with(record(instance, ANY, ANY, &[]))
+            .with(record(instance, SRV, IN, &place))
+            .with(record(instance, TXT, IN, text))
+    }
+
+    fn leased(mut self, secs: u32, key_secs: u32) -> Update {
+        self.lease = [secs.to_be_bytes(), key_secs.to_be_bytes()].concat();
+        self
+    }
+
+    fn signed(&self, by: &SigningKey) -> Vec<u8> {
+        self.signed_as(by, "signer")
+    }
+
+    fn signed_as(&self, by: &SigningKey, signer: &str) -> Vec<u8> {
+        let count = u16::try_from(self.records.len()).unwrap().to_be_bytes();
+        let mut message = vec![0x12, 0x34, 5 << 3, 0, 0, 1, 0, 0, count[0], count[1], 0, 1];
+        message.extend(&self.zone);
+        message.extend(self.records.concat());
+        let length = u16::try_from(self.lease.len()).unwrap();
+        message.extend([0, 0, 41, 4, 208, 0, 0, 0, 0]);
+        message.extend((length + 4).to_be_bytes());
+        message.extend([0, 2]);
+        message.extend(length.to_be_bytes());
+        message.extend(&self.lease);
+
+        let mut fields = vec![0, 0, 13, 0];
+        fields.extend([0; 14]);
+        fields.extend(name(signer));
+        let signature: Signature = by.sign(&[&fields[..], &message].concat());
+        fields.extend(signature.to_bytes());
+        message[11] = 2;
+        message.extend([0, 0, 24, 0, 255, 0, 0, 0, 0]);
+        message.extend(u16::try_from(fields.len()).unwrap().to_be_bytes());
+        message.extend(fields);
+        message
+    }
+}
+
+fn key_data(by: &SigningKey) -> Vec<u8> {
+    let point = by.verifying_key().to_sec1_point(false);
+    let mut data = vec![2, 0, 3, 13];
+    data.extend(&point.as_bytes()[1..]);
+    data
+}
+
+/// The answer's code, once the rest of it is as it should be.
+fn code(answer: Option<Vec<u8>>) -> u8 {
+    let answer = answer.unwrap();
+    assert_eq!(answer[..3], [0x12, 0x34, 0x80 | 5 << 3]);
+    if answer[3] != OK {
+        assert_eq!(answer.len(), 12);
+    }
+    answer[3]
+}
+
+fn plug(by: &SigningKey) -> Update {
+    Update::of("plug", by, address(1)).service("plug", DEVICE, TYPE, 5540)
+}
+
+#[test]
+fn a_device_registers_where_it_is_and_takes_it_back() {
+    let (mut registry, now, own) = (Registry::default(), Instant::now(), key());
+    let answer = registry.update(&plug(&own).signed(&own), now, on_network);
+    let answer = answer.unwrap();
+    // The lease it asked for, granted in the form it was asked in.
+    let lease = [
+        &[0, 2, 0, 8][..],
+        &7200_u32.to_be_bytes(),
+        &86400_u32.to_be_bytes(),
+    ]
+    .concat();
+    assert!(answer.ends_with(&lease), "{answer:?}");
+    assert_eq!(answer[4..12], [0, 0, 0, 0, 0, 0, 0, 1]);
+    let found = registry.matter(now);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].instance, "0A1B2C3D4E5F6071-0000000000000005");
+    assert_eq!(found[0].kind, Kind::Operational);
+    assert_eq!(found[0].port, 5540);
+    assert_eq!(found[0].addresses, [address(1)]);
+    assert_eq!(found[0].text, b"\x08SII=5000");
+
+    // Said again elsewhere, it is where it says last.
+    let moved = Update::of("plug", &own, address(2)).service("plug", DEVICE, TYPE, 5541);
+    assert_eq!(
+        code(registry.update(&moved.signed(&own), now, on_network)),
+        OK
+    );
+    let found = registry.matter(now);
+    assert_eq!(
+        (found[0].port, &found[0].addresses[..]),
+        (5541, &[address(2)][..])
+    );
+
+    // One service taken back, by its type's record in class NONE.
+    let gone = Update::of("plug", &own, address(2))
+        .with(record(TYPE, PTR, NONE, &name(DEVICE)))
+        .with(record(DEVICE, ANY, ANY, &[]));
+    assert_eq!(
+        code(registry.update(&gone.signed(&own), now, on_network)),
+        OK
+    );
+    assert!(registry.matter(now).is_empty());
+
+    // And all of it, with a lease of nothing.
+    assert_eq!(
+        code(registry.update(&plug(&own).signed(&own), now, on_network)),
+        OK
+    );
+    let leaving = plug(&own).leased(0, 0);
+    assert_eq!(
+        code(registry.update(&leaving.signed(&own), now, on_network)),
+        OK
+    );
+    assert!(registry.matter(now).is_empty());
+    assert_eq!(registry.ends(), None);
+}
+
+#[test]
+fn a_device_to_be_paired_is_found_by_its_subtypes_type() {
+    let (mut registry, now, own) = (Registry::default(), Instant::now(), key());
+    let instance = "0011223344556677._matterc._udp";
+    let update = Update::of("bulb", &own, address(3))
+        .service("bulb", instance, "_matterc._udp", 5540)
+        .with(record(
+            "_L3840._sub._matterc._udp",
+            PTR,
+            IN,
+            &name(instance),
+        ))
+        // An IPv4 address is of no use here, and refuses nothing.
+        .with(record("bulb", A, IN, &[192, 0, 2, 1]));
+    assert_eq!(
+        code(registry.update(&update.signed(&own), now, on_network)),
+        OK
+    );
+    let found = registry.matter(now);
+    assert_eq!(found[0].kind, Kind::Commissionable);
+    assert_eq!(found[0].instance, "0011223344556677");
+    // Another type's service is kept, and isn't Matter's.
+    let other =
+        Update::of("bulb", &own, address(3)).service("bulb", "a._coap._udp", "_coap._udp", 1);
+    assert_eq!(
+        code(registry.update(&other.signed(&own), now, on_network)),
+        OK
+    );
+    assert_eq!(registry.matter(now).len(), 1);
+}
+
+#[test]
+fn a_name_is_its_first_keys_until_its_key_lease_ends() {
+    let (mut registry, now) = (Registry::default(), Instant::now());
+    let (own, other) = (key(), key());
+    let short = plug(&own).leased(60, 600);
+    assert_eq!(
+        code(registry.update(&short.signed(&own), now, on_network)),
+        OK
+    );
+    let host = Update::of("plug", &other, address(9));
+    let service = Update::of("thief", &other, address(9)).service("thief", DEVICE, TYPE, 1);
+    // Names are the same in any case.
+    let shouted = Update::of("PLUG", &other, address(9));
+    let leaving = plug(&other).leased(0, 0);
+    let after = now + Duration::from_secs(61);
+    for at in [now, after] {
+        for theirs in [&host, &service, &shouted, &leaving] {
+            let answer = registry.update(&theirs.signed(&other), at, on_network);
+            assert_eq!(code(answer), YXDOMAIN);
+        }
+    }
+    // The lease over, it is found no more, though its name is still held.
+    assert!(registry.matter(after).is_empty());
+    let free = now + Duration::from_secs(601);
+    assert_eq!(
+        code(registry.update(&service.signed(&other), free, on_network)),
+        OK
+    );
+    assert_eq!(registry.matter(free)[0].addresses, [address(9)]);
+}
+
+#[test]
+fn nothing_unsigned_or_signed_by_another_is_kept() {
+    let (mut registry, now) = (Registry::default(), Instant::now());
+    let (own, other) = (key(), key());
+    let whole = plug(&own).signed(&own);
+    let by_another = plug(&own).signed(&other);
+    assert_eq!(code(registry.update(&by_another, now, on_network)), REFUSED);
+    // Any bit changed after it was signed, the count of records signed
+    // among them, is refused or isn't an update at all.
+    // The class and time to live of the signature's own record say nothing,
+    // and aren't signed.
+    let unsigned = whole.len() - (18 + name("signer").len() + 64) - 2 - 6;
+    for at in (2..whole.len()).filter(|at| !(unsigned..unsigned + 6).contains(at)) {
+        for bit in 0..8 {
+            let mut changed = whole.clone();
+            changed[at] ^= 1 << bit;
+            if let Some(answer) = registry.update(&changed, now, on_network) {
+                assert_ne!(answer[3], OK, "byte {at}, bit {bit}");
+            }
+        }
+    }
+    for length in 0..whole.len() {
+        if let Some(answer) = registry.update(&whole[..length], now, on_network) {
+            assert_ne!(answer[3], OK, "{length} bytes");
+        }
+    }
+    let longer = [&whole[..], &[0]].concat();
+    assert_eq!(code(registry.update(&longer, now, on_network)), FORMERR);
+    assert!(registry.matter(now).is_empty());
+    assert_eq!(registry.ends(), None);
+    // A signer's name of any kind is signed with the rest.
+    let named = plug(&own).signed_as(&own, "plug");
+    assert_eq!(code(registry.update(&named, now, on_network)), OK);
+}
+
+#[test]
+fn an_update_that_is_more_or_less_than_one_host_is_refused() {
+    let own = key();
+    let mut elsewhere = plug(&own);
+    elsewhere.zone = [&name("")[..], &[0, 6, 0, 3]].concat();
+    let host = || Update::of("plug", &own, address(1));
+    let place = [&[0, 0, 0, 0, 0, 1][..], &name("plug")].concat();
+    let cases = [
+        ("another class", elsewhere, NOTAUTH),
+        ("no host", Update::empty(), REFUSED),
+        (
+            "an address off the network",
+            Update::of("plug", &own, "2001:db8::1".parse().unwrap()),
+            REFUSED,
+        ),
+        (
+            "another host's address",
+            host().with(record("other", AAAA, IN, &address(2).octets())),
+            REFUSED,
+        ),
+        (
+            "two hosts",
+            host().with(record("other", KEY, IN, &key_data(&own))),
+            REFUSED,
+        ),
+        (
+            "two keys",
+            host().with(record("plug", KEY, IN, &key_data(&key()))),
+            REFUSED,
+        ),
+        (
+            "a service of another host",
+            host().service("other", DEVICE, TYPE, 1),
+            REFUSED,
+        ),
+        (
+            "a service twice",
+            host()
+                .service("plug", DEVICE, TYPE, 1)
+                .service("plug", DEVICE, TYPE, 2),
+            REFUSED,
+        ),
+        (
+            "a service of another type",
+            host().service("plug", DEVICE, "_matterc._udp", 1),
+            REFUSED,
+        ),
+        (
+            "a service without its type",
+            host()
+                .with(record(DEVICE, ANY, ANY, &[]))
+                .with(record(DEVICE, SRV, IN, &place))
+                .with(record(DEVICE, TXT, IN, &[0])),
+            REFUSED,
+        ),
+        (
+            "a subtype of no service",
+            host().with(record(
+                "_L1._sub._matterc._udp",
+                PTR,
+                IN,
+                &name("1._matterc._udp"),
+            )),
+            REFUSED,
+        ),
+        (
+            "a service half said",
+            host()
+                .with(record(TYPE, PTR, IN, &name(DEVICE)))
+                .with(record(DEVICE, ANY, ANY, &[]))
+                .with(record(DEVICE, SRV, IN, &place)),
+            REFUSED,
+        ),
+        (
+            "text that isn't strings",
+            host().service_with("plug", DEVICE, TYPE, 1, &[9, b'a']),
+            FORMERR,
+        ),
+        (
+            "too much text",
+            host().service_with("plug", DEVICE, TYPE, 1, &[0; TEXT_MAX + 1]),
+            REFUSED,
+        ),
+        (
+            "a record of no use",
+            host().with(record("plug", 13, IN, &[0, 0])),
+            REFUSED,
+        ),
+    ];
+    for (what, update, expected) in cases {
+        let mut registry = Registry::default();
+        let answer = registry.update(&update.signed(&own), Instant::now(), on_network);
+        assert_eq!(code(answer), expected, "{what}");
+        assert_eq!(registry.ends(), None, "{what}");
+    }
+}
+
+#[test]
+fn what_is_kept_and_for_how_long_is_bounded() {
+    let (mut registry, now, own) = (Registry::default(), Instant::now(), key());
+    // A lease of a second is granted thirty, and one of years 27 hours.
+    for (asked, granted) in [
+        ((1, 1), (30, 30)),
+        ((u32::MAX, u32::MAX), (97_200, 680_400)),
+    ] {
+        let update = plug(&own).leased(asked.0, asked.1).signed(&own);
+        let answer = registry.update(&update, now, on_network).unwrap();
+        let (secs, key_secs): (u32, u32) = granted;
+        let lease = [secs.to_be_bytes(), key_secs.to_be_bytes()].concat();
+        assert!(answer.ends_with(&lease), "{answer:?}");
+        assert_eq!(
+            registry.ends(),
+            Some(now + Duration::from_secs(secs.into()))
+        );
+    }
+    // One host's services, over several updates.
+    let mut kept = 1;
+    let refused = loop {
+        let instance = format!("{kept:X}-1._matter._tcp");
+        let update = Update::of("plug", &own, address(1)).service("plug", &instance, TYPE, 1);
+        match code(registry.update(&update.signed(&own), now, on_network)) {
+            OK => kept += 1,
+            code => break code,
+        }
+    };
+    assert_eq!((refused, kept), (SERVFAIL, SERVICES_MAX));
+    // Hosts, each with a key of its own.
+    for number in 1..=HOSTS_MAX {
+        let own = key();
+        let update = Update::of(&format!("host{number}"), &own, address(1)).leased(60, 60);
+        let expected = if number < HOSTS_MAX { OK } else { SERVFAIL };
+        let answer = registry.update(&update.signed(&own), now, on_network);
+        assert_eq!(code(answer), expected, "{number}");
+    }
+    // Those already here are heard still, and room comes back with time.
+    assert_eq!(
+        code(registry.update(&plug(&own).signed(&own), now, on_network)),
+        OK
+    );
+    let later = now + Duration::from_secs(61);
+    let update = Update::of("late", &own, address(1));
+    assert_eq!(
+        code(registry.update(&update.signed(&own), later, on_network)),
+        OK
+    );
+}
+
+#[test]
+fn what_isnt_an_update_is_not_answered() {
+    let (mut registry, now, own) = (Registry::default(), Instant::now(), key());
+    let mut message = plug(&own).signed(&own);
+    for flags in [0, 0x80 | 5 << 3] {
+        message[2] = flags;
+        assert_eq!(registry.update(&message, now, on_network), None);
+    }
+    assert_eq!(registry.update(&[], now, on_network), None);
+}
