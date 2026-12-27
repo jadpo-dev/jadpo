@@ -109,6 +109,12 @@ tokio = { workspace = true, features = ["net"] }
 matter-cert.workspace = true
 base64ct.workspace = true
 
+# The pseudo-terminal that OpenThread's simulated radio is behind, and the
+# frames of the helper that opens it.
+[target.'cfg(unix)'.dev-dependencies]
+jadpo-thread.workspace = true
+rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
+
 [lints]
 workspace = true
 

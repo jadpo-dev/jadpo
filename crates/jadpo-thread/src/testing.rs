@@ -39,8 +39,9 @@ pub struct Service {
 
 /// Runs a device with the radio at `device` on the network `dataset` holds,
 /// carrying what the program at `port` of this machine says and is told,
-/// until it fails: why. It registers each of `services` as it comes, and
-/// tells `say` once each is registered, and where the device registered.
+/// until it fails: why. It forms the network where there is none, tells
+/// `say` once it is on it, registers each of `services` as it comes, and tells
+/// `say` once each is registered, and where.
 pub fn run(
     device: &Path,
     dataset: &[u8],
@@ -63,6 +64,8 @@ async fn on(
     services: &async_channel::Receiver<Service>,
     say: &impl Fn(String),
 ) -> Result<std::convert::Infallible, String> {
+    use openthread::DeviceRole::{Child, Leader, Router};
+
     let said = |error| format!("{error:?}");
     let (line, _) = crate::probe::opened(device)
         .await
@@ -128,6 +131,10 @@ async fn on(
         }
     };
     let registering = async {
+        while !matches!(thread.device_role(), Child | Router | Leader) {
+            Timer::after(Duration::from_millis(100)).await;
+        }
+        say("attached".to_string());
         loop {
             let service = services.recv().await;
             let Ok(service) = service else {

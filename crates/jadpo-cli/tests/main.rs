@@ -17,6 +17,16 @@ mod syntax_examples;
 #[path = "../../jadpo-matter/tests/border_router/server.rs"]
 mod border_router_server;
 
+// OpenThread's simulated radio, for `matter_bluetooth`.
+#[cfg(all(unix, feature = "radio"))]
+#[allow(dead_code)]
+#[path = "../../jadpo-thread/tests/line.rs"]
+mod line;
+#[cfg(all(unix, feature = "radio"))]
+#[allow(dead_code)]
+#[path = "../../jadpo-thread/tests/simulated.rs"]
+mod simulated;
+
 mod accept_language;
 mod acceptances;
 mod across;

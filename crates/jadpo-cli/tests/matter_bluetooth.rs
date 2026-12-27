@@ -466,9 +466,9 @@ fn a_device_that_needs_wifi_fails_no_network_without_it() {
 
 /// The same with a radio of the app's own (chunk MT13): the device joins
 /// the network `jadpo dev` runs and registers with it, which is the only
-/// place it is found, and it is commanded, reports and is removed through
-/// the radio.
-#[cfg(feature = "radio")]
+/// place it is found, and what ends its pairing and its removal go through the
+/// radio. Its commands and reports are jadpo-host-native's `tests/radio.rs`.
+#[cfg(all(unix, feature = "radio"))]
 #[test]
 #[ignore = "needs Linux with BlueZ and two Bluetooth controllers, as hci_vhci makes"]
 fn a_thread_device_joins_the_apps_own_network_and_is_reached_through_its_radio() {
@@ -535,7 +535,7 @@ fn a_thread_device_joins_the_apps_own_network_and_is_reached_through_its_radio()
 
 /// jadpo-thread's example that is a virtual device's radio, built if it
 /// isn't.
-#[cfg(feature = "radio")]
+#[cfg(all(unix, feature = "radio"))]
 fn thread_device() -> PathBuf {
     let built = Command::new(env!("CARGO"))
         .args(["build", "--locked", "-p", "jadpo-thread"])

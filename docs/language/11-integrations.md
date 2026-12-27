@@ -13289,8 +13289,9 @@ there, and Jadpo leaves them to: it finds them as the hub publishes them,
 over IP, as [through a border
 router](#through-a-border-router-on-your-network). Jadpo takes the place
 within seconds of the network having no other. A restarted app hears from
-the network's devices once they register afresh, seconds after a stop it
-was told of, and up to a few minutes after one it wasn't.
+the network's devices once they register afresh, which takes some tens of
+seconds, and after a crash can take a few minutes where the network has
+other routers.
 
 #### Radios Jadpo works with
 

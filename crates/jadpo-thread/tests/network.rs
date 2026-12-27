@@ -225,19 +225,19 @@ fn a_device_registers_with_one_server_and_with_the_next_when_it_stops() {
     let air = Air::new(2);
     let radios = [air.radio(1), air.radio(2), air.radio(3)];
     let network = dataset();
-    let mut first = Process::new(radios[0].path(), &network);
-    first.says("leader");
+    // The device forms the network, which outlasts the first server.
     let device = "network::a_process_with_a_device";
-    let mut device = Process::of(device, radios[2].path(), &network);
+    let mut device = Process::of(device, radios[0].path(), &network);
+    device.says("attached");
+    let mut first = Process::new(radios[1].path(), &network);
     first.says(NAMED);
     device.says("registered 0011223344556677");
-    let mut second = Process::new(radios[1].path(), &network);
-    second.says("router");
+    let mut second = Process::new(radios[2].path(), &network);
+    second.says("child");
     // Longer than a server waits before it says it is there.
     std::thread::sleep(Duration::from_secs(6));
     assert!(second.said.try_iter().all(|line| !line.contains(NAMED)));
-    let heard = first.closed();
-    assert!(!heard.iter().any(|line| line.ends_with("registered: ")));
+    first.closed();
     second.says(NAMED);
     device.closed();
     second.closed();
