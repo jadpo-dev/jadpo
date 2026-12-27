@@ -205,6 +205,51 @@ fn a_decline_lets_a_password_go_out() {
     assert!(problems[0].contains("decline.unused"), "{problems:?}");
 }
 
+/// A device's pairing code goes no further than `pair`: no `decline` line
+/// answers it (decided 2026-12-27).
+#[test]
+fn a_matter_setup_code_goes_out_on_no_operation() {
+    const REFUSED: &str = "domains/accounts/actions/bind.jadpo type.setup_code_sent_to_provider: `directory.binds.create` sends a `Matter.SetupCode` to a provider";
+    assert_eq!(sending("    code: Matter.SetupCode\n"), [REFUSED]);
+    assert_eq!(sending("    codes: List<Matter.SetupCode>\n"), [REFUSED]);
+    let both = sending("    password: Password\n    code: Matter.SetupCode\n");
+    assert_eq!(both.len(), 2, "{both:?}");
+    // Handed to a package's own action, which sends it.
+    let mut files = package(
+        "    code: Matter.SetupCode\n",
+        "post",
+        "/v1/binds",
+        &[("actions/bind.jadpo", PACKAGE_ACTION)],
+    );
+    files.extend(vec![
+        ("app.jadpo".to_string(), APP.to_string()),
+        ("config.jadpo".to_string(), CONFIG.to_string()),
+        (
+            "domains/accounts/actions/bind.jadpo".to_string(),
+            CALLS_ACTION.replace("{above}", ""),
+        ),
+    ]);
+    assert_eq!(
+        found(files),
+        [
+            "domains/accounts/actions/bind.jadpo type.setup_code_sent_to_provider: `directory.bind` sends a `Matter.SetupCode` to a provider"
+        ]
+    );
+    let mut files = package("    code: Matter.SetupCode\n", "post", "/v1/binds", &[]);
+    files.extend(app(
+        CALLS,
+        "decline type.setup_code_sent_to_provider: \"The installer asks for it\"\n",
+    ));
+    let declined = found(files);
+    assert!(declined.contains(&REFUSED.to_string()), "{declined:?}");
+    assert!(
+        declined
+            .iter()
+            .any(|problem| problem.contains("decline.not_declinable")),
+        "{declined:?}"
+    );
+}
+
 /// A call nested in a value is still in its action: a `decline` line
 /// can't stand inside a body, so the action's answers it.
 #[test]

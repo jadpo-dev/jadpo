@@ -12471,7 +12471,9 @@ action add_device(pairing: DevicePairing) -> Matter.PairingId {
   or an app shows, or the text of its QR code, which starts `MT:`. It is
   a [secret value](19-standard-library.md#secret-values), so it arrives
   in a request's body, as `DevicePairing`'s field does, and goes no
-  further than the call: it is never stored, logged or put in an event.
+  further than the call: it is never stored, logged, put in an event or
+  sent to a provider
+  ([`type.setup_code_sent_to_provider`](../errors/type.setup_code_sent_to_provider.md)).
 - **Who may pair.** The fabric's devices are none of your records, so an
   action that calls `home.devices` always needs a line under `actions:`,
   its own or that of an action that calls it
