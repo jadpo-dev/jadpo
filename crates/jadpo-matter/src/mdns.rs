@@ -26,6 +26,8 @@ use rs_matter::transport::network::Address;
 #[cfg(not(target_os = "macos"))]
 use rs_matter::transport::network::NetworkSend;
 
+use crate::controller::embassy;
+
 /// The names of interfaces a container engine or VPN makes, which Jadpo
 /// leaves out unless `interface:` names one.
 const MADE: [&str; 27] = [
@@ -459,11 +461,6 @@ async fn answer<S: rs_matter::transport::network::NetworkSend, C: Crypto>(
             crypto,
         )
         .await
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn embassy(duration: std::time::Duration) -> embassy_time::Duration {
-    embassy_time::Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]

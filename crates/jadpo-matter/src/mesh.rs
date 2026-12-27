@@ -17,6 +17,8 @@ use rs_matter::transport::TransportHost;
 use rs_matter::transport::network::mdns::{DottedName, MdnsRemoteService, MdnsTxt};
 use rs_matter::transport::network::{Address, NetworkReceive, NetworkSend};
 
+use crate::controller::embassy;
+
 /// A Thread network a radio of Jadpo's own is on. None of it waits: the
 /// radio may be lost at any time, and its messages with it.
 pub trait Mesh: Send + Sync {
@@ -95,7 +97,7 @@ impl Carrier {
         let transport = node.transport();
         let mut since: Option<Instant> = None;
         loop {
-            embassy_time::Timer::after(crate::mdns::embassy(EVERY)).await;
+            embassy_time::Timer::after(embassy(EVERY)).await;
             if transport.mdns_browse_in_flight() {
                 for found in mesh.registered().iter().filter(|one| one.commissionable) {
                     found.deposit(|service| transport.try_deposit_mdns_browse(&service));

@@ -2717,7 +2717,7 @@ fn step_secs(ends: std::time::Instant) -> u64 {
         .min(STEP_SECS)
 }
 
-fn embassy(duration: StdDuration) -> Duration {
+pub(crate) fn embassy(duration: StdDuration) -> Duration {
     Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
 }
 
