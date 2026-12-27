@@ -6,7 +6,7 @@ use std::path::Path;
 
 use async_io::block_on;
 use jadpo_thread::Refusal;
-use jadpo_thread::probe::{Found, opened};
+use jadpo_thread::probe::{Found, look, opened};
 
 use crate::line::{Line, Radio};
 
@@ -130,8 +130,25 @@ fn a_device_that_says_nothing_or_nonsense_is_refused() {
 fn a_device_that_isnt_there_or_isnt_a_serial_device_is_refused() {
     let missing = Path::new("/dev/jadpo-no-such-radio");
     assert_eq!(asked(missing), Err(Refusal::Missing));
-    let refused = asked(Path::new("/dev/null")).unwrap_err();
-    assert!(matches!(refused, Refusal::Unopened(_)), "{refused:?}");
+    let folder = std::env::temp_dir();
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    for other in [Path::new("/dev/null"), &folder, &file] {
+        assert_eq!(asked(other), Err(Refusal::NotSerial), "{other:?}");
+    }
+    // As a server that isn't using the radio looks, without opening it.
+    assert_eq!(look(missing), Err(Refusal::Missing));
+    assert_eq!(look(&file), Err(Refusal::NotSerial));
+    let radio = firmware([4, 3], &RADIO);
+    assert_eq!(look(&radio.path), Ok(()));
+    let (_port, _) = block_on(opened(&radio.path)).unwrap();
+    assert_eq!(look(&radio.path), Ok(()), "one in use is there");
+    if !rustix::process::geteuid().is_root() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let none = std::fs::Permissions::from_mode(0o000);
+        std::fs::set_permissions(&radio.path, none).unwrap();
+        assert_eq!(look(&radio.path), Err(Refusal::Forbidden));
+        assert_eq!(asked(&radio.path), Err(Refusal::Forbidden));
+    }
 }
 
 /// A radio unplugged while it is asked.

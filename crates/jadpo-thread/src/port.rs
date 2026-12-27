@@ -56,6 +56,10 @@ impl Port {
             .write(true)
             .custom_flags(flags.bits().cast_signed())
             .open(path)?;
+        // Before any of it is changed: another kind of device is not ours.
+        if !rustix::termios::isatty(&file) {
+            return Err(rustix::io::Errno::NOTTY.into());
+        }
         // Held, before anything of the line's is changed, in both ways
         // other programs that use a serial device look for: a lock on it,
         // which some take as they open one, and the terminal's own mark,
