@@ -7522,15 +7522,15 @@ it would check strangers' signatures with the Mbed TLS OpenThread carries.
 `advert` says in the network data that the server is here, unless another
 is there, and takes it back as the app stops. The crate has no call for that
 either, so `advert.rs` makes four of `openthread-sys`'s through
-`OpenThread::with_instance`. It and `border/tun.rs`, below, are the
-workspace's only files with `unsafe`, which the crate's own `[lints]`
+`OpenThread::with_instance`. It, and `given.rs` and `border/tun.rs`, below,
+are the workspace's only files with `unsafe`, which the crate's own `[lints]`
 denies elsewhere.
 
-`border` is the network interface Jadpo routes its Thread network through as
-the border router (`border_router: true`, `MatterThread::border_router`), on
-Linux alone; it needs no OpenThread, so the workspace's lint and tests build
-it. `border::open` reads the process's effective capabilities and opens
-`/dev/net/tun`, giving every `Missing` thing at once, each with what was
+`border` is Jadpo as its Thread network's border router (`border_router:
+true`, `MatterThread::border_router`), on Linux alone; it needs no
+OpenThread, so the workspace's lint and tests build it. First its own
+network interface. `border::open` reads the process's effective capabilities
+and opens `/dev/net/tun`, giving every `Missing` thing at once, each with what was
 found and its fix. `border/tun.rs` then makes the interface with the one
 `ioctl` Linux has for that (`TUNSETIFF`), and `border/netlink.rs` sets its
 MTU to 1,280, turns off the address the kernel would give it, and brings it
@@ -7538,14 +7538,58 @@ up. `host-native`'s `matter::border_router` opens it as a deployable starts,
 after the fabric's settings are read, and the `MatterFabric` keeps it until
 the process ends; nothing makes it persist, so the kernel removes it as its
 descriptor closes, a killed process's too, and it is closed in the programs
-the server starts. `jadpo dev` never calls it. Nothing reads or writes the
-descriptor yet. `stack` leaves that interface's addresses out of the
-machine's own networks, by its number, or `Prefixes` would refuse the
-network's own prefix; and `jadpo-matter`'s mDNS leaves out every interface
-named `jadpo`. `jadpo build` asks
+the server starts. Those programs don't get the server's permissions either:
+`border::keep_permissions` clears the ambient capabilities, which Linux keeps
+for each thread and hands to the threads it starts, so `deployable::start`
+calls it first, while the server has one thread. `jadpo dev` never opens an
+interface. Nothing reads or writes the descriptor yet. `stack` leaves that
+interface's addresses out of the machine's own networks, by its number, or
+`Prefixes` would refuse the network's own prefix; and `jadpo-matter`'s mDNS
+leaves out every interface named `jadpo`. `jadpo build` asks
 `jadpo_check::deployables::border_router_refused` before it fetches or
 compiles anything. The network record's `border_router true` line, under the
 connection, is compared for `NetworkChange.border_router`.
+
+Then what is announced on the home's network. `BorderRouter::start` runs a
+thread (`border/run.rs`), which the radio's thread tells what network there
+is through a `Side`: Jadpo's own to announce, another border router's, or
+none. It wakes for a message, a change of network or something due, and
+every two seconds looks at the machine's interfaces.
+
+- `nd` reads router solicitations and advertisements (RFC 4861) and writes
+  Jadpo's, with RFC 4191's routes. `read` takes one only with a hop limit of
+  255, from a link-local address, at most 2,048 bytes, and keeps eight
+  ranges of it. `advertisement` has no argument for a router lifetime, so
+  Jadpo's is always 0.
+- `announce` decides: an `Announcer` is one link's, with no socket and no
+  clock of its own, so its tests run hours in no time and the fuzz target
+  `router` runs it over anything. It asks what routers there are three
+  times, four seconds apart, before it says anything; gives a range only
+  when none it heard works; says what changed three times, 16 seconds
+  apart, and all of it every 154 to 206 seconds; and speaks at most once in
+  three seconds. It keeps 16 routers. `Ranges::of` derives both ranges from
+  the extended PAN ID.
+- `links` chooses the interface, from `getifaddrs` and the kernel's lists of
+  routes.
+- The socket is a raw ICMPv6 one, bound to the machine's link-local address
+  there. It reads at most 32 messages before it pauses for 50 ms. `nix`
+  gives the hop limit a message came with, which rustix has no safe call
+  for.
+- `netlink` gives Jadpo's own interface one address in the Thread network's
+  range, a `/128` with no route beside it, and the home's interface one in
+  the range Jadpo gives, with that range's own lifetimes: Linux doesn't
+  hear its own advertisements, so without it the machine couldn't answer.
+  The kernel answers neighbour discovery for both.
+
+`given` puts the Thread network's range in its network data, which devices
+make their addresses from, unless another border router's is there; the
+crate has no call for that, so it makes three of `openthread-sys`'s, as
+`advert` does. It needs OpenThread's `border-router` and not
+`border-routing`: OpenThread announces nothing and reads nothing of the
+home's. `BorderRouter::doing` is what `jadpo thread` shows, as
+`radio.border_router`, and each change comes to the log as the radio's own
+do. As a server stops it calls `MatterFabric::stop_routing` before it
+drains, so what was announced is taken back while the radio still runs.
 
 `Mesh` is what the rest of Jadpo holds of the network: two bounded queues of
 datagrams, what is registered now, and whether an address is reached through

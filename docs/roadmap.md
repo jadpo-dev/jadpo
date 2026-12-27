@@ -81,7 +81,7 @@ own Thread radio is OpenThread, embedded through esp-rs/openthread over
 Spinel. Neither the C++ SDK nor ot-br-posix is used. The stages are taken
 in order: devices on the network (to MT7), Bluetooth and Thread
 datasets (MT8 to MT11), a radio of Jadpo's own, and Jadpo
-as a border router (MT17 to MT20). Each
+as a border router (MT18 to MT20). Each
 chunk turns the fragments of the topics it builds into checked examples,
 and designs each CLI screen it builds with the design skills first.
 Stage one covers the devices most homes have: lights, plug sockets with
@@ -110,15 +110,7 @@ radios.
   Done when the device pairs onto the network `wifi:` names and answers a
   command, and the failure without the profile names it.
   Rows: area 11, "Pairing a new Matter device over Bluetooth".
-- [ ] **MT17 Router advertisements on the infrastructure link** `opus ·
-  xhigh`: area 11, "Jadpo as a border router". Announcing
-  routes to the Thread network and an address range when none exists,
-  neighbour discovery, and sharing one network with other border routers.
-  Done when another host in a Linux network namespace takes Jadpo's route
-  and reaches the Thread network's prefix, and two Jadpo border routers on
-  one network settle on one prefix.
-  Rows: area 11, "Jadpo as a Thread border router".
-- [ ] **MT18 The advertising proxy** `opus · xhigh` after MT17: area 11,
+- [ ] **MT18 The advertising proxy** `opus · xhigh`: area 11,
   "Jadpo as a border router". Each Thread device's registration published
   on the infrastructure link's mDNS, updated and withdrawn. Done when a
   host on the link finds a Thread device's Matter service and loses it

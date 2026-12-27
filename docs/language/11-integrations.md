@@ -13325,7 +13325,7 @@ own network, so phones, other controllers and the rest of your network
 reach its devices:
 
 - it announces a route to the Thread network on your network, and an
-  address range for it when no other border router has given one;
+  address range for your network when no router there gives it one;
 - it publishes each Thread device on your network's mDNS, as the devices
   register themselves;
 - it forwards packets between the two, and translates a Thread device's
@@ -13418,9 +13418,74 @@ addresses and routes, when the app stops, and as surely when it crashes or
 is killed. `jadpo dev`, which runs as you, is never a border router: it
 uses the radio, brings up no interface and needs none of this.
 
+#### What it announces on your network
+
+Once the radio is on its network, Jadpo gives the Thread network an address
+range and announces two things on yours, as routers do (IPv6 router
+advertisements):
+
+- **A route** to the Thread network's range, of low preference: a machine
+  that hears of the same range from another border router uses that one
+  first.
+- **An address range** for your own network, only when no router there gives
+  it one, since a machine with no such address can't be answered. When a
+  router starts to give one, Jadpo takes its own back. Of two border
+  routers that each gave one, the lower stays, so every border router
+  settles on the same.
+
+It never announces itself as a way to the internet, so no machine sends its
+other traffic to Jadpo. If your router has IPv6 turned off, the machines on
+your network get addresses in Jadpo's range (`fd…`, which are private to
+your home) and use them to reach Thread devices and each other. They reach
+the internet over IPv4 as before. A hub that is a border router does the
+same.
+
+Everything announced lasts 30 minutes and is announced again every three.
+When the app stops, Jadpo takes it back at once: the route goes, and
+machines stop using the range for anything new. When it crashes or is
+killed, it runs out by itself within 30 minutes. A radio that is lost
+changes nothing for a minute, so one plugged in again isn't noticed.
+
+Both ranges are worked out from the Thread network's extended PAN ID, so
+they are the same after each restart, and nothing keeps them. That ID is no
+secret: every border router publishes it.
+
+**Which network.** The one on the interface that `interface:` names. With
+none named it is the only network the machine is on, or of several the one
+its default route goes by, leaving out those that container engines and
+VPNs make. With several and no default route Jadpo announces nothing, and
+says to name one. It stays on that network while it is there. When it goes
+down, Jadpo waits ten seconds for it before it takes another, and when the
+machine's address there changes, it announces again from the new one.
+
+**What the machine needs.** Jadpo changes no setting of the machine's. It
+listens for what other routers announce by itself, whatever `accept_ra` is.
+Where your router gives the address range, the machine needs an address in
+it to answer others. Linux takes one with `accept_ra` at 1, or at 2 when the
+machine forwards packets, as some container engines have it do. In a range
+of Jadpo's own, Jadpo gives it one. Other Linux machines take the route when
+they are set to, as [above](#through-a-border-router-on-your-network).
+
+When another program on the machine, such as `radvd`, already makes it your
+network's router, Jadpo announces nothing, since what it says would undo
+what that program says. `jadpo thread` and the log then say to have that
+program announce the route.
+
 Beside other border routers on the same Thread network, as when Jadpo's
-radio joined the network your hubs run, each announces its routes and
-Thread chooses among them.
+radio joined the network your hubs run, the network has one address range.
+Where a hub gives it, Jadpo leaves both the range and the route to the hub.
+Jadpo on two machines gives one Thread network the same range, and each
+announces a route to it.
+
+The log says what is announced and where
+(`matter.border_router_announced`, with its `interface`, `route` and
+`range`), and why it is nothing (`matter.border_router_unannounced`).
+`jadpo thread` shows the same.
+
+A service manager gives a server that isn't root its permissions in a way
+that every program it starts has them too. Jadpo stops that as it starts,
+before anything else, so none of them can change your network. A server that is root in a container has its permissions by
+being root, and so do the programs it starts there.
 
 ### Both at once
 
@@ -13448,11 +13513,10 @@ more than Rust ([What it compiles
 with](14-tooling.md#what-it-compiles-with)). A released `jadpo` for Linux
 or macOS has it, for `jadpo dev`.
 
-As a border router Jadpo so far brings up its interface, closed: it has no
-address and no route, and nothing passes through it. Announcing routes,
-publishing the Thread devices, forwarding and NAT64 aren't built yet, nor
-does `jadpo thread` say yet that Jadpo is one: it will give its role as
-`router · border router`.
+As a border router Jadpo so far announces the Thread network, and answers
+at one address of its own there. It passes nothing on yet: publishing the
+Thread devices, forwarding and NAT64 aren't built, so another machine
+doesn't reach the devices themselves through it.
 
 ## How the Matter controller works
 <!-- topic: how-the-matter-controller-works -->
@@ -14231,7 +14295,7 @@ package's name, as its types are.
 | Matter device reports | Built: a Matter connection in `receiving:`, its events and its keys checked (`receiving.invalid`); one subscription for each device covering the clusters `receiving:` lists, its descriptor and its basic information, `min_interval:`, held to, `max_interval:` and the device's own choice; values the specification doesn't allow left out; each change emitted as its cluster's `Changed` event in the transaction that keeps the state, its id from the device's data version; a subscription opened again with a new session, after a wait that doubles to a minute; reachability with `Matter.ReachabilityChanged`, `Matter.DeviceChanged`, and `Matter.DeviceRemoved` for a device that left by itself; and a simulated device's reports on `jadpo dev` ([What devices report](#what-devices-report), [Subscriptions](#subscriptions)). |
 | Thread through a border router on the network | Built: `thread: { dataset: }` and `Matter.ThreadDataset` settings, pasted and checked, made with `--generate`, or read from a border router with `jadpo thread dataset fetch`, against OpenThread's own border router over a simulated radio; and a Thread device out of its box paired with them, against the test rig's virtual device ([Through a border router on your network](#through-a-border-router-on-your-network)). |
 | A Thread radio of Jadpo's own | Built: `thread: { radio: }`, on Linux and macOS: OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset as a router, the firmware check, a radio lost and found again, and `jadpo thread`; devices registering with Jadpo, a Thread device paired out of its box onto that network, and its commands and reports through the radio; and a device found both ways reached through the radio, and over IP while that can't; all against OpenThread's simulated radio ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
-| Jadpo as a Thread border router | Partly built: `border_router: true` and its checks, and `NetworkChange.border_router`; a build for another system than Linux refused, and the permissions listed by `jadpo build` and checked as the deployable starts, each one missing named with its fix; and its network interface, closed, gone when the process is ([Jadpo as a border router](#jadpo-as-a-border-router)). Not built yet: announcing routes to the Thread network, publishing its devices on mDNS, forwarding and NAT64. |
+| Jadpo as a Thread border router | Partly built: `border_router: true` and its checks, and `NetworkChange.border_router`; a build for another system than Linux refused, and the permissions listed by `jadpo build` and checked as the deployable starts, each one missing named with its fix; its network interface, gone when the process is; the Thread network's address range, a route to it announced on the home's network, and a range for that one when no router gives it one, settled with other border routers and taken back as the app stops; and `jadpo thread` and the log saying so ([Jadpo as a border router](#jadpo-as-a-border-router)). Not built yet: publishing the Thread network's devices on mDNS, forwarding and NAT64. |
 | Importers other than OpenAPI | Not built yet. |
 | Choosing a provider when deploying | Not built yet. |
 | Erasure at providers | Built: the package's and the connection's `erasure:` are read and checked, a connection that can't erase what it receives needs an `ErasureNotPossible` acceptance, and a generated subscriber calls each provider after the commit ([Erasure at providers](15-personal-data.md#erasure-at-providers)). |
