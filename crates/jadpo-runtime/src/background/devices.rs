@@ -27,7 +27,7 @@ use serde_json::{Value as Json, json};
 
 use crate::fabric::{
     Asked, Controller, Description, Fabric, Happening, Next, Pairing, Removed, Report,
-    ReportEndpoint, Request,
+    ReportEndpoint, Request, Shared,
 };
 use crate::holding::{About, Duty};
 use crate::outbox::{Delivery, Sealed};
@@ -1728,6 +1728,55 @@ impl<'p> Work<'p> {
         }
     }
 
+    /// Opens the pairing window of the device `found` lists for `minutes`,
+    /// and the line that answers its operator: its code, given nowhere
+    /// else, or why there is none.
+    async fn shared(&self, held: &Held<'_>, found: &Json, minutes: u16) -> String {
+        let refused = |code: &str| json!({ "refused": code, "device": found }).to_string();
+        let Some(device) = found["device_id"]
+            .as_str()
+            .and_then(crate::http::magic_links::parse_uuid)
+        else {
+            return refused("device_unknown");
+        };
+        let ctx = self.ctx();
+        let paired = match super::commands::find(&ctx, held, &device).await {
+            Ok(Some(paired)) => paired,
+            // One still pairing, or being removed.
+            Ok(None) => return refused("not_paired"),
+            Err(error) => {
+                return json!({
+                    "refused": "store",
+                    "message": crate::deployable::store_error(&error),
+                })
+                .to_string();
+            }
+        };
+        if paired.simulated {
+            return refused("simulated");
+        }
+        let id = |name: &str| {
+            paired
+                .record
+                .get(name)
+                .and_then(Json::as_u64)
+                .and_then(|id| u16::try_from(id).ok())
+                .unwrap_or_default()
+        };
+        let ids = (id("vendor_id"), id("product_id"));
+        let seconds = minutes.saturating_mul(60);
+        match held.controller.share(paired.node, ids, seconds).await {
+            Shared::Opened(code) => share_line(found, minutes, &code),
+            Shared::WindowOpen => refused("window_open"),
+            Shared::Busy => refused("device_busy"),
+            Shared::Refused(status) => {
+                json!({ "refused": "device_refused", "device": found, "status": status })
+                    .to_string()
+            }
+            Shared::Unreachable => refused("share_unreachable"),
+        }
+    }
+
     async fn asked(&self, request: Request) {
         let Some(held) = self.held() else {
             let _ = (request.say)(
@@ -1836,6 +1885,19 @@ impl<'p> Work<'p> {
                 };
                 let _ = (request.say)(answer.to_string());
             }
+            Asked::Share {
+                ref device,
+                minutes,
+            } => {
+                let devices = every(self.host(), &held).await;
+                let answer = match named(&devices, device) {
+                    Named::One(found) => self.shared(&held, found, minutes).await,
+                    Named::None => json!({ "refused": "device_unknown" }).to_string(),
+                    Named::Several => json!({ "refused": "device_ambiguous" }).to_string(),
+                };
+                // `say` wipes the line once it is sent.
+                let _ = (request.say)(answer);
+            }
             Asked::Log {
                 since,
                 ref device,
@@ -1902,6 +1964,33 @@ impl<'p> Work<'p> {
             }
         }
     }
+}
+
+/// What `jadpo matter share` is answered of device `device` once its window
+/// is open for `minutes`, the one line that holds its `code`. The codes are
+/// written into it in one go, digits and Base-38, which JSON takes as they
+/// are, so no copy of them is left behind.
+fn share_line(device: &Json, minutes: u16, code: &crate::fabric::SharingCode) -> String {
+    let device = device.to_string();
+    let parts = [
+        "{\"shared\":{\"device\":",
+        &device,
+        ",\"code\":\"",
+        &code.manual,
+        "\",\"qr_code\":\"",
+        &code.qr,
+        "\",\"window_minutes\":",
+        &minutes.to_string(),
+        ",\"replaced\":",
+        if code.replaced { "true" } else { "false" },
+        "}}",
+    ];
+    // Room for the whole of it at once, as it isn't copied as it grows.
+    let mut line = String::with_capacity(parts.iter().map(|part| part.len()).sum());
+    for part in parts {
+        line.push_str(part);
+    }
+    line
 }
 
 /// The most entries `jadpo matter log` lists: one more is read, to say

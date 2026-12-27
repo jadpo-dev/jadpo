@@ -7,6 +7,8 @@
 //! times what a bridge with every endpoint a record keeps has to say; one
 //! that goes past either is refused whole ([`TooLong`]).
 
+use core::num::NonZeroU8;
+
 use rs_matter::error::Error;
 use rs_matter::im::{AttrResp, CmdResp, IMStatusCode, InvokeResp, ReportDataResp, WriteResp};
 
@@ -70,6 +72,8 @@ fn size(value: &Tlv) -> usize {
 pub(crate) struct Invoked {
     done: bool,
     status: Option<u8>,
+    /// What the cluster itself says of a command that failed.
+    cluster_status: Option<u8>,
     pieces: Taken,
 }
 
@@ -94,6 +98,7 @@ impl Invoked {
                 }
                 Ok(CmdResp::Status(answer)) => {
                     self.status = Some(status_code(answer.status.status));
+                    self.cluster_status = answer.status.cluster_status.map(NonZeroU8::get);
                 }
                 Err(_) => {}
             }
@@ -109,6 +114,12 @@ impl Invoked {
             None if self.done => Answered::Done,
             None => Answered::Lost,
         }
+    }
+
+    /// The cluster's own number for why the command failed, when it gave
+    /// one beside the status.
+    pub(crate) fn cluster_status(&self) -> Option<u8> {
+        self.cluster_status
     }
 }
 

@@ -2722,7 +2722,11 @@ take a pairing code. Each action takes `--json`.
   so it is never committed.
 - `fabric rotate <setting> --root-key <file>` gives the fabric a new
   intermediate key and Jadpo a new certificate, signed by the root key, and
-  writes the setting again.
+  writes the setting again, or with `--stdout` to its output for a pipe
+  ([A new intermediate key](11-integrations.md#a-new-intermediate-key)). It
+  is refused, and the setting left as it was, when the file isn't that
+  fabric's root key, or without `--stdout` when the environment sets the
+  setting, since the app reads that value before `.env.local`'s.
 - `fabric show` gives the fabric's id, vendor ID, the root certificate's
   SHA-256 fingerprint, the next node id and how many devices it holds,
   then whether the server asked holds the fabric or waits as a standby.
@@ -2751,7 +2755,9 @@ take a pairing code. Each action takes `--json`.
   reset; `--yes` answers it, for a script.
 - `share <device>` opens the device's pairing window for 15 minutes,
   `--window` from 3 to 15, and prints the pairing code and its QR code's
-  text.
+  text, the one time either is shown
+  ([Sharing a device, and its access](11-integrations.md#sharing-a-device-and-its-access)).
+  A simulated device can't be shared.
 - `log` lists the command log's entries, newest first, the last day's by
   default: `--since` a while ago or a time in UTC, `--device` one
   device's, `--by` one person's id, `--follow` each entry once it has
@@ -2793,9 +2799,10 @@ $ jadpo matter log --device 4c1e77a0
 ✓ 3 commands  Desk lamp · since 24 h ago
 ```
 
-With `--json`, `devices` lists each device's record as `Matter.Device`
-gives it in JSON, with `reachable`, `last_report_at` and `disowned`,
-whether it says it no longer holds the fabric, and `log` each
+With `--json`, `share` gives the `code`, `qr_code`, `window_minutes` and
+whether it `replaced` an earlier code, `devices` lists each device's record
+as `Matter.Device` gives it in JSON, with `reachable`, `last_report_at` and
+`disowned`, whether it says it no longer holds the fabric, and `log` each
 entry's `id`, `sent_at`, `principal`, `action`, `request_id`, `device_id`,
 `endpoint`, `cluster`, `command`, `fields` and `outcome`, with `more` when
 there are older ones. An action or
@@ -2858,8 +2865,7 @@ A setting that has a value is refused before the code is asked for
 Neither the code nor anything of the dataset is shown, and `--json` gives
 the setting, its variable, the file and the border router's name.
 
-Of `jadpo matter`, `fabric rotate` and `share` aren't built yet, and nor
-is `jadpo thread` on its own; each is `toolchain.not_built_yet`.
+`jadpo thread` on its own isn't built yet (`toolchain.not_built_yet`).
 
 ## Commands for debugging, editors and help
 <!-- topic: commands-for-debugging-editors-and-help -->
@@ -5492,7 +5498,7 @@ Each row says what is built and what is specified but not built yet.
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
 | Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `console` and `incidents`. |
-| `jadpo matter` and `jadpo thread` | Partly built: `matter fabric new`, and `fabric show`, `devices`, `devices show`, `pair` and `remove` with `--forget` and `--yes`, `log` with `--since`, `--device`, `--by` and `--follow`, and `simulate` on `jadpo dev`, asking the running app over its socket, `pair` the code at a hidden prompt that goes nowhere but the socket, in a folder that is the user's alone; and `thread dataset fetch`, with `--border-router`, `--stdout` and `--json`, its code at a hidden prompt too. Not built yet: `fabric rotate` and `share`, and `thread` on its own, which shows the radio and network, each `toolchain.not_built_yet` ([Commands for Matter devices and Thread](#commands-for-matter-devices-and-thread)). |
+| `jadpo matter` and `jadpo thread` | Partly built: `matter fabric new` and `fabric rotate`, and `fabric show`, `devices`, `devices show`, `pair` and `remove` with `--forget` and `--yes`, `log` with `--since`, `--device`, `--by` and `--follow`, `share` with `--window`, and `simulate` on `jadpo dev`, asking the running app over its socket, `pair` the code at a hidden prompt that goes nowhere but the socket, in a folder that is the user's alone; and `thread dataset fetch`, with `--border-router`, `--stdout` and `--json`, its code at a hidden prompt too. Not built yet: `thread` on its own, which shows the radio and network (`toolchain.not_built_yet`) ([Commands for Matter devices and Thread](#commands-for-matter-devices-and-thread)). |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init`, with GitHub's weekly contract run for an app whose contract run sends through a connection, its settings named as repository secrets ([Generated CI](#generated-ci)). GitLab's file has no scheduled contract run. |

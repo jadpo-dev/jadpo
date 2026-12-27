@@ -110,19 +110,8 @@ radios.
   Done when the device pairs onto the network `wifi:` names and answers a
   command, and the failure without the profile names it.
   Rows: area 11, "Pairing a new Matter device over Bluetooth".
-- [ ] **MT11 Sharing a device, and a fabric's new intermediate key**
-  `opus · xhigh`: area 11, "Sharing a device, and its access"; area 14,
-  `jadpo matter share` and `fabric rotate`. Opening a device's pairing
-  window with a new passcode and its verifier, the code and the QR
-  code's text; `fabric rotate`'s new intermediate and operational
-  certificates, the setting written again, and every device still
-  answering. Done when a device Jadpo shares with a second Jadpo app is
-  commanded by both and removing it from one leaves it in the other, and
-  every device answers after `fabric rotate`, natively.
-  Rows: area 11, "Sharing a Matter device"; area 14, "jadpo matter and
-  jadpo thread".
-- [ ] **MT12 OpenThread over a dongle** `opus · xhigh` after MT11: area
-  11, "Through a radio of Jadpo's own" and "Radios Jadpo works with".
+- [ ] **MT12 OpenThread over a dongle** `opus · xhigh`: area 11, "Through a
+  radio of Jadpo's own" and "Radios Jadpo works with".
   OpenThread in the native crate on a host platform layer: Spinel over USB
   serial, its framing, the radio's capabilities and protocol version
   checked, resets and recovery, timers and randomness from the host;

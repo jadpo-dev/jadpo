@@ -2867,6 +2867,7 @@ dependencies = [
  "stats_alloc",
  "webauthn-rs",
  "webauthn-rs-core",
+ "zeroize",
 ]
 
 [[package]]

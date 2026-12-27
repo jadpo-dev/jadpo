@@ -576,7 +576,9 @@ refused by naming the rule it breaks, never by printing the value.
 
 It writes `.env.local` safely: only to an ordinary file, through a
 temporary file only its owner can read, only if the file hasn't changed
-since it was read, and with `.env.local` added to `.gitignore`.
+since it was read, and with `.env.local` added to `.gitignore` first. That
+line covers the temporary file too, so git leaves out one that a command
+cut off half-way left behind.
 
 Nobody needs to type a key, so nobody should see one. `jadpo config set
 field_encryption_key --generate` makes 32 random bytes for a setting of a key

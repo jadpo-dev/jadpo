@@ -18,6 +18,7 @@
 use std::rc::Rc;
 
 use jadpo_std::matter::Standing;
+use zeroize::Zeroizing;
 
 use crate::holding::{Duty, Lanes, tend};
 use crate::program::race::{First, race};
@@ -185,6 +186,39 @@ pub enum Removed {
     Unreachable,
 }
 
+/// The code that pairs a shared device with another app, given to the
+/// operator who asked, wiped once they have it, and kept or logged nowhere.
+pub struct SharingCode {
+    /// Its eleven digits.
+    pub manual: Zeroizing<String>,
+    /// The text its QR code holds.
+    pub qr: Zeroizing<String>,
+    /// Whether it replaced one Jadpo gave before, which opens nothing now.
+    pub replaced: bool,
+}
+
+impl std::fmt::Debug for SharingCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharingCode")
+            .field("replaced", &self.replaced)
+            .finish_non_exhaustive()
+    }
+}
+
+/// How opening a device's pairing window for another app went.
+#[derive(Debug)]
+pub enum Shared {
+    Opened(SharingCode),
+    /// Another app, or the device's own button, has it open.
+    WindowOpen,
+    /// Another app is pairing with it or changing it now.
+    Busy,
+    /// It refused, with this interaction-model status code.
+    Refused(u8),
+    /// It didn't answer.
+    Unreachable,
+}
+
 /// What an operator asks of the fabric through `jadpo matter`.
 #[derive(Debug)]
 pub enum Asked {
@@ -199,6 +233,9 @@ pub enum Asked {
     Device { device: String },
     /// `jadpo matter remove <device>`, `--forget` or not.
     Remove { device: String, forget: bool },
+    /// `jadpo matter share <device>`: open its pairing window for this
+    /// many minutes.
+    Share { device: String, minutes: u16 },
     /// `jadpo matter log`: the entries sent from `since`, in milliseconds
     /// since 1970, newest first, of one device or one principal's.
     Log {
@@ -299,6 +336,18 @@ pub trait Controller {
     /// Takes the device with node id `node_id` off the fabric.
     fn remove(&self, _node_id: i64) -> crate::LocalFuture<'_, Removed> {
         Box::pin(async { Removed::Unreachable })
+    }
+
+    /// Opens the pairing window of the device with node id `node_id`, whose
+    /// vendor and product are `ids`, for `seconds`, with a code made for it
+    /// alone (area 11, "Sharing a device, and its access"; chunk MT11).
+    fn share(
+        &self,
+        _node_id: i64,
+        _ids: (u16, u16),
+        _seconds: u16,
+    ) -> crate::LocalFuture<'_, Shared> {
+        Box::pin(async { Shared::Unreachable })
     }
 
     /// Whether this machine has a route to the device with node id

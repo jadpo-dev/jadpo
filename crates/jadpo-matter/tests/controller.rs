@@ -17,12 +17,12 @@ use std::time::{Duration, Instant};
 
 use jadpo_matter::controller::{Refusal, Step};
 use jadpo_matter::{
-    Bluetooth, Code, Config, Controller, DeviceReport, Discriminator, Happening, PairRequest,
-    Removal, ThreadDataset, TrustStore, Wifi, new_fabric,
+    Bluetooth, Code, Config, Controller, DeviceReport, Discriminator, Fabric, Happening,
+    PairRequest, Removal, ThreadDataset, TrustStore, Wifi, new_fabric,
 };
 use serde_json::Value;
 
-const TEST_VENDOR: u16 = 0xFFF1;
+pub(crate) const TEST_VENDOR: u16 = 0xFFF1;
 
 /// A virtual device, stopped when dropped.
 pub(crate) struct Device {
@@ -119,6 +119,11 @@ impl Device {
                 Err(_) => return None,
             }
         }
+    }
+
+    /// What it said of itself as it started.
+    pub(crate) fn ready(&self, name: &str) -> &Value {
+        &self.ready[name]
     }
 
     /// Where a device started with `--bluetooth rig` is found.
@@ -274,6 +279,21 @@ pub(crate) fn controller_over(
 ) -> Controller {
     let (fabric, _root) =
         new_fabric(TEST_VENDOR, jadpo_matter::controller::now_unix()).expect("a fabric");
+    started(fabric, test_devices, wifi, thread, bluetooth)
+}
+
+/// A controller of `fabric`, which takes test devices.
+pub(crate) fn controller_of(fabric: Fabric, bluetooth: Bluetooth) -> Controller {
+    started(fabric, true, None, None, bluetooth)
+}
+
+fn started(
+    fabric: Fabric,
+    test_devices: bool,
+    wifi: Option<Wifi>,
+    thread: Option<ThreadDataset>,
+    bluetooth: Bluetooth,
+) -> Controller {
     Controller::start(Config {
         fabric,
         label: "Jadpo tests".to_string(),
@@ -324,7 +344,12 @@ pub(crate) fn ended(controller: &Controller, within: Duration) -> (Vec<Step>, Ha
 }
 
 pub(crate) fn paired(controller: &Controller, device: &Device, node_id: u64) -> DeviceReport {
-    assert!(controller.pair(request(node_id, device.code())));
+    paired_by(controller, device.code(), node_id)
+}
+
+/// The device `code` opens, paired as node `node_id`.
+pub(crate) fn paired_by(controller: &Controller, code: Code, node_id: u64) -> DeviceReport {
+    assert!(controller.pair(request(node_id, code)));
     match ended(controller, Duration::from_secs(120)) {
         (
             steps,

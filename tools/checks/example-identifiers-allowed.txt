@@ -844,3 +844,8 @@ matter
 # TLS's own messages, `ClientHello` and `ServerHello`, which the session with
 # a border router sends and reads (area 11, chunk MT10)
 hello
+
+# Ordinary English, what `jadpo matter fabric rotate` says it did: the
+# command's own word, as `removed` is `jadpo matter remove`'s (area 14,
+# chunk MT11)
+rotated

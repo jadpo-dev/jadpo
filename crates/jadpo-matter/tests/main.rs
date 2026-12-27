@@ -13,3 +13,4 @@ mod fabric;
 mod finding;
 mod hostile;
 mod reports;
+mod sharing;

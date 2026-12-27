@@ -6,7 +6,10 @@
 //! `matter-cert`, reads and accepts as one chain, read here byte by byte
 //! from the setting's own layout; the root key goes to its own file,
 //! readable by its owner only and never written over, and is in neither
-//! the setting nor anything printed. Against live PostgreSQL, two `jadpo
+//! the setting nor anything printed. `fabric rotate` (chunk MT11) changes
+//! every key in it and nothing a device knows the fabric by, and refused,
+//! failed or killed at any moment it leaves one whole setting or the
+//! other. Against live PostgreSQL, two `jadpo
 //! dev` servers of one app on one database hold the fabric one at a time:
 //! the second waits as a standby, not ready and serving nothing, and takes
 //! the fabric within ten seconds of the first stopping. `jadpo dev` with
@@ -413,15 +416,52 @@ fn fabric_new_names_a_fabric_setting_and_a_vendor() {
         ),
         (&["matter", "fabric", "renew"][..], "cli.matter_arguments"),
         (&["matter", "pear"][..], "cli.matter_arguments"),
+        (&["matter", "fabric", "rotate"][..], "cli.matter_arguments"),
         (
-            &["matter", "fabric", "rotate"][..],
-            "toolchain.not_built_yet",
+            &["matter", "fabric", "rotate", "home_fabric"][..],
+            "cli.matter_arguments",
+        ),
+        // A fabric keeps its vendor.
+        (
+            &[
+                "matter",
+                "fabric",
+                "rotate",
+                "home_fabric",
+                "--root-key",
+                "r.pem",
+                "--vendor-id",
+                "0x1234",
+            ][..],
+            "cli.matter_arguments",
+        ),
+        // Nothing to rotate.
+        (
+            &[
+                "matter",
+                "fabric",
+                "rotate",
+                "home_fabric",
+                "--root-key",
+                "r.pem",
+            ][..],
+            "cli.matter_arguments",
+        ),
+        (&["matter", "share"][..], "cli.matter_arguments"),
+        (
+            &["matter", "share", "4c1e77a0", "--window", "2"][..],
+            "cli.matter_arguments",
         ),
         (
-            &["matter", "share", "4c1e77a0"][..],
-            "toolchain.not_built_yet",
+            &["matter", "share", "4c1e77a0", "--window", "16"][..],
+            "cli.matter_arguments",
         ),
-        // Nothing running answers `log`.
+        (
+            &["matter", "share", "4c1e77a0", "--window", "ten"][..],
+            "cli.matter_arguments",
+        ),
+        // Nothing running answers `share` or `log`.
+        (&["matter", "share", "4c1e77a0"][..], "matter.unavailable"),
         (&["matter", "log"][..], "matter.unavailable"),
         // A pairing code is typed at a hidden prompt, never piped in.
         (&["matter", "pair"][..], "cli.matter_arguments"),
@@ -444,6 +484,324 @@ fn fabric_new_names_a_fabric_setting_and_a_vendor() {
         shown.stdout,
         shown.stderr
     );
+}
+
+// --- fabric rotate ------------------------------------------------------------
+
+/// `root`'s fabric made with its root key at `keys/root.pem`, and the
+/// setting it was given.
+fn made(root: &Path) -> String {
+    fs::create_dir_all(root.join("keys")).expect("keys");
+    let made = jadpo(
+        root,
+        &[
+            "matter",
+            "fabric",
+            "new",
+            "home_fabric",
+            "--root-key",
+            "keys/root.pem",
+        ],
+        false,
+    );
+    assert_eq!(made.code, 0, "{}{}", made.stdout, made.stderr);
+    local(root, "HOME_FABRIC").expect("a fabric")
+}
+
+const ROTATE: [&str; 6] = [
+    "matter",
+    "fabric",
+    "rotate",
+    "home_fabric",
+    "--root-key",
+    "keys/root.pem",
+];
+
+/// Whether `after` is `before` rotated, as an independent parser reads
+/// both: the same fabric to every device on it, whichever of the two a
+/// server shows, with other keys. `Err` what differs.
+fn rotated(before: &str, after: &str) -> Result<(), String> {
+    let (old, new) = (read(before), read(after));
+    // The version, fabric id, vendor, node id and group key; then the
+    // intermediate's key and Jadpo's own.
+    if old.bytes[..35] != new.bytes[..35] || old.certificates[0] != new.certificates[0] {
+        return Err("a device would know it as another fabric".to_string());
+    }
+    if old.bytes[35..67] == new.bytes[35..67] || old.bytes[67..99] == new.bytes[67..99] {
+        return Err("it kept a key".to_string());
+    }
+    let parsed = |tlv: &Vec<u8>| MatterCertificate::from_tlv(tlv).expect("matter-cert reads it");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    for (device, shown) in [(&old, &new), (&new, &old), (&new, &new)] {
+        let mut roots = TrustedRoots::new();
+        roots.add(TrustAnchor::from_root_cert(&parsed(
+            &device.certificates[0],
+        )));
+        CertificateChain::new(&[
+            parsed(&shown.certificates[2]),
+            parsed(&shown.certificates[1]),
+        ])
+        .validate(&roots, MatterTime::from_unix_secs(now))
+        .map_err(|error| format!("no chain to the root: {error:?}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn fabric_rotate_gives_new_keys_to_the_same_fabric() {
+    let root = project("rotate");
+    let before = made(&root);
+    // Another setting beside it, kept as it was written.
+    let text = fs::read_to_string(root.join(".env.local")).expect("the settings");
+    fs::write(
+        root.join(".env.local"),
+        format!("# mine\nGREETING='hello there'\n{text}"),
+    )
+    .expect("written");
+    let key = fs::read(root.join("keys/root.pem")).expect("the root key");
+    let output = jadpo(&root, &ROTATE, true);
+    assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
+    let after = local(&root, "HOME_FABRIC").expect("the setting");
+    rotated(&before, &after).expect("rotated");
+    let shown = output
+        .stdout
+        .replace("\u{1b}[1m", "")
+        .replace("\u{1b}[0m", "");
+    assert_eq!(
+        shown,
+        format!(
+            "  fabric    {:016X}\n  vendor    0xFFF1, a test vendor ID\n  setting   HOME_FABRIC in .env.local\n  root key  ~/keys/root.pem\n\n▲ alert  The root key is in the project's folder: move it out, so it is never\n  committed\n\n✓ rotated  fabric home_fabric · its devices stay paired\n\n→ jadpo dev  uses the new keys once it is started again\n",
+            read(&before).fabric_id
+        )
+    );
+    let text = fs::read_to_string(root.join(".env.local")).expect("the settings");
+    assert!(
+        text.starts_with("# mine\nGREETING='hello there'\n"),
+        "{text}"
+    );
+    assert_eq!(fs::read(root.join("keys/root.pem")).expect("kept"), key);
+
+    // And again, in JSON, which names no key.
+    let mut again = ROTATE.to_vec();
+    again.push("--json");
+    let output = jadpo(&root, &again, false);
+    assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
+    let latest = local(&root, "HOME_FABRIC").expect("the setting");
+    rotated(&after, &latest).expect("rotated again");
+    rotated(&before, &latest).expect("the devices of the first setting too");
+    let data: serde_json::Value = serde_json::from_str(&output.stdout).expect("JSON");
+    assert_eq!(data["data"]["variable"], "HOME_FABRIC", "{data}");
+    for setting in [&before, &after, &latest] {
+        assert!(
+            !output
+                .stdout
+                .contains(&setting[PREFIX.len()..PREFIX.len() + 40])
+        );
+    }
+}
+
+/// A refusal, or a file that can't be written, leaves the setting byte for
+/// byte as it was, and the app runs as it did.
+#[test]
+fn a_rotation_that_cant_be_done_changes_nothing() {
+    let root = project("rotate-refused");
+    let before = made(&root);
+    let other = project("rotate-other");
+    made(&other);
+    fs::copy(other.join("keys/root.pem"), root.join("keys/other.pem")).expect("another's key");
+    fs::write(root.join("keys/not.pem"), "not a key").expect("not a key");
+    fs::write(root.join("keys/long.pem"), vec![b'-'; 1 << 20]).expect("a long file");
+    let text = fs::read(root.join(".env.local")).expect("the settings");
+    for (file, says) in [
+        ("keys/other.pem", "another fabric's root key"),
+        ("keys/not.pem", "holds no root key"),
+        ("keys/long.pem", "holds no root key"),
+        ("keys", "holds no root key"),
+        ("keys/none.pem", "couldn't be read"),
+    ] {
+        let output = jadpo(
+            &root,
+            &[
+                "matter",
+                "fabric",
+                "rotate",
+                "home_fabric",
+                "--root-key",
+                file,
+            ],
+            false,
+        );
+        assert_eq!(output.code, 2, "{file}: {}", output.stdout);
+        assert!(
+            output.stderr.contains("cli.matter_arguments") && output.stderr.contains(says),
+            "{file}: {}",
+            output.stderr
+        );
+        assert_eq!(
+            fs::read(root.join(".env.local")).expect("the settings"),
+            text,
+            "{file}"
+        );
+    }
+
+    // The environment's value is the one the app reads, so the file isn't
+    // written; into a pipe it is that one that is rotated.
+    let theirs = local(&other, "HOME_FABRIC").expect("the other fabric");
+    let from_environment = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        let env = Environment::empty()
+            .with_var("NO_COLOR", "1")
+            .with_var("HOME_FABRIC", &theirs);
+        run(
+            &args,
+            &env.with_terminals(false, false, false).with_cwd(&root),
+        )
+    };
+    let output = from_environment(&ROTATE);
+    assert!(
+        output.stderr.contains("cli.config_generate_refused"),
+        "{}{}",
+        output.stdout,
+        output.stderr
+    );
+    let mut piped = ROTATE.to_vec();
+    piped[5] = "keys/other.pem";
+    piped.push("--stdout");
+    let output = from_environment(&piped);
+    assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
+    rotated(&theirs, output.stdout.trim_end_matches('\n')).expect("the environment's, rotated");
+    assert_eq!(
+        fs::read(root.join(".env.local")).expect("the settings"),
+        text
+    );
+
+    // A folder nothing can be written in.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |mode| fs::set_permissions(&root, fs::Permissions::from_mode(mode));
+        mode(0o555).expect("read only");
+        // Root writes anywhere.
+        let held = fs::write(root.join("probe"), "").is_err();
+        let output = jadpo(&root, &ROTATE, false);
+        mode(0o755).expect("writable");
+        if held {
+            assert_eq!(output.code, 1, "{}", output.stdout);
+            assert!(
+                output.stderr.contains("configuration.local_write_failed"),
+                "{}",
+                output.stderr
+            );
+            assert_eq!(
+                fs::read(root.join(".env.local")).expect("the settings"),
+                text
+            );
+        }
+    }
+    assert_eq!(
+        local(&root, "HOME_FABRIC").as_deref(),
+        Some(before.as_str())
+    );
+}
+
+#[test]
+fn fabric_rotate_writes_to_a_pipe_only() {
+    let root = project("rotate-stdout");
+    let before = made(&root);
+    let mut args = ROTATE.to_vec();
+    args.push("--stdout");
+    let shown = jadpo(&root, &args, true);
+    assert!(
+        shown.stderr.contains("cli.config_generate_refused"),
+        "{}{}",
+        shown.stdout,
+        shown.stderr
+    );
+    let mut with_json = args.clone();
+    with_json.push("--json");
+    let wrapped = jadpo(&root, &with_json, false);
+    assert!(
+        wrapped.stdout.contains("cli.matter_arguments"),
+        "{}{}",
+        wrapped.stdout,
+        wrapped.stderr
+    );
+    let piped = jadpo(&root, &args, false);
+    assert_eq!(piped.code, 0, "{}{}", piped.stdout, piped.stderr);
+    assert_eq!(piped.stderr, "");
+    rotated(&before, piped.stdout.trim_end_matches('\n')).expect("rotated");
+    // The value it replaces is the reader's to replace.
+    assert_eq!(
+        local(&root, "HOME_FABRIC").as_deref(),
+        Some(before.as_str())
+    );
+}
+
+/// `jadpo matter fabric rotate` killed with no warning, at moments spread
+/// over the whole of a run and as it writes the setting: what it leaves is
+/// always a fabric every device paired before answers, the one it had or
+/// the next, never part of one, and the next run goes on from there. What
+/// was being written holds the fabric's keys, so git never lists it.
+#[cfg(unix)]
+#[test]
+fn a_rotation_killed_at_any_moment_leaves_a_whole_setting() {
+    let root = project("rotate-killed");
+    let first = made(&root);
+    let start = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_jadpo"))
+            .args(ROTATE)
+            .current_dir(&root)
+            .env_remove("HOME_FABRIC")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("jadpo starts")
+    };
+    let began = Instant::now();
+    assert!(start().wait().expect("it ends").success());
+    let whole = began.elapsed();
+    let mut held = local(&root, "HOME_FABRIC").expect("the setting");
+    rotated(&first, &held).expect("rotated");
+    let writing = root.join(".env.local.jadpo-new/.env.local");
+    let git = |args: &[&str]| {
+        let ran = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .expect("git runs");
+        assert!(ran.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&ran.stdout).into_owned()
+    };
+    git(&["init", "--quiet"]);
+    const KILLS: u32 = 12;
+    for at in 0..KILLS {
+        let _ = fs::remove_file(&writing);
+        let mut run = start();
+        if at % 2 == 0 {
+            std::thread::sleep(whole * at / KILLS);
+        } else {
+            // The new setting is being written beside the old one.
+            while !writing.exists() && matches!(run.try_wait(), Ok(None)) {
+                std::hint::spin_loop();
+            }
+        }
+        let _ = run.kill();
+        let _ = run.wait();
+        let listed = git(&["status", "--porcelain", "--untracked-files=all"]);
+        assert!(!listed.contains(".env.local"), "killed at {at}: {listed}");
+        let left = local(&root, "HOME_FABRIC").expect("a setting is left");
+        if left != held {
+            rotated(&held, &left).unwrap_or_else(|why| panic!("killed at {at}: {why}"));
+            rotated(&first, &left).unwrap_or_else(|why| panic!("killed at {at}: {why}"));
+            held = left;
+        }
+    }
+    assert!(start().wait().expect("it ends").success());
+    rotated(&held, &local(&root, "HOME_FABRIC").expect("the setting")).expect("it goes on");
+    assert!(!root.join(".env.local.jadpo-new").exists());
 }
 
 /// `/health/ready`'s status and the Matter connection's entry.
