@@ -346,6 +346,12 @@ fn commands_reads_and_writes_reach_the_rigs_virtual_devices() {
         ])
     );
 
+    // Each is timed as it was sent and as it was answered.
+    assert_ne!(
+        crate::deployable::count(&url, "jadpo_matter_log WHERE \"answered_at\" > \"sent_at\""),
+        0
+    );
+
     // `jadpo matter log` lists them, newest first.
     let short: String = plug.chars().take(8).collect();
     let listed = jadpo(&root, &["matter", "log", "--device", &short], false);
@@ -476,4 +482,224 @@ fn a_simulated_device_on_jadpo_dev_answers_as_its_clusters_say() {
         "{}",
         elsewhere.stderr
     );
+}
+
+/// Makes `statement` on `table` run `body`, a trigger's in PL/pgSQL, until
+/// [`undone`].
+fn whenever(url: &str, statement: &str, table: &str, body: &str) {
+    crate::deployable::rows(
+        url,
+        &format!(
+            "CREATE FUNCTION probed_{table}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN {body} RETURN NEW; END $$"
+        ),
+    );
+    crate::deployable::rows(
+        url,
+        &format!(
+            "CREATE TRIGGER probed BEFORE {statement} ON \"{table}\" FOR EACH ROW EXECUTE FUNCTION probed_{table}()"
+        ),
+    );
+}
+
+fn undone(url: &str, table: &str) {
+    crate::deployable::rows(url, &format!("DROP FUNCTION probed_{table}() CASCADE"));
+}
+
+/// Adds a simulated plug to `root`'s fabric: its id.
+fn simulated_plug(root: &Path, url: &str, count: usize) -> String {
+    let simulated = jadpo(root, &["matter", "simulate", "on_off_plug_in_unit"], false);
+    assert_eq!(
+        simulated.code, 0,
+        "{}{}",
+        simulated.stdout, simulated.stderr
+    );
+    let added = events(url, "DeviceAdded", count, Duration::from_secs(10));
+    added[count - 1]["device"]["id"]
+        .as_str()
+        .expect("an id")
+        .to_string()
+}
+
+/// Asks for `lamp` to be switched later, as `command`, and waits for the
+/// delivery that does it to be `wanted`.
+fn later(dev: &Dev, url: &str, lamp: &str, command: &str, wanted: &str) {
+    crate::deployable::rows(
+        url,
+        "DELETE FROM jadpo_deliveries WHERE status NOT IN ('running', 'sending')",
+    );
+    let asked = dev.send("POST", &format!("/lamps/{lamp}/{command}-later"), &[], "");
+    assert_eq!(asked.status, 204, "{}", asked.text());
+    let subscriber = match command {
+        "on" => "switch_on_when_asked",
+        _ => "toggle_when_asked",
+    };
+    assert_eq!(
+        delivery(url, subscriber, wanted, Duration::from_secs(20)),
+        wanted,
+        "{}",
+        dev.log()
+    );
+}
+
+/// A toggle acts again each time it is sent, so its delivery is parked
+/// whatever its outcome was lost to: a worker, whose delivery is marked
+/// `sending` before the command goes out; the store, as the outcome is
+/// written; or a concurrent change, found as the action commits. The log
+/// keeps one entry for each, and the server holding the fabric ends the one
+/// whose outcome was never written.
+#[test]
+fn a_toggle_whose_outcome_is_lost_is_never_sent_twice() {
+    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+        return;
+    }
+    let root = project("outcomes");
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let dev = holding(&root, &url);
+    let plug = simulated_plug(&root, &url, 1);
+    let lamp = lamp(&dev, &plug, true);
+    let sent = || outcomes(&url, &plug);
+    let entry = |command: &str, outcome: &str| (command.to_string(), outcome.to_string());
+
+    // What the sweep parks when the worker is lost: the delivery said
+    // `sending` as the toggle went out. An `on` is safe to send again.
+    crate::deployable::rows(&url, "CREATE TABLE probed (command text, status text)");
+    whenever(
+        &url,
+        "INSERT",
+        "jadpo_matter_log",
+        "INSERT INTO probed SELECT NEW.command, d.status FROM jadpo_deliveries AS d WHERE d.status IN ('running', 'sending') AND d.subscriber LIKE '%when_asked';",
+    );
+    later(&dev, &url, &lamp, "toggle", "succeeded");
+    later(&dev, &url, &lamp, "on", "succeeded");
+    undone(&url, "jadpo_matter_log");
+    assert_eq!(
+        crate::deployable::rows(&url, "SELECT command, status FROM probed ORDER BY command"),
+        [["on", "running"], ["toggle", "sending"]]
+    );
+    assert_eq!(sent(), [entry("toggle", "done"), entry("on", "done")]);
+
+    // The store refuses the outcome.
+    whenever(
+        &url,
+        "UPDATE",
+        "jadpo_matter_log",
+        "RAISE EXCEPTION 'no room';",
+    );
+    later(&dev, &url, &lamp, "toggle", "outcome_unknown");
+    undone(&url, "jadpo_matter_log");
+    assert_eq!(sent()[2..], [entry("toggle", "sending")]);
+
+    // Another change comes between the toggle and the action's commit.
+    whenever(
+        &url,
+        "INSERT",
+        "jadpo_handled_deliveries",
+        "RAISE EXCEPTION 'changed meanwhile' USING ERRCODE = '40001';",
+    );
+    later(&dev, &url, &lamp, "toggle", "outcome_unknown");
+    undone(&url, "jadpo_handled_deliveries");
+    assert_eq!(sent()[3..], [entry("toggle", "done")]);
+
+    // The entry left `sending` is ended once what sent it is surely gone.
+    crate::deployable::rows(
+        &url,
+        "UPDATE jadpo_matter_log SET sent_at = sent_at - interval '80 seconds' WHERE outcome = 'sending'",
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while sent().contains(&entry("toggle", "sending")) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let ended: Vec<_> = sent()
+        .into_iter()
+        .filter(|(_, outcome)| outcome != "done")
+        .collect();
+    assert_eq!(ended, [entry("toggle", "outcome_unknown")], "{}", dev.log());
+    // And each entry is emitted as it ends, in the same transaction.
+    let recorded: Vec<Value> = events(&url, "CommandRecorded", 4, Duration::from_secs(5))
+        .into_iter()
+        .map(|event| event["outcome"].clone())
+        .collect();
+    assert_eq!(recorded, ["done", "done", "done", "outcome_unknown"]);
+}
+
+/// The app's own subscribers run beside the work that holds the fabric, so
+/// one that takes long keeps no operator waiting, nor the fabric's lock.
+#[test]
+fn a_slow_subscriber_holds_up_nothing_else_of_the_fabric() {
+    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+        return;
+    }
+    let root = project("slow");
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let dev = holding(&root, &url);
+    whenever(
+        &url,
+        "INSERT",
+        "jadpo_handled_deliveries",
+        "PERFORM pg_sleep(15);",
+    );
+    simulated_plug(&root, &url, 1);
+    let running = "SELECT count(*) FROM jadpo_deliveries WHERE subscriber LIKE '%note_added' AND status = 'running'";
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while crate::deployable::rows(&url, running)[0][0] != "1" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let asked = Instant::now();
+    let listed = jadpo(&root, &["matter", "devices", "--json"], false);
+    assert_eq!(listed.code, 0, "{}{}", listed.stdout, listed.stderr);
+    assert!(
+        asked.elapsed() < Duration::from_secs(8),
+        "{:?}\n{}",
+        asked.elapsed(),
+        dev.log()
+    );
+    assert_eq!(
+        crate::deployable::rows(&url, running)[0][0],
+        "1",
+        "it runs still"
+    );
+}
+
+/// A device keeps its certificate, and with it its node id, for good, so a
+/// store restored from an older copy gives none again; and a removal whose
+/// caller is gone is finished by the server holding the fabric.
+#[test]
+fn a_restored_store_gives_no_node_id_again_and_a_removal_is_finished() {
+    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+        return;
+    }
+    let root = project("restored");
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let dev = holding(&root, &url);
+    let node = |device: &str| -> i64 {
+        crate::deployable::rows(
+            &url,
+            &format!("SELECT node_id FROM jadpo_matter_devices WHERE device_id = '{device}'"),
+        )[0][0]
+            .parse()
+            .expect("a node id")
+    };
+    let first = simulated_plug(&root, &url, 1);
+    let given = node(&first);
+    // As the copy says, made before the device joined.
+    crate::deployable::rows(&url, "UPDATE jadpo_matter_fabric SET next_node_id = 2");
+    let second = simulated_plug(&root, &url, 2);
+    assert!(node(&second) > given, "{} after {given}", node(&second));
+
+    crate::deployable::rows(
+        &url,
+        &format!(
+            "UPDATE jadpo_matter_devices SET state = 'removing', changed_at = now() - interval '3 minutes' WHERE device_id = '{first}'"
+        ),
+    );
+    let left = || crate::deployable::count(&url, "jadpo_matter_devices");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while left() > 1 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert_eq!(left(), 1, "{}", dev.log());
+    assert!(node(&second) > given);
 }

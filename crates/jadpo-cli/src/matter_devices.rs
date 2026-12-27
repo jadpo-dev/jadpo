@@ -154,10 +154,29 @@ pub fn ask(
         any = true;
         each(value)
     });
-    if asked.is_err() || !any {
-        return Err(Box::new(unreachable(&app.whose, command)));
+    match asked {
+        Ok(()) if any => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err(Box::new(not_yours(command, &error.to_string())))
+        }
+        _ => Err(Box::new(unreachable(&app.whose, command))),
     }
-    Ok(())
+}
+
+/// The folder the app's socket is in isn't this user's alone, as `why`
+/// says, so nothing was sent there.
+fn not_yours(command: &str, why: &str) -> Diagnostic {
+    unavailable(
+        "The folder the app listens in isn't yours alone".to_string(),
+        format!(
+            "{why}. `jadpo matter {command}` asks only through a folder no other user can change, since whoever answers in another could take a pairing code."
+        ),
+        format!(
+            "Run it as the user the app runs as, with the `{}` it was started with",
+            jadpo_host_native::matter::FOLDER_VARIABLE
+        ),
+        Decider::Human,
+    )
 }
 
 /// The one answer to `request`; `Err` the refusal when it is refused.
@@ -192,6 +211,12 @@ fn refused(app: &App, command: &str, code: &str, answer: &Value) -> Diagnostic {
             format!("{message}: only the server that holds the fabric pairs and removes devices."),
             format!("Run `jadpo matter {command}` on the machine whose server holds it"),
             Decider::Human,
+        ),
+        "busy" => unavailable(
+            format!("{} is busy", running(&app.whose)),
+            format!("{message}."),
+            format!("Run `jadpo matter {command}` again in a few seconds"),
+            Decider::Agent,
         ),
         "device_unknown" => arguments(
             "No device on the fabric has that name".to_string(),
@@ -331,10 +356,18 @@ pub fn devices_screen(devices: &[Value], connection: &str, now: i64) -> Screen {
             n => Some(Fact::plain(format!("{n} {state}"))),
         })
         .collect();
+    let away = |device: &&Value| standing(device) == "unreachable";
     let away = devices
         .iter()
-        .find(|device| standing(device) == "unreachable");
+        .filter(away)
+        .find(|device| device["disowned"] == true)
+        .or_else(|| devices.iter().find(away));
     let (outcome, named, reason) = match away {
+        Some(device) if device["disowned"] == true => (
+            Outcome::Alert,
+            device,
+            "says how to remove it if it was reset",
+        ),
         Some(device) => (Outcome::Alert, device, "says when it last answered"),
         None => (
             Outcome::Success,
@@ -511,10 +544,17 @@ pub fn device_screen(device: &Value, route: &Value, now: i64) -> Screen {
             jadpo_matter::route::ADVICE
         )]));
     }
+    let standing = standing(device);
+    // Nothing proves who said so, so it is told and never acted on.
+    if standing == "unreachable" && device["disowned"] == true {
+        screen.push(Block::Alerts(vec![format!(
+            "It says it no longer holds your fabric. If it was reset, run `jadpo matter remove {} --forget`",
+            short(device)
+        )]));
+    }
     let name = device["label"]
         .as_str()
         .map_or_else(|| short(device), str::to_string);
-    let standing = standing(device);
     screen.push(Block::summary(
         if standing == "unreachable" {
             Outcome::Alert
@@ -884,10 +924,19 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     let failed = &ended["failed"];
     let reason = failed["reason"].as_str().unwrap_or("refused");
     let at = step.as_deref().unwrap_or("finding");
-    stderr.push_str(&status(
-        Outcome::Failure,
-        format!("{}: {reason}, {}", doing_words(at), refusal_words(reason)),
-    ));
+    let detail = failed["detail"].as_str();
+    stderr.push_str(
+        &Screen::new()
+            .with(Block::Status {
+                outcome: Outcome::Failure,
+                text: format!("{}: {reason}, {}", doing_words(at), refusal_words(reason)),
+                rows: detail
+                    .map(|detail| ("because".to_string(), detail.to_string()))
+                    .into_iter()
+                    .collect(),
+            })
+            .render(&err_style),
+    );
     let mut screen = Screen::new();
     if failed["route"] == Value::Bool(true) {
         screen.push(Block::Alerts(vec![format!(
@@ -905,7 +954,9 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     ));
     let (command, why) = refusal_hint(reason);
     screen.push(Block::hint(command, why));
-    let data = crate::telemetry::to_json(&json!({ "failed": { "reason": reason, "step": at } }));
+    let data = crate::telemetry::to_json(&json!({
+        "failed": { "reason": reason, "step": at, "detail": detail },
+    }));
     Ran {
         stdout: if args.json {
             document(Some(data), &[])
@@ -975,7 +1026,7 @@ fn refusal_words(reason: &str) -> &'static str {
         "revoked" => "its certificate is on the CSA's list of revoked ones",
         "no_network" => "it needs Wi-Fi or Thread credentials the connection doesn't have",
         "timed_out" => "it stopped answering",
-        "interrupted" => "the server stopped while pairing",
+        "interrupted" => "the server stopped, or couldn't keep it, while pairing",
         _ => "the device refused a step",
     }
 }
@@ -1282,6 +1333,147 @@ mod tests {
         );
         assert!(one.contains("answered"), "{one}");
         assert!(one.contains("2 min ago"), "{one}");
+    }
+
+    /// What a device says unsigned is shown, never acted on: it stays on
+    /// the list, and the person says whether it was reset.
+    #[test]
+    fn a_device_that_says_it_left_is_listed_with_how_to_remove_it() {
+        let now = 50 * 86_400_000;
+        let mut lamp = device(
+            "4c1e77a0",
+            "Desk lamp",
+            ("Example", "Lighting A19"),
+            "wifi",
+            "1970-02-17",
+        );
+        let said = "It says it no longer holds your fabric. If it was reset, run `jadpo matter remove 4c1e77a0 --forget`";
+        lamp["disowned"] = json!(true);
+        let answers = at_a_terminal(&device_screen(&lamp, &Value::Null, now));
+        assert!(!answers.contains("no longer holds"), "{answers}");
+        lamp["reachable"] = json!(false);
+        let shown = at_a_terminal(&device_screen(&lamp, &Value::Null, now));
+        let joined = shown.replace("\n  ", " ");
+        assert!(joined.contains(said), "{shown}");
+        let mut other = device(
+            "e7a5c044",
+            "Radiator",
+            ("Example", "Heating TRV"),
+            "thread",
+            "1970-01-11",
+        );
+        other["reachable"] = json!(false);
+        let listed = at_a_terminal(&devices_screen(&[other, lamp], "home", now));
+        assert!(
+            listed.contains("jadpo matter devices show 4c1e77a0  says how to remove it"),
+            "{listed}"
+        );
+    }
+
+    /// An app that answers each request with `lines`, in a folder of its
+    /// own, and what it was sent.
+    #[cfg(unix)]
+    fn answering(
+        name: &str,
+        lines: &[Value],
+    ) -> (
+        MatterArgs,
+        jadpo_host_native::control::Control,
+        std::sync::Arc<std::sync::Mutex<String>>,
+    ) {
+        use std::io::{BufRead as _, Write as _};
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = std::env::temp_dir().join(format!("jadpo-mtr-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir(&folder).expect("a folder");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).expect("private");
+        let socket = folder.join("a.sock");
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let heard = std::sync::Arc::clone(&sent);
+        let lines: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        let control = jadpo_host_native::control::Control::answering(
+            &socket,
+            jadpo_host_native::matter::FOLDER_VARIABLE,
+            std::sync::Arc::new(move |stream, _: &std::sync::atomic::AtomicBool| {
+                let mut line = String::new();
+                let _ = std::io::BufReader::new(&stream).read_line(&mut line);
+                heard.lock().expect("heard").push_str(&line);
+                let _ = (&stream).write_all(lines.as_bytes());
+            }),
+        )
+        .expect("a socket");
+        let args = MatterArgs {
+            app: App {
+                whose: Whose::Dev,
+                socket,
+                connection: "home".to_string(),
+                setting: None,
+            },
+            doing: Doing::Pair { label: None },
+            json: false,
+            choice: ColorChoice::Never,
+        };
+        (args, control, sent)
+    }
+
+    #[cfg(unix)]
+    const CODE: &str = "34970112332";
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pairing_that_fails_says_exactly_why() {
+        let (args, _control, _) = answering(
+            "fails",
+            &[
+                json!({"started": {"node_id": 7}}),
+                json!({"step": "attesting"}),
+                json!({"failed": {
+                    "reason": "attestation",
+                    "detail": "the intermediate certificate has expired",
+                }}),
+            ],
+        );
+        let env = Environment::empty().with_var("NO_COLOR", "1");
+        let ran = pair_with(&args, CODE, &env);
+        assert_eq!(ran.code, 1);
+        assert!(
+            ran.stderr
+                .contains("the intermediate certificate has expired"),
+            "{}",
+            ran.stderr
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_answering_all_it_takes_is_busy() {
+        let (args, _control, _) = answering(
+            "busy",
+            &[json!({"refused": "busy", "message": "The app is answering others"})],
+        );
+        let ran = pair_with(&args, CODE, &Environment::empty());
+        assert_eq!(ran.code, 1);
+        assert!(ran.stderr.contains("is busy"), "{}", ran.stderr);
+        assert!(
+            ran.stderr.contains("again in a few seconds"),
+            "{}",
+            ran.stderr
+        );
+    }
+
+    /// Another user of the machine may have made the folder first, and
+    /// listen in it for a pairing code.
+    #[cfg(unix)]
+    #[test]
+    fn a_code_never_goes_through_a_folder_others_can_change() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (args, _control, sent) = answering("open", &[json!({"started": {"node_id": 7}})]);
+        let folder = args.app.socket.parent().expect("a folder");
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o777)).expect("open");
+        let ran = pair_with(&args, CODE, &Environment::empty());
+        assert_eq!(ran.code, 1);
+        assert!(ran.stderr.contains("isn't yours alone"), "{}", ran.stderr);
+        assert_eq!(*sent.lock().expect("sent"), "");
     }
 
     #[test]
