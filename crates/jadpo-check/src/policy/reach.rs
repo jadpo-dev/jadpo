@@ -1547,7 +1547,7 @@ fn unlined_problem(
                 "A command to an endpoint read from a record is an update of that record, which the record's `update:` decides. `{action}` doesn't read this endpoint from a record itself, so only `{action}`'s own line under `actions:` in root `policy {{ }}` can say who may send it, wherever `{action}` is called from and whatever else it reaches."
             ))
             .next(format!(
-                "Read the endpoint from its record where the command is sent, as in `{}(lamp.endpoint)`, or l{list}",
+                "Read the endpoint from its record where the command is sent, as in `{}(record.endpoint)`, or l{list}",
                 found.call
             ))
     } else {

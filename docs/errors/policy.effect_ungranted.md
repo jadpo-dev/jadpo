@@ -243,7 +243,7 @@ error: `POST /lamps/{lamp_id}/on` sends `home.on_off.on` to an endpoint read fro
 9 |     POST /{lamp_id: Lamp.id}/on {
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ no line under `actions:`
   reason: A command to an endpoint read from a record is an update of that record, which the record's `update:` decides. `switch_lamp` doesn't read this endpoint from a record itself, so only `switch_lamp`'s own line under `actions:` in root `policy { }` can say who may send it, wherever `switch_lamp` is called from and whatever else it reaches.
-  next: Read the endpoint from its record where the command is sent, as in `home.on_off.on(lamp.endpoint)`, or list `lighting.switch_lamp: [...]` under `actions:` in `policy.jadpo` (human)
+  next: Read the endpoint from its record where the command is sent, as in `home.on_off.on(record.endpoint)`, or list `lighting.switch_lamp: [...]` under `actions:` in `policy.jadpo` (human)
   rule: policy.effect_ungranted
   help: https://jadpo.dev/docs/errors/policy.effect_ungranted
 

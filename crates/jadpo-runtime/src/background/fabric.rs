@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use jadpo_std::matter::Standing;
 
-use crate::holding::{Duty, Lanes, crew};
+use crate::holding::{Duty, Lanes, tend};
 use crate::program::race::{First, race};
 use crate::{Executor, Host, SqlValue};
 
@@ -549,7 +549,7 @@ async fn holding(fabric: &Fabric<'_>) {
         devices,
         reachable,
     });
-    crew(
+    tend(
         &work,
         host,
         jadpo_std::matter::LOCK_CHECK_MS,
@@ -573,7 +573,7 @@ pub struct Window {
 struct Sent {
     times: std::collections::HashMap<[u8; 16], std::collections::VecDeque<i64>>,
     /// When devices with nothing in the window were last let go of.
-    tidied: i64,
+    cleared: i64,
 }
 
 impl Window {
@@ -587,8 +587,8 @@ impl Window {
             Err(poisoned) => poisoned.into_inner(),
         };
         let past = |at: &i64| now.saturating_sub(*at) >= within;
-        if past(&sent.tidied) {
-            sent.tidied = now;
+        if past(&sent.cleared) {
+            sent.cleared = now;
             sent.times
                 .retain(|_, times| times.back().is_some_and(|at| !past(at)));
         }

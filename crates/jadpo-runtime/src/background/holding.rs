@@ -5,7 +5,7 @@
 //! check of the lock finds to do are pieces of work ([`Duty`]). Pieces
 //! about one thing, a device or a pairing, run one after another in the
 //! order they came; pieces about different things run beside each other
-//! ([`crew`]), so a device that answers slowly, or an operator removing
+//! ([`tending`]), so a device that answers slowly, or an operator removing
 //! one that is gone, holds nothing else up. Nor does the app's own code:
 //! the subscribers of the events written run in tasks of their own
 //! ([`Lanes`]), which finish whatever becomes of the fabric.
@@ -92,13 +92,13 @@ struct Task<'a> {
 }
 
 /// The work under way.
-struct Crew<'a> {
+struct Tending<'a> {
     work: &'a Work<'a>,
     tasks: Vec<Task<'a>>,
     operators: u64,
 }
 
-impl<'a> Crew<'a> {
+impl<'a> Tending<'a> {
     fn count(&self, of: impl Fn(&Task<'_>) -> bool) -> usize {
         self.tasks.iter().filter(|task| of(task)).count()
     }
@@ -167,20 +167,20 @@ impl<'a> Crew<'a> {
 
 /// Does `first`, then what the controller has next and what each check
 /// finds, every `check_ms`: never ends.
-pub(crate) async fn crew(work: &Work<'_>, host: &dyn Host, check_ms: u64, first: Vec<Duty>) {
-    let mut crew = Crew {
+pub(crate) async fn tend(work: &Work<'_>, host: &dyn Host, check_ms: u64, first: Vec<Duty>) {
+    let mut tending = Tending {
         work,
         tasks: Vec::new(),
         operators: 0,
     };
     for duty in first {
-        crew.add(duty);
+        tending.add(duty);
     }
     let mut next = work.next();
     let mut check = host.sleep(check_ms);
     std::future::poll_fn(|cx| {
         loop {
-            let (mut moved, checked) = crew.poll(cx);
+            let (mut moved, checked) = tending.poll(cx);
             // A check may have started the controller again, whose
             // happenings the wait before didn't know of.
             if checked {
@@ -188,19 +188,19 @@ pub(crate) async fn crew(work: &Work<'_>, host: &dyn Host, check_ms: u64, first:
             }
             if check.as_mut().poll(cx).is_ready() {
                 check = host.sleep(check_ms);
-                crew.add(Duty::Check);
+                tending.add(Duty::Check);
                 moved = true;
             }
-            if crew.count(|task| task.happening) < HAPPENINGS_AT_ONCE
+            if tending.count(|task| task.happening) < HAPPENINGS_AT_ONCE
                 && let Poll::Ready(had) = next.as_mut().poll(cx)
             {
                 next = work.next();
                 match had {
-                    Next::Happened(happening) => crew.add(Duty::Happened(happening)),
-                    Next::Asked(request) => crew.add(Duty::Asked(request)),
+                    Next::Happened(happening) => tending.add(Duty::Happened(happening)),
+                    Next::Asked(request) => tending.add(Duty::Asked(request)),
                     Next::Stopped => {
                         work.stopped();
-                        crew.add(Duty::Check);
+                        tending.add(Duty::Check);
                     }
                 }
                 moved = true;
@@ -282,7 +282,7 @@ impl Lanes {
 }
 
 impl Lane {
-    fn let_go(&mut self) {
+    fn set_free(&mut self) {
         if let Some(about) = self.about.take() {
             self.lanes.busy.borrow_mut().remove(&about);
         }
@@ -290,7 +290,7 @@ impl Lane {
 
     /// The work this lane runs next, its last having ended.
     pub(crate) fn next(&mut self) -> Option<Vec<Deferred>> {
-        self.let_go();
+        self.set_free();
         let (about, work) = self.lanes.take()?;
         self.about = Some(about);
         Some(work)
@@ -299,7 +299,7 @@ impl Lane {
 
 impl Drop for Lane {
     fn drop(&mut self) {
-        self.let_go();
+        self.set_free();
         self.lanes
             .running
             .set(self.lanes.running.get().saturating_sub(1));

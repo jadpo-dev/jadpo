@@ -4248,7 +4248,7 @@ of any device on the fabric, to show an installer which it is, so it is
 listed:
 
 ```jadpo check project=matter-commands file=app.jadpo hidden
-use lighting/entities { Person }
+use lighting/entities { Housemate }
 
 application {
     connections: {
@@ -4268,7 +4268,7 @@ application {
 
 principal {
     user: {
-        subject: Person.handle
+        subject: Housemate.handle
     }
 }
 ```
@@ -4302,11 +4302,11 @@ type StaffRole = Enum {
 }
 ```
 
-```jadpo check project=matter-commands file=domains/lighting/entities/person.jadpo hidden
+```jadpo check project=matter-commands file=domains/lighting/entities/housemate.jadpo hidden
 use lighting/types { Handle }
 
 /// Someone who signs in.
-entity Person {
+entity Housemate {
     id: Uuid
     handle: Handle {
         unique: true
@@ -4319,25 +4319,25 @@ entity Person {
 ```
 
 ```jadpo check project=matter-commands file=domains/lighting/entities/staff_member.jadpo hidden
-use lighting/entities { Person }
+use lighting/entities { Housemate }
 use lighting/types { StaffRole }
 
 /// Someone on your own staff.
 entity StaffMember {
     id: Uuid
-    person_id: Person.id {
+    housemate_id: Housemate.id {
         on_delete: OnDelete.cascade
     }
     role: StaffRole
 
     membership: {
         scope: MembershipScope.application
-        member: person_id
+        member: housemate_id
         role: role
     }
 
     policy: {
-        read: [person_id]
+        read: [housemate_id]
     }
 }
 ```
@@ -4345,12 +4345,12 @@ entity StaffMember {
 `domains/lighting/entities/lamp.jadpo`:
 
 ```jadpo check project=matter-commands file=domains/lighting/entities/lamp.jadpo migrate=initial
-use lighting/entities { Person }
+use lighting/entities { Housemate }
 
 /// A lamp, which its owner switches.
 entity Lamp {
     id: Uuid
-    owner_id: Person.id {
+    owner_id: Housemate.id {
         on_delete: OnDelete.cascade
     }
     endpoint: Matter.Endpoint {
@@ -4462,20 +4462,20 @@ routes Lamps {
 `domains/lighting/routes/lamps.test.jadpo`:
 
 ```jadpo check project=matter-commands file=domains/lighting/routes/lamps.test.jadpo
-use lighting/entities { Lamp, Person, StaffMember }
+use lighting/entities { Housemate, Lamp, StaffMember }
 use lighting/types { StaffRole }
 
 test "a lamp's owner switches its reading light, and an installer any part" {
-    var fitting: Matter.Device = make.Matter.Device {
+    var twin_light: Matter.Device = make.Matter.Device {
         device_types: [Matter.DeviceType.on_off_light, Matter.DeviceType.on_off_light]
     }
-    var owner: Person = make.Person {}
-    var installer: Person = make.Person {}
+    var owner: Housemate = make.Housemate {}
+    var installer: Housemate = make.Housemate {}
     var staff: StaffMember = make.StaffMember {
-        person_id: installer.id
+        housemate_id: installer.id
         role: StaffRole.installer
     }
-    match list.last(fitting.endpoints) {
+    match list.last(twin_light.endpoints) {
         some(second) -> {
             var lamp: Lamp = make.Lamp {
                 owner_id: owner.id
@@ -4503,7 +4503,7 @@ test "a lamp's owner switches its reading light, and an installer any part" {
                 method: HttpMethod.post
                 path: "/lamps/devices/{device_id}/show"
                 params: {
-                    device_id: fitting.id
+                    device_id: twin_light.id
                 }
                 as: Principal.user(owner)
             }
@@ -4511,7 +4511,7 @@ test "a lamp's owner switches its reading light, and an installer any part" {
                 method: HttpMethod.post
                 path: "/lamps/devices/{device_id}/show"
                 params: {
-                    device_id: fitting.id
+                    device_id: twin_light.id
                 }
                 as: Principal.user(installer)
             }
