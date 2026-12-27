@@ -43,21 +43,22 @@ def named(runs: list[dict], title: str, after: set[int]) -> int | None:
                  if run['displayTitle'] == title and run['databaseId'] not in after), None)
 
 
-def listed() -> list[dict]:
-    code, said = gh('run', 'list', '--repo', REPOSITORY, '--workflow', WORKFLOW, '--limit', '30',
+def listed(workflow: str) -> list[dict]:
+    code, said = gh('run', 'list', '--repo', REPOSITORY, '--workflow', workflow, '--limit', '30',
                     '--json', 'databaseId,displayTitle')
     return json.loads(said) if code == 0 else []
 
 
-def start(field: str, title: str) -> int | None:
-    before = {run['databaseId'] for run in listed()}
-    code, said = gh('workflow', 'run', WORKFLOW, '--repo', REPOSITORY, '--ref', 'main', '--field', field)
+def start(inputs: dict[str, str], title: str, workflow: str = WORKFLOW) -> int | None:
+    before = {run['databaseId'] for run in listed(workflow)}
+    fields = [part for name, value in inputs.items() for part in ('--field', f'{name}={value}')]
+    code, said = gh('workflow', 'run', workflow, '--repo', REPOSITORY, '--ref', 'main', *fields)
     if code:
         print(said)
         return None
     for _ in range(15):
         time.sleep(4)
-        run = named(listed(), title, before)
+        run = named(listed(workflow), title, before)
         if run:
             return run
     return None
@@ -84,11 +85,11 @@ def main() -> int:
         print('::error::WEBSITE_DEPLOY_TOKEN isn\'t set, so the registry can\'t be moved to this release. '
               'docs/documentation.md, "Versions and releases", says how to make it.')
         return 1
-    field, title, minutes = {
-        'rehearse': (f'run={value}', f'Registry upgrade rehearsed with run {value}', 60),
-        'upgrade': (f'tag={value}', f'Registry upgrade {value}', 110),
+    inputs, title, minutes = {
+        'rehearse': ({'run': value}, f'Registry upgrade rehearsed with run {value}', 60),
+        'upgrade': ({'tag': value}, f'Registry upgrade {value}', 110),
     }[command]
-    run = start(field, title)
+    run = start(inputs, title)
     if run is None:
         print(f'::error::{WORKFLOW} in {REPOSITORY} didn\'t start; WEBSITE_DEPLOY_TOKEN may have expired.')
         return 1

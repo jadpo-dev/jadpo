@@ -481,14 +481,20 @@ jobs:
         run: rm -rf target/release-rehearsal
 
   # For the release in the merge queue alone, since its pull request is
-  # rewritten at every merge: the package registry, a Jadpo app in the
-  # website's repository, moved to this release's `jadpo`, tested and built
-  # there, and nothing kept (tools/release/registry.py).
-  registry:
+  # rewritten at every merge. Both run in the website's repository, which
+  # keeps nothing: jadpo.dev is built from this release's docs, and its own
+  # pages held to this release (tools/release/site_rehearsal.py); and the
+  # package registry, a Jadpo app, is moved to this release's `jadpo`,
+  # tested and built (tools/release/registry.py).
+  website:
     needs: release
     if: github.event_name == 'merge_group' && needs.release.outputs.release == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 130
+    permissions:
+      contents: read
+      # Whether the release's pull request has the label `website-can-wait`.
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -501,6 +507,7 @@ jobs:
         with:
           save-if: false
       - name: Build this release's jadpo
+        id: jadpo
         run: |
           cargo build --locked -p jadpo-cli --bins
           mkdir -p "$RUNNER_TEMP/jadpo-linux"
@@ -511,13 +518,31 @@ jobs:
           path: ${{ runner.temp }}/jadpo-linux/jadpo
           retention-days: 3
           overwrite: true
+      # Not `docs-bundle`, the name of main's, which the site is built from.
+      - name: Build this release's docs
+        run: python3 tools/docs/language_docs.py --bundle build/docs-bundle
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-docs-bundle
+          path: build/docs-bundle/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+      - name: Rehearse the site with this release
+        env:
+          GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          QUEUE_REF: ${{ github.ref }}
+        run: python3 tools/release/site_rehearsal.py "$GITHUB_RUN_ID"
+      # Whatever the site's rehearsal found, so one run shows both.
       - name: Rehearse the registry's move to it
+        if: ${{ !cancelled() && steps.jadpo.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
         run: python3 tools/release/registry.py rehearse "$GITHUB_RUN_ID"
 
   supported-language:
-    needs: [lint, docs, tests, compiled, wasm32, release, registry]
+    needs: [lint, docs, tests, compiled, wasm32, release, website]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -526,12 +551,12 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           # Only the jobs release-please's own pull request leaves to the
-          # merge queue may be skipped, and only on it. `registry` runs for
+          # merge queue may be skipped, and only on it. `website` runs for
           # the release in the queue and nowhere else.
           RELEASE_PULL_REQUEST: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository }}
           RELEASE_QUEUED: ${{ github.event_name == 'merge_group' && needs.release.outputs.release == 'true' }}
         run: |
-          echo "lint, docs, tests, compiled, wasm32, release, registry: $RESULTS"
+          echo "lint, docs, tests, compiled, wasm32, release, website: $RESULTS"
           expected='success success success success success success skipped'
           if [ "$RELEASE_PULL_REQUEST" = true ]; then
             expected='success success skipped skipped skipped success skipped'
