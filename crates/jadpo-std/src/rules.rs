@@ -564,6 +564,19 @@ impl Rules {
         Ok(())
     }
 
+    /// Whether how many bytes `text` takes is enough to know its number of
+    /// characters breaks no length rule, so that counting them, which reads
+    /// all of it, can be left out. A character takes one to four bytes, so
+    /// there are at most as many as its bytes and at least a quarter of
+    /// that. `false` when the bytes alone don't tell, never that a rule is
+    /// broken.
+    fn length_holds(&self, text: &str) -> bool {
+        let bytes = text.len() as u64;
+        self.dimensions.is_none()
+            && self.min_length.is_none_or(|min| bytes.div_ceil(4) >= min)
+            && self.max_length.is_none_or(|max| bytes <= max)
+    }
+
     /// Bytes against their length and the check of the standard type built
     /// on `Bytes` they must be (chunk 5.5r3): a `Hash`'s 32, an
     /// `EncryptedValue`'s sealed format, broken as `format`.
@@ -598,7 +611,9 @@ impl Rules {
     /// [`compile_pattern`], as the runtime keeps it, so a value is never
     /// checked by compiling its pattern again.
     pub fn check_text_with(&self, text: &str, compiled: Option<&Pattern>) -> Result<(), Broken> {
-        self.check_length(text.chars().count() as u64, "characters")?;
+        if !self.length_holds(text) {
+            self.check_length(text.chars().count() as u64, "characters")?;
+        }
         if let Some(pattern) = &self.pattern
             && let Some(compiled) = compiled
             && !compiled.is_match(text)
@@ -812,21 +827,18 @@ pub fn is_sign_in_token(text: &str) -> bool {
 /// The version digit of a UUID in its textual form; `None` when it isn't
 /// one.
 pub fn uuid_version(text: &str) -> Option<u8> {
-    let groups: Vec<&str> = text.split('-').collect();
-    let sizes = [8, 4, 4, 4, 12];
-    if groups.len() != 5
-        || groups.iter().zip(sizes).any(|(group, size)| {
-            group.len() != size || !group.chars().all(|c| c.is_ascii_hexdigit())
-        })
-    {
-        return None;
-    }
-    groups
-        .get(2)?
-        .chars()
-        .next()
-        .and_then(|c| c.to_digit(16))
-        .and_then(|d| u8::try_from(d).ok())
+    let bytes: &[u8; 36] = text.as_bytes().try_into().ok()?;
+    // Every byte is looked at, whatever the one before it was, and none is
+    // kept: a list checks one for each row's id (chunk 9.4b).
+    let written = bytes.iter().enumerate().fold(true, |written, (at, byte)| {
+        written
+            & match at {
+                8 | 13 | 18 | 23 => *byte == b'-',
+                _ => byte.is_ascii_hexdigit(),
+            }
+    });
+    let version = char::from(*bytes.get(14)?).to_digit(16)?;
+    written.then(|| u8::try_from(version).ok()).flatten()
 }
 
 /// An address with one `@`, something before it, and a domain with a dot
@@ -934,6 +946,91 @@ pub fn is_ip_address(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A text's length is its characters', however many bytes each takes:
+    /// what its bytes alone settle (chunk 9.4b) is what counting them says,
+    /// on both sides of either bound, and a text refused is refused with its
+    /// number of characters.
+    #[test]
+    fn a_texts_length_is_counted_in_characters_whatever_their_bytes() {
+        for c in ['x', 'é', '日', '🦀'] {
+            for length in 0..=24usize {
+                for (before, after) in [("", ""), ("a", ""), ("", "🦀")] {
+                    let text = format!("{before}{}{after}", c.to_string().repeat(length));
+                    let count = text.chars().count() as u64;
+                    for bound in 0..=26u64 {
+                        for (min, max) in [
+                            (Some(bound), None),
+                            (None, Some(bound)),
+                            (Some(bound), Some(bound)),
+                            (Some(bound), Some(bound + 3)),
+                            (None, None),
+                        ] {
+                            let rules = Rules {
+                                min_length: min,
+                                max_length: max,
+                                ..Rules::default()
+                            };
+                            assert_eq!(
+                                rules.check_text_with(&text, None),
+                                rules.check_length(count, "characters"),
+                                "{text:?} from {min:?} to {max:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // A number of items a vector must have is checked by the count too.
+        let exact = Rules {
+            dimensions: Some(2),
+            ..Rules::default()
+        };
+        assert!(exact.check_text_with("ab", None).is_ok());
+        assert!(exact.check_text_with("abc", None).is_err());
+        let short = Rules {
+            max_length: Some(3),
+            ..Rules::default()
+        };
+        assert_eq!(short.check_text_with("日本語", None), Ok(()));
+        let broken = short.check_text_with("日本語文", None).expect_err("four");
+        assert_eq!(broken.rule, "max_length: 3");
+        assert_eq!(broken.why, "has 4 characters");
+    }
+
+    /// Only 32 hexadecimal digits in groups of 8-4-4-4-12 are a UUID, and
+    /// its version is the third group's first digit: any one byte changed is
+    /// told as splitting it into its groups tells it.
+    #[test]
+    fn a_uuids_version_is_read_only_from_a_uuid() {
+        let by_groups = |text: &str| -> Option<u8> {
+            let groups: Vec<&str> = text.split('-').collect();
+            let sizes: Vec<usize> = groups.iter().map(|group| group.len()).collect();
+            let digits = |group: &&str| group.chars().all(|c| c.is_ascii_hexdigit());
+            (sizes == [8, 4, 4, 4, 12] && groups.iter().all(digits))
+                .then(|| groups[2][..1].chars().next().unwrap().to_digit(16).unwrap() as u8)
+        };
+        let uuid = "0192f0c4-3b5e-7C1a-9d2e-4f6a8b0c1d2e";
+        assert_eq!(uuid_version(uuid), Some(7));
+        for at in 0..uuid.len() {
+            for byte in 0u8..0x80 {
+                let mut text = uuid.as_bytes().to_vec();
+                text[at] = byte;
+                let text = String::from_utf8(text).unwrap();
+                assert_eq!(uuid_version(&text), by_groups(&text), "{byte} at {at}");
+            }
+            let removed = format!("{}{}", &uuid[..at], &uuid[at + 1..]);
+            assert_eq!(uuid_version(&removed), None, "none at {at}");
+            // As many bytes, one character of them taking two.
+            if at + 2 <= uuid.len() {
+                let wide = format!("{}é{}", &uuid[..at], &uuid[at + 2..]);
+                assert_eq!(uuid_version(&wide), None, "two bytes at {at}");
+            }
+        }
+        assert_eq!(uuid_version(""), None);
+        assert_eq!(uuid_version(&format!("{uuid}0")), None);
+        assert_eq!(uuid_version(&uuid.replace('-', "")), None);
+    }
 
     #[test]
     fn a_key_is_32_bytes_of_unpadded_base64url_with_one_spelling() {
