@@ -45,7 +45,7 @@ no HTTP route to start background work.
 
 ## Fuzzing
 
-What anyone can send reaches eight surfaces, each a coverage-guided fuzz
+What anyone can send reaches nine surfaces, each a coverage-guided fuzz
 target in `fuzz/` ([cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz)
 over libFuzzer, a crate outside the workspace with its own lock), whose
 properties are in `fuzz/src/`:
@@ -60,6 +60,7 @@ properties are in `fuzz/src/`:
 | `registry` | What anything holding a Thread network's key sends to be registered there: updates, each its length in two bytes and its bytes | Answered as they are, then read and kept as if each were signed: no panic; no more devices, services, addresses or text than are kept; every address on the network; nothing in what the controller is told but a Matter instance's own characters; all of it forgotten once its lease ends |
 | `router` | What anything on a home's network sends a Thread border router of Jadpo's: messages, each after a byte for how long nothing came, one for its sender, one for its hop limit, and its length in two | Heard as Jadpo hears them, on a clock that passes: no panic; every announcement read back is no way to the internet, has no range or route but Jadpo's own, lasts 30 minutes at most and is three seconds or more after the last; questions are a second or more apart; it always gets on; what it says as it stops takes back all it announced |
 | `publisher` | What anything there sends it as it publishes its Thread network's devices: steps, each after a byte for how long nothing came, one for what it is, and what it holds, its length in two: a neighbour's mDNS message, Jadpo's own last one come back changed, the devices registered from then on, or the radio lost | Heard and answered as Jadpo does, on a clock that passes: no panic; each message fits a link and reads back as mDNS; only Matter's names, never this machine's, and only addresses in the Thread network's range; nothing lasts over two minutes, or ten seconds for one asker; no record twice within a second, and no more packets than the limits; nobody answered alone who didn't ask, or isn't on the link; it always gets on; and nothing published once the leases are over, nor left to say after a stop |
+| `forwarder` | What anything on either network, or a machine with no IPv6, gives it to pass on: steps, each after a byte for how long nothing came, one for what it is, and what it holds, its length in two: a packet from one side or the other, as it is or made with its sum right, an answer in a session, a session that fails, or the machine on another network or none | Passed on or refused as Jadpo does, on a clock that passes: no panic; every packet sent reads back with its lengths and sum right, and is at most 1,280 bytes; between an address of a device's and a host's on the home's network alone, never this machine's; to a device only on a Matter port or in answer to it; from one never to a network's own services; no more sessions, bytes or errors than the limits; and nothing left open once either network is gone |
 
 The seeds are the teaching examples, the golden todo, the parser's broken
 files, the error pages' `jadpo` blocks, and a request for each route of
@@ -73,7 +74,9 @@ same on every run; for `radio`, what each firmware answers as it is asked
 what it is; for `registry`, a device's registrations, renewed and taken back;
 for `router`, a home's own router, other border routers and hosts that ask;
 for `publisher`, devices that come, change and go, and neighbours that ask for
-them, have their names or are about to.
+them, have their names or are about to; for `forwarder`, a controller and a
+device that speak to each other, a device that asks a host with IPv6 or
+without, and each way of speaking to somebody else.
 With no sanitizer (the code they run forbids `unsafe`), cargo-fuzz runs on the
 pinned stable toolchain:
 

@@ -8,6 +8,7 @@
 #[path = "../../crates/jadpo-matter/tests/border_router/server.rs"]
 mod border_router_server;
 pub mod check;
+pub mod forwarder;
 pub mod matter;
 pub mod parse;
 pub mod publisher;
