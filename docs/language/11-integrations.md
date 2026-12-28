@@ -12709,6 +12709,12 @@ Jadpo release, from the CSA's ledger ([The trust
 store](#the-trust-store)). A device that fails any check is refused,
 whatever the connection says, and nothing turns a check off.
 
+A maker's revocation list sometimes can't be read when a release is made.
+A device that passes every check then pairs, though a list that may name
+one of its certificates wasn't read, and the log warns of it once
+(`matter.revocation_unknown`), with the device, each such list and why it
+wasn't read. A device that a list Jadpo does have names is still refused.
+
 #### Test devices
 
 Devices made for testing, and devices you build yourself from Matter's
@@ -13409,7 +13415,7 @@ config {
 }
 ```
 
-```jadpo check project=matter-border-router file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+```jadpo check project=matter-border-router file=domains/lighting/entities/lamp.jadpo hidden
 /// A lamp, and the part of a Matter device that switches it.
 entity Lamp {
     id: Uuid
@@ -13421,6 +13427,38 @@ entity Lamp {
         read: [Access.authenticated]
         update: [Access.authenticated]
     }
+}
+```
+
+```jadpo check project=matter-border-router file=policy.jadpo hidden
+use lighting
+
+policy {
+    actions: {
+        lighting.check_devices: [Access.system]
+    }
+}
+```
+
+```jadpo check project=matter-border-router file=domains/lighting/actions/check_devices.jadpo hidden
+use app { home }
+
+/// Looks over the fabric's devices.
+action check_devices() -> Unit {
+    var page: Page<Matter.Device> = home.devices.list()
+    if (list.count(page.items) == 0) {
+        return
+    }
+}
+```
+
+```jadpo check project=matter-border-router file=domains/lighting/schedules/nightly_check.jadpo hidden migrate=initial
+use lighting/actions { check_devices }
+
+/// Looks over the devices each night.
+schedule nightly_check {
+    every: 1d
+    run: check_devices()
 }
 ```
 
@@ -13440,7 +13478,9 @@ deployable runs on the system it is built on, so a build on a Mac or on
 Windows is refused (`deployable.target_unsupported`). All this is of the
 one deployable that reaches the connection ([Where it
 runs](#where-it-runs-2)), which runs the radio: the app's others need
-nothing, and with none that reaches it Jadpo is no border router.
+nothing. When no code the app runs reaches the connection, nothing would
+route, so `border_router: true` is refused
+([`connection.border_router_unused`](../errors/connection.border_router_unused.md)).
 
 The deployable checks them as it starts, and stops naming each one it
 lacks and how to give it:
@@ -13772,7 +13812,7 @@ In the store `events: { store: }` names, beside the outbox:
 
 | Table | Holds |
 |---|---|
-| `jadpo_matter_devices` | Each device's record, its certificate, its state, `pairing`, `paired` or `removing`, and whether it is reachable |
+| `jadpo_matter_devices` | Each device's record, its certificate, its state, `pairing`, `paired` or `removing`, whether it is reachable, and the issuer and serial number of the two certificates its attestation was checked by |
 | `jadpo_matter_state` | Each subscribed endpoint's last state, by cluster, with the device's data version |
 | `jadpo_matter_log` | The command log |
 | `jadpo_matter_pairings` | Each pairing under way, never its code |
@@ -13873,10 +13913,13 @@ each authority signed itself, each certification key was signed by the
 CSA's certification authority, and each revocation list was signed by
 its maker's key, which chains to an authority the ledger approves. A list
 that can't be read, fails a check or was to be replaced by now is named in
-the store with the reason. A certificate revoked once stays revoked,
-whatever a later list leaves out. The release
-is refused while the store is more than 30 days old, so a release lets
-in neither a certificate revoked since nor too few new makers.
+the store with the reason and the key id of the issuer it is for. The
+entries of a list that was only due to be replaced still count, and
+Jadpo warns of no device for it; a device that one of the others may name
+pairs with a warning ([Attestation](#attestation)). A certificate revoked
+once stays revoked, whatever a later list leaves out. The release
+is refused while the store is more than 30 days old, so a release's
+lists and its makers are never older than that.
 
 The checks run in order, and the first that fails refuses the device:
 
@@ -13886,7 +13929,10 @@ The checks run in order, and the first that fails refuses the device:
    valid at the time of pairing, the authority's included; their vendor
    and product ids agreeing.
 2. **Revocation**: neither the device's certificate nor its
-   intermediate on the store's lists, which fails `revoked`.
+   intermediate on the store's lists, which fails `revoked`. A list the
+   store names as not read refuses nothing: it is for a device when its
+   issuer's key id is the one either certificate names, or, where the
+   store has no key id for it, when its vendor is the device's.
 3. **The challenge**: the device's key signed its answer followed by
    the session's own attestation challenge, and the answer carries the
    random nonce Jadpo sent.
@@ -14468,7 +14514,7 @@ package's name, as its types are.
 | The MQTT driver | Built: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, a package's events among them in the device's spelling, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
 | The Matter connection and its fabric | Built: `Driver.matter` connections, natively, with `fabric:`, `label:`, `interface:`, `test_devices:` and their checks, devices found on every eligible interface when `interface:` names none, at most one an app (`connection.matter_repeated`); `Matter.Fabric` settings made by `jadpo matter fabric new`, their certificates one chain, the root key kept apart; the device store in the events store; one server holding the fabric by a lock, a check of it unanswered counting as lost, a standby not ready taking it over within ten seconds, and a controller that stopped started again, on `jadpo dev` and a built native deployable alike; one deployable reaching the connection (`deployable.matter_shared`), a deployable's plan keeping it only when its routes, subscribers or schedules reach it, and the controller built only into a deployable whose plan keeps it, and a Workers deployable that reaches it refused (`deployable.target_unsupported`); the network report, `/health/ready`, the manifest's `one_server` and `jadpo dev`'s stand-in ([Matter devices](#matter-devices)). |
 | Pairing and removing a Matter device on the network | Built: `home.devices.pair`, `get`, `list` and `remove`, natively, and `jadpo matter pair`, `devices` and `remove`; pairing from a device's manual code or its QR code's text, a `Matter.SetupCode` never kept, logged or shown, one pairing at a time, each device's attestation checked as it pairs and kept as its `attestation`, Jadpo's own access-list entry, the fabric's label, its endpoints and basic information read into its `Matter.Device`; `Matter.DeviceAdded`, `Matter.PairingFailed` and `Matter.DeviceRemoved`; the `pairing` record and its clean-up once the fail-safe has passed, a pairing stopped by the server's stopping failed `interrupted`; removal with `forget:`, an interrupted one finished or put back, `left` only for a device that says so over an authenticated session, node ids never reused, even after a restore; `type.matter_endpoint_made`; and the route check for a device behind a border router, naming the host's settings; against the test rig's virtual devices, a light, a plug, a metering plug, a thermostat, a radiator valve and a temperature and humidity sensor ([Pairing Matter devices](#pairing-matter-devices)). |
-| Matter device attestation | Partly built: the controller's check of a device's certificate chain, its revocation, its signature of a fresh challenge and its product's certification against the trust store each release carries, run as each device pairs, each failure refused with its reason and the result kept as the device's `attestation`; the store's production half read from the CSA's ledger as a release step and its test half from the CSA's published test credentials, with the check that fails a release whose store is stale; test devices only with `test_devices: true`, and `PolicyChange.matter_test_devices` ([Attestation](#attestation), [The trust store](#the-trust-store)). Not built yet: a certified device's attestation checked against the production half with the device in hand. |
+| Matter device attestation | Partly built: the controller's check of a device's certificate chain, its revocation, its signature of a fresh challenge and its product's certification against the trust store each release carries, run as each device pairs, each failure refused with its reason and the result kept as the device's `attestation`; a warning when its revocation list couldn't be read; the store's production half read from the CSA's ledger as a release step and its test half from the CSA's published test credentials, a stale store failing a release; test devices only with `test_devices: true`, and `PolicyChange.matter_test_devices` ([Attestation](#attestation), [The trust store](#the-trust-store)). Not built yet: a certified device's attestation checked against the production half with the device in hand. |
 | Pairing a new Matter device over Bluetooth | Partly built: `wifi:` and `thread:` and their checks; finding a device out of its box over Bluetooth, through BlueZ on Linux and CoreBluetooth on a Mac, at the same time as on the network; Matter's transport over Bluetooth; the Wi-Fi or Thread network given once the device is attested, and the device then found on it; `no_network` for one that needs a network the connection doesn't have; against the test rig's virtual device out of its box, over a stand-in for the radio and, on Linux, over the kernel's virtual Bluetooth controllers ([Pairing a new device](#pairing-a-new-device)). Not built yet: the same with a device in hand, on a Mac with Apple's profile. |
 | Sharing a Matter device, and a fabric's new intermediate key | Built: `jadpo matter share`, opening a device's pairing window for another app with a new code each time, replacing the window Jadpo opened before and leaving one another app opened; `jadpo matter fabric rotate`, signing a new intermediate key and Jadpo's own certificate with the root key and replacing the setting whole, every device answering the old setting and the new ([Sharing a device, and its access](#sharing-a-device-and-its-access)). |
 | Matter commands, reads and writes | Built: each cluster's calls on the connection; the Matter failures; commands that set a value marked safe to repeat, and those that step one unkeyed; a delivery parked whenever such a one's outcome is lost; `timeout:` and `rate_limit:`; the command log, written before each command is sent and ended for one whose sender is gone, `audit:` and `Matter.CommandRecorded` ([Controlling Matter devices](#controlling-matter-devices)); `jadpo dev`'s development fabric and `jadpo matter simulate`, and a test's simulated fabric, `make.Matter.Device`, the connection's fake and `.requests` ([Matter in development and tests](#matter-in-development-and-tests)). |
@@ -14767,6 +14813,7 @@ public type SlotTaken = Failure {
 - [`connection.asks_not_granted`](../errors/connection.asks_not_granted.md)
 - [`connection.scope_not_requested`](../errors/connection.scope_not_requested.md)
 - [`connection.on_behalf_of_missing`](../errors/connection.on_behalf_of_missing.md)
+- [`connection.border_router_unused`](../errors/connection.border_router_unused.md)
 
 
 ### Time limit errors

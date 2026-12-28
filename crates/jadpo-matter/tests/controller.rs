@@ -402,7 +402,7 @@ pub(crate) fn paired_by(controller: &Controller, code: Code, node_id: u64) -> De
                 ]
             );
             assert!(!certificate.is_empty());
-            report
+            *report
         }
         (_, other) => panic!("expected the device to pair, got {other:?}"),
     }

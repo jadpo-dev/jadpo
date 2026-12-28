@@ -366,7 +366,7 @@ pub enum Happening {
     Paired {
         pairing: [u8; 16],
         node_id: u64,
-        report: DeviceReport,
+        report: Box<DeviceReport>,
         authority: String,
         certificate: Vec<u8>,
     },
@@ -1576,7 +1576,7 @@ impl<C: Crypto> Node<'_, C> {
         Ok(Happening::Paired {
             pairing: request.pairing,
             node_id: request.node_id,
-            report,
+            report: Box::new(report),
             authority: attested.authority,
             certificate,
         })
@@ -1904,6 +1904,8 @@ impl<C: Crypto> Node<'_, C> {
                 challenge,
                 attestation: attested.attestation,
                 authority: attested.authority,
+                certificates: attested.certificates,
+                unread: attested.unread,
                 vendor_id,
                 product_id,
             }),
@@ -2071,6 +2073,8 @@ impl<C: Crypto> Node<'_, C> {
             product_id: attested.product_id,
             network,
             attestation: attested.attestation,
+            certificates: attested.certificates.clone(),
+            unread: attested.unread.clone(),
             description: self.described(session).await?,
         })
     }
@@ -2623,6 +2627,8 @@ struct Attested {
     challenge: [u8; 16],
     attestation: crate::Attestation,
     authority: String,
+    certificates: attestation::Certificates,
+    unread: Vec<attestation::UnreadList>,
     vendor_id: u16,
     product_id: u16,
 }

@@ -224,6 +224,51 @@ pub fn deployable_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(target_problems(db, project));
         out.extend(matter_shared(db, project));
     }
+    // A route no deployable serves may be the one that reaches it, so
+    // what is wrong above is said alone.
+    if out.is_empty() {
+        out.extend(border_router_unused(db, project));
+    }
+    out
+}
+
+/// `connection.border_router_unused` (area 11, "Jadpo as a border
+/// router"): `border_router: true` on a Matter connection that none of the
+/// app's deployables reaches. Only the one that reaches it runs its radio,
+/// so nothing would route for its Thread network.
+fn border_router_unused(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let connections = crate::matter::matter_connections(db, project);
+    if !connections.problems.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for matter in &connections.list {
+        let Some(at) = matter.border_router() else {
+            continue;
+        };
+        let home = &matter.name;
+        if reaches(db, project)
+            .iter()
+            .any(|reached| reached.connections.contains_key(home))
+        {
+            continue;
+        }
+        out.push(
+            Diagnostic::new(
+                &rule::CONNECTION_BORDER_ROUTER_UNUSED,
+                format!(
+                    "`{home}` makes Jadpo a border router, and no code the app runs reaches `{home}`"
+                ),
+            )
+            .at(at.clone(), "nothing would route")
+            .reason(format!(
+                "The deployable that reaches a Matter connection runs its radio, and is its Thread network's border router. A deployable reaches `{home}` when a route or tool it serves, or a subscriber or schedule it runs, calls it, or when it runs subscribers and `receiving:` lists `{home}`'s events. None does, so no server would open the radio or route anything."
+            ))
+            .next(format!(
+                "Call `{home}` from an action that a route, a subscriber or a schedule runs, list the events you take from it in `receiving:`, or remove `border_router: true`"
+            )),
+        );
+    }
     out
 }
 
