@@ -15,7 +15,7 @@
 //! first leaves the rest for the next.
 
 use std::sync::{Arc, Once};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jadpo_runtime::{Database, SqlValue};
 
@@ -28,9 +28,10 @@ const SPARE_FOR: u64 = 24 * 60 * 60;
 /// each.
 const SPARES: usize = 256;
 
-/// How many of each go in one sweep, more than a run leaves: each takes
-/// tens of milliseconds, and the others wait their turn meanwhile.
-const CROWD_AT_ONCE: usize = 256;
+/// How long a sweep spends on spares beyond [`SPARES`]: each drop waits for
+/// a checkpoint, half a second on a busy server, and the others wait their
+/// turn meanwhile.
+const CROWD_FOR: Duration = Duration::from_secs(5);
 
 /// How long a template stays however many there are, in seconds: a process
 /// may still copy one it used within [`STAMPED_FOR`].
@@ -110,7 +111,7 @@ fn crowded(kept: &[(String, String)], now: u64) -> Vec<&str> {
     let mut out = Vec::new();
     for (mut spares, stays_for) in [(copies, 0), (templates, COPIED_FOR)] {
         spares.sort_unstable();
-        let extra = spares.len().saturating_sub(SPARES).min(CROWD_AT_ONCE);
+        let extra = spares.len().saturating_sub(SPARES);
         out.extend(
             spares
                 .into_iter()
@@ -219,7 +220,11 @@ pub fn sweep(server: &Server) {
         for batch in undated.chunks(STAMPED_AT_ONCE) {
             let _ = server.admin(&batch.join(";\n"));
         }
+        let until = Instant::now() + CROWD_FOR;
         for name in crowded(&kept, now()) {
+            if Instant::now() > until {
+                break;
+            }
             let _ = server.admin(&format!("DROP DATABASE IF EXISTS \"{name}\""));
         }
         let _ = turn.rollback().await;

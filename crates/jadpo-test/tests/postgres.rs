@@ -1186,9 +1186,20 @@ fn a_run_makes_no_more_copies_than_its_tests_can_use() {
     host.finish(false);
 }
 
-/// Whether the server has a database called `name`.
+/// Whether the server has a database called `name`, and not only one whose
+/// name goes on from it, as another test's `…_12` does from `…_1`.
 fn there(runtime: &Runtime, name: &str) -> bool {
-    !database_ids(runtime, name).is_empty()
+    let server = jadpo_test::database::server().unwrap();
+    let store = postgres(&server.url("postgres")).unwrap();
+    runtime.block_on(async {
+        !rows(
+            &store,
+            "SELECT 1::int4 FROM pg_database WHERE datname = $1",
+            &[SqlValue::Text(name.into())],
+        )
+        .await
+        .is_empty()
+    })
 }
 
 #[test]
@@ -1221,10 +1232,12 @@ fn what_runs_left_long_ago_is_dropped() {
     let runtime = Runtime::new().unwrap();
     let server = jadpo_test::database::server().unwrap();
     let unique = &jadpo_test::postgres::process_tag()[8..];
-    // Named by processes of 2001, and a template last used then.
+    // Named by processes of 2001, and a template last used then. The spare
+    // is of no template (theirs are named by 12 hexadecimal digits), so no
+    // run takes this one, which has no tables, for a copy of its own.
     let old = [
         format!("jadpo_test_3b9aca00{unique}_0"),
-        format!("jadpo_free_b489b64a3cd0_jadpo_left_3b9aca00{unique}_0"),
+        format!("jadpo_free_none_jadpo_left_3b9aca00{unique}_0"),
         format!("jadpo_tpl_old_{unique}"),
     ];
     let new = format!("jadpo_tpl_new_{unique}");
