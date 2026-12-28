@@ -643,6 +643,12 @@ pub fn seeds() -> Vec<Vec<u8>> {
         })
         .chain([step(0, 7, &[3, 0]), step(0, 7, &[0, 0x0F])])
         .collect();
+    // More to nobody than its part, and then a device's own.
+    let strays: Vec<Vec<u8>> = [step(0, 7, &[0, 0, device, 0])]
+        .into_iter()
+        .chain((0..40).map(|_| step(0, 2, &on(host, other, 0, 100, 1, b"anybody?"))))
+        .chain([step(0, 2, &on(host, device, 0, 100, 1, b"invoke"))])
+        .collect();
     let refused: Vec<Vec<u8>> = (0..28)
         .flat_map(|to| {
             [
@@ -666,6 +672,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
         &asks,
         &nat64,
         &services,
+        &strays,
         &ranges,
         &refused,
         &raw,
