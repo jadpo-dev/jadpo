@@ -947,6 +947,77 @@ fn a_project_with_no_connections_gaining_its_first_host_needs_a_person() {
     assert_eq!(problems(&root), Vec::<String>::new());
 }
 
+/// A Matter connection reaches the local network, so a new one needs a
+/// person as any connection's new host does (area 11, "The connection"),
+/// and taking it away needs no one.
+#[test]
+fn a_new_matter_connection_needs_a_person() {
+    const HOME: &str = "        home: {\n            driver: Driver.matter\n            fabric: config.home_fabric\n            domains: [lending]\n        }\n";
+    const FABRIC: &str =
+        "    /// The keys of the devices the library controls.\n    home_fabric: Matter.Fabric\n";
+    let root = library("matter");
+    let before = fs::read_to_string(root.join("network.jadpo_record")).expect("the record");
+    edit(
+        &root,
+        "app.jadpo",
+        "            url: config.database_url\n        }\n",
+        &format!("            url: config.database_url\n        }}\n{HOME}"),
+    );
+    edit(
+        &root,
+        "app.jadpo",
+        "    connections: {\n",
+        "    events: {\n        store: main\n    }\n    connections: {\n",
+    );
+    edit(
+        &root,
+        "config.jadpo",
+        "    database_url: PostgresUrl\n",
+        &format!("    database_url: PostgresUrl\n{FABRIC}"),
+    );
+    assert_eq!(jadpo(&root, &["fmt"]).code, 0);
+    let recorded = jadpo(&root, &["records", "update"]);
+    assert_eq!(recorded.code, 0, "{}", recorded.stdout);
+    assert_eq!(
+        problems(&root),
+        ["acceptance.missing: a new outside host the app can send data to needs a person: home"]
+    );
+    let record = fs::read_to_string(root.join("network.jadpo_record")).expect("the record");
+    assert!(
+        record.contains("connection home\n    for Matter devices\n    host the local network\n"),
+        "{record}"
+    );
+    assert_eq!(
+        jadpo(&root, &["acceptance", "new", "control_the_lamps"]).code,
+        0
+    );
+    let files = acceptance_files(&root);
+    let text = fs::read_to_string(&files[0]).expect("read");
+    assert_eq!(
+        text,
+        "acceptance {\n    changes: {\n        home: NetworkChange.host_added\n    }\n}\n"
+    );
+    fs::write(
+        &files[0],
+        format!("/// The library's lamps are switched from the desk from now on.\n{text}"),
+    )
+    .expect("written");
+    assert_eq!(problems(&root), Vec::<String>::new());
+
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "The lamps"]);
+    git(&root, &["checkout", "-q", "main"]);
+    git(&root, &["merge", "-q", "change"]);
+    git(&root, &["checkout", "-q", "-b", "without"]);
+    edit(&root, "app.jadpo", HOME, "");
+    edit(&root, "config.jadpo", FABRIC, "");
+    let recorded = jadpo(&root, &["records", "update"]);
+    assert_eq!(recorded.code, 0, "{}", recorded.stdout);
+    assert_eq!(problems(&root), Vec::<String>::new());
+    let after = fs::read_to_string(root.join("network.jadpo_record")).expect("the record");
+    assert_eq!(after, before);
+}
+
 /// A change that widens a grant and changes the schema needs both a
 /// person's acceptance and a migration, and neither waits for the other: a
 /// held-out run (chunk 10.7d) was told to fix the acceptance first by the

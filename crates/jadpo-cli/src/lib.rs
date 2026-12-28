@@ -58,6 +58,7 @@ mod incident;
 mod inspect;
 mod install;
 pub mod interactive;
+mod kept_builds;
 pub mod keys;
 pub mod launcher;
 mod local;
