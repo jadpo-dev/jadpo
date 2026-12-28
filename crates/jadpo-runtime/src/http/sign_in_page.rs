@@ -159,7 +159,7 @@ pub(super) async fn answer(
         )
     };
     let body = body.unwrap_or_else(|| message("This page can't be shown."));
-    let mut response = finish(app.table, response, &body, locale, Cache::Never);
+    let mut response = finish(app.table, "SignIn", response, &body, locale, Cache::Never);
     response.route = Some(Arc::from(label));
     response
 }

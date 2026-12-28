@@ -1,22 +1,32 @@
-//! An application's own look (area 22, "Your brand colour"; chunk PG6c):
-//! `application { theme: { brand: "#c8324f" } }`, the one colour its pages'
-//! shades are worked out from.
+//! An application's own look (area 22, "How pages look"; chunk PG6c):
+//! `application { theme: }`, with `brand:`, the one colour its pages'
+//! shades are worked out from, and the colours and sizes of its own that
+//! `app.css` may use by name (`app_css`).
 
 use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
-use jadpo_syntax::ast::AstNode;
+use jadpo_std::pages::{LOOK_COLOURS, LOOK_SIZES};
+use jadpo_syntax::ast::{self, AstNode};
 
+use crate::connections::whole;
 use crate::emails::{application, literal_text};
 use crate::tree::{self, name_text, node_span};
 
 /// What `theme:` holds.
-pub const KEYS: [&str; 1] = ["brand"];
+pub const KEYS: [&str; 3] = ["brand", "colours", "sizes"];
+
+/// The largest of an app's own sizes, in pixels.
+const LARGEST: u32 = 4000;
 
 /// `theme:` as read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Theme {
     /// `brand:`, its red, green and blue.
     pub brand: Option<[u8; 3]>,
+    /// `colours:`, each by its name in CSS, on a light page and a dark one.
+    pub colours: Vec<(String, [u8; 3], [u8; 3])>,
+    /// `sizes:`, each by its name in CSS, in pixels.
+    pub sizes: Vec<(String, u32)>,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -35,48 +45,153 @@ pub fn theme(db: &dyn Db, project: Project) -> Theme {
         let settings = tree::members(member.block());
         if settings.is_empty() {
             out.problems.push(
-                invalid("`theme:` gives no colour", node_span(&path, member.syntax()), "no `brand:`")
-                    .reason("`theme:` holds `brand:`, the colour Jadpo works out your pages' other shades from.")
+                invalid("`theme:` gives nothing", node_span(&path, member.syntax()), "no `brand:`")
+                    .reason("`theme:` holds `brand:`, the colour Jadpo works out your pages' other shades from, and the app's own `colours:` and `sizes:`.")
                     .next("Write `theme: { brand: \"#0b7a63\" }` with your brand's colour, or remove `theme:` to keep Jadpo's green"),
             );
         }
         for (setting, entry) in settings {
-            let name = name_text(&setting).unwrap_or_default();
-            if name != "brand" {
-                let next = match nearest(&name, KEYS) {
-                    Some(meant) => format!("Write `{meant}:`"),
-                    None => format!("Remove `{name}:`"),
-                };
-                out.problems.push(
-                    invalid(format!("`{name}` isn't something `theme:` has"), node_span(&path, setting.syntax()), "not a setting")
-                        .reason("`theme:` holds `brand:`, one colour; Jadpo works out every other shade from it.")
-                        .next(next),
-                );
-                continue;
-            }
-            let span = entry.value().map_or_else(
-                || node_span(&path, entry.syntax()),
-                |value| node_span(&path, value.syntax()),
-            );
-            let written = entry.value().as_ref().and_then(literal_text);
-            match written.as_deref().and_then(colour) {
-                Some(brand) => out.brand = Some(brand),
-                None => out.problems.push(
-                    invalid("`brand:` isn't a colour", span, "not `#` and six digits")
-                        .reason("A colour is written as `#` and six hexadecimal digits, two each for red, green and blue, as a design tool shows it.")
-                        .next(match written.as_deref().and_then(longer) {
-                            Some(long) => format!("Write `brand: \"{long}\"`"),
-                            None => "Write the colour like `brand: \"#0b7a63\"`".to_string(),
-                        }),
-                ),
+            match name_text(&setting).unwrap_or_default().as_str() {
+                "brand" => out.brand = out.colour(&path, "brand", &entry),
+                "colours" => out.colours(&path, &entry),
+                "sizes" => out.sizes(&path, &entry),
+                name => out.unknown(&path, name, &setting, "theme", &KEYS),
             }
         }
     }
     out
 }
 
+impl Theme {
+    fn unknown(&mut self, path: &str, name: &str, key: &ast::Name, of: &str, keys: &[&str]) {
+        let next = match nearest(name, keys.iter().copied()) {
+            Some(meant) => format!("Write `{meant}:`"),
+            None => format!("Remove `{name}:`"),
+        };
+        let all: Vec<String> = keys.iter().map(|key| format!("`{key}:`")).collect();
+        self.problems.push(
+            invalid(
+                format!("`{name}` isn't something `{of}:` has"),
+                node_span(path, key.syntax()),
+                "not a setting",
+            )
+            .reason(format!("`{of}:` holds {}.", all.join(", ")))
+            .next(next),
+        );
+    }
+
+    fn colour(&mut self, path: &str, key: &str, entry: &ast::Member) -> Option<[u8; 3]> {
+        let span = value_span(path, entry);
+        let written = entry.value().as_ref().and_then(literal_text);
+        let read = written.as_deref().and_then(colour);
+        if read.is_none() {
+            self.problems.push(
+                invalid(format!("`{key}:` isn't a colour"), span, "not `#` and six digits")
+                    .reason("A colour is written as `#` and six hexadecimal digits, two each for red, green and blue, as a design tool shows it.")
+                    .next(match written.as_deref().and_then(longer) {
+                        Some(long) => format!("Write `{key}: \"{long}\"`"),
+                        None => format!("Write the colour like `{key}: \"#0b7a63\"`"),
+                    }),
+            );
+        }
+        read
+    }
+
+    /// The app's own name `key` gives, as CSS has it, when nothing else has
+    /// that name.
+    fn named(&mut self, path: &str, key: &ast::Name) -> Option<String> {
+        let name = name_text(key)?.replace('_', "-");
+        let jadpos = LOOK_COLOURS.iter().any(|(held, _)| *held == name)
+            || LOOK_SIZES.iter().any(|(held, _)| *held == name);
+        let twice = self.colours.iter().any(|(held, ..)| *held == name)
+            || self.sizes.iter().any(|(held, _)| *held == name);
+        if jadpos || twice {
+            let whose = if jadpos {
+                "one of Jadpo's own"
+            } else {
+                "in `theme:` already"
+            };
+            self.problems.push(
+                invalid(
+                    format!("The name `{name}` is {whose}"),
+                    node_span(path, key.syntax()),
+                    "a name that is taken",
+                )
+                .reason(format!(
+                    "`app.css` uses every colour and size by its name, `var(--{name})`, so each name means one thing."
+                ))
+                .next("Give it another name, for what it is used for, such as `sale`"),
+            );
+            return None;
+        }
+        Some(name)
+    }
+
+    fn colours(&mut self, path: &str, entry: &ast::Member) {
+        for (key, shades) in tree::members(entry.block()) {
+            let Some(name) = self.named(path, &key) else {
+                continue;
+            };
+            let (mut light, mut dark) = (None, None);
+            let members = tree::members(shades.block());
+            let given: Vec<String> = members.iter().filter_map(|(key, _)| name_text(key)).collect();
+            if let Some(lacks) = ["light", "dark"]
+                .iter()
+                .find(|key| !given.iter().any(|given| given == *key))
+            {
+                self.problems.push(
+                    invalid(
+                        format!("`{name}` has no `{lacks}:` colour"),
+                        node_span(path, shades.syntax()),
+                        &format!("no `{lacks}:`"),
+                    )
+                    .reason("Pages are light or dark as the reader's device asks, and one colour is seldom readable on both.")
+                    .next("Write `{ light: \"#b3261e\", dark: \"#ff9a9a\" }` with the two shades"),
+                );
+            }
+            for (key, shade) in members {
+                match name_text(&key).unwrap_or_default().as_str() {
+                    "light" => light = self.colour(path, "light", &shade),
+                    "dark" => dark = self.colour(path, "dark", &shade),
+                    other => self.unknown(path, other, &key, &name, &["light", "dark"]),
+                }
+            }
+            if let (Some(light), Some(dark)) = (light, dark) {
+                self.colours.push((name, light, dark));
+            }
+        }
+    }
+
+    fn sizes(&mut self, path: &str, entry: &ast::Member) {
+        for (key, size) in tree::members(entry.block()) {
+            let Some(name) = self.named(path, &key) else {
+                continue;
+            };
+            match whole(&size).filter(|size| *size <= LARGEST) {
+                Some(size) => self.sizes.push((name, size)),
+                None => self.problems.push(
+                    invalid(
+                        format!("`{name}` isn't a size"),
+                        value_span(path, &size),
+                        &format!("not a whole number from 1 to {LARGEST}"),
+                    )
+                    .reason("A size is a whole number of pixels, at the browser's usual text size. It grows with the text when a reader makes that larger.")
+                    .next(format!("Write a whole number, such as `{}: 320`", name.replace('-', "_"))),
+                ),
+            }
+        }
+    }
+}
+
+fn value_span(path: &str, entry: &ast::Member) -> Span {
+    entry.value().map_or_else(
+        || node_span(path, entry.syntax()),
+        |value| node_span(path, value.syntax()),
+    )
+}
+
 /// `#c8324f` as its red, green and blue.
-fn colour(text: &str) -> Option<[u8; 3]> {
+pub(crate) fn colour(text: &str) -> Option<[u8; 3]> {
     let digits = text.strip_prefix('#')?;
     if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
@@ -86,7 +201,7 @@ fn colour(text: &str) -> Option<[u8; 3]> {
 }
 
 /// What was meant by `c8324f`, or by CSS's short `#c35`.
-fn longer(text: &str) -> Option<String> {
+pub(crate) fn longer(text: &str) -> Option<String> {
     let digits = text.strip_prefix('#').unwrap_or(text);
     let long = match digits.len() {
         3 => format!(

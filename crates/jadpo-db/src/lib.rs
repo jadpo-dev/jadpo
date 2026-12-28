@@ -89,7 +89,7 @@ pub struct Record {
 /// a migration's folder that isn't source, a generated record of any kind,
 /// one under its old name, a prompt's text in a `prompts/` folder (area
 /// 21), or an email's template in an `emails/` folder or a document's in
-/// a `documents/` folder (area 16).
+/// a `documents/` folder (area 16), or [`APP_CSS`].
 pub fn is_record(path: &str) -> bool {
     if record::kind_of(path).is_some() || record::renamed(path).is_some() {
         return true;
@@ -97,7 +97,11 @@ pub fn is_record(path: &str) -> bool {
     if places::is_package_data(path) {
         return true;
     }
-    if is_prompt_text(path) || is_prompt_recording(path) || is_template(path) {
+    if is_prompt_text(path)
+        || is_prompt_recording(path)
+        || is_template(path)
+        || path == APP_CSS
+    {
         return true;
     }
     matches!(
@@ -110,6 +114,10 @@ pub fn is_record(path: &str) -> bool {
         ]
     )
 }
+
+/// The app's own CSS for its pages (area 22, "Your own CSS"), beside
+/// `app.jadpo`.
+pub const APP_CSS: &str = "app.css";
 
 /// The extension of a prompt's text (area 21).
 pub const PROMPT_EXTENSION: &str = ".prompt";

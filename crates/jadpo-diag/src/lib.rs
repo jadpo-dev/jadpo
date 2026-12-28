@@ -1564,8 +1564,12 @@ rules! {
         "A subscriber failed for good during a test, or its rerun no longer matched the record of its steps";
     TEST_UNEXPECTED_FAILURE: "test.unexpected_failure", area 13, Error, Agent,
         "A test ended in a failure it didn't check for";
+    THEME_CSS_INVALID: "theme.css_invalid", area 22, Error, Agent,
+        "`app.css` can't be read as CSS, loads something from elsewhere, or uses a name or a class the app's pages don't have";
     THEME_SETTINGS_INVALID: "theme.settings_invalid", area 22, Error, Agent,
-        "The application's `theme:` gives no colour, one that isn't `#` and six digits, or something `theme:` doesn't have";
+        "The application's `theme:` is empty, or gives a colour, a size or a name it can't have, or something `theme:` doesn't have";
+    THEME_VALUE_RAW: "theme.value_raw", area 22, Error, Agent,
+        "`app.css` writes a colour or a fixed size itself, where the app's design has names for them";
     THREAD_BORDER_ROUTER_UNAVAILABLE: "thread.border_router_unavailable", area 14, Error, Human,
         "No border router on the network takes a one-time code now, the one named doesn't, or several do and none was named";
     THREAD_CODE_REFUSED: "thread.code_refused", area 14, Error, Human,

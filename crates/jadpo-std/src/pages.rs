@@ -143,6 +143,78 @@ pub struct SignInByEmail {
 /// The address of [`SignInPage`].
 pub const SIGN_IN: &str = "sign-in";
 
+/// The colours of Jadpo's look by the names CSS has them under, `--brand`
+/// (area 22, "Your own CSS"), with each one's light shade.
+pub const LOOK_COLOURS: [(&str, [u8; 3]); 14] = [
+    ("brand", [0x0b, 0x7a, 0x63]),
+    ("on-brand", [0xff, 0xff, 0xff]),
+    ("brand-hover", [0x01, 0x64, 0x50]),
+    ("mark", [0x0b, 0x7a, 0x63]),
+    ("page", [0xff, 0xff, 0xff]),
+    ("panel", [0xf6, 0xf6, 0xf6]),
+    ("line", [0xe4, 0xe4, 0xe4]),
+    ("edge", [0x86, 0x86, 0x86]),
+    ("text", [0x17, 0x17, 0x17]),
+    ("muted", [0x5e, 0x5e, 0x5e]),
+    ("second", [0xec, 0xec, 0xec]),
+    ("second-hover", [0xd7, 0xd7, 0xd7]),
+    ("error", [0xb3, 0x21, 0x2a]),
+    ("error-soft", [0xfd, 0xee, 0xee]),
+];
+
+/// The sizes every app's CSS has, in pixels at the browser's usual text
+/// size.
+pub const LOOK_SIZES: [(&str, u32); 10] = [
+    ("size-4", 4),
+    ("corner", 8),
+    ("size-8", 8),
+    ("size-12", 12),
+    ("size-14", 14),
+    ("size-16", 16),
+    ("size-24", 24),
+    ("size-32", 32),
+    ("size-48", 48),
+    ("size-64", 64),
+];
+
+/// The classes of what Jadpo draws, which an app's CSS may style. They are
+/// kept from release to release.
+pub const LOOK_CLASSES: [&str; 20] = [
+    "answers",
+    "buttons",
+    "choice",
+    "choices",
+    "field",
+    "hint",
+    "label",
+    "left",
+    "link",
+    "needs",
+    "none",
+    "price",
+    "primary",
+    "quiet",
+    "refused",
+    "second",
+    "secondary",
+    "step",
+    "wrong",
+    "page-sign-in",
+];
+
+/// The class of the pages of the journey `name`: `PlaceOrder` is
+/// `page-place-order`.
+pub fn page_class(name: &str) -> String {
+    let mut out = "page".to_string();
+    for letter in name.chars() {
+        if letter.is_uppercase() {
+            out.push('-');
+        }
+        out.extend(letter.to_lowercase());
+    }
+    out
+}
+
 /// What Jadpo itself says around a form (`jadpo: { page_continue: }`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FormWords {

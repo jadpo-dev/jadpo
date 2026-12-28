@@ -1402,9 +1402,10 @@ impl Plan {
         (routes.pages, routes.forms) = (pages, forms);
         routes.form_words = pages::form_words(db, project, &routes);
         if !(routes.pages.is_empty() && routes.forms.is_empty()) {
-            routes.theme = jadpo_check::theme::theme(db, project)
-                .brand
-                .map(theme::styles);
+            routes.theme = theme::look(
+                jadpo_check::theme::theme(db, project),
+                jadpo_check::app_css::app_css(db, project).text.as_deref(),
+            );
         }
         // What each committed change clears, from every cache the
         // application keeps (area 5, "Caches"; chunk Q9).

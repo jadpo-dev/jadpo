@@ -259,3 +259,48 @@ fn a_page_takes_the_apps_own_brand_colour() {
     let policy = header(&page, "content-security-policy");
     assert!(policy[0].contains(&named), "{policy:?}");
 }
+
+/// An app's own CSS (area 22, "Your own CSS"): sent after Jadpo's look, let
+/// in by the page's policy, and given the names it may use.
+#[test]
+fn a_page_takes_the_apps_own_css() {
+    let mut files: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|&(path, text)| {
+            let text = match path {
+                "app.jadpo" => text.replacen(
+                    "application {\n",
+                    "application {\n    theme: {\n        colours: {\n            sale: {\n                light: \"#b3261e\"\n                dark: \"#ff9a9a\"\n            }\n        }\n        sizes: {\n            poster: 320\n        }\n    }\n",
+                    1,
+                ),
+                _ => text.to_string(),
+            };
+            (path, text)
+        })
+        .collect();
+    files.push((
+        "app.css",
+        "/* Ours. */\nh1 {\n    color: var(--sale);\n    max-width: var(--poster);\n}\n".to_string(),
+    ));
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    let (_dir, root) = project(&files);
+    let page = get_with(&root, "/orders/00000000-0000-4000-8000-000000000001", &[]);
+    assert_eq!(page.status, 200);
+    let html = String::from_utf8(page.body.clone()).expect("text");
+    let theme = html
+        .split_once("</style><style>")
+        .and_then(|(_, rest)| rest.split_once("</style>"))
+        .map(|(theme, _)| theme)
+        .expect("the app's own CSS, after Jadpo's look");
+    assert!(
+        theme.starts_with(":root{--sale:#b3261e;--size-4:0.25rem;"),
+        "{theme}"
+    );
+    assert!(theme.contains("--poster:20rem;}@media(prefers-color-scheme:dark){:root{--sale:#ff9a9a;}}h1 {"), "{theme}");
+    assert!(!theme.contains("Ours"), "{theme}");
+    assert!(html.contains("<body class=\"page-"), "{html}");
+    let hash = jadpo_value::hash::sha256(theme.as_bytes());
+    let named = format!(" 'sha256-{}';", jadpo_value::encoding::to_base64(&hash));
+    let policy = header(&page, "content-security-policy");
+    assert!(policy[0].contains(&named), "{policy:?}");
+}

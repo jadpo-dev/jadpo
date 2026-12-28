@@ -6,6 +6,9 @@
 //! size in any colour. A brand is used as it is wherever it can be read, and
 //! made darker or lighter, keeping its hue, only until it can.
 
+use jadpo_check::theme::Theme;
+use jadpo_std::pages::LOOK_SIZES;
+
 /// White and black text, as `look.css` has them.
 const ON_DARK: Shade = [255, 255, 255];
 const ON_LIGHT: Shade = [0x17, 0x17, 0x17];
@@ -19,9 +22,41 @@ const READABLE: f64 = 4.6;
 
 type Shade = [u8; 3];
 
-/// The styles that give Jadpo's look `brand`'s shades. They are in no CSS
-/// layer, so they win over the look's own.
-pub(crate) fn styles(brand: Shade) -> String {
+/// What is sent after Jadpo's look: the brand's shades, then, for an app
+/// with CSS of its own, every colour and size it may name and that CSS. It is
+/// in no CSS layer, so it wins over the look's own.
+pub(crate) fn look(theme: &Theme, css: Option<&str>) -> Option<String> {
+    let brand = theme.brand.map(styles);
+    let Some(css) = css else {
+        return brand;
+    };
+    let (mut light, mut dark) = (String::new(), String::new());
+    for (name, on_light, on_dark) in &theme.colours {
+        light.push_str(&format!("--{name}:{};", hex(*on_light)));
+        dark.push_str(&format!("--{name}:{};", hex(*on_dark)));
+    }
+    // `--corner` is the look's own already.
+    let sizes = LOOK_SIZES
+        .iter()
+        .filter(|(name, _)| *name != "corner")
+        .copied();
+    let own = theme.sizes.iter().map(|(name, size)| (name.as_str(), *size));
+    for (name, size) in sizes.chain(own) {
+        light.push_str(&format!("--{name}:{}rem;", f64::from(size) / 16.0));
+    }
+    let mut out = brand.unwrap_or_default();
+    out.push_str(&format!(":root{{{light}}}"));
+    if !dark.is_empty() {
+        out.push_str(&format!(
+            "@media(prefers-color-scheme:dark){{:root{{{dark}}}}}"
+        ));
+    }
+    out.push_str(css);
+    Some(out)
+}
+
+/// The styles that give Jadpo's look `brand`'s shades.
+fn styles(brand: Shade) -> String {
     let light = Shades::of(brand, false).styles();
     let dark = Shades::of(brand, true).styles();
     format!(":root{{{light}}}@media(prefers-color-scheme:dark){{:root{{{dark}}}}}")

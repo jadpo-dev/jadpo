@@ -5,7 +5,9 @@
 //! route wouldn't send this caller.
 
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
-use jadpo_std::pages::{PageButton, PageField, PageNeed, PagePlan, PageSegment, PageStage};
+use jadpo_std::pages::{
+    PageButton, PageField, PageNeed, PagePlan, PageSegment, PageStage, page_class,
+};
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
 use jadpo_value::json::Path;
@@ -452,7 +454,7 @@ fn drawn(
         message(&why(app, api, answered.as_ref(), locale, locales))
     };
     // A page can show one person's record: no cache keeps it.
-    finish(app.table, response, &body, locale, Cache::Never)
+    finish(app.table, &shown.page.name, response, &body, locale, Cache::Never)
 }
 
 /// The language a request is answered in.
@@ -470,9 +472,10 @@ pub(super) enum Cache {
     Back,
 }
 
-/// `response` with `body` drawn as its page.
+/// `response` with `body` drawn as a page of the journey `name`.
 pub(super) fn finish(
     table: &RouteTable,
+    name: &str,
     mut response: Response,
     body: &Body,
     locale: u32,
@@ -499,7 +502,7 @@ pub(super) fn finish(
         ]
         .map(|(name, value)| (name.to_string(), value.to_string())),
     );
-    response.body = document(body, locale, theme).into_bytes();
+    response.body = document(name, body, locale, theme).into_bytes();
     response
 }
 
@@ -781,20 +784,22 @@ pub(super) fn called(
     translated(words, std::slice::from_ref(&value), locale, plan).ok()
 }
 
-fn document(body: &Body, locale: u32, theme: Option<&str>) -> String {
+fn document(name: &str, body: &Body, locale: u32, theme: Option<&str>) -> String {
     let lang = tag(locale);
     let dir = match jadpo_value::locale::direction(locale) {
         Value::Variant(direction) if direction.ordinal == 1 => " dir=\"rtl\"",
         _ => "",
     };
     let theme = theme.map_or_else(String::new, |theme| format!("<style>{theme}</style>"));
+    // What an app's own CSS calls the page (area 22, "Your own CSS").
+    let class = page_class(name);
     let Body {
         above,
         title,
         inside,
     } = body;
     format!(
-        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}</head><body><main>{above}<h1>{title}</h1>{inside}</main></body></html>\n"
+        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}</head><body class=\"{class}\"><main>{above}<h1>{title}</h1>{inside}</main></body></html>\n"
     )
 }
 

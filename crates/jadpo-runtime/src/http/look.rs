@@ -62,6 +62,8 @@ pub(super) fn font(request: &Request, font: Option<&'static [u8]>) -> Option<Res
 
 #[cfg(test)]
 mod tests {
+    use jadpo_std::pages::{LOOK_CLASSES, LOOK_COLOURS};
+
     use super::*;
 
     #[test]
@@ -73,6 +75,19 @@ mod tests {
             .collect();
         assert_eq!(FONT_PATH, format!("/_jadpo/hanken-grotesk-{hash}.woff2"));
         assert!(LOOK.contains(&format!("url({FONT_PATH})")));
+    }
+
+    #[test]
+    fn an_apps_css_is_told_the_names_the_look_has() {
+        let light = LOOK.split_once("@media").map_or(LOOK, |(light, _)| light);
+        for (name, [red, green, blue]) in LOOK_COLOURS {
+            let long = format!("--{name}:#{red:02x}{green:02x}{blue:02x}");
+            let short = format!("--{name}:#{:x}{:x}{:x};", red & 15, green & 15, blue & 15);
+            assert!(light.contains(&long) || light.contains(&short), "{name}");
+        }
+        for class in LOOK_CLASSES.iter().filter(|class| **class != "page-sign-in") {
+            assert!(LOOK.contains(&format!(".{class}")) || *class == "left", "{class}");
+        }
     }
 
     #[test]
