@@ -611,8 +611,9 @@ async fn stepped(
                     rekeyed = identity::renewal(plan, reissued);
                 }
             }
-            Err(why) => {
-                let why = identity::refusal(app.table, &why, request_id);
+            Err(refusal) => {
+                let mut why = identity::refusal(app.table, &refusal, request_id);
+                why.fault = refusal.fault;
                 // What is posted holds answers, which a redirect would lose:
                 // the refusal leaves them behind the browser's back button.
                 let instead = match request.method.as_str() {
