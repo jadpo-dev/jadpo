@@ -240,9 +240,9 @@ fn two_pages_never_share_an_address() {
 #[test]
 fn a_later_part_is_not_built_yet_and_never_ignored() {
     one(
-        &with("    stages: ", "    form: {}\n\n    stages: "),
+        &with("    stages: ", "    show: {}\n\n    stages: "),
         "toolchain.not_built_yet",
-        "`form:` in a journey isn't built yet",
+        "`show:` in a journey isn't built yet",
     );
 }
 

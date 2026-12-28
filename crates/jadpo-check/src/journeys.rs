@@ -8,6 +8,8 @@
 //! lifecycle: a stage the app gains later is an error here until the page
 //! covers it.
 
+mod form;
+
 use std::sync::Arc;
 
 use jadpo_db::{Db, File, ItemKind, Project, item_tree, location};
@@ -24,16 +26,12 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 3] = ["path", "load", "stages"];
+pub const ITEMS: [&str; 4] = ["path", "load", "form", "stages"];
+
+pub use form::{Choices, FieldModel, FormModel, StepModel};
 
 /// What a journey will hold, each a later chunk's.
-const LATER: [&str; 5] = [
-    "form",
-    "show",
-    "only",
-    "supported_platforms",
-    "platform_overrides",
-];
+const LATER: [&str; 4] = ["show", "only", "supported_platforms", "platform_overrides"];
 
 /// What a stage holds.
 const STAGE_ITEMS: [&str; 2] = ["waits_for", "ends"];
@@ -62,6 +60,8 @@ pub struct JourneyModel {
     pub load: String,
     /// What the route returns, which is all the page can show.
     pub output: String,
+    /// What it asks before there is a record, when it asks anything.
+    pub form: Option<FormModel>,
     /// The entity it follows, and the field that holds the stage.
     pub entity: String,
     pub field: String,
@@ -262,6 +262,23 @@ fn leaves<'m>(
     })
 }
 
+/// A member that names a route: what it takes, for what is said when it
+/// doesn't.
+struct Named {
+    item: &'static str,
+    /// Whether it takes a `GET`, or anything but.
+    reads: bool,
+    example: &'static str,
+    reason: &'static str,
+}
+
+const LOAD: Named = Named {
+    item: "load",
+    reads: true,
+    example: "GET",
+    reason: "A page shows what one of the app's `GET` routes returns, so the route's sign-in, checks and logic always apply to it.",
+};
+
 struct Reader<'a> {
     db: &'a dyn Db,
     project: Project,
@@ -270,7 +287,7 @@ struct Reader<'a> {
     out: Vec<Diagnostic>,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
     fn span(&self, node: &impl AstNode) -> Span {
         node_span(self.path, node.syntax())
     }
@@ -427,6 +444,20 @@ impl Reader<'_> {
                 followed.as_ref().map(|(_, field, _)| field.as_str()),
             )
         });
+        let form = items
+            .iter()
+            .find(|(held, _, _)| *held == "form")
+            .map(|(_, member, span)| {
+                let opens = address
+                    .as_ref()
+                    .zip(route.as_ref())
+                    .map(|((segments, _), (load, _))| (segments.as_slice(), load.as_str()));
+                self.form(member, span.clone(), opens)
+            });
+        let form = match form {
+            Some(None) => return (address, None),
+            form => form.flatten(),
+        };
         let model = match (&address, route, followed) {
             (Some((segments, _)), Some((load, output)), Some((entity, field, stages))) => {
                 Some(JourneyModel {
@@ -434,6 +465,7 @@ impl Reader<'_> {
                     segments: segments.clone(),
                     load,
                     output,
+                    form,
                     entity,
                     field,
                     stages,
@@ -519,6 +551,107 @@ impl Reader<'_> {
         Some((segments, span))
     }
 
+    /// The app's route a member names, as `jadpo routes` prints it, of the
+    /// methods the member takes.
+    fn route(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        named: &Named,
+    ) -> Option<(String, &'a RouteModel)> {
+        let item = named.item;
+        let write = format!(
+            "Write `{item}: {} /<path>`, as `jadpo routes` lists it",
+            named.example
+        );
+        let value = member.value();
+        let span = value.as_ref().map_or(key, |value| self.span(value));
+        let Some(Expr::RouteRefExpr(written)) = value else {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("`{item}:` doesn't name a route"),
+                (span, "not a route"),
+                named.reason,
+                write,
+            );
+            return None;
+        };
+        let method = written.method()?.text().to_string();
+        let Ok(segments) = self.segments(written.route_path()) else {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("`{item}:` names a route by its path, without types"),
+                (span, "write each placeholder as `{name}`"),
+                "The route's own declaration gives each placeholder its type.",
+                write,
+            );
+            return None;
+        };
+        let reads = method == HttpMethod::Get.word();
+        if reads != named.reads {
+            let (message, label, next) = if named.reads {
+                (
+                    format!("`{item}:` only reads, and `{method}` may change something"),
+                    "not a `GET`",
+                    "Name a `GET` route",
+                )
+            } else {
+                (
+                    format!("`{item}:` sends what was filled in, and `GET` only reads"),
+                    "a `GET`",
+                    "Name the route that makes the record, such as a `POST`",
+                )
+            };
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                message,
+                (span, label),
+                named.reason,
+                next,
+            );
+            return None;
+        }
+        let label = format!("{method} {}", path_text(&segments));
+        let groups = crate::routes::groups(self.db, self.project);
+        let fitting = || {
+            groups
+                .routes()
+                .map(|(_, route)| route)
+                .filter(|route| (route.method == HttpMethod::Get) == named.reads && !route.socket)
+        };
+        if let Some(route) = fitting().find(|route| route.label() == label) {
+            return Some((label, route));
+        }
+        // A route that doesn't read is its own problem.
+        if !crate::routes::routes_clean(self.db, self.project) {
+            return None;
+        }
+        // The same address under other placeholder names, else the route
+        // spelt nearest.
+        let labels: Vec<String> = fitting().map(RouteModel::label).collect();
+        let near = fitting()
+            .find(|route| {
+                route.method.word() == method && crate::routes::overlaps(&route.segments, &segments)
+            })
+            .map(RouteModel::label)
+            .or_else(|| nearest(&label, labels.iter().map(String::as_str)).map(str::to_string));
+        let problem = Diagnostic::new(
+            &rule::JOURNEY_ROUTE_INVALID,
+            format!("The app has no route `{label}`"),
+        )
+        .at(span.clone(), "no such route")
+        .reason(named.reason);
+        self.out.push(match near {
+            Some(near) => problem
+                .next(format!("Use `{near}`"))
+                .edit(span, near.as_str()),
+            None => problem.next(
+                "Name a route as `jadpo routes` lists it, or add it to the domain's `routes/`",
+            ),
+        });
+        None
+    }
+
     /// `load:`: a `GET` route of the app, given what it needs by the
     /// page's address, whose answer holds the stage.
     fn load(
@@ -528,76 +661,10 @@ impl Reader<'_> {
         address: Option<&[Segment]>,
         stage: Option<&str>,
     ) -> Option<(String, String)> {
-        const REASON: &str = "A page shows what one of the app's `GET` routes returns, so the route's sign-in, checks and logic always apply to it.";
-        let value = member.value();
-        let span = value.as_ref().map_or(key, |value| self.span(value));
-        let Some(Expr::RouteRefExpr(written)) = value else {
-            self.report(
-                &rule::JOURNEY_ROUTE_INVALID,
-                "`load:` doesn't name a route",
-                (span, "not a route"),
-                REASON,
-                "Write `load: GET /<path>`, as `jadpo routes` lists it",
-            );
-            return None;
-        };
-        let method = written.method()?.text().to_string();
-        let Ok(segments) = self.segments(written.route_path()) else {
-            self.report(
-                &rule::JOURNEY_ROUTE_INVALID,
-                "`load:` names a route by its path, without types",
-                (span, "write each placeholder as `{name}`"),
-                "The route's own declaration gives each placeholder its type.",
-                "Write `load: GET /<path>`, as `jadpo routes` lists it",
-            );
-            return None;
-        };
-        if method != HttpMethod::Get.word() {
-            self.report(
-                &rule::JOURNEY_ROUTE_INVALID,
-                format!("`load:` only reads, and `{method}` may change something"),
-                (span, "not a `GET`"),
-                REASON,
-                "Name a `GET` route",
-            );
-            return None;
-        }
-        let label = format!("{method} {}", path_text(&segments));
-        let groups = crate::routes::groups(self.db, self.project);
-        let gets = || {
-            groups
-                .routes()
-                .map(|(_, route)| route)
-                .filter(|route| route.method == HttpMethod::Get && !route.socket)
-        };
-        let Some(route) = gets().find(|route| route.label() == label) else {
-            // A route that doesn't read is its own problem.
-            if !crate::routes::routes_clean(self.db, self.project) {
-                return None;
-            }
-            // The same address under other placeholder names, else the
-            // route spelt nearest.
-            let labels: Vec<String> = gets().map(RouteModel::label).collect();
-            let near = gets()
-                .find(|route| crate::routes::overlaps(&route.segments, &segments))
-                .map(RouteModel::label)
-                .or_else(|| nearest(&label, labels.iter().map(String::as_str)).map(str::to_string));
-            let problem = Diagnostic::new(
-                &rule::JOURNEY_ROUTE_INVALID,
-                format!("The app has no route `{label}`"),
-            )
-            .at(span.clone(), "no such route")
-            .reason(REASON);
-            self.out.push(match near {
-                Some(near) => problem
-                    .next(format!("Use `{near}`"))
-                    .edit(span, near.as_str()),
-                None => problem.next(
-                    "Name a route as `jadpo routes` lists it, or add it to the domain's `routes/`",
-                ),
-            });
-            return None;
-        };
+        let span = member
+            .value()
+            .map_or_else(|| key.clone(), |value| self.span(&value));
+        let (label, route) = self.route(member, key, &LOAD)?;
         if let Some(address) = address {
             let has = params(address);
             if let Some(missing) = params(&route.segments)

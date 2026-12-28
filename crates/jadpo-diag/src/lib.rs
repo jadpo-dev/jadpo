@@ -816,6 +816,14 @@ rules! {
         "The package you are installing has code that offers something different from its committed `surface.jadpo_record`";
     INSTALL_YANKED: "install.yanked", area 14, Error, Human,
         "The release you asked for has been yanked, so it can't be newly installed";
+    JOURNEY_FORM_CHOICES_REQUIRED: "journey.form_choices_required", area 22, Error, Agent,
+        "A form asks someone to pick another record and doesn't say which route lists them, or what each is called";
+    JOURNEY_FORM_FIELD_MISSING: "journey.form_field_missing", area 22, Error, Agent,
+        "A form never asks for something the route it is sent to needs";
+    JOURNEY_FORM_INVALID: "journey.form_invalid", area 22, Error, Agent,
+        "A form leaves out its route or its steps, asks for something twice, or asks for something its route doesn't take";
+    JOURNEY_FORM_REFUSAL: "journey.form_refusal", area 22, Error, Agent,
+        "A form doesn't say which answer to go back to when its route refuses it, or names a refusal the route never gives";
     JOURNEY_ITEM_INVALID: "journey.item_invalid", area 22, Error, Agent,
         "A journey or one of its stages holds an item it doesn't take, gives one twice, leaves one out, or gives one a value it can't have";
     JOURNEY_PATH_INVALID: "journey.path_invalid", area 22, Error, Agent,
