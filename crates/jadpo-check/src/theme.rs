@@ -134,7 +134,10 @@ impl Theme {
             };
             let (mut light, mut dark) = (None, None);
             let members = tree::members(shades.block());
-            let given: Vec<String> = members.iter().filter_map(|(key, _)| name_text(key)).collect();
+            let given: Vec<String> = members
+                .iter()
+                .filter_map(|(key, _)| name_text(key))
+                .collect();
             if let Some(lacks) = ["light", "dark"]
                 .iter()
                 .find(|key| !given.iter().any(|given| given == *key))

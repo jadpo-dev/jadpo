@@ -155,6 +155,17 @@ h1 {
 ```
 
 ```text output
+error: `13px` isn't one of the app's sizes
+ --> app.css:2:14
+  |
+2 |     padding: 13px;
+  |              ^^^^ a size of its own
+  reason: Sizes used by name keep the pages' spacing even, and grow when a reader makes the text larger.
+  next: Write `var(--size-12)`, the closest the app has, or name this size under `theme: { sizes: }` in `app.jadpo` (agent)
+  rule: theme.value_raw
+  help: https://jadpo.dev/docs/errors/theme.value_raw
+
+check failed: 1 error, 8 files
 ```
 
 `(agent)` at the end of the `next:` line means your coding agent can make
@@ -306,6 +317,8 @@ h1 {
     padding: var(--size-12);
 }
 ```
+
+The space around it is now 12 pixels, as it is elsewhere on the page.
 
 **If the app needs this one**, name it in `theme:` in `app.jadpo`, for what it
 is used for, and use that name:

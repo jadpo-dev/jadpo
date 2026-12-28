@@ -97,11 +97,7 @@ pub fn is_record(path: &str) -> bool {
     if places::is_package_data(path) {
         return true;
     }
-    if is_prompt_text(path)
-        || is_prompt_recording(path)
-        || is_template(path)
-        || path == APP_CSS
-    {
+    if is_prompt_text(path) || is_prompt_recording(path) || is_template(path) || path == APP_CSS {
         return true;
     }
     matches!(

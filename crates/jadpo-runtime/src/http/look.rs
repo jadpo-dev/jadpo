@@ -85,8 +85,14 @@ mod tests {
             let short = format!("--{name}:#{:x}{:x}{:x};", red & 15, green & 15, blue & 15);
             assert!(light.contains(&long) || light.contains(&short), "{name}");
         }
-        for class in LOOK_CLASSES.iter().filter(|class| **class != "page-sign-in") {
-            assert!(LOOK.contains(&format!(".{class}")) || *class == "left", "{class}");
+        for class in LOOK_CLASSES
+            .iter()
+            .filter(|class| **class != "page-sign-in")
+        {
+            assert!(
+                LOOK.contains(&format!(".{class}")) || *class == "left",
+                "{class}"
+            );
         }
     }
 

@@ -280,7 +280,8 @@ fn a_page_takes_the_apps_own_css() {
         .collect();
     files.push((
         "app.css",
-        "/* Ours. */\nh1 {\n    color: var(--sale);\n    max-width: var(--poster);\n}\n".to_string(),
+        "/* Ours. */\nh1 {\n    color: var(--sale);\n    max-width: var(--poster);\n}\n"
+            .to_string(),
     ));
     let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
     let (_dir, root) = project(&files);
@@ -296,7 +297,12 @@ fn a_page_takes_the_apps_own_css() {
         theme.starts_with(":root{--sale:#b3261e;--size-4:0.25rem;"),
         "{theme}"
     );
-    assert!(theme.contains("--poster:20rem;}@media(prefers-color-scheme:dark){:root{--sale:#ff9a9a;}}h1 {"), "{theme}");
+    assert!(
+        theme.contains(
+            "--poster:20rem;}@media(prefers-color-scheme:dark){:root{--sale:#ff9a9a;}}h1 {"
+        ),
+        "{theme}"
+    );
     assert!(!theme.contains("Ours"), "{theme}");
     assert!(html.contains("<body class=\"page-"), "{html}");
     let hash = jadpo_value::hash::sha256(theme.as_bytes());

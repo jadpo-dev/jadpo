@@ -155,6 +155,17 @@ journey BookRepair {
 ```
 
 ```text output
+error: No page has the class `primery`
+ --> app.css:1:1
+  |
+1 | .primery > button {
+  | ^^^^^^^^ nothing it would style
+  reason: Jadpo draws the pages, so their classes are its own and one for each journey, `.page-<journey>`. A rule for any other does nothing.
+  next: Write `.primary` (agent)
+  rule: theme.css_invalid
+  help: https://jadpo.dev/docs/errors/theme.css_invalid
+
+check failed: 1 error, 8 files
 ```
 
 `(agent)` at the end of the `next:` line means your coding agent can make

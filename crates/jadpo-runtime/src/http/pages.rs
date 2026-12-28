@@ -454,7 +454,14 @@ fn drawn(
         message(&why(app, api, answered.as_ref(), locale, locales))
     };
     // A page can show one person's record: no cache keeps it.
-    finish(app.table, &shown.page.name, response, &body, locale, Cache::Never)
+    finish(
+        app.table,
+        &shown.page.name,
+        response,
+        &body,
+        locale,
+        Cache::Never,
+    )
 }
 
 /// The language a request is answered in.

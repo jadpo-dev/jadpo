@@ -867,3 +867,7 @@ stage
 # it (`BatchState.cancelled`), and Rust's word for what an iterator gathered
 cancelled
 collected
+# `--corner`, a size of Jadpo's look that an app's CSS may use (area 22)
+corner
+# CSS's own words for a size of text, such as `font-size: larger` (area 22)
+larger

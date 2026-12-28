@@ -40,7 +40,10 @@ pub(crate) fn look(theme: &Theme, css: Option<&str>) -> Option<String> {
         .iter()
         .filter(|(name, _)| *name != "corner")
         .copied();
-    let own = theme.sizes.iter().map(|(name, size)| (name.as_str(), *size));
+    let own = theme
+        .sizes
+        .iter()
+        .map(|(name, size)| (name.as_str(), *size));
     for (name, size) in sizes.chain(own) {
         light.push_str(&format!("--{name}:{}rem;", f64::from(size) / 16.0));
     }

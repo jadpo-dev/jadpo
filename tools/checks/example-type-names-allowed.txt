@@ -32,3 +32,7 @@ DeviceId
 # How a button on a page looks, `Button.secondary` (area 22, "Buttons"),
 # beside the guest house example's email partial of the same name
 Button
+
+# The sign-in page Jadpo draws, whose class in an app's CSS is
+# `.page-sign-in` (area 22, "Your own CSS"), beside area 8's `SignIn` input
+SignIn

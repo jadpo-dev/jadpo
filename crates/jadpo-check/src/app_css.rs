@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use cssparser::{BasicParseError, ParseError, Parser, ParserInput, Token};
+use cssparser::{BasicParseError, ParseError, Parser, Token};
 use jadpo_db::{APP_CSS, Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_std::pages::{LOOK_CLASSES, LOOK_COLOURS, LOOK_SIZES, page_class};
@@ -36,7 +36,17 @@ const COLOURED: [&str; 8] = [
 
 /// Functions that make a colour out of numbers.
 const MAKES_COLOUR: [&str; 11] = [
-    "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "device-cmyk",
+    "rgb",
+    "rgba",
+    "hsl",
+    "hsla",
+    "hwb",
+    "lab",
+    "lch",
+    "oklab",
+    "oklch",
+    "color",
+    "device-cmyk",
 ];
 
 /// Lengths that are the same wherever they are used, in pixels.
@@ -83,7 +93,12 @@ fn check(text: &str, theme: &Theme, journeys: &[&str]) -> AppCss {
         .iter()
         .map(|(name, shade)| (name.to_string(), *shade))
         .collect();
-    colours.extend(theme.colours.iter().map(|(name, light, _)| (name.clone(), *light)));
+    colours.extend(
+        theme
+            .colours
+            .iter()
+            .map(|(name, light, _)| (name.clone(), *light)),
+    );
     let mut sizes: Vec<(String, u32)> = LOOK_SIZES
         .iter()
         .map(|(name, size)| (name.to_string(), *size))
@@ -99,13 +114,29 @@ fn check(text: &str, theme: &Theme, journeys: &[&str]) -> AppCss {
         problems: Vec::new(),
     };
     if journeys.is_empty() {
-        reader.invalid((0, text.len().min(1)), "The app has no page for `app.css` to style", "no page uses it")
+        reader
+            .invalid(
+                (0, text.len().min(1)),
+                "The app has no page for `app.css` to style",
+                "no page uses it",
+            )
             .why("`app.css` styles the pages Jadpo draws, and this app describes none.")
             .then("Remove `app.css`, or add a journey");
     }
-    let mut input = ParserInput::new(text);
-    // Every problem is kept by the reader, so nothing is left to pass on.
-    let _ = reader.rules(&mut Parser::new(&mut input), Holds::Rules);
+    // Every problem is kept by the reader; the parser stops only at blocks
+    // nested deeper than anyone writes.
+    let mut input = Parser::new(text);
+    if reader.rules(&mut input, Holds::Rules).is_err() {
+        let at = input.position().byte_index();
+        reader
+            .invalid(
+                (at.saturating_sub(1), at),
+                "The blocks here are nested too deeply to read",
+                "too deep",
+            )
+            .why("The rest of the file would go unchecked.")
+            .then("Write the inner rules on their own");
+    }
     reader.names();
     let kept = kept(text);
     if let Some(at) = text.to_ascii_lowercase().find("</style") {
@@ -170,7 +201,7 @@ fn span((start, end): (usize, usize)) -> Span {
     Span::new(APP_CSS, offset(start), offset(end))
 }
 
-type Read<'i> = Result<(), ParseError<'i, ()>>;
+type Read = Result<(), ParseError<()>>;
 
 impl<'t> Reader<'t> {
     fn invalid(&mut self, at: (usize, usize), title: impl Into<String>, label: &str) -> Added<'_> {
@@ -181,7 +212,7 @@ impl<'t> Reader<'t> {
     }
 
     /// The block, or the file, `input` is in.
-    fn rules(&mut self, input: &mut Parser<'t, '_>, holds: Holds) -> Read<'t> {
+    fn rules(&mut self, input: &mut Parser<'t>, holds: Holds) -> Read {
         let mut pieces: Vec<Piece<'t>> = Vec::new();
         loop {
             let start = input.position().byte_index();
@@ -212,12 +243,12 @@ impl<'t> Reader<'t> {
     /// `token` and whatever it opens.
     fn piece(
         &mut self,
-        input: &mut Parser<'t, '_>,
+        input: &mut Parser<'t>,
         token: Token<'t>,
         at: (usize, usize),
         within: Option<&str>,
         pieces: &mut Vec<Piece<'t>>,
-    ) -> Read<'t> {
+    ) -> Read {
         let inner = match &token {
             Token::Function(name) => Some((name.to_ascii_lowercase(), ')')),
             Token::ParenthesisBlock => Some((within.unwrap_or_default().to_string(), ')')),
@@ -233,10 +264,10 @@ impl<'t> Reader<'t> {
         let Some((name, close)) = inner else {
             return Ok(());
         };
-        input.parse_nested_block(|inside| -> Read<'t> {
+        input.parse_nested_block(|inside| -> Read {
             loop {
                 let start = inside.position().byte_index();
-                let token: Result<Token<'t>, BasicParseError<'t>> =
+                let token: Result<Token<'t>, BasicParseError> =
                     inside.next_including_whitespace_and_comments().cloned();
                 let Ok(token) = token else {
                     return Ok(());
@@ -253,9 +284,13 @@ impl<'t> Reader<'t> {
 
     /// The parser ends an open block at the end of the file; a browser does
     /// too, taking everything after it as part of it.
-    fn closed(&mut self, input: &Parser<'t, '_>, open: (usize, usize), close: char) {
+    fn closed(&mut self, input: &Parser<'t>, open: (usize, usize), close: char) {
         let end = input.position().byte_index();
-        if !self.text.get(..end).is_some_and(|read| read.ends_with(close)) {
+        if !self
+            .text
+            .get(..end)
+            .is_some_and(|read| read.ends_with(close))
+        {
             self.invalid(open, format!("This is never closed with `{close}`"), "opened here")
                 .why("A browser takes everything after it as part of it, so the rules below would do nothing.")
                 .then(format!("Add the `{close}` where it ends"));
@@ -379,11 +414,17 @@ impl<'t> Reader<'t> {
             match &piece.token {
                 Token::Hash(digits) | Token::IDHash(digits) => {
                     let digits = digits.get(..6).or(digits.get(..3)).unwrap_or(digits);
-                    self.raw_colour(piece.at, written, longer(digits).as_deref().and_then(colour));
+                    self.raw_colour(
+                        piece.at,
+                        written,
+                        longer(digits).as_deref().and_then(colour),
+                    );
                 }
                 Token::Function(name) if name.eq_ignore_ascii_case("var") => in_var = true,
                 Token::Function(name)
-                    if MAKES_COLOUR.iter().any(|makes| name.eq_ignore_ascii_case(makes)) =>
+                    if MAKES_COLOUR
+                        .iter()
+                        .any(|makes| name.eq_ignore_ascii_case(makes)) =>
                 {
                     self.raw_colour(piece.at, &format!("{written}...)"), None);
                 }
@@ -437,9 +478,15 @@ impl<'t> Reader<'t> {
             ),
             None => "Name the colour under `theme: { colours: }` in `app.jadpo`, and write `var(--<name>)`".to_string(),
         };
-        self.raw(at, format!("`{written}` isn't one of the app's colours"), "a colour of its own")
-            .why("A colour used by its name changes everywhere at once, and has a shade for dark pages.")
-            .then(next);
+        self.raw(
+            at,
+            format!("`{written}` isn't one of the app's colours"),
+            "a colour of its own",
+        )
+        .why(
+            "A colour used by its name changes everywhere at once, and has a shade for dark pages.",
+        )
+        .then(next);
     }
 
     fn raw_size(&mut self, at: (usize, usize), written: &str, size: f32, negative: bool) {
@@ -505,9 +552,13 @@ impl<'t> Reader<'t> {
                     name.replace('-', "_")
                 ),
             };
-            self.invalid(at, format!("Nothing is named `--{name}`"), "no such colour or size")
-                .why("A browser ignores a line that uses a name it doesn't have, without saying so.")
-                .then(next);
+            self.invalid(
+                at,
+                format!("Nothing is named `--{name}`"),
+                "no such colour or size",
+            )
+            .why("A browser ignores a line that uses a name it doesn't have, without saying so.")
+            .then(next);
         }
     }
 }
@@ -566,7 +617,9 @@ mod tests {
     #[test]
     fn comments_and_spaces_are_left_out_and_text_is_kept() {
         assert_eq!(
-            kept("/* ours */\n.primary {\n  color: var(--sale); /* red */\n}\n.a/*x*/.b::before { content: \"/*  \\\" */\" }\n"),
+            kept(
+                "/* ours */\n.primary {\n  color: var(--sale); /* red */\n}\n.a/*x*/.b::before { content: \"/*  \\\" */\" }\n"
+            ),
             ".primary {color: var(--sale);}.a/**/.b::before {content: \"/*  \\\" */\" }"
         );
     }
@@ -612,18 +665,49 @@ mod tests {
     #[test]
     fn a_colour_or_a_fixed_size_of_its_own_is_refused() {
         for (css, written) in [
-            ("h1 { color: #ff0000 }", "`#ff0000` isn't one of the app's colours"),
-            ("h1 { color: #f00 }", "`#f00` isn't one of the app's colours"),
+            (
+                "h1 { color: #ff0000 }",
+                "`#ff0000` isn't one of the app's colours",
+            ),
+            (
+                "h1 { color: #f00 }",
+                "`#f00` isn't one of the app's colours",
+            ),
             ("h1 { color: Red }", "`Red` isn't one of the app's colours"),
-            ("h1 { border: 1px solid red }", "`red` isn't one of the app's colours"),
-            ("h1 { color: rgb(255 0 0) }", "`rgb(...)` isn't one of the app's colours"),
-            ("h1 { color: var(--sale, #f00) }", "`#f00` isn't one of the app's colours"),
-            (":root { --mine: #f00 }", "`#f00` isn't one of the app's colours"),
-            ("h1 { padding: 13px }", "`13px` isn't one of the app's sizes"),
-            ("h1 { width: calc(100% - 2rem) }", "`2rem` isn't one of the app's sizes"),
-            ("@media print { h1 { margin: -1cm } }", "`-1cm` isn't one of the app's sizes"),
+            (
+                "h1 { border: 1px solid red }",
+                "`red` isn't one of the app's colours",
+            ),
+            (
+                "h1 { color: rgb(255 0 0) }",
+                "`rgb(...)` isn't one of the app's colours",
+            ),
+            (
+                "h1 { color: var(--sale, #f00) }",
+                "`#f00` isn't one of the app's colours",
+            ),
+            (
+                ":root { --mine: #f00 }",
+                "`#f00` isn't one of the app's colours",
+            ),
+            (
+                "h1 { padding: 13px }",
+                "`13px` isn't one of the app's sizes",
+            ),
+            (
+                "h1 { width: calc(100% - 2rem) }",
+                "`2rem` isn't one of the app's sizes",
+            ),
+            (
+                "@media print { h1 { margin: -1cm } }",
+                "`-1cm` isn't one of the app's sizes",
+            ),
         ] {
-            assert_eq!(problems(css), [format!("theme.value_raw: {written}")], "{css}");
+            assert_eq!(
+                problems(css),
+                [format!("theme.value_raw: {written}")],
+                "{css}"
+            );
         }
     }
 
@@ -631,7 +715,11 @@ mod tests {
     fn the_closest_name_is_offered() {
         let next = |css: &str| {
             let found = check(css, &Theme::default(), &["PlaceOrder"]).problems;
-            found[0].next.as_ref().map(|next| next.text.clone()).unwrap_or_default()
+            found[0]
+                .next
+                .as_ref()
+                .map(|next| next.text.clone())
+                .unwrap_or_default()
         };
         assert!(next("h1 { padding: 13px }").contains("`var(--size-12)`"));
         assert!(next("h1 { margin: -30px }").contains("`calc(-1 * var(--size-32))`"));
@@ -643,7 +731,10 @@ mod tests {
     #[test]
     fn what_would_do_nothing_is_refused() {
         for (css, title) in [
-            (".primery { color: inherit }", "No page has the class `primery`"),
+            (
+                ".primery { color: inherit }",
+                "No page has the class `primery`",
+            ),
             (".page-order { }", "No page has the class `page-order`"),
             ("h1 { color: var(--sail) }", "Nothing is named `--sail`"),
             ("h1 { color: inherit", "This is never closed with `}`"),
@@ -651,13 +742,28 @@ mod tests {
             ("color: inherit;", "This isn't a rule"),
             ("h1 { inherit }", "This isn't a rule"),
             ("{ color: inherit }", "A rule doesn't say what it styles"),
-            ("@import \"other.css\";", "`app.css` loads something from elsewhere"),
-            ("h1 { background: url(https://cdn.example/a.png) }", "`app.css` loads something from elsewhere"),
-            ("h1 { background: url(\"//cdn.example/a.png\") }", "`app.css` loads something from elsewhere"),
-            ("h1::before { content: \"</style>\" }", "`app.css` can't hold `</style`"),
+            (
+                "@import \"other.css\";",
+                "`app.css` loads something from elsewhere",
+            ),
+            (
+                "h1 { background: url(https://cdn.example/a.png) }",
+                "`app.css` loads something from elsewhere",
+            ),
+            (
+                "h1 { background: url(\"//cdn.example/a.png\") }",
+                "`app.css` loads something from elsewhere",
+            ),
+            (
+                "h1::before { content: \"</style>\" }",
+                "`app.css` can't hold `</style`",
+            ),
         ] {
             let found = problems(css);
-            assert!(found.contains(&format!("theme.css_invalid: {title}")), "{css}: {found:?}");
+            assert!(
+                found.contains(&format!("theme.css_invalid: {title}")),
+                "{css}: {found:?}"
+            );
         }
     }
 
