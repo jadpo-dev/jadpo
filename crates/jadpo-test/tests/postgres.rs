@@ -1242,17 +1242,23 @@ fn what_runs_left_long_ago_is_dropped() {
         format!("jadpo_tpl_old_{unique}"),
     ];
     let new = format!("jadpo_tpl_new_{unique}");
-    for name in old.iter().chain([&new]) {
+    for name in [&old[0], &old[1], &new] {
         server
             .admin(&format!("CREATE DATABASE \"{name}\""))
             .unwrap();
     }
-    server
-        .admin(&format!(
-            "COMMENT ON DATABASE \"{}\" IS 'a jadpo test template, last used 1000000000'",
-            old[2]
-        ))
-        .unwrap();
+    // Named as a template once it is dated: another run's sweep dates one
+    // it finds undated from now, and then nothing here would drop it.
+    let undated = format!("undated_{unique}");
+    for sql in [
+        format!("CREATE DATABASE \"{undated}\""),
+        format!(
+            "COMMENT ON DATABASE \"{undated}\" IS 'a jadpo test template, last used 1000000000'"
+        ),
+        format!("ALTER DATABASE \"{undated}\" RENAME TO \"{}\"", old[2]),
+    ] {
+        server.admin(&sql).unwrap();
+    }
     // Another process may have its turn first.
     let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while old.iter().any(|name| there(&runtime, name)) {
