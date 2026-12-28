@@ -40,17 +40,15 @@ test "a due date that has passed is refused" {
 }
 ```
 
-- `test "..."` names the test with a sentence, which is what a failure
-  report shows.
-- `assert` checks that a condition holds. The test fails at the first
-  that doesn't.
-- `attempt add_todo(...)` calls the action, which may fail. In a test,
-  an `attempt` that fails ends the test as a failure, naming it.
-- `assert add_todo(...) fails DueDateInPast` checks that the call fails
-  with exactly that failure.
-- `clock:` sets the time the test runs at, so `clock.now` is
-  `2026-11-01T12:00:00Z` and the test passes on any day. A test that
-  doesn't set it runs at `2000-01-01T00:00:00Z`.
+| Line | What it does |
+|---|---|
+| `test "a new todo is open" {` | Names the test with a sentence, which a failure report shows. |
+| `var todo: TodoView = attempt add_todo(` | Calls the action, which may fail. In a test, an `attempt` that fails ends the test as a failure, naming it. |
+| `assert todo.status == TodoStatus.open` | Checks that a condition holds. The test fails at the first that doesn't. |
+| `clock: "2026-11-01T12:00:00Z"` | Sets the time the test runs at, so `clock.now` is always this moment and the test passes on any day. |
+| `assert add_todo(...) fails DueDateInPast` | Checks that the call fails with exactly that failure. |
+
+A test that doesn't set `clock:` runs at `2000-01-01T00:00:00Z`.
 
 A test that calls an action directly has no caller and no HTTP request,
 so it tests the action's own logic. Policy, which is about who is
@@ -79,6 +77,9 @@ fixture milk() -> Todo {
     }
 }
 ```
+
+The first line names the fixture and says it returns a `Todo`. The rest
+creates one, as `add_todo` does. A test calls it with `milk()`.
 
 ## Tests through HTTP
 
@@ -151,14 +152,16 @@ test "a deleted todo is gone" {
 }
 ```
 
-- `request { }` sends one request and gives back its `Response`. A
-  `Response` has the `status`, the `code` of a failure, and the
-  `output` the route sent.
-- `path:` is the route's path as you wrote it, with `{todo_id}` filled
-  from `params:`.
-- `input:` is the body for a `POST` or `PATCH`, and the query string for
-  a `GET` or `DELETE`, built as a value of the route's input type.
-- `open.output == []` checks the list came back empty.
+| Line | What it does |
+|---|---|
+| `var response: Response = request {` | Sends one request, and names what comes back. |
+| `method: HttpMethod.post` | The request's method. |
+| `path: "/todos/{todo_id}"` | The route's path, as you wrote it in the route. |
+| `params: {` | Fills in the placeholders in the path, here `{todo_id}`. |
+| `input: NewTodo {` | The body for a `POST` or `PATCH`, and the query string for a `GET` or `DELETE`, built as a value of the route's input type. |
+| `assert response.status == 201` | Checks the status. |
+| `assert open.output == []` | Checks what the route sent: here, an empty list. |
+| `assert fetched.code == "todo_not_found"` | Checks the code of a failure. |
 
 ## Run them
 
@@ -214,10 +217,10 @@ order the tests ran in. Put the `201` back.
 `jadpo test --watch` keeps running, and reruns the tests a change
 affects each time you save.
 
-## What you have
+## What comes next
 
-Five tests that cover adding, refusing, listing, changing and deleting
-todos, each on a fresh database. Later pages add tests as they go. Next, on page 9, the app reads a setting from its environment.
+Later pages add tests as they go. On page 9 the app reads a setting from
+its environment.
 
 Read more in the reference: [Writing a test](../language/13-testing.md#writing-a-test),
 [Kinds of test](../language/13-testing.md#kinds-of-test) and

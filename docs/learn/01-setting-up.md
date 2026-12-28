@@ -3,8 +3,11 @@
 
 Jadpo is a programming language for web backends: the server side of an
 app, which keeps its data and answers its HTTP requests. Coding agents
-write most Jadpo, and people review it. This page says what that means
-in practice, then gets the `jadpo` command running on your machine.
+write most Jadpo, and people review it.
+
+By the end of this page you'll have the `jadpo` command on your machine
+and a small project that checks and passes its tests. You need a
+terminal, and permission to install programs.
 
 ## What Jadpo does for you
 
@@ -15,35 +18,15 @@ check in each handler decides what they may see. Nothing makes sure these
 agree, so a reviewer has to read every one.
 
 In Jadpo you write each rule once, in the place the language gives it.
-Then one compiler checks the whole app against all of them. It checks
-the types and the stored data. It checks the HTTP routes, who can sign
-in, and who may see and change each record. It also checks the
-settings, calls to other services, background work and tests. So if a
-route would send a secret field to a client, or skip sign-in, the app
-doesn't compile.
+Then one compiler checks the whole app against all of them: the types,
+the stored data, the HTTP routes, who can sign in, who may see and
+change each record, the settings, calls to other services, background
+work and tests. So if a route would send a secret field to a client, or
+skip sign-in, the app doesn't compile.
 
 That is also why Jadpo suits coding agents. An agent can't forget a
 permission check the compiler adds for it, and a reviewer reads one
 declaration instead of tracing every handler.
-
-## How it differs from TypeScript
-
-Some habits don't carry over. The compiler catches most of them and
-tells you the Jadpo way:
-
-- No `null`. A value that may be missing has a type ending in `?`, and
-  holds `none` when it is.
-- No exceptions. Something that can go wrong is declared, like a return
-  type, and the compiler checks every caller deals with it.
-- No `async`, classes, methods, your own generics, `while`, `break` or
-  floating point. `for` is the only loop, and decimal numbers are exact.
-- No hand-written SQL. You declare what to read and write, and the
-  compiler writes the SQL.
-- No truthiness, no semicolons, and no `!`, `&&` or `||`: you write
-  `not`, `and` and `or`.
-
-Jadpo has no front end. A web page or a phone app calls it over HTTP,
-the same as any other API.
 
 ## Install it
 
@@ -147,8 +130,7 @@ tested: 3 passed, 1 route test, 2 generated tests
 The test sent the starter route a request and checked its answer. The
 two generated tests are `jadpo test`'s own: for every route, it checks
 that bad input is refused and that the answer holds only what the
-route's output declares. On the next page you look at what `jadpo new` wrote, and replace the
-starter with the todo app's first route.
+route's output declares.
 
 ## When something is wrong
 
@@ -169,6 +151,25 @@ followed by the rule, such as
 line prints for you to open. You'll meet real errors on the next page,
 and fix them.
 
+## How it differs from TypeScript
+
+Some habits don't carry over. The compiler catches most of them and
+tells you the Jadpo way:
+
+- No `null`. A value that may be missing has a type ending in `?`, and
+  holds `none` when it is.
+- No exceptions. Something that can go wrong is declared, like a return
+  type, and the compiler checks every caller deals with it.
+- No `async`, classes, methods, your own generics, `while`, `break` or
+  floating point. `for` is the only loop, and decimal numbers are exact.
+- No hand-written SQL. You declare what to read and write, and the
+  compiler writes the SQL.
+- No truthiness, no semicolons, and no `!`, `&&` or `||`: you write
+  `not`, `and` and `or`.
+
+Jadpo has no front end. A web page or a phone app calls it over HTTP,
+the same as any other API.
+
 ## Using it with a coding agent
 
 An agent reads [the primer](../primer.md), one page about the language,
@@ -176,4 +177,5 @@ before it writes Jadpo, and the help page of each error it meets. To
 get an agent started, ask it to read the primer and then follow these
 pages with you.
 
-Next: [A project and your first route](02-first-route.md).
+Next, on page 2, you replace the starter with the todo app's
+[first route](02-first-route.md).

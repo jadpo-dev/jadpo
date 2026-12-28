@@ -24,11 +24,14 @@ type TodoTitle = Text {
 }
 ```
 
-`TodoTitle` is text with two rules: at least one character, and at most
-200. You declare every type the same way: `type`, its name, `=`, the
-type it builds on, and a block. Here the block holds rules. For the
-other types on this page it holds fields or names instead. Text takes
-rules on its length; numbers take `min` and `max`.
+The first line declares a type called `TodoTitle`, built on `Text`.
+`min_length: 1` refuses an empty title, and `max_length: 200` refuses one
+longer than 200 characters.
+
+You declare every type the same way: `type`, its name, `=`, the type it
+builds on, and a block. Here the block holds rules. For the other types
+on this page it holds fields or names instead. Text takes rules on its
+length; numbers take `min` and `max`.
 
 A type also says what a value means. A todo's title and a person's name
 are both text, but they are different types, and Jadpo never turns one
@@ -50,7 +53,8 @@ type TodoStatus = Enum {
 }
 ```
 
-You write a value as the type's name, a dot and the name:
+Each name in the block is a value the type can have. You write one as
+the type's name, a dot and the name:
 `TodoStatus.open`. In JSON it is the name as a string, `"open"`. Unlike a
 TypeScript string union, a `TodoStatus` is never mixed up with plain
 text.
@@ -75,11 +79,15 @@ type NewTodo = Input {
 }
 ```
 
-`Instant` is a built-in type for a moment in time. In JSON it is text in
-the ISO 8601 form, such as `"2026-11-02T09:00:00Z"`. `Instant?` is "an
-instant, or none". `default: none` means a request may leave `due_at`
-out, and then it is `none`. Without a default, a request would have to
-send JSON `null` for `due_at` every time.
+`title: TodoTitle` makes the title follow the rules you just wrote.
+
+`due_at: Instant?` is "an instant, or none". `Instant` is a built-in type
+for a moment in time. In JSON it is text in the ISO 8601 form, such as
+`"2026-11-02T09:00:00Z"`.
+
+`default: none` means a request may leave `due_at` out, and then it is
+`none`. Without a default, a request would have to send JSON `null` for
+`due_at` every time.
 
 The response type gets the same fields, and the status in place of
 `done`:
@@ -130,8 +138,16 @@ action add_todo(input: NewTodo) -> TodoView {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `function new_view(input: NewTodo) -> TodoView {` | Names the function. Like an action, it says what it takes and what it returns. |
+| `title: input.title` | Copies the title from the todo that came in. |
+| `status: TodoStatus.open` | Makes every new todo open. |
+| `due_at: input.due_at` | Copies the due date, or `none` if there isn't one. |
+| `return new_view(input)` | Calls the function from the action, and returns what it gives back. |
+
 A function that only one action uses can sit in that action's file, as
-`new_view` does here. `add_todo` calls it by name.
+`new_view` does here.
 
 ## Refused while compiling
 
@@ -176,10 +192,6 @@ values an enum lists.
 **Put both lines back as they were** before you go on, or the next
 steps fail.
 
-From here on, every time you change a route or a type a route uses,
-`jadpo check` writes the API record again and says so. You commit it
-with the code.
-
 ## The API record follows
 
 Check the project. The types changed what clients send and get back, so
@@ -212,7 +224,8 @@ what a reviewer sees:
 +    title: Text { min_length: 1, max_length: 200 }
 ```
 
-`jadpo check` now says `checked: 9 files`.
+From here on, `jadpo check` does this every time you change a route or a
+type a route uses. You commit the record with the code.
 
 ## Refused at the door
 
@@ -252,15 +265,13 @@ curl -X POST http://localhost:3000/todos \
 
 Each problem names the field and the rule it broke. `format` means the
 text isn't in the form the type needs: here, not an ISO 8601 date. You
-wrote the rule
-once, on `TodoTitle`, and it holds in the code, in requests and in the
-API description.
+wrote the title's rules once, on `TodoTitle`, and they hold in the code,
+in requests and in the API description.
 
-## What you have
+## What comes next
 
-The same route, with a title that has rules, a status and an optional
-due date. Next, on page 4, the todos are stored, so they're still there
-after the request ends.
+On page 4 the todos are stored, so they're still there after the request
+ends.
 
 Read more in the reference: [Named types](../language/02-values-and-types.md#named-types),
 [Enums](../language/02-values-and-types.md#enums) and

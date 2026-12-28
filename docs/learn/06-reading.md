@@ -26,19 +26,23 @@ query todo_by_id(todo_id: Todo.id) fails TodoNotFound -> TodoView {
 }
 ```
 
-- `todo_id: Todo.id` is the query's parameter. `Todo.id` is a type of its
-  own: a UUID that is a todo's id. So a query that wants a `Todo.id`
-  can't be handed some other record's id by mistake.
-- `from: Todo` is the entity it reads.
-- `where:` picks the records, written like a condition in code:
-  `Todo.id == todo_id`.
-- The result type says how many records come back. `TodoView` means
-  exactly one, and when there's none the query fails with the failure
-  `missing:` names. `TodoView?` would mean one or none, and a list
-  type means many, as below.
-- `TodoNotFound` is a failure every entity gets, without your declaring
-  it: kind `not_found`, so a `404`. You import it from `entities/`,
-  beside `Todo`.
+| Line | What it does |
+|---|---|
+| `query todo_by_id(todo_id: Todo.id) fails TodoNotFound -> TodoView {` | Names the query. It takes a todo's id, and returns one `TodoView` or fails with `TodoNotFound`. |
+| `from: Todo` | The entity it reads. |
+| `where: Todo.id == todo_id` | Picks the records, written like a condition in code. |
+| `missing: TodoNotFound` | The failure to use when no record matches. |
+
+`Todo.id` is a type of its own: a UUID that is a todo's id. So a query
+that wants a `Todo.id` can't be handed some other record's id by mistake.
+
+The result type says how many records come back. `TodoView` means exactly
+one, which is why this query needs `missing:`. `TodoView?` would mean one
+or none, and a list type means many, as below.
+
+Every entity gets a `TodoNotFound` of its own, named after it, without
+your declaring it. Its kind is `not_found`, so it answers `404`. You
+import it from `entities/`, beside `Todo`.
 
 A query only reads. It can't write, call an action, or read the clock.
 
@@ -78,13 +82,16 @@ query list_todos(filter: TodoFilter) -> List<TodoView> {
 }
 ```
 
-- A list result, `List<TodoView>`, needs `order:` and `limit:`, so a
-  list can never grow without bound by accident. For a list too long
-  for one answer, a query returns `Page<TodoView>` instead, a page at a
-  time; the reference covers it.
-- `where_present:` is a condition that applies only when the caller
-  sent the field. With no `status`, every todo comes back.
-- `Todo.created_at desc` is newest first.
+| Line | What it does |
+|---|---|
+| `query list_todos(filter: TodoFilter) -> List<TodoView> {` | Takes the filter, and returns a list. |
+| `where_present: Todo.status == filter.status` | Keeps only todos with that status, when the caller sent one. With no `status`, every todo comes back. |
+| `order: [Todo.created_at desc]` | Puts the newest first. |
+| `limit: 100` | Returns at most 100. |
+
+A list needs `order:` and `limit:`, so it can never grow without bound by
+accident. For a list too long for one answer, a query returns
+`Page<TodoView>` instead, a page at a time; the reference covers it.
 
 ## Routes that read
 
@@ -129,9 +136,14 @@ routes Todos {
 }
 ```
 
-`{todo_id: Todo.id}` is a placeholder in the path, with its type. The
-segment of the URL is checked as a `Todo.id`, a UUID, and handed to the
-query by name.
+| Line | What it does |
+|---|---|
+| `GET / {` | Adds a route for `GET /todos`. |
+| `input: TodoFilter` | Checks the query string against `TodoFilter`. A `GET` has no body, so its input comes from there. |
+| `output: List<TodoView>` | Sends a list of todos. |
+| `run: list_todos(input)` | Runs the query with the checked filter. |
+| `GET /{todo_id: Todo.id} {` | Adds a route whose path ends in an id. `{todo_id: Todo.id}` is a placeholder, with its type: that part of the URL is checked as a `Todo.id`, a UUID. |
+| `run: todo_by_id(todo_id)` | Hands the id from the path to the query. |
 
 ## Let people read todos
 
@@ -261,10 +273,9 @@ date: Thu, 29 Oct 2026 21:28:51 GMT
 {"error":{"code":"invalid_input","message":"Request input is invalid.","request_id":"req_c85d30a895414635","details":{"problems":[{"field":"todo_id","rule":"format"}]}}}
 ```
 
-## What you have
+## What comes next
 
-Four routes: add a todo, list them, filter them and fetch one. Next, on
-page 7, you change and delete todos.
+On page 7 you change and delete todos.
 
 Read more in the reference: [Named queries](../language/06-reads-and-writes.md#named-queries),
 [Filters](../language/06-reads-and-writes.md#filters) and

@@ -23,7 +23,9 @@ type DueDateInPast = Failure {
 }
 ```
 
-The kind decides the HTTP status, so code never picks a status itself.
+`type DueDateInPast = Failure {` declares the failure and names it.
+`message:` is what a person reads. `kind:` says what sort of problem it
+is, and decides the HTTP status, so code never picks a status itself.
 These are the kinds you can declare:
 
 | Kind | Status | Use it when |
@@ -75,24 +77,22 @@ action add_todo(input: NewTodo) fails DueDateInPast -> TodoView {
 }
 ```
 
-Four new things are in this action:
+| Line | What it does |
+|---|---|
+| `action add_todo(input: NewTodo) fails DueDateInPast -> TodoView {` | Says the action can end with this failure instead of a `TodoView`. |
+| `match input.due_at {` | Looks inside a value that may be `none`. |
+| `some(due) -> {` | Runs when there is a due date, and names it `due`. |
+| `if (due <= clock.now) {` | Runs its block when the due date is now or earlier. The condition always sits in brackets. |
+| `reject DueDateInPast` | Stops the action with that failure. Nothing after it runs, and nothing the action wrote is kept. |
+| `none -> {}` | Does nothing when there is no due date. |
 
-- **`match`** looks inside a value that may be `none`. `some(due)` is
-  the case where there is a due date, and names it `due`; `none -> {}`
-  is the case where there isn't, which does nothing. A `match` must
-  cover every case, so you can't forget the `none` one.
-- **`clock.now`** is the current time, as an `Instant`. Only actions
-  read the clock; a function can't. In tests you set the clock, as page
-  8 shows.
-- **`if`** runs its block when the condition holds. The condition always
-  sits in brackets, and `<=` compares two moments: "at or before".
-- **`reject DueDateInPast`** stops the action with that failure. Nothing
-  after it runs, and nothing the action wrote is kept.
+A `match` must cover every case, so you can't forget the `none` one.
 
-`fails DueDateInPast`, before the `->`, says the action can end with
-that failure. It's part of the action's type, like its result. The
-compiler holds you to it: take `fails DueDateInPast` out, and check
-says:
+`clock.now` is the current time, as an `Instant`. Only actions read the
+clock; a function can't. In tests you set the clock, as page 8 shows.
+
+The `fails` list is part of the action's type, like its result, and the
+compiler holds you to it. Take `fails DueDateInPast` out, and check says:
 
 ```text
 error: `DueDateInPast` can leave `add_todo`, but its `fails` list doesn't say so
@@ -156,11 +156,9 @@ Some failures you never declare, because Jadpo raises them itself:
 (401) when someone needs to sign in, and `internal_fault` (500) for a
 bug. They never go in a `fails` list.
 
-## What you have
+## What comes next
 
-An action that refuses a due date that has passed, with a failure the
-compiler checks and the client can act on. Next, on page 6, you read
-the todos back.
+On page 6 you read the todos back.
 
 Read more in the reference: [Declaring a failure](../language/04-failures.md#declaring-a-failure)
 and [How failures reach the client](../language/07-http.md#how-failures-reach-the-client).

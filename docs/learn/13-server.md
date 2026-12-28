@@ -47,6 +47,10 @@ principal {
 }
 ```
 
+`driver: Driver.postgres` says the connection is to a PostgreSQL
+database, and `url: config.database_url` reads its address from a
+setting.
+
 The connection must be called `main`, the name Jadpo gives the
 database every entity is stored in unless it says otherwise. That's a
 different thing from the API called `main` on page 2: one is a
@@ -241,10 +245,9 @@ behind a proxy that serves HTTPS, since the session cookie is only sent
 over HTTPS, and run it under a service manager such as systemd, which
 restarts it if it stops.
 
-## What you have
+## What comes next
 
-The whole app, built into one program and running against a database
-you control. Next, page 14 deploys the same app to Cloudflare Workers.
+Page 14 deploys the same app to Cloudflare Workers.
 
 Read more in the reference: [A native deployable](../language/14-tooling.md#a-native-deployable)
 and [Database and other connection URLs](../language/10-configuration-and-time.md#database-and-other-connection-urls).
