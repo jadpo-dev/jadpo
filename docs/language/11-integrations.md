@@ -13690,7 +13690,11 @@ held. A reader adding a device doesn't need it.
    at the same time: with `wifi:` or `thread:`, and without them on Linux
    when an adapter is on, so that a device needing a network fails
    `no_network`. Devices on the network are tried first, one device at a
-   time, and up to 16 with that discriminator.
+   time, and up to 16 with that discriminator. One that another code
+   opens, or that doesn't answer within 30 seconds, is passed over, and
+   the search goes on 12 seconds more for the one meant, on the network
+   and over Bluetooth. If it finds none, the pairing fails for the last
+   one's reason.
 2. **Opening a session.** The code's passcode opens a PASE session, the
    password-based one Matter uses only for pairing. The device says how
    many rounds of key derivation the passcode takes, which Jadpo does only

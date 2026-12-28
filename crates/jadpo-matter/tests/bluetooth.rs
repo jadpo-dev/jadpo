@@ -265,6 +265,16 @@ fn a_device_whose_passcode_isnt_the_codes_is_passed_over() {
     assert_eq!(other.said("wifi", Duration::from_millis(200)), None);
 }
 
+/// Nor does one on the network that doesn't answer keep the device meant
+/// from being found over Bluetooth.
+#[test]
+fn a_silent_device_on_the_network_is_passed_over_for_one_out_of_its_box() {
+    let silent = Device::start("plug", &["--silent"]);
+    let meant = Device::start_at("plug", silent.discriminator(), &["--bluetooth", "rig"]);
+    let controller = over(&[&meant], wifi());
+    joins_by(&controller, &meant, meant.manual_code(), 0x26);
+}
+
 #[test]
 fn a_wrong_code_fails_wrong_code_over_bluetooth() {
     let device = boxed(&[]);

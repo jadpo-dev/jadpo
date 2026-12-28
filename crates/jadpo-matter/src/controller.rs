@@ -131,7 +131,7 @@ pub const FAIL_SAFE_SECS: u16 = 60;
 pub const FIND_SECS: u64 = 30;
 
 /// How long finding goes on for another device advertising the same
-/// discriminator once the passcode didn't open those found: longer than
+/// discriminator once those found didn't open: longer than
 /// looking up one that no longer answers takes, so another is still found.
 const FIND_AGAIN_SECS: u64 = 12;
 
@@ -1409,9 +1409,9 @@ impl<C: Crypto> Node<'_, C> {
     ) -> Result<Happening, Ended> {
         // 1. Finding, and 2. opening: each device that answered, until one
         // opens. A manual code's discriminator is four bits, so devices
-        // that aren't the one meant often share it: one the passcode
-        // doesn't open is left out of the next search, which goes on
-        // a few seconds more (chunk MT3).
+        // that aren't the one meant often share it: one that doesn't open,
+        // for its passcode or for want of an answer, is left out of the
+        // next search, which goes on a few seconds more (chunk MT3).
         self.step(request, Step::Finding, None);
         let now = std::time::Instant::now;
         let mut until = now() + StdDuration::from_secs(FIND_SECS);
@@ -1420,8 +1420,8 @@ impl<C: Crypto> Node<'_, C> {
         let mut refused: Option<Ended> = None;
         let mut opening = false;
         let session = loop {
-            // Something may answer under a new name each time, so its
-            // answering again keeps no search going.
+            // Something may answer under a new name each time, so all the
+            // searches and tries together end too.
             if (now() >= until.min(ends) || tried.len() + nearby.tried() >= DEVICES_TRIED)
                 && let Some(ended) = refused.take()
             {
@@ -1429,7 +1429,7 @@ impl<C: Crypto> Node<'_, C> {
             }
             nearby.look();
             let candidates = match self
-                .find(request.code.discriminator, &tried, nearby, until)
+                .find(request.code.discriminator, &tried, nearby, until.min(ends))
                 .await
             {
                 Ok(candidates) => candidates,
@@ -1460,7 +1460,7 @@ impl<C: Crypto> Node<'_, C> {
                                     joining::hinted(format!("{}: {trouble}", ended.detail));
                             }
                             refused = Some(ended);
-                            until = until.min(now() + StdDuration::from_secs(FIND_AGAIN_SECS));
+                            until = now() + StdDuration::from_secs(FIND_AGAIN_SECS);
                             continue;
                         }
                     }
@@ -1470,12 +1470,11 @@ impl<C: Crypto> Node<'_, C> {
             match self.open(&candidates, &request.code, ends).await {
                 Ok(session) => break session,
                 Err(Unopened::Stopped) => return Err(Ended::stopped()),
-                Err(why @ (Unopened::WrongCode | Unopened::Derivation)) => {
+                Err(why) => {
                     tried.extend(candidates.iter().map(|(id, _)| *id));
                     refused = Some(why.ended());
-                    until = until.min(now() + StdDuration::from_secs(FIND_AGAIN_SECS));
+                    until = now() + StdDuration::from_secs(FIND_AGAIN_SECS);
                 }
-                Err(why) => return Err(why.ended()),
             }
         };
         *pase = Some(session);
@@ -1540,7 +1539,9 @@ impl<C: Crypto> Node<'_, C> {
 
     /// Each device advertising `discriminator` on the network, those this
     /// machine has no route to left out, and those in `tried` too; else the
-    /// one `nearby` found; searched for until `until`.
+    /// one `nearby` found, which comes first once one on the network was
+    /// tried, so that others there can't keep it waiting; searched for
+    /// until `until`.
     async fn find(
         &self,
         discriminator: Discriminator,
@@ -1571,6 +1572,11 @@ impl<C: Crypto> Node<'_, C> {
                 .await;
             if let Err(Failure::Stopped) = searched {
                 return Err(Ended::stopped());
+            }
+            if !tried.is_empty()
+                && let Some(device) = nearby.take()
+            {
+                return Ok(Found::Nearby(device));
             }
             let mut found = Vec::new();
             for (at, id) in ids.into_iter().enumerate() {
