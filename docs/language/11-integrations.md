@@ -13424,6 +13424,38 @@ entity Lamp {
 }
 ```
 
+```jadpo check project=matter-border-router file=policy.jadpo hidden
+use lighting
+
+policy {
+    actions: {
+        lighting.check_devices: [Access.system]
+    }
+}
+```
+
+```jadpo check project=matter-border-router file=domains/lighting/actions/check_devices.jadpo hidden
+use app { home }
+
+/// Looks over the fabric's devices.
+action check_devices() -> Unit {
+    var page: Page<Matter.Device> = home.devices.list()
+    if (list.count(page.items) == 0) {
+        return
+    }
+}
+```
+
+```jadpo check project=matter-border-router file=domains/lighting/schedules/nightly_check.jadpo hidden
+use lighting/actions { check_devices }
+
+/// Looks over the devices each night.
+schedule nightly_check {
+    every: 1d
+    run: check_devices()
+}
+```
+
 It is written out as `true` or `false`, never read from a setting, and
 without `radio:` it is `connection.key_missing`: Jadpo is the border
 router of the network it is on itself.
@@ -13440,7 +13472,9 @@ deployable runs on the system it is built on, so a build on a Mac or on
 Windows is refused (`deployable.target_unsupported`). All this is of the
 one deployable that reaches the connection ([Where it
 runs](#where-it-runs-2)), which runs the radio: the app's others need
-nothing, and with none that reaches it Jadpo is no border router.
+nothing. When no code the app runs reaches the connection, nothing would
+route, so `border_router: true` is refused
+([`connection.border_router_unused`](../errors/connection.border_router_unused.md)).
 
 The deployable checks them as it starts, and stops naming each one it
 lacks and how to give it:
@@ -14467,7 +14501,7 @@ package's name, as its types are.
 | Matter device reports | Built: a Matter connection in `receiving:`, its events and its keys checked (`receiving.invalid`); one subscription for each device covering the clusters `receiving:` lists, its descriptor and its basic information, `min_interval:`, held to, `max_interval:` and the device's own choice; values the specification doesn't allow left out; each change emitted as its cluster's `Changed` event in the transaction that keeps the state, its id from the device's data version; a subscription opened again with a new session, after a wait that doubles to a minute; reachability with `Matter.ReachabilityChanged`, `Matter.DeviceChanged`, and `Matter.DeviceRemoved` for a device that left by itself; and a simulated device's reports on `jadpo dev` ([What devices report](#what-devices-report), [Subscriptions](#subscriptions)). |
 | Thread through a border router on the network | Built: `thread: { dataset: }` and `Matter.ThreadDataset` settings, pasted and checked, made with `--generate`, or read from a border router with `jadpo thread dataset fetch`, against OpenThread's own border router over a simulated radio; and a Thread device out of its box paired with them, against the test rig's virtual device ([Through a border router on your network](#through-a-border-router-on-your-network)). |
 | A Thread radio of Jadpo's own | Built: `thread: { radio: }`, on Linux and macOS: OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset as a router, the firmware check, a radio lost and found again, and `jadpo thread`; devices registering with Jadpo, a Thread device paired out of its box onto that network, and its commands and reports through the radio; and a device found both ways reached through the radio, and over IP while that can't; all against OpenThread's simulated radio ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
-| Jadpo as a Thread border router | Partly built: `border_router: true` and its checks, and `NetworkChange.border_router`; a build for another system than Linux refused, and the permissions listed by `jadpo build` and checked as the deployable starts; its network interface; the Thread network's address range, a route to it on the home's network, and a range for that one when no router gives it one, settled with other border routers and taken back as the app stops; the Matter devices registered with Jadpo, published by mDNS; what Matter needs passed on between the two networks, with NAT64; and `jadpo thread` and the log saying so ([Jadpo as a border router](#jadpo-as-a-border-router)). Not done yet: its security review, and a trial with a real radio and devices. |
+| Jadpo as a Thread border router | Partly built: `border_router: true` and its checks, refused when no code the app runs reaches the connection (`connection.border_router_unused`), and `NetworkChange.border_router`; a build for another system than Linux refused, and the permissions listed by `jadpo build` and checked as the deployable starts; its network interface; the Thread network's address range, a route to it on the home's network, and a range for that one when no router gives it one, settled with other border routers and taken back as the app stops; the Matter devices registered with Jadpo, published by mDNS; what Matter needs passed on between the two networks, with NAT64; and `jadpo thread` and the log saying so ([Jadpo as a border router](#jadpo-as-a-border-router)). Not done yet: its security review, and a trial with a real radio and devices. |
 | Importers other than OpenAPI | Not built yet. |
 | Choosing a provider when deploying | Not built yet. |
 | Erasure at providers | Built: the package's and the connection's `erasure:` are read and checked, a connection that can't erase what it receives needs an `ErasureNotPossible` acceptance, and a generated subscriber calls each provider after the commit ([Erasure at providers](15-personal-data.md#erasure-at-providers)). |
@@ -14759,6 +14793,7 @@ public type SlotTaken = Failure {
 - [`connection.asks_not_granted`](../errors/connection.asks_not_granted.md)
 - [`connection.scope_not_requested`](../errors/connection.scope_not_requested.md)
 - [`connection.on_behalf_of_missing`](../errors/connection.on_behalf_of_missing.md)
+- [`connection.border_router_unused`](../errors/connection.border_router_unused.md)
 
 
 ### Time limit errors
