@@ -1668,7 +1668,9 @@ pub const MATTER_FABRIC: SystemTable = SystemTable {
 /// once it is read, its state, `pairing`, `paired` or `removing`, and,
 /// once it is paired, whether it answered when last heard from, and the
 /// issuer and serial number of each certificate its attestation was checked
-/// by, which are public. No private key is kept here.
+/// by, which are public. One that a later release's revocation lists name
+/// is marked with when that was found, which nothing clears. No private key
+/// is kept here.
 pub const MATTER_DEVICES: SystemTable = SystemTable {
     table: "jadpo_matter_devices",
     columns: &[
@@ -1683,6 +1685,7 @@ pub const MATTER_DEVICES: SystemTable = SystemTable {
         // Added to a table that may hold devices: `NULL` for one paired
         // before it was kept, and for a simulated one.
         column("attested_by", SqlType::Json, true),
+        column("revoked_at", SqlType::Timestamp, true),
     ],
     primary_key: &["fabric_id", "node_id"],
     unique: &[SystemUnique {

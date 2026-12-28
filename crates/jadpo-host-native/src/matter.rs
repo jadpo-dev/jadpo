@@ -7,6 +7,7 @@
 //! The setting holds the fabric's keys, which stay here: nothing below
 //! prints, logs or returns one. The root key is never in it.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
@@ -15,7 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use jadpo_matter::OnRadio;
 use jadpo_runtime::fabric::{
     Asked, Controller, Description, Happening, Kept, Next, Pairing, Removed, Report,
-    ReportEndpoint, Reported, Request, Shared as Sharing, SharingCode, Watch,
+    ReportEndpoint, Reported, Request, Revocation, Shared as Sharing, SharingCode, Watch,
 };
 use jadpo_std::matter::Standing;
 use serde_json::{Value, json};
@@ -58,6 +59,11 @@ pub struct MatterFabric {
     reachable: AtomicI64,
     /// The controller, running while this server holds the fabric.
     running: Mutex<Option<jadpo_matter::Controller>>,
+    /// The trust store, read to ask it about the fabric's devices, for the
+    /// controller about to start.
+    trust: Mutex<Option<jadpo_matter::TrustStore>>,
+    /// The node ids of the devices that are revoked.
+    revoked: Mutex<BTreeSet<i64>>,
     handle: Mutex<Option<jadpo_matter::Handle>>,
     /// Its own Thread radio, in use while the controller runs.
     radio: Mutex<Option<Radio>>,
@@ -144,6 +150,8 @@ impl MatterFabric {
             devices: AtomicI64::new(0),
             reachable: AtomicI64::new(0),
             running: Mutex::new(None),
+            trust: Mutex::new(None),
+            revoked: Mutex::default(),
             simulates: AtomicBool::new(false),
             handle: Mutex::new(None),
             radio: Mutex::new(None),
@@ -224,8 +232,10 @@ impl MatterFabric {
         }
         *lock(&self.handle) = None;
         *running = None;
-        let trust = jadpo_matter::TrustStore::built_in()
-            .map_err(|error| format!("The trust store doesn't read: {error}"))?;
+        let trust = match lock(&self.trust).take() {
+            Some(trust) => trust,
+            None => trust_store()?,
+        };
         let controller = jadpo_matter::Controller::start(jadpo_matter::Config {
             fabric: fabric.clone(),
             label: self.settings.label.clone(),
@@ -321,7 +331,9 @@ impl MatterFabric {
             return devices.to_string();
         };
         let (mut by_radio, mut by_router, mut unreachable) = (0, 0, 0);
-        for device in devices.iter().filter(|one| one["state"] == "paired") {
+        // A revoked one is reached no way.
+        let paired = |one: &&Value| one["state"] == "paired" && one["revocation"] != "revoked";
+        for device in devices.iter().filter(paired) {
             let node_id = device["node_id"].as_u64();
             let through = node_id.and_then(|node| on_radio?.get(&node));
             if through.is_none() && device["network"] != "thread" {
@@ -377,6 +389,25 @@ impl MatterFabric {
     }
 }
 
+/// The trust store this release carries, or why it doesn't read.
+fn trust_store() -> Result<jadpo_matter::TrustStore, String> {
+    jadpo_matter::TrustStore::built_in()
+        .map_err(|error| format!("The trust store doesn't read: {error}"))
+}
+
+/// What `trust`'s lists say of the device whose certificates were kept as
+/// `attested_by`. Of one with none kept, or none that read, it isn't known.
+fn revocation(trust: &jadpo_matter::TrustStore, attested_by: Option<&str>) -> Revocation {
+    let said = attested_by
+        .and_then(|text| serde_json::from_str(text).ok())
+        .and_then(|certificates| trust.revocation(&certificates));
+    match said {
+        Some(jadpo_matter::Revocation::Clear) => Revocation::Clear,
+        Some(jadpo_matter::Revocation::Revoked) => Revocation::Revoked,
+        Some(jadpo_matter::Revocation::Unknown) | None => Revocation::Unknown,
+    }
+}
+
 /// `mutex`'s value, whatever panicked holding it.
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -417,6 +448,24 @@ impl Controller for Shared {
             .fabric
             .as_ref()
             .map(|fabric| format!("{:016X}", fabric.fabric_id()))
+    }
+
+    fn revocations(&self, attested_by: &[Option<String>]) -> Result<Vec<Revocation>, String> {
+        let trust = trust_store()?;
+        let found = attested_by
+            .iter()
+            .map(|kept| revocation(&trust, kept.as_deref()))
+            .collect();
+        *lock(&self.0.trust) = Some(trust);
+        Ok(found)
+    }
+
+    fn revoked(&self, nodes: Vec<i64>) {
+        *lock(&self.0.revoked) = nodes.into_iter().collect();
+    }
+
+    fn is_revoked(&self, node_id: i64) -> bool {
+        lock(&self.0.revoked).contains(&node_id)
     }
 
     fn took(&self, kept: Kept) {
@@ -1375,6 +1424,9 @@ mod tests {
                 "reachable": reachable,
             })
         };
+        // Counted neither as reached nor as away.
+        let mut revoked = device(9, "paired", "thread", Value::Null);
+        revoked["revocation"] = json!("revoked");
         let line = json!({"devices": [
             device(2, "paired", "thread", json!(true)),
             // Not known yet, so not said to be away.
@@ -1386,6 +1438,7 @@ mod tests {
             device(7, "paired", "thread", json!(true)),
             // On both kinds of network, so on Thread whatever it says.
             device(8, "paired", "wifi", json!(true)),
+            revoked,
         ]})
         .to_string();
         let on_radio = OnRadio::from([(3, true), (4, true), (7, false), (8, true)]);
@@ -1408,6 +1461,51 @@ mod tests {
         let refused = json!({"refused": "standby", "message": "no"}).to_string();
         let shown = MatterFabric::thread_shown("home", &Value::Null, None, &refused);
         assert_eq!(shown, refused);
+    }
+
+    /// What was kept of a device's certificates is asked of the lists this
+    /// release carries, and a device nothing readable was kept of isn't
+    /// known to be clear.
+    #[test]
+    fn a_device_is_asked_about_by_what_was_kept_of_it() {
+        let shared = MatterFabric::stand_in("home").controller();
+        let store: Value =
+            serde_json::from_str(include_str!("../../jadpo-matter/src/trust/test.json")).unwrap();
+        let list = &store["revoked"][0];
+        let kept = |serial: &Value| {
+            let of = |serial: &Value| {
+                json!({
+                    "issuer_key_id": list["authority_key_id"],
+                    "issuer": list["issuer"],
+                    "serial": serial,
+                })
+            };
+            let kept = json!({
+                "vendor_id": 0xFFF1,
+                "device": of(serial),
+                "intermediate": of(&json!("01")),
+            });
+            Some(kept.to_string())
+        };
+        let asked = [
+            kept(&list["serials"][0]),
+            kept(&json!("02")),
+            None,
+            Some("{}".to_string()),
+        ];
+        assert_eq!(
+            shared.revocations(&asked),
+            Ok(vec![
+                Revocation::Revoked,
+                Revocation::Clear,
+                Revocation::Unknown,
+                Revocation::Unknown,
+            ])
+        );
+        shared.revoked(vec![3]);
+        assert!(shared.is_revoked(3) && !shared.is_revoked(4));
+        shared.revoked(Vec::new());
+        assert!(!shared.is_revoked(3));
     }
 
     #[test]

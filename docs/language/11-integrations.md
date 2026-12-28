@@ -12715,6 +12715,27 @@ one of its certificates wasn't read, and the log warns of it once
 (`matter.revocation_unknown`), with the device, each such list and why it
 wasn't read. A device that a list Jadpo does have names is still refused.
 
+A certificate can be revoked after its device has paired. So each time a
+server takes the fabric, before it sends a command or listens to a device,
+it checks every paired device against its own release's lists. One they
+name is **revoked**, for every server and for good:
+
+- the log says so once (`matter.device_revoked`), and `jadpo matter
+  devices` shows it;
+- commands, writes and reads fail `refused`, deliveries already waiting
+  included, and it can't be shared;
+- nothing it reports is kept or becomes an event;
+- it stays on the fabric until you remove it, with `jadpo matter remove`
+  or `home.devices.remove`.
+
+A running app downloads no lists: it learns of a new revocation when you
+deploy a newer release of Jadpo. While the lists can't be read, no server
+takes the fabric. A device paired before Jadpo kept what a list names it by
+isn't refused; `jadpo matter devices show` says its revocation is unknown.
+A Thread network is yours rather than the app's, so being revoked changes
+nothing of what a [border router](#jadpo-as-a-border-router) publishes or
+passes on for a device.
+
 #### Test devices
 
 Devices made for testing, and devices you build yourself from Matter's
@@ -12825,7 +12846,7 @@ provider's are ([Failures](#failures)):
 |---|---|---|
 | `unreachable` | `unavailable` | No session could be opened, or the device didn't answer, and the command surely did nothing or is safe to send again |
 | `unsupported` | `rejected` | The endpoint has no such cluster, command, attribute or feature. Jadpo checks its record of the device first, and sends nothing |
-| `refused` | `rejected` | The device refused it; its `internal` field `status`, a `Matter.Status`, says why, such as `constraint_error` for a setpoint past its limits. Also a read the device answered with a value Matter doesn't allow |
+| `refused` | `rejected` | The device refused it; its `internal` field `status`, a `Matter.Status`, says why, such as `constraint_error` for a setpoint past its limits. Also a read the device answered with a value Matter doesn't allow, and any call to a [revoked](#attestation) device, which is sent nothing |
 | `device_gone` | `not_found` | The device is no longer on the fabric |
 
 Beside them the runtime raises `rate_limited`, `timed_out` and
@@ -13812,7 +13833,7 @@ In the store `events: { store: }` names, beside the outbox:
 
 | Table | Holds |
 |---|---|
-| `jadpo_matter_devices` | Each device's record, its certificate, its state, `pairing`, `paired` or `removing`, whether it is reachable, and the issuer and serial number of the two certificates its attestation was checked by |
+| `jadpo_matter_devices` | Each device's record, its certificate, its state, `pairing`, `paired` or `removing`, whether it is reachable, and the issuer and serial number of the two certificates its attestation was checked by, and when it was found revoked |
 | `jadpo_matter_state` | Each subscribed endpoint's last state, by cluster, with the device's data version |
 | `jadpo_matter_log` | The command log |
 | `jadpo_matter_pairings` | Each pairing under way, never its code |

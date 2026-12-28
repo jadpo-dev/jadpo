@@ -46,13 +46,13 @@ use crate::devices::{Emitted, Held, emitted, int, json_text, removed_event, seal
 use crate::fabric::{Description, Reported, Watch};
 use crate::{Ctx, Executor, SqlType, SqlValue, StoreError, Transaction};
 
-/// Each paired device, with its record and whether it is a simulated one,
-/// which holds no certificate.
-pub(crate) const WATCHED: &str = "SELECT \"node_id\", \"record\", \"certificate\" IS NULL FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"state\" = 'paired' ORDER BY \"node_id\"";
+/// Each paired device that isn't revoked, with its record and whether it is
+/// a simulated one, which holds no certificate.
+pub(crate) const WATCHED: &str = "SELECT \"node_id\", \"record\", \"certificate\" IS NULL FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"state\" = 'paired' AND \"revoked_at\" IS NULL ORDER BY \"node_id\"";
 
 /// A device that has a record, its row locked: one being removed may still
-/// be kept.
-pub(crate) const LOCK: &str = "SELECT \"device_id\", \"record\", \"reachable\" FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"node_id\" = $2 AND \"record\" IS NOT NULL FOR UPDATE";
+/// be kept, and nothing a revoked one says is.
+pub(crate) const LOCK: &str = "SELECT \"device_id\", \"record\", \"reachable\" FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"node_id\" = $2 AND \"record\" IS NOT NULL AND \"revoked_at\" IS NULL FOR UPDATE";
 
 /// What is kept of the device's endpoints, by cluster.
 pub(crate) const STATE: &str = "SELECT \"endpoint\", \"cluster\", \"state\" FROM \"jadpo_matter_state\" WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
@@ -69,14 +69,18 @@ pub(crate) const REACHABLE: &str = "UPDATE \"jadpo_matter_devices\" SET \"reacha
 /// The device's record, changed.
 pub(crate) const RECORD: &str = "UPDATE \"jadpo_matter_devices\" SET \"record\" = $3, \"changed_at\" = $4 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
 
-/// A device that left by itself: one being removed is the removal's.
-pub(crate) const LEFT: &str = "DELETE FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"node_id\" = $2 AND \"state\" = 'paired' RETURNING \"device_id\"";
+/// A device that left by itself: one being removed is the removal's, and a
+/// revoked one is removed only by being asked to be.
+pub(crate) const LEFT: &str = "DELETE FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"node_id\" = $2 AND \"state\" = 'paired' AND \"revoked_at\" IS NULL RETURNING \"device_id\"";
 
 /// Has the controller watch device `node`, whose record is `record`, for
 /// the clusters `receiving:` lists that it has. A device with none is
 /// watched all the same: whether it answers, and what it is, are its
-/// record's.
+/// record's. A revoked one never is.
 pub(crate) fn watch(held: &Held<'_>, node: i64, record: &Json) {
+    if held.controller.is_revoked(node) {
+        return;
+    }
     held.controller.watch(Watch {
         node_id: node,
         clusters: held
