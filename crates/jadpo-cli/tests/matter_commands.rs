@@ -833,6 +833,8 @@ fn a_device_revoked_since_it_paired_is_refused_until_it_is_removed() {
         std::thread::sleep(Duration::from_millis(100));
     }
     drop(dev);
+    // It answers again, so whatever reached it from here on would show.
+    revoked_device.lose(0);
     let kept_of_it = crate::deployable::rows(
         &url,
         &format!(
