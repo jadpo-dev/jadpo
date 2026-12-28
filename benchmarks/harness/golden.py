@@ -27,7 +27,7 @@ import uuid
 
 import run as spike
 from contracts import validate_failure, validate_measurement
-from golden_contracts import TARGETS, validate_build, validate_conformance, validate_receipts, validate_state
+from golden_contracts import TARGETS, contract_failure, validate_build, validate_conformance, validate_receipts, validate_state
 
 ROOT = spike.ROOT
 HERE = ROOT / 'benchmarks/harness'
@@ -72,21 +72,25 @@ def checked(arguments, **kwargs):
     return subprocess.run(arguments, check=True, **kwargs)
 
 
+def contract(arguments):
+    """A contract runner's report; one that failed is refused with its first failed case."""
+    run = subprocess.run(arguments, cwd=ROOT, capture_output=True, text=True)
+    if run.returncode:
+        raise ValueError(f'Contract run failed: {contract_failure(run.stdout, run.stderr)}')
+    return json.loads(run.stdout)
+
+
 def contract_ids():
     return {case['id'] for case in json.loads((PROJECT / 'acceptance-v0.2.json').read_text())['cases']}
 
 
 def conformance():
     """Own-source full contract, never reinterpret preview/sliced output as complete."""
-    native = checked([sys.executable, str(ROOT / 'benchmarks/contract/run.py'), '--json'],
-                     cwd=ROOT, capture_output=True, text=True)
-    jadpo = json.loads(native.stdout)
+    jadpo = contract([sys.executable, str(ROOT / 'benchmarks/contract/run.py'), '--json'])
     if (not jadpo.get('completeContract') or jadpo['sources'].get('preview')
             or not jadpo['sources'].get('compilerMatchesCheckout')):
         raise ValueError('Jadpo contract is incomplete or uses a preview compiler')
-    typescript = checked([sys.executable, str(TS / 'adapter/run.py'), '--contract-source', str(ROOT)],
-                         cwd=ROOT, capture_output=True, text=True)
-    baseline = json.loads(typescript.stdout)
+    baseline = contract([sys.executable, str(TS / 'adapter/run.py'), '--contract-source', str(ROOT)])
     if not baseline.get('completeContract') or baseline.get('preview', True):
         raise ValueError('TypeScript contract is incomplete or uses a preview source')
     # The interpreted run is part of a complete contract but no timed
