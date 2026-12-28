@@ -919,6 +919,48 @@ fn one_deployable_reaches_the_fabric() {
     );
 }
 
+/// Where deployables are declared, a border router no one of them reaches
+/// is refused, once each API is served and each trigger run: until then
+/// what isn't may be what reaches it (area 11, "Jadpo as a border router").
+#[test]
+fn a_border_router_no_deployable_reaches_is_refused() {
+    let routing = HOME.replace(
+        "            domains: [cafe]\n",
+        "            domains: [cafe]\n            thread: {\n                dataset: config.thread_dataset\n                radio: config.thread_radio\n                border_router: true\n            }\n",
+    );
+    let config = (
+        "config.jadpo",
+        "config {\n    /// The fabric's keys.\n    home_fabric: Matter.Fabric\n    /// The Thread network.\n    thread_dataset: Matter.ThreadDataset\n    /// Its radio.\n    thread_radio: FilePath\n}\n",
+    );
+    let both = declared(NATIVE, NATIVE);
+    assert_eq!(
+        problems_with(&app(&both, &routing), &[config]),
+        [
+            "app.jadpo connection.border_router_unused: `home` makes Jadpo a border router, and no code the app runs reaches `home`"
+        ]
+    );
+    let mut looked = looking(false);
+    looked.retain(|(path, _)| *path != "config.jadpo");
+    looked.push(config);
+    assert_eq!(problems_with(&app(&both, &routing), &looked), CLEAN);
+    // The subscriber that reaches it is run by no deployable, which is
+    // said alone.
+    let unrun = both.replace("            runs: [Trigger.subscribers]\n", "");
+    let found = problems_with(&app(&unrun, &routing), &looked);
+    assert!(
+        found
+            .iter()
+            .any(|problem| problem.contains(" deployable.unserved:")),
+        "{found:#?}"
+    );
+    assert!(
+        !found
+            .iter()
+            .any(|problem| problem.contains(" connection.border_router_unused:")),
+        "{found:#?}"
+    );
+}
+
 /// A border router needs Linux, so a build on another system is refused
 /// for the deployable that holds the fabric, and for no other (area 11,
 /// "Jadpo as a border router"; chunk MT16).

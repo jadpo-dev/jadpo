@@ -1254,6 +1254,7 @@ impl Database for Postgres {
                 conn: Some(conn),
                 pool: Rc::clone(&self.pool),
                 begin: Some(begin_sql(isolation)),
+                ending: Ending::Writes,
                 failed: None,
                 saved: Vec::new(),
                 batched: false,
@@ -1271,6 +1272,7 @@ impl Database for Postgres {
                 conn: Some(conn),
                 pool: Rc::clone(&self.pool),
                 begin: Some(begin_read_only_sql(isolation)),
+                ending: Ending::Asked,
                 failed: None,
                 saved: Vec::new(),
                 batched: false,
@@ -1372,6 +1374,7 @@ struct PgTransaction {
     pool: Rc<Pool>,
     /// The `BEGIN` its first statement sends with it, until it is sent.
     begin: Option<&'static str>,
+    ending: Ending,
     /// The first error a statement gave: PostgreSQL aborts the transaction
     /// then, and answers a later `COMMIT` by rolling back.
     failed: Option<StoreError>,
@@ -1382,6 +1385,22 @@ struct PgTransaction {
     /// follows may read tables it has just changed, so it names nothing.
     batched: bool,
 }
+
+/// When a transaction's `COMMIT` goes.
+#[derive(Debug)]
+enum Ending {
+    /// Once it is asked for: it may write.
+    Writes,
+    /// Once it is asked for, or with its last statement: it only reads.
+    Asked,
+    /// With the next statement, its last ([`Transaction::last`]).
+    Next,
+    /// It went, and this is what came of it.
+    Ended(Result<(), StoreError>),
+}
+
+/// What a statement after a transaction's last is refused with.
+const AFTER_LAST: &str = "PostgreSQL client: a statement after its transaction's last";
 
 impl PgTransaction {
     fn note<T>(&mut self, result: Result<T, StoreError>) -> Result<T, StoreError> {
@@ -1417,13 +1436,24 @@ impl PgTransaction {
     /// on another. `BEGIN` fails only when its connection does, and then
     /// the statement after it does too. A first statement that couldn't run
     /// as it was prepared goes again too, in a transaction begun again.
+    ///
+    /// The last statement of one that only reads takes the `COMMIT` with it
+    /// too, which PostgreSQL answers by rolling back when the statement was
+    /// refused.
     async fn run(&mut self, op: Op<'_>) -> Result<Done, StoreError> {
+        if matches!(self.ending, Ending::Ended(_)) {
+            return self.note(Err(StoreError::Fault(AFTER_LAST.into())));
+        }
+        let last = matches!(self.ending, Ending::Next);
         let named = !self.batched;
         let Some(begin) = self.begin.take() else {
             let done = match &self.conn {
                 Some(conn) => {
                     let running = Running::on(&self.pool, conn);
-                    let sent = send(conn, &op, named).await;
+                    let (sent, ended) = both(send(conn, &op, named), ends(conn, last)).await;
+                    if let Some(ended) = ended {
+                        self.ending = Ending::Ended(ended);
+                    }
                     running.done();
                     sent.map_err(|refused| Self::refused(&self.pool, conn, refused))
                 }
@@ -1436,21 +1466,31 @@ impl PgTransaction {
                 return self.note(Err(StoreError::Unavailable));
             };
             let running = Running::on(&self.pool, conn);
-            let ((), (begun, done)) = both(
+            let ((), (begun, (done, ended))) = both(
                 conn.settle(),
-                both(conn.client.batch_execute(begin), send(conn, &op, named)),
+                both(
+                    conn.client.batch_execute(begin),
+                    both(send(conn, &op, named), ends(conn, last)),
+                ),
             )
             .await;
             running.done();
             let error = match (begun, done) {
                 (Ok(()), Err(Refused::Outdated(why))) => {
                     self.pool.outdated(conn, &why);
-                    match conn.client.batch_execute("ROLLBACK").await {
+                    let undone = match ended {
+                        Some(ended) => ended,
+                        None => rolled_back(conn).await,
+                    };
+                    match undone {
                         Ok(()) => continue,
-                        Err(error) => store_error(&error),
+                        Err(error) => error,
                     }
                 }
                 (Ok(()), done) => {
+                    if let Some(ended) = ended {
+                        self.ending = Ending::Ended(ended);
+                    }
                     let done = done.map_err(|refused| Self::refused(&self.pool, conn, refused));
                     return self.note(done);
                 }
@@ -1476,6 +1516,10 @@ impl PgTransaction {
     /// one, answers those after it only that the transaction is aborted.
     async fn run_each(&mut self, reads: &[Reading<'_>]) -> Readings {
         let mut read = Readings::with_capacity(reads.len());
+        if matches!(self.ending, Ending::Ended(_)) {
+            read.push(Err(StoreError::Fault(AFTER_LAST.into())));
+            return read;
+        }
         let Some(conn) = &self.conn else {
             read.push(Err(StoreError::Unavailable));
             return read;
@@ -1548,13 +1592,19 @@ impl PgTransaction {
     /// one if it is still sound. One that never began sends nothing.
     async fn end(self, sql: &str) -> Result<(), StoreError> {
         let PgTransaction {
-            conn, pool, begin, ..
+            conn,
+            pool,
+            begin,
+            ending,
+            ..
         } = self;
         let Some(conn) = conn else {
             return Err(StoreError::Unavailable);
         };
-        if begin.is_none() {
-            // A connection that couldn't end its transaction is dropped.
+        // A connection that couldn't end its transaction is dropped.
+        if let Ending::Ended(ended) = ending {
+            ended?;
+        } else if begin.is_none() {
             conn.client
                 .batch_execute(sql)
                 .await
@@ -1563,6 +1613,21 @@ impl PgTransaction {
         pool.give_back(conn);
         Ok(())
     }
+}
+
+/// Sends `COMMIT` on `conn` behind its transaction's `last` statement;
+/// `None` for any other.
+async fn ends(conn: &Conn, last: bool) -> Option<Result<(), StoreError>> {
+    if !last {
+        return None;
+    }
+    let ended = conn.client.batch_execute("COMMIT").await;
+    Some(ended.map_err(|error| store_error(&error)))
+}
+
+async fn rolled_back(conn: &Conn) -> Result<(), StoreError> {
+    let ended = conn.client.batch_execute("ROLLBACK").await;
+    ended.map_err(|error| store_error(&error))
 }
 
 impl Transaction for PgTransaction {
@@ -1614,6 +1679,10 @@ impl Transaction for PgTransaction {
         Box::pin(async move {
             let mut read = Readings::with_capacity(reads.len());
             let mut rest = reads;
+            // Only one statement can be the last.
+            if reads.len() > 1 && matches!(self.ending, Ending::Next) {
+                self.ending = Ending::Asked;
+            }
             if self.begin.is_some()
                 && let Some((first, others)) = reads.split_first()
             {
@@ -1630,6 +1699,12 @@ impl Transaction for PgTransaction {
             }
             read
         })
+    }
+
+    fn last(&mut self) {
+        if matches!(self.ending, Ending::Asked) {
+            self.ending = Ending::Next;
+        }
     }
 
     fn savepoint(&mut self) -> LocalFuture<'_, Result<(), StoreError>> {
