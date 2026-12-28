@@ -1147,18 +1147,21 @@ fn copies_left_by_one_run_are_used_by_the_next() {
         return;
     }
     let runtime = Runtime::new().unwrap();
-    let first = TestDatabases::new(note_steps("handed_note"), false);
+    // A table of this process's own, and so a template: another process
+    // running this test would take the copies left here, or leave its own.
+    let table = &format!("handed_note_{}", jadpo_test::postgres::process_tag());
+    let first = TestDatabases::new(note_steps(table), false);
     let host = TestHost::new(&first);
-    runtime.block_on(async { add_note(&host, "handed_note", "left").await.unwrap() });
+    runtime.block_on(async { add_note(&host, table, "left").await.unwrap() });
     host.finish(false);
     // The run is over: its copies are emptied and left on the server.
     drop(first);
     let free = database_ids(&runtime, "jadpo_free_");
     assert!(!free.is_empty(), "the run's copies are left for the next");
-    let second = TestDatabases::new(note_steps("handed_note"), false);
+    let second = TestDatabases::new(note_steps(table), false);
     let host = TestHost::new(&second);
     runtime.block_on(async {
-        assert_eq!(note_count(&host, "handed_note").await, 0, "emptied");
+        assert_eq!(note_count(&host, table).await, 0, "emptied");
         let id = host_rows(
             &host,
             "SELECT oid::int8 FROM pg_database WHERE datname = current_database()",
