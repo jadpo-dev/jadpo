@@ -462,8 +462,11 @@ starts.
   the expense claim is right for each of its three kinds of people, and a page
   that would show a button to nobody is refused.
   Rows: area 22, "Who may open a page, and who sees what".
-- [ ] **PG6 Draw a journey** `opus · xhigh`, **needs a maintainer** at the end,
-  to look at one real journey: area 22 and area 14, "Declared deployables".
+- [ ] **PG6 Draw a journey** `opus · xhigh`, **needs a maintainer** before the
+  styling, to decide whether a colour or size outside the design is refused
+  (Recommended: yes) and how a change to Jadpo's look reaches an app that
+  restyled it (Recommended: only when the app takes the new version), and at
+  the end, to look at one real journey: area 22 and area 14, "Declared deployables".
   The page and its form as finished HTML from the app's own program, in
   `jadpo dev` and `jadpo build`, working without JavaScript, with sign-in,
   escaped text, a content security policy and pages no shared cache keeps.
