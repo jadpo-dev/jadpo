@@ -190,7 +190,7 @@ impl At<'_> {
                 .and_then(|(_, value)| percent_decode(value, true))
         };
         if self.link {
-            return self.by_link(&field(TOKEN).unwrap_or_default(), None);
+            return self.of_link(&field(TOKEN).unwrap_or_default(), None);
         }
         let error = field(ERROR)
             .filter(|code| ERRORS.contains(&code.as_str()))
@@ -229,7 +229,7 @@ impl At<'_> {
             if answered.status < 400 {
                 return Sent::Done(Box::new(signed_in(answered)));
             }
-            let body = self.by_link(token, Some(&self.why(&read(&answered))));
+            let body = self.of_link(token, Some(&self.why(&read(&answered))));
             return Sent::Draw(Box::new(answered), body);
         }
         if let Some(at) = field(WITH) {
@@ -404,7 +404,7 @@ impl At<'_> {
 
     /// What the email's link opens. Opening it signs no one in, since a mail
     /// scanner opens it too: pressing the button does.
-    fn by_link(&self, token: &str, refused: Option<&str>) -> Option<Body> {
+    fn of_link(&self, token: &str, refused: Option<&str>) -> Option<Body> {
         let title = self.own("page_sign_in")?;
         Some(Body {
             above: refused.map_or_else(String::new, alert),

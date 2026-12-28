@@ -210,8 +210,9 @@ pub(crate) fn a_claim_reaches_its_end(exchange: Exchange<'_>, server: &FakeSmtp,
     // nothing.
     let (status, head, html) = signed_out().post(&page, "_press=submitted.approve");
     assert_eq!(status, 303, "{html}");
-    let to = headers(&head, "location").concat();
-    assert!(to.starts_with("/sign-in?return_to=%2Fclaims%2F"), "{to}");
+    // The Workers test reads headers in lower case.
+    let to = headers(&head, "location").concat().to_lowercase();
+    assert!(to.starts_with("/sign-in?return_to=%2fclaims%2f"), "{to}");
 
     // Bo and Cy open the email's link, and each presses what is theirs.
     for (count, who, shown, press) in [
