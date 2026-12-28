@@ -420,13 +420,6 @@ The chunks are taken in order, each its own pull request. None merges into
 from the one before. After PG6 a maintainer looks at one real journey, drawn, before PG7
 starts.
 
-- [ ] **PG5 Pages that know who is looking** `opus · xhigh`: area 22, with
-  areas 8 and 9. Whether a page needs sign-in comes from its routes; `only:`
-  narrows it; a stage may read differently to the person it is waiting for,
-  and a button shows only to someone its route lets in. The route still decides. Done when
-  the expense claim is right for each of its three kinds of people, and a page
-  that would show a button to nobody is refused.
-  Rows: area 22, "Who may open a page, and who sees what".
 - [ ] **PG6 Draw a journey** `opus · xhigh`, **needs a maintainer** before the
   styling, to decide whether a colour or size outside the design is refused
   (Recommended: yes) and how a change to Jadpo's look reaches an app that

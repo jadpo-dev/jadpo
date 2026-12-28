@@ -10,6 +10,7 @@
 
 mod button;
 mod form;
+mod people;
 
 use std::sync::Arc;
 
@@ -27,13 +28,14 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 4] = ["path", "load", "form", "stages"];
+pub const ITEMS: [&str; 6] = ["path", "load", "only", "made_for", "form", "stages"];
 
 pub use button::{ButtonModel, Look, Moves, moves};
 pub use form::{Choices, FieldModel, FormModel, StepModel};
+pub use people::{People, Person};
 
 /// What a journey will hold, each a later chunk's.
-const LATER: [&str; 4] = ["show", "only", "supported_platforms", "platform_overrides"];
+const LATER: [&str; 3] = ["show", "supported_platforms", "platform_overrides"];
 
 /// What a stage holds.
 const STAGE_ITEMS: [&str; 3] = ["waits_for", "ends", "actions"];
@@ -62,6 +64,8 @@ struct Followed {
     field: String,
     stages: Vec<(String, Next)>,
     actions: Vec<(String, ast::Member)>,
+    /// Each stage as written.
+    written: Vec<(String, ast::Member)>,
     lifecycle: LifecycleModel,
 }
 
@@ -82,6 +86,8 @@ pub struct JourneyModel {
     pub field: String,
     /// Each stage, in the enum's order.
     pub stages: Vec<StageModel>,
+    /// Who may open it, and whom its words speak to.
+    pub people: People,
 }
 
 /// One journey read from its file.
@@ -497,8 +503,13 @@ impl<'a> Reader<'a> {
                         held.buttons = buttons;
                     }
                 }
-                let Followed { entity, field, .. } = followed;
-                Some(JourneyModel {
+                let Followed {
+                    entity,
+                    field,
+                    written,
+                    ..
+                } = followed;
+                let mut model = JourneyModel {
                     name: name.to_string(),
                     segments: segments.clone(),
                     load,
@@ -507,7 +518,20 @@ impl<'a> Reader<'a> {
                     entity,
                     field,
                     stages,
-                })
+                    people: People::default(),
+                };
+                // What is wrong already would only be said again.
+                if self.out.is_empty() {
+                    let item = |item: &str| items.iter().find(|(held, _, _)| *held == item);
+                    let written = people::Written {
+                        at: at.clone(),
+                        only: item("only"),
+                        made_for: item("made_for"),
+                        stages: written,
+                    };
+                    model.people = self.people(&model, &written);
+                }
+                Some(model)
             }
             _ => None,
         };
@@ -827,6 +851,7 @@ impl<'a> Reader<'a> {
 
         let mut given: Vec<(String, Next)> = Vec::new();
         let mut actions: Vec<(String, ast::Member)> = Vec::new();
+        let mut written_stages: Vec<(String, ast::Member)> = Vec::new();
         let mut seen: Vec<(String, Span)> = Vec::new();
         for (name, stage) in tree::members(record.member_list()) {
             let Some(text) = tree::name_text(&name) else {
@@ -867,6 +892,7 @@ impl<'a> Reader<'a> {
                 });
                 continue;
             }
+            written_stages.push((text.clone(), stage.clone()));
             actions.extend(
                 tree::members(stage.block())
                     .into_iter()
@@ -900,6 +926,7 @@ impl<'a> Reader<'a> {
             field,
             stages: given,
             actions,
+            written: written_stages,
             lifecycle: lifecycle.clone(),
         })
     }
@@ -972,17 +999,14 @@ impl<'a> Reader<'a> {
     fn waits(&mut self, member: &ast::Member, key: Span) -> Option<Next> {
         const REASON: &str = "`waits_for:` names who the record waits for, and how long that usually takes, a duration above zero.";
         let mut out = Vec::new();
-        for (name, entry) in tree::members(member.block()) {
-            let Some(who) = tree::name_text(&name) else {
-                continue;
-            };
+        for (who, _, entry) in people::named(member.block()) {
             let millis = entry
                 .value()
                 .filter(|value| matches!(Const::from_expr(value), Const::Duration(_)))
                 .and_then(|value| jadpo_std::Dur::parse(&tree::written(value.syntax())))
                 .and_then(|duration| u64::try_from(duration.millis).ok())
                 .filter(|millis| *millis > 0);
-            let Some(millis) = millis.filter(|_| is_lower_snake(&who)) else {
+            let Some(millis) = millis.filter(|_| who.contains('.') || is_lower_snake(&who)) else {
                 let span = self.span(&entry);
                 self.report(
                     &rule::JOURNEY_ITEM_INVALID,

@@ -19,6 +19,9 @@ Why [Pages](../22-pages.md) is the way it is: the decisions behind it, how it fi
 | What `needs:` is trusted with | That it prevents one of the button's failures. Which rule of an action a field stands for can't be read from its code. |
 | `Button.primary` and `Button.secondary` | Read only at `button:`, so an app may have a `Button` of its own. |
 | A move no page offers | Not an error yet: a customer's page and a staff board share the moves between them, so it waits for boards. |
+| `made_for:` and `seen_by:` | From the prototype, and not asked about on their own. A page doesn't list who reads differently, as the prototype's did: policy and `waits_for:` say it already, so only the words are written. |
+| Whose name words are kept under | The last part, `manager_id` or `payer`, since a language file's names are lower_snake_case. Two people whose names end alike are refused. |
+| What a page can't tell | A grant through another record, or a user field of one, counts as letting someone in, so the page refuses only what is always refused. |
 | `say:`, and that a stage may leave it out | From the prototype. A title is always there, so every page says something; text one language has and another lacks would tell some readers less, so then every language has it. |
 | Names (Richard, 2026-12-28) | `load:`, `form:` with `on_submit:`, `if_refused:` with `back_to:`, `on_press:`, `button:`, `stages: Order.stage`, `load_one:` on a board, `only:`, `supported_platforms:` and `platform_overrides:`. |
 | Who may open a page (Richard, 2026-12-28) | It follows from its routes. `only:` narrows it and never widens it. |

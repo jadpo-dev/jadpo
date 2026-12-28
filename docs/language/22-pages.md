@@ -361,6 +361,81 @@ block, it also goes back to that answer.
 The compiler can't tell which failure `needs:` prevents, so it takes your word
 for one.
 
+## Who sees what
+<!-- topic: journey-people -->
+
+A page never says who may use it. That follows from the routes it uses and
+the app's policy ([Grants](09-policy.md#grants)):
+
+- **Signing in.** If the route in `load:` needs someone signed in, the page
+  asks them to sign in first.
+- **Opening the page.** Whoever policy lets read the record can open it.
+- **Buttons.** Each person sees only the buttons their part in the record or
+  their role lets them use. The route still checks every press.
+
+One page can serve several kinds of people. Here someone claims money back,
+their manager approves it and finance pays it:
+
+```jadpo fragment
+journey ClaimMoney {
+    path: /claims/{claim_id}
+    load: GET /api/claims/{claim_id}
+    made_for: Claim.claimant_id
+
+    stages: Claim.stage {
+        submitted: {
+            waits_for: {
+                Claim.manager_id: 2d
+            }
+            actions: {
+                approve: {
+                    on_press: POST /api/claims/{claim_id}/approve
+                }
+                withdraw: {
+                    on_press: POST /api/claims/{claim_id}/withdraw
+                    button: Button.secondary
+                }
+            }
+        }
+        approved: {
+            waits_for: {
+                FinanceRole.payer: 5d
+            }
+            ...
+        }
+        ...
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `made_for: Claim.claimant_id` | The page's words speak to the person this field names. |
+| `Claim.manager_id: 2d` | The claim waits for the person this field names, usually for two days. |
+| `FinanceRole.payer: 5d` | It waits for anyone with this role. |
+
+A person is named as policy names them: a field of the record that refers to a
+user, or a role. A plain name, such as `customer: 2d`, is for someone who does
+their part somewhere else.
+
+`only: [FinanceRole.payer]` keeps a page to people with a role. It can leave
+people out and never lets more in.
+
+### What the compiler checks about people
+
+- **It knows whom the words are for.** Once policy lets several kinds of
+  people open the page, `made_for:` is needed.
+- **Everyone reads words that are true for them.** The person a stage waits
+  for has words of their own, and so does everyone else
+  ([Words](#words)).
+- **Whoever a stage waits for can do it there.** Someone named as policy names
+  them can open the page and has a button that moves the record on.
+- **Every button is for somebody.** One that nobody who opens the page may use
+  is refused.
+
+What depends on another record can't be told from the page, so it isn't
+refused here.
+
 ## Words
 <!-- topic: journey-words -->
 
@@ -442,6 +517,27 @@ packing: "Being packed" {
 | `needs:` | Why it can't be pressed yet. | yes, with `needs:` |
 | `fields:` | What it asks, as in a form. | yes, with `fields:` |
 
+On a page with `made_for:`, a stage's own words speak to that person. What
+the others read is under `seen_by:`, by the last part of their name:
+
+```jadpo fragment
+submitted: "Waiting for your manager" {
+    say: "You can take it back until they decide."
+    seen_by: {
+        manager_id: "Can you approve this?"
+        others: "Waiting for a manager"
+    }
+}
+```
+
+| Words | What they are | Needed |
+|---|---|---|
+| `manager_id:` | What the person this stage waits for reads. | yes |
+| `others:` | What everyone else reads. | yes, when there is anyone else |
+| anyone else's name | What they read instead of `others:`. | no |
+
+Each can have a `say:` of its own.
+
 - **Every stage has a title in every language.** That is each supported
   locale that isn't [in progress](10-configuration-and-time.md#locales-in-progress).
 - **`say:` is optional**, and once one language has it for a stage, every
@@ -467,7 +563,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A journey's words, in each language | Built: `jadpo check` checks them, and nothing is drawn. |
 | A journey's form | Built: `jadpo check` checks it, and nothing is drawn. |
 | A journey's buttons | Built: `jadpo check` checks them, and nothing is drawn. |
-| Who may open a page, and who sees what | Not built yet. |
+| Who may open a page, and who sees what | Built: `jadpo check` checks it, and nothing is drawn. |
 | Drawing pages | Not built yet: `jadpo dev` and `jadpo build` serve the app's routes only. |
 
 ### Errors
@@ -475,13 +571,16 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 - [`journey.button_invalid`](../errors/journey.button_invalid.md)
 - [`journey.button_refusal`](../errors/journey.button_refusal.md)
 - [`journey.button_stage`](../errors/journey.button_stage.md)
+- [`journey.button_unusable`](../errors/journey.button_unusable.md)
 - [`journey.form_choices_required`](../errors/journey.form_choices_required.md)
 - [`journey.form_field_missing`](../errors/journey.form_field_missing.md)
 - [`journey.form_invalid`](../errors/journey.form_invalid.md)
 - [`journey.form_refusal`](../errors/journey.form_refusal.md)
 - [`journey.item_invalid`](../errors/journey.item_invalid.md)
+- [`journey.only_invalid`](../errors/journey.only_invalid.md)
 - [`journey.path_invalid`](../errors/journey.path_invalid.md)
 - [`journey.path_taken`](../errors/journey.path_taken.md)
+- [`journey.person_invalid`](../errors/journey.person_invalid.md)
 - [`journey.route_invalid`](../errors/journey.route_invalid.md)
 - [`journey.stage_missing`](../errors/journey.stage_missing.md)
 - [`journey.stage_next_required`](../errors/journey.stage_next_required.md)

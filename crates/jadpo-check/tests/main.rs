@@ -82,6 +82,7 @@ mod isolation;
 mod jadpo_version;
 mod journey_buttons;
 mod journey_forms;
+mod journey_people;
 mod journey_words;
 mod journeys;
 mod json_columns;

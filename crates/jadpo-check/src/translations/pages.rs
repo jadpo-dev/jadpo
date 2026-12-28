@@ -118,6 +118,7 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
         let shown = written(&lookup, &model.output);
         for stage in &model.stages {
             let buttons = &stage.buttons;
+            let next = &stage.next;
             let stage = &stage.name;
             let title = format!("{key}.{STAGES}.{stage}");
             let when = format!(
@@ -136,6 +137,34 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
                 &shown,
                 format!("The text under the title {when}."),
             );
+            let (turn, rest, others) = model.people.seen_by(next);
+            let each = turn
+                .iter()
+                .map(|person| (person.name.as_str(), person.written.as_str(), true))
+                .chain(
+                    rest.iter()
+                        .map(|p| (p.name.as_str(), p.written.as_str(), false)),
+                )
+                .chain(others.then_some(("others", "everyone else", true)));
+            for (name, who, needed) in each {
+                let own = format!("{title}.seen_by.{name}");
+                say(
+                    own.clone(),
+                    if needed {
+                        Kind::PageWords
+                    } else {
+                        Kind::PageText
+                    },
+                    &shown,
+                    format!("The title {when}, for {who}."),
+                );
+                say(
+                    format!("{own}.{SAY}"),
+                    Kind::PageText,
+                    &shown,
+                    format!("The text under the title {when}, for {who}."),
+                );
+            }
             for button in buttons {
                 let label = format!("{title}.actions.{}", button.name);
                 let of = format!("the button `{}` {when}", button.name);

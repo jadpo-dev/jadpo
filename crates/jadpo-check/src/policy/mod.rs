@@ -770,7 +770,7 @@ fn principal_entity(db: &dyn Db, project: Project, kind: PrincipalKind) -> Optio
 
 /// The kind of caller a field of `entity` points at: a reference to the
 /// principal's user or service entity, or that entity's own `id`.
-fn caller_kind(
+pub(crate) fn caller_kind(
     db: &dyn Db,
     project: Project,
     entity: &EntityModel,

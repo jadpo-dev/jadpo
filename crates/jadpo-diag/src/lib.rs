@@ -822,6 +822,8 @@ rules! {
         "A page's button can be refused by a rule of the app, and the page neither holds it back nor says why";
     JOURNEY_BUTTON_STAGE: "journey.button_stage", area 22, Error, Agent,
         "A page shows a button at a stage its action can't move the record on from";
+    JOURNEY_BUTTON_UNUSABLE: "journey.button_unusable", area 22, Error, Agent,
+        "A page has a button that nobody who may open the page may use";
     JOURNEY_FORM_CHOICES_REQUIRED: "journey.form_choices_required", area 22, Error, Agent,
         "A form asks someone to pick another record and doesn't say which route lists them, or what each is called";
     JOURNEY_FORM_FIELD_MISSING: "journey.form_field_missing", area 22, Error, Agent,
@@ -832,10 +834,14 @@ rules! {
         "A form doesn't say which answer to go back to when its route refuses it, or names a refusal the route never gives";
     JOURNEY_ITEM_INVALID: "journey.item_invalid", area 22, Error, Agent,
         "A journey or one of its stages holds an item it doesn't take, gives one twice, leaves one out, or gives one a value it can't have";
+    JOURNEY_ONLY_INVALID: "journey.only_invalid", area 22, Error, Human,
+        "A page's `only:` names something that isn't a role, or people its routes refuse, or is on a page anyone may open";
     JOURNEY_PATH_INVALID: "journey.path_invalid", area 22, Error, Agent,
         "A journey's `path:` isn't a path, or one of its placeholders is typed, named twice or shares its segment";
     JOURNEY_PATH_TAKEN: "journey.path_taken", area 22, Error, Agent,
         "A journey's page has the address of a route or of another journey";
+    JOURNEY_PERSON_INVALID: "journey.person_invalid", area 22, Error, Agent,
+        "A page doesn't say whom its words are for, or names someone who can't open it or can't do what it waits for";
     JOURNEY_ROUTE_INVALID: "journey.route_invalid", area 22, Error, Agent,
         "A journey's `load:` names no `GET` route of the app, one its address can't give what it needs, or one that doesn't return the stage";
     JOURNEY_STAGE_MISSING: "journey.stage_missing", area 22, Error, Agent,
