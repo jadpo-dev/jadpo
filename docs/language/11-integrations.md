@@ -12696,7 +12696,8 @@ of yours. It checks:
   key, so the certificate is its own;
 - that the CSA's certification of the product is signed by the CSA's
   keys, and names the vendor and product the device and its certificate
-  name.
+  name. A certification the CSA has given provisionally counts as any
+  other, and such a device is `production`.
 
 The authorities, the CSA's keys and the revocation list come with each
 Jadpo release, from the CSA's ledger ([The trust
