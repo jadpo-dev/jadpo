@@ -195,6 +195,9 @@ application {
 }
 ```
 
+The deployable that runs the schedule now reaches `home`, so its server opens
+the radio and routes for the Thread network.
+
 **If another border router serves the Thread network**, or the code isn't
 written yet, remove `border_router: true`:
 
@@ -249,6 +252,9 @@ entity Lamp {
     }
 }
 ```
+
+Jadpo then uses its radio only to reach the devices, once code of the app's
+calls them, and another border router routes for the network.
 
 ## Related
 
