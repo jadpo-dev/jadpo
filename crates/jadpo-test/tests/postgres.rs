@@ -367,15 +367,16 @@ fn related_column_types_read_as_the_runtimes_types() {
     });
 }
 
-/// A connection keeps no session state between transactions (§2.6; chunk
+/// A transaction leaves nothing of its own on its connection (§2.6; chunk
 /// 8.2i): Hyperdrive pools by transaction, so the next transaction on a
 /// server connection may be another Worker's. The isolation level is the
-/// transaction's own and every statement unnamed, so after a repeatable
-/// read transaction that runs statements with parameters, its connection,
-/// reused for the next statement, is at the server's own level and holds
-/// no prepared statement.
+/// transaction's own and a statement used once is unnamed, so after a
+/// repeatable read transaction that runs statements with parameters, its
+/// connection, reused for the next statement, is at the server's own level
+/// and holds no prepared statement. (`statements` tests what is kept of one
+/// used again, and that a pooler's session never holds it.)
 #[test]
-fn a_connection_keeps_no_session_state_between_transactions() {
+fn a_transaction_leaves_nothing_of_its_own_on_its_connection() {
     let Some((runtime, store)) = fresh("session") else {
         return;
     };

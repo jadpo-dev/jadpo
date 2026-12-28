@@ -9,8 +9,9 @@
 //! it. A driver's refusal becomes what the runtime raises: `unavailable`,
 //! a rerun of the action after a concurrent change, or a fault.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use jadpo_std::policy::CallerPart;
@@ -21,7 +22,7 @@ use jadpo_std::read::{
 use jadpo_value::Value;
 
 use crate::{
-    Ctx, Failure, Fault, FaultKind, JSON_KEPT_DEPTH, JSON_KEPT_LIMIT, LocalFuture, Row, SqlType,
+    Ctx, Failure, Fault, FaultKind, JSON_KEPT_DEPTH, JSON_KEPT_LIMIT, Reading, Row, SqlType,
     SqlValue, StoreError, Transaction,
 };
 
@@ -1163,103 +1164,298 @@ fn checked(
         .map_err(|fault| Problem::Defect(format!("{fault:?}")))
 }
 
+/// `select`'s statement and its parameters' values from `env`, as
+/// `transaction` runs it.
+fn reading<'s>(
+    transaction: &dyn Transaction,
+    select: &'s Select,
+    env: &Env<'_>,
+) -> Result<Reading<'s>, Problem> {
+    let mut params = Vec::with_capacity(select.params.len());
+    for param in &select.params {
+        params.push(bind(param, env)?);
+    }
+    Ok(Reading {
+        sql: match (&select.unpoliced, env.unpoliced) {
+            (Some(unpoliced), true) => unpoliced,
+            _ => &select.sql,
+        },
+        params,
+        // Rows an action may write after: a store with no snapshot reads
+        // their versions now (area 5, "Actions on D1").
+        loads: match (&select.versions, env.loaded) {
+            (Some(versions), Some(_)) => Some((&versions.table, versions.id)),
+            _ => None,
+        },
+        // A development timeline shows an enum's variant as it is (chunk
+        // E2).
+        variants: if transaction.watched() {
+            variants(&select.params, env.args)
+        } else {
+            Vec::new()
+        },
+    })
+}
+
 async fn run(
     transaction: &mut dyn Transaction,
     select: &Select,
     env: &Env<'_>,
 ) -> Result<Vec<Row>, Problem> {
-    let mut params = Vec::with_capacity(select.params.len());
-    for param in &select.params {
-        params.push(bind(param, env)?);
+    let reading = reading(transaction, select, env)?;
+    if !reading.variants.is_empty() {
+        transaction.variants(&reading.variants);
     }
-    let sql = match (&select.unpoliced, env.unpoliced) {
-        (Some(unpoliced), true) => unpoliced,
-        _ => &select.sql,
-    };
-    // A development timeline shows an enum's variant as it is (chunk E2).
-    if transaction.watched() {
-        let at = variants(&select.params, env.args);
-        if !at.is_empty() {
-            transaction.variants(&at);
-        }
-    }
-    // Rows an action may write after: a store with no snapshot reads
-    // their versions now (area 5, "Actions on D1").
-    match (&select.versions, env.loaded) {
-        (Some(versions), Some(_)) => {
+    match reading.loads {
+        Some((table, id)) => {
             transaction
-                .query_loading(sql, &params, &versions.table, versions.id)
+                .query_loading(reading.sql, &reading.params, table, id)
                 .await
         }
-        _ => transaction.query(sql, &params).await,
+        None => transaction.query(reading.sql, &reading.params).await,
     }
     .map_err(Problem::Store)
 }
 
-/// The records `rows` of `select` become, with their includes: one more
-/// statement per include, matching all the rows' keys at once.
-fn records<'a>(
-    transaction: &'a mut dyn Transaction,
+/// A statement's rows, and those of each of its includes.
+struct Read<'a> {
     select: &'a Select,
-    rows: &'a [Row],
-    env: &'a Env<'a>,
-) -> LocalFuture<'a, Result<Vec<Value>, Problem>> {
-    Box::pin(async move {
-        note_sensitive(select, rows, env);
-        let mut found: Vec<BTreeMap<SqlValue, Vec<Value>>> = Vec::new();
-        for include in &select.includes {
-            let mut keys: Vec<SqlValue> = Vec::new();
-            for row in rows {
-                if let Some(key) = row.get(include.key as usize)
-                    && !matches!(key, SqlValue::Null(_))
-                    && !keys.contains(key)
-                {
-                    keys.push(key.clone());
-                }
-            }
-            let mut matched: BTreeMap<SqlValue, Vec<Value>> = BTreeMap::new();
-            if let Some(first) = keys.first() {
-                let element = first.ty();
-                let inner = env.with(Some(SqlValue::Array(element, keys)), None);
-                let child_rows = match &include.recheck {
-                    Some(recheck) => {
-                        included(&mut *transaction, &include.select, recheck, &inner).await?
-                    }
-                    None => run(&mut *transaction, &include.select, &inner).await?,
+    rows: Cow<'a, [Row]>,
+    includes: Vec<Included>,
+}
+
+/// An include's rows, once they are read.
+#[derive(Clone, Copy)]
+enum Included {
+    Unread,
+    /// No record has a key to include by, so there is nothing to ask.
+    Nothing,
+    /// At this place among everything found.
+    At(usize),
+}
+
+/// The records `rows` of `select` become, with their includes: one more
+/// statement for each include, matching all the rows' keys at once. The
+/// includes of one level need nothing of each other, so they are read
+/// together, in one round trip where the store can, and then those of the
+/// next level.
+///
+/// The records are then made one include after another, each with all below
+/// it, stopping where reading did. So what is noted as read, and which of
+/// two problems is reported, is as if each include had been read when its
+/// turn came.
+async fn records(
+    transaction: &mut dyn Transaction,
+    select: &Select,
+    rows: &[Row],
+    env: &Env<'_>,
+) -> Result<Vec<Value>, Problem> {
+    let mut found = vec![Read {
+        select,
+        rows: Cow::Borrowed(rows),
+        includes: vec![Included::Unread; select.includes.len()],
+    }];
+    let mut stopped = read_includes(transaction, &mut found, env).await.err();
+    made(&found, 0, env, &mut stopped)
+}
+
+/// Reads the includes of `found`'s one statement, and theirs, a level at a
+/// time, adding what each finds; it stops at the first problem, leaving
+/// what it hadn't come to [`Included::Unread`].
+async fn read_includes<'a>(
+    transaction: &mut dyn Transaction,
+    found: &mut Vec<Read<'a>>,
+    env: &Env<'_>,
+) -> Result<(), Problem> {
+    let mut level = 0..found.len();
+    while !level.is_empty() {
+        let below = found.len();
+        // The statements to send together, and whose include each is.
+        let mut group: Vec<Reading<'a>> = Vec::new();
+        let mut whose: Vec<(usize, usize)> = Vec::new();
+        for parent in level {
+            let Some(select) = found.get(parent).map(|parent| parent.select) else {
+                continue;
+            };
+            for (place, include) in select.includes.iter().enumerate() {
+                let keys = match found.get(parent) {
+                    Some(parent) => keys_of(&parent.rows, include.key as usize),
+                    None => Vec::new(),
                 };
-                let values =
-                    records(&mut *transaction, &include.select, &child_rows, &inner).await?;
-                for (row, value) in child_rows.iter().zip(values) {
-                    let key = row.first().cloned().unwrap_or(SqlValue::Null(element));
-                    matched.entry(key).or_default().push(value);
+                let Some(first) = keys.first() else {
+                    note(found, (parent, place), Included::Nothing);
+                    continue;
+                };
+                let inner = env.with(Some(SqlValue::Array(first.ty(), keys)), None);
+                let Some(recheck) = &include.recheck else {
+                    match reading(transaction, &include.select, &inner) {
+                        Ok(reading) => group.push(reading),
+                        Err(problem) => {
+                            read_group(transaction, found, &mut group, &mut whose).await?;
+                            return Err(problem);
+                        }
+                    }
+                    whose.push((parent, place));
+                    continue;
+                };
+                // Its own code decides how often it asks, so it runs by
+                // itself, in its turn.
+                read_group(transaction, found, &mut group, &mut whose).await?;
+                let rows = included(transaction, &include.select, recheck, &inner).await?;
+                add(found, (parent, place), &include.select, rows);
+            }
+        }
+        read_group(transaction, found, &mut group, &mut whose).await?;
+        level = below..found.len();
+    }
+    Ok(())
+}
+
+/// Sends `group`, each the include `whose` says, and adds what they
+/// find, leaving both empty.
+async fn read_group<'a>(
+    transaction: &mut dyn Transaction,
+    found: &mut Vec<Read<'a>>,
+    group: &mut Vec<Reading<'a>>,
+    whose: &mut Vec<(usize, usize)>,
+) -> Result<(), Problem> {
+    let group = std::mem::take(group);
+    let whose = std::mem::take(whose);
+    if group.is_empty() {
+        return Ok(());
+    }
+    let read = transaction.query_each(&group).await;
+    for ((parent, place), rows) in whose.into_iter().zip(read) {
+        let rows = rows.map_err(Problem::Store)?;
+        let select = found
+            .get(parent)
+            .and_then(|parent| parent.select.includes.get(place));
+        if let Some(include) = select {
+            add(found, (parent, place), &include.select, rows);
+        }
+    }
+    Ok(())
+}
+
+/// Adds the rows an include found, the one at `place` of `parent`'s.
+fn add<'a>(found: &mut Vec<Read<'a>>, whose: (usize, usize), select: &'a Select, rows: Vec<Row>) {
+    let at = Included::At(found.len());
+    note(found, whose, at);
+    found.push(Read {
+        select,
+        rows: Cow::Owned(rows),
+        includes: vec![Included::Unread; select.includes.len()],
+    });
+}
+
+fn note(found: &mut [Read<'_>], (parent, place): (usize, usize), included: Included) {
+    if let Some(of) = found
+        .get_mut(parent)
+        .and_then(|parent| parent.includes.get_mut(place))
+    {
+        *of = included;
+    }
+}
+
+/// The keys in column `key` of `rows`, each once, in the order they come.
+fn keys_of(rows: &[Row], key: usize) -> Vec<SqlValue> {
+    let mut seen = HashSet::with_capacity(rows.len());
+    rows.iter()
+        .filter_map(|row| row.get(key))
+        .filter(|key| !matches!(key, SqlValue::Null(_)) && seen.insert(*key))
+        .cloned()
+        .collect()
+}
+
+/// The records the rows at `at` of `found` become, each include's before
+/// the next one's; `stopped` is why an include is unread.
+fn made(
+    found: &[Read<'_>],
+    at: usize,
+    env: &Env<'_>,
+    stopped: &mut Option<Problem>,
+) -> Result<Vec<Value>, Problem> {
+    let unread = || Problem::Defect("an include that wasn't read".into());
+    let Some(Read {
+        select,
+        rows,
+        includes,
+    }) = found.get(at)
+    else {
+        return Err(unread());
+    };
+    note_sensitive(select, rows, env);
+    let mut matched: Vec<HashMap<&SqlValue, Vec<Value>>> = Vec::with_capacity(includes.len());
+    for include in includes {
+        let mut by_key: HashMap<&SqlValue, Vec<Value>> = HashMap::new();
+        match include {
+            Included::Unread => return Err(stopped.take().unwrap_or_else(unread)),
+            Included::Nothing => {}
+            Included::At(at) => {
+                let values = made(found, *at, env, stopped)?;
+                let rows = found.get(*at).map_or(&[][..], |found| &found.rows);
+                for (row, value) in rows.iter().zip(values) {
+                    if let Some(key) = row.first() {
+                        by_key.entry(key).or_default().push(value);
+                    }
                 }
             }
-            found.push(matched);
         }
-        if let (Some(versions), Some(loaded)) = (&select.versions, env.loaded) {
-            let ids = rows
+        matched.push(by_key);
+    }
+    if let (Some(versions), Some(loaded)) = (&select.versions, env.loaded) {
+        let ids = rows
+            .iter()
+            .filter_map(|row| row.get(versions.id as usize))
+            .filter(|id| !matches!(id, SqlValue::Null(_)))
+            .cloned()
+            .collect();
+        loaded.borrow_mut().push((versions.clone(), ids));
+    }
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names = Names::of(&select.record);
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows.iter() {
+        rules_held(
+            row,
+            &select.columns,
+            &select.held,
+            &select.rules,
+            env.json,
+            env.ring,
+        )
+        .map_err(Problem::Defect)?;
+        out.push(record(&select.record, &names, row, select, &matched, env)?);
+    }
+    Ok(out)
+}
+
+/// The names a record's values carry, its type's and its fields', made once
+/// for all the rows that become one.
+struct Names {
+    ty: Rc<str>,
+    fields: Vec<(Rc<str>, Option<Names>)>,
+}
+
+impl Names {
+    fn of(shape: &Record) -> Names {
+        Names {
+            ty: Rc::from(shape.ty.as_str()),
+            fields: shape
+                .fields
                 .iter()
-                .filter_map(|row| row.get(versions.id as usize))
-                .filter(|id| !matches!(id, SqlValue::Null(_)))
-                .cloned()
-                .collect();
-            loaded.borrow_mut().push((versions.clone(), ids));
+                .map(|(name, field)| {
+                    let inner = match field {
+                        Field::Record(inner) => Some(Names::of(inner)),
+                        Field::Column(_) | Field::Include(_) => None,
+                    };
+                    (Rc::from(name.as_str()), inner)
+                })
+                .collect(),
         }
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            rules_held(
-                row,
-                &select.columns,
-                &select.held,
-                &select.rules,
-                env.json,
-                env.ring,
-            )
-            .map_err(Problem::Defect)?;
-            out.push(record(&select.record, row, select, &found, env)?);
-        }
-        Ok(out)
-    })
+    }
 }
 
 /// The value `row` of `select` becomes as `shape`: each field from its
@@ -1267,20 +1463,24 @@ fn records<'a>(
 /// row (a `Nearest<T>`'s `item`, chunk 5.5v1b).
 fn record(
     shape: &Record,
+    names: &Names,
     row: &Row,
     select: &Select,
-    found: &[BTreeMap<SqlValue, Vec<Value>>],
+    found: &[HashMap<&SqlValue, Vec<Value>>],
     env: &Env<'_>,
 ) -> Result<Value, Problem> {
     let mut fields = Vec::with_capacity(shape.fields.len());
-    for (name, field) in &shape.fields {
-        let value = match field {
-            Field::Column(at) => {
+    for ((_, field), (name, inner_names)) in shape.fields.iter().zip(&names.fields) {
+        let value = match (field, inner_names) {
+            (Field::Column(at), _) => {
                 stored_value(row, &select.columns, &select.held, *at, env.json, env.ring)
                     .map_err(Problem::Defect)?
             }
-            Field::Record(inner) => record(inner, row, select, found, env)?,
-            Field::Include(at) => {
+            (Field::Record(inner), Some(names)) => record(inner, names, row, select, found, env)?,
+            (Field::Record(_), None) => {
+                return Err(Problem::Defect("a record without its names".into()));
+            }
+            (Field::Include(at), _) => {
                 let (Some(include), Some(matched)) =
                     (select.includes.get(*at as usize), found.get(*at as usize))
                 else {
@@ -1289,13 +1489,12 @@ fn record(
                 let records = row
                     .get(include.key as usize)
                     .and_then(|key| matched.get(key))
-                    .cloned()
-                    .unwrap_or_default();
+                    .map_or(&[][..], Vec::as_slice);
                 match include.shape {
-                    IncludeShape::List => Value::list(records),
-                    IncludeShape::Optional => records.into_iter().next().unwrap_or(Value::None),
-                    IncludeShape::One => match records.into_iter().next() {
-                        Some(value) => value,
+                    IncludeShape::List => Value::list(records.to_vec()),
+                    IncludeShape::Optional => records.first().cloned().unwrap_or(Value::None),
+                    IncludeShape::One => match records.first() {
+                        Some(value) => value.clone(),
                         // The reference holds, so policy hid its record
                         // from the caller (area 9).
                         None if include.select.unpoliced.is_some() && !env.unpoliced => {
@@ -1310,9 +1509,13 @@ fn record(
                 }
             }
         };
-        fields.push((Rc::from(name.as_str()), value));
+        fields.push((Rc::clone(name), value));
     }
-    Ok(Value::record(&shape.ty, fields))
+    Ok(Value::Record(Rc::new(jadpo_value::Record {
+        ty: Rc::clone(&names.ty),
+        fields,
+        omitted: None,
+    })))
 }
 
 /// The value a source names among a read's arguments.

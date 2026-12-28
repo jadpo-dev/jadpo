@@ -139,8 +139,9 @@ class TestBinary:
 POSTGRES = [
     # The driver, the test database's template and copies; and TLS to
     # servers of its own on this machine, one given a certificate the
-    # test makes (chunk 8.1n).
-    ('live PostgreSQL', [('jadpo-test', 'postgres'), ('jadpo-test', 'postgres_tls'), ('jadpo-test', 'ai_accounting')], ['--nocapture']),
+    # test makes (chunk 8.1n); and which statements it prepares and which
+    # it sends together, seen on the wire (chunk 9.4).
+    ('live PostgreSQL', [('jadpo-test', 'postgres'), ('jadpo-test', 'postgres_tls'), ('jadpo-test', 'statements'), ('jadpo-test', 'ai_accounting')], ['--nocapture']),
     # Each test's outcome-and-effect record: the corpus run twice with the
     # same records, and a perturbed run named where it differs (chunk 8.1c).
     ('live PostgreSQL: outcome-and-effect records', [('jadpo-test', 'records')], []),
@@ -174,10 +175,11 @@ POSTGRES = [
       ('jadpo-cli', 'privacy_requests'), ('jadpo-cli', 'generated_limits'),
       ('jadpo-cli', 'config')], []),
     # Queries, `get` and `create` run through `jadpo test`, aggregate
-    # queries against what code works out, and conditions and orders on
-    # values kept in several columns or as JSON (area 6).
+    # queries against what code works out, conditions and orders on
+    # values kept in several columns or as JSON (area 6), and includes,
+    # a level to a round trip.
     ('live PostgreSQL: queries', [('jadpo-cli', 'queries'), ('jadpo-cli', 'aggregates'),
-                                  ('jadpo-cli', 'kept_conditions')], []),
+                                  ('jadpo-cli', 'kept_conditions'), ('jadpo-cli', 'includes')], []),
     # Writes, their conflicts and counters through `jadpo test`, and a
     # concurrent change forced from a second connection, rerunning the
     # whole action (area 6); and no transaction open while a provider

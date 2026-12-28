@@ -10,14 +10,19 @@
 //! failed in 8 of 12 runs (chunk 8.2n), and tokio-postgres offers no way to
 //! tell it a type or to skip the lookup.
 //!
-//! So the driver names no statement. [`Described`] reads what the server
+//! So the driver never lets it ask. [`Described`] reads what the server
 //! sends and, in each `RowDescription`, marks a column of a type
 //! tokio-postgres doesn't know as [`HIDDEN`], a type it does, with the real
 //! number in the column's table number, which nothing here reads otherwise.
 //! The driver then asks for the marked types' names itself in one unnamed
 //! statement (`driver::names_of`), and reads those columns by name.
+//!
+//! It also notes the process the server says it is, in `BackendKeyData`,
+//! which tokio-postgres keeps to itself ([`super::statements`]).
 
+use std::cell::Cell;
 use std::mem;
+use std::rc::Rc;
 
 use tokio_postgres::types::Type;
 
@@ -43,9 +48,16 @@ pub(super) struct Described {
     /// Bytes that were held, now ready to give out, from `given`.
     ready: Vec<u8>,
     given: usize,
+    /// The process the server gave in `BackendKeyData`, once it has.
+    process: Rc<Cell<Option<i32>>>,
 }
 
 impl Described {
+    /// Where the server's process is noted, for whoever opens the stream.
+    pub(super) fn process(&self) -> Rc<Cell<Option<i32>>> {
+        Rc::clone(&self.process)
+    }
+
     /// Marks what `read` completes. Gives how many of its leading bytes are
     /// ready to pass on as they are; the rest it has kept.
     pub(super) fn scan(&mut self, read: &mut [u8]) -> usize {
@@ -88,8 +100,9 @@ impl Described {
     }
 
     /// Walks `bytes` message by message, marking each complete
-    /// `RowDescription`. Gives how many leading bytes are done with, and
-    /// holds the rest when a head or a `RowDescription` is cut off.
+    /// `RowDescription` and noting a `BackendKeyData`. Gives how many
+    /// leading bytes are done with, and holds the rest when a head or one of
+    /// those is cut off.
     fn walk(&mut self, bytes: &mut [u8]) -> usize {
         let mut at = 0;
         loop {
@@ -108,12 +121,16 @@ impl Described {
                 self.held.extend_from_slice(rest);
                 return at;
             };
-            if rest.first() == Some(&b'T') {
+            if let Some(kind @ (b'T' | b'K')) = rest.first().copied() {
                 let Some(message) = rest.get_mut(..total) else {
                     self.held.extend_from_slice(rest);
                     return at;
                 };
-                mark(message);
+                if kind == b'T' {
+                    mark(message);
+                } else {
+                    self.process.set(process_in(message));
+                }
                 at += total;
             } else {
                 at += HEAD;
@@ -129,6 +146,12 @@ fn message_length(bytes: &[u8]) -> Option<usize> {
     let length = bytes.get(1..HEAD)?;
     let length: [u8; 4] = length.try_into().ok()?;
     Some((u32::from_be_bytes(length) as usize + 1).max(HEAD))
+}
+
+/// The process a complete `BackendKeyData` names, before its secret.
+fn process_in(message: &[u8]) -> Option<i32> {
+    let process = message.get(HEAD..HEAD + 4)?;
+    Some(i32::from_be_bytes(process.try_into().ok()?))
 }
 
 /// Marks each field of a `RowDescription` whose type tokio-postgres doesn't
@@ -280,6 +303,22 @@ mod tests {
                 stream,
                 "read {size} bytes at a time"
             );
+        }
+    }
+
+    #[test]
+    fn the_servers_process_is_noted_however_the_reads_fall() {
+        let mut stream = message(b'S', b"server_version\x0016\0");
+        stream.extend_from_slice(&message(b'K', &[0, 0, 0x10, 0xe1, 1, 2, 3, 4]));
+        stream.extend_from_slice(&message(b'Z', b"I"));
+        for size in 1..=stream.len() {
+            let mut described = Described::default();
+            let process = described.process();
+            for piece in stream.chunks(size) {
+                described.scan(&mut piece.to_vec());
+            }
+            assert_eq!(process.get(), Some(4_321), "read {size} bytes at a time");
+            assert_eq!(through(&stream, size), stream);
         }
     }
 
