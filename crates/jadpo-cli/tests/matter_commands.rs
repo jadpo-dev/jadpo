@@ -756,8 +756,7 @@ fn a_restored_store_gives_no_node_id_again_and_a_removal_is_finished() {
 }
 
 /// A paired device whose certificate a later release's lists revoke is
-/// marked as the next server takes the fabric, logged once, and refused for
-/// good: a delivery already waiting, commands, writes, reads and sharing,
+/// marked as the next server takes the fabric, and refused for good: a delivery already waiting, commands, writes, reads and sharing,
 /// with nothing sent or logged, and nothing it reports is kept. A server
 /// started again, whose lists don't name it, still refuses it. It is taken
 /// off only by being removed. One that nothing was kept of works on, its
@@ -884,11 +883,10 @@ fn a_device_revoked_since_it_paired_is_refused_until_it_is_removed() {
     };
 
     let dev = holding(&root, &url);
-    let told = |dev: &Dev| dev.log().matches("matter.device_revoked").count();
-    assert_eq!(told(&dev), 1, "{}", dev.log());
     refuses(&dev);
     assert_eq!(shown(&kept)["revocation"], "unknown");
-    assert!(shown(&revoked)["revoked_at"].is_string());
+    let revoked_at = shown(&revoked)["revoked_at"].clone();
+    assert!(revoked_at.is_string(), "{revoked_at}");
     let waiting = "SELECT status FROM jadpo_deliveries WHERE subscriber LIKE '%switch_on_when_asked' AND status IN ('succeeded', 'pending', 'running', 'sending')";
     let deadline = Instant::now() + Duration::from_secs(120);
     while !crate::deployable::rows(&url, waiting).is_empty() && Instant::now() < deadline {
@@ -935,7 +933,7 @@ fn a_device_revoked_since_it_paired_is_refused_until_it_is_removed() {
     );
     let dev = holding(&root, &url);
     refuses(&dev);
-    assert_eq!(told(&dev), 0, "{}", dev.log());
+    assert_eq!(shown(&revoked)["revoked_at"], revoked_at);
     assert_eq!(outcomes(&url, &revoked), log_before);
     assert_eq!(state(&revoked), state_before);
 

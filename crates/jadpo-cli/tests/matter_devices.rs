@@ -1259,5 +1259,33 @@ fn a_built_deployable_pairs_and_its_second_server_takes_the_fabric() {
         .expect("kill runs");
     assert!(killed.success());
     assert_eq!(crate::deployable::ended(&mut second, 30), Some(0));
+
+    // The next server to take the fabric has the mark, and says no more.
+    let (mut third, third_lines) = crate::deployable::start(&binary, &second_variables);
+    let started = crate::deployable::next(&third_lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let third_address = started["address"].as_str().expect("its address");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while ready(third_address).0 != 200 {
+        assert!(
+            Instant::now() < deadline,
+            "the third didn't take the fabric"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let shown = asked(&["matter", "devices", "show", "Toaster"]);
+    assert_eq!(shown.code, 0, "{}{}", shown.stdout, shown.stderr);
+    assert!(shown.stdout.contains("revoked"), "{}", shown.stdout);
+    let told: Vec<Value> = third_lines
+        .try_iter()
+        .filter(|line| line["event"] == "matter.device_revoked")
+        .collect();
+    assert!(told.is_empty(), "{told:?}");
+    let killed = Command::new("kill")
+        .args(["-TERM", &third.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(killed.success());
+    assert_eq!(crate::deployable::ended(&mut third, 30), Some(0));
     let _ = fs::remove_dir_all(&sockets);
 }
