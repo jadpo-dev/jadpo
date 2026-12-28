@@ -12,7 +12,8 @@
 //!   port, and what answers one of the device's own; pings; and errors
 //!   about what the device sent.
 //! - **Out**, from an address in that range to a host on the home's
-//!   network: datagrams, pings, and errors. One with no IPv6 is reached
+//!   network: datagrams, but to no service of the network's own
+//!   ([`is_service`]), pings, and errors. One with no IPv6 is reached
 //!   through [`super::nat64`].
 //! - **Never** to this machine, by any address of it, nor to another
 //!   network it is on, nor to the internet, either way; nor to a group.
@@ -27,13 +28,24 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
-use super::nat64::{self, Entered, Far, Mapped, Outward, Translator};
+use super::nat64::{self, Far, InSession, Mapped, Outward, Translator};
 use super::nd::Prefix;
 use super::packet::{self, Body, Header, PACKET_MAX, Undelivered, Which};
 use crate::srp::Registered;
 
 /// Matter's port, which its devices have unless they registered another.
 pub const MATTER: u16 = 5540;
+
+/// Whether `port` is one where a network's own services are asked, which no
+/// Matter device needs of a host. Some would open the home to the internet:
+/// a router opens a port of the internet's to whoever asks it so (SSDP's
+/// 1900, and 5350 and 5351, NAT-PMP's and PCP's), which for a host with no
+/// IPv6 is this machine, and its name service (53) carries what it is asked
+/// to anybody. The rest are the system's own ports, among them those that
+/// give addresses and the time, and mDNS's.
+pub fn is_service(port: u16) -> bool {
+    port < 1024 || matches!(port, 1900 | 5350 | 5351 | 5353)
+}
 
 /// The most of a packet looked at, longer than any passed on.
 pub const LOOKED_AT: usize = PACKET_MAX + 1;
@@ -530,7 +542,7 @@ impl Gate {
         };
         if !is_near {
             refuse(&mut self.passed.refused.elsewhere);
-            return tell(self, Undelivered::NoRoute);
+            return tell(self, Undelivered::NoWay);
         }
         if header.next != packet::UDP && header.next != packet::ICMP {
             refuse(&mut self.passed.refused.not_matter);
@@ -560,7 +572,8 @@ impl Gate {
             _ => None,
         };
         let may = match (which, body) {
-            (Some(_), _) => true,
+            (Some(Which::Datagram(_, to)), _) => !is_service(to),
+            (Some(Which::Echo(_)), _) => true,
             // To a host with no IPv6, a device only asks.
             (None, _) if host.is_some() => false,
             (
@@ -612,12 +625,12 @@ impl Gate {
     /// Passes a packet to a host with no IPv6, in a session.
     fn leaves_v4(&mut self, outward: &Outward<'_>, body: &Body<'_>, now: Instant) {
         let may = self.translator.is_in_one(outward) || self.begun.uses(outward.device, 1, now);
-        let entered = may.then(|| self.translator.enter(outward, now)).flatten();
-        let Some(Entered {
+        let session = may.then(|| self.translator.enter(outward, now)).flatten();
+        let Some(InSession {
             number,
             begins,
             ends,
-        }) = entered
+        }) = session
         else {
             return refuse(&mut self.passed.refused.too_many);
         };

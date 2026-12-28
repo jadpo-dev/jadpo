@@ -113,7 +113,7 @@ impl Relay {
         }
     }
 
-    pub(super) fn is_open(&self) -> bool {
+    pub(super) fn is_passing(&self) -> bool {
         self.on.is_some()
     }
 

@@ -331,7 +331,7 @@ fn nothing_comes_in_from_elsewhere() {
 #[test]
 fn a_device_reaches_the_homes_hosts_alone() {
     let mut nets = Nets::new();
-    let to = |to| datagram((device(), 40_000), (to, 53), b"?");
+    let to = |to| datagram((device(), 40_000), (to, 7000), b"?");
     let sent = to(host());
     assert_eq!(nets.thread(&sent), [Passing::Home(hop(sent.clone()))]);
     let here = [
@@ -422,7 +422,7 @@ fn a_device_speaks_for_itself() {
         "::".parse().unwrap(),
         "ff02::1".parse().unwrap(),
     ] {
-        let sent = datagram((from, 40_000), (host(), 53), b"?");
+        let sent = datagram((from, 40_000), (host(), 7000), b"?");
         assert_eq!(nets.thread(&sent), NOTHING, "{from}");
     }
     assert_eq!(nets.refused().elsewhere, 10);
@@ -433,17 +433,17 @@ fn a_device_speaks_for_itself() {
 #[test]
 fn what_a_device_asks_is_answered() {
     let mut nets = Nets::new();
-    let asks = datagram((device(), 40_000), (host(), 123), b"when?");
-    let answer = datagram((host(), 123), (device(), 40_000), b"now");
+    let asks = datagram((device(), 40_000), (host(), 7123), b"when?");
+    let answer = datagram((host(), 7123), (device(), 40_000), b"now");
     assert_eq!(nets.home(&answer).len(), 1);
     assert_eq!(nets.gate.passed().inward, 0);
     nets.thread(&asks);
     assert_eq!(nets.home(&answer), [Passing::Thread(hop(answer.clone()))]);
     for other in [
-        datagram((HOME.address(0x11), 123), (device(), 40_000), b"now"),
-        datagram((host(), 124), (device(), 40_000), b"now"),
-        datagram((host(), 123), (device(), 40_001), b"now"),
-        datagram((host(), 123), (other_device(), 40_000), b"now"),
+        datagram((HOME.address(0x11), 7123), (device(), 40_000), b"now"),
+        datagram((host(), 7124), (device(), 40_000), b"now"),
+        datagram((host(), 7123), (device(), 40_001), b"now"),
+        datagram((host(), 7123), (other_device(), 40_000), b"now"),
     ] {
         nets.home(&other);
         assert_eq!(nets.gate.passed().inward, 1);
@@ -496,7 +496,7 @@ fn a_device_sends_datagrams_and_pings_alone() {
     let router = icmp(device(), host(), 134, 0, &[0; 12]);
     let redirect = icmp(device(), host(), 137, 0, &[0; 36]);
     let nowhere = datagram((device(), 40_000), (host(), 0), b"");
-    let nobody = datagram((device(), 0), (host(), 53), b"");
+    let nobody = datagram((device(), 0), (host(), 7000), b"");
     let answer = icmp(device(), mapped().address(HOST_V4), 129, 0, &[0, 7, 0, 1]);
     for sent in [router, redirect, nowhere, nobody, answer] {
         let refused = nets.thread(&sent);
@@ -724,7 +724,11 @@ fn no_other_ipv4_address_is_reached() {
         [192, 0, 2, 1],
     ] {
         nets.rest();
-        let sent = datagram((device(), 40_000), (mapped().address(to.into()), 53), b"?");
+        let sent = datagram(
+            (device(), 40_000),
+            (mapped().address(to.into()), 7000),
+            b"?",
+        );
         let refused = nets.thread(&sent);
         assert_eq!(
             error(&refused, (machine(), device()), &sent),
@@ -738,7 +742,7 @@ fn no_other_ipv4_address_is_reached() {
     nets.gate.is_at(Some(around.clone()), nets.now);
     let to = |last| {
         let there = mapped().address(Ipv4Addr::new(192, 168, 7, last));
-        datagram((device(), 40_000), (there, 53), b"?")
+        datagram((device(), 40_000), (there, 7000), b"?")
     };
     assert_eq!(nets.thread(&to(3)).len(), 2);
     for length in [32, 33, 0] {
@@ -751,6 +755,36 @@ fn no_other_ipv4_address_is_reached() {
     assert_eq!(nets.gate.passed().outward, 1);
 }
 
+/// A home's router would open a port of the internet's to whoever asks it
+/// from its own network, and this machine is who asks it for a device; and
+/// by its name service all can be told to the internet. So the services of
+/// a network's own machines aren't reached, by either version of IP.
+#[test]
+fn a_device_asks_no_service_of_the_networks_own() {
+    let mut nets = Nets::new();
+    let hosts = [host(), mapped().address(HOST_V4)];
+    let ports = [1, 53, 67, 123, 547, 1023, 1900, 5350, 5351, 5353];
+    for (to, port) in hosts.iter().flat_map(|to| ports.map(|port| (*to, port))) {
+        nets.rest();
+        // As by the port Matter answers from.
+        for from in [40_000, MATTER] {
+            let sent = datagram((device(), from), (to, port), b"?");
+            let refused = nets.thread(&sent);
+            let told = error(&refused, (machine(), device()), &sent);
+            assert_eq!(told, (1, 1), "{to} {port}");
+        }
+    }
+    assert_eq!(nets.gate.passed().outward, 0);
+    assert_eq!(nets.refused().not_matter, 40);
+    for port in [1024, 5349, 5352, MATTER, 7000, u16::MAX] {
+        nets.rest();
+        for to in hosts {
+            nets.thread(&datagram((device(), 40_000), (to, port), b"?"));
+        }
+    }
+    assert_eq!(nets.gate.passed().outward, 12);
+}
+
 /// A device has only so many sessions, and begins so many a second; the one
 /// it left longest makes room. All of them have a limit too, which no device
 /// takes another's place in.
@@ -759,7 +793,7 @@ fn sessions_are_bounded() {
     let mut nets = Nets::new();
     let asks = |last, port| {
         let there = mapped().address(HOST_V4);
-        datagram((THREAD.address(last), port), (there, 53), b"?")
+        datagram((THREAD.address(last), port), (there, 7000), b"?")
     };
     for port in 1..=100 {
         nets.thread(&asks(5, port));
@@ -790,7 +824,7 @@ fn sessions_are_bounded() {
 fn a_session_that_fails_is_told_to_the_device() {
     let mut nets = Nets::new();
     let there = mapped().address(HOST_V4);
-    let asks = datagram((device(), 40_000), (there, 53), b"?");
+    let asks = datagram((device(), 40_000), (there, 7000), b"?");
     for (why, says) in [
         (Undelivered::NoPort, (1, 4)),
         (Undelivered::NoHost, (1, 3)),
@@ -814,7 +848,7 @@ fn a_session_that_fails_is_told_to_the_device() {
 fn a_gate_closes_with_either_network() {
     let mut nets = Nets::new();
     let there = mapped().address(HOST_V4);
-    let asks = datagram((device(), 40_000), (there, 53), b"?");
+    let asks = datagram((device(), 40_000), (there, 7000), b"?");
     nets.thread(&asks);
     let mut moved = around();
     moved.v4 = vec![(Ipv4Addr::new(192, 168, 8, 2), 24)];
@@ -822,13 +856,13 @@ fn a_gate_closes_with_either_network() {
     assert_eq!(nets.all(), [Passing::Ends(0)]);
     nets.gate.is_at(Some(around()), nets.now);
     nets.thread(&asks);
-    nets.thread(&datagram((device(), 40_000), (host(), 53), b"?"));
+    nets.thread(&datagram((device(), 40_000), (host(), 7000), b"?"));
     let before = nets.gate.passed();
     nets.gate.is_at(None, nets.now);
     assert_eq!(nets.all(), [Passing::Ends(1)]);
     for sent in [
         datagram((host(), 50_000), (device(), MATTER), b"on"),
-        datagram((host(), 53), (device(), 40_000), b"!"),
+        datagram((host(), 7000), (device(), 40_000), b"!"),
     ] {
         assert_eq!(nets.home(&sent), NOTHING);
         assert_eq!(nets.thread(&sent), NOTHING);
@@ -838,7 +872,7 @@ fn a_gate_closes_with_either_network() {
     assert_eq!(nets.all(), NOTHING);
     // A closed one forgot who was asked.
     nets.gate.is_at(Some(around()), nets.now);
-    nets.home(&datagram((host(), 53), (device(), 40_000), b"!"));
+    nets.home(&datagram((host(), 7000), (device(), 40_000), b"!"));
     assert_eq!(nets.gate.passed().inward, before.inward);
 }
 
@@ -846,15 +880,15 @@ fn a_gate_closes_with_either_network() {
 #[test]
 fn a_device_forgets_its_own_first() {
     let mut nets = Nets::new();
-    nets.thread(&datagram((other_device(), 40_000), (host(), 53), b"?"));
+    nets.thread(&datagram((other_device(), 40_000), (host(), 7000), b"?"));
     for port in 1..=u16::try_from(EXCHANGES_EACH).unwrap() + 1 {
         nets.now += Duration::from_millis(10);
-        nets.thread(&datagram((device(), port), (host(), 53), b"?"));
+        nets.thread(&datagram((device(), port), (host(), 7000), b"?"));
     }
     nets.rest();
     let answered = |nets: &mut Nets, to, port| {
         let before = nets.gate.passed().inward;
-        nets.home(&datagram((host(), 53), (to, port), b"!"));
+        nets.home(&datagram((host(), 7000), (to, port), b"!"));
         nets.gate.passed().inward > before
     };
     assert!(answered(&mut nets, other_device(), 40_000));

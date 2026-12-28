@@ -380,7 +380,7 @@ impl Work {
         }
         let kept = self.relay.keep(wanted, now);
         self.unpassed = kept.err().map(|error| error.to_string());
-        if !self.relay.is_open() {
+        if !self.relay.is_passing() {
             beyond = Beyond::default();
         }
         self.side.reaches(beyond);
@@ -395,7 +395,7 @@ impl Work {
             return;
         };
         match known {
-            Known::Ours(_) if !self.relay.is_open() => on.announcer.network(None, now),
+            Known::Ours(_) if !self.relay.is_passing() => on.announcer.network(None, now),
             Known::Ours(network) => on.announcer.network(Some(network), now),
             Known::Anothers(_) => on.announcer.network(None, now),
             Known::Lost => on.announcer.lost(now),
@@ -518,9 +518,10 @@ impl Work {
                 refused: refused.clone(),
             },
             passage: Passage {
-                is_open: self.relay.is_open(),
+                is_passing: self.relay.is_passing(),
                 passed: self.relay.passed(),
-                nat64: (self.relay.is_open() && nat64 == Whose::Ours).then(|| self.relay.mapped()),
+                nat64: (self.relay.is_passing() && nat64 == Whose::Ours)
+                    .then(|| self.relay.mapped()),
                 nat64_elsewhere: nat64 == Whose::Anothers,
                 refused: unreached.clone(),
             },

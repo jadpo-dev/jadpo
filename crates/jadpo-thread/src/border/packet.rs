@@ -59,7 +59,7 @@ pub enum Body<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Undelivered {
     /// There is no way to that address.
-    NoRoute,
+    NoWay,
     /// It isn't allowed.
     Prohibited,
     /// Nobody answers there.
@@ -226,7 +226,7 @@ pub fn echoed(
 /// delivered.
 pub fn error(from: Ipv6Addr, to: Ipv6Addr, why: Undelivered, about: &[u8]) -> Option<Vec<u8>> {
     let (kind, code, more) = match why {
-        Undelivered::NoRoute => (1, 0, 0),
+        Undelivered::NoWay => (1, 0, 0),
         Undelivered::Prohibited => (1, 1, 0),
         Undelivered::NoHost => (1, 3, 0),
         Undelivered::NoPort => (1, 4, 0),

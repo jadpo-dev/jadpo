@@ -449,7 +449,7 @@ impl Side {
     }
 
     /// Waits for the next of those.
-    pub async fn entered(&self) -> Vec<u8> {
+    pub async fn next_in(&self) -> Vec<u8> {
         match self.0.entering.1.recv().await {
             Ok(packet) => packet,
             // It has the other end itself, so it never closes.
@@ -613,7 +613,7 @@ impl Unpublished {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Passage {
     /// Whether anything may.
-    pub is_open: bool,
+    pub is_passing: bool,
     /// How much did since Jadpo started, and why the rest was refused.
     pub passed: Passed,
     /// Where devices reach the home's hosts that have no IPv6, if they do
@@ -685,8 +685,8 @@ struct Now {
 impl BorderRouter {
     /// Announces the network behind `interface`, once there is one, on the
     /// machine's own that `links` chooses, has its devices found there, and
-    /// passes on what Matter takes between the two, telling `say` each time what it does changes, but at most every ten
-    /// seconds.
+    /// passes on what Matter takes between the two, telling `say` each time
+    /// what it does changes, but at most every ten seconds.
     #[cfg(target_os = "linux")]
     pub fn start(
         interface: Interface,

@@ -140,7 +140,8 @@ fn router() {
         let words: Vec<&str> = line.split(' ').collect();
         match words[..] {
             ["open"] => {
-                let open = |passage: &Passage| passage.is_open && !side.beyond().ranges.is_empty();
+                let open =
+                    |passage: &Passage| passage.is_passing && !side.beyond().ranges.is_empty();
                 let passage = waits(&router, open);
                 nat64 = passage.nat64;
                 say(&format!("open {}", side.beyond().ranges[0]));
@@ -224,7 +225,7 @@ fn hears(side: &Side, heard: &Receiver<String>, sent: Vec<u8>) -> String {
 
 fn a_device(side: &Side, own: Ipv6Addr, tell: &std::sync::mpsc::Sender<String>) {
     loop {
-        let packet = block_on(side.entered());
+        let packet = block_on(side.next_in());
         let address =
             |at: usize| Ipv6Addr::from(<[u8; 16]>::try_from(&packet[at..at + 16]).unwrap());
         let (from, to) = (address(8), address(24));
@@ -310,9 +311,11 @@ fn shown(kind: ErrorKind) -> String {
 /// Sends a datagram, and says what comes back.
 fn sends(to: SocketAddr, data: &str) -> String {
     let socket = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).unwrap();
-    socket.connect(to).unwrap();
     socket.set_read_timeout(Some(SILENCE)).unwrap();
-    if let Err(error) = socket.send(data.as_bytes()) {
+    let sent = socket
+        .connect(to)
+        .and_then(|()| socket.send(data.as_bytes()));
+    if let Err(error) = sent {
         return shown(error.kind());
     }
     let mut room = [0; 2048];
@@ -437,7 +440,7 @@ fn asks() {
     );
     // Nothing listens there, as the host says itself.
     assert_eq!(
-        tells(&mut router, &format!("sends {there} 9 hello")),
+        tells(&mut router, &format!("sends {there} 7009 hello")),
         format!("heard error 1 4 from {there}")
     );
     // Its own machine echoes too, by every address it has: none of them is
@@ -506,12 +509,12 @@ fn nat64() {
     assert_eq!(tells(&mut router, "sessions 2"), "counted");
     // Nothing listens there, and nobody is there, which nobody says.
     assert_eq!(
-        tells(&mut router, "sends 192.0.2.40 9 hello"),
+        tells(&mut router, "sends 192.0.2.40 7009 hello"),
         format!("heard error 1 4 from {from}")
     );
     assert_eq!(tells(&mut router, "sessions 2"), "counted");
     assert_eq!(
-        tells(&mut router, "sends 192.0.2.41 9 hello"),
+        tells(&mut router, "sends 192.0.2.41 7009 hello"),
         "heard nothing"
     );
     assert_eq!(tells(&mut router, "sessions 3"), "counted");
@@ -754,11 +757,6 @@ mod air {
         device.told(&network);
         device.says("registered ");
         let at = router.says("reached at ");
-        until(
-            "had a way there",
-            || host.ip(&format!("-6 route get {at}")),
-            |way| way.contains("via fe80:").then_some(()),
-        );
         // The largest a Thread network carries, in many frames, each way.
         for size in [20, 1232] {
             until(

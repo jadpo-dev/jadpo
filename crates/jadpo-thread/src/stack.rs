@@ -72,16 +72,16 @@ const REGISTERING: Range<u16> = 53535..53555;
 const TALKING: Range<u16> = 49152..53535;
 
 /// The buffers OpenThread has left while it has room for what it does
-/// itself and for a datagram more: a whole one takes six of its 44.
+/// itself and for a datagram more: a whole one takes six of its 128.
 const SPARE_BUFFERS: u16 = 14;
 
-/// The buffers it has left while a packet of another network's is given it:
-/// one takes eleven, and Jadpo's own are to find room after it.
-const SPARE_FOR_OTHERS: u16 = SPARE_BUFFERS + 11;
+/// The buffers it has left when a packet of another network's is given it,
+/// half of them all, so that Jadpo's own don't wait behind many.
+const SPARE_FOR_OTHERS: u16 = 64;
 
 /// How long such a packet waits for room, looked for this often, before it
-/// is lost, as when the radio is busy.
-const ROOM: Duration = Duration::from_millis(500);
+/// is lost: as long as the radio takes to send a whole one.
+const ROOM: Duration = Duration::from_millis(100);
 const ROOM_AGAIN: Duration = Duration::from_millis(5);
 
 /// The datagrams OpenThread may refuse before it is started again: each
@@ -696,7 +696,7 @@ impl On<'_, '_> {
             return future::pending().await;
         };
         loop {
-            let packet = border.entered().await;
+            let packet = border.next_in().await;
             let late = Instant::now() + ROOM;
             while self.thread.buffer_info().free < SPARE_FOR_OTHERS && Instant::now() < late {
                 Timer::after(ROOM_AGAIN).await;

@@ -137,7 +137,7 @@ impl Outward<'_> {
 
 /// What becomes of a packet in a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Entered {
+pub struct InSession {
     pub number: u32,
     /// Whether it has just begun, and who with.
     pub begins: Option<Far>,
@@ -179,14 +179,14 @@ impl Translator {
     /// The session `packet` is in, one it begins if there is none: none
     /// where there is no room for another. A device that has as many as it
     /// may ends the one it has left longest.
-    pub fn enter(&mut self, packet: &Outward<'_>, now: Instant) -> Option<Entered> {
+    pub fn enter(&mut self, packet: &Outward<'_>, now: Instant) -> Option<InSession> {
         let (near, far) = packet.ends();
         let last = packet.packet;
         let last = last.get(..QUOTED).unwrap_or(last).to_vec();
         if let Some(session) = self.sessions.iter_mut().find(|one| one.is_of(packet)) {
             session.used = now;
             session.last = last;
-            return Some(Entered {
+            return Some(InSession {
                 number: session.number,
                 begins: None,
                 ends: None,
@@ -219,7 +219,7 @@ impl Translator {
             used: now,
             last,
         });
-        Some(Entered {
+        Some(InSession {
             number,
             begins: Some(far),
             ends,
