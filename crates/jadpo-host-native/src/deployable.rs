@@ -59,8 +59,8 @@ use jadpo_drivers::factory::Unbuilt;
 use jadpo_runtime::compiled::Program;
 use jadpo_runtime::config::ConfigValues;
 use jadpo_runtime::deployable::{
-    Compared, Log, Logged, Then, compare_store, compare_stores, problem, replay_problem, unbuilt,
-    waiting,
+    Compared, Log, Logged, Then, ahead, compare_store, compare_stores, problem, replay_problem,
+    unbuilt, waiting,
 };
 use jadpo_runtime::http::address::Target;
 use jadpo_runtime::http::{Request, Response};
@@ -566,6 +566,10 @@ fn check_stores(
             };
             match compared {
                 Compared::Current => break,
+                Compared::Ahead(later) => {
+                    ahead(log, store.name, &later);
+                    break;
+                }
                 Compared::Refused(problem) => {
                     problems.push(problem);
                     break;

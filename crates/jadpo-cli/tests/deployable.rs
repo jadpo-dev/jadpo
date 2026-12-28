@@ -1064,6 +1064,41 @@ fn a_teaching_example_is_built_refuses_to_start_out_of_date_serves_and_drains_th
         "nothing listens once it has stopped"
     );
 
+    // Once a later build's migration is applied it doesn't start again,
+    // unless the migration is recorded as one it needn't know of.
+    rows(
+        &connection,
+        "INSERT INTO jadpo_migrations (name, digest) VALUES ('29991231T0000_add_shelf', 'later')",
+    );
+    let (mut child, lines) = start(&binary, &settings);
+    let failed = next(&lines, 60);
+    assert_eq!(failed["event"], "runtime.startup_failed", "{failed}");
+    assert_eq!(
+        failed["problems"][0]["problem"], "migrations_diverged",
+        "{failed}"
+    );
+    assert_eq!(ended(&mut child, 30), Some(1));
+    rows(
+        &connection,
+        "UPDATE jadpo_migrations SET older_builds = true WHERE digest = 'later'",
+    );
+    let (mut child, lines) = start(&binary, &settings);
+    let ahead = next(&lines, 60);
+    assert_eq!(ahead["event"], "runtime.store_ahead", "{ahead}");
+    assert_eq!(ahead["store"], "main", "{ahead}");
+    assert_eq!(
+        ahead["migrations"],
+        serde_json::json!(["29991231T0000_add_shelf"]),
+        "{ahead}"
+    );
+    assert_eq!(next(&lines, 60)["event"], "runtime.started");
+    child.kill().expect("killed");
+    child.wait().expect("ended");
+    rows(
+        &connection,
+        "DELETE FROM jadpo_migrations WHERE digest = 'later'",
+    );
+
     // Declared: a kiosk serving `main` and running the subscribers, and
     // an office serving `staff` and running the schedules, each built
     // beside only its own API's document.

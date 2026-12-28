@@ -50,6 +50,7 @@
 //! check already holds every row written since it was added, and the next
 //! run carries on from that step.
 
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
 use jadpo_std::migration::{Part, SearchPiece};
@@ -62,7 +63,11 @@ use crate::{Database, SqlValue, StoreError, Transaction};
 /// in no migration itself.
 pub const MIGRATIONS_TABLE: &str = "jadpo_migrations";
 
-const CREATE: &str = "CREATE TABLE IF NOT EXISTS jadpo_migrations (\n    name text PRIMARY KEY,\n    digest text NOT NULL,\n    applied_at timestamptz NOT NULL DEFAULT now()\n)";
+const CREATE: &str = "CREATE TABLE IF NOT EXISTS jadpo_migrations (\n    name text PRIMARY KEY,\n    digest text NOT NULL,\n    applied_at timestamptz NOT NULL DEFAULT now(),\n    older_builds boolean NOT NULL DEFAULT false\n)";
+
+/// Added to a table made before it: whether a build made before the
+/// migration can start once it is applied ([`mark_older_builds`]).
+const ADD_OLDER_BUILDS: &str = "ALTER TABLE jadpo_migrations ADD COLUMN IF NOT EXISTS older_builds boolean NOT NULL DEFAULT false";
 
 /// The table that records how far a migration filled in batches got: its
 /// next step and the key the last batch ended at (chunk 5.6b). Created
@@ -309,6 +314,117 @@ pub async fn standing(
     let found = recorded(transaction.as_mut(), false).await;
     let _ = transaction.rollback().await;
     compare(&found?, migrations)
+}
+
+/// Where `database` stands for a build that is starting, which holds
+/// `migrations`, and the migrations it applied that the build doesn't have.
+/// There are some only when each comes after every one the build has and is
+/// recorded as one an older build can start after ([`mark_older_builds`]);
+/// with any other it is [`MigrateError::Unknown`] (area 5, "Going back to
+/// the build before").
+pub async fn starting(
+    database: &dyn Database,
+    migrations: &[Migration],
+) -> Result<(Standing, Vec<String>), MigrateError> {
+    if database.speaks_sqlite() {
+        return Ok((standing(database, migrations).await?, Vec::new()));
+    }
+    let mut transaction = database.begin().await?;
+    let read = async {
+        let found = recorded(transaction.as_mut(), false).await?;
+        let last = migrations.last().map(|migration| migration.name.as_str());
+        let (known, later): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .partition(|(name, _)| migrations.iter().any(|m| &m.name == name));
+        let standing = compare(&known, migrations)?;
+        if later.is_empty() {
+            return Ok((standing, Vec::new()));
+        }
+        let allowed = started_after(transaction.as_mut()).await?;
+        for (name, _) in &later {
+            if !standing.pending.is_empty()
+                || last.is_none_or(|last| name.as_str() <= last)
+                || !allowed.contains(name)
+            {
+                return Err(MigrateError::Unknown { name: name.clone() });
+            }
+        }
+        Ok((standing, later.into_iter().map(|(name, _)| name).collect()))
+    }
+    .await;
+    let _ = transaction.rollback().await;
+    read
+}
+
+/// The migrations recorded as ones an older build can start after: none in
+/// a table that doesn't say.
+async fn started_after(transaction: &mut dyn Transaction) -> Result<Vec<String>, StoreError> {
+    let says = transaction.query(HAS_OLDER_BUILDS, &[]).await?;
+    if !matches!(
+        says.first().and_then(|row| row.first()),
+        Some(SqlValue::Bool(true))
+    ) {
+        return Ok(Vec::new());
+    }
+    let rows = transaction
+        .query(
+            "SELECT name FROM jadpo_migrations WHERE older_builds ORDER BY name",
+            &[],
+        )
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| match row.into_iter().next() {
+            Some(SqlValue::Text(name)) => Some(name),
+            _ => None,
+        })
+        .collect())
+}
+
+const HAS_OLDER_BUILDS: &str = "SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('jadpo_migrations') AND attname = 'older_builds' AND NOT attisdropped)";
+
+/// Records which of `migrations`, all applied, a build made before them can
+/// start after: those `safe` names, and no other. It runs once they are
+/// applied, so a run stopped before it leaves an older build refused.
+pub async fn mark_older_builds(
+    database: &dyn Database,
+    migrations: &[Migration],
+    safe: &BTreeSet<String>,
+) -> Result<(), StoreError> {
+    if database.speaks_sqlite() {
+        return Ok(());
+    }
+    let mut transaction = database.begin().await?;
+    let marked = async {
+        let says = transaction.query(HAS_OLDER_BUILDS, &[]).await?;
+        if !matches!(
+            says.first().and_then(|row| row.first()),
+            Some(SqlValue::Bool(true))
+        ) {
+            transaction.batch(ADD_OLDER_BUILDS).await?;
+        }
+        for migration in migrations {
+            transaction
+                .execute(
+                    "UPDATE jadpo_migrations SET older_builds = $3 WHERE name = $1 AND digest = $2 AND older_builds <> $3",
+                    &[
+                        SqlValue::Text(migration.name.clone()),
+                        SqlValue::Text(migration.digest.clone()),
+                        SqlValue::Bool(safe.contains(&migration.name)),
+                    ],
+                )
+                .await?;
+        }
+        Ok(())
+    }
+    .await;
+    match marked {
+        Ok(()) => transaction.commit().await,
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            Err(error)
+        }
+    }
 }
 
 /// Applies every pending migration in `migrations` (in order) to

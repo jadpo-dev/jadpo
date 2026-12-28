@@ -2231,7 +2231,7 @@ pub fn searched_tables(
 
 /// What `column` holds of stored files: a `File` as its JSON, or a
 /// structured value holding some, with where.
-fn files_held(name: &str, column: &Column) -> Option<table::Held> {
+pub(crate) fn files_held(name: &str, column: &Column) -> Option<table::Held> {
     let reads = column.allows.as_ref()?.json.as_ref()?;
     let within = crate::stored_json::files_within(reads)?;
     if within.get("at").and_then(crate::json::Value::as_str) == Some("file") {

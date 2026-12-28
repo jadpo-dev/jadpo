@@ -821,7 +821,7 @@ pub fn diverged(store: &str, error: &MigrateError) -> Value {
         MigrateError::Unknown { name } => (
             "migrations_diverged",
             format!(
-                "`{store}` applied `{name}`, which this build doesn't have: it was built from older code than the database runs."
+                "`{store}` applied `{name}`, which this build doesn't have, and an older build can't be sure of working after it: start a build that has it."
             ),
         ),
         MigrateError::Changed { name } => (
@@ -861,6 +861,9 @@ pub fn store_error(error: &StoreError) -> String {
 pub enum Compared {
     /// Every migration the build holds is applied, and nothing else.
     Current,
+    /// So is each of these later ones, which a build made before them can
+    /// start after (area 5, "Going back to the build before").
+    Ahead(Vec<String>),
     /// The database is behind, ahead or changed, or refused the check:
     /// the problem, which stops the start.
     Refused(Value),
@@ -882,9 +885,15 @@ pub async fn compare(database: &dyn Database, store: &Store, then: Then) -> Comp
             sql: String::new(),
         })
         .collect();
-    match crate::standing(database, &migrations).await {
-        Ok(standing) if standing.pending.is_empty() => Compared::Current,
-        Ok(standing) => Compared::Refused(pending(store.name, &standing.pending, then)),
+    match crate::starting(database, &migrations).await {
+        Ok((standing, later)) if standing.pending.is_empty() => {
+            if later.is_empty() {
+                Compared::Current
+            } else {
+                Compared::Ahead(later)
+            }
+        }
+        Ok((standing, _)) => Compared::Refused(pending(store.name, &standing.pending, then)),
         Err(MigrateError::Store(StoreError::Unavailable)) => Compared::Unreachable,
         Err(error) => Compared::Refused(diverged(store.name, &error)),
     }
@@ -920,6 +929,9 @@ pub struct Stores {
     /// The stores it can't reach yet, which a server waits for and a
     /// Worker checks again at its next request.
     pub unreachable: Vec<&'static str>,
+    /// The stores that applied later migrations than the build has, with
+    /// their names, for the start to log ([`ahead`]).
+    pub ahead: Vec<(&'static str, Vec<String>)>,
 }
 
 impl Stores {
@@ -943,6 +955,7 @@ pub async fn compare_stores<'d, U: NotBuilt>(
     for store in deployable.stores {
         match compare_store(database(store.name), unbuilt, store, then).await {
             Compared::Current => {}
+            Compared::Ahead(later) => stores.ahead.push((store.name, later)),
             Compared::Refused(problem) => stores.problems.push(problem),
             Compared::Unreachable if then == Then::NextTick => {
                 stores.problems.push(json!({
@@ -1044,6 +1057,24 @@ pub fn replay_problem(stopped: &crate::erasure::ReplayStopped) -> Value {
             stopped.store, stopped.why
         ),
     )
+}
+
+/// Logs `runtime.store_ahead` for store `store`, which applied `later`, so
+/// whoever went back a version sees which migrations the build runs beside.
+pub fn ahead(log: &Log, store: &str, later: &[String]) {
+    log.event(
+        "runtime.store_ahead",
+        [
+            ("store", Value::from(store)),
+            ("migrations", json!(later)),
+            (
+                "message",
+                Value::from(format!(
+                    "`{store}` applied migrations this build doesn't have, which only add to it: this is an older build than the last one, and it can serve."
+                )),
+            ),
+        ],
+    );
 }
 
 /// Logs `runtime.waiting` for store `store`, which can't be reached yet:
@@ -1770,6 +1801,7 @@ mod tests {
             Stores {
                 problems: Vec::new(),
                 unreachable: vec!["main"],
+                ahead: Vec::new(),
             }
         );
         let stores = block_on(compare_stores(

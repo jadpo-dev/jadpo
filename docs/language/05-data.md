@@ -4265,9 +4265,11 @@ migration {
   migrate status` lists the migrations and which a database has applied.
 - **A native deployable checks its database.** A native deployable built
   by `jadpo build` refuses to start against a database that hasn't applied
-  every migration it was built with, or that applied one it doesn't have
-  or that changed since, naming the store and the migrations
-  ([A native deployable](14-tooling.md#a-native-deployable)).
+  every migration it was built with, or that applied one that changed
+  since, naming the store and the migrations
+  ([A native deployable](14-tooling.md#a-native-deployable)). It starts
+  after a later one it doesn't have only when that one is safe for it
+  ([Going back to the build before](#going-back-to-the-build-before)).
 - **The test database.** `jadpo test` gives each action test its own copy
   of a template built from the migrations, on the server
   `JADPO_TEST_DATABASE_URL` names or a disposable one, with copies
@@ -4280,6 +4282,48 @@ index as the snapshot does: a table after its entity's born name in
 and indexes `<table>_<name>_key`, `_fkey` and `_idx`, cut short with a
 digest past PostgreSQL's 63 bytes. Each store that holds an entity also
 gets the runtime's [system tables](#system-tables), prefixed `jadpo_`.
+
+### Going back to the build before
+
+A new version that turns out wrong is taken back by starting the build
+before it. The database keeps the new version's migrations, since none is
+ever undone, so whether the older build starts depends on what they did.
+`jadpo migrate apply` works that out for each migration and records it in
+the store. The older build starts when every later migration only adds:
+
+- an entity whose fields hold nothing the runtime acts on, and whose
+  references are `OnDelete.cascade` or `OnDelete.cleared`;
+- an optional field that isn't unique, on an entity with no `lifecycle:`,
+  `retention:`, `search:`, `audit:`, `time_series:` or cached records;
+- an index.
+
+An added field, in a new entity or an old one, that is personal data,
+encrypted, a stored file, a total or has a `retention:` or `erase:` of its
+own refuses the older build, which would neither erase it nor keep it up.
+So does everything else: a required field, a unique rule, a type that
+changed, a new variant, a field or entity retired, any migration with a
+decision in `changes.jadpo`, and one whose SQL isn't what `jadpo migrate
+new` writes. On D1 every later migration refuses it.
+
+`jadpo migrate apply` says which migrations it applied are of that kind,
+so you know before you deploy:
+
+```text
+Applied 1 migration to `main`
+    20261027T0915_add_email  applied
+      going back             a build made before it won't start
+```
+
+After one of those, fix the fault in a new version instead. To make a
+risky release easy to take back, add an optional field in one version and
+make it required in a later one.
+
+An older build that starts beside later migrations logs
+`runtime.store_ahead` with their names. Records it writes have `none` in
+the fields it doesn't know. It follows its own code in everything else, so
+if the new version tightened who may read a record, going back loosens it
+again. `jadpo migrate apply`, `jadpo dev` and `jadpo
+seed` still refuse a project that lacks a migration its database applied.
 
 ### Changing a column's type
 
