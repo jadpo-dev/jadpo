@@ -158,12 +158,6 @@ Developers won't touch Jadpo if it's slower.
   (`host-workers/src/deployable.rs`) together rather than one after another.
   Done when CPU time per request and cold start under workerd fall, measured
   against the reference.
-- [ ] **9.4 Reads: includes and statements:** `opus · high` includes run one
-  after another and dedupe their keys in O(n²) (`jadpo-runtime/src/read.rs`);
-  PostgreSQL statements aren't prepared once and reused
-  (`jadpo-drivers/src/postgres/driver.rs`); rows allocate a name per field.
-  Done when the signed-in list and large-rows workloads improve with no
-  change in results.
 - [ ] **9.5 Incremental checking in `jadpo dev` and the LSP:** `opus · xhigh`
   every save re-checks the project from scratch (`jadpo-cli/src/dev.rs`), a
   node's byte offsets invalidate the whole graph (`jadpo-graph/src/node.rs`),

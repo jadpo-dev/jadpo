@@ -660,7 +660,7 @@ A literal in SQL is the value the storage codec makes for it:
   and an include's conditions, a lifecycle's `visible:` and `when:`, a
   transition's `set:`, a create's `initial:`, a purge, and a membership's
   roles in policy bind each literal and enum value as a parameter, the
-  value the codec made. PostgreSQL plans an unnamed statement with its
+  value the codec made. PostgreSQL plans each run of a statement with its
   parameters' values, so a bound `visible:` still proves a partial
   index's predicate. `jadpo sql` shows a bound literal's parameter as SQL
   writes its value: `$3: 'live' · text`.

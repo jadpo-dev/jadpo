@@ -358,10 +358,13 @@ from `JADPO_HYPERDRIVE_<variable>`
   configuration's caching, so `jadpo build` says so when it writes a
   binding with no id.
 - **No session state.** Hyperdrive hands a Worker a connection for one
-  transaction at a time, so Jadpo's statements are unnamed, a column of an
-  extension's type (`vector`, `geography`) included, each transaction sets
-  its isolation level in its own `BEGIN`, and leases are rows, never
-  advisory locks. That is the same on every target.
+  transaction at a time, so Jadpo's statements there are unnamed, a column
+  of an extension's type (`vector`, `geography`) included, each transaction
+  sets its isolation level in its own `BEGIN`, and leases are rows, never
+  advisory locks. A native server behind a pooler of your own (PgBouncer,
+  Supavisor) keeps to the same, with nothing to set; one
+  connected to PostgreSQL itself has it keep prepared the statements each
+  connection uses again.
 
 Not built yet: checking a configuration's caching on a real deploy.
 
