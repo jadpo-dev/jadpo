@@ -1,13 +1,14 @@
 # Run background work
 <!-- topic: guide-run-background-work -->
 
-Some work happens on no request: a reminder sent each day, or a
-follow-on step after a change. Jadpo has three pieces for it. A
-schedule runs an action on a timer. A batch works through many records
-a page at a time. An event says something happened, and a subscriber
-runs an action for each one, retried until it succeeds. This guide
-reminds borrowers two days before a book is due back, using all three,
-and tests the whole run.
+This guide reminds borrowers two days before a book is due back, and tests
+the whole run. No request starts that work, so it uses Jadpo's three pieces
+for background work:
+
+- a schedule runs an action on a timer;
+- a batch works through many records, a page at a time;
+- an event says something happened, and a subscriber runs an action for each
+  one, retried until it succeeds.
 
 You start from an app with a `loans` domain, holding a `Reminder` entity
 that records each reminder.
@@ -52,8 +53,6 @@ entity Loan {
     }
 }
 ```
-
-`domains/loans/entities/reminder.jadpo`:
 
 ```jadpo check project=guide-background-work file=domains/loans/entities/reminder.jadpo hidden
 use loans/entities { Loan }
@@ -120,6 +119,10 @@ query loans_due(by: DueTime, page: LoanPage) -> Page<Loan> {
 }
 ```
 
+The two `where:` lines keep loans due by the time given that have no
+reminder yet. `order: [Loan.id asc]` is the order that no change to a loan
+moves.
+
 ## Say what happened: an event
 
 An event is a type built on `Event`, in a domain's `events/` folder:
@@ -157,8 +160,9 @@ action flag_due_loan(loan: Loan) -> Unit {
 }
 ```
 
-`emit` writes the event in the same transaction as the update. It is
-delivered only once that commits, so a reminder is never sent for a
+`reminded_at: clock.now` marks the loan with the current time.
+`emit LoanDueSoon` writes the event, with the loan's id, in the same
+transaction as the update. It is delivered only once that commits, so a reminder is never sent for a
 change that was rolled back.
 
 ## Start a batch
@@ -184,8 +188,12 @@ action find_due_loans() -> BatchRun {
 }
 ```
 
-The batch starts once this action commits, and `BatchRun` names it, for
-`batches.status` to ask about later.
+| Line | What it does |
+|---|---|
+| `action find_due_loans() -> BatchRun {` | Gives back a `BatchRun`, which names the batch, for `batches.status` to ask about later. |
+| `return batches.each(` | Starts the batch, once this action commits. |
+| `from: loans_due(DueTime(clock.now + 2d), LoanPage {}),` | The query to walk: loans due within two days, from the first page. |
+| `each: loan -> flag_due_loan(loan)` | The action to run for each loan. |
 
 ## Run it on a timer: a schedule
 
@@ -200,6 +208,8 @@ schedule due_reminders {
     run: find_due_loans()
 }
 ```
+
+`every: 1h` is how often it runs, and `run:` names the action.
 
 Runs fall on a fixed grid in UTC that a restart doesn't move. Only one
 runs at a time, ticks missed while the app was down become one run, and
@@ -244,12 +254,15 @@ subscriber remind_borrower {
 }
 ```
 
-`event` is the event being delivered. A delivery that fails is retried
-with a growing wait between attempts, so `send_reminder` may run more
-than once for one event: write it so that running it twice does no
-harm. Each event is also delivered at least once, never lost. A real
-app sends an email here; an email is an event of its own, sent the same
-way after the action commits.
+`on:` names the event to wait for, and `run:` the action to run for each one.
+`event` is the event being delivered.
+
+Each event is delivered at least once, never lost. A delivery that fails is
+retried with a growing wait between attempts, so `send_reminder` may run more
+than once for one event. Write it so that running it twice does no harm.
+
+A real app sends an email here; an email is an event of its own, sent the
+same way after the action commits.
 
 Run `jadpo migrate new initial` and `jadpo records update`. The second
 writes `domains/loans/events/events.jadpo_record`, the committed record of the

@@ -1,10 +1,9 @@
 # Deploy to your own server
 <!-- topic: guide-deploy-natively -->
 
-`jadpo build` turns your app into one program, with nothing else to
-install beside it, that you run on any Linux or macOS server with a
-PostgreSQL database. This guide builds a book catalogue, applies its
-migrations to a real database and runs it.
+This guide builds a book catalogue into one program, applies its migrations
+to a real database and runs it. The program needs nothing else installed
+beside it, and runs on any Linux or macOS server with a PostgreSQL database.
 
 You need PostgreSQL that the server can reach, and `jadpo` on the
 machine you build on. You start from an app with a `Book` entity and routes
@@ -132,6 +131,9 @@ application {
     }
 }
 ```
+
+`driver: Driver.postgres` says it's a PostgreSQL database, and
+`url: config.database_url` reads its address from a setting.
 
 `config.jadpo`. The `database_url` setting is new.
 

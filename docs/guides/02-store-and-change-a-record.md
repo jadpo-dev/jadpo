@@ -1,11 +1,13 @@
 # Store and change a record
 <!-- topic: guide-store-and-change-a-record -->
 
-A record your app keeps is an entity: think of a table, where each field
-is a column with a Jadpo type, and the entity also says who may create,
-read, change and delete its records. This guide stores books, then adds,
-changes and deletes them from actions. Jadpo writes the SQL and the
-migrations; you write neither.
+By the end of this guide your app will store books, and have actions that
+add, change and delete them. Jadpo writes the SQL and the migrations; you
+write neither.
+
+A record your app keeps is an entity. Think of a table, where each field
+is a column with a Jadpo type. The entity also says who may create, read,
+change and delete its records.
 
 You start from an app with one domain, `books`, holding a type for a
 book's title.
@@ -59,17 +61,20 @@ entity Book {
 }
 ```
 
-- `id: Uuid` is the record's key. Every entity has one, and Jadpo makes
-  a new one for each record.
-- A field's type carries its rules into the database: `title` is a
-  `BookTitle`, and `isbn` is 10 to 13 characters.
-- `unique: true` makes the database refuse a second book with the same
-  ISBN.
-- `generated:` fields are filled by Jadpo, never by your code:
-  `on_create` once, `on_change` on every update.
-- `policy:` says who may do each thing. `Access.public` means anyone,
-  which keeps this guide short; a real app names its signed-in people,
-  as [Add sign-in](05-add-sign-in.md) shows.
+| Line | What it does |
+|---|---|
+| `id: Uuid` | The record's key. Every entity has one, and Jadpo makes a new one for each record. |
+| `title: BookTitle` | A field whose type carries its rules into the database. |
+| `isbn: Text {` | Text with rules of its own: 10 to 13 characters. |
+| `unique: true` | Makes the database refuse a second book with the same ISBN. |
+| `on_loan: Bool` | `true` or `false`. |
+| `generated: Generated.on_create` | Fills the field in once, when the record is made. Your code never sets it. |
+| `generated: Generated.on_change` | Fills it in again on every update. |
+| `policy: {` | Says who may do each thing to a book. |
+| `create: [Access.public]` | Lets anyone create one. |
+
+Letting anyone do everything keeps this guide short. A real app names its
+signed-in people, as [Add sign-in](05-add-sign-in.md) shows.
 
 ## Write the migration
 
@@ -111,8 +116,7 @@ kept in your database so that it commits or rolls back with your data.
 ## Add a record
 
 Every entity gets `create`, `get`, `update` and `delete` without your
-writing them. A create gives every field but `id` and the generated
-ones in `set:`, and gives back the record as stored.
+writing them.
 
 The unique ISBN means a create can be refused. The compiler knows which
 rules each write can break, and makes you map each one to a failure in
@@ -151,9 +155,14 @@ action add_book(title: BookTitle, isbn: Book.isbn) fails IsbnTaken -> Book {
 }
 ```
 
-`attempt` passes the failure on to whoever called the action, which
-`fails IsbnTaken` declares. [Handle failures](04-handle-failures.md)
-says more.
+| Line | What it does |
+|---|---|
+| `fails IsbnTaken -> Book {` | Says the action gives back a `Book`, or fails with `IsbnTaken`. |
+| `return attempt Book.create {` | Creates the book and gives it back as stored. `attempt` passes a failure on to whoever called the action. |
+| `set: {` | Gives every field but `id` and the generated ones. |
+| `Book.isbn: IsbnTaken` | Fails with `IsbnTaken` when another book has this ISBN. |
+
+[Handle failures](04-handle-failures.md) says more.
 
 ## Change a record
 
@@ -173,6 +182,9 @@ type BookChanges = Input {
 }
 ```
 
+`pick:` takes the fields from `Book`, with their types, and
+`optional: all` lets the caller leave any of them out.
+
 `domains/books/actions/change_book.jadpo`:
 
 ```jadpo check project=guide-store file=domains/books/actions/change_book.jadpo
@@ -188,8 +200,11 @@ action change_book(book_id: Book.id, changes: BookChanges) fails BookNotFound ->
 }
 ```
 
-`Book.get` reads one record or fails with `BookNotFound`, the failure
-Jadpo declares for every entity; a route turns it into a `404`. To set
+`Book.get(book_id)` reads one record, or fails with `BookNotFound`, the
+failure Jadpo declares for every entity. A route turns it into a `404`.
+
+`Book.update(book)` changes the record that was read, and gives it back as
+stored. `patch: changes` changes only the fields the caller sent. To set
 fields from code rather than from a request, give `set:` in place of
 `patch:`.
 
@@ -200,20 +215,36 @@ jadpo sql change_book
 ```
 
 ```text
-error: The entities have changed since the latest migration
- --> domains/books/entities/book.jadpo:4:8
-  |
-4 | entity Book {
-  |        ^^^^ changed
-  reason: `jadpo check` compares the database schema the entities ask for with the latest migration's snapshot (`database/migrations/20261020T1500_add_author/snapshot.json`): field `Book.author` removed.
-  next: Run `jadpo migrate new retire_author` (agent)
-  rule: migration.out_of_date
-  help: https://jadpo.dev/docs/errors/migration.out_of_date
+write Book.update
+  UPDATE "book"
+  SET "title" = CASE WHEN $1 THEN $2 ELSE "title" END,
+      "on_loan" = CASE WHEN $3 THEN $4 ELSE "on_loan" END,
+      "changed_at" = CASE WHEN $6 THEN $5 ELSE "changed_at" END
+  WHERE "id" = $7
+    AND ($8::text IS NULL OR "xmin"::text = $8)
+  RETURNING "id", "title", "isbn", "on_loan", "added_at", "changed_at"
 
-sql not shown: 1 error
+  writes: updates the Book loaded earlier
+  file: domains/books/actions/change_book.jadpo:7
+  sends: 1 statement
+  $1: whether changes supplies title · boolean
+  $2: changes.title · text
+  $3: whether changes supplies on_loan · boolean
+  $4: changes.on_loan · boolean
+  $5: clock.now · timestamptz
+  $6: whether changes supplies any of title, on_loan · boolean
+  $7: book.id · uuid
+  $8: NULL::text · text
 ```
 
+The `CASE` lines change a column only when the caller sent that field. The
+last condition, on PostgreSQL's row version `xmin`, does nothing here,
+where `$8` is `NULL`.
+
 ## Delete a record
+
+Deleting is the same two steps: read the record, then delete it. `Unit` is
+the result of an action that gives nothing back.
 
 `domains/books/actions/remove_book.jadpo`:
 

@@ -1,12 +1,13 @@
 # Call an outside API
 <!-- topic: guide-call-an-outside-api -->
 
-Jadpo calls another service through a typed description of its API,
-called a provider package, and a connection that says where to reach it
-and with which key. Your code calls the service like any other function,
-with typed input and output, and each way it can fail is a failure you
-handle. This guide looks up a book's details at a book-data service,
-Open Shelf, by its ISBN.
+This guide looks up a book's details, by its ISBN, at a book-data service
+called Open Shelf.
+
+Jadpo calls another service through two things: a typed description of its
+API, called a provider package, and a connection that says where to reach
+it and with which key. Your code then calls the service like any other
+function, and each way it can fail is a failure you handle.
 
 You start from an app with one domain, `books`. Open Shelf is made up
 for this guide; for a real service, use its documentation, or import its
@@ -28,9 +29,11 @@ package OpenShelf.v1 {
 }
 ```
 
-`provider.jadpo` says how the API is reached: its protocol, its live and
-sandbox addresses, how the key is sent, and where a refusal's code is
-in the error body it sends back.
+`OpenShelf` is the name your code uses for the service, and `v1` the version
+of its API. `licence:` is the licence the package is under, and `jadpo:` the Jadpo
+release line it is written for.
+
+`provider.jadpo` says how the API is reached:
 
 `shared/providers/open_shelf/v1/provider.jadpo`:
 
@@ -47,7 +50,15 @@ provider {
 }
 ```
 
-The types the API takes and gives, each `public` so the app can use
+| Line | What it does |
+|---|---|
+| `protocol: Protocol.json_http` | The API takes and gives JSON over HTTP. |
+| `live:` | The service's real address. |
+| `sandbox:` | The address of its test copy. |
+| `credential: CredentialScheme.bearer` | Sends the key as a bearer token. |
+| `error_code: "error.code"` | Where a refusal's code is in the error body the service sends back. |
+
+Next come the types the API takes and gives, each `public` so the app can use
 them. Every field the package sends says whether it can hold personal
 data: a category such as `personal: PersonalData.contact` where it may, or
 `personal: none` where it never does, as a book's ISBN never does
@@ -117,9 +128,18 @@ public resource books {
 }
 ```
 
-`source: PackageSource.written` and `docs:` say it was written from the
-service's documentation, and where, so a reviewer can check it. An
-operation that changes something at the service also says
+| Line | What it does |
+|---|---|
+| `public resource books {` | Names a group of operations, `books`. |
+| `retrieve: {` | Names the operation, so code calls `books.retrieve`. |
+| `path: "/v1/books/{isbn}"` | The path, with `{isbn}` filled from the input. |
+| `input: IsbnLookup` | What the call takes. |
+| `output: PublishedBook` | What it gives back. |
+| `failures: [NotPublished]` | The ways it can fail. |
+| `source: PackageSource.written` | Says a person or an agent wrote this from the service's documentation. |
+| `docs:` | Where that documentation is, so a reviewer can check it. |
+
+An operation that changes something at the service also says
 `changes: true`, and whether it is safe to repeat.
 
 ## Connect to it
@@ -139,8 +159,15 @@ application {
 }
 ```
 
-`domains:` lists the domains that may call it. The key and the choice
-of sandbox or live service are settings:
+| Line | What it does |
+|---|---|
+| `shelf: {` | Names the connection, for code to call. |
+| `package: OpenShelf.v1` | The description it uses. |
+| `domains: [books]` | The domains that may call it. |
+| `credential: config.open_shelf_api_key` | The key, from a setting. |
+| `environment: config.open_shelf_environment` | Whether to use the sandbox or the live service, from a setting. |
+
+Both settings go in `config.jadpo`:
 
 `config.jadpo`:
 
@@ -211,15 +238,21 @@ action look_up_book(isbn: OpenShelf.IsbnLookup.isbn) fails UnknownIsbn -> BookDe
 }
 ```
 
-- `use app { shelf }` brings in the connection, and
-  `shelf.books.retrieve` calls the operation through it.
-- The block after the call turns each failure the operation gives into
-  one of your own, keyed by its code. The compiler makes you handle every
-  one, so a refusal you didn't plan for can't reach a caller by
-  accident.
-- A read like this one is retried for you when the service is briefly
-  unavailable, and no call is made while the action holds a database
-  transaction open.
+| Line | What it does |
+|---|---|
+| `use app { shelf }` | Brings in the connection. |
+| `use shared/providers/open_shelf` | Brings in the package, for its types. |
+| `var found: OpenShelf.PublishedBook = attempt shelf.books.retrieve(` | Calls the service, and names its answer `found`. |
+| `OpenShelf.IsbnLookup {` | Builds the operation's input. |
+| `not_published: UnknownIsbn` | Turns the service's failure, named by its code, into your own. |
+| `return BookDetails {` | Answers with only what the library shows. |
+
+The compiler makes you handle every failure the operation gives, so a
+refusal you didn't plan for can't reach a caller by accident.
+
+A read like this one is retried for you when the service is briefly
+unavailable, and no call is made while the action holds a database
+transaction open.
 
 Run `jadpo records update`. It writes `network.jadpo_record`, the
 committed list of every outside address the app can reach, so adding a

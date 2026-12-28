@@ -1,11 +1,12 @@
 # Write tests
 <!-- topic: guide-write-tests -->
 
-Tests in Jadpo sit beside the code they test, and each one gets a
-PostgreSQL database of its own. Test files end `.test.jadpo`, and a
-test's database is made from your migrations and thrown away after it,
-so tests never see each other's data and can run in any order. This guide tests a reading list:
-a calculation first, then an action on its own, then its routes, signed in as different people.
+This guide tests a reading list: a calculation first, then an action on its own, then
+its routes, signed in as different people.
+
+Tests sit beside the code they test, in files ending `.test.jadpo`. Each test gets a
+PostgreSQL database of its own, made from your migrations and thrown away after it, so
+tests never see each other's data and can run in any order.
 
 You start from an app where each `Reader` signs in and keeps a list of
 `Entry` records, which only they may read and change, served at
@@ -212,8 +213,8 @@ test "a book over 500 pages is a long read" {
 }
 ```
 
-- A test's name is a sentence saying what it proves.
-- `assert` takes any condition.
+A test's name is a sentence saying what it proves. `assert` takes any condition, and the
+test fails if it doesn't hold.
 
 ## Make the data a test starts from
 
@@ -257,6 +258,9 @@ fixture an_entry(reader: Reader, title: EntryTitle) -> Entry {
     }
 }
 ```
+
+`conflict:` says which failure a taken address becomes, and a fixture that fails stops
+the test that called it. The `ReaderExists` failure is part of the app you start from.
 
 ## Test an action
 
@@ -304,10 +308,16 @@ test "finishing a book records when" {
 }
 ```
 
-- `attempt` passes the action's failures on: a test that hits one fails,
-  naming it.
-- `assert finish_entry(id) fails
-  EntryNotFound` passes only when the call fails with that failure.
+| Line | What it does |
+|---|---|
+| `clock: "2099-03-01T09:30:00Z"` | Fixes the time the test runs at. |
+| `var ann: Reader = a_reader("ann@example.com")` | Makes a reader, with the fixture. |
+| `var entry: Entry = an_entry(ann, "Middlemarch")` | Puts a book on her list. |
+| `var finished: EntryView = attempt finish_entry(entry.id)` | Calls the action. If it fails, the test fails, naming the failure. |
+| `assert finished.finished_at == "2099-03-01T09:30:00Z"` | Checks the answer. |
+
+To check that a call is refused, write `assert finish_entry(id) fails
+EntryNotFound`. It passes only when the call fails with that failure.
 
 ## Test a route
 
@@ -367,12 +377,20 @@ test "nobody finishes another reader's book" {
 }
 ```
 
-- `request { }` takes the method, the path with its `params:`, the
-  caller in `as:`, and the `input:`. Leave out `as:` to call as nobody.
-- The `Response` has the `status`, the error's `code`, and the
-  `output`.
-- The last test proves that policy keeps one reader's list from
-  another: Bo gets a `404` for Ann's entry, as if it weren't there.
+| Line | What it does |
+|---|---|
+| `var response: Response = request {` | Sends a request, and names what comes back. |
+| `method: HttpMethod.post` | The request's method. |
+| `path: "/entries/{entry_id}/finish"` | The route's path, as the route writes it. |
+| `params: {` | Fills in the placeholders in the path. |
+| `as: Principal.user(ann)` | Makes the request as Ann. Leave it out to call as nobody. |
+| `input: NewEntry {` | What the request sends. |
+| `assert response.status == 201` | Checks the status. |
+| `assert response.code == "authentication_required"` | Checks a failure's code. |
+| `assert listed.output == []` | Checks what the route sent. |
+
+The last test proves that policy keeps one reader's list from another: Bo
+gets a `404` for Ann's entry, as if it weren't there.
 
 ## Run them
 
