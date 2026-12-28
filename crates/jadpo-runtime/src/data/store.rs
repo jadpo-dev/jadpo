@@ -196,6 +196,10 @@ impl<'p> ActionBody<'p> for Alone<'_> {
         self.json
     }
 
+    fn one_read(&self) -> bool {
+        matches!(self.op, StoreOp::Read(plan) if crate::read::one_statement(plan))
+    }
+
     fn run<'c>(&'c mut self, ctx: &'c mut Ctx<'p>) -> LocalFuture<'c, Outcome> {
         Box::pin(async move {
             self.conflict = None;

@@ -298,8 +298,8 @@ fn an_external_subject_no_user_has_is_taken_on_once_and_linked() {
     assert_eq!(again.status, 200, "{}", shown(&again));
     assert_eq!(
         counting.trips.get() - before,
-        3,
-        "one authority read plus the query's two exchanges"
+        2,
+        "one authority read plus the query's one exchange"
     );
     assert_eq!(super::deployable::count(&url, "\"librarian\""), 1);
 
