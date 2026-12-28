@@ -536,6 +536,7 @@ topics = [
   "journey-buttons",
   "journey-people",
   "journey-words",
+  "drawing-pages",
 ]
 built = [
   "pages-built",
