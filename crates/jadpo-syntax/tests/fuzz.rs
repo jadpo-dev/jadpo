@@ -164,6 +164,17 @@ fn a_semicolon_opening_a_line_keeps_its_indent() {
     check("library security {\n    constant a: Int = 5\n    ;constant b: Int = 3\n}\n");
 }
 
+/// An import another language writes, its last character of several bytes.
+#[test]
+fn an_import_may_end_in_any_character() {
+    for end in ["\u{344}", "é", "語", "🧀"] {
+        for after in ["", "\n", "\n\nfunction f() {}\n"] {
+            check(&format!("import {{ Loaf }} from \"{end}{after}"));
+        }
+    }
+    check("import {extoujMJQE 8t %} from \"\u{344}\n   !==tupn cou.pu}\n");
+}
+
 #[test]
 fn mutated_examples_never_break_the_parser() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);

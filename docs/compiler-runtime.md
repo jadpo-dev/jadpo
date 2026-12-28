@@ -8764,7 +8764,9 @@ what the merge queue would make of `main`. release-please's own pull
 request, rewritten at every merge, runs only `lint`, `docs` and `release`
 until it is queued, when every job runs. `main` itself runs them only when
 a change gives the build caches new keys, since the queue tested that very
-commit. Beside the gate, the
+commit, and builds from nothing there: a cache restored, added to and saved
+again only grows, until GitHub drops the others to keep to its 10 GB. Beside
+the gate, the
 `commit-type` workflow checks a pull request's Conventional Commit title
 against what it changes, rerunning alone when the title is edited, and
 release-please's and dist's workflows make releases
