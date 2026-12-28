@@ -787,6 +787,12 @@ impl Ctx<'_> {
                 Some(near) => problem
                     .next(format!("Write `{{{near}}}` instead"))
                     .edit(written.range(field.start, field.end), format!("{{{near}}}")),
+                // Nothing is known before a form is sent.
+                None if names.is_empty()
+                    && matches!(subject.kind, Kind::PageWords | Kind::PageText) =>
+                {
+                    problem.next(format!("Remove `{{{}}}`", field.name))
+                }
                 None => problem.next(format!(
                     "Remove `{{{}}}`, or add the field to {}",
                     field.name,

@@ -472,3 +472,136 @@ fn a_hint_may_be_left_out_and_words_for_nothing_may_not_stay() {
         )]
     );
 }
+
+/// The same app where booking also takes the parts wanted, as many as the
+/// person adds, chosen from what the shop has.
+fn with_a_basket(page: (&str, &str), words: (&str, &str)) -> Vec<String> {
+    let swap = |text: &str, from: &str, to: &str| {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text.replace(from, to)
+    };
+    let mut files: Vec<(String, String)> = FILES
+        .iter()
+        .map(|(path, text)| {
+            let text = match *path {
+                "domains/repairs/types/book_repair_input.jadpo" => swap(
+                    &swap(
+                        text,
+                        "    mechanic_id: Mechanic.id\n",
+                        "    mechanic_id: Mechanic.id\n    parts: List<PartWanted>\n",
+                    ),
+                    "use repairs/entities { Mechanic }\n",
+                    "use repairs/entities { Mechanic }\nuse repairs/types { PartWanted }\n",
+                ),
+                "domains/repairs/routes/api_repairs.jadpo" => swap(
+                    &swap(
+                        &swap(
+                            text,
+                            "    /// Books one.\n",
+                            "    /// What the shop has.\n    GET /parts {\n        authentication: RouteAuthentication.none\n        output: List<PartView>\n        run: list_parts()\n    }\n\n    /// Books one.\n",
+                        ),
+                        "MechanicView, RepairView }",
+                        "MechanicView, PartView, RepairView }",
+                    ),
+                    "list_mechanics }",
+                    "list_mechanics, list_parts }",
+                ),
+                JOURNEY => swap(
+                    &swap(
+                        &swap(
+                            text,
+                            "            who: {\n",
+                            "            parts: {\n                fields: {\n                    parts: {\n                        from: GET /api/repairs/parts\n                        name: PartView.name\n                        left: PartView.in_stock\n                    }\n                }\n            }\n            who: {\n",
+                        ),
+                        "{ MechanicView }",
+                        "{ MechanicView, PartView }",
+                    ),
+                    page.0,
+                    page.1,
+                ),
+                ENGLISH => swap(
+                    &swap(
+                        text,
+                        "                who: ",
+                        r#"                parts: "Do you need any parts?" {
+                    fields: {
+                        parts: "Parts" {
+                            none: "Nothing added yet"
+                            add: "Add {name}"
+                            count: "How many of {name}"
+                            remove: "Remove {name}"
+                            left: {
+                                some: "{in_stock} left"
+                                none: "None left"
+                                short: "Only {in_stock} left"
+                            }
+                        }
+                    }
+                }
+                who: "#,
+                    ),
+                    words.0,
+                    words.1,
+                ),
+                _ => (*text).to_string(),
+            };
+            ((*path).to_string(), text)
+        })
+        .collect();
+    for (path, text) in [
+        (
+            "domains/repairs/entities/part.jadpo",
+            "/// Something the shop sells.\nentity Part {\n    id: Uuid\n    name: Text\n    in_stock: Int\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+        ),
+        (
+            "domains/repairs/types/part_view.jadpo",
+            "use repairs/entities { Part }\n\n/// A part to choose.\ntype PartView = Output {\n    id: Part.id\n    name: Text\n    in_stock: Int\n}\n",
+        ),
+        (
+            "domains/repairs/types/part_wanted.jadpo",
+            "use repairs/entities { Part }\n\n/// A part someone wants, and how many.\ntype PartWanted = Input {\n    part_id: Part.id\n    quantity: Int {\n        min: 1\n        max: 10\n    }\n}\n",
+        ),
+        (
+            "domains/repairs/queries/list_parts.jadpo",
+            "use repairs/entities { Part }\nuse repairs/types { PartView }\n\n/// Every part, by name.\nquery list_parts() -> List<PartView> {\n    from: Part\n    order: [Part.name asc]\n    limit: 50\n}\n",
+        ),
+    ] {
+        files.push((path.to_string(), text.to_string()));
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
+        .collect()
+}
+
+#[test]
+fn a_basket_is_chosen_and_worded() {
+    let same = ("path: ", "path: ");
+    let words = ("Add {name}", "Add {name}");
+    assert_eq!(with_a_basket(same, words), Vec::<String>::new());
+    assert_eq!(
+        with_a_basket(same, ("Add {name}", "Add {nmae}")),
+        [format!(
+            "{ENGLISH} translation.placeholder_unknown: `{{nmae}}` isn't a field of `PartView`"
+        )]
+    );
+    assert_eq!(
+        with_a_basket(
+            (
+                "{\n                    parts: {\n                        from: GET /api/repairs/parts\n                        name: PartView.name\n                        left: PartView.in_stock\n                    }\n                }",
+                "[parts]"
+            ),
+            words
+        )
+        .iter()
+        .filter(|problem| problem.contains("journey."))
+        .collect::<Vec<_>>(),
+        [&format!(
+            "{JOURNEY} journey.form_choices_required: Nothing says what `parts` is chosen from"
+        )]
+    );
+}

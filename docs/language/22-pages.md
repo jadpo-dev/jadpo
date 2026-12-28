@@ -217,6 +217,72 @@ translations {
   so give the API a prefix, as `/api` above
   ([APIs and versions](07-http.md#apis-and-versions)).
 
+## Forms
+<!-- topic: journey-forms -->
+
+A journey can start with a form, which makes the record its page then
+follows. `form:` names the route the answers are sent to and the steps that
+ask for them. Here someone books a repair and chooses who mends their
+bicycle:
+
+```jadpo fragment
+journey FollowRepair {
+    path: /repairs/{repair_id}
+    load: GET /api/repairs/{repair_id}
+
+    form: {
+        on_submit: POST /api/repairs
+        steps: {
+            bicycle: {
+                fields: [bicycle, note]
+            }
+            who: {
+                fields: {
+                    mechanic_id: {
+                        from: GET /api/repairs/mechanics
+                        name: MechanicView.name
+                    }
+                }
+            }
+        }
+        if_refused: {
+            MechanicBusy: {
+                back_to: mechanic_id
+            }
+        }
+    }
+    ...
+}
+```
+
+| Line | What it does |
+|---|---|
+| `on_submit: POST /api/repairs` | The route the answers are sent to. Its input says what they are. |
+| `steps: {` | The form, a screen at a time, in this order. |
+| `fields: [bicycle, note]` | The answers this step asks for, each a field of the route's input. |
+| `from: GET /api/repairs/mechanics` | The route that lists the mechanics to choose from. |
+| `name: MechanicView.name` | What each choice is called. `price:` and `left:` name the fields that say what one costs and how many are left. |
+| `if_refused: {` | What to do when the route refuses the answers. |
+| `back_to: mechanic_id` | Goes back to this answer, with the rest still filled in. |
+
+A step with a choice in it writes `fields:` as a block, where a field with
+nothing more to say is `bicycle: {}`. An enum needs no `from:`, since its
+values are the choices. A list whose rows hold another record's id is a
+basket: the person adds as many as they want.
+
+### What the compiler checks in a form
+
+- **Every answer the route needs is asked for once, and nothing else is.** A
+  field that is optional or has a `default:` can be left out.
+- **Nobody types another record's id.** A field that holds one says which
+  route lists the choices.
+- **Every refusal a person can put right goes back to an answer.** Those are
+  the route's failures whose kind is `conflict`, `invalid_value`, `not_found`
+  or `rejected`
+  ([Failure kinds](04-failures.md#failure-kinds)).
+- **Sending it opens the page.** The route returns what the page's address
+  needs: a field with the placeholder's name, or the only one of its type.
+
 ## Words
 <!-- topic: journey-words -->
 
@@ -244,6 +310,42 @@ translations {
 | `placed: "We've got your order" {` | The page's title while the order is `placed`. The block after it holds what goes under the title. |
 | `say: "We'll have it ready within a few hours."` | The text under the title. |
 
+A form's words are under `form:`, beside `stages:`:
+
+```jadpo fragment
+form: {
+    steps: {
+        who: "Who should mend it?" {
+            say: "They all know their bicycles."
+            fields: {
+                mechanic_id: "Mechanic" {
+                    hint: "You can change this later."
+                    none: "Nobody is free this week."
+                }
+            }
+        }
+        ...
+    }
+    check: "Check your booking" {
+        send: "Book it"
+    }
+}
+```
+
+| Words | What they are | Needed |
+|---|---|---|
+| a step's own, and its `say:` | What the step asks, and the text under it. | `say:` is optional |
+| a field's own, and its `hint:` | What the answer is called, and help with it. | `hint:` is optional |
+| `none:` | What a choice says when there is nothing to choose, or a basket when it is empty. | yes, with `from:` |
+| `add:`, `count:`, `remove:` | A basket's buttons, and what the number of one is called. | yes, in a basket |
+| `total:` | What the price of them all is called. | yes, in a basket with `price:` |
+| `left: { some: none: short: }` | How many are left, that none are, and that too few are. | yes, with `left:` |
+| `check:` and its `send:` | The title where the answers are checked, and the button that sends them. | yes |
+
+A choice's words may write what its route returns for it, as in
+`add: "Add {name}"`. The rest of a form's words can't write any value,
+because nothing has been sent yet.
+
 - **Every stage has a title in every language.** That is each supported
   locale that isn't [in progress](10-configuration-and-time.md#locales-in-progress).
 - **`say:` is optional**, and once one language has it for a stage, every
@@ -267,13 +369,17 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 |---|---|
 | `journey`, its address, its route and its stages | Built: `jadpo check` checks them, and nothing is drawn. |
 | A journey's words, in each language | Built: `jadpo check` checks them, and nothing is drawn. |
-| A journey's form | Not built yet. |
+| A journey's form | Built: `jadpo check` checks it, and nothing is drawn. |
 | A journey's buttons | Not built yet. |
 | Who may open a page, and who sees what | Not built yet. |
 | Drawing pages | Not built yet: `jadpo dev` and `jadpo build` serve the app's routes only. |
 
 ### Errors
 
+- [`journey.form_choices_required`](../errors/journey.form_choices_required.md)
+- [`journey.form_field_missing`](../errors/journey.form_field_missing.md)
+- [`journey.form_invalid`](../errors/journey.form_invalid.md)
+- [`journey.form_refusal`](../errors/journey.form_refusal.md)
 - [`journey.item_invalid`](../errors/journey.item_invalid.md)
 - [`journey.path_invalid`](../errors/journey.path_invalid.md)
 - [`journey.path_taken`](../errors/journey.path_taken.md)

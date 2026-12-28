@@ -420,12 +420,6 @@ The chunks are taken in order, each its own pull request. None merges into
 from the one before. After PG6 a maintainer looks at one real journey, drawn, before PG7
 starts.
 
-- [ ] **PG3 A journey's form** `opus · xhigh`: area 22. `form:` with
-  `on_submit:`, `steps:`, `fields:` and `if_refused:`. Every answer the route
-  needs is asked for once, nothing else is, and each refusal the person can
-  put right says which answer to go back to. Choices come from an enum or
-  another route. Done when the store's order form is checked whole.
-  Rows: area 22, "A journey's form".
 - [ ] **PG4 A journey's buttons** `opus · xhigh`: area 22. `actions:` with
   `on_press:`, `button:` and `needs:`. The graph gains which transition an
   action makes, so a button is refused at a stage it can't run from, a move

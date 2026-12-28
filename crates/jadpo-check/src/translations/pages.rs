@@ -96,23 +96,22 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
             continue;
         };
         let lookup = Lookup::within(db, project, &symbol.ownership);
-        let mut say =
-            |key: String, kind: Kind, placeholders: &[(String, ParamKind)], what: String| {
-                out.list.push(Subject {
-                    key,
-                    type_name: model.output.clone(),
-                    kind,
-                    symbol: symbol.clone(),
-                    name_span: read.stages_span.clone(),
-                    params: Vec::new(),
-                    placeholders: placeholders.to_vec(),
-                    mode: Mode::Plain,
-                    formats: Vec::new(),
-                    broken: false,
-                    builtin: None,
-                    description: Some(what),
-                });
-            };
+        let mut say = |key: String, kind: Kind, shown: &Shown, what: String| {
+            out.list.push(Subject {
+                key,
+                type_name: shown.of.clone(),
+                kind,
+                symbol: symbol.clone(),
+                name_span: read.stages_span.clone(),
+                params: Vec::new(),
+                placeholders: shown.fields.clone(),
+                mode: Mode::Plain,
+                formats: Vec::new(),
+                broken: false,
+                builtin: None,
+                description: Some(what),
+            });
+        };
         if let Some(form) = &model.form {
             form_words(&lookup, &key, &symbol.name, form, &mut say);
         }
@@ -140,9 +139,15 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
     out
 }
 
+/// What a wording can write: the fields of the type of this name.
+struct Shown {
+    of: String,
+    fields: Vec<(String, ParamKind)>,
+}
+
 /// The fields of an output that a wording can write.
-fn written(lookup: &Lookup<'_>, output: &str) -> Vec<(String, ParamKind)> {
-    lookup
+fn written(lookup: &Lookup<'_>, output: &str) -> Shown {
+    let fields = lookup
         .fields(output)
         .iter()
         .flat_map(|fields| fields.iter())
@@ -153,7 +158,11 @@ fn written(lookup: &Lookup<'_>, output: &str) -> Vec<(String, ParamKind)> {
             ) => Some((field.name.clone(), kind)),
             _ => None,
         })
-        .collect()
+        .collect();
+    Shown {
+        of: output.to_string(),
+        fields,
+    }
 }
 
 /// What a form says: each step's question, what each answer is called, and
@@ -164,21 +173,25 @@ fn form_words(
     journey: &str,
     page: &str,
     form: &FormModel,
-    say: &mut impl FnMut(String, Kind, &[(String, ParamKind)], String),
+    say: &mut impl FnMut(String, Kind, &Shown, String),
 ) {
+    let nothing = Shown {
+        of: page.to_string(),
+        fields: Vec::new(),
+    };
     let form_key = format!("{journey}.form");
     for step in &form.steps {
         let title = format!("{form_key}.steps.{}", step.name);
         say(
             title.clone(),
             Kind::PageWords,
-            &[],
+            &nothing,
             format!("What the step `{}` of the page `{page}` asks.", step.name),
         );
         say(
             format!("{title}.{SAY}"),
             Kind::PageText,
-            &[],
+            &nothing,
             format!(
                 "The text under what the step `{}` of the page `{page}` asks.",
                 step.name
@@ -190,20 +203,20 @@ fn form_words(
             say(
                 label.clone(),
                 Kind::PageWords,
-                &[],
+                &nothing,
                 format!("What the answer {of} is called."),
             );
             say(
                 format!("{label}.hint"),
                 Kind::PageText,
-                &[],
+                &nothing,
                 format!("Help with the answer {of}."),
             );
             let Some(choices) = &field.choices else {
                 continue;
             };
             let item = written(lookup, &choices.item);
-            let mut more = |name: &str, item: &[(String, ParamKind)], what: &str| {
+            let mut more = |name: &str, item: &Shown, what: &str| {
                 say(
                     format!("{label}.{name}"),
                     Kind::PageWords,
@@ -212,15 +225,19 @@ fn form_words(
                 );
             };
             if field.many {
-                more("none", &[], "What is said before anything is added");
+                more("none", &nothing, "What is said before anything is added");
                 more("add", &item, "The button that adds one");
                 more("count", &item, "What the number of one is called");
                 more("remove", &item, "The button that takes one away");
                 if choices.price.is_some() {
-                    more("total", &[], "What the price of them all is called");
+                    more("total", &nothing, "What the price of them all is called");
                 }
             } else {
-                more("none", &[], "What is said when there is nothing to choose");
+                more(
+                    "none",
+                    &nothing,
+                    "What is said when there is nothing to choose",
+                );
             }
             if choices.left.is_some() {
                 more("left.some", &item, "How many are left");
@@ -233,7 +250,7 @@ fn form_words(
     say(
         check.clone(),
         Kind::PageWords,
-        &[],
+        &nothing,
         format!(
             "The title where the answers to the page `{page}` are checked before they are sent."
         ),
@@ -241,7 +258,7 @@ fn form_words(
     say(
         format!("{check}.send"),
         Kind::PageWords,
-        &[],
+        &nothing,
         format!("The button that sends the answers to the page `{page}`."),
     );
 }
