@@ -41,14 +41,15 @@ entity Todo {
 }
 ```
 
-- `id: Uuid` is the record's key. Every entity has one, and Jadpo makes
-  a new one for each record, so you never set it.
-- `title`, `status` and `due_at` use the types from page 3.
-- `created_at` is filled in with the time the record is made:
-  `generated: Generated.on_create`. Code never sets it either.
-- `policy:` says who may do what with a todo. For now, anyone may
-  create one: `Access.public`, as on page 2. Page 12 changes this to
-  each todo's owner.
+| Line | What it does |
+|---|---|
+| `entity Todo {` | Names the kind of record. |
+| `id: Uuid` | The record's key. Every entity has one. Jadpo makes a new one for each record, so you never set it. |
+| `title: TodoTitle` | A field with a type from page 3, as `status` and `due_at` are. |
+| `created_at: Instant {` | The time the record was made. |
+| `generated: Generated.on_create` | Fills in `created_at` when the record is made. Code never sets it. |
+| `policy: {` | Starts the rules for who may do what with a todo. |
+| `create: [Access.public]` | Lets anyone create one, as on page 2. Page 12 changes this to each todo's owner. |
 
 Because the todo now carries its own rule, `policy.jadpo` from page 2
 isn't needed any more. Delete it. An action takes its permission from
@@ -106,13 +107,16 @@ action add_todo(input: NewTodo) -> TodoView {
 }
 ```
 
-- `set:` gives every field except `id` and the generated ones. Leave one
-  out and the compiler says which.
-- `Todo.create` gives back the record as stored, with its `id` and
-  `created_at`.
-- `var todo: Todo = ...` names a value, like `const` in TypeScript: it
-  never changes once set. Every name says its type. For a name you do
-  want to change, Jadpo has `var mut`, which this path doesn't need.
+| Line | What it does |
+|---|---|
+| `var todo: Todo = Todo.create {` | Makes the record, and names it `todo`. It comes back as stored, with its `id` and `created_at`. |
+| `set: {` | Gives every field except `id` and the generated ones. Leave one out and the compiler says which. |
+| `status: TodoStatus.open` | Makes every new todo open. |
+| `return TodoView {` | Builds the response from the stored todo. |
+
+`var` is like `const` in TypeScript: the name never changes once set.
+Every name says its type, here `Todo`. For a name you do want to change,
+Jadpo has `var mut`, which this path doesn't need.
 
 Jadpo writes the SQL. `jadpo sql add_todo` shows it:
 
@@ -254,12 +258,10 @@ date: Thu, 29 Oct 2026 21:54:17 GMT
 
 Your ids and times will differ. A `due_at` of `none` is sent as `null`.
 
-## What you have
+## What comes next
 
-Todos that are stored, with an id and a time each, and a migration
-history you commit. You can't read them back yet: on page 6 you add
-`GET /todos`. First, page 5 makes the app refuse a due date that has
-already passed.
+You can't read the todos back yet: on page 6 you add `GET /todos`. First,
+page 5 makes the app refuse a due date that has already passed.
 
 Read more in the reference: [Entities and the id](../language/05-data.md#entities-and-the-id),
 [Migrations](../language/05-data.md#migrations) and

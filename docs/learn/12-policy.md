@@ -6,29 +6,11 @@ todos. On this page each todo becomes visible to its owner only. It
 takes one line per kind of access, and no change to any query, action
 or route.
 
-## Policy
-
-Policy is the list, on each entity, of who may create, read, update and
-delete its records. You've used it since page 4. The ways to name who
-are:
-
-| In a policy list | Means |
-|---|---|
-| `Access.public` | anyone, signed in or not |
-| `Access.authenticated` | anyone signed in |
-| `Access.system` | the app itself, with no person behind the request |
-| a field holding a `User.id`, such as `owner_id` | the user that field names |
-| `id`, on the user entity itself | that user |
-
-Apps with teams or customers also give access by role, which the
-reference covers.
-
-Anything not listed is refused. Jadpo checks this for every query and
-every write, so there is no handler where a check can be forgotten.
-
 ## Owners only
 
-Change each list in `Todo`'s policy to `owner_id`:
+Policy is the list, on each entity, of who may create, read, update and
+delete its records. You've used it since page 4. Change each list in
+`Todo`'s policy to `owner_id`:
 
 `domains/todos/entities/todo.jadpo`, changed. Each policy list is now `[owner_id]`.
 
@@ -58,10 +40,25 @@ entity Todo {
 }
 ```
 
-That is the whole change. `create: [owner_id]` means a signed-in user
-may create a todo whose `owner_id` is their own id, which `add_todo`
-already sets. The others mean only the owner may read, change or delete
-a todo.
+`create: [owner_id]` means a signed-in user may create a todo whose
+`owner_id` is their own id, which `add_todo` already sets. The other
+three lines mean only the owner may read, change or delete a todo.
+
+Anything not listed is refused. Jadpo checks this for every query and
+every write, so there is no handler where a check can be forgotten.
+
+## The ways to say who
+
+| In a policy list | Means |
+|---|---|
+| `Access.public` | anyone, signed in or not |
+| `Access.authenticated` | anyone signed in |
+| `Access.system` | the app itself, with no person behind the request |
+| a field holding a `User.id`, such as `owner_id` | the user that field names |
+| `id`, on the user entity itself | that user |
+
+Apps with teams or customers also give access by role, which the
+reference covers.
 
 ## How it reaches the database
 
@@ -91,11 +88,12 @@ filtering. The same goes for `todo_by_id` and `Todo.get`.
 
 When Bob asks for one of Ann's todos, the answer is `404`, the same as
 for a todo that doesn't exist. A `403` would tell Bob the todo is there.
-The rule is: a record you may not read doesn't exist, as far as you can
-tell. A change you may not make to a record you can read is a `403`,
-`not_permitted`. This app has no such case, since only the owner may
-read a todo; one would be a todo everyone signed in may read but only
-its owner may change.
+A record you may not read doesn't exist, as far as you can tell.
+
+A change you may not make to a record you can read is a `403`,
+`not_permitted`. This app has no such case, since only the owner may read
+a todo. An app would have one if everyone signed in could read a todo but
+only its owner could change it.
 
 A route test shows it:
 
@@ -217,7 +215,10 @@ test "nobody sees another person's todos" {
 }
 ```
 
-`TodoFilter {}` is a filter with nothing set, so every todo Bob may see.
+The new test makes Ann and Bob, and a todo that is Ann's. Signed in as
+Bob, it lists the todos, fetches Ann's and tries to change it.
+`TodoFilter {}` is a filter with nothing set, so it asks for every todo
+Bob may see.
 
 ```sh
 jadpo test
@@ -259,11 +260,9 @@ path doesn't cover. "Only an action listed under `actions:` changes
 `owner_id`" means that changing who owns a todo takes an action you
 list by name in `policy.jadpo`, as page 2 did for `add_todo`.
 
-## What you have
+## What comes next
 
-Every todo private to its owner, enforced in the SQL, with a test that
-proves it and a report a reviewer can read. Next, on page 13, you build
-the app and run it on a server.
+On page 13 you build the app and run it on a server.
 
 Read more in the reference: [Grants](../language/09-policy.md#grants),
 [A user field on the record](../language/09-policy.md#a-user-field-on-the-record)

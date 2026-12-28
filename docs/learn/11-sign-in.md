@@ -7,8 +7,8 @@ link and a six-digit code, and either one signs them in. There are no
 passwords to store, reset or leak. The first time someone signs in, the
 app makes their user record.
 
-The order is: the settings for sending email, the mail server, signing
-in, the first sign-in, and trying it.
+You'll add the settings for sending email, connect the mail server, turn
+on sign-in, make a user at the first sign-in, and then try it.
 
 ## The settings
 
@@ -94,13 +94,17 @@ principal {
 }
 ```
 
-- `connections:` lists the other services the app talks to, each with a
-  name. `mail` is an SMTP server, `Driver.smtp`, at the address in
-  `smtp_host`, signed in to with `smtp_username` and `smtp_password`.
-  This is where the secret goes: only the connection can read it.
-- `email:` says every email goes through `mail`, from the address in
-  `mail_from`.
-- `display_name:` is the app's name, which the sign-in email uses.
+| Line | What it does |
+|---|---|
+| `display_name: "Todos"` | The app's name, which the sign-in email uses. |
+| `connections: {` | Lists the other services the app talks to, each with a name. |
+| `mail: {` | Names this one `mail`. The name is yours to choose. |
+| `driver: Driver.smtp` | Says it's an SMTP mail server. |
+| `host: config.smtp_host` | The server's address, from the setting. |
+| `credential: {` | The user name and password to sign in to it with. This is where the secret goes: only the connection can read it. |
+| `email: {` | Says how the app sends email. |
+| `connection: mail` | Sends every email through `mail`. |
+| `from: config.mail_from` | The address every email comes from. |
 
 Check again: it passes.
 
@@ -127,14 +131,20 @@ authentication {
 }
 ```
 
-- `origin:` is your site's address, which the emailed link starts with.
-- `magic_link:` turns on signing in by email. `link:` is the page of
-  your site that the emailed link opens. Your front end owns that page:
-  it reads the token from the link and sends it to the app. Jadpo writes
-  routes, never pages.
-- `on_first_sign_in:` names the action that runs the first time someone
-  signs in with an address no user has. Leave it out, and only people
-  who already have a user record can sign in.
+| Line | What it does |
+|---|---|
+| `use todos` | Brings in the whole `todos` domain, for the action named on the last line. |
+| `origin: config.site` | Your site's address, which the emailed link starts with. |
+| `sign_in: {` | Lists the ways people can sign in. |
+| `magic_link: {` | Turns on signing in by email. |
+| `link: "/sign-in"` | The page of your site that the emailed link opens. |
+| `on_first_sign_in: todos.welcome_user` | The action to run the first time someone signs in with an address no user has. |
+
+Your front end owns the `/sign-in` page: it reads the token from the link
+and sends it to the app. Jadpo writes routes, never pages.
+
+If you leave out `on_first_sign_in:`, only people who already have a user
+record can sign in.
 
 You write no other sign-in code. Jadpo adds two routes:
 `POST /auth/magic-link` sends the email, and
@@ -177,13 +187,17 @@ action welcome_user(first: FirstSignIn) fails AlreadyAUser -> User.id {
 }
 ```
 
-- `FirstSignIn` is a built-in type: what Jadpo knows about the person.
-  `first.address` is their email address, which they have just proved is
-  theirs by using the link or code. It's optional because other ways of
-  signing in might not give one; an emailed link always does.
-- The result, a `User.id`, is the user to start the session for.
-- Jadpo runs this action as the system, not as the person, since they
-  aren't signed in yet. So `User` must let the system create users:
+| Line | What it does |
+|---|---|
+| `action welcome_user(first: FirstSignIn) fails AlreadyAUser -> User.id {` | Takes what Jadpo knows about the person, in the built-in type `FirstSignIn`, and returns the id of the user to start the session for. |
+| `match first.address {` | Looks at their email address, which may be `none`. |
+| `none -> {` | Refuses someone with no address. An emailed link always gives one, but other ways of signing in might not. |
+| `some(address) -> {` | Runs when there is an address, and names it `address`. They have just proved it's theirs by using the link or code. |
+| `var user: User = attempt User.create {` | Makes the user, with `conflict:` for an address that's taken, as on page 10. |
+| `return user.id` | Gives Jadpo the new user's id. |
+
+Jadpo runs this action as the system, not as the person, since they
+aren't signed in yet. So `User` must let the system create users:
 
 `domains/todos/entities/user.jadpo`, changed. The `create:` line is new.
 
@@ -427,22 +441,25 @@ test "an emailed link signs Ann in" {
 }
 ```
 
-- `MagicLinkAsk` and `MagicLinkConfirmation` are what the two routes
-  read, as the API record names them. Only a test builds them.
-- `email.sent` lists the emails the test has sent. `list.first` gives
-  the first, or `none` if there isn't one, which the `match` handles.
-- `sent.sign_in_token` is the link's token, and `sent.sign_in_code` the
-  code, so a test doesn't read them out of the email's text.
-- Every request a test sends carries your site's `origin`, as a
-  browser's does, so the confirm route takes it.
+| Line | What it does |
+|---|---|
+| `input: MagicLinkAsk {` | Builds what the first route reads. |
+| `assert asked.status == 202` | Checks that the app accepted the request. |
+| `match list.first(email.sent) {` | Takes the first email the test has sent, or `none` if there isn't one. |
+| `assert list.count(email.sent) == 1` | Fails the test if no email was sent. |
+| `input: MagicLinkConfirmation {` | Builds what the second route reads. |
+| `token: sent.sign_in_token` | The link's token, so the test doesn't read it out of the email's text. `sent.sign_in_code` is the code. |
+
+`MagicLinkAsk` and `MagicLinkConfirmation` are named in the API record,
+and only a test builds them. Every request a test sends carries your
+site's `origin`, as a browser's does, so the confirm route takes it.
 
 `jadpo test` runs it with the tests from page 10.
 
-## What you have
+## What comes next
 
-Sign-in by email, with a link or a code, a session cookie, and users
-made on their first sign-in. But any signed-in person can still read
-and change anyone's todos. Page 12 fixes that.
+Any signed-in person can still read and change anyone's todos. Page 12
+fixes that.
 
 Read more in the reference: [Magic links](../language/08-identity.md#magic-links),
 [A person the app has not seen](../language/08-identity.md#a-person-the-app-has-not-seen)
