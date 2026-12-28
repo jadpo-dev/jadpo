@@ -205,7 +205,7 @@ pub enum SyntaxKind {
 
 use self::SyntaxKind::*;
 
-const ALL: [SyntaxKind; 192] = [
+const ALL: [SyntaxKind; 195] = [
     EOF,
     L_BRACE,
     R_BRACE,

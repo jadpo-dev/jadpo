@@ -9,10 +9,10 @@ use crate::support;
 
 const APP: (&str, &str) = (
     "app.jadpo",
-    "application {\n    apis: {\n        shop: {\n            prefix: /api\n        }\n    }\n}\n",
+    "application {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n",
 );
 
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 7] = [
     (
         "domains/orders/types/order_stage.jadpo",
         "/// Where an order is.\ntype OrderStage = Enum {\n    placed\n    ready\n    collected\n    cancelled\n}\n",
@@ -26,16 +26,20 @@ const FILES: [(&str, &str); 6] = [
         "use orders/types { OrderStage }\n\n/// An order as its customer sees it.\ntype OrderView = Output {\n    stage: OrderStage\n    paid: Bool\n}\n",
     ),
     (
-        "domains/orders/queries/order_view.jadpo",
-        "use orders/entities { Order, OrderNotFound }\nuse orders/types { OrderView }\n\n/// One order.\nquery find_order(order_id: Order.id) fails OrderNotFound -> OrderView {\n    from: Order\n    where: Order.id == order_id\n    select: OrderView\n}\n",
+        "domains/orders/queries/find_order.jadpo",
+        "use orders/entities { Order, OrderNotFound }\nuse orders/types { OrderView }\n\n/// One order.\nquery find_order(order_id: Order.id) fails OrderNotFound -> OrderView {\n    from: Order\n    where: Order.id == order_id\n    missing: OrderNotFound\n}\n",
+    ),
+    (
+        "domains/orders/failures/order_moved.jadpo",
+        "/// The order has moved on.\ntype OrderMoved = Failure {\n    kind: FailureKind.conflict\n    message: \"This order has moved on.\"\n}\n",
     ),
     (
         "domains/orders/actions/pack_order.jadpo",
-        "use orders/entities { Order, OrderNotFound, OrderPackNotAllowed }\n\n/// Marks an order packed.\naction pack_order(order_id: Order.id) fails OrderNotFound, OrderPackNotAllowed -> Unit {\n    attempt Order.pack(order_id)\n}\n",
+        "use orders/entities { Order, OrderNotFound }\nuse orders/failures { OrderMoved }\n\n/// Marks an order packed.\naction pack_order(order_id: Order.id) fails OrderNotFound, OrderMoved -> Unit {\n    attempt Order.pack(order_id) {\n        conflict: {\n            Order.pack: OrderMoved\n        }\n    }\n}\n",
     ),
     (
-        "domains/orders/routes/orders.jadpo",
-        "use orders/actions { pack_order }\nuse orders/entities { Order }\nuse orders/queries { find_order }\nuse orders/types { OrderView }\n\n/// Orders.\nroutes Orders {\n    prefix: /orders\n\n    /// One order.\n    GET /{order_id: Order.id} {\n        output: OrderView\n        authentication: RouteAuthentication.none\n        run: find_order(order_id)\n    }\n\n    /// Marks one packed.\n    POST /{order_id: Order.id}/pack {\n        output: SuccessStatus.no_content\n        authentication: RouteAuthentication.none\n        run: pack_order(order_id)\n    }\n}\n",
+        "domains/orders/routes/api_orders.jadpo",
+        "use orders/actions { pack_order }\nuse orders/entities { Order }\nuse orders/queries { find_order }\nuse orders/types { OrderView }\n\n/// Orders.\nroutes ApiOrders {\n    prefix: /api/orders\n\n    /// One order.\n    GET /{order_id: Order.id} {\n        output: OrderView\n        authentication: RouteAuthentication.none\n        run: find_order(order_id)\n    }\n\n    /// Marks one packed.\n    POST /{order_id: Order.id}/pack {\n        status: SuccessStatus.no_content\n        authentication: RouteAuthentication.none\n        run: pack_order(order_id)\n    }\n}\n",
     ),
 ];
 
@@ -47,7 +51,12 @@ fn every(journey: &str, extra: &[(&str, &str)]) -> Vec<String> {
     files.extend(FILES);
     files.push((PATH, journey));
     files.extend(extra);
+    // The routes' API record, which `jadpo records update` writes, isn't
+    // what these tests are about.
     support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
+        .collect()
 }
 
 /// The problems of the project with `from` in the journey written `to`.

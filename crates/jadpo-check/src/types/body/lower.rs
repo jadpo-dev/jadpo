@@ -1473,6 +1473,7 @@ impl Lower<'_> {
             Expr::ParenExpr(_)
             | Expr::OrderedExpr(_)
             | Expr::RoutePathExpr(_)
+            | Expr::RouteRefExpr(_)
             | Expr::GenericExpr(_)
             | Expr::NullableExpr(_)
             | Expr::ElisionExpr(_)

@@ -167,7 +167,7 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     )
                     .at(span.clone(), "a route's address")
                     .reason("One program may serve an app's pages and its routes, and one address can't be both.")
-                    .next("Give the API a `prefix:` under `apis:` in `app.jadpo`, such as `/api`, or the page another `path:`"),
+                    .next("Give the page another `path:`, or the API a `prefix:` under `apis:` in `app.jadpo`, such as `/api`, which its route groups' prefixes start with"),
                 );
             }
         }

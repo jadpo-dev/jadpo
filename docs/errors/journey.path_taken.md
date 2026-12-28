@@ -12,7 +12,7 @@ both would show some people a page and others raw data.
 ```jadpo check project=e-journey-path-taken file=app.jadpo hidden
 application {
     apis: {
-        shop: {
+        main: {
             prefix: /api
         }
     }
@@ -80,23 +80,23 @@ use repairs/types { RepairView }
 query find_repair(repair_id: Repair.id) fails RepairNotFound -> RepairView {
     from: Repair
     where: Repair.id == repair_id
-    select: RepairView
+    missing: RepairNotFound
 }
 ```
 
-```jadpo check project=e-journey-path-taken file=domains/repairs/routes/repairs.jadpo hidden
+```jadpo check project=e-journey-path-taken file=domains/repairs/routes/api_repairs.jadpo hidden
 use repairs/entities { Repair }
-use repairs/queries { find_repair }
 use repairs/types { RepairView }
+use repairs/queries { find_repair }
 
 /// Repairs.
-routes Repairs {
-    prefix: /repairs
+routes ApiRepairs {
+    prefix: /api/repairs
 
     /// One repair.
     GET /{repair_id: Repair.id} {
-        output: RepairView
         authentication: RouteAuthentication.none
+        output: RepairView
         run: find_repair(repair_id)
     }
 }
@@ -136,7 +136,7 @@ journey BookRepair {
 ```jadpo check project=e-journey-path-taken-fixed file=app.jadpo hidden
 application {
     apis: {
-        shop: {
+        main: {
             prefix: /api
         }
     }
@@ -204,23 +204,23 @@ use repairs/types { RepairView }
 query find_repair(repair_id: Repair.id) fails RepairNotFound -> RepairView {
     from: Repair
     where: Repair.id == repair_id
-    select: RepairView
+    missing: RepairNotFound
 }
 ```
 
-```jadpo check project=e-journey-path-taken-fixed file=domains/repairs/routes/repairs.jadpo hidden
+```jadpo check project=e-journey-path-taken-fixed file=domains/repairs/routes/api_repairs.jadpo hidden
 use repairs/entities { Repair }
-use repairs/queries { find_repair }
 use repairs/types { RepairView }
+use repairs/queries { find_repair }
 
 /// Repairs.
-routes Repairs {
-    prefix: /repairs
+routes ApiRepairs {
+    prefix: /api/repairs
 
     /// One repair.
     GET /{repair_id: Repair.id} {
-        output: RepairView
         authentication: RouteAuthentication.none
+        output: RepairView
         run: find_repair(repair_id)
     }
 }
