@@ -1868,7 +1868,7 @@ pub fn from_sql(sql: &SqlValue, column: &Column) -> Result<Value, String> {
         },
         (SqlValue::Text(text), Column::Text) => Value::text(text),
         (SqlValue::Bytes(bytes), Column::Bytes) => Value::Bytes(Rc::from(bytes.as_slice())),
-        (SqlValue::Uuid(bytes), Column::Uuid) => Value::uuid(&uuid_text(bytes)),
+        (SqlValue::Uuid(bytes), Column::Uuid) => uuid_value(bytes),
         (SqlValue::Timestamp(micros), Column::Instant) => Value::Instant(micros.div_euclid(1000)),
         (SqlValue::Date(day), Column::Date) => Value::Date(*day),
         // By the name each variant was born with, where any differs from
@@ -1911,6 +1911,12 @@ pub fn from_sql(sql: &SqlValue, column: &Column) -> Result<Value, String> {
             return Err(format!("a `{:?}` column read as {column:?}", sql.ty()));
         }
     })
+}
+
+/// A stored UUID's value: its text as [`uuid_text`] writes it, which is
+/// already the lowercase a value keeps ([`Value::uuid`]).
+fn uuid_value(bytes: &[u8; 16]) -> Value {
+    Value::Uuid(Rc::from(uuid_text(bytes)))
 }
 
 /// The value of the field whose column is at `at` of `row`: the column's
@@ -1975,7 +1981,7 @@ pub(crate) fn opened_value(
             SqlValue::Null(_) => Ok(Value::None),
             SqlValue::Bool(flag) => Ok(Value::Bool(*flag)),
             SqlValue::Bytes(bytes) => Ok(Value::Bytes(Rc::from(bytes.as_slice()))),
-            SqlValue::Uuid(bytes) => Ok(Value::uuid(&uuid_text(bytes))),
+            SqlValue::Uuid(bytes) => Ok(uuid_value(bytes)),
             SqlValue::Timestamp(micros) => Ok(Value::Instant(micros.div_euclid(1000))),
             // A `LocalTime` and a `LocalDateTime`, as microseconds, and a
             // range as its ends and whether it holds its upper one (chunk
@@ -2157,15 +2163,18 @@ fn widen(value: SqlValue) -> SqlValue {
     }
 }
 
-/// A UUID's 16 bytes from its text.
-/// A UUID as text: lowercase hexadecimal in groups of 8-4-4-4-12.
+/// A UUID as text: lowercase hexadecimal in groups of 8-4-4-4-12. A list
+/// makes one for each row's id, so each digit is written straight into the
+/// one text, never formatted into a text of its own (chunk 9.4b).
 pub fn uuid_text(bytes: &[u8; 16]) -> String {
     let mut out = String::with_capacity(36);
     for (i, byte) in bytes.iter().enumerate() {
         if matches!(i, 4 | 6 | 8 | 10) {
             out.push('-');
         }
-        out.push_str(&format!("{byte:02x}"));
+        for digit in [byte >> 4, byte & 0x0f] {
+            out.push(char::from_digit(u32::from(digit), 16).unwrap_or('0'));
+        }
     }
     out
 }
@@ -2499,6 +2508,18 @@ mod tests {
         let uuid = Value::uuid("0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1d2e");
         let sql = to_sql(&uuid, SqlType::Uuid).unwrap();
         assert_eq!(from_sql(&sql, &Column::Uuid).unwrap(), uuid);
+        // Every byte as its two lowercase digits, in its place.
+        for n in 0..=u8::MAX {
+            let bytes: [u8; 16] = std::array::from_fn(|at| n.wrapping_add(17 * at as u8));
+            let hex: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            let groups = [0..4, 4..6, 6..8, 8..10, 10..16].map(|group| hex[group].concat());
+            let text = groups.join("-");
+            assert_eq!(uuid_text(&bytes), text);
+            let Value::Uuid(read) = from_sql(&SqlValue::Uuid(bytes), &Column::Uuid).unwrap() else {
+                panic!("a UUID");
+            };
+            assert_eq!(*read, *text);
+        }
         let instant = Value::Instant(1_760_000_000_123);
         let sql = to_sql(&instant, SqlType::Timestamp).unwrap();
         assert_eq!(from_sql(&sql, &Column::Instant).unwrap(), instant);
