@@ -295,7 +295,8 @@ pub enum Step {
     Reading,
     /// A device found over Bluetooth is given this network, the one
     /// `wifi:` or `thread:` names, its fail-safe armed again for as long as
-    /// joining takes.
+    /// joining takes; or needs this one, and the connection has none to give
+    /// it, which fails the pairing before its certificate.
     Joining(Network),
     /// `CommissioningComplete` is about to be sent: from here a device
     /// may hold the fabric's certificate for good, so the controller waits
@@ -1489,7 +1490,7 @@ impl<C: Crypto> Node<'_, C> {
         self.step(request, Step::Attesting, Some(fail_safe_until));
         let attested = self.attest(session).await?;
         let network = if self.nearby.get() {
-            self.needs(session).await?
+            self.needs(request, session, fail_safe_until).await?
         } else {
             None
         };

@@ -1707,6 +1707,34 @@ mod tests {
         );
     }
 
+    /// A device whose network the connection has no credentials for passed
+    /// its attestation: joining is what failed.
+    #[cfg(unix)]
+    #[test]
+    fn a_device_with_no_network_to_join_fails_at_joining() {
+        let (args, _control, _) = answering(
+            "no-network",
+            &[
+                json!({"started": {"node_id": 7}}),
+                json!({"step": "attesting", "bluetooth": true}),
+                json!({"step": "joining", "bluetooth": true, "network": "thread"}),
+                json!({"failed": {"reason": "no_network", "detail": "it joins a Thread network"}}),
+            ],
+        );
+        let args = MatterArgs { json: true, ..args };
+        let ran = pair_with(&args, CODE, &Environment::empty().with_var("NO_COLOR", "1"));
+        assert_eq!(ran.code, 1);
+        for line in [
+            "Verified its attestation",
+            "Joining the Thread network: no_network",
+        ] {
+            assert!(ran.stderr.contains(line), "{line}: {}", ran.stderr);
+        }
+        assert!(!ran.stderr.contains("Gave it"), "{}", ran.stderr);
+        let said: Value = serde_json::from_str(&ran.stdout).expect("JSON");
+        assert_eq!(said["data"]["failed"]["step"], "joining", "{said}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_app_answering_all_it_takes_is_busy() {

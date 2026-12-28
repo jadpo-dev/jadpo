@@ -12599,7 +12599,8 @@ isn't 8 to 64, or a dataset that isn't one stops the app as it starts,
 naming the setting and never its value.
 
 A device whose network the connection has no credentials for fails
-`no_network`, before it is given a certificate. One on Ethernet needs
+`no_network`, before it is given a certificate, and `jadpo matter pair`
+names joining that network as the step that failed. One on Ethernet needs
 none.
 
 `jadpo matter pair` says how it found the device:
