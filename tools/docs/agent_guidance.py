@@ -278,15 +278,21 @@ ROADMAP = 'docs/roadmap.md'
 ROADMAP_ID = re.compile(r'\*\*([A-Z0-9][A-Za-z0-9.]*\d[A-Za-z0-9.]*)\s')
 # A roadmap's id that is also the name of something a page means: products,
 # paper sizes, the numbers `jadpo suggest` gives its findings.
-NOT_CHUNK_IDS = {'A0', 'A1', 'A4', 'A10', 'B2', 'B10', 'D1', 'S1', 'S2', 'S3'}
+NOT_CHUNK_IDS = {'A0', 'A1', 'A4', 'A10', 'B2', 'B10', 'D1', 'R2', 'R18', 'S1', 'S2', 'S3', 'V8'}
 
 
 def chunk_ids(root: Path) -> set[str]:
     """The ids docs/roadmap.md gives its chunks. A number with no letter
-    (8.3, 10.1) is read as the number it looks like."""
+    (8.3, 10.1) is read as the number it looks like. A finished chunk is no
+    longer there: `chunk_series` finds its id by the ones still open."""
     path = root / ROADMAP
     found = set(ROADMAP_ID.findall(path.read_text())) if path.is_file() else set()
     return {name for name in found if re.search('[A-Za-z]', name)} - NOT_CHUNK_IDS
+
+
+def chunk_series(ids: set[str]) -> list[str]:
+    """The letters the ids start with, such as MT of MT6."""
+    return sorted({match.group() for name in ids if (match := re.match(r'[A-Z]+(?=\d)', name))})
 
 
 def outside_code(text: str) -> str:
@@ -307,11 +313,13 @@ def builder_history_problems(root: Path = ROOT) -> list[str]:
     """A reference page that says what only someone building Jadpo knows: a
     chunk, a chunk's id, the roadmap, or who decided something and when."""
     ids = chunk_ids(root)
-    named = re.compile(r'(?<![\w.-])(?:' + '|'.join(map(re.escape, sorted(ids, key=len, reverse=True))) + r')(?![\w-])') if ids else None
+    names = [re.escape(name) for name in sorted(ids, key=len, reverse=True)]
+    names += [rf'{letters}\d{{1,2}}[a-z]?' for letters in chunk_series(ids)]
+    named = re.compile(r'(?<![\w.-])(?:' + '|'.join(names) + r')(?![\w-])') if names else None
     found = []
     for path in sorted((root / 'docs/language').glob('*.md')):
         text = outside_code(path.read_text())
-        hits = list(BUILDER_WORDS.finditer(text)) + (list(named.finditer(text)) if named else [])
+        hits = list(BUILDER_WORDS.finditer(text)) + ([hit for hit in named.finditer(text) if hit.group() not in NOT_CHUNK_IDS] if named else [])
         for hit in sorted(hits, key=lambda hit: hit.start()):
             line = 1 + text.count('\n', 0, hit.start())
             said = ' '.join(hit.group().split())

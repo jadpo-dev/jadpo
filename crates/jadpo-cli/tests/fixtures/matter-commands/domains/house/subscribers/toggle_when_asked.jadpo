@@ -1,8 +1,8 @@
-use house/actions { toggle }
+use house/actions { toggle_and_count }
 use house/events { LampToggleAsked }
 
 /// Switches each lamp someone asked for the other way.
 subscriber toggle_when_asked {
     on: LampToggleAsked
-    run: toggle(event.lamp_id)
+    run: toggle_and_count(event.lamp_id)
 }

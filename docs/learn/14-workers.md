@@ -68,20 +68,27 @@ principal {
 }
 ```
 
-- `deployables:` lists the programs the app is built into. Until now
-  there was one, which Jadpo calls `app`, built as a server program.
-  `web` is built for Workers, `Target.wasm`, and `serves: [main]` means
-  it answers the API's routes.
-- `runs: [Trigger.subscribers]` says it also does the work the app
-  leaves for after a request. The sign-in email is one: it's sent after
-  the request that asked for it has finished. A server program does this
-  itself; a Worker has to be told to.
-- `rate_limits:` says where to count requests, such as how many sign-in
-  emails one address has asked for. A server program counts in its own
-  memory. A Worker runs in many places at once, so the count is kept by
-  Cloudflare, through the `limits` connection.
-- `namespace: 1001` is a number you choose. Cloudflare needs an id for
-  each limit, and Jadpo numbers them from this one.
+| Line | What it does |
+|---|---|
+| `limits: {` | Names a connection for counting requests. |
+| `driver: Driver.cloudflare_rate_limits` | Has Cloudflare keep the counts. |
+| `namespace: 1001` | A number you choose. Cloudflare needs an id for each limit, and Jadpo numbers them from this one. |
+| `rate_limits: {` | Says where to count requests, such as how many sign-in emails one address has asked for. |
+| `store: limits` | Counts them through the `limits` connection. |
+| `deployables: {` | Lists the programs the app is built into. |
+| `web: {` | Names one of them `web`. |
+| `serves: [main]` | Makes it answer the routes of the API called `main`. |
+| `runs: [Trigger.subscribers]` | Makes it also do the work the app leaves for after a request. |
+| `target: Target.wasm` | Builds it for Workers. |
+
+Until now there was one deployable, a server program, which Jadpo calls
+`app`. Two of these lines are here because a Worker differs from it:
+
+- A server program counts requests in its own memory. A Worker runs in
+  many places at once, so Cloudflare keeps the count.
+- The sign-in email is sent after the request that asked for it has
+  finished. A server program does work like that by itself, and a Worker
+  has to be told to.
 
 ## Build it
 
@@ -188,13 +195,9 @@ and routes as the server program, at that address. Cloudflare lets a
 Worker reach a mail server on port 587, the port the SMTP connection
 uses unless you give it another.
 
-## What you have
+## What comes next
 
-The todo app from page 2, now with types, stored data, failures,
-queries, changes, tests, settings, sign-in by email and private todos,
-built as a server program or a Worker.
-
-From here, the [primer](../primer.md) is a one-page summary of the
+You've finished the path. The [primer](../primer.md) is a one-page summary of the
 language to keep beside you, and the reference has every rule. The
 teaching projects in the `jadpo` repository's `examples/` folder show
 the rest: background work, other services, money, time zones and more.

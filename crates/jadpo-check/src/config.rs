@@ -890,6 +890,7 @@ impl Reader<'_> {
             Prim::RedisUrl => Some(TestSecret::RedisUrl),
             Prim::EncryptionKey | Prim::PrivateKey => Some(TestSecret::Key),
             Prim::MatterFabric => Some(TestSecret::MatterFabric),
+            Prim::MatterThreadDataset => Some(TestSecret::MatterThreadDataset),
             _ => {
                 let mut min = jadpo_std::SIGNING_KEY_MIN as u64;
                 let mut max: Option<u64> = None;
@@ -993,8 +994,11 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
     // chunk 7.3), telemetry's `credential: { value: }` (chunk O1) and an
     // OAuth grant's `credential: OAuthGrant { client_secret: }` (area 11;
     // chunk K12) and a WebSocket's `credential: { bearer: }` (area 11;
-    // chunk WS4): their parts are the credential's.
-    let in_credential = || {
+    // chunk WS4): their parts are the credential's. A Matter
+    // connection's `wifi: { ssid: password: }` and `thread: { dataset: }`
+    // take their network's so too (area 11, "Pairing a new device";
+    // chunks MT8 and MT9).
+    let within = |outer: &str| {
         member
             .syntax()
             .ancestors()
@@ -1003,14 +1007,16 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
             .and_then(|outer| outer.member_key())
             .and_then(|key| key.names().last())
             .and_then(|name| name_text(&name))
-            .is_some_and(|key| key == "credential")
+            .is_some_and(|key| key == outer)
     };
     let sink = key.as_deref().is_some_and(|key| {
         SECRET_SINKS.contains(&key)
             || (matches!(
                 key,
                 "username" | "password" | "value" | "client_secret" | "bearer"
-            ) && in_credential())
+            ) && within("credential"))
+            || (matches!(key, "ssid" | "password") && within("wifi"))
+            || (key == "dataset" && within("thread"))
     });
     if !sink {
         return false;

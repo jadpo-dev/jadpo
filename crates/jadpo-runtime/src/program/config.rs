@@ -559,6 +559,7 @@ fn generate(kind: TestSecret, random: &dyn Fn(&mut [u8]) -> bool) -> Option<Stri
                 jadpo_value::encoding::to_base64url(&bytes)
             ))
         }
+        TestSecret::MatterThreadDataset => jadpo_std::matter::dataset::generate(random),
     }
 }
 

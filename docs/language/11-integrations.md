@@ -60,7 +60,7 @@ it in `app.jadpo`.
 | Package code | No state; package actions call only their own API; events only about the outside world; polls |
 | Several calls in order | Each step recorded before it is sent, replayed on a rerun, stopped as `diverged` on any difference |
 | Receiving | Webhooks, replies, handshakes and queues, each arriving as an event |
-| [Matter devices](#matter-devices) ○ not built | A Matter controller built in: devices paired from a code, commanded from actions, their reports arriving as events; Thread through a border router or a radio of Jadpo's own |
+| [Matter devices](#matter-devices) ▲ partly | A Matter controller built in: devices paired from a code, commanded from actions, their reports arriving as events; Thread through a border router or a radio of Jadpo's own |
 | [Acting for each user](#oauth-grants) ▲ partly | OAuth grants owned by one of the app's records; `on_behalf_of:` on every call |
 | Capabilities | Only jobs Jadpo itself does, each whole (email, files, search and the rest); the provider chosen in `app.jadpo` |
 | Development | Provider calls faked by default, let through to the sandbox by name, every call logged |
@@ -3153,7 +3153,9 @@ setting its server's certificate is checked against when it names an
 `authority:` ([PostgreSQL over TLS](05-data.md#postgresql-over-tls)). A
 store of files on the disk driver reaches no host and isn't listed. A
 package Jadpo runs (`runs:`) is listed as the service it runs from its
-image.
+image. A Matter connection that makes Jadpo a border router has a row for
+its Thread network too ([Jadpo as a border
+router](#jadpo-as-a-border-router)).
 
 Each host a connection's `outbound:` grants its service is a row of its
 own, for the package's service, `` `Gotenberg.v9`'s service ``.
@@ -11839,53 +11841,13 @@ your app and the device. A device already set up in Apple Home or Google
 Home joins your app as well, and stays in theirs.
 
 The connection is one entry in `app.jadpo`, naming the setting that holds
-the fabric's keys and the domains that may use it:
-
-```jadpo check project=matter-connection file=app.jadpo
-application {
-    connections: {
-        main: {
-            driver: Driver.postgres
-            url: config.main_url
-        }
-        home: {
-            driver: Driver.matter
-            fabric: config.home_fabric
-            domains: [lighting]
-        }
-    }
-    events: {
-        store: main
-    }
-}
-```
-
-```jadpo check project=matter-connection file=config.jadpo
-config {
-    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
-    home_fabric: Matter.Fabric
-    main_url: PostgresUrl
-}
-```
-
-```jadpo check project=matter-connection file=domains/lighting/entities/lamp.jadpo migrate=initial
-/// A lamp.
-entity Lamp {
-    id: Uuid
-    on: Bool
-
-    policy: {
-        read: [Access.authenticated]
-    }
-}
-```
-
-Here an app keeps a record of each lamp, switches it, and keeps whether it
-is on from what the lamp reports:
+the fabric's keys and the domains that may use it. Here an app keeps a
+record of each lamp, switches it, and keeps whether it is on from what
+the lamp reports:
 
 `app.jadpo`:
 
-```jadpo fragment
+```jadpo check project=matter-connection file=app.jadpo
 application {
     connections: {
         main: {
@@ -11911,7 +11873,7 @@ application {
 
 `config.jadpo`:
 
-```jadpo fragment
+```jadpo check project=matter-connection file=config.jadpo
 config {
     /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
     home_fabric: Matter.Fabric
@@ -11921,7 +11883,7 @@ config {
 
 `domains/lighting/entities/lamp.jadpo`:
 
-```jadpo fragment
+```jadpo check project=matter-connection file=domains/lighting/entities/lamp.jadpo migrate=initial
 /// A lamp, and the part of a Matter device that switches it.
 entity Lamp {
     id: Uuid
@@ -11929,23 +11891,36 @@ entity Lamp {
         unique: true
     }
     on: Bool
+    /// When the lamp reported that.
+    reported_at: Instant
 
     policy: {
-        read: [Access.authenticated]
-        update: [Access.authenticated]
+        read: [Access.authenticated, Access.system]
+        create: [Access.system]
+        update: [Access.authenticated, Access.system]
     }
+}
+```
+
+`domains/lighting/failures/lamp_offline.jadpo`:
+
+```jadpo check project=matter-connection file=domains/lighting/failures/lamp_offline.jadpo
+/// The lamp didn't answer.
+type LampOffline = Failure {
+    kind: FailureKind.unavailable
+    message: "That lamp didn't answer."
 }
 ```
 
 `domains/lighting/actions/switch_lamp.jadpo`:
 
-```jadpo fragment
+```jadpo check project=matter-connection file=domains/lighting/actions/switch_lamp.jadpo
 use app { home }
 use lighting/entities { Lamp, LampNotFound }
 use lighting/failures { LampOffline }
 
 /// Switches a lamp on or off. The lamp's report says when it has.
-action switch_lamp(lamp_id: Lamp.id, on: Bool) fails LampNotFound, LampOffline -> Unit {
+action switch_lamp(lamp_id: Lamp.id, on: Lamp.on) fails LampNotFound, LampOffline -> Unit {
     var lamp: Lamp = attempt Lamp.get(lamp_id)
     if (on) {
         attempt home.on_off.on(lamp.endpoint) {
@@ -11961,7 +11936,7 @@ action switch_lamp(lamp_id: Lamp.id, on: Bool) fails LampNotFound, LampOffline -
 
 `domains/lighting/subscribers/keep_lamp_state.jadpo`:
 
-```jadpo fragment
+```jadpo check project=matter-connection file=domains/lighting/subscribers/keep_lamp_state.jadpo
 use lighting/actions { note_lamp_state }
 
 /// Keeps each lamp's `on` as the lamp reports it.
@@ -11971,10 +11946,95 @@ subscriber keep_lamp_state {
 }
 ```
 
+`domains/lighting/actions/note_lamp_state.jadpo`:
+
+```jadpo check project=matter-connection file=domains/lighting/actions/note_lamp_state.jadpo
+use lighting/entities { Lamp }
+use lighting/failures { LampNotKeptYet }
+use lighting/queries { lamp_by_endpoint }
+
+/// Keeps what a lamp reported, unless a later report came first.
+action note_lamp_state(report: Matter.OnOff.Changed) fails LampNotKeptYet -> Unit {
+    var reported_at: Instant = report.received_at
+    match lamp_by_endpoint(report.endpoint) {
+        some(lamp) -> {
+            if (reported_at >= lamp.reported_at) {
+                Lamp.update(lamp) {
+                    set: {
+                        on: report.state.on_off
+                        reported_at: reported_at
+                    }
+                }
+            }
+        }
+        none -> reject LampNotKeptYet
+    }
+}
+```
+
+```jadpo check project=matter-connection file=domains/lighting/queries/lamp_by_endpoint.jadpo hidden
+use lighting/entities { Lamp }
+
+/// The lamp a device's endpoint switches, if there is one.
+query lamp_by_endpoint(endpoint: Matter.Endpoint) -> Lamp? {
+    from: Lamp
+    where: Lamp.endpoint == endpoint
+}
+```
+
+```jadpo check project=matter-connection file=domains/lighting/actions/add_lamps.jadpo hidden
+use lighting/entities { Lamp }
+use lighting/failures { LampTaken }
+
+/// Adds a lamp for each part of a new device that switches on and off.
+action add_lamps(device: Matter.Device) fails LampTaken -> Unit {
+    for part in device.endpoints {
+        if (list.contains(part.clusters, Matter.Cluster.on_off)) {
+            attempt Lamp.create {
+                set: {
+                    endpoint: part.endpoint
+                    on: false
+                    reported_at: device.paired_at
+                }
+                conflict: {
+                    Lamp.endpoint: LampTaken
+                }
+            }
+        }
+    }
+}
+```
+
+```jadpo check project=matter-connection file=domains/lighting/subscribers/keep_new_lamps.jadpo hidden
+use lighting/actions { add_lamps }
+
+/// Adds the lamps of each device that joins.
+subscriber keep_new_lamps {
+    on: Matter.DeviceAdded
+    run: add_lamps(event.device)
+}
+```
+
+```jadpo check project=matter-connection file=domains/lighting/failures/lamp_not_kept_yet.jadpo hidden
+/// A lamp reported before its record was made, so its report is taken again.
+type LampNotKeptYet = Failure {
+    kind: FailureKind.unavailable
+    message: "That lamp isn't kept yet."
+}
+```
+
+```jadpo check project=matter-connection file=domains/lighting/failures/lamp_taken.jadpo hidden
+/// The device's lamp is kept already.
+type LampTaken = Failure {
+    kind: FailureKind.conflict
+    message: "That device has a lamp already."
+}
+```
+
 `Driver.matter`, the `Matter.` types, the `home.on_off` calls and the
-events are built into Jadpo. `Lamp`, `LampOffline`, `switch_lamp` and the
-subscriber are your app's, and so are `note_lamp_state`, which finds the
-lamp by `event.endpoint` and sets `on` from `event.state.on_off`, and the
+events are built into Jadpo. `Lamp`, `switch_lamp`, the subscriber and
+`note_lamp_state` are your app's, and so are the failures, the query
+`lamp_by_endpoint`, which finds the lamp an endpoint switches, and the
 subscriber to `Matter.DeviceAdded` that makes a `Lamp` for each new
 device that switches on and off ([What devices report](#what-devices-report)).
 `home` is your name for the connection.
@@ -12007,7 +12067,8 @@ controls the same devices. An app has at most one Matter connection
   out.
 - **`interface:`** names the network interface Jadpo finds devices on,
   such as `eth0`, for a machine with several. Without it Jadpo uses every
-  interface but loopback and those a container engine or VPN made.
+  interface but loopback and those a container engine, a VPN or Jadpo
+  itself made.
 - **`test_devices: true`** lets devices with test certificates pair
   ([Test devices](#test-devices)).
 - **`timeout:`**, **`rate_limit:`** and **`audit:`** change how commands
@@ -12055,8 +12116,8 @@ $ jadpo matter fabric new home_fabric --root-key ~/keys/home-fabric-root.pem
 - **The root key** signs the intermediate key, and nothing else. It goes
   to the file `--root-key` names, which is made readable by you only and
   never overwritten, and the running app never holds it. Keep it offline:
-  it is needed only to give the fabric a new intermediate key, if that
-  key leaks ([Sharing a device, and its access](#sharing-a-device-and-its-access)).
+  it is needed only to give the fabric a new intermediate key
+  ([A new intermediate key](#a-new-intermediate-key)).
 - **The vendor ID** is the one the CSA keeps for testing, `0xFFF1`, which
   other apps may show as an unknown vendor. `--vendor-id` gives one your
   company holds.
@@ -12064,9 +12125,9 @@ $ jadpo matter fabric new home_fabric --root-key ~/keys/home-fabric-root.pem
 The devices on a fabric, and everything Jadpo knows of them, are kept in
 the store `events: { store: }` names, so a backup of that database holds
 them. Losing the setting means pairing every device again. Losing the
-database leaves devices that still trust the fabric but that Jadpo no
-longer knows, which are reset or removed in another app, then paired
-again.
+database, or restoring it from a copy made before a device joined, leaves
+devices that still trust the fabric but that Jadpo no longer knows, which
+are reset or removed in another app, then paired again.
 
 In tests each run has a fabric of its own, as it has a value for every
 secret, and no device is real ([In development and tests](#matter-in-development-and-tests)).
@@ -12101,9 +12162,12 @@ A `Matter.Endpoint` is the address a command goes to: the device's `id`
 and the endpoint's number. Your records keep one in a field, as `Lamp`
 keeps `endpoint`, stored in two columns. Only Jadpo makes one: it is in a
 `Matter.Device` and in every event a device sends. Your code can't build
-one from its parts, and no request, setting or constant holds one
-(`type.matter_endpoint_made`), so a caller can never point a command at a
-device your records don't name.
+one from its parts, and nothing read from outside holds one: a request, a
+document `json.read` or a token's claims are read from, a model's answer
+or a queue's message (`type.matter_endpoint_made`). No setting or
+constant holds one, and a package can't name one. So nobody outside can
+point a command at a device your records don't name. Your own records,
+events and later runs hold endpoints as they hold any value.
 
 An action reads the fabric's devices with `home.devices.get(device_id)`,
 which fails `device_gone` for one no longer on it, and
@@ -12136,18 +12200,31 @@ before it uses it.
   It runs as one server, held by a lock in the events store. A second
   server of it started against the same database waits as a standby: it
   answers `/health/ready` as not ready and serves nothing, and takes the
-  fabric within ten seconds of the first stopping. The manifest lists the
-  connection among what keeps a deployable on one server.
+  fabric within ten seconds of the first stopping. The server holding it
+  checks its lock every five seconds, and one whose check fails or isn't
+  answered within five more stops commanding devices, since another may
+  hold the fabric by then. The manifest lists the connection among what
+  keeps a deployable on one server.
+- **A controller that stops** by itself, or can't start, as when
+  `interface:` names none the machine has, is logged with the reason and
+  started again at the next check. Until it runs, a call to a device fails
+  `unreachable`.
 - **On the devices' network.** Jadpo finds devices by mDNS, on the local
   network, and reaches them over IPv6. In a container that needs the
   host's network, such as `network_mode: host`.
-- **Linux and macOS.** Bluetooth pairing needs Linux.
+- **Linux and macOS.** Pairing over Bluetooth needs BlueZ running on
+  Linux, and Apple's developer profile on a Mac
+  ([Pairing a new device](#pairing-a-new-device)).
 - **`/health/ready`** lists the connection under `integrations`, as
   `{"fabric": "held", "reachable": 2, "devices": 3}`: whether this server
   holds the fabric (`held`), waits for it (`standby`, and not ready) or
   runs `jadpo dev`'s stand-in (`no_fabric`), and how many devices are
-  reachable of those on the fabric. It never fails for a device that is
-  off.
+  reachable of those on the fabric, with `"controller": "stopped"` while
+  the controller isn't running. A connection with a [Thread radio of its
+  own](#through-a-radio-of-jadpos-own) adds how it is, `"radio":
+  "joined"`: `opening`, `refused`, `joining`, `joined`, `lost` or
+  `stopped`. It never fails for a device that is off, nor for the radio,
+  and says nothing else of it, since anyone may read it.
 
 ### Matter in development and tests
 
@@ -12158,7 +12235,8 @@ before it uses it.
   runs before you make one. `jadpo matter simulate on_off_plug_in_unit`
   adds a simulated device of any device type Jadpo knows to `jadpo dev`'s
   fabric, which answers as its clusters say, for working without
-  hardware.
+  hardware. It reports as a device does: its state as it joins, then what
+  each command or write changes.
 - **In tests** the connection is a simulated fabric with no devices.
   `make.Matter.Device { device_types: [Matter.DeviceType.dimmable_light] }`
   pairs one, as a data builder makes a record, with an endpoint for each
@@ -12172,9 +12250,9 @@ before it uses it.
   ([Fakes for integrations](13-testing.md#fakes-for-integrations)).
   `home.on_off.toggle.requests` lists what the code sent, each with its
   endpoint and fields, as a list of the command's type, such as
-  `Matter.OnOff.Toggle`; a write or a read has none. A test of a
-  subscriber emits the event the device would send, such as a
-  `Matter.OnOff.Changed`.
+  `Matter.OnOff.Toggle`; a write or a read has none. Its devices report
+  nothing by themselves: a test of a subscriber calls its action with the
+  event the device would send, such as a `Matter.OnOff.Changed`.
 
 A lamp switched through the plug it is plugged into, and its test:
 
@@ -12306,14 +12384,7 @@ they name; any other command answers done. A restart starts them afresh.
 It needs a fabric `jadpo matter fabric new` made, as pairing does: the
 empty stand-in has none to add it to.
 
-The Matter controller is built as far as the fabric, its devices and
-their commands: `jadpo matter fabric new` makes a fabric, `jadpo dev` and
-a native server hold it, a standby taking over, a device on the network
-pairs, is listed and is removed, from `jadpo matter` or your app's
-`home.devices` calls, and each cluster's commands, writes and reads reach
-it. Reports and the events they emit aren't built yet, so a device's own
-changes don't arrive as events, and an app reads a device's state with
-`read`.
+Sharing a device isn't built yet ([What is built](#what-is-built)).
 
 ## Pairing Matter devices
 <!-- topic: pairing-matter-devices -->
@@ -12321,6 +12392,48 @@ changes don't arrive as events, and an app reads a device's state with
 A device joins your app's fabric by pairing, from a code, and leaves it by
 removal. Each device's certificates are checked before it joins
 ([Attestation](#attestation)).
+
+And the lamp of [Matter devices](#matter-devices), told what its device
+reports:
+
+`domains/lighting/actions/note_lamp_state.test.jadpo`:
+
+```jadpo check project=matter-connection file=domains/lighting/actions/note_lamp_state.test.jadpo
+use lighting/actions { add_lamps }
+use lighting/queries { lamp_by_endpoint }
+
+test "a lamp's record follows what its device reports" {
+    var plug: Matter.Device = make.Matter.Device {
+        device_types: [Matter.DeviceType.on_off_plug_in_unit]
+    }
+    attempt add_lamps(plug)
+    match list.first(plug.endpoints) {
+        some(part) -> {
+            attempt note_lamp_state(
+                Matter.OnOff.Changed {
+                    endpoint: part.endpoint
+                    state: make.Matter.OnOff.State {
+                        on_off: true
+                    }
+                    changed: [Matter.OnOff.Attribute.on_off]
+                    received_at: clock.now
+                }
+            )
+            match lamp_by_endpoint(part.endpoint) {
+                some(lamp) -> {
+                    assert lamp.on
+                }
+                none -> {
+                    assert list.count(plug.endpoints) == 0
+                }
+            }
+        }
+        none -> {
+            assert list.count(plug.endpoints) == 1
+        }
+    }
+}
+```
 
 ### Pairing a device
 
@@ -12364,16 +12477,23 @@ action add_device(pairing: DevicePairing) -> Matter.PairingId {
   or an app shows, or the text of its QR code, which starts `MT:`. It is
   a [secret value](19-standard-library.md#secret-values), so it arrives
   in a request's body, as `DevicePairing`'s field does, and goes no
-  further than the call: it is never stored, logged or put in an event.
+  further than the call: it is never stored, logged, put in an event or
+  sent to a provider
+  ([`type.setup_code_sent_to_provider`](../errors/type.setup_code_sent_to_provider.md)).
+- **Who may pair.** The fabric's devices are none of your records, so an
+  action that calls `home.devices` always needs a line under `actions:`,
+  its own or that of an action that calls it
+  ([The fabric's devices](09-policy.md#the-fabrics-devices)).
 - **It takes a while.** Pairing can take a minute, so the call gives a
   `Matter.PairingId` straight away and pairs in the background. A
   `Matter.DeviceAdded` event carrying that id follows once the device has
   joined, or a `Matter.PairingFailed` saying why it didn't. An action that
   needs to finish the job keeps the id, in a record of its own, and its
   subscriber to `Matter.DeviceAdded` finds that record by it.
-- **One at a time.** Pairings run in the order started. A pairing that the
-  server's stopping interrupts fails as `interrupted`, since the code was
-  never kept to try again.
+- **One at a time.** Pairings run in the order started, and at most 32
+  wait: a pairing started past them fails as `interrupted`. So does one
+  that the server's stopping interrupts, since the code was never kept to
+  try again.
 - **What Jadpo does.** It finds the device by the code's discriminator,
   opens a session with the code's passcode, verifies the device's
   attestation ([Attestation](#attestation)), issues its certificate,
@@ -12387,15 +12507,18 @@ action add_device(pairing: DevicePairing) -> Matter.PairingId {
 
 | Reason | Means |
 |---|---|
-| `not_found` | No device with the code's discriminator answered on the network |
+| `not_found` | No device with the code's discriminator answered, on the network or, where it is searched, over Bluetooth |
 | `wrong_code` | A device answered, and the passcode didn't open a session |
 | `attestation` | It failed a check of [Attestation](#attestation): its certificates didn't verify against an authority Jadpo trusts, or its signature or its product's certification didn't |
 | `test_device` | Its certificates are a test authority's, and the connection doesn't allow test devices |
 | `revoked` | Its certificate is on the CSA's list of revoked ones |
 | `no_network` | It needs Wi-Fi or Thread credentials the connection doesn't have |
-| `refused` | The device refused a step, as its status said |
+| `refused` | The device refused a step, as its status said, or asked for one Matter doesn't allow |
 | `timed_out` | It stopped answering |
-| `interrupted` | The server stopped while pairing |
+| `interrupted` | The server stopped while pairing, or lost the fabric or its store, or too many pairings were waiting |
+
+The log says more of each, such as which check of its attestation failed,
+as `jadpo matter pair` does.
 
 ### Pairing a new device
 
@@ -12403,32 +12526,117 @@ A device out of its box isn't on any network yet. Jadpo reaches it over
 Bluetooth, from the code on its label, and hands it your network's
 credentials before it pairs, as a phone does. The connection says which:
 
-```jadpo fragment
-// app.jadpo
-home: {
-    driver: Driver.matter
-    fabric: config.home_fabric
-    domains: [lighting]
-    wifi: {
-        ssid: config.home_wifi_name
-        password: config.home_wifi_password
+```jadpo check project=matter-wifi file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+            wifi: {
+                ssid: config.home_wifi_name
+                password: config.home_wifi_password
+            }
+            thread: {
+                dataset: config.home_thread_dataset
+            }
+        }
     }
-    thread: {
-        dataset: config.home_thread_dataset
+    events: {
+        store: main
+    }
+}
+```
+
+```jadpo check project=matter-wifi file=config.jadpo
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+    /// The credentials of the Thread network new devices join.
+    home_thread_dataset: Matter.ThreadDataset
+    /// The name of the Wi-Fi network new devices join.
+    home_wifi_name: Text
+    /// Its password.
+    home_wifi_password: Text {
+        secret: true
+    }
+}
+```
+
+```jadpo check project=matter-wifi file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+/// A lamp, and the part of a Matter device that switches it.
+entity Lamp {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+
+    policy: {
+        read: [Access.authenticated]
+        update: [Access.authenticated]
     }
 }
 ```
 
 - **`wifi:`** gives the network's name, a `Text` setting, and its
-  password, a `secret: true` setting, for a device that joins Wi-Fi.
-- **`thread:`**'s `dataset:` reads a `Matter.ThreadDataset` setting, the
-  credentials of the Thread network a device joins
-  ([Thread networks](#thread-networks)). It is always secret.
+  password, a `secret: true` setting, for a device that joins Wi-Fi. Make
+  the name secret too if you'd rather it weren't seen.
+- **`thread:`**, beside it, takes a `dataset:` that reads a
+  `Matter.ThreadDataset` setting, the credentials of the Thread network a
+  device joins ([Thread networks](#thread-networks)). It is always secret.
+
+Give either or both: each device is given the one it joins. Both keys of
+`wifi:` are required, and `dataset:` in `thread:`, and each reads a
+setting, so none is in your code (`connection.key_missing`,
+`connection.value_invalid`). A name longer than 32 bytes, a password that
+isn't 8 to 64, or a dataset that isn't one stops the app as it starts,
+naming the setting and never its value.
 
 A device whose network the connection has no credentials for fails
-`no_network`. Bluetooth pairing needs Linux, through BlueZ: macOS keeps
-Matter's Bluetooth service for its own apps, so on a Mac a new device is
-set up in another app first, then shared.
+`no_network`, before it is given a certificate. One on Ethernet needs
+none.
+
+`jadpo matter pair` says how it found the device:
+
+```text
+$ jadpo matter pair --label "Desk lamp"
+jadpo matter pair · home · fabric 5A3C9E01D2F4B687
+✓ Pairing code  hidden
+✓ Found the device over Bluetooth, discriminator 15 (short)
+✓ Verified its attestation
+✓ Issued its certificate, node 0x0000000000000007
+✓ Gave it the Wi-Fi network
+✓ Read its 1 endpoint, dimmable_light
+
+✓ paired  Desk lamp · 4c1e77a0 · Example Lighting A19 in 31.2 s
+→ jadpo matter devices show 4c1e77a0  shows its endpoints and clusters
+```
+
+A Thread device's screen says `Gave it the Thread network`. One that
+joined, but that this machine has no route to, fails `timed_out`, naming
+what the machine needs ([Through a border router on your
+network](#through-a-border-router-on-your-network)).
+
+The machine running the app needs Bluetooth, within a few metres of the
+device:
+
+- **On Linux**, through BlueZ, the system's Bluetooth service. Some
+  systems let only the `bluetooth` group use it, so the user running the
+  app must be in it there, and a container needs the host's
+  `/run/dbus/system_bus_socket`. With `wifi:` or `thread:`, Jadpo turns on
+  an adapter that is off.
+- **On a Mac**, macOS keeps Matter's Bluetooth service for its own apps
+  unless Apple's "Bluetooth Central Matter Client Developer Mode" profile
+  is installed, which Apple offers to developers and which expires. The
+  terminal must be allowed Bluetooth too, in System Settings under Privacy
+  & Security. Without the profile, add the device to Apple Home and share
+  it from there.
+
+When Bluetooth can't be searched the network still is, and a pairing that
+finds nothing says why in the log and in `jadpo matter pair`.
 
 ### Removing a device
 
@@ -12448,12 +12656,26 @@ refused (`matter.remove_unreachable`, or the call's `unreachable`) unless
 you say to forget it: `--forget`, or `forget: true`. Jadpo then deletes
 its record all the same, as `forgotten`, and says that the device still
 holds your fabric until it is reset. A device's node id is never given to
-another, so a record holding an old endpoint can't reach a new device.
+another, even once the store is restored from an older copy, so a record
+holding an old endpoint can't reach a new device.
+
+A removal whose server or caller stops before the device answers is taken
+up within a few minutes by the server holding the fabric: it is finished
+when the device answers, and otherwise the device is back on the list, to
+remove again.
 
 A device can leave by itself, when it is reset or someone removes your app
-from it in another app. Jadpo notices when the device next answers that it
-no longer holds your fabric, deletes its record and emits
-`Matter.DeviceRemoved` with `reason: Matter.RemovalReason.left`.
+from it in another app. Jadpo deletes its record, and emits
+`Matter.DeviceRemoved` with `reason: Matter.RemovalReason.left`, when the
+device says so over a session your fabric's keys opened: as it leaves, or
+as it answers that it no longer holds your fabric.
+
+A device reset where Jadpo can't hear it, as while the server is stopped,
+can't open such a session afterwards. All it can do is say, unsigned, that
+it doesn't know your fabric, which anything on the network could say in
+its place. So that never removes a device: it counts as unreachable, a
+call to it fails `unreachable`, and `jadpo matter devices` says that it
+says it no longer holds your fabric. Remove it with `--forget`.
 
 ### Attestation
 
@@ -12500,15 +12722,60 @@ minutes and prints a pairing code, so another app can control it too:
 the same multi-admin pairing another app gives Jadpo. A device's access
 list holds an entry for each fabric, and Jadpo writes only its own, so
 sharing a device, or pairing one another app shares, never changes what
-another app may do.
+another app may do. Removing it from either app leaves it in the other.
+
+```text
+$ jadpo matter share 4c1e77a0
+  code     1398-710-2657
+  qr code  MT:-24J0C0R15MZ5T5I300
+  window   15 minutes, or until an app pairs with the code
+
+✓ shared  Desk lamp · 4c1e77a0
+
+→ jadpo matter share 4c1e77a0  makes a new code if this one is lost
+```
+
+- **The code is a new one each time**, made at random for that window,
+  never the one on the device's label. It is shown once, to whoever ran
+  the command: Jadpo keeps it nowhere and logs only that the device was
+  shared. It works for one pairing, and the device closes the window by
+  itself when that ends or the time is up.
+- **Sharing a device again** while the window Jadpo opened is still open
+  replaces it. The earlier code stops working, which the command says, and
+  a pairing under way with it ends.
+- **A window something else opened**, another app or the device's own
+  button, is left open. The command says so and shows no code, since the
+  device takes one window at a time.
+- **A device that doesn't answer**, is being changed by another app or
+  refuses isn't shared (`matter.unavailable`). If its answer is lost, its
+  window may have opened with a code nobody has: it closes by itself, and
+  sharing it again replaces it.
+
+#### A new intermediate key
 
 `jadpo matter fabric rotate home_fabric --root-key <file>` gives the
 fabric a new intermediate key, signed by the root key, and Jadpo a new
-certificate, writing the setting again as `fabric new` does. Devices
-already paired keep working, since they trust the root.
+certificate and key, writing the setting again as `fabric new` does. Every
+device already paired keeps working, since it trusts the root, which stays.
 
-Sharing a device, `jadpo matter share`, and `fabric rotate` aren't built
-yet.
+No device is told anything, so none can be missed. A device accepts
+Jadpo's old certificate and its new one alike, whether or not it was
+switched on at the time. The setting is replaced whole or not at all, so a
+rotation that is refused or stops half-way leaves one that works, and you
+can run it again.
+
+A running app read its setting as it started, so it uses the new keys once
+it is started again. A deployable's servers can take the new setting one
+at a time, and an app put back on the old setting still reaches its
+devices.
+
+A rotation doesn't shut out someone who has the old setting. Matter gives
+a device no way to be told that an intermediate key is no longer good, so
+whoever holds one can command every device on that fabric for as long as
+the device trusts its root. If a fabric's setting leaks, take its devices
+off it and pair them with a new fabric: remove each with `jadpo matter
+remove`, delete the setting's line, make another with `jadpo matter fabric
+new`, and pair them again.
 
 ## Controlling Matter devices
 <!-- topic: controlling-matter-devices -->
@@ -12544,7 +12811,7 @@ provider's are ([Failures](#failures)):
 |---|---|---|
 | `unreachable` | `unavailable` | No session could be opened, or the device didn't answer, and the command surely did nothing or is safe to send again |
 | `unsupported` | `rejected` | The endpoint has no such cluster, command, attribute or feature. Jadpo checks its record of the device first, and sends nothing |
-| `refused` | `rejected` | The device refused it; its `internal` field `status`, a `Matter.Status`, says why, such as `constraint_error` for a setpoint past its limits |
+| `refused` | `rejected` | The device refused it; its `internal` field `status`, a `Matter.Status`, says why, such as `constraint_error` for a setpoint past its limits. Also a read the device answered with a value Matter doesn't allow |
 | `device_gone` | `not_found` | The device is no longer on the fabric |
 
 Beside them the runtime raises `rate_limited`, `timed_out` and
@@ -12565,13 +12832,19 @@ call with no key: the only changing call in its action
 (`step.unkeyed`), and one whose answer is lost is `outcome_unknown`,
 which parks a delivery for an operator rather than toggling twice
 ([Parked, never sent again blindly](16-built-in-services.md#parked-never-sent-again-blindly)).
-Reads change nothing, and are retried freely.
+So it is however the outcome was lost: the device's answer, the entry in
+the log it was to be written to, the worker that sent it, or a run cut off
+or started again after a concurrent change. Reads change nothing, and are
+retried freely.
 
 #### How long a call waits, and how often
 
 - **`timeout:`** is how long a call waits for the device, 5 seconds by
-  default and at most 30. Matter sends each message again until the device
+  default and at most 30, its wait behind the calls made before it
+  included. Matter sends each message again until the device
   acknowledges it, at the pace the device asks for, within that time. A
+  call that hasn't been sent when its time ends never is, and fails
+  `unreachable`, as does one made while 32 wait for the same device. A
   battery device that sleeps between reports may answer only when it
   wakes, so reading one can take the whole timeout.
 - **`rate_limit:`** caps the commands and writes each device takes from
@@ -12593,7 +12866,9 @@ Reads aren't kept, since they change nothing.
 
 - **Written before it is sent.** The entry is written as `sending`
   before the command goes out, and its outcome once it is answered, so a
-  command whose server stopped while it was out still has its entry.
+  command whose server stopped while it was out still has its entry. The
+  server holding the fabric ends such an entry as `outcome_unknown` within
+  two minutes, with its `Matter.CommandRecorded`.
 - **`audit: { retention: { after: config.matter_log_retention } }`** says
   how long entries are kept, a `Duration` setting; a year when you leave
   it out.
@@ -12612,9 +12887,18 @@ policy, as an update of that record: switching a lamp changes the lamp.
 So the caller needs the record's `update` grant, or the action's line
 under `actions:` names who may run it, as for an action's own writes
 ([Commands to a Matter device](09-policy.md#commands-to-a-matter-device)).
-A command to an endpoint read from `home.devices` needs the action's line,
-since the action touches none of your records, and one from a device's
-event runs in a subscriber, as the system.
+
+- **The gate follows the record the endpoint was read from.** Copying an
+  endpoint into another record lets whoever may update that one command
+  the device.
+- **An endpoint read from no record** has no grant to decide it: one from
+  `home.devices` or a device's event, one an action is given as a
+  parameter, or one out of a list. The action that sends the command
+  needs its own line under `actions:`, wherever it is called from.
+- **A subscriber, a schedule or a later run** sends as the system, so the
+  record's `update:`, or the action's line, names `Access.system`.
+- **The check comes first**, before the device is looked up, so a caller
+  who is refused learns nothing about the device.
 
 ### What devices report
 
@@ -12624,14 +12908,39 @@ subscribes to that cluster on every endpoint of every device that has it,
 and each change the device reports becomes the event, delivered to your
 subscribers from the outbox at least once, as every event is.
 
-```jadpo fragment
-// app.jadpo
-receiving: {
-    home: {
-        events: [Matter.DeviceAdded, Matter.DeviceRemoved, Matter.TemperatureMeasurement.Changed, Matter.Thermostat.Changed]
-        min_interval: 10s
-        max_interval: 5m
+`app.jadpo`:
+
+```jadpo check project=matter-readings file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+        }
     }
+    events: {
+        store: main
+    }
+    receiving: {
+        home: {
+            events: [
+                Matter.TemperatureMeasurement.Changed,
+                Matter.ElectricalPowerMeasurement.Changed
+            ]
+            min_interval: 10s
+            max_interval: 5m
+        }
+    }
+}
+```
+
+```jadpo check project=matter-readings file=config.jadpo hidden
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
 }
 ```
 
@@ -12647,13 +12956,24 @@ Each cluster's event, `Matter.<Cluster>.Changed`, holds:
 - **Only changes.** Jadpo keeps each endpoint's last state, and the event
   with it, in one transaction. A report that changes nothing, such as the
   one a device sends again when its subscription is renewed, emits no
-  event.
+  event. What a device first reports, once it is paired or once
+  `receiving:` lists the cluster, is a change from nothing: its event
+  names every attribute the device has in `changed`.
+- **Only what Matter allows.** A value the specification doesn't allow,
+  such as a level past its range, is left out and logged, and the
+  attribute stays as it was. So is a report from an endpoint or a cluster
+  that isn't in the device's record.
 - **`min_interval:` and `max_interval:`** ask how often a device reports:
   no sooner than the first after its last report, and at least once by
   the second, a report that only says it is there. They are 1 second and 1
-  minute when you leave them out, and each is a duration written out, at
-  most an hour. A device may choose a longer maximum, as a battery sensor
-  does, and Jadpo follows what it chose.
+  minute when you leave them out, and a minimum longer than that minute
+  makes the maximum as long. Each is a duration written out, at most an
+  hour, `max_interval:` no shorter than `min_interval:`
+  ([`receiving.invalid`](../errors/receiving.invalid.md)). A device may
+  choose a longer maximum, as a battery sensor does, and Jadpo follows
+  what it chose, up to an hour. A device that reports sooner than the
+  minimum is held to it: its reports until then become one event, with the
+  latest value of each attribute.
 - **No order** is promised between events, as for every delivery, so a
   subscriber that keeps a reading ignores one whose `received_at` is older
   than the one it has.
@@ -12664,7 +12984,7 @@ The device events need no cluster:
 |---|---|---|
 | `Matter.DeviceAdded` | `device: Matter.Device`, `pairing: Matter.PairingId?` | A device joined the fabric; `pairing` is the id your action's pairing gave, and `none` for one `jadpo matter pair` paired |
 | `Matter.PairingFailed` | `pairing: Matter.PairingId`, `reason: Matter.PairingRefusal` | A pairing your action started didn't finish |
-| `Matter.DeviceChanged` | `device: Matter.Device` | A device's endpoints, label or software changed, as after an update |
+| `Matter.DeviceChanged` | `device: Matter.Device` | A device's endpoints, names or software changed, as after an update |
 | `Matter.DeviceRemoved` | `device_id: Matter.DeviceId`, `reason: Matter.RemovalReason` | A device left the fabric ([Removing a device](#removing-a-device)) |
 | `Matter.ReachabilityChanged` | `device_id: Matter.DeviceId`, `reachable: Bool` | A device stopped answering, or answered again |
 
@@ -12679,8 +12999,28 @@ a record. Here each temperature a sensor reports is kept as a
 [time-series entity](05-data.md#time-series-entities-on-timescaledb)'s
 reading, a `Temperature`:
 
-```jadpo fragment
-// domains/climate/actions/keep_reading.jadpo
+```jadpo check project=matter-readings file=domains/climate/entities/reading.jadpo hidden
+/// A temperature a sensor reported.
+entity Reading {
+    id: Uuid
+    endpoint: Matter.Endpoint
+    taken_at: Instant
+    temperature: Temperature
+    policy: {
+        create: [Access.system]
+        read: [Access.authenticated]
+    }
+
+    time_series: {
+        time: taken_at
+        partition: 7d
+    }
+}
+```
+
+`domains/climate/actions/keep_reading.jadpo`:
+
+```jadpo check project=matter-readings file=domains/climate/actions/keep_reading.jadpo
 use climate/entities { Reading }
 
 /// Keeps a temperature a sensor reported.
@@ -12700,21 +13040,38 @@ action keep_reading(report: Matter.TemperatureMeasurement.Changed) -> Unit {
 }
 ```
 
+`domains/climate/subscribers/keep_readings.jadpo`:
+
+```jadpo check project=matter-readings file=domains/climate/subscribers/keep_readings.jadpo
+use climate/actions { keep_reading }
+
+/// Keeps each temperature the sensors report.
+subscriber keep_readings {
+    on: Matter.TemperatureMeasurement.Changed
+    run: keep_reading(event)
+}
+```
+
 A metering plug's draw is a `Power`, kept the same way, for a chart of
 what a heater uses:
 
-```jadpo fragment
-// domains/energy/entities/power_reading.jadpo
-use energy/entities { Socket }
+`domains/energy/entities/power_reading.jadpo`:
+
+```jadpo check project=matter-readings file=domains/energy/entities/power_reading.jadpo
+use energy/entities { PlugSocket }
 
 /// What a socket was drawing when its plug reported.
 entity PowerReading {
     id: Uuid
-    socket_id: Socket.id {
+    socket_id: PlugSocket.id {
         on_delete: OnDelete.cascade
     }
     taken_at: Instant
     power: Power
+    policy: {
+        create: [Access.system]
+        read: [Access.authenticated]
+    }
 
     time_series: {
         time: taken_at
@@ -12723,12 +13080,70 @@ entity PowerReading {
 }
 ```
 
+```jadpo check project=matter-readings file=domains/energy/entities/plug_socket.jadpo hidden migrate=initial
+/// A plug socket, and the part of a Matter device that measures it.
+entity PlugSocket {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+
+    policy: {
+        read: [Access.authenticated, Access.system]
+    }
+}
+```
+
+```jadpo check project=matter-readings file=domains/energy/queries/socket_by_endpoint.jadpo hidden
+use energy/entities { PlugSocket }
+
+/// The socket a device's endpoint measures, if there is one.
+query socket_by_endpoint(endpoint: Matter.Endpoint) -> PlugSocket? {
+    from: PlugSocket
+    where: PlugSocket.endpoint == endpoint
+}
+```
+
+```jadpo check project=matter-readings file=domains/energy/actions/keep_power.jadpo hidden
+use energy/entities { PowerReading }
+use energy/queries { socket_by_endpoint }
+
+/// Keeps what a socket was drawing when its plug reported.
+action keep_power(report: Matter.ElectricalPowerMeasurement.Changed) -> Unit {
+    match report.state.active_power {
+        some(power) -> {
+            match socket_by_endpoint(report.endpoint) {
+                some(socket) -> {
+                    PowerReading.create {
+                        set: {
+                            socket_id: socket.id
+                            taken_at: report.received_at
+                            power: power
+                        }
+                    }
+                }
+                none -> {}
+            }
+        }
+        none -> {}
+    }
+}
+```
+
+```jadpo check project=matter-readings file=domains/energy/subscribers/keep_power_readings.jadpo hidden
+use energy/actions { keep_power }
+
+/// Keeps what each socket draws as its plug reports it.
+subscriber keep_power_readings {
+    on: Matter.ElectricalPowerMeasurement.Changed
+    run: keep_power(event)
+}
+```
+
 Its subscriber's action reads `report.state.active_power`, a `Power?`,
 from each `Matter.ElectricalPowerMeasurement.Changed`, and a plug's
 energy arrives the same way from `Matter.ElectricalEnergyMeasurement`, as
 an `Energy`.
-
-Reports, and the events they emit, aren't built yet.
 
 ## Thread networks
 <!-- topic: thread-networks -->
@@ -12761,13 +13176,28 @@ get it:
 
 - **Paste it.** Many apps and border routers show the active dataset as
   hexadecimal text. `jadpo config set home_thread_dataset` asks for it at a
-  hidden prompt.
+  hidden prompt, and keeps it exactly as it was pasted.
 - **Fetch it from the border router.** A border router that shares its
   dataset shows a one-time code for a few minutes, when you ask for it in
   its own app. `jadpo thread dataset fetch home_thread_dataset` finds the
   border router on your network, asks for the code at a hidden prompt,
   reads the dataset over the secure session the code opens, and writes
-  the setting.
+  the setting. It tries the code once, since a border router stops taking
+  a code after a few wrong ones. When the code is refused, or anything
+  else goes wrong, nothing is written. A setting that has a value is left
+  alone.
+
+A dataset is checked when it is set and again as the app starts: at most
+254 bytes, written as hexadecimal digits and nothing else, each part whole
+and there once, with the network's key, channel, PAN ID, extended PAN ID,
+name, mesh-local prefix and timestamp. What is wrong is named by its part,
+never by its value. A part Jadpo doesn't know is kept, and given to a
+device with the rest. A **pending** dataset, one the network hasn't
+changed to yet, is refused: paste the active one.
+
+The dataset is the network's as it was when it was copied. After its key
+or channel changes, set it again, or new devices can't join; those already
+on the network follow the change by themselves.
 
 ### Through a radio of Jadpo's own
 
@@ -12775,48 +13205,118 @@ A USB radio, a dongle, gives Jadpo a Thread radio of its own, so it is a
 router on a Thread network rather than reaching one through another
 device:
 
-```jadpo fragment
-// app.jadpo
-home: {
-    driver: Driver.matter
-    fabric: config.home_fabric
-    domains: [lighting]
-    thread: {
-        radio: config.thread_radio
-        dataset: config.home_thread_dataset
+```jadpo check project=matter-radio file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+            thread: {
+                radio: config.thread_radio
+                dataset: config.home_thread_dataset
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+}
+```
+
+```jadpo check project=matter-radio file=config.jadpo
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+    /// The credentials of the Thread network the radio is on.
+    home_thread_dataset: Matter.ThreadDataset
+    /// The radio's serial device.
+    thread_radio: FilePath
+}
+```
+
+```jadpo check project=matter-radio file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+/// A lamp, and the part of a Matter device that switches it.
+entity Lamp {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+
+    policy: {
+        read: [Access.authenticated]
+        update: [Access.authenticated]
     }
 }
 ```
 
 - **`radio:`** reads a `FilePath` setting naming the dongle's serial
-  device. Use the name that stays put, `/dev/serial/by-id/...` on Linux,
-  rather than `/dev/ttyACM0`, which can change when it is plugged in
-  again. The app's user needs to read and write it, through the `dialout`
-  group on most Linux systems.
+  device. Use the name that stays put, `/dev/serial/by-id/...` on Linux
+  and `/dev/cu.usbmodem...` on a Mac, rather than `/dev/ttyACM0`, which
+  can change when it is plugged in again. The app's user needs to read and
+  write it, through the `dialout` group on most Linux systems. A radio
+  needs the network it is on, so `radio:` without `dataset:` is
+  `connection.key_missing`.
 - **`dataset:`** names the network the radio is on. With the dataset of
   the network your border routers run, Jadpo joins it as another router,
   and reaches its devices both through its radio and through them. With a
   dataset of its own, made by `jadpo config set home_thread_dataset
   --generate`, Jadpo forms a new network, which only Jadpo reaches unless
-  it is also a border router.
-- **One radio is one network.**
+  it is also a border router. A generated dataset has a random network
+  key, ids, mesh-local prefix and commissioner key, a name of `jadpo-` and
+  its PAN ID, and channel 15, 20 or 25, those between the channels most
+  Wi-Fi uses.
+- **One radio is one network,** and one program's: Jadpo holds the serial
+  device while it uses it, so a second program is refused.
+
+The server that holds the fabric runs the radio, and stops it when it
+stops. The log says when Jadpo is on the network and as what
+(`matter.radio_joined`, with the radio's firmware and Jadpo's role: a
+`child` at first, then a `router`, or the `leader` that keeps the list of
+routers), and when the radio is refused or lost (`matter.radio_refused`,
+`matter.radio_lost`), and why. Neither stops the app: devices it reaches
+over IP still answer, and Jadpo looks for the radio again, after a second
+at first and at most every 30, and at once when it is plugged in. A radio
+that resets or is plugged in again rejoins as the same router within a
+minute, with no restart. What the network has told Jadpo is kept only
+in memory, so a restarted app joins it again, from the dataset, as a new
+one.
 
 A Thread device out of its box pairs onto Jadpo's own network over
 Bluetooth, as above, given that network's dataset. Jadpo then finds it
 through the radio, and its address on the network, which the device
-registers with Jadpo itself.
+registers with Jadpo itself. Its messages go by the radio alone, so the
+server needs no network interface for it.
+
+A network has one place its devices register. On a network of its own that
+is Jadpo. On one a hub's border router runs already, devices register
+there, and Jadpo leaves them to: it finds them as the hub publishes them,
+over IP, as [through a border
+router](#through-a-border-router-on-your-network). Jadpo takes the place
+within seconds of the network having no other. A restarted app hears from
+the network's devices once they register afresh, which takes some tens of
+seconds, and after a crash can take a few minutes where the network has
+other routers.
 
 #### Radios Jadpo works with
 
 A radio running OpenThread's radio co-processor firmware, which speaks
 Spinel over USB serial: Nordic's nRF52840 dongle, sticks built on
 Silicon Labs' EFR32MG21 or MG24, and Espressif's ESP32-H2 or ESP32-C6,
-each flashed with that firmware. Jadpo checks the firmware's protocol
-version when the radio opens, and refuses a radio on another firmware,
-such as Zigbee's or a multiprotocol one, or on a version it doesn't
-speak, naming what it found. `jadpo thread` shows the radio, its
-firmware, the network, its channel, Jadpo's role on it and the devices it
-reaches.
+each flashed with that firmware, at 460,800 baud or 115,200. As the app
+starts, Jadpo checks that the serial device is there, that the app's user
+can read and write it and that no other program has it, then asks the
+radio for its firmware and protocol version. It refuses a radio on another
+firmware, such as Zigbee's or a multiprotocol one, or on a version it
+doesn't speak, naming what it found, and asks such a radio nothing more
+until it is unplugged. Each refusal says what to do about it. A server
+that waits as a standby checks its own device without opening it, and logs
+what is wrong with it before it has to take over. `jadpo thread` shows the
+radio, its firmware, the network, its channel, Jadpo's role on it and how
+many devices it reaches ([`jadpo thread`](14-tooling.md#jadpo-thread)).
 
 ### Jadpo as a border router
 
@@ -12825,11 +13325,66 @@ own network, so phones, other controllers and the rest of your network
 reach its devices:
 
 - it announces a route to the Thread network on your network, and an
-  address range for it when no other border router has given one;
+  address range for your network when no router there gives it one;
 - it publishes each Thread device on your network's mDNS, as the devices
   register themselves;
 - it forwards packets between the two, and translates a Thread device's
   IPv6 to IPv4 for an address with no IPv6.
+
+It goes beside the radio whose network it is:
+
+```jadpo check project=matter-border-router file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+            thread: {
+                radio: config.thread_radio
+                dataset: config.home_thread_dataset
+                border_router: true
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+}
+```
+
+```jadpo check project=matter-border-router file=config.jadpo hidden
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+    /// The credentials of the Thread network the radio is on.
+    home_thread_dataset: Matter.ThreadDataset
+    /// The radio's serial device.
+    thread_radio: FilePath
+}
+```
+
+```jadpo check project=matter-border-router file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+/// A lamp, and the part of a Matter device that switches it.
+entity Lamp {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+
+    policy: {
+        read: [Access.authenticated]
+        update: [Access.authenticated]
+    }
+}
+```
+
+It is written out as `true` or `false`, never read from a setting, and
+without `radio:` it is `connection.key_missing`: Jadpo is the border
+router of the network it is on itself.
 
 A border router changes how your network routes, so adding
 `border_router: true` needs an acceptance, `home:
@@ -12837,11 +13392,100 @@ NetworkChange.border_router`, and the network report lists it.
 
 It needs Linux and two of its permissions, `CAP_NET_ADMIN` and
 `CAP_NET_RAW`, which the deployable is given by its service manager, such
-as systemd's `AmbientCapabilities=`, and a TUN device. The deployable
-checks them as it starts, and stops naming any it lacks; `jadpo build`
-lists them on the deployable's line. Beside other border routers on the
-same Thread network, as when Jadpo's radio joined the network your hubs
-run, each announces its routes and Thread chooses among them.
+as systemd's `AmbientCapabilities=`, and a TUN device, `/dev/net/tun`.
+`jadpo build` lists them on the deployable's `needs` line. A native
+deployable runs on the system it is built on, so a build on a Mac or on
+Windows is refused (`deployable.target_unsupported`). All this is of the
+one deployable that reaches the connection ([Where it
+runs](#where-it-runs-2)), which runs the radio: the app's others need
+nothing, and with none that reaches it Jadpo is no border router.
+
+The deployable checks them as it starts, and stops naming each one it
+lacks and how to give it:
+
+| Lacking | Under systemd | In a container |
+|---|---|---|
+| `CAP_NET_ADMIN` or `CAP_NET_RAW` | `AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW` | `--cap-add NET_ADMIN --cap-add NET_RAW`, its user root |
+| A TUN device | `modprobe tun` | `--device /dev/net/tun` |
+| Leave to open it | `DeviceAllow=/dev/net/tun rw` | `--device /dev/net/tun` |
+| A netlink socket, in a unit that restricts them | `AF_NETLINK` in `RestrictAddressFamilies=` | Not restricted |
+| IPv6, which Thread runs on | `sysctl net.ipv6.conf.default.disable_ipv6=0` | `--network host` |
+
+Then it brings up a network interface of its own, `jadpo0` or the next
+number free, and logs its name (`matter.border_router_opened`). The
+interface lasts as long as the process: Linux removes it, with its
+addresses and routes, when the app stops, and as surely when it crashes or
+is killed. `jadpo dev`, which runs as you, is never a border router: it
+uses the radio, brings up no interface and needs none of this.
+
+#### What it announces on your network
+
+Once the radio is on its network, Jadpo gives the Thread network an address
+range and announces two things on yours, as routers do (IPv6 router
+advertisements):
+
+- **A route** to the Thread network's range, of low preference: a machine
+  that hears of the same range from another border router uses that one
+  first.
+- **An address range** for your own network, only when no router there gives
+  it one, since a machine with no such address can't be answered. When a
+  router starts to give one, Jadpo takes its own back. Of two border
+  routers that each gave one, the lower stays, so every border router
+  settles on the same.
+
+It never announces itself as a way to the internet, so no machine sends its
+other traffic to Jadpo. If your router has IPv6 turned off, the machines on
+your network get addresses in Jadpo's range (`fd…`, which are private to
+your home) and use them to reach Thread devices and each other. They reach
+the internet over IPv4 as before. A hub that is a border router does the
+same.
+
+Everything announced lasts 30 minutes and is announced again every three.
+When the app stops, Jadpo takes it back at once: the route goes, and
+machines stop using the range for anything new. When it crashes or is
+killed, it runs out by itself within 30 minutes. A radio that is lost
+changes nothing for a minute, so one plugged in again isn't noticed.
+
+Both ranges are worked out from the Thread network's extended PAN ID, so
+they are the same after each restart, and nothing keeps them. That ID is no
+secret: every border router publishes it.
+
+**Which network.** The one on the interface that `interface:` names. With
+none named it is the only network the machine is on, or of several the one
+its default route goes by, leaving out those that container engines and
+VPNs make. With several and no default route Jadpo announces nothing, and
+says to name one. It stays on that network while it is there. When it goes
+down, Jadpo waits ten seconds for it before it takes another, and when the
+machine's address there changes, it announces again from the new one.
+
+**What the machine needs.** Jadpo changes no setting of the machine's. It
+listens for what other routers announce by itself, whatever `accept_ra` is.
+Where your router gives the address range, the machine needs an address in
+it to answer others. Linux takes one with `accept_ra` at 1, or at 2 when the
+machine forwards packets, as some container engines have it do. In a range
+of Jadpo's own, Jadpo gives it one. Other Linux machines take the route when
+they are set to, as [above](#through-a-border-router-on-your-network).
+
+When another program on the machine, such as `radvd`, already makes it your
+network's router, Jadpo announces nothing, since what it says would undo
+what that program says. `jadpo thread` and the log then say to have that
+program announce the route.
+
+Beside other border routers on the same Thread network, as when Jadpo's
+radio joined the network your hubs run, the network has one address range.
+Where a hub gives it, Jadpo leaves both the range and the route to the hub.
+Jadpo on two machines gives one Thread network the same range, and each
+announces a route to it.
+
+The log says what is announced and where
+(`matter.border_router_announced`, with its `interface`, `route` and
+`range`), and why it is nothing (`matter.border_router_unannounced`).
+`jadpo thread` shows the same.
+
+A service manager gives a server that isn't root its permissions in a way
+that every program it starts has them too. Jadpo stops that as it starts,
+before anything else, so none of them can change your network. A server that is root in a container has its permissions by
+being root, and so do the programs it starts there.
 
 ### Both at once
 
@@ -12850,15 +13494,29 @@ device on its own network, and over IP through a border router for the
 rest. A device it finds both ways is reached through its radio, and over
 IP when the radio can't reach it.
 
+When the radio is lost, as when it is unplugged, the devices also found
+over IP answer there from the next command on, and their reports follow
+soon after. They go back to the radio once it has lasted 15 seconds,
+or longer each time it is lost again within ten minutes, up to 15 minutes.
+A command that was under way isn't sent again the other way: like any
+whose answer is lost, it may have been done.
+
 ### Where Thread runs
 
 A radio of Jadpo's own works on Linux and macOS. The border router needs
 Linux. In a container the radio's serial device is passed in, and the
 border router needs the host's network.
 
-Thread isn't built yet: `thread:` is `toolchain.not_built_yet`. Until
-then Thread devices are reached through a border router on your network,
-once the Matter controller is built.
+OpenThread, the Thread stack Jadpo runs on the radio, is built into a
+deployable only when its connection names a radio, and building it needs
+more than Rust ([What it compiles
+with](14-tooling.md#what-it-compiles-with)). A released `jadpo` for Linux
+or macOS has it, for `jadpo dev`.
+
+As a border router Jadpo so far announces the Thread network, and answers
+at one address of its own there. It passes nothing on yet: publishing the
+Thread devices, forwarding and NAT64 aren't built, so another machine
+doesn't reach the devices themselves through it.
 
 ## How the Matter controller works
 <!-- topic: how-the-matter-controller-works -->
@@ -12870,10 +13528,15 @@ held. A reader adding a device doesn't need it.
 ### Pairing, step by step
 
 1. **Finding the device.** Jadpo browses `_matterc._udp` on mDNS for a
-   device advertising the code's discriminator, and, for a new device with
-   `wifi:` or `thread:`, scans Bluetooth for it at the same time.
+   device advertising the code's discriminator, and scans Bluetooth for it
+   at the same time: with `wifi:` or `thread:`, and without them on Linux
+   when an adapter is on, so that a device needing a network fails
+   `no_network`. Devices on the network are tried first, one device at a
+   time, and up to 16 with that discriminator.
 2. **Opening a session.** The code's passcode opens a PASE session, the
-   password-based one Matter uses only for pairing.
+   password-based one Matter uses only for pairing. The device says how
+   many rounds of key derivation the passcode takes, which Jadpo does only
+   from 1,000 to 100,000, the range Matter allows.
 3. **Arming the fail-safe.** Jadpo asks the device to undo everything the
    pairing does unless it finishes within 60 seconds.
 4. **Attestation.** Jadpo reads the device's certificate chain and its
@@ -12883,23 +13546,32 @@ held. A reader adding a device doesn't need it.
    ([Attestation](#attestation), [The trust store](#the-trust-store)).
 5. **Its certificate.** The device makes a key pair and sends a request
    for a certificate; Jadpo checks the request, issues the certificate
-   with the intermediate key, the next node id and no end date, since
-   many devices have no clock, and the device installs it beside the
-   fabric's root certificate and group key.
+   with the intermediate key, a node id and no end date, since many
+   devices have no clock, and the device installs it beside the fabric's
+   root certificate and group key. The node id is the one after the last
+   given, or the time in milliseconds since 1970 when that is more, so
+   none is given twice even once the store is restored from an older copy.
 6. **Its access list.** Jadpo writes its own fabric's entry, administer
    for Jadpo's node and nothing else. Entries are kept by fabric, so no
    other app's entry is read or changed.
-7. **Its network.** A device out of its box is given the Wi-Fi or Thread
-   credentials over the PASE session, and joins.
-8. **Its endpoints.** Over the PASE session still, Jadpo reads the
+7. **Its endpoints.** Over the PASE session still, Jadpo reads the
    device's basic information, its vendor, product, serial number and
    software version, and each endpoint's device types, clusters and
    features, and checks the record they make against `Matter.Device`.
+8. **Its network.** A device found over Bluetooth is given the credentials
+   of the network it needs, Wi-Fi's or Thread's, over the PASE session,
+   and joins. The fail-safe is armed again for as long as the device says
+   joining takes, from 20 seconds to 60, and the 60 every pairing has. Many
+   devices drop Bluetooth as they join, so this is the last thing asked
+   over it, and an answer lost there ends nothing: the next step says
+   whether it joined.
 9. **Its operational session.** Jadpo finds the device as
-   `<compressed fabric id>-<node id>` under `_matter._tcp`, opens a CASE
+   `<compressed fabric id>-<node id>` under `_matter._tcp`, on mDNS or
+   among the devices registered on its own Thread network, opens a CASE
    session with the device's new certificate, and sends
-   `CommissioningComplete`, which ends the fail-safe. It then sets the
-   connection's `label:` as your fabric's label on the device.
+   `CommissioningComplete`, which ends the fail-safe. A device that has
+   just joined is looked for until its fail-safe is about to pass. It then
+   sets the connection's `label:` as your fabric's label on the device.
 10. **Its record.** Jadpo commits the device's record and certificate and
     deletes the pairing's own record in one transaction, with
     `Matter.DeviceAdded`.
@@ -12920,7 +13592,7 @@ In the store `events: { store: }` names, beside the outbox:
 
 | Table | Holds |
 |---|---|
-| `jadpo_matter_devices` | Each device's record, its certificate and its state, `pairing`, `paired` or `removing` |
+| `jadpo_matter_devices` | Each device's record, its certificate, its state, `pairing`, `paired` or `removing`, and whether it is reachable |
 | `jadpo_matter_state` | Each subscribed endpoint's last state, by cluster, with the device's data version |
 | `jadpo_matter_log` | The command log |
 | `jadpo_matter_pairings` | Each pairing under way, never its code |
@@ -12928,7 +13600,10 @@ In the store `events: { store: }` names, beside the outbox:
 
 Each change to them is one transaction with the events it emits. A
 removal is written as `removing` before Jadpo tells the device, and
-deleted once the device answers, or forgotten.
+deleted once the device answers, or forgotten. One still `removing` two
+minutes later has lost whoever asked for it, so the server holding the
+fabric tells the device again, and puts it back as `paired` when it
+doesn't answer.
 
 ### Sessions and messages
 
@@ -12936,9 +13611,42 @@ deleted once the device answers, or forgotten.
   certificate and resumed after a short break without the full handshake.
   Jadpo follows a device's address by mDNS, so a device that moves to
   another address is found again.
-- **Messages** go over UDP, each sent again until the device acknowledges
-  it, at the intervals the device advertises, with a random spread.
-- **Commands to one device** go in the order the calls were made.
+- **A device on Jadpo's own Thread network** registers its address and
+  services with Jadpo (RFC 9665), signed with a key of its own, which holds
+  its names from then on: no other key can register them until a week or so
+  after it was last heard, unless room is short and the name has had nothing
+  registered the longest. While pairing, mDNS is given eight tenths of a
+  second to find a device first. An address is kept only while it is on
+  the Thread network and not on a network of one of the server's own
+  interfaces. A registration says only where to look: the session proves
+  who the device is, as over any network. Jadpo keeps at most 256 devices'
+  registrations, each of 32 services and 8 addresses on that network, for
+  the time asked, between 30 seconds and 27 hours.
+- **A device registered there and found by mDNS too** has its session
+  opened through the radio, and over IP as well when that fails or takes
+  more than a second and a half; the first to open is the one used. One
+  only IP reached is tried there first for a minute, doubling to an hour
+  each time it happens again. When a device changes its way, the new
+  session opens before the old one closes, its subscription is opened again
+  on the new one, and a request stays on the session it was sent on. While
+  Jadpo has a radio, a session that left a command without an answer isn't
+  used for the next, which opens another.
+- **Messages** go over UDP, the machine's own or, for a device on that
+  network, OpenThread's by the radio, each sent again until the device
+  acknowledges it, at the intervals the device advertises, with a random
+  spread.
+- **Commands to one device** go in the order the calls were made, and
+  those to at most 16 devices at once.
+- **One device holds up no other**, nor the app: each device's reports,
+  calls and removal run apart, and the subscribers of its events run in
+  tasks of their own.
+- **What a device may send is bounded.** An answer or a report is at most
+  1,024 messages and 65,536 values, its lists nested 16 deep, and a report
+  takes at most a minute. Of each cluster 256 attributes are kept, and of
+  each device 64 endpoints. An answer past them counts as lost, and a
+  report past them ends the subscription, which is opened again. Text a
+  device gives is kept without control characters or those that change the
+  direction of text.
 
 ### Subscriptions
 
@@ -12948,9 +13656,18 @@ deleted once the device answers, or forgotten.
   too.
 - **Its first report** holds the whole state, which Jadpo compares with
   what it kept.
+- **An event's id** in the outbox is made from the device, the endpoint,
+  the cluster and the version the device gives the cluster's data. Where
+  a device counts its versions afresh, so that the outbox holds the id
+  already, the change is kept under a new one.
 - **A subscription that lapses** is opened again, with a new session when
   the old one is gone. Until it is, the device counts as unreachable once
-  its `max_interval` has passed.
+  its `max_interval` has passed. A longest time without a report past an
+  hour, the most Matter lets a device choose, counts as an hour.
+- **Reachability** is kept with the device's record, so a server started
+  again says nothing of a device that still answers.
+- **Up to 64 devices** hold their sessions at once. Past that the session
+  idle longest is closed for another's, and opened again.
 
 ### The trust store
 
@@ -12975,8 +13692,9 @@ CSA's service. Before it is written, everything read is checked again:
 each authority signed itself, each certification key was signed by the
 CSA's certification authority, and each revocation list was signed by
 its maker's key, which chains to an authority the ledger approves. A list
-that can't be read or fails a check is named in the store with the
-reason, and the certificates it revoked before stay revoked. The release
+that can't be read, fails a check or was to be replaced by now is named in
+the store with the reason. A certificate revoked once stays revoked,
+whatever a later list leaves out. The release
 is refused while the store is more than 30 days old, so a release lets
 in neither a certificate revoked since nor too few new makers.
 
@@ -12998,8 +13716,8 @@ The checks run in order, and the first that fails refuses the device:
 5. **A test device**: refused `test_device` unless the connection says
    `test_devices: true`, once every check above has passed.
 
-Every other failure is `attestation`. The refusal names the check that
-failed, such as `the intermediate certificate has expired`.
+Every other failure is `attestation`. The log and `jadpo matter pair` name
+the check that failed, such as `the intermediate certificate has expired`.
 
 ## How queues are received
 <!-- topic: how-queues-are-received -->
@@ -13568,16 +14286,16 @@ package's name, as its types are.
 | The registry at jadpo.dev: publishing, installing by name, search, yanks, advisories and compatibility runs | Partly built: publishing from a tag, confirming a release with a passkey, automatic release, installing and updating by name with the log's proofs, search by words and by meaning, the written account and the review of each release's diff, yanks and takedowns, urgent releases and advisories, compatibility runs against each Jadpo release, reporting a tag that moves, organisations with several members, successors and reports. Built in `jadpo`, for the registry to use: a verifier image for each pre-release, what `jadpo fix` would change in the verifier's answer, `GET log/signed-head` checked against the keys it holds, and an app's contract run sending `POST decode-failures` the shape of an answer a package can't decode, when the app opts in with `report_decode_failures: true`. Not built yet: compatibility runs against Jadpo's pre-releases, telling a publisher what `jadpo fix` would change, signed heads from jadpo.dev and the key it signs with held in `jadpo`, and keeping and showing an app's reports from its contract runs. Accounts are open to a short list of people for now; anyone can search and install. |
 | The WebSocket driver | Built: `Driver.websocket` connections, natively, receiving each text frame as an event and publishing events as frames, a package's public events among them in the device's spelling, with `private_network:`, `authority:` and `tls: false`, a bearer or Basic credential and `protocol:`, `expires_after:`, one server holding each socket by an advisory lock, and reconnecting with pings and jittered waits ([The WebSocket driver](#the-websocket-driver)). |
 | The MQTT driver | Built: `Driver.mqtt` connections, natively, MQTT 5 with 3.1.1 as the fallback, receiving each topic filter's messages as events, a level as a field and a bare payload as one, and publishing events to topics built from their fields, a package's events among them in the device's spelling, with `qos:`, `retain:` and `expires_after:`, repeats told by packet identifier, a session the broker keeps for an hour, retained messages once for each subscription, one server holding each session, and reconnecting ([The MQTT driver](#the-mqtt-driver), [How the MQTT driver holds its session](#how-the-mqtt-driver-holds-its-session)). |
-| The Matter connection and its fabric | Built: `Driver.matter` connections, natively, with `fabric:`, `label:`, `interface:`, `test_devices:` and their checks, at most one an app (`connection.matter_repeated`); `Matter.Fabric` settings made by `jadpo matter fabric new`, their certificates one chain, the root key kept apart; the device store in the events store; one server holding the fabric by a lock, a standby not ready taking it over within ten seconds, on `jadpo dev` and a built native deployable alike; one deployable reaching the connection (`deployable.matter_shared`), a deployable's plan keeping it only when its routes, subscribers or schedules reach it, and the controller built only into a deployable whose plan keeps it, and a Workers deployable that reaches it refused (`deployable.target_unsupported`); the network report, `/health/ready`, the manifest's `one_server` and `jadpo dev`'s stand-in ([Matter devices](#matter-devices)). |
-| Pairing and removing a Matter device on the network | Partly built: `home.devices.pair`, `get`, `list` and `remove`, natively, and `jadpo matter pair`, `devices` and `remove`; pairing from a device's manual code or its QR code's text, a `Matter.SetupCode` never kept, logged or shown, one pairing at a time, each device's attestation checked as it pairs and kept as its `attestation`, Jadpo's own access-list entry, the fabric's label, its endpoints and basic information read into its `Matter.Device`; `Matter.DeviceAdded`, `Matter.PairingFailed` and `Matter.DeviceRemoved`; the `pairing` record and its clean-up once the fail-safe has passed, a pairing stopped by the server's stopping failed `interrupted`; removal with `forget:`, `left` for a device that no longer holds the fabric when told to forget it, node ids never reused; `type.matter_endpoint_made`; and the route check for a device behind a border router, naming the host's settings; against the test rig's virtual devices, a light, a plug, a metering plug, a thermostat, a radiator valve and a temperature and humidity sensor. Not built yet: `Matter.DeviceChanged`, and noticing a device that left by itself when it next answers, which come with its reports ([Pairing Matter devices](#pairing-matter-devices)). |
+| The Matter connection and its fabric | Built: `Driver.matter` connections, natively, with `fabric:`, `label:`, `interface:`, `test_devices:` and their checks, devices found on every eligible interface when `interface:` names none, at most one an app (`connection.matter_repeated`); `Matter.Fabric` settings made by `jadpo matter fabric new`, their certificates one chain, the root key kept apart; the device store in the events store; one server holding the fabric by a lock, a check of it unanswered counting as lost, a standby not ready taking it over within ten seconds, and a controller that stopped started again, on `jadpo dev` and a built native deployable alike; one deployable reaching the connection (`deployable.matter_shared`), a deployable's plan keeping it only when its routes, subscribers or schedules reach it, and the controller built only into a deployable whose plan keeps it, and a Workers deployable that reaches it refused (`deployable.target_unsupported`); the network report, `/health/ready`, the manifest's `one_server` and `jadpo dev`'s stand-in ([Matter devices](#matter-devices)). |
+| Pairing and removing a Matter device on the network | Built: `home.devices.pair`, `get`, `list` and `remove`, natively, and `jadpo matter pair`, `devices` and `remove`; pairing from a device's manual code or its QR code's text, a `Matter.SetupCode` never kept, logged or shown, one pairing at a time, each device's attestation checked as it pairs and kept as its `attestation`, Jadpo's own access-list entry, the fabric's label, its endpoints and basic information read into its `Matter.Device`; `Matter.DeviceAdded`, `Matter.PairingFailed` and `Matter.DeviceRemoved`; the `pairing` record and its clean-up once the fail-safe has passed, a pairing stopped by the server's stopping failed `interrupted`; removal with `forget:`, an interrupted one finished or put back, `left` only for a device that says so over an authenticated session, node ids never reused, even after a restore; `type.matter_endpoint_made`; and the route check for a device behind a border router, naming the host's settings; against the test rig's virtual devices, a light, a plug, a metering plug, a thermostat, a radiator valve and a temperature and humidity sensor ([Pairing Matter devices](#pairing-matter-devices)). |
 | Matter device attestation | Partly built: the controller's check of a device's certificate chain, its revocation, its signature of a fresh challenge and its product's certification against the trust store each release carries, run as each device pairs, each failure refused with its reason and the result kept as the device's `attestation`; the store's production half read from the CSA's ledger as a release step and its test half from the CSA's published test credentials, with the check that fails a release whose store is stale; test devices only with `test_devices: true`, and `PolicyChange.matter_test_devices` ([Attestation](#attestation), [The trust store](#the-trust-store)). Not built yet: a certified device's attestation checked against the production half with the device in hand. |
-| Pairing a new Matter device over Bluetooth | Not built yet: `wifi:`, finding a device out of its box over Bluetooth through BlueZ on Linux, and giving it the network's credentials before it pairs ([Pairing a new device](#pairing-a-new-device)). |
-| Sharing a Matter device, and a fabric's new intermediate key | Not built yet: `jadpo matter share`, opening a device's pairing window for another app, and `jadpo matter fabric rotate` ([Sharing a device, and its access](#sharing-a-device-and-its-access)). |
-| Matter commands, reads and writes | Built: each cluster's calls on the connection; the Matter failures; commands that set a value marked safe to repeat, and those that step one unkeyed; `timeout:` and `rate_limit:`; the command log, written before each command is sent, `audit:` and `Matter.CommandRecorded` ([Controlling Matter devices](#controlling-matter-devices)); `jadpo dev`'s development fabric and `jadpo matter simulate`, and a test's simulated fabric, `make.Matter.Device`, the connection's fake and `.requests` ([Matter in development and tests](#matter-in-development-and-tests)). |
-| Matter device reports | Not built yet: one subscription for each device covering the clusters `receiving:` lists, `min_interval:` and `max_interval:`, each change emitted as its cluster's `Changed` event against the state kept, and reachability with `Matter.ReachabilityChanged` ([What devices report](#what-devices-report)). |
-| Thread through a border router on the network | Not built yet: `thread: { dataset: }` and `Matter.ThreadDataset` settings, pasted, made with `--generate` or read from a border router by `jadpo thread dataset fetch`, and pairing a Thread device out of its box with them ([Through a border router on your network](#through-a-border-router-on-your-network)). |
-| A Thread radio of Jadpo's own | Not built yet: `thread: { radio: }`, OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset, devices registering their addresses with Jadpo, the firmware check, Matter devices reached through the radio, and each device reached through the radio or over IP, whichever finds it ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
-| Jadpo as a Thread border router | Not built yet: `border_router: true` and `NetworkChange.border_router`, on Linux; announcing routes to the Thread network, publishing its devices on mDNS, forwarding and NAT64; the permissions checked as the deployable starts ([Jadpo as a border router](#jadpo-as-a-border-router)). |
+| Pairing a new Matter device over Bluetooth | Partly built: `wifi:` and `thread:` and their checks; finding a device out of its box over Bluetooth, through BlueZ on Linux and CoreBluetooth on a Mac, at the same time as on the network; Matter's transport over Bluetooth; the Wi-Fi or Thread network given once the device is attested, and the device then found on it; `no_network` for one that needs a network the connection doesn't have; against the test rig's virtual device out of its box, over a stand-in for the radio and, on Linux, over the kernel's virtual Bluetooth controllers ([Pairing a new device](#pairing-a-new-device)). Not built yet: the same with a device in hand, on a Mac with Apple's profile. |
+| Sharing a Matter device, and a fabric's new intermediate key | Built: `jadpo matter share`, opening a device's pairing window for another app with a new code each time, replacing the window Jadpo opened before and leaving one another app opened; `jadpo matter fabric rotate`, signing a new intermediate key and Jadpo's own certificate with the root key and replacing the setting whole, every device answering the old setting and the new ([Sharing a device, and its access](#sharing-a-device-and-its-access)). |
+| Matter commands, reads and writes | Built: each cluster's calls on the connection; the Matter failures; commands that set a value marked safe to repeat, and those that step one unkeyed; a delivery parked whenever such a one's outcome is lost; `timeout:` and `rate_limit:`; the command log, written before each command is sent and ended for one whose sender is gone, `audit:` and `Matter.CommandRecorded` ([Controlling Matter devices](#controlling-matter-devices)); `jadpo dev`'s development fabric and `jadpo matter simulate`, and a test's simulated fabric, `make.Matter.Device`, the connection's fake and `.requests` ([Matter in development and tests](#matter-in-development-and-tests)). |
+| Matter device reports | Built: a Matter connection in `receiving:`, its events and its keys checked (`receiving.invalid`); one subscription for each device covering the clusters `receiving:` lists, its descriptor and its basic information, `min_interval:`, held to, `max_interval:` and the device's own choice; values the specification doesn't allow left out; each change emitted as its cluster's `Changed` event in the transaction that keeps the state, its id from the device's data version; a subscription opened again with a new session, after a wait that doubles to a minute; reachability with `Matter.ReachabilityChanged`, `Matter.DeviceChanged`, and `Matter.DeviceRemoved` for a device that left by itself; and a simulated device's reports on `jadpo dev` ([What devices report](#what-devices-report), [Subscriptions](#subscriptions)). |
+| Thread through a border router on the network | Built: `thread: { dataset: }` and `Matter.ThreadDataset` settings, pasted and checked, made with `--generate`, or read from a border router with `jadpo thread dataset fetch`, against OpenThread's own border router over a simulated radio; and a Thread device out of its box paired with them, against the test rig's virtual device ([Through a border router on your network](#through-a-border-router-on-your-network)). |
+| A Thread radio of Jadpo's own | Built: `thread: { radio: }`, on Linux and macOS: OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset as a router, the firmware check, a radio lost and found again, and `jadpo thread`; devices registering with Jadpo, a Thread device paired out of its box onto that network, and its commands and reports through the radio; and a device found both ways reached through the radio, and over IP while that can't; all against OpenThread's simulated radio ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
+| Jadpo as a Thread border router | Partly built: `border_router: true` and its checks, and `NetworkChange.border_router`; a build for another system than Linux refused, and the permissions listed by `jadpo build` and checked as the deployable starts, each one missing named with its fix; its network interface, gone when the process is; the Thread network's address range, a route to it announced on the home's network, and a range for that one when no router gives it one, settled with other border routers and taken back as the app stops; and `jadpo thread` and the log saying so ([Jadpo as a border router](#jadpo-as-a-border-router)). Not built yet: publishing the Thread network's devices on mDNS, forwarding and NAT64. |
 | Importers other than OpenAPI | Not built yet. |
 | Choosing a provider when deploying | Not built yet. |
 | Erasure at providers | Built: the package's and the connection's `erasure:` are read and checked, a connection that can't erase what it receives needs an `ErasureNotPossible` acceptance, and a generated subscriber calls each provider after the commit ([Erasure at providers](15-personal-data.md#erasure-at-providers)). |

@@ -68,3 +68,4 @@ Checking a change and putting it live.
 | [Approve a risky change](09-get-a-sign-off.md) | an acceptance for a change that could break someone, with a person's reason |
 | [Deploy to your own server](10-deploy-natively.md) | the app built into one program, running against a real database |
 | [Deploy to Cloudflare Workers](11-deploy-to-workers.md) | the app built as a Worker, reaching its database through Hyperdrive |
+| [Back up and restore](26-back-up-and-restore.md) | a backup of the database, restored into an empty one the app starts on, and what else to keep |

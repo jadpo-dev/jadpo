@@ -1,0 +1,7 @@
+use house/actions { note_part }
+
+/// Hears each temperature sensor.
+subscriber hear_temperatures {
+    on: Matter.TemperatureMeasurement.Changed
+    run: note_part(event.endpoint)
+}

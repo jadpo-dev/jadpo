@@ -128,6 +128,9 @@ pub use background::commands;
 pub use background::deliveries;
 pub use background::devices;
 pub use background::fabric;
+#[doc(hidden)]
+pub use background::fuzzing;
+pub(crate) use background::holding;
 pub use background::instance;
 pub use background::later;
 pub use background::lease;
@@ -222,7 +225,7 @@ pub use executor::{Executor, Stalled, YieldNow, block_on, yield_now};
 pub use failure::Failure;
 pub use fault::{BUG_REPORT_URL, Fault, FaultKind, LOGGED_FRAMES, RUNTIME_FRAME, cut_stack};
 pub use host::{
-    Database, Document, Event, HeldLock, Host, LocalFuture, MemoryHost, NoStore, Outbound,
+    Aside, Database, Document, Event, HeldLock, Host, LocalFuture, MemoryHost, NoStore, Outbound,
     PasskeyAnswer, PasskeyError, PasskeyParts, Passkeys, RELEASE_SAVEPOINT, ROLLBACK_TO_SAVEPOINT,
     Row, SAVEPOINT, SqlType, SqlValue, StoreError, TestAuthenticators, Transaction, boxed,
     public_address,
@@ -235,8 +238,8 @@ pub use limits::{
 };
 pub use migrate::{
     Backfills, Breaks, MIGRATIONS_TABLE, MigrateError, Migration, NoBackfills, Progress,
-    STEPS_TABLE, Standing, Unworked, has_extensions, migrate, migrate_reporting, migrate_with,
-    standing,
+    STEPS_TABLE, Standing, Unworked, has_extensions, mark_older_builds, migrate, migrate_reporting,
+    migrate_with, standing, starting,
 };
 pub use outcome::{
     Assertion, AssertionDetail, Got, Outcome, Part, emitted_actual, emitted_expected,

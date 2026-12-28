@@ -5,11 +5,13 @@
 //! them (the gate's quick profile); otherwise a machine with no server
 //! fails them, saying how to get one.
 
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use jadpo_host_native::{Postgres, Runtime, postgres};
 use jadpo_runtime::{
-    Database, MigrateError, Migration, SqlType, SqlValue, Standing, StoreError, migrate, standing,
+    Database, MigrateError, Migration, SqlType, SqlValue, Standing, StoreError, mark_older_builds,
+    migrate, standing, starting,
 };
 use jadpo_test::postgres::Server;
 
@@ -418,6 +420,112 @@ fn a_connection_keeps_no_session_state_between_transactions() {
     });
 }
 
+/// How many sessions of the store's database, but the one asking, are
+/// running a statement.
+async fn running(store: &Postgres) -> i64 {
+    count(
+        store,
+        "pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'active'",
+    )
+    .await
+}
+
+/// `work` dropped where it stands after a tenth of a second, as a request
+/// past its deadline is.
+async fn give_up_on(work: impl Future) {
+    let given_up = jadpo_drivers::within(&jadpo_host_native::NativeTransport, 100, work).await;
+    assert!(given_up.is_none(), "it ended before it was given up");
+}
+
+/// Waits until the server runs nothing but the question, failing after five
+/// seconds, long before what the tests leave running would end by itself.
+async fn stopped(store: &Postgres) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while running(store).await > 0 {
+        assert!(
+            std::time::Instant::now() < until,
+            "the server still runs a statement nobody waits for"
+        );
+        jadpo_drivers::Transport::sleep(&jadpo_host_native::NativeTransport, 20).await;
+    }
+}
+
+#[test]
+fn a_statement_given_up_on_stops_on_the_server() {
+    let Some((runtime, store)) = fresh("given_up") else {
+        return;
+    };
+    runtime.block_on(async {
+        // A transaction's first statement, one after it, and one alone.
+        give_up_on(async {
+            let mut transaction = store.begin().await.unwrap();
+            transaction.query("SELECT pg_sleep(60)", &[]).await
+        })
+        .await;
+        stopped(&store).await;
+        give_up_on(async {
+            let mut transaction = store.begin().await.unwrap();
+            transaction.query("SELECT 1", &[]).await.unwrap();
+            transaction.batch("SELECT pg_sleep(60)").await
+        })
+        .await;
+        stopped(&store).await;
+        give_up_on(store.query_once("SELECT pg_sleep(60)", &[])).await;
+        stopped(&store).await;
+    });
+}
+
+#[test]
+fn a_lock_waited_for_in_vain_is_waited_for_no_longer() {
+    let Some((runtime, store)) = fresh("lock_given_up") else {
+        return;
+    };
+    runtime.block_on(async {
+        run(&store, "CREATE TABLE held (id int4)").await;
+        let mut holder = store.begin().await.unwrap();
+        holder.batch("LOCK TABLE held").await.unwrap();
+        give_up_on(store.query_once("SELECT count(*) FROM held", &[])).await;
+        stopped(&store).await;
+        holder.commit().await.unwrap();
+        assert_eq!(count(&store, "held").await, 0);
+    });
+}
+
+#[test]
+fn statements_given_up_on_leave_room_for_others() {
+    let Some((runtime, store)) = fresh("room") else {
+        return;
+    };
+    // As many as a store opens at once.
+    let most = 10;
+    // Asks from a pool of its own, so it never waits for a place.
+    let watching = postgres(&server().create_database("room_watch").unwrap()).unwrap();
+    runtime.block_on(async {
+        let sleep = || async { store.query_once("SELECT pg_sleep(60)", &[]).await };
+        give_up_on(async {
+            let mut all: Vec<_> = (0..most).map(|_| Box::pin(sleep())).collect();
+            std::future::poll_fn(|cx| {
+                for one in &mut all {
+                    let _ = one.as_mut().poll(cx);
+                }
+                std::task::Poll::<()>::Pending
+            })
+            .await;
+        })
+        .await;
+        // The next waits only until the server was asked, and never makes
+        // the store hold more sessions than it may.
+        store.query_once("SELECT 1", &[]).await.unwrap();
+        let open = count(
+            &watching,
+            "pg_stat_activity WHERE datname LIKE '%room%' AND query LIKE '%pg_sleep(60)%' AND state = 'active' AND pid <> pg_backend_pid()",
+        )
+        .await;
+        assert!(open < most, "{open} of {most} still run");
+        stopped(&store).await;
+    });
+}
+
 #[test]
 fn a_batch_runs_statements_one_after_another() {
     let Some((runtime, store)) = fresh("batch") else {
@@ -620,6 +728,133 @@ fn migrations_apply_once_in_order_and_refuse_a_changed_one() {
         };
         assert_eq!(migrate(&store, &changed).await, Err(refused.clone()));
         assert_eq!(standing(&store, &changed).await, Err(refused));
+    });
+}
+
+#[test]
+fn a_build_starts_after_later_migrations_only_when_each_is_marked() {
+    let Some((runtime, store)) = fresh("migrate_older") else {
+        return;
+    };
+    runtime.block_on(async {
+        let all = [
+            migration(
+                "20261014T1000_create_lists",
+                "d1",
+                "CREATE TABLE lists (id int4 PRIMARY KEY);",
+            ),
+            migration(
+                "20261014T1100_add_archived",
+                "d2",
+                "ALTER TABLE lists ADD COLUMN archived bool;",
+            ),
+            migration(
+                "20261014T1200_add_colour",
+                "d3",
+                "ALTER TABLE lists ADD COLUMN colour text;",
+            ),
+        ];
+        let safe = |names: &[usize]| -> BTreeSet<String> {
+            names.iter().map(|at| all[*at].name.clone()).collect()
+        };
+        let unknown = |at: usize| {
+            Err(MigrateError::Unknown {
+                name: all[at].name.clone(),
+            })
+        };
+        let later = |found: Result<(Standing, Vec<String>), MigrateError>| {
+            found.map(|(standing, later)| (standing.pending, later))
+        };
+        migrate(&store, &all).await.unwrap();
+        // Nothing is said until it is recorded.
+        assert_eq!(later(starting(&store, &all[..1]).await), unknown(1));
+        // One of the two isn't enough.
+        mark_older_builds(&store, &all, &safe(&[1])).await.unwrap();
+        assert_eq!(later(starting(&store, &all[..1]).await), unknown(2));
+        mark_older_builds(&store, &all, &safe(&[1, 2]))
+            .await
+            .unwrap();
+        assert_eq!(
+            later(starting(&store, &all[..1]).await),
+            Ok((vec![], vec![all[1].name.clone(), all[2].name.clone()]))
+        );
+        assert_eq!(later(starting(&store, &all).await), Ok((vec![], vec![])));
+        // Applying from older code stays refused.
+        assert!(migrate(&store, &all[..1]).await.is_err());
+        // A build that lacks one from between its own, as another branch's
+        // would, or that has one the store hasn't applied, isn't the one
+        // before.
+        let gap = [all[0].clone(), all[2].clone()];
+        assert_eq!(later(starting(&store, &gap).await), unknown(1));
+        let other = [
+            all[0].clone(),
+            migration("20261014T1050_other", "d4", "SELECT 1;"),
+        ];
+        assert!(starting(&store, &other).await.is_err());
+        // What no longer holds is taken back.
+        mark_older_builds(&store, &all, &safe(&[])).await.unwrap();
+        assert_eq!(later(starting(&store, &all[..1]).await), unknown(1));
+        // A table made before the mark existed says nothing, then is given it.
+        run(
+            &store,
+            "ALTER TABLE jadpo_migrations DROP COLUMN older_builds",
+        )
+        .await;
+        assert_eq!(later(starting(&store, &all[..1]).await), unknown(1));
+        mark_older_builds(&store, &all, &safe(&[1, 2]))
+            .await
+            .unwrap();
+        assert!(starting(&store, &all[..1]).await.is_ok());
+    });
+}
+
+/// Runs every one of `all` at once, until all have ended.
+async fn together(mut all: Vec<std::pin::Pin<Box<dyn Future<Output = ()> + '_>>>) {
+    std::future::poll_fn(|cx| {
+        all.retain_mut(|one| one.as_mut().poll(cx).is_pending());
+        if all.is_empty() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
+#[test]
+fn a_migration_waiting_for_a_lock_holds_up_no_reads() {
+    let Some((runtime, store)) = fresh("migrate_lock") else {
+        return;
+    };
+    runtime.block_on(async {
+        run(&store, "CREATE TABLE lists (id int4 PRIMARY KEY)").await;
+        let adding = [migration(
+            "20261014T1100_add_archived",
+            "d1",
+            "ALTER TABLE lists ADD COLUMN archived bool NOT NULL DEFAULT false;",
+        )];
+        // A long query elsewhere, still running when the migration begins.
+        let mut long = store.begin().await.unwrap();
+        long.query("SELECT id FROM lists", &[]).await.unwrap();
+        let ended = std::cell::Cell::new(false);
+        let wait = |ms| jadpo_drivers::Transport::sleep(&jadpo_host_native::NativeTransport, ms);
+        together(vec![
+            Box::pin(async {
+                let applied = migrate(&store, &adding).await;
+                assert_eq!(applied, Ok(vec![adding[0].name.clone()]));
+            }),
+            Box::pin(async {
+                wait(500).await;
+                rows(&store, "SELECT id FROM lists", &[]).await;
+                assert!(!ended.get(), "the read waited for the long query to end");
+            }),
+            Box::pin(async {
+                wait(4_000).await;
+                ended.set(true);
+                long.rollback().await.unwrap();
+            }),
+        ])
+        .await;
     });
 }
 
@@ -949,4 +1184,71 @@ fn a_run_makes_no_more_copies_than_its_tests_can_use() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(databases.copies(), 1);
     host.finish(false);
+}
+
+/// Whether the server has a database called `name`.
+fn there(runtime: &Runtime, name: &str) -> bool {
+    !database_ids(runtime, name).is_empty()
+}
+
+#[test]
+fn a_copy_never_given_back_is_left_with_the_others_when_the_run_ends() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let runtime = Runtime::new().unwrap();
+    let databases = TestDatabases::new(note_steps("lost_note"), false);
+    let host = TestHost::new(&databases);
+    let name = runtime.block_on(async {
+        add_note(&host, "lost_note", "lost").await.unwrap();
+        database_name(&host).await
+    });
+    // Its test ends without giving it back.
+    drop(host);
+    assert!(there(&runtime, &name));
+    drop(databases);
+    assert!(
+        !there(&runtime, &name),
+        "{name} was left under a test's name"
+    );
+}
+
+#[test]
+fn what_runs_left_long_ago_is_dropped() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let runtime = Runtime::new().unwrap();
+    let server = jadpo_test::database::server().unwrap();
+    let unique = &jadpo_test::postgres::process_tag()[8..];
+    // Named by processes of 2001, and a template last used then.
+    let old = [
+        format!("jadpo_test_3b9aca00{unique}_0"),
+        format!("jadpo_free_b489b64a3cd0_jadpo_left_3b9aca00{unique}_0"),
+        format!("jadpo_tpl_old_{unique}"),
+    ];
+    let new = format!("jadpo_tpl_new_{unique}");
+    for name in old.iter().chain([&new]) {
+        server
+            .admin(&format!("CREATE DATABASE \"{name}\""))
+            .unwrap();
+    }
+    server
+        .admin(&format!(
+            "COMMENT ON DATABASE \"{}\" IS 'a jadpo test template, last used 1000000000'",
+            old[2]
+        ))
+        .unwrap();
+    // Another process may have its turn first.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while old.iter().any(|name| there(&runtime, name)) {
+        assert!(std::time::Instant::now() < until, "still there: {old:?}");
+        jadpo_test::leftovers::sweep(&server);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        there(&runtime, &new),
+        "one nobody has dated counts from now"
+    );
+    server.admin(&format!("DROP DATABASE \"{new}\"")).unwrap();
 }

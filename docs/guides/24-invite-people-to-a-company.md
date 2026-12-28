@@ -1,12 +1,10 @@
 # Invite people to a company
 <!-- topic: guide-invite-people-to-a-company -->
 
-Someone who belongs to no company can't add themselves to one, so a company grows by
-invitation. An owner makes an invitation with a role, as a link to click or a short code to
-type, and sends it on however you like. The person it reaches signs in, uses it once, and
-joins with that role. Jadpo keeps only a digest of what the link or code carries, lets each
-invitation be used once and only before it expires, and lets no one choose their own role or
-company.
+By the end of this guide a company's owner will be able to invite people to it, with a
+link to click or a short code to type. The person invited signs in, uses it once, and joins
+with the role the owner chose. An invitation expires, and nobody can use one to choose their
+own role or company.
 
 You start from the app in [Keep customers' data apart](21-keep-customers-data-apart.md), with
 an action called `register` that stores a new `Member` and `show_company`, which shows a company
@@ -234,9 +232,7 @@ action found_company(name: Label, founder: Principal.user) -> Company {
 
 ## Store the invitation
 
-An invitation is a record of its company. Its `invitation:` section names four fields: the
-company it joins, the digest of its token, the role it gives and when it expires. The token
-itself is never stored, so a copy of the database lets no one join.
+An invitation is a record of its company.
 
 `domains/work/entities/company_invitation.jadpo`:
 
@@ -271,7 +267,14 @@ entity CompanyInvitation {
 }
 ```
 
-Only owners make, read and delete invitations, as the entity's `policy:` says.
+| Line | What it does |
+|---|---|
+| `company_id: Company.id {` | Says which company it's for. |
+| `token: Hash {` | Holds a digest of the link's token or the code, which must be unique. The token itself is never stored, so a copy of the database lets no one join. |
+| `role: CompanyRole` | Is the role it gives. |
+| `expires_at: Instant` | Is when it stops working. |
+| `invitation: {` | Tells Jadpo this entity holds invitations, and the four lines in it say which field is which. |
+| `create: [CompanyRole.owner]` | Lets only the company's owners make invitations. The lines after it do the same for reading and deleting them. |
 
 `jadpo check` refuses an `invitation:` whose `token` isn't a `Hash` that is `unique: true`, whose
 `role` isn't the role a membership of that company holds, or whose `expires` isn't an
@@ -281,9 +284,7 @@ invitations in PostgreSQL: on D1 it is
 
 ## Make a link or a code
 
-The owner picks how the invitation travels. A link carries `random.token()`, 43 characters
-nobody could guess. A code is `random.code(10)`, ten characters a person can read out and type,
-which leave out letters that look like digits.
+The owner picks how the invitation travels.
 
 `domains/work/types/invite_by.jadpo`:
 
@@ -361,15 +362,19 @@ action invite(
 }
 ```
 
-`secret` is sent back this once. Only `Hash(hash.sha256(secret))` is kept, and the invitation
-expires seven days on.
+| Line | What it does |
+|---|---|
+| `var secret: InvitationSecret = match input.by {` | Makes the secret, by the way the owner chose. |
+| `InviteBy.link -> InvitationSecret(random.token())` | Gives a link 43 characters nobody could guess. |
+| `InviteBy.code -> InvitationSecret(random.code(10))` | Gives a code ten characters a person can read out and type, leaving out letters that look like digits. |
+| `token: Hash(hash.sha256(secret))` | Keeps only the secret's digest. |
+| `expires_at: clock.now + 7d` | Makes the invitation expire in seven days. |
+| `CompanyInvitation.token: InvitationCodeTaken` | Fails with `InvitationCodeTaken` when another invitation already has that code. |
+| `secret: secret` | Sends the secret back, this once. |
 
 ## Join with it
 
-`CompanyInvitation.redeem(secret)` finds the invitation whose digest is the secret's and that
-hasn't expired, deletes it and gives it back, all in one statement. A wrong secret, one used
-already and one past its expiry all fail with the same `CompanyInvitationNotFound`, so a
-failed try tells nobody anything about any company.
+The person invited sends the secret back, and `redeem` turns it into the invitation.
 
 `domains/work/actions/join_company.jadpo`:
 
@@ -403,8 +408,17 @@ action join_company(
 }
 ```
 
-The membership joins the company because everything in it comes from the invitation: its
-`company_id` and `role` from the record `redeem` gave back, and its member the caller. Set the
+| Line | What it does |
+|---|---|
+| `var invitation: CompanyInvitation = attempt CompanyInvitation.redeem(input.secret)` | Finds the invitation with that secret's digest, if it hasn't expired, deletes it and gives it back, all in one statement. |
+| `company_id: invitation.company_id` | Joins the company the invitation is for. |
+| `member_id: joiner.id` | Makes the caller the member. |
+| `role: invitation.role` | Gives the role the owner chose. |
+
+A wrong secret, one used already and one past its expiry all fail with the same
+`CompanyInvitationNotFound`, so a failed try tells nobody anything about any company.
+
+The membership is allowed because everything in it comes from the invitation. Set the
 company or the role from anything else, such as the request's input, and the create is
 refused with `403 not_permitted`, as any membership made by someone who doesn't belong is.
 

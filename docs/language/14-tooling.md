@@ -1349,13 +1349,15 @@ and only if the file hasn't changed since it was read. It adds
 
 `set <field> --generate` writes a new key for a setting of a key type in the
 same way, with no prompt and no terminal, and prints nothing, so no transcript
-holds it; with `--json`, a document naming the setting and never the value. A
-setting that isn't a key is `cli.config_arguments`, and one that already has a
-value, in the environment or the file, is `cli.config_generate_refused`.
+holds it; with `--json`, a document naming the setting and never the value. For
+a `Matter.ThreadDataset` it writes a new Thread network's dataset
+([Thread networks](11-integrations.md#thread-networks)). A setting of any other
+type is `cli.config_arguments`, and one that already has a value, in the
+environment or the file, is `cli.config_generate_refused`.
 
-`generate <field>` writes a new key alone to its output, for a pipe into a
-secret manager, and keeps nothing. At a terminal, or with `--json`, it is
-`cli.config_generate_refused`.
+`generate <field>` writes a new key, or a new dataset, alone to its output, for
+a pipe into a secret manager, and keeps nothing. At a terminal, or with
+`--json`, it is `cli.config_generate_refused`.
 
 `rotation` counts each sealed field's rows against the application's
 `field_encryption_key:` and its `_PREVIOUS`, read as `check` reads them, in the
@@ -1384,7 +1386,7 @@ arrived. It deletes nothing, and lists a secret the app doesn't declare as
 `left as it is`.
 
 The Worker is `<app>-<deployable>`, as `jadpo build` names it, given to
-Wrangler as `--name`. Wrangler is the `wrangler` on `PATH`, else 4.155.0
+Wrangler as `--name`. Wrangler is the `wrangler` on `PATH`, else 4.168.0
 through `npx`.
 
 - `--set <setting>` also asks for a setting with a default that Cloudflare
@@ -2706,7 +2708,10 @@ themselves, as `jadpo services` does: the project's running `jadpo dev`,
 or with `--deployable <name>` that native deployable running on this
 machine, through the socket it listens on in the folder
 `JADPO_MATTER_SOCKETS` names, else `jadpo-matter` in the system's
-temporary folder. Each action takes `--json`.
+temporary folder. The folder must belong to the user who runs the app and
+the command, with no one else able to change it: otherwise the app doesn't
+listen there and the command sends nothing, since whoever answered could
+take a pairing code. Each action takes `--json`.
 
 - `fabric new <setting> --root-key <file>` makes a fabric's keys and
   writes the setting to `.env.local`, or with `--stdout` to its output
@@ -2714,10 +2719,16 @@ temporary folder. Each action takes `--json`.
   ([Making a fabric](11-integrations.md#making-a-fabric)). `--vendor-id`
   gives your company's vendor ID in place of the test one, in hex
   (`0x130D`) or decimal. With `--stdout` it writes the setting alone,
-  never to a terminal and never with `--json`.
+  never to a terminal and never with `--json`. A root key written inside
+  the project's folder is made all the same, with an alert to move it out,
+  so it is never committed.
 - `fabric rotate <setting> --root-key <file>` gives the fabric a new
   intermediate key and Jadpo a new certificate, signed by the root key, and
-  writes the setting again.
+  writes the setting again, or with `--stdout` to its output for a pipe
+  ([A new intermediate key](11-integrations.md#a-new-intermediate-key)). It
+  is refused, and the setting left as it was, when the file isn't that
+  fabric's root key, or without `--stdout` when the environment sets the
+  setting, since the app reads that value before `.env.local`'s.
 - `fabric show` gives the fabric's id, vendor ID, the root certificate's
   SHA-256 fingerprint, the next node id and how many devices it holds,
   then whether the server asked holds the fabric or waits as a standby.
@@ -2727,26 +2738,33 @@ temporary folder. Each action takes `--json`.
   its short id, label, product, network, state (`● reachable`, `▲
   unreachable`, `○ pairing` or `– removing`), endpoints and when it was
   paired, a device with test certificates marked `test` after its
-  product. `devices show <device>` gives one device's record, then a table
-  of its endpoints with their device types and clusters. A device is named
+  product. `devices show <device>` gives one device's record and when it
+  last answered, then a table of its endpoints with their device types and
+  clusters. An unreachable device that says it no longer holds the fabric,
+  which nothing proves, is still listed: `devices show` says so, with the
+  command that removes it if it was reset. A device is named
   by its id, the first eight characters of it, or its label when one
   device has it.
 - `pair` asks for the pairing code at a hidden prompt, and refuses to run
   without a terminal, since a code in an argument stays in the shell's
   history. `--label` names the device. It prints each step as it finishes
-  and ends with the device's id, or the step that failed and the
-  `Matter.PairingRefusal`.
+  and ends with the device's id, or the step that failed, the
+  `Matter.PairingRefusal` and what exactly was wrong, such as which check
+  of its attestation failed.
 - `remove <device>` asks the device to forget the fabric, then deletes its
   record. `--forget` deletes the record of one that can't be reached,
   after a prompt that says the device keeps your certificate until it is
   reset; `--yes` answers it, for a script.
 - `share <device>` opens the device's pairing window for 15 minutes,
   `--window` from 3 to 15, and prints the pairing code and its QR code's
-  text.
+  text, the one time either is shown
+  ([Sharing a device, and its access](11-integrations.md#sharing-a-device-and-its-access)).
+  A simulated device can't be shared.
 - `log` lists the command log's entries, newest first, the last day's by
   default: `--since` a while ago or a time in UTC, `--device` one
-  device's, `--by` one person's id, `--follow` each entry as it is
-  written.
+  device's, `--by` one person's id, `--follow` each entry once it has
+  ended, as one line that never changes. It gives at most the newest 1,000,
+  and says `the newest of more` when there are others.
 - `simulate <device type>` adds a simulated device of a `Matter.DeviceType`
   to `jadpo dev`'s fabric, with `--label`. It takes no `--deployable`.
 
@@ -2755,7 +2773,7 @@ $ jadpo matter fabric show
   fabric    5A3C9E01D2F4B687
   vendor    0xFFF1, a test vendor ID
   root      9c41e07b2d5a8f36c0e1b74a2f9d6385e7b0c4a1d29f8e6b3c57a0d4f1e8b263
-  next id   5
+  next id   1798340400005
   devices   3
 
 ✓ fabric home  held · 3 devices
@@ -2763,12 +2781,13 @@ $ jadpo matter fabric show
 
 ```text
 $ jadpo matter devices
-  device    label        product                     network  state          endpoints  paired
-  4c1e77a0  Desk lamp    Example Lighting A19        wifi     ● reachable            2  3 d
-  9b20d3f1  Hall sensor  Example Sensors TH1         thread   ● reachable            1  12 d
-  e7a5c044  Radiator     Example Heating TRV         thread   ▲ unreachable          1  40 d
+  device    label        product               network  state          endpoints  paired
+  4c1e77a0  Desk lamp    Example Lighting A19  wifi     ● reachable            2  3 d
+  9b20d3f1  Hall sensor  Example Sensors TH1   thread   ● reachable            1  12 d
+  e7a5c044  Radiator     Example Heating TRV   thread   ▲ unreachable          1  40 d
 
 ▲ 3 devices  2 reachable · 1 unreachable
+
 → jadpo matter devices show e7a5c044  says when it last answered
 ```
 
@@ -2782,43 +2801,137 @@ $ jadpo matter log --device 4c1e77a0
 ✓ 3 commands  Desk lamp · since 24 h ago
 ```
 
-With `--json`, `devices` lists each device's record as `Matter.Device`
-gives it in JSON, with `reachable` and `last_report_at`, and `log` each
-entry's `sent_at`, `principal`, `action`, `request_id`, `device_id`,
-`endpoint`, `cluster`, `command`, `fields` and `outcome`. An action or
+With `--json`, `share` gives the `code`, `qr_code`, `window_minutes` and
+whether it `replaced` an earlier code, `devices` lists each device's record
+as `Matter.Device` gives it in JSON, with `reachable`, `last_report_at` and
+`disowned`, whether it says it no longer holds the fabric, and `log` each
+entry's `id`, `sent_at`, `principal`, `action`, `request_id`, `device_id`,
+`endpoint`, `cluster`, `command`, `fields` and `outcome`, with `more` when
+there are older ones. An action or
 option it doesn't take is `cli.matter_arguments`; a running app that can't
-be reached, has no Matter connection, or can't do what was asked is
+be reached, has no Matter connection, is answering as many requests as it
+takes at once, or can't do what was asked is
 `matter.unavailable`; removing a device that can't be reached without
 `--forget` is `matter.remove_unreachable`.
 
 ### `jadpo thread`
 
-Asks the running app, as `jadpo matter` does, and shows its Thread radio
-and the network it is on: the radio's serial device and firmware, the
-network's name, channel and PAN id, Jadpo's role on it (`child`, `router`
-or `leader`, and `border router`), and how many devices it reaches
-through the radio and through border routers.
+Asks the running app, as `jadpo matter` does, `jadpo dev` or with
+`--deployable <name>` a native deployable on this machine, and shows its
+Thread radio and the network it is on: the radio's serial device and
+firmware, the network's name, channel and PAN id, Jadpo's role on it
+(`child`, `router` or `leader`), and how many devices it reaches through
+the radio and through border routers. A device on the radio's network that
+is reached over IP just now counts as through a border router
+([Both at once](11-integrations.md#both-at-once)).
 
 ```text
 $ jadpo thread
-  radio    /dev/serial/by-id/usb-Nordic_Semiconductor_nRF52840-if00
-  network  jadpo-4f1e · channel 15 · PAN 0x4f1e
-  role     router · border router
-  devices  6 reached · 4 through the radio · 2 through a border router
+  radio     /dev/serial/by-id/usb-Nordic_Semiconductor_nRF52840-if00
+  firmware  OPENTHREAD/20261201; NRF52840
+  network   jadpo-4f1e · channel 15 · PAN 0x4f1e
+  role      router
+  devices   6 reached · 4 through the radio · 2 through a border router
 
 ✓ thread up  router · 6 devices
 ```
 
-An app without a radio shows the border routers it has found on the
-network, and the devices behind them. `dataset fetch <setting>` finds a
+Where Jadpo is the network's [border
+router](11-integrations.md#jadpo-as-a-border-router), its role says so, and
+the route it announces is shown, with the address range it gives your
+network when it gives one:
+
+```text
+$ jadpo thread
+  radio     /dev/serial/by-id/usb-Nordic_Semiconductor_nRF52840-if00
+  firmware  OPENTHREAD/20261201; NRF52840
+  network   jadpo-4f1e · channel 15 · PAN 0x4f1e
+  role      leader · border router
+  route     fded:1e33:f167:1::/64 · announced on eth0
+  range     fd01:2345:6789:cdef::/64 · given to eth0
+  devices   2 reached · 2 through the radio
+
+✓ thread up  leader · 2 devices
+```
+
+`route  by another border router` says that one gives the Thread network
+its range, and that Jadpo leaves the route to it. When Jadpo should
+announce and can't, the `role` is the plain one, `reason` and `next` say
+why, and the footer is `▲ border router waiting`.
+
+It never opens the radio itself, so it takes nothing from the app that has
+it. A radio that isn't in use has the reason and what to do, and the
+footer says how it stands: `radio refused` for a device the app can't use,
+`radio lost` for one that was in use and is looked for, and `radio stopped`
+for one it has given up until the app is started again. While the app is
+still finding out, it says `radio opening`, then `thread joining`. Each of
+these exits 0, since the app runs on:
+
+```text
+$ jadpo thread
+  radio     /dev/ttyACM0
+  reason    Another program is using it.
+  next      Stop that program, or give Jadpo a radio of its own
+  devices   none on Thread yet
+
+▲ radio refused  home · no devices
+```
+
+For an app without a radio it looks for the border routers on the network
+over mDNS, for three seconds at most, and shows each with the name of its
+Thread network, and how many Thread devices the app has:
+
+```text
+$ jadpo thread
+  border router                network
+  Example Border Router #1A2B  Example
+
+✓ 1 border router  home has no radio · 3 devices
+```
+
+`--json` gives the same as data: the `connection`; the `radio`, or `null`,
+with its `device`, `state`, `firmware`, `network`, `role`, `reason` and
+`next`, and its `border_router`, `null` where Jadpo is to be none, with its
+`state` (`idle`, `looking`, `announcing`, `another` or `waiting`),
+`interface`, `route`, `range`, `reason` and `next`; the `devices` counted;
+and the `border_routers` found, or why the search failed, `search_failed`.
+Neither shows a key, the dataset or which devices they are, which `jadpo
+matter devices` does. With no app running, and on a server that waits as a
+standby, it is `matter.unavailable`.
+
+`dataset fetch <setting>` finds a
 border router on the network, or the one `--border-router <name>` names,
 asks for the one-time code its own app shows at a hidden prompt, reads
 the network's dataset and writes the setting to `.env.local`, or with
 `--stdout` to its output
 ([Through a border router on your network](11-integrations.md#through-a-border-router-on-your-network)).
 
-Of `jadpo matter`, `fabric rotate` and `share` aren't built yet, and nor
-is `jadpo thread`; each is `toolchain.not_built_yet`.
+```text
+$ jadpo thread dataset fetch home_thread_dataset
+jadpo thread dataset fetch · home_thread_dataset
+✓ Found Example Border Router #1A2B
+✓ One-time code  hidden
+  setting   HOME_THREAD_DATASET in .env.local
+
+✓ fetched  home_thread_dataset · Example Border Router #1A2B · in 2.1 s
+
+→ jadpo config check  says it is set
+```
+
+`dataset fetch` asks no running app: it needs only the project and the network the
+border router is on. A border router can be found only while its app shows
+a code, so with none it stops before it asks
+(`thread.border_router_unavailable`), as it does when several take a code
+and `--border-router` names none. The code is typed at a terminal, never
+given as an argument or piped in (`cli.thread_arguments`). Nine digits are
+checked by their last before they are sent, and a code is sent once: one
+the border router refuses is `thread.code_refused`, and anything else that
+goes wrong once it was found is `thread.fetch_failed`. Nothing is written
+unless the whole dataset was read and passes the checks a pasted one does.
+A setting that has a value is refused before the code is asked for
+(`cli.config_generate_refused`), and `--stdout` writes only into a pipe.
+Neither the code nor anything of the dataset is shown, and `--json` gives
+the setting, its variable, the file and the border router's name.
 
 ## Commands for debugging, editors and help
 <!-- topic: commands-for-debugging-editors-and-help -->
@@ -4365,6 +4478,15 @@ The screen's `services` line names them and `compose` gives the file;
 `--json` gives each deployable's `compose`, the file or null, and
 `services`, each one's `service` and `image`.
 
+One that is a Thread network's border router needs two of Linux's
+permissions and a device, which its service manager gives it, so the
+screen's `needs` line lists them (`CAP_NET_ADMIN, CAP_NET_RAW,
+/dev/net/tun`) and `--json` gives each deployable's `needs`, its
+`capabilities` and `devices` ([Jadpo as a border
+router](11-integrations.md#jadpo-as-a-border-router)). On another system
+than Linux the build stops before it compiles anything
+(`deployable.target_unsupported`).
+
 cargo failing to compile it is `toolchain.build_failed`, since the Rust
 Jadpo writes always compiles; crates it can't fetch first are
 `toolchain.fetch_failed`. A file it can't write is `toolchain.artifact_write_failed`.
@@ -4374,7 +4496,11 @@ Jadpo writes always compiles; crates it can't fetch first are
 Everything a build needs comes with `jadpo` or is fetched by it, so a
 released `jadpo` builds anywhere and you don't install Rust. A native
 build still needs your machine's C compiler, which links the binary and
-compiles AWS-LC, the cryptography its TLS uses.
+compiles AWS-LC, the cryptography its TLS uses. One whose Matter
+connection names a Thread radio of its own compiles OpenThread too, from
+the source its crate carries, which takes CMake, a C++ compiler and
+libclang; without them the build stops, naming them
+(`toolchain.build_failed`).
 
 - **The runtime crates' source** is carried in the `jadpo` binary, with
   their `Cargo.lock` and the toolchain file.
@@ -4441,9 +4567,11 @@ connection names no `url:` stops the start, since only `jadpo dev` and
 `jadpo test` give one an address of their own.
 
 Each database the project keeps migrations in is compared with the
-migrations the build holds. A migration not applied, or one applied that
-the build doesn't have or that changed since, stops the start
-([Migrations](05-data.md#migrations)). A database it can't reach yet is
+migrations the build holds. A migration not applied, or one that changed
+since, stops the start ([Migrations](05-data.md#migrations)). So does a
+later one the build doesn't have, unless it only added what an older build
+can leave alone
+([Going back to the build before](05-data.md#going-back-to-the-build-before)). A database it can't reach yet is
 waited for, trying again after 1 second and doubling to 10, since a
 database that is down isn't a configuration error.
 
@@ -4454,6 +4582,12 @@ way for a store that can't be reached. One it can't finish stops the start.
 So does a sealed field holding a value sealed with a key it wasn't given,
 the problem `field_key_missing` naming the field
 ([What a restore needs](15-personal-data.md#what-a-restore-needs)).
+
+A Matter connection's settings are read next, and a deployable that is a
+Thread network's border router checks its permissions and brings up its
+network interface, stopping when it can't, each thing it lacks named with
+its fix ([Jadpo as a border
+router](11-integrations.md#jadpo-as-a-border-router)).
 
 Then it starts the services its connections run, through the machine's
 container engine, using one already running its image under its name, and
@@ -4503,6 +4637,14 @@ with the stamp's fields (`build`, `commit`, `modified`, `compiler`,
   (`problems`, each with a `problem` code, the setting, variable or store
   it is about, and a `message`);
 - `runtime.waiting`, while a database can't be reached;
+- `matter.border_router_opened`, with the name of the network interface it
+  brought up as a Thread network's border router (`interface`). What it
+  announces, and why it announces nothing, are
+  `matter.border_router_announced` and `matter.border_router_unannounced`
+  ([What it announces on your
+  network](11-integrations.md#what-it-announces-on-your-network));
+- `runtime.store_ahead`, when a database applied later migrations that the
+  build can start after, with the store and their names (`migrations`);
 - `runtime.erasures_replayed`, with how many entries the erasure log holds and
   how many times the replay found someone still there, only when it did;
 - `telemetry.unsent_in_memory`, when the folder its telemetry would wait
@@ -5043,8 +5185,9 @@ is its D1 binding's database.
 
 Until each database the project keeps migrations in has been compared
 with the build's migrations and found current, each request compares them
-first. A migration not applied, or one applied that the build doesn't have
-or that changed since, is logged as `runtime.startup_failed` and the
+first. A migration not applied, one that changed since, or one the build
+doesn't have that [an older build can't start
+after](05-data.md#going-back-to-the-build-before), is logged as `runtime.startup_failed` and the
 request answered `503`. A database it can't reach yet is logged as
 `runtime.waiting` and answered the same. So a migration applied after the
 Worker is deployed is picked up by its next request, with no restart. Once
@@ -5141,6 +5284,7 @@ Cloudflare hands again each one not acknowledged.
 It logs one JSON object a line on the console, which Workers Logs and
 `wrangler tail` read, with the same events and stamp fields as a native
 binary's: `runtime.startup_failed`, `runtime.waiting`,
+`runtime.store_ahead`,
 `runtime.erasures_replayed`, `runtime.started`,
 `runtime.ticked` after each tick of its cron, `operation.failed` for a
 fault behind a 500 with its `.jadpo` frames, `failure.rejected`,
@@ -5451,7 +5595,7 @@ Each row says what is built and what is specified but not built yet.
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
 | Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `console` and `incidents`. |
-| `jadpo matter` and `jadpo thread` | Partly built: `matter fabric new`, and `fabric show`, `devices`, `devices show`, `pair` and `remove` with `--forget` and `--yes`, `log` with `--since`, `--device`, `--by` and `--follow`, and `simulate` on `jadpo dev`, asking the running app over its socket, `pair` the code at a hidden prompt that goes nowhere but the socket; until reports are built a paired device's state is `● paired`, and `--json` gives no `reachable` or `last_report_at`. Not built yet: `fabric rotate` and `share`, each `toolchain.not_built_yet`; `thread` and `thread dataset fetch` ([Commands for Matter devices and Thread](#commands-for-matter-devices-and-thread)). |
+| `jadpo matter` and `jadpo thread` | Built: `matter fabric new` and `fabric rotate`, and `fabric show`, `devices`, `devices show`, `pair` and `remove` with `--forget` and `--yes`, `log` with `--since`, `--device`, `--by` and `--follow`, `share` with `--window`, and `simulate` on `jadpo dev`, asking the running app over its socket, `pair` the code at a hidden prompt that goes nowhere but the socket, in a folder that is the user's alone; and `thread dataset fetch`, with `--border-router`, `--stdout` and `--json`, its code at a hidden prompt too; and `thread` on its own, with `--deployable` and `--json`, which shows the radio, the network and what Jadpo announces of it as its border router, or the border routers there are ([Commands for Matter devices and Thread](#commands-for-matter-devices-and-thread)). |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init`, with GitHub's weekly contract run for an app whose contract run sends through a connection, its settings named as repository secrets ([Generated CI](#generated-ci)). GitLab's file has no scheduled contract run. |

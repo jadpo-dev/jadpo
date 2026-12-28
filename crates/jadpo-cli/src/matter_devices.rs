@@ -1,7 +1,8 @@
-//! `jadpo matter pair`, `devices` and `remove` (area 14, "`jadpo matter`";
-//! area 11, "Pairing Matter devices"; chunk MT3): each asks the running
-//! app, which holds the fabric, through the socket it listens on
-//! ([`jadpo_host_native::matter::listen`]), never the devices themselves.
+//! `jadpo matter pair`, `devices`, `remove` and `share` (area 14, "`jadpo
+//! matter`"; area 11, "Pairing Matter devices"; chunks MT3 and MT11): each
+//! asks the running app, which holds the fabric, through the socket it
+//! listens on ([`jadpo_host_native::matter::listen`]), never the devices
+//! themselves.
 //!
 //! Designed before it was built (impeccable's shape pass against the CLI
 //! design language, run unattended with no one to answer its questions,
@@ -35,12 +36,15 @@
 //!   settings. `--json` writes one document at the end, the record or the
 //!   refusal, never the code.
 //! - `devices` is the table area 14 shows: short id, label, product (`test`
-//!   after it for a test device), network, state, endpoints, age. *Until
-//!   reachability is built* (chunk MT6) a paired device's state is `●
-//!   paired`; `○ pairing` and `– removing` as they are. The footer counts
-//!   them (`✓ 3 devices  3 paired`); an empty fabric is `✓ No devices
-//!   home has none` with the hint that pairs one.
-//! - `devices show <device>` gives the record as fields, then its
+//!   after it for a test device), network, state, endpoints, age. The
+//!   state is the one thing to look for: `● reachable` or `▲ unreachable`
+//!   for a paired device, `○ pairing` and `– removing` for the rest. The
+//!   footer counts them (`✓ 3 devices  3 reachable`), an alert once one
+//!   doesn't answer (`▲ 3 devices  2 reachable · 1 unreachable`), whose
+//!   hint then names that device, the one worth looking at; an empty
+//!   fabric is `✓ No devices  home has none` with the hint that pairs one.
+//! - `devices show <device>` gives the record as fields, the last of them
+//!   when it last answered (`answered  2 min ago`), then its
 //!   endpoints as a table (endpoint, device types, clusters), then, for a
 //!   device whose addresses are all on a network this machine has no route
 //!   to, an alert naming the host's settings. A device is named by its id,
@@ -52,6 +56,20 @@
 //!   fabric's certificate. `--forget` asks first, at a terminal, unless
 //!   `--yes`; forgotten, the footer is an alert: `▲ forgotten  Desk lamp
 //!   it keeps your certificate until it is reset`.
+//! - `share <device> [--window <minutes>]` prints what someone types or
+//!   turns into a QR code in another app, first: `code`, grouped as phones
+//!   show one, `qr code`, its text whole so it copies, and `window`, how
+//!   long both work. Then `✓ shared  Desk lamp · 4c1e77a0`, with `the
+//!   earlier code no longer works` when it replaced one, and the hint `→
+//!   jadpo matter share 4c1e77a0  makes a new code if this one is lost`,
+//!   since nothing keeps this one. The code is the point of the command, so
+//!   unlike `pair`'s it is on the screen (*assumption:* and in `--json`, as
+//!   the page gives every action, ungrouped): it opens the device for a few
+//!   minutes, once. A window another app opened, a device another app is
+//!   changing, one that refuses, one that doesn't answer and one still
+//!   pairing are `matter.unavailable`, each naming the device and what to
+//!   do; a simulated device and a window outside 3 to 15 minutes are
+//!   `cli.matter_arguments`.
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -83,12 +101,23 @@ pub struct App {
     pub setting: Option<String>,
 }
 
+/// `command` as it is typed: `jadpo thread`, or one of `jadpo matter`'s.
+fn typed(command: &str) -> String {
+    match command {
+        "thread" => "jadpo thread".to_string(),
+        _ => format!("jadpo matter {command}"),
+    }
+}
+
 /// The running app `call` names, found from the project at its folder:
-/// `jadpo dev`'s, or with `--deployable` that deployable's.
+/// `jadpo dev`'s, or with `--deployable` that deployable's. `command` is
+/// `thread`, or what follows `jadpo matter`.
 pub fn app(call: &Call, command: &str) -> Result<App, Box<Reply>> {
+    let (typed, thread) = (typed(command), command == "thread");
     let cwd = call.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
     let Some(root) = jadpo_db::find_root(&cwd) else {
-        return Err(Box::new(project_not_found("matter")));
+        let name = if thread { "thread" } else { "matter" };
+        return Err(Box::new(project_not_found(name)));
     };
     let loaded = jadpo_db::load(&root);
     let whose = match call.value("--deployable") {
@@ -98,14 +127,18 @@ pub fn app(call: &Call, command: &str) -> Result<App, Box<Reply>> {
             if declared.get(name).is_none() {
                 let names = declared.names();
                 let listed: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
-                return Err(Box::new(Reply::failed(arguments(
+                let mut refused = arguments(
                     format!("`{name}` isn't one of the app's deployables"),
                     format!("The app's deployables are {}.", listed.join(", ")),
                     match jadpo_diag::nearest(name, names.iter().copied()) {
                         Some(near) => format!("Use `--deployable {near}`"),
                         None => "Name one of them with `--deployable`".to_string(),
                     },
-                ))));
+                );
+                if thread {
+                    refused.rule = &rule::CLI_THREAD_ARGUMENTS;
+                }
+                return Err(Box::new(Reply::failed(refused)));
             }
             Whose::Deployable(name.to_string())
         }
@@ -115,7 +148,7 @@ pub fn app(call: &Call, command: &str) -> Result<App, Box<Reply>> {
         return Err(Box::new(Reply::failed(unavailable(
             "The app has no Matter connection".to_string(),
             format!(
-                "`jadpo matter {command}` works on a Matter connection's fabric, `driver: Driver.matter` in `app.jadpo`, and the app declares none."
+                "`{typed}` works on a Matter connection's fabric, `driver: Driver.matter` in `app.jadpo`, and the app declares none."
             ),
             "Declare one, then make its fabric with `jadpo matter fabric new`".to_string(),
             Decider::Agent,
@@ -151,10 +184,30 @@ pub fn ask(
         any = true;
         each(value)
     });
-    if asked.is_err() || !any {
-        return Err(Box::new(unreachable(&app.whose, command)));
+    match asked {
+        Ok(()) if any => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err(Box::new(not_yours(command, &error.to_string())))
+        }
+        _ => Err(Box::new(unreachable(&app.whose, command))),
     }
-    Ok(())
+}
+
+/// The folder the app's socket is in isn't this user's alone, as `why`
+/// says, so nothing was sent there.
+fn not_yours(command: &str, why: &str) -> Diagnostic {
+    let typed = typed(command);
+    unavailable(
+        "The folder the app listens in isn't yours alone".to_string(),
+        format!(
+            "{why}. `{typed}` asks only through a folder no other user can change, since whoever answers in another could take a pairing code."
+        ),
+        format!(
+            "Run it as the user the app runs as, with the `{}` it was started with",
+            jadpo_host_native::matter::FOLDER_VARIABLE
+        ),
+        Decider::Human,
+    )
 }
 
 /// The one answer to `request`; `Err` the refusal when it is refused.
@@ -177,6 +230,7 @@ fn refused(app: &App, command: &str, code: &str, answer: &Value) -> Diagnostic {
         .and_then(Value::as_str)
         .unwrap_or(code)
         .to_string();
+    let typed = typed(command);
     match code {
         "no_fabric" => unavailable(
             format!("{} has no fabric", running(&app.whose)),
@@ -186,9 +240,18 @@ fn refused(app: &App, command: &str, code: &str, answer: &Value) -> Diagnostic {
         ),
         "standby" => unavailable(
             format!("{} waits as a standby", running(&app.whose)),
-            format!("{message}: only the server that holds the fabric pairs and removes devices."),
-            format!("Run `jadpo matter {command}` on the machine whose server holds it"),
+            match command {
+                "thread" => format!("{message}: only the server that holds the fabric runs its radio."),
+                _ => format!("{message}: only the server that holds the fabric pairs and removes devices."),
+            },
+            format!("Run `{typed}` on the machine whose server holds it"),
             Decider::Human,
+        ),
+        "busy" => unavailable(
+            format!("{} is busy", running(&app.whose)),
+            format!("{message}."),
+            format!("Run `{typed}` again in a few seconds"),
+            Decider::Agent,
         ),
         "device_unknown" => arguments(
             "No device on the fabric has that name".to_string(),
@@ -204,6 +267,8 @@ fn refused(app: &App, command: &str, code: &str, answer: &Value) -> Diagnostic {
                 &short(device),
             )
         }
+        "window_open" | "device_busy" | "device_refused" | "share_unreachable" | "not_paired"
+        | "simulated" => not_shared(code, answer),
         "device_ambiguous" => arguments(
             "More than one device has that label".to_string(),
             "A label names a device only when one device has it.".to_string(),
@@ -212,7 +277,7 @@ fn refused(app: &App, command: &str, code: &str, answer: &Value) -> Diagnostic {
         _ => unavailable(
             format!("{} couldn't do it", running(&app.whose)),
             format!("{message}."),
-            format!("Run `jadpo matter {command}` again once it has started"),
+            format!("Run `{typed}` again once it has started"),
             Decider::Human,
         ),
     }
@@ -301,7 +366,7 @@ pub fn devices_screen(devices: &[Value], connection: &str, now: i64) -> Screen {
             Cell::text(device["label"].as_str().unwrap_or("–")),
             product_cell(device),
             Cell::text(device["network"].as_str().unwrap_or("–")),
-            state_cell(device["state"].as_str().unwrap_or_default()),
+            state_cell(standing(device)),
             Cell::text(if device["state"] == "paired" {
                 endpoints.to_string()
             } else {
@@ -318,32 +383,56 @@ pub fn devices_screen(devices: &[Value], connection: &str, now: i64) -> Screen {
     let count = |state: &str| {
         devices
             .iter()
-            .filter(|device| device["state"] == state)
+            .filter(|device| standing(device) == state)
             .count()
     };
-    let mut facts = Vec::new();
-    for (state, word) in [
-        ("paired", "paired"),
-        ("pairing", "pairing"),
-        ("removing", "removing"),
-    ] {
-        let n = count(state);
-        if n > 0 {
-            facts.push(Fact::plain(format!("{n} {word}")));
-        }
-    }
-    let first = short(&devices[0]);
+    let facts: Vec<Fact> = ["reachable", "unreachable", "pairing", "removing"]
+        .into_iter()
+        .filter_map(|state| match count(state) {
+            0 => None,
+            n => Some(Fact::plain(format!("{n} {state}"))),
+        })
+        .collect();
+    let away = |device: &&Value| standing(device) == "unreachable";
+    let away = devices
+        .iter()
+        .filter(away)
+        .find(|device| device["disowned"] == true)
+        .or_else(|| devices.iter().find(away));
+    let (outcome, named, reason) = match away {
+        Some(device) if device["disowned"] == true => (
+            Outcome::Alert,
+            device,
+            "says how to remove it if it was reset",
+        ),
+        Some(device) => (Outcome::Alert, device, "says when it last answered"),
+        None => (
+            Outcome::Success,
+            &devices[0],
+            "shows its endpoints and clusters",
+        ),
+    };
     Screen::new()
         .with(Block::Table(table))
         .with(Block::summary(
-            Outcome::Success,
+            outcome,
             crate::package::plural(devices.len(), "device", "devices"),
             facts,
         ))
         .with(Block::hint(
-            format!("jadpo matter devices show {first}"),
-            "shows its endpoints and clusters",
+            format!("jadpo matter devices show {}", short(named)),
+            reason,
         ))
+}
+
+/// Where a device stands: paired, whether it answers, or what is happening
+/// to it.
+fn standing(device: &Value) -> &str {
+    match device["state"].as_str().unwrap_or_default() {
+        "paired" if device["reachable"] == false => "unreachable",
+        "paired" => "reachable",
+        state => state,
+    }
 }
 
 fn product_cell(device: &Value) -> Cell {
@@ -371,7 +460,8 @@ fn product_cell(device: &Value) -> Cell {
 
 fn state_cell(state: &str) -> Cell {
     match state {
-        "paired" => Cell::state(Symbol::Running, "paired"),
+        "reachable" => Cell::state(Symbol::Running, "reachable"),
+        "unreachable" => Cell::state(Symbol::Warning, "unreachable"),
         "pairing" => Cell::state(Symbol::Pending, "pairing"),
         _ => Cell::state(Symbol::Skipped, "removing"),
     }
@@ -419,12 +509,15 @@ fn show(call: &Call, device: &str) -> Reply {
         Err(problem) => return Reply::failed(*problem),
     };
     let data = crate::telemetry::to_json(&answer);
-    Reply::screen(device_screen(&answer["device"], &answer["route"]), data)
+    Reply::screen(
+        device_screen(&answer["device"], &answer["route"], now_ms()),
+        data,
+    )
 }
 
-/// One device's record, its endpoints, and whether this machine has a
-/// route to it.
-pub fn device_screen(device: &Value, route: &Value) -> Screen {
+/// One device's record, when it last answered before `now`, its endpoints,
+/// and whether this machine has a route to it.
+pub fn device_screen(device: &Value, route: &Value, now: i64) -> Screen {
     let text = |name: &str| device[name].as_str().unwrap_or("–").to_string();
     let vendor = match (device["vendor_name"].as_str(), device["vendor_id"].as_u64()) {
         (Some(name), Some(id)) => format!("{name}, 0x{id:04X}"),
@@ -453,6 +546,19 @@ pub fn device_screen(device: &Value, route: &Value) -> Screen {
         ("software".to_string(), text("software_version")),
         ("serial".to_string(), text("serial_number")),
         ("paired".to_string(), text("paired_at")),
+        (
+            "answered".to_string(),
+            device["last_report_at"]
+                .as_str()
+                .and_then(jadpo_std::instant_millis)
+                .map_or_else(
+                    || "–".to_string(),
+                    |at| match age(at, now).as_str() {
+                        "now" => "just now".to_string(),
+                        age => format!("{age} ago"),
+                    },
+                ),
+        ),
     ];
     let mut screen = Screen::new().with(Block::Fields(fields));
     let endpoints = device["endpoints"].as_array().cloned().unwrap_or_default();
@@ -475,14 +581,26 @@ pub fn device_screen(device: &Value, route: &Value) -> Screen {
             jadpo_matter::route::ADVICE
         )]));
     }
+    let standing = standing(device);
+    // Nothing proves who said so, so it is told and never acted on.
+    if standing == "unreachable" && device["disowned"] == true {
+        screen.push(Block::Alerts(vec![format!(
+            "It says it no longer holds your fabric. If it was reset, run `jadpo matter remove {} --forget`",
+            short(device)
+        )]));
+    }
     let name = device["label"]
         .as_str()
         .map_or_else(|| short(device), str::to_string);
     screen.push(Block::summary(
-        Outcome::Success,
+        if standing == "unreachable" {
+            Outcome::Alert
+        } else {
+            Outcome::Success
+        },
         name,
         vec![
-            Fact::plain(device["state"].as_str().unwrap_or("paired")),
+            Fact::plain(standing),
             Fact::plain(crate::package::plural(
                 endpoints.len(),
                 "endpoint",
@@ -642,14 +760,15 @@ pub fn serve(args: &MatterArgs, env: &Environment) -> u8 {
             ));
             let _ = err.write_all(header.render(&err_style).as_bytes());
             let paint = |token: jadpo_term::Token, text: &str| token.painted(text, &err_style);
-            let _ = write!(
-                err,
-                "{} Pairing code {}  ",
-                paint(jadpo_term::Token::Accent, "?"),
-                paint(jadpo_term::Token::Muted, "hidden")
-            );
-            let _ = err.flush();
-            let typed = crate::config::read_value(true);
+            let typed = crate::config::read_value(true, || {
+                let _ = write!(
+                    err,
+                    "{} Pairing code {}  ",
+                    paint(jadpo_term::Token::Accent, "?"),
+                    paint(jadpo_term::Token::Muted, "hidden")
+                );
+                let _ = err.flush();
+            });
             let _ = writeln!(err);
             let mut typed = match typed {
                 Ok(typed) => zeroize::Zeroizing::new(typed),
@@ -674,14 +793,16 @@ pub fn serve(args: &MatterArgs, env: &Environment) -> u8 {
         }
         Doing::Forget { device } => {
             let paint = |token: jadpo_term::Token, text: &str| token.painted(text, &err_style);
-            let _ = write!(
-                err,
-                "{} Forget {device} if it can't be reached? It keeps your certificate until it is reset {}  ",
-                paint(jadpo_term::Token::Accent, "?"),
-                paint(jadpo_term::Token::Muted, "y/N")
-            );
-            let _ = err.flush();
-            let typed = crate::config::read_value(false).unwrap_or_default();
+            let typed = crate::config::read_value(false, || {
+                let _ = write!(
+                    err,
+                    "{} Forget {device} if it can't be reached? It keeps your certificate until it is reset {}  ",
+                    paint(jadpo_term::Token::Accent, "?"),
+                    paint(jadpo_term::Token::Muted, "y/N")
+                );
+                let _ = err.flush();
+            })
+            .unwrap_or_default();
             if !matches!(typed.trim(), "y" | "Y" | "yes") {
                 let screen = Screen::new().with(Block::summary(
                     Outcome::Success,
@@ -739,6 +860,7 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     let started = Instant::now();
     let mut node = None;
     let mut step: Option<String> = None;
+    let mut way = Way::default();
     let mut ended: Option<Value> = None;
     let mut refusal: Option<Diagnostic> = None;
     let mut request = json!({"do": "pair", "code": code, "label": label});
@@ -752,9 +874,11 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
             return true;
         }
         if let Some(next) = line.get("step").and_then(Value::as_str) {
+            way.bluetooth = line.get("bluetooth") == Some(&Value::Bool(true));
+            way.thread |= line.get("network").and_then(Value::as_str) == Some("thread");
             if let Some(done) = step
                 .as_deref()
-                .and_then(|done| finished(done, &discriminator, node))
+                .and_then(|done| finished(done, &discriminator, way, node))
             {
                 stderr.push_str(&status(Outcome::Success, done));
             }
@@ -804,7 +928,7 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     if let Some(record) = ended.get("paired") {
         if let Some(done) = step
             .as_deref()
-            .and_then(|done| finished(done, &discriminator, node))
+            .and_then(|done| finished(done, &discriminator, way, node))
         {
             stderr.push_str(&status(Outcome::Success, done));
         }
@@ -843,10 +967,23 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     let failed = &ended["failed"];
     let reason = failed["reason"].as_str().unwrap_or("refused");
     let at = step.as_deref().unwrap_or("finding");
-    stderr.push_str(&status(
-        Outcome::Failure,
-        format!("{}: {reason}, {}", doing_words(at), refusal_words(reason)),
-    ));
+    let detail = failed["detail"].as_str();
+    stderr.push_str(
+        &Screen::new()
+            .with(Block::Status {
+                outcome: Outcome::Failure,
+                text: format!(
+                    "{}: {reason}, {}",
+                    doing_words(at, way),
+                    refusal_words(reason)
+                ),
+                rows: detail
+                    .map(|detail| ("because".to_string(), detail.to_string()))
+                    .into_iter()
+                    .collect(),
+            })
+            .render(&err_style),
+    );
     let mut screen = Screen::new();
     if failed["route"] == Value::Bool(true) {
         screen.push(Block::Alerts(vec![format!(
@@ -864,7 +1001,9 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     ));
     let (command, why) = refusal_hint(reason);
     screen.push(Block::hint(command, why));
-    let data = crate::telemetry::to_json(&json!({ "failed": { "reason": reason, "step": at } }));
+    let data = crate::telemetry::to_json(&json!({
+        "failed": { "reason": reason, "step": at, "detail": detail },
+    }));
     Ran {
         stdout: if args.json {
             document(Some(data), &[])
@@ -876,18 +1015,41 @@ pub fn pair_with(args: &MatterArgs, code: &str, env: &Environment) -> Ran {
     }
 }
 
+/// The way a device was paired, as its steps said.
+#[derive(Clone, Copy, Default)]
+struct Way {
+    /// It was found over Bluetooth, being on no network.
+    bluetooth: bool,
+    /// The network it was given is a Thread one.
+    thread: bool,
+}
+
+impl Way {
+    fn network(self) -> &'static str {
+        if self.thread { "Thread" } else { "Wi-Fi" }
+    }
+}
+
 /// The status line of step `step` once it has finished; `None` for one
 /// the screen doesn't list.
-fn finished(step: &str, discriminator: &str, node: Option<u64>) -> Option<String> {
+fn finished(step: &str, discriminator: &str, way: Way, node: Option<u64>) -> Option<String> {
     match step {
-        "finding" => Some(format!(
-            "Found the device on the network, discriminator {discriminator}"
-        )),
+        "finding" => {
+            let place = if way.bluetooth {
+                "over Bluetooth"
+            } else {
+                "on the network"
+            };
+            Some(format!(
+                "Found the device {place}, discriminator {discriminator}"
+            ))
+        }
         "attesting" => Some("Verified its attestation".to_string()),
         "issuing" => Some(match node {
             Some(node) => format!("Issued its certificate, node 0x{node:016X}"),
             None => "Issued its certificate".to_string(),
         }),
+        "joining" => Some(format!("Gave it the {} network", way.network())),
         _ => None,
     }
 }
@@ -911,12 +1073,14 @@ fn read_line(record: &Value) -> String {
 }
 
 /// What step `step` was doing, for the line that says it failed.
-fn doing_words(step: &str) -> &'static str {
+fn doing_words(step: &str, way: Way) -> &'static str {
     match step {
         "opening" => "Opening a session",
         "attesting" => "Verifying its attestation",
         "issuing" => "Issuing its certificate",
         "reading" => "Reading its endpoints",
+        "joining" if way.thread => "Joining the Thread network",
+        "joining" => "Joining the Wi-Fi network",
         "completing" => "Completing the pairing",
         _ => "Finding the device",
     }
@@ -925,7 +1089,7 @@ fn doing_words(step: &str) -> &'static str {
 /// What a `Matter.PairingRefusal` means (area 11, "Pairing a device").
 fn refusal_words(reason: &str) -> &'static str {
     match reason {
-        "not_found" => "no device with the code's discriminator answered on the network",
+        "not_found" => "no device with the code's discriminator answered",
         "wrong_code" => "a device answered, and the passcode didn't open a session",
         "attestation" => "its certificates didn't verify against an authority Jadpo trusts",
         "test_device" => {
@@ -934,7 +1098,7 @@ fn refusal_words(reason: &str) -> &'static str {
         "revoked" => "its certificate is on the CSA's list of revoked ones",
         "no_network" => "it needs Wi-Fi or Thread credentials the connection doesn't have",
         "timed_out" => "it stopped answering",
-        "interrupted" => "the server stopped while pairing",
+        "interrupted" => "the server stopped, or couldn't keep it, while pairing",
         _ => "the device refused a step",
     }
 }
@@ -944,7 +1108,7 @@ fn refusal_hint(reason: &str) -> (&'static str, &'static str) {
     match reason {
         "not_found" => (
             "jadpo matter pair",
-            "again once the device is in pairing mode on this network",
+            "again once the device is in pairing mode nearby",
         ),
         "wrong_code" => (
             "jadpo matter pair",
@@ -953,6 +1117,10 @@ fn refusal_hint(reason: &str) -> (&'static str, &'static str) {
         "test_device" => (
             "jadpo help matter",
             "says how `test_devices: true` lets a test device join",
+        ),
+        "no_network" => (
+            "jadpo help matter",
+            "says how `wifi:` and `thread:` give a new device its network",
         ),
         _ => ("jadpo matter pair", "tries again"),
     }
@@ -1027,7 +1195,7 @@ fn removed_screen(removed: &Value) -> Screen {
     match removed["reason"].as_str() {
         Some("forgotten") => Screen::new().with(
             Block::summary(
-                Outcome::Running,
+                Outcome::Alert,
                 "forgotten",
                 vec![
                     Fact::plain(name),
@@ -1050,6 +1218,159 @@ fn removed_screen(removed: &Value) -> Screen {
             "removed",
             vec![Fact::plain(name), Fact::plain(short)],
         )),
+    }
+}
+
+// --- share -----------------------------------------------------------------------
+
+/// How many minutes a window is open unless `--window` says.
+const WINDOW_DEFAULT: u16 = 15;
+
+/// `jadpo matter share <device> [--window <minutes>]`.
+pub fn share(call: &Call) -> Reply {
+    if let Some(given) =
+        given_flags(call).find(|given| !["--window", "--deployable"].contains(given))
+    {
+        return Reply::failed(arguments(
+            format!("`jadpo matter share` takes no `{given}`"),
+            "It takes `--window` and `--deployable`.".to_string(),
+            format!("Run `jadpo matter share` without `{given}`"),
+        ));
+    }
+    let (Some(device), 2) = (call.arguments.get(1), call.arguments.len()) else {
+        return Reply::failed(arguments(
+            "`jadpo matter share` needs one device".to_string(),
+            "A device is named by its id, the first eight characters of it, or its label when one device has it.".to_string(),
+            "Run `jadpo matter share <device>`".to_string(),
+        ));
+    };
+    let allowed = jadpo_host_native::matter::WINDOW_MINUTES;
+    let minutes = match call.value("--window") {
+        None => WINDOW_DEFAULT,
+        Some(written) => match written.parse::<u16>() {
+            Ok(minutes) if allowed.contains(&minutes) => minutes,
+            _ => {
+                return Reply::failed(arguments(
+                    format!("`{written}` isn't how long a pairing window can be open"),
+                    format!(
+                        "A Matter device opens its window for {} to {} minutes.",
+                        allowed.start(),
+                        allowed.end()
+                    ),
+                    format!(
+                        "Give whole minutes, such as `--window {}`, or leave it out for {WINDOW_DEFAULT}",
+                        allowed.start()
+                    ),
+                ));
+            }
+        },
+    };
+    let app = match app(call, "share") {
+        Ok(app) => app,
+        Err(reply) => return *reply,
+    };
+    let request = json!({"do": "share", "device": device, "window": minutes});
+    match answer(&app, "share", &request) {
+        Ok(answer) => {
+            let data = crate::telemetry::to_json(&answer);
+            Reply::screen(shared_screen(&answer["shared"]), data)
+        }
+        Err(problem) => Reply::failed(*problem),
+    }
+}
+
+/// `share`'s screen: the one place the code is shown.
+pub fn shared_screen(shared: &Value) -> Screen {
+    let device = &shared["device"];
+    let short = short(device);
+    let minutes = shared["window_minutes"].as_u64().unwrap_or_default();
+    let mut facts = Vec::new();
+    if let Some(label) = device["label"].as_str() {
+        facts.push(Fact::plain(label));
+    }
+    facts.push(Fact::plain(short.clone()));
+    if shared["replaced"] == true {
+        facts.push(Fact::plain("the earlier code no longer works"));
+    }
+    Screen::new()
+        .with(Block::Fields(vec![
+            (
+                "code".to_string(),
+                grouped(shared["code"].as_str().unwrap_or_default()),
+            ),
+            (
+                "qr code".to_string(),
+                shared["qr_code"].as_str().unwrap_or_default().to_string(),
+            ),
+            (
+                "window".to_string(),
+                format!("{minutes} minutes, or until an app pairs with the code"),
+            ),
+        ]))
+        .with(Block::summary(Outcome::Success, "shared", facts))
+        .with(Block::hint(
+            format!("jadpo matter share {short}"),
+            "makes a new code if this one is lost",
+        ))
+}
+
+/// A manual code's eleven digits as phones show them: `3497-011-2332`.
+fn grouped(code: &str) -> String {
+    match (code.get(..4), code.get(4..7), code.get(7..)) {
+        (Some(first), Some(second), Some(rest)) => format!("{first}-{second}-{rest}"),
+        _ => code.to_string(),
+    }
+}
+
+/// Why the device `answer` names wasn't shared.
+fn not_shared(code: &str, answer: &Value) -> Diagnostic {
+    let device = &answer["device"];
+    let id = short(device);
+    let name = device["label"]
+        .as_str()
+        .map_or_else(|| id.clone(), str::to_string);
+    let again = format!("jadpo matter share {id}");
+    match code {
+        "window_open" => unavailable(
+            format!("{name}'s pairing window is already open"),
+            "A device has one window at a time, and another app, or the device's own button, opened this one, so it is left as it is.".to_string(),
+            format!("Use the code that app shows, or run `{again}` once that window closes, at most 15 minutes after it opened"),
+            Decider::Human,
+        ),
+        "device_busy" => unavailable(
+            format!("Another app is pairing with {name} or changing it"),
+            "A device takes one such change at a time, and said that one is under way.".to_string(),
+            format!("Run `{again}` in a minute"),
+            Decider::Agent,
+        ),
+        "device_refused" => unavailable(
+            format!("{name} refused to open its pairing window"),
+            match answer["status"].as_u64() {
+                // Matter's `UNSUPPORTED_ACCESS`.
+                Some(0x7E) => "It says your app may not administer it: another app that does may have changed what yours can do.".to_string(),
+                Some(status) => format!("It answered with Matter's status 0x{status:02X}."),
+                None => "It gave no reason.".to_string(),
+            },
+            "Open its pairing window from another app that controls it, or with its button".to_string(),
+            Decider::Human,
+        ),
+        "not_paired" => unavailable(
+            format!("{name} isn't paired"),
+            "Only a device that has joined the fabric, and isn't being removed, can be shared.".to_string(),
+            "Run `jadpo matter devices` to see where it stands".to_string(),
+            Decider::Agent,
+        ),
+        "simulated" => arguments(
+            format!("{name} is a simulated device"),
+            "`jadpo matter simulate` made it, so there is no device whose window could open.".to_string(),
+            "Share a device you paired, from `jadpo matter devices`".to_string(),
+        ),
+        _ => unavailable(
+            format!("{name} can't be reached, so it isn't shared"),
+            "It didn't answer. If its window did open, nobody has the code, and it closes by itself.".to_string(),
+            format!("Check that it is on and on the network, then run `{again}` again"),
+            Decider::Human,
+        ),
     }
 }
 
@@ -1118,19 +1439,18 @@ pub fn running(whose: &Whose) -> String {
 
 /// Nothing answers where the app listens.
 pub fn unreachable(whose: &Whose, command: &str) -> Diagnostic {
+    let typed = typed(command);
     match whose {
         Whose::Dev => unavailable(
             "No `jadpo dev` is running for this project".to_string(),
-            format!(
-                "`jadpo matter {command}` asks the running app, which holds the fabric, never the devices."
-            ),
-            format!("Start `jadpo dev`, then run `jadpo matter {command}` again"),
+            format!("`{typed}` asks the running app, which holds the fabric, never the devices."),
+            format!("Start `jadpo dev`, then run `{typed}` again"),
             Decider::Agent,
         ),
         Whose::Deployable(name) => unavailable(
             format!("`{name}` isn't running on this machine"),
             format!(
-                "`jadpo matter {command} --deployable {name}` asks the running deployable, and nothing answers where it listens. A deployable started with another `{}` listens in that folder instead.",
+                "`{typed} --deployable {name}` asks the running deployable, and nothing answers where it listens. A deployable started with another `{}` listens in that folder instead.",
                 jadpo_host_native::matter::FOLDER_VARIABLE
             ),
             format!(
@@ -1158,6 +1478,268 @@ pub fn unavailable(message: String, reason: String, next: String, decider: Decid
 mod tests {
     use super::*;
 
+    /// A screen at a terminal 100 columns wide, its bold taken out.
+    fn at_a_terminal(screen: &Screen) -> String {
+        let mut style = jadpo_term::Style::new(jadpo_term::Mode::Rich);
+        style.width = 100;
+        let mut text = String::new();
+        let mut coded = false;
+        for c in screen.render(&style).chars() {
+            match c {
+                '\u{1b}' => coded = true,
+                'm' if coded => coded = false,
+                _ if coded => {}
+                c => text.push(c),
+            }
+        }
+        text
+    }
+
+    fn device(id: &str, label: &str, product: (&str, &str), network: &str, paired: &str) -> Value {
+        json!({
+            "id": format!("{id}-2f0b-4c57-9d1e-5b8a7c6d4e3f"),
+            "label": label,
+            "vendor_name": product.0,
+            "product_name": product.1,
+            "network": network,
+            "attestation": "production",
+            "state": "paired",
+            "reachable": true,
+            "last_report_at": "1970-02-19T23:58:00Z",
+            "paired_at": format!("{paired}T00:00:00Z"),
+            "endpoints": [{}],
+        })
+    }
+
+    /// The listing area 14 shows, with one device that doesn't answer.
+    #[test]
+    fn a_device_that_doesnt_answer_is_what_the_listing_points_at() {
+        // 1970-02-20.
+        let now = 50 * 86_400_000;
+        let mut lamp = device(
+            "4c1e77a0",
+            "Desk lamp",
+            ("Example", "Lighting A19"),
+            "wifi",
+            "1970-02-17",
+        );
+        lamp["endpoints"] = json!([{}, {}]);
+        let sensor = device(
+            "9b20d3f1",
+            "Hall sensor",
+            ("Example", "Sensors TH1"),
+            "thread",
+            "1970-02-08",
+        );
+        let mut radiator = device(
+            "e7a5c044",
+            "Radiator",
+            ("Example", "Heating TRV"),
+            "thread",
+            "1970-01-11",
+        );
+        radiator["reachable"] = json!(false);
+        let shown = at_a_terminal(&devices_screen(
+            &[lamp.clone(), sensor, radiator.clone()],
+            "home",
+            now,
+        ));
+        let page = include_str!("../../../docs/language/14-tooling.md");
+        let after = page
+            .split_once("$ jadpo matter devices\n")
+            .expect("the page's listing")
+            .1;
+        let listing = after.split_once("```").expect("its end").0;
+        assert_eq!(shown.trim_end(), listing.trim_end(), "{shown}");
+
+        let all = at_a_terminal(&devices_screen(&[lamp], "home", now));
+        assert!(all.contains("✓ 1 device  1 reachable"), "{all}");
+        let one = at_a_terminal(&device_screen(&radiator, &Value::Null, now));
+        assert!(
+            one.contains("▲ Radiator  unreachable · 1 endpoint"),
+            "{one}"
+        );
+        assert!(one.contains("answered"), "{one}");
+        assert!(one.contains("2 min ago"), "{one}");
+    }
+
+    /// What a device says unsigned is shown, never acted on: it stays on
+    /// the list, and the person says whether it was reset.
+    #[test]
+    fn a_device_that_says_it_left_is_listed_with_how_to_remove_it() {
+        let now = 50 * 86_400_000;
+        let mut lamp = device(
+            "4c1e77a0",
+            "Desk lamp",
+            ("Example", "Lighting A19"),
+            "wifi",
+            "1970-02-17",
+        );
+        let said = "It says it no longer holds your fabric. If it was reset, run `jadpo matter remove 4c1e77a0 --forget`";
+        lamp["disowned"] = json!(true);
+        let answers = at_a_terminal(&device_screen(&lamp, &Value::Null, now));
+        assert!(!answers.contains("no longer holds"), "{answers}");
+        lamp["reachable"] = json!(false);
+        let shown = at_a_terminal(&device_screen(&lamp, &Value::Null, now));
+        let joined = shown.replace("\n  ", " ");
+        assert!(joined.contains(said), "{shown}");
+        let mut other = device(
+            "e7a5c044",
+            "Radiator",
+            ("Example", "Heating TRV"),
+            "thread",
+            "1970-01-11",
+        );
+        other["reachable"] = json!(false);
+        let listed = at_a_terminal(&devices_screen(&[other, lamp], "home", now));
+        assert!(
+            listed.contains("jadpo matter devices show 4c1e77a0  says how to remove it"),
+            "{listed}"
+        );
+    }
+
+    /// An app that answers each request with `lines`, in a folder of its
+    /// own, and what it was sent.
+    #[cfg(unix)]
+    fn answering(
+        name: &str,
+        lines: &[Value],
+    ) -> (
+        MatterArgs,
+        jadpo_host_native::control::Control,
+        std::sync::Arc<std::sync::Mutex<String>>,
+    ) {
+        use std::io::{BufRead as _, Write as _};
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = std::env::temp_dir().join(format!("jadpo-mtr-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir(&folder).expect("a folder");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).expect("private");
+        let socket = folder.join("a.sock");
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let heard = std::sync::Arc::clone(&sent);
+        let lines: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        let control = jadpo_host_native::control::Control::answering(
+            &socket,
+            jadpo_host_native::matter::FOLDER_VARIABLE,
+            std::sync::Arc::new(move |stream, _: &std::sync::atomic::AtomicBool| {
+                let mut line = String::new();
+                let _ = std::io::BufReader::new(&stream).read_line(&mut line);
+                heard.lock().expect("heard").push_str(&line);
+                let _ = (&stream).write_all(lines.as_bytes());
+            }),
+        )
+        .expect("a socket");
+        let args = MatterArgs {
+            app: App {
+                whose: Whose::Dev,
+                socket,
+                connection: "home".to_string(),
+                setting: None,
+            },
+            doing: Doing::Pair { label: None },
+            json: false,
+            choice: ColorChoice::Never,
+        };
+        (args, control, sent)
+    }
+
+    #[cfg(unix)]
+    const CODE: &str = "34970112332";
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pairing_that_fails_says_exactly_why() {
+        let (args, _control, _) = answering(
+            "fails",
+            &[
+                json!({"started": {"node_id": 7}}),
+                json!({"step": "attesting"}),
+                json!({"failed": {
+                    "reason": "attestation",
+                    "detail": "the intermediate certificate has expired",
+                }}),
+            ],
+        );
+        let env = Environment::empty().with_var("NO_COLOR", "1");
+        let ran = pair_with(&args, CODE, &env);
+        assert_eq!(ran.code, 1);
+        assert!(
+            ran.stderr
+                .contains("the intermediate certificate has expired"),
+            "{}",
+            ran.stderr
+        );
+    }
+
+    /// The network a step names is kept from the step that gives it to the
+    /// line that says it was given, or that joining it failed.
+    #[cfg(unix)]
+    #[test]
+    fn a_pairing_names_the_network_it_gave() {
+        let joining = [
+            json!({"started": {"node_id": 7}}),
+            json!({"step": "finding"}),
+            json!({"step": "reading", "bluetooth": true}),
+            json!({"step": "joining", "bluetooth": true, "network": "thread"}),
+        ];
+        let env = Environment::empty().with_var("NO_COLOR", "1");
+        let mut lines = joining.to_vec();
+        lines.push(json!({"step": "completing", "bluetooth": true}));
+        lines.push(json!({"paired": {"id": "4c1e77a0-0000-4000-8000-000000000001"}}));
+        let (args, _control, _) = answering("thread", &lines);
+        let ran = pair_with(&args, CODE, &env);
+        assert_eq!(ran.code, 0, "{}", ran.stderr);
+        assert!(
+            ran.stderr.contains("Gave it the Thread network"),
+            "{}",
+            ran.stderr
+        );
+
+        let mut lines = joining.to_vec();
+        lines.push(json!({"failed": {"reason": "refused", "detail": "it left"}}));
+        let (args, _control, _) = answering("unjoined", &lines);
+        let ran = pair_with(&args, CODE, &env);
+        assert_eq!(ran.code, 1);
+        assert!(
+            ran.stderr.contains("Joining the Thread network: refused"),
+            "{}",
+            ran.stderr
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_answering_all_it_takes_is_busy() {
+        let (args, _control, _) = answering(
+            "busy",
+            &[json!({"refused": "busy", "message": "The app is answering others"})],
+        );
+        let ran = pair_with(&args, CODE, &Environment::empty());
+        assert_eq!(ran.code, 1);
+        assert!(ran.stderr.contains("is busy"), "{}", ran.stderr);
+        assert!(
+            ran.stderr.contains("again in a few seconds"),
+            "{}",
+            ran.stderr
+        );
+    }
+
+    /// Another user of the machine may have made the folder first, and
+    /// listen in it for a pairing code.
+    #[cfg(unix)]
+    #[test]
+    fn a_code_never_goes_through_a_folder_others_can_change() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (args, _control, sent) = answering("open", &[json!({"started": {"node_id": 7}})]);
+        let folder = args.app.socket.parent().expect("a folder");
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o777)).expect("open");
+        let ran = pair_with(&args, CODE, &Environment::empty());
+        assert_eq!(ran.code, 1);
+        assert!(ran.stderr.contains("isn't yours alone"), "{}", ran.stderr);
+        assert_eq!(*sent.lock().expect("sent"), "");
+    }
+
     #[test]
     fn an_age_is_in_its_largest_unit() {
         assert_eq!(age(0, 30_000), "now");
@@ -1169,13 +1751,34 @@ mod tests {
     #[test]
     fn a_finished_step_says_what_it_found() {
         assert_eq!(
-            finished("finding", "3840", None).as_deref(),
+            finished("finding", "3840", Way::default(), None).as_deref(),
             Some("Found the device on the network, discriminator 3840")
         );
+        let wifi = Way {
+            bluetooth: true,
+            thread: false,
+        };
         assert_eq!(
-            finished("issuing", "", Some(7)).as_deref(),
+            finished("finding", "3840", wifi, None).as_deref(),
+            Some("Found the device over Bluetooth, discriminator 3840")
+        );
+        assert_eq!(
+            finished("issuing", "", wifi, Some(7)).as_deref(),
             Some("Issued its certificate, node 0x0000000000000007")
         );
-        assert_eq!(finished("opening", "", None), None);
+        assert_eq!(
+            finished("joining", "", wifi, None).as_deref(),
+            Some("Gave it the Wi-Fi network")
+        );
+        let thread = Way {
+            thread: true,
+            ..wifi
+        };
+        assert_eq!(
+            finished("joining", "", thread, None).as_deref(),
+            Some("Gave it the Thread network")
+        );
+        assert_eq!(doing_words("joining", thread), "Joining the Thread network");
+        assert_eq!(finished("opening", "", wifi, None), None);
     }
 }

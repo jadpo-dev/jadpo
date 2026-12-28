@@ -237,6 +237,12 @@ impl Server {
         ran.map_err(|detail| failed("an admin statement", detail))
     }
 
+    /// Whether this is the server `JADPO_TEST_DATABASE_URL` names, which
+    /// outlives the process and what it leaves there.
+    pub(crate) fn outlives_the_process(&self) -> bool {
+        matches!(self.kind, Kind::External { .. })
+    }
+
     /// Creates a new, empty database named after `stem` and gives its URL.
     /// The name is made unique to this process and call.
     pub fn create_database(&self, stem: &str) -> Result<String, ServerError> {
@@ -268,21 +274,35 @@ impl Server {
     }
 }
 
-/// A tag for the names of the databases this process creates: its id and
-/// the moment it first asked, so processes sharing a server, one after
-/// another or at once, never give two databases the same name.
+/// A tag for the names of the databases this process creates: the moment it
+/// first asked, in seconds, and a digest of that moment and its id, so
+/// processes sharing a server, one after another or at once, never give two
+/// databases the same name, and a later run can tell how old one is
+/// ([`tagged_at`]).
 pub fn process_tag() -> &'static str {
     static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     TAG.get_or_init(|| {
-        let nanos = std::time::SystemTime::now()
+        let since = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos())
             .unwrap_or_default();
         let mut hasher = blake3::Hasher::new();
         hasher.update(&std::process::id().to_le_bytes());
-        hasher.update(&nanos.to_le_bytes());
-        hasher.finalize().to_hex()[..10].to_string()
+        hasher.update(&since.as_nanos().to_le_bytes());
+        format!(
+            "{:08x}{}",
+            since.as_secs(),
+            &hasher.finalize().to_hex()[..8]
+        )
     })
+}
+
+/// When the process that named a database started, in seconds since 1970,
+/// read from the [`process_tag`] in the database's name; `None` for a name
+/// without one.
+pub(crate) fn tagged_at(name: &str) -> Option<u64> {
+    name.split('_')
+        .filter(|part| part.len() == 16 && part.bytes().all(|b| b.is_ascii_hexdigit()))
+        .find_map(|part| u64::from_str_radix(&part[..8], 16).ok())
 }
 
 impl Drop for Server {

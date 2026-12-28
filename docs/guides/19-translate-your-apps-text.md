@@ -1,11 +1,10 @@
 # Translate your app's text
 <!-- topic: guide-translate-your-apps-text -->
 
-Text your server writes for people, such as a page's headline or a failure's wording,
-is translated in Jadpo itself. Each message is a type, each language is a file of
-wordings, and the compiler checks every call, every placeholder and every plural form
-against them, so a missing translation is a compile error, not a blank on a French
-customer's screen. This guide puts a parcel-tracking headline into English and French.
+By the end of this guide a parcel-tracking page will show its headline in English or
+French, whichever the reader's browser asks for. Each message is a type and each language
+is a file of wordings. The compiler checks them against each other, so a missing
+translation is a compile error rather than a blank on a French customer's screen.
 
 You start from an app with an `Order` entity holding how many parcels an order has,
 and a `POST /orders` route to place one. [Build an API](01-build-an-api.md) shows how
@@ -64,10 +63,6 @@ action place_order(input: NewOrder) -> OrderPlaced {
 
 ## List your languages
 
-`locales` names the languages your app supports, and the one to use when no other
-is chosen. A locale is written `Locale.<tag>`, in lower case with `_` for `-`, so
-`Locale.fr_fr` is the French of France.
-
 `app.jadpo`:
 
 ```jadpo check project=guide-translations file=app.jadpo
@@ -79,15 +74,16 @@ locales {
 }
 ```
 
-`locales` and `Locale` are built into Jadpo. Start with the one language, and add French
-once the message works.
+`default: Locale.en_gb` is the language to use when no other is chosen, and `supported:`
+lists every language your app has. A locale is written `Locale.<tag>`, in lower case with
+`_` for `-`, so `Locale.fr_fr` is the French of France.
+
+Start with the one language, and add French once the message works.
 
 ## Declare a message
 
 A message is a type built on `Message`, one to a file in the domain's `translations/`
-folder. Its fields are the wording's placeholders, and its `///` comment reaches
-translators as context. `PluralCount` is a built-in whole number that picks the plural
-form.
+folder.
 
 `domains/shipping/translations/parcels_on_the_way.jadpo`:
 
@@ -98,12 +94,14 @@ type ParcelsOnTheWay = Message {
 }
 ```
 
+- The `///` comment reaches translators as context, so say where the message appears.
+- `type ParcelsOnTheWay = Message` declares the message. Its fields are the values its
+  wording needs.
+- `count: PluralCount` is a whole number that also picks the plural form.
+
 ## Word it
 
-Each language is a file named after its locale. Each entry takes the message's name in
-lower_snake_case. A field of the message becomes a `{field}` placeholder, and a
-`PluralCount` gives one member per form that language needs: English has `one` and
-`other`. Leave one out and `jadpo check` says which.
+Each language is a file named after its locale.
 
 `domains/shipping/translations/en_gb.jadpo`:
 
@@ -115,6 +113,11 @@ translations {
     }
 }
 ```
+
+- `parcels_on_the_way:` is the message's name in lower_snake_case.
+- `one:` and `other:` are the plural forms English has, one line for each. Leave one out
+  and `jadpo check` says which.
+- `{count}` is where the message's `count` goes.
 
 The compiler generates one call for each message, `translations.<domain>.<message>(...)`,
 which takes every field by name, plus `locale:`. A test can call it straight away.
@@ -226,7 +229,8 @@ next: jadpo check  fails until the application words them
 ```
 
 They go under `jadpo:` in a file in the root `translations/` folder, which holds only
-your app's wording for text it didn't write. `text_direction` needs no wording.
+your app's wording for text it didn't write. Each line is one name from that list, with its
+French. `text_direction` needs no wording.
 
 `translations/fr_fr.jadpo`:
 
@@ -250,13 +254,8 @@ translations {
 
 ## Use the message
 
-A message's call returns `PresentationText`, so the result can be shown but never
-stored.
-
-A browser says which languages its reader wants in its `Accept-Language` header.
-`locale.from_accept_language` gives the best of your supported locales, or `default:`
-when none match, and it never fails. A language the request names in its own input
-would be a `Locale` field instead.
+A browser says which languages its reader wants in its `Accept-Language` header, so the
+route takes that header as input.
 
 `domains/shipping/types/browser_languages.jadpo`:
 
@@ -281,6 +280,10 @@ type TrackingRequest = Input {
 }
 ```
 
+`header: "Accept-Language"` fills the field from that request header, and `optional: true`
+allows a request without one. If your callers choose a language themselves, take it as a
+`Locale` field instead.
+
 `domains/shipping/types/tracking_page.jadpo`:
 
 ```jadpo check project=guide-translations file=domains/shipping/types/tracking_page.jadpo
@@ -289,6 +292,9 @@ type TrackingPage = Output {
     headline: PresentationText
 }
 ```
+
+`PresentationText` is what a message's call returns: text that can be shown but never
+stored.
 
 `domains/shipping/actions/show_tracking.jadpo`:
 
@@ -311,6 +317,14 @@ action show_tracking(
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `var order: Order = attempt Order.get(order_id)` | Reads the order, or fails with `OrderNotFound`. |
+| `var reader_locale: Locale = locale.from_accept_language(asked.languages)` | Picks the best of your supported locales for the reader, or `default:` when none match. It never fails. |
+| `headline: translations.shipping.parcels_on_the_way(` | Makes the headline from the message. |
+| `count: order.parcel_count,` | Fills in `{count}` and picks the plural form. |
+| `locale: reader_locale` | Says which language's wording to use. |
 
 `domains/shipping/routes/orders.jadpo`, with the new route and imports:
 
@@ -501,8 +515,3 @@ bring it back, see
 [Enums with wording](../language/10-configuration-and-time.md#enums-with-wording),
 [Tooling for translations](../language/10-configuration-and-time.md#tooling-for-translations) and
 [Failures for client apps](../language/10-configuration-and-time.md#failures-for-client-apps).
-
-## Not built yet
-
-Moving a message to `shared/translations/` isn't built yet as a promotion, so
-when a second domain needs a message, move it there by hand.

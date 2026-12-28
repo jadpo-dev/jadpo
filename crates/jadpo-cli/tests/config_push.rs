@@ -265,9 +265,10 @@ fn plain(screen: &Screen) -> String {
 fn answering<'a>(
     answers: &'a [&'a str],
     asked: &'a mut Vec<String>,
-) -> impl FnMut(&Setting) -> Result<String, String> + 'a {
+) -> impl FnMut(&Setting, &mut dyn FnMut()) -> Result<String, String> + 'a {
     let mut next = answers.iter();
-    move |setting: &Setting| {
+    move |setting: &Setting, prompt: &mut dyn FnMut()| {
+        prompt();
         asked.push(setting.variable.clone());
         next.next()
             .map(|answer| answer.to_string())

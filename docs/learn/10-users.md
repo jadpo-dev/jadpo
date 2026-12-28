@@ -27,11 +27,13 @@ entity User {
 }
 ```
 
-- `unique: true` means no two users have the same address. The
-  migration makes it a rule in the database too.
-- `read: [id]` means a user may read their own record. In a policy list,
-  a field that holds a user's id names that user, and on the user
-  entity itself, `id` is the user's own.
+`email: Email` uses a standard type, so an address that isn't valid is
+refused. `unique: true` means no two users have the same address, and the
+migration makes it a rule in the database too.
+
+`read: [id]` means a user may read their own record. In a policy list, a
+field that holds a user's id names that user, and on the user entity
+itself, `id` is the user's own.
 
 ## Who is calling: the principal
 
@@ -164,8 +166,9 @@ action add_todo(
 }
 ```
 
-`caller.id` is the caller's `User.id`. The route passes
-`current_principal.user`:
+`caller: Principal.user` takes the signed-in user who made the request,
+and `owner_id: caller.id` makes them the todo's owner. The route passes
+the caller in, as `current_principal.user`:
 
 `domains/todos/routes/todos.jadpo`, changed. Every `authentication: RouteAuthentication.none` line is gone, and `add_todo` gets `current_principal.user`.
 
@@ -292,7 +295,16 @@ fixture someone(email: User.email) -> User {
 }
 ```
 
-It needs a failure for an address that's taken:
+| Line | What it does |
+|---|---|
+| `fixture someone(email: User.email) -> User {` | Takes an email address, and returns the user it makes. |
+| `return attempt User.create {` | Creates the user. If that fails, the fixture fails, which stops the test that called it. |
+| `conflict: {` | Says what happens if the new record breaks a `unique:` rule. |
+| `User.email: AlreadyAUser` | Fails with `AlreadyAUser` if the address is taken. |
+
+A create that could break a `unique:` rule must have a `conflict:`, so
+the compiler can be sure nothing is left unhandled. This is the failure
+it names:
 
 `domains/todos/failures/already_a_user.jadpo`:
 
@@ -303,11 +315,6 @@ type AlreadyAUser = Failure {
     message: "That address already belongs to a user."
 }
 ```
-
-`conflict:` is part of a create. A create that could break a `unique:`
-rule must say which failure that becomes, so the compiler can be sure
-nothing is left unhandled. `attempt` passes the failure on, and a
-fixture that fails stops the test that called it.
 
 `milk` takes the owner:
 
@@ -486,11 +493,9 @@ curl http://localhost:3000/todos
 {"error":{"code":"authentication_required","message":"Sign in first.","request_id":"req_6a1019db203240af"}}
 ```
 
-## What you have
+## What comes next
 
-Users, todos that each have an owner, routes that need someone signed
-in, and tests that sign in as a user. Next, on page 11, people sign in
-by email.
+On page 11, people sign in by email.
 
 Read more in the reference: [The principal](../language/08-identity.md#the-principal),
 [Who is calling](../language/08-identity.md#who-is-calling-current_principal)

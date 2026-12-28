@@ -1,0 +1,26 @@
+use house/entities { PowerReading }
+use house/failures { SocketNotKeptYet }
+use house/queries { socket_by_endpoint }
+
+/// Keeps what a socket was drawing when its plug reported.
+action keep_power(
+    report: Matter.ElectricalPowerMeasurement.Changed
+) fails SocketNotKeptYet -> Unit {
+    match report.state.active_power {
+        some(power) -> {
+            match socket_by_endpoint(report.endpoint) {
+                some(socket) -> {
+                    PowerReading.create {
+                        set: {
+                            socket_id: socket.id
+                            taken_at: report.received_at
+                            power: power
+                        }
+                    }
+                }
+                none -> reject SocketNotKeptYet
+            }
+        }
+        none -> {}
+    }
+}

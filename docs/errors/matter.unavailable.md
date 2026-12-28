@@ -4,13 +4,16 @@ The running app couldn't be asked about its Matter devices, because it isn't run
 
 ## Why Jadpo refuses it
 
-Every `jadpo matter` action but `fabric new` asks the running app, which
-holds the fabric, never the devices themselves: in development the
+Every `jadpo matter` action but `fabric new` and `fabric rotate`, and
+`jadpo thread` on its own, asks the running app, which holds the fabric and
+runs its Thread radio, never the devices or the radio themselves: in development the
 project's running `jadpo dev`, and with `--deployable <name>` a native
 deployable running on this machine. Each listens on a socket only the
 app's user can reach. When nothing answers there, there is nothing to
 ask, and Jadpo won't reach the devices behind the app's back, since the
-app is the fabric's one controller.
+app is the fabric's one controller. Nor does it ask through a folder that
+belongs to another user, that others can change or that is a link, since
+whoever answers there might not be the app and could take a pairing code.
 
 ## What it looks like
 
@@ -90,7 +93,39 @@ JADPO_MATTER_SOCKETS=/run/house jadpo matter fabric show --deployable app
 A deployable that logged `matter.control_failed` as it started says why it
 couldn't listen.
 
+**If the folder isn't yours alone**, make one that only the user the app
+runs as can open, and give it to the app and the command, both run as that
+user:
+
+```sh
+mkdir -m 700 "$HOME/matter-sockets"
+JADPO_MATTER_SOCKETS="$HOME/matter-sockets" jadpo dev
+JADPO_MATTER_SOCKETS="$HOME/matter-sockets" jadpo matter fabric show
+```
+
+The last is run in another terminal, while the app runs.
+
+**If the app is busy**, answering as many requests as it takes at once, run
+the command again in a few seconds:
+
+```sh
+jadpo matter fabric show
+```
+
+It answers once one of those requests has ended.
+
+**If the device's pairing window is already open**, opened by another app or
+the device's own button, wait for it to close, 15 minutes at most, or close it
+where it was opened, then share the device again:
+
+```sh
+jadpo matter share 4c1e77a0
+```
+
+It opens the window again and prints a new code for the other app.
+
 ## Related
 
 - [`jadpo matter`](../language/14-tooling.md#jadpo-matter)
+- [`jadpo thread`](../language/14-tooling.md#jadpo-thread)
 - [Matter devices](../language/11-integrations.md#matter-devices)

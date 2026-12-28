@@ -64,6 +64,7 @@
     )
 )]
 
+mod aside;
 pub mod channels;
 pub mod control;
 pub mod deployable;
@@ -80,6 +81,17 @@ pub mod matter;
 #[cfg(not(feature = "matter"))]
 #[path = "matter_absent.rs"]
 pub mod matter;
+#[cfg(all(unix, feature = "radio"))]
+mod radio;
+#[cfg(all(unix, feature = "radio"))]
+#[doc(hidden)]
+pub use radio::over as over_radio;
+/// What a deployable whose Matter connection has no Thread radio of its
+/// own has in the radio's place: nothing, and a start refused if the plan
+/// names one.
+#[cfg(all(feature = "matter", not(all(unix, feature = "radio"))))]
+#[path = "radio_absent.rs"]
+mod radio;
 pub mod services;
 mod signals;
 mod socket;
@@ -737,6 +749,11 @@ impl Host for NativeHost {
     /// `LocalSet`'s whole tick, so other requests' replies would wait.
     fn yield_now(&self) -> LocalFuture<'_, ()> {
         Box::pin(tokio::task::yield_now())
+    }
+
+    /// tokio's blocking pool, at most one a core at once for the process.
+    fn aside(&self, work: jadpo_runtime::Aside) -> LocalFuture<'_, ()> {
+        Box::pin(aside::run(work))
     }
 
     /// The process's monotonic clock, from when it was first read.

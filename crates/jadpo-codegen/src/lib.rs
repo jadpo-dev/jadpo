@@ -267,6 +267,16 @@ fn project(
             quote!(super::#module::#function)
         })
         .collect();
+    // The functions written a second time, for bodies that wait.
+    let asides: BTreeMap<u32, TokenStream> = body::asides(plan)
+        .into_iter()
+        .filter_map(|number| {
+            let callable = callables.get(number as usize)?;
+            let module = modules.get(number as usize)?;
+            let function = names::aside(number, callable);
+            Some((number, quote!(super::#module::#function)))
+        })
+        .collect();
     let mut refusals = Vec::new();
     let mut code: BTreeMap<String, Vec<TokenStream>> = BTreeMap::new();
     let mut table = Vec::new();
@@ -284,9 +294,29 @@ fn project(
             recording: false,
             handling: Vec::new(),
             inline: None,
+            asides: &asides,
+            aside: false,
         }
         .callable(number, &function);
         code.entry(module.to_string()).or_default().push(tokens);
+        if asides.contains_key(&number) {
+            let tokens = Emitter {
+                plan,
+                callable,
+                number,
+                shape,
+                paths: &paths,
+                refusals: &mut refusals,
+                label: None,
+                recording: false,
+                handling: Vec::new(),
+                inline: None,
+                asides: &asides,
+                aside: true,
+            }
+            .callable_aside(&names::aside(number, callable));
+            code.entry(module.to_string()).or_default().push(tokens);
+        }
         let entry = names::entry(number);
         let variant = match shape {
             Shape::Function => quote!(Function),
@@ -330,6 +360,8 @@ fn project(
             recording: false,
             handling: Vec::new(),
             inline: None,
+            asides: &asides,
+            aside: false,
         }
         .row(row, &name);
         code.entry(module.to_string()).or_default().push(tokens);

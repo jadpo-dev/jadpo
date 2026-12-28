@@ -17,12 +17,12 @@ use std::time::{Duration, Instant};
 
 use jadpo_matter::controller::{Refusal, Step};
 use jadpo_matter::{
-    Code, Config, Controller, DeviceReport, Discriminator, Happening, PairRequest, Removal,
-    TrustStore, new_fabric,
+    Bluetooth, Code, Config, Controller, DeviceReport, Discriminator, Fabric, Happening,
+    PairRequest, Removal, ThreadDataset, TrustStore, Wifi, new_fabric,
 };
 use serde_json::Value;
 
-const TEST_VENDOR: u16 = 0xFFF1;
+pub(crate) const TEST_VENDOR: u16 = 0xFFF1;
 
 /// A virtual device, stopped when dropped.
 pub(crate) struct Device {
@@ -40,7 +40,7 @@ impl Device {
     }
 
     /// A device of `kind` advertising `discriminator`, another's.
-    fn start_at(kind: &str, discriminator: u16, extra: &[&str]) -> Device {
+    pub(crate) fn start_at(kind: &str, discriminator: u16, extra: &[&str]) -> Device {
         let short = hold(Some(usize::from(discriminator >> 8)));
         Device::spawn(kind, discriminator, short, extra)
     }
@@ -86,6 +86,11 @@ impl Device {
         }
     }
 
+    /// Whether it still runs: one that failed has stopped.
+    pub(crate) fn running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
     /// Sends it `command` on stdin and waits for the line saying it took
     /// it, the one with `answer` in it.
     pub(crate) fn tell(&mut self, command: &str, answer: &str) -> Value {
@@ -103,9 +108,46 @@ impl Device {
         }
     }
 
-    /// Its pairing code, read as `Matter.SetupCode` is.
+    /// The next line it prints with `name` in it, or `None` after `within`.
+    pub(crate) fn said(&self, name: &str, within: Duration) -> Option<Value> {
+        let deadline = Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) if !line[name].is_null() => return Some(line[name].clone()),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+
+    /// What it said of itself as it started.
+    pub(crate) fn ready(&self, name: &str) -> &Value {
+        &self.ready[name]
+    }
+
+    /// Where a device started with `--bluetooth rig` is found.
+    pub(crate) fn bluetooth(&self) -> std::net::SocketAddr {
+        self.ready["bluetooth"]
+            .as_str()
+            .and_then(|at| at.parse().ok())
+            .expect("its Bluetooth's address")
+    }
+
+    /// The code its QR code holds, read as `Matter.SetupCode` is. It names
+    /// the whole discriminator, so no other run's device on the network is
+    /// likely to be tried with it.
     pub(crate) fn code(&self) -> Code {
-        let text = self.ready["manual_code"].as_str().expect("a manual code");
+        self.read("qr_code")
+    }
+
+    /// Its manual code, which names four bits of the discriminator.
+    pub(crate) fn manual_code(&self) -> Code {
+        self.read("manual_code")
+    }
+
+    fn read(&self, name: &str) -> Code {
+        let text = self.ready[name].as_str().expect("its code");
         let parts = jadpo_std::matter::setup_code::parse(text).expect("the device's code reads");
         let discriminator = match parts.discriminator {
             jadpo_std::matter::setup_code::Discriminator::Long(long) => Discriminator::Long(long),
@@ -116,7 +158,14 @@ impl Device {
         Code::new(parts.passcode, discriminator)
     }
 
-    fn discriminator(&self) -> u16 {
+    /// A code that finds it, and whose passcode isn't its own.
+    pub(crate) fn wrong_code(&self) -> Code {
+        let passcode =
+            u32::try_from(self.ready["passcode"].as_u64().expect("its passcode")).expect("27 bits");
+        Code::new(passcode + 1, self.code().discriminator())
+    }
+
+    pub(crate) fn discriminator(&self) -> u16 {
         u16::try_from(
             self.ready["discriminator"]
                 .as_u64()
@@ -228,19 +277,49 @@ fn examples_dir() -> std::path::PathBuf {
 }
 
 pub(crate) fn controller(test_devices: bool) -> Controller {
+    controller_over(test_devices, None, None, Bluetooth::System)
+}
+
+/// A controller that gives devices out of their box `wifi` and `thread`,
+/// and finds them over `bluetooth`.
+pub(crate) fn controller_over(
+    test_devices: bool,
+    wifi: Option<Wifi>,
+    thread: Option<ThreadDataset>,
+    bluetooth: Bluetooth,
+) -> Controller {
     let (fabric, _root) =
         new_fabric(TEST_VENDOR, jadpo_matter::controller::now_unix()).expect("a fabric");
+    started(fabric, test_devices, wifi, thread, bluetooth)
+}
+
+/// A controller of `fabric`, which takes test devices.
+pub(crate) fn controller_of(fabric: Fabric, bluetooth: Bluetooth) -> Controller {
+    started(fabric, true, None, None, bluetooth)
+}
+
+fn started(
+    fabric: Fabric,
+    test_devices: bool,
+    wifi: Option<Wifi>,
+    thread: Option<ThreadDataset>,
+    bluetooth: Bluetooth,
+) -> Controller {
     Controller::start(Config {
         fabric,
         label: "Jadpo tests".to_string(),
         interface: None,
         test_devices,
+        wifi,
+        thread,
+        bluetooth,
+        mesh: None,
         trust: TrustStore::built_in().expect("the trust store"),
     })
     .expect("the controller starts")
 }
 
-fn request(node_id: u64, code: Code) -> PairRequest {
+pub(crate) fn request(node_id: u64, code: Code) -> PairRequest {
     let mut pairing = [0u8; 16];
     getrandom::fill(&mut pairing).expect("randomness");
     PairRequest {
@@ -250,22 +329,26 @@ fn request(node_id: u64, code: Code) -> PairRequest {
     }
 }
 
-/// Every happening up to the pairing's end, or panics after `within`.
-fn ended(controller: &Controller, within: Duration) -> (Vec<Step>, Happening) {
+/// Every happening up to the pairing's end, or panics after `within`. As
+/// the runtime does, it says that the pairing is kept before it completes.
+pub(crate) fn ended(controller: &Controller, within: Duration) -> (Vec<Step>, Happening) {
     let happenings = controller.happenings();
     let mut steps = Vec::new();
     let deadline = Instant::now() + within;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        let next = futures_lite::future::block_on(futures_lite::future::or(
-            async { happenings.recv().await.ok() },
-            async {
+        let next =
+            futures_lite::future::block_on(futures_lite::future::or(happenings.recv(), async {
                 async_io::Timer::after(left).await;
                 None
-            },
-        ));
+            }));
         match next {
-            Some(Happening::Step { step, .. }) => steps.push(step),
+            Some(Happening::Step { step, pairing, .. }) => {
+                steps.push(step);
+                if step == Step::Completing {
+                    controller.handle().keeps(pairing, true);
+                }
+            }
             Some(other) => return (steps, other),
             None => panic!("the pairing didn't end within {within:?}; steps {steps:?}"),
         }
@@ -273,7 +356,12 @@ fn ended(controller: &Controller, within: Duration) -> (Vec<Step>, Happening) {
 }
 
 pub(crate) fn paired(controller: &Controller, device: &Device, node_id: u64) -> DeviceReport {
-    assert!(controller.pair(request(node_id, device.code())));
+    paired_by(controller, device.code(), node_id)
+}
+
+/// The device `code` opens, paired as node `node_id`.
+pub(crate) fn paired_by(controller: &Controller, code: Code, node_id: u64) -> DeviceReport {
+    assert!(controller.pair(request(node_id, code)));
     match ended(controller, Duration::from_secs(120)) {
         (
             steps,
@@ -313,6 +401,7 @@ pub(crate) fn has_node(node_id: u64) -> impl Fn(&[Value]) -> bool {
 
 fn endpoint(report: &DeviceReport, number: u16) -> &jadpo_matter::EndpointReport {
     report
+        .description
         .endpoints
         .iter()
         .find(|endpoint| endpoint.number == number)
@@ -345,12 +434,12 @@ fn each_virtual_device_pairs_from_its_code_with_its_endpoints() {
         let report = paired(&controller, &device, node_id);
         assert_eq!(report.vendor_id, TEST_VENDOR, "{kind}");
         assert_eq!(
-            report.vendor_name.as_deref(),
+            report.description.vendor_name.as_deref(),
             Some("Jadpo test rig"),
             "{kind}"
         );
         assert_eq!(
-            report.serial_number.as_deref(),
+            report.description.serial_number.as_deref(),
             Some(format!("JADPO-{:04}", device.discriminator()).as_str()),
             "{kind}"
         );
@@ -483,10 +572,10 @@ fn a_device_sharing_its_discriminator_with_another_still_pairs() {
     let controller = controller(true);
     let other = Device::start("plug", &[]);
     let meant = Device::start_at("plug", other.discriminator(), &[]);
-    paired(&controller, &meant, 11);
+    paired_by(&controller, meant.manual_code(), 11);
     meant.fabrics_until(has_node(11), Duration::from_secs(10));
     // The other is untouched, and pairs from its own code.
-    paired(&controller, &other, 12);
+    paired_by(&controller, other.manual_code(), 12);
     other.fabrics_until(has_node(12), Duration::from_secs(10));
 }
 
@@ -519,14 +608,14 @@ fn a_controller_stopped_mid_pairing_leaves_the_device_without_its_certificate() 
     // The steps it reported before it stopped, then how it ended.
     let failed = loop {
         match happenings.try_recv() {
-            Ok(Happening::Step { .. }) => {}
+            Some(Happening::Step { .. }) => {}
             other => break other,
         }
     };
     assert!(
         matches!(
             failed,
-            Ok(Happening::Failed {
+            Some(Happening::Failed {
                 refusal: Refusal::Interrupted,
                 holds: false,
                 ..

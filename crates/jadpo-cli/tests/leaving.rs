@@ -6,7 +6,9 @@
 //! applied to an empty database by `psql` alone, and add tables and their
 //! keys and indexes, and no function, trigger or extension; then a small
 //! project's seed writes records through its actions and `psql` reads
-//! them back as ordinary rows.
+//! them back as ordinary rows. A backup `pg_dump` takes of that database,
+//! which `pg_restore` puts in an empty one, is one the project carries on
+//! from (docs/guides/26-back-up-and-restore.md).
 //!
 //! The server is the one `JADPO_TEST_DATABASE_URL` names or one started
 //! from the machine's PostgreSQL tools; `JADPO_SKIP_POSTGRES=1` skips
@@ -29,19 +31,19 @@ fn checkout() -> PathBuf {
         .to_path_buf()
 }
 
-fn write(root: &Path, path: &str, text: &str) {
+pub(crate) fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().expect("parent")).expect("folders");
     fs::write(path, text).expect("write");
 }
 
-fn jadpo(cwd: &Path, args: &[&str]) -> Output {
+pub(crate) fn jadpo(cwd: &Path, args: &[&str]) -> Output {
     Jadpo::default().run(cwd, args)
 }
 
-/// PostgreSQL's `psql`: on `PATH`, else in the folder `pg_config` names,
-/// else the newest of the usual installs.
-fn psql() -> PathBuf {
+/// PostgreSQL's own program `name` (`psql`, `pg_dump`): on `PATH`, else in
+/// the folder `pg_config` names, else the newest of the usual installs.
+fn postgresql(name: &str) -> PathBuf {
     let on_path = std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
         .unwrap_or_default();
@@ -74,15 +76,15 @@ fn psql() -> PathBuf {
         .into_iter()
         .chain(configured)
         .chain(usual)
-        .map(|dir| dir.join("psql"))
+        .map(|dir| dir.join(name))
         .find(|path| path.is_file())
-        .expect("psql: these tests read the database with PostgreSQL's own client")
+        .unwrap_or_else(|| panic!("{name}: these tests use PostgreSQL's own programs"))
 }
 
 /// Runs `psql` against `address` with `args`, stopping at the first
 /// error, and gives what it printed.
-fn psql_run(address: &str, args: &[&str]) -> String {
-    let output = Command::new(psql())
+pub(crate) fn psql_run(address: &str, args: &[&str]) -> String {
+    let output = Command::new(postgresql("psql"))
         .args(["-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", address])
         .args(args)
         .output()
@@ -97,7 +99,7 @@ fn psql_run(address: &str, args: &[&str]) -> String {
 }
 
 /// Each row `sql` gives, its columns joined by `|`.
-fn psql_rows(address: &str, sql: &str) -> Vec<String> {
+pub(crate) fn psql_rows(address: &str, sql: &str) -> Vec<String> {
     psql_run(address, &["-A", "-t", "-F", "|", "-c", sql])
         .lines()
         .map(str::to_string)
@@ -107,7 +109,7 @@ fn psql_rows(address: &str, sql: &str) -> Vec<String> {
 /// A new, empty database on the test server, as a `postgresql://` URL
 /// both `psql` and a `PostgresUrl` setting take; `None` when live
 /// PostgreSQL is skipped.
-fn database(stem: &str) -> Option<String> {
+pub(crate) fn database(stem: &str) -> Option<String> {
     if !jadpo_test::live() {
         return None;
     }
@@ -202,7 +204,7 @@ fn the_golden_todos_migrations_are_plain_postgresql_psql_applies() {
     assert_eq!(machinery(&address), before);
 }
 
-const CHORES: &[(&str, &str)] = &[
+pub(crate) const CHORES: &[(&str, &str)] = &[
     (
         "app.jadpo",
         r#"application {
@@ -295,24 +297,24 @@ seed {
 }
 "#,
     ),
+    (
+        "database/seeds/one_more.jadpo",
+        r#"use house
+use house/types { Priority }
+
+/// One chore more, for local development.
+seed {
+    attempt house.add_chore("Sweep the path", Priority.low)
+}
+"#,
+    ),
 ];
 
 #[test]
 fn records_the_app_writes_are_rows_psql_reads() {
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("leaving-chores");
-    let _ = fs::remove_dir_all(&root);
-    for (path, text) in CHORES {
-        write(&root, path, text);
-    }
-    let migrated = jadpo(&root, &["migrate", "new", "initial"]);
-    assert_eq!(migrated.code, 0, "{}{}", migrated.stdout, migrated.stderr);
-    assert_eq!(jadpo(&root, &["records", "update"]).code, 0);
-    let Some(address) = database("leaving_chores") else {
+    let Some((_, address)) = seeded_chores("leaving-chores", "leaving_chores") else {
         return;
     };
-    write(&root, ".env.local", &format!("DATABASE_URL={address}\n"));
-    let seeded = jadpo(&root, &["seed", "two_chores"]);
-    assert_eq!(seeded.code, 0, "{}{}", seeded.stdout, seeded.stderr);
     assert_eq!(
         psql_rows(
             &address,
@@ -320,4 +322,83 @@ fn records_the_app_writes_are_rows_psql_reads() {
         ),
         ["Fix the gate|f|high", "Water the plants|f|low"]
     );
+}
+
+/// The project in `folder` with its first migration, and a database it is
+/// seeded in: `None` when live PostgreSQL is skipped.
+fn seeded_chores(folder: &str, stem: &str) -> Option<(PathBuf, String)> {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
+    let _ = fs::remove_dir_all(&root);
+    for (path, text) in CHORES {
+        write(&root, path, text);
+    }
+    let migrated = jadpo(&root, &["migrate", "new", "initial"]);
+    assert_eq!(migrated.code, 0, "{}{}", migrated.stdout, migrated.stderr);
+    assert_eq!(jadpo(&root, &["records", "update"]).code, 0);
+    let address = database(stem)?;
+    write(&root, ".env.local", &format!("DATABASE_URL={address}\n"));
+    let seeded = jadpo(&root, &["seed", "two_chores"]);
+    assert_eq!(seeded.code, 0, "{}{}", seeded.stdout, seeded.stderr);
+    Some((root, address))
+}
+
+#[test]
+fn a_restored_backup_is_a_database_the_app_carries_on_from() {
+    let Some((root, address)) = seeded_chores("restored-chores", "backup_chores") else {
+        return;
+    };
+    let backup = root.join("chores.dump");
+    let run = |program: &str, args: &[&str]| {
+        let output = Command::new(postgresql(program))
+            .args(args)
+            .output()
+            .expect("it runs");
+        assert!(
+            output.status.success(),
+            "{program}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let file = backup.to_string_lossy();
+    run(
+        "pg_dump",
+        &["--format=custom", "--file", &file, "--dbname", &address],
+    );
+    // What is written after the backup isn't in it.
+    let later = jadpo(&root, &["seed", "one_more"]);
+    assert_eq!(later.code, 0, "{}{}", later.stdout, later.stderr);
+
+    let restored = database("restored_chores").expect("a database");
+    run(
+        "pg_restore",
+        &[
+            "--no-owner",
+            "--exit-on-error",
+            "--single-transaction",
+            "--dbname",
+            &restored,
+            &file,
+        ],
+    );
+    write(&root, ".env.local", &format!("DATABASE_URL={restored}\n"));
+    let chores = "SELECT title, done, priority FROM chore ORDER BY title";
+    assert_eq!(
+        psql_rows(&restored, chores),
+        ["Fix the gate|f|high", "Water the plants|f|low"]
+    );
+    // It has every migration, so nothing is applied again.
+    let recorded = "SELECT name, digest, applied_at FROM jadpo_migrations ORDER BY name";
+    let before = psql_rows(&restored, recorded);
+    assert_eq!(before, psql_rows(&address, recorded));
+    let applied = jadpo(&root, &["migrate", "apply"]);
+    assert_eq!(applied.code, 0, "{}{}", applied.stdout, applied.stderr);
+    assert_eq!(psql_rows(&restored, recorded), before);
+    // The app writes to it, and its rules still hold.
+    let more = jadpo(&root, &["seed", "one_more"]);
+    assert_eq!(more.code, 0, "{}{}", more.stdout, more.stderr);
+    assert_eq!(psql_rows(&restored, chores).len(), 3);
+    let again = jadpo(&root, &["seed", "two_chores"]);
+    assert_ne!(again.code, 0, "{}{}", again.stdout, again.stderr);
+    let said = format!("{}{}", again.stdout, again.stderr);
+    assert!(said.contains("ChoreExists"), "{said}");
 }

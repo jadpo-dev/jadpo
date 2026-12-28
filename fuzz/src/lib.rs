@@ -4,9 +4,16 @@
 //! (docs/security.md, "Fuzzing"). Every panic is a bug; so is a broken
 //! guarantee, which these assert.
 
+#[expect(dead_code, reason = "only a session that goes well is a seed")]
+#[path = "../../crates/jadpo-matter/tests/border_router/server.rs"]
+mod border_router_server;
 pub mod check;
+pub mod matter;
 pub mod parse;
+pub mod radio;
+pub mod registry;
 pub mod request;
+pub mod router;
 
 /// The repository's root, where the teaching examples are.
 pub fn root() -> std::path::PathBuf {

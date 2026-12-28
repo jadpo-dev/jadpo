@@ -374,11 +374,11 @@ pub fn file_outside(db: &dyn Db, project: Project, file: File) -> BTreeMap<Key, 
 }
 
 /// Whether the package action named `canonical` (`AcmeDirectory.bind`)
-/// itself sends a `Password` out, by calling one of its package's own
+/// itself sends a `kept` secret out, by calling one of its package's own
 /// operations whose input holds one (area 19, "Where a secret can go"):
 /// a package action can't call another (area 11, "What package code may
 /// do"), so its own calls are all there is.
-pub fn sends_a_password(db: &dyn Db, project: Project, canonical: &str) -> bool {
+pub fn sends_out(db: &dyn Db, project: Project, canonical: &str, kept: &str) -> bool {
     let Some(action) = crate::package_code::actions(db, project)
         .iter()
         .find(|action| action.canonical == canonical)
@@ -414,9 +414,7 @@ pub fn sends_a_password(db: &dyn Db, project: Project, canonical: &str) -> bool 
                                 operations.find(&action.folder, resource, name)
                             })
                             .and_then(|found| found.input.as_ref())
-                            .is_some_and(|(input, _)| {
-                                super::secrets::holds_password(&lookup, input)
-                            }),
+                            .is_some_and(|(input, _)| super::secrets::holds(&lookup, input, kept)),
                         _ => false,
                     })
                 })

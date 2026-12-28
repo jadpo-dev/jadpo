@@ -13,8 +13,10 @@
 //! with `--forget` only; a server stopped mid-pairing leaves the device
 //! holding no certificate Jadpo doesn't know. The stand-in answers the
 //! calls as a fabric with no devices. Compiled, a native deployable holds
-//! the fabric and pairs, and its second server takes it over within ten
-//! seconds of the first stopping.
+//! the fabric and pairs, and its second server, started with the fabric
+//! rotated since (chunk MT11), takes it over within ten seconds of the
+//! first stopping, and shares the device with another controller, each
+//! commanding it.
 
 use std::fs;
 use std::io::{BufRead as _, BufReader};
@@ -29,9 +31,9 @@ use serde_json::{Value, json};
 
 use crate::http::Dev;
 
-const APP: &str = "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n        home: {\n            driver: Driver.matter\n            fabric: config.home_fabric\n            label: \"Jadpo tests\"\n            test_devices: true\n            domains: [lighting]\n        }\n    }\n    events: {\n        store: main\n    }\n}\n";
+pub(super) const APP: &str = "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n        home: {\n            driver: Driver.matter\n            fabric: config.home_fabric\n            label: \"Jadpo tests\"\n            test_devices: true\n            domains: [lighting]\n        }\n    }\n    events: {\n        store: main\n    }\n    receiving: {\n        home: {\n            events: [Matter.DeviceAdded, Matter.DeviceRemoved, Matter.PairingFailed]\n        }\n    }\n}\n";
 
-const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n}\n";
+pub(super) const CONFIG: &str = "config {\n    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.\n    home_fabric: Matter.Fabric\n}\n";
 
 const FILES: &[(&str, &str)] = &[
     (
@@ -112,7 +114,7 @@ const FILES: &[(&str, &str)] = &[
     ),
 ];
 
-fn write(root: &Path, path: &str, text: &str) {
+pub(super) fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().expect("parent")).expect("folders");
     fs::write(path, text).expect("write");
@@ -128,7 +130,7 @@ fn write_project(root: &Path) {
 
 /// The app at a fresh folder called `name`, its migration written and,
 /// with `fabric`, a fabric made for it.
-fn project(name: &str, fabric: bool) -> PathBuf {
+pub(super) fn project(name: &str, fabric: bool) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("matter-mt3-{name}"));
     let _ = fs::remove_dir_all(&root);
     write_project(&root);
@@ -185,6 +187,8 @@ pub(super) struct Device {
     child: Child,
     lines: mpsc::Receiver<Value>,
     ready: Value,
+    /// It is on a Bluetooth adapter, which it lets go of before it stops.
+    on_adapter: bool,
 }
 
 impl Device {
@@ -221,6 +225,7 @@ impl Device {
             child,
             lines,
             ready,
+            on_adapter: extra.contains(&"--bluetooth"),
         }
     }
 
@@ -232,8 +237,9 @@ impl Device {
             .to_string()
     }
 
-    /// Its QR code's text.
-    fn qr_code(&self) -> String {
+    /// Its QR code's text, which names its whole discriminator, so no other
+    /// device on the network is likely to be tried with it.
+    pub(super) fn qr_code(&self) -> String {
         self.ready["qr_code"]
             .as_str()
             .expect("a QR code")
@@ -257,24 +263,53 @@ impl Device {
     /// Makes the next `count` commands it is sent act and go unanswered,
     /// once it says it has taken that.
     pub(super) fn lose(&mut self, count: u32) {
+        assert_eq!(self.tell(&format!("lose {count}"), "losing"), count);
+    }
+
+    /// Sends it `command`, and gives what it says of `answer` once it has
+    /// taken it.
+    pub(super) fn tell(&mut self, command: &str, answer: &str) -> Value {
         use std::io::Write as _;
         let stdin = self.child.stdin.as_mut().expect("its input");
-        writeln!(stdin, "lose {count}").expect("the device reads its input");
+        writeln!(stdin, "{command}").expect("the device reads its input");
         stdin.flush().expect("the device reads its input");
+        self.said(answer)
+    }
+
+    /// What it says next of `what`, within ten seconds.
+    pub(super) fn said(&self, what: &str) -> Value {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let line = self
                 .lines
                 .recv_timeout(left)
-                .expect("the device takes the losing");
-            if line["losing"] == count {
-                return;
+                .unwrap_or_else(|_| panic!("the device said nothing of `{what}`"));
+            if !line[what].is_null() {
+                return line[what].clone();
             }
         }
     }
 
+    /// All it has said that nothing here has read.
+    pub(super) fn unread(&self) -> Vec<Value> {
+        self.lines.try_iter().collect()
+    }
+
+    /// Its passcode and discriminator, for a controller that isn't the
+    /// app's.
+    pub(super) fn code(&self) -> jadpo_matter::Code {
+        let number = |name: &str| self.ready[name].as_u64().expect("a number");
+        jadpo_matter::Code::new(
+            u32::try_from(number("passcode")).expect("27 bits"),
+            jadpo_matter::Discriminator::Long(
+                u16::try_from(number("discriminator")).expect("12 bits"),
+            ),
+        )
+    }
+
     /// The fabrics it holds once they settle to what `wanted` accepts.
+    #[track_caller]
     pub(super) fn fabrics_until(
         &self,
         wanted: impl Fn(&[Value]) -> bool,
@@ -301,6 +336,18 @@ impl Device {
 
 impl Drop for Device {
     fn drop(&mut self) {
+        use std::io::Write as _;
+        if self.on_adapter
+            && let Some(stdin) = &mut self.child.stdin
+            && writeln!(stdin, "quiet").is_ok()
+        {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while let Ok(line) = self
+                .lines
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                && line["quiet"].is_null()
+            {}
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -515,7 +562,7 @@ fn has(devices: &[Vec<String>], wanted: &str) -> bool {
 /// fails `not_found`, and `jadpo matter devices` says there is no fabric.
 #[test]
 fn the_stand_in_answers_the_calls_as_a_fabric_with_no_devices() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("stand-in", false);
@@ -580,7 +627,7 @@ fn the_stand_in_answers_the_calls_as_a_fabric_with_no_devices() {
 /// is removed, holding the fabric no more.
 #[test]
 fn each_virtual_device_pairs_from_its_code_and_is_removed() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("pairs", true);
@@ -729,7 +776,7 @@ fn each_virtual_device_pairs_from_its_code_and_is_removed() {
     let shown = jadpo(&root, &["matter", "devices"], false);
     assert_eq!(shown.code, 0, "{}", shown.stderr);
     assert!(
-        shown.stdout.contains("6 devices: 6 paired"),
+        shown.stdout.contains("6 devices: 6 reachable"),
         "{}",
         shown.stdout
     );
@@ -835,7 +882,7 @@ pub(super) fn holding(root: &Path, url: &str) -> Dev {
 }
 
 /// Starts pairing `code` through the app's route: the pairing's id.
-fn pair(dev: &Dev, code: &str, label: Option<&str>) -> String {
+pub(super) fn pair(dev: &Dev, code: &str, label: Option<&str>) -> String {
     let body = json!({"code": code, "label": label}).to_string();
     let started = dev.send(
         "POST",
@@ -855,7 +902,7 @@ fn pair(dev: &Dev, code: &str, label: Option<&str>) -> String {
 /// fails the pairing `interrupted` once its fail-safe has passed.
 #[test]
 fn a_server_stopped_mid_pairing_leaves_no_certificate_jadpo_doesnt_know() {
-    if std::env::var_os("JADPO_SKIP_POSTGRES").is_some() {
+    if !jadpo_test::live() {
         return;
     }
     let root = project("stopped", true);
@@ -866,7 +913,7 @@ fn a_server_stopped_mid_pairing_leaves_no_certificate_jadpo_doesnt_know() {
     // stop, which it does as soon as the device holds it; the device drops
     // the certificate when its fail-safe ends, a minute after it was armed.
     let light = Device::start("light", &["--deaf-after-pairing-ms", "10000"]);
-    let pairing = pair(&dev, &light.manual_code(), Some("Hall"));
+    let pairing = pair(&dev, &light.qr_code(), Some("Hall"));
     light.fabrics_until(|fabrics| !fabrics.is_empty(), Duration::from_secs(90));
     drop(dev);
     assert!(
@@ -889,6 +936,73 @@ fn a_server_stopped_mid_pairing_leaves_no_certificate_jadpo_doesnt_know() {
 }
 
 // --- compiled ---------------------------------------------------------------------
+
+/// A controller of a fabric of its own, as another app runs.
+fn other_controller() -> jadpo_matter::Controller {
+    let now = jadpo_host_native::matter::now_unix();
+    let (fabric, _root) = jadpo_matter::new_fabric(0xFFF1, now).expect("a fabric");
+    jadpo_matter::Controller::start(jadpo_matter::Config {
+        fabric,
+        label: "Another app".to_string(),
+        interface: None,
+        test_devices: true,
+        wifi: None,
+        thread: None,
+        bluetooth: jadpo_matter::Bluetooth::System,
+        mesh: None,
+        trust: jadpo_matter::TrustStore::built_in().expect("the trust store"),
+    })
+    .expect("the controller starts")
+}
+
+/// Pairs the device `code` opens with `controller`, as node `node_id`.
+fn joins(controller: &jadpo_matter::Controller, code: &str, node_id: u64) {
+    let parts = jadpo_std::matter::setup_code::parse(code).expect("the code reads");
+    let discriminator = match parts.discriminator {
+        jadpo_std::matter::setup_code::Discriminator::Long(long) => {
+            jadpo_matter::Discriminator::Long(long)
+        }
+        jadpo_std::matter::setup_code::Discriminator::Short(short) => {
+            jadpo_matter::Discriminator::Short(short)
+        }
+    };
+    assert!(controller.pair(jadpo_matter::PairRequest {
+        pairing: [0x51; 16],
+        node_id,
+        code: jadpo_matter::Code::new(parts.passcode, discriminator),
+    }));
+    let happenings = controller.happenings();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        assert!(Instant::now() < deadline, "the pairing didn't end in time");
+        match happenings.try_recv() {
+            Some(jadpo_matter::Happening::Step { step, pairing, .. }) => {
+                if step == jadpo_matter::Step::Completing {
+                    controller.handle().keeps(pairing, true);
+                }
+            }
+            Some(jadpo_matter::Happening::Paired { .. }) => return,
+            Some(other) => panic!("expected the device to pair, got {other:?}"),
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+/// Switches `controller`'s plug `node_id` on, and it says that it did.
+fn switches(controller: &jadpo_matter::Controller, node_id: i64) {
+    let on = jadpo_matter::Asking::Invoke {
+        endpoint: 1,
+        cluster: 0x0006,
+        command: 1,
+        fields: Vec::new(),
+    };
+    let answered = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(controller.ask(node_id, on, 20_000));
+    assert_eq!(answered, jadpo_matter::Answered::Done);
+}
 
 /// A built native deployable holds the fabric and pairs a device, and its
 /// second server, a standby, takes the fabric over within ten seconds of
@@ -978,7 +1092,27 @@ fn a_built_deployable_pairs_and_its_second_server_takes_the_fabric() {
         .as_str()
         .expect("its address")
         .to_string();
-    let (mut second, second_lines) = crate::deployable::start(&binary, &variables);
+    // A rotation half-way through a deployable's servers: the first holds
+    // the fabric with the keys it started with, and the second has the new.
+    let rotated = run(
+        &[
+            "matter".to_string(),
+            "fabric".to_string(),
+            "rotate".to_string(),
+            "home_fabric".to_string(),
+            "--root-key".to_string(),
+            "keys/root.pem".to_string(),
+        ],
+        &crate::deployable::at(&root, &crate::deployable::shared_cache()),
+    );
+    assert_eq!(rotated.code, 0, "{}{}", rotated.stdout, rotated.stderr);
+    let after = local(&root, "HOME_FABRIC").expect("the rotated fabric");
+    assert_ne!(after, setting);
+    let second_variables = variables.map(|(name, value)| match name {
+        "HOME_FABRIC" => (name, after.as_str()),
+        _ => (name, value),
+    });
+    let (mut second, second_lines) = crate::deployable::start(&binary, &second_variables);
     // The first answers `jadpo matter`'s socket, so the second says so.
     let waiting = crate::deployable::next(&second_lines, 60);
     assert_eq!(waiting["event"], "matter.control_failed", "{waiting}");
@@ -1048,6 +1182,32 @@ fn a_built_deployable_pairs_and_its_second_server_takes_the_fabric() {
     };
     assert_eq!(shown.code, 0, "{}{}", shown.stdout, shown.stderr);
     assert!(shown.stdout.contains("Kettle"), "{}", shown.stdout);
+
+    // With its new certificate the second has the plug open its window for
+    // another controller, which commands it; then the plug leaves the
+    // deployable's fabric and stays on the other's.
+    let asked = |args: &[&str]| {
+        let mut args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        args.extend(["--deployable".to_string(), "app".to_string()]);
+        run(
+            &args,
+            &crate::deployable::at(&root, &crate::deployable::shared_cache())
+                .with_var(jadpo_host_native::matter::FOLDER_VARIABLE, &sockets_text),
+        )
+    };
+    let shared = asked(&["matter", "share", "Kettle", "--json"]);
+    assert_eq!(shared.code, 0, "{}{}", shared.stdout, shared.stderr);
+    let shared: Value = serde_json::from_str(&shared.stdout).expect("JSON");
+    let code = shared["data"]["shared"]["code"].as_str().expect("a code");
+    let other = other_controller();
+    joins(&other, code, 0x51);
+    plug.fabrics_until(|fabrics| fabrics.len() == 2, Duration::from_secs(10));
+    switches(&other, 0x51);
+    let removed = asked(&["matter", "remove", "Kettle"]);
+    assert_eq!(removed.code, 0, "{}{}", removed.stdout, removed.stderr);
+    plug.fabrics_until(|fabrics| fabrics.len() == 1, Duration::from_secs(10));
+    switches(&other, 0x51);
+    drop(other);
     let killed = Command::new("kill")
         .args(["-TERM", &second.id().to_string()])
         .status()

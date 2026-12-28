@@ -969,9 +969,11 @@ fn a_worker_streams_answers_and_hands_on_what_one_invocation_leaves() {
     );
     // The minute's cron sweeps what an invocation left: due now, a summary
     // waiting to be tried again is told, and every delivery has succeeded.
+    // It is due a second ago, since the sweep asks this machine's clock and
+    // the database's, in a container, can be milliseconds ahead of it.
     rows(
         &database.native,
-        "UPDATE jadpo_deliveries SET next_attempt_at = now() WHERE status = 'pending' RETURNING 1",
+        "UPDATE jadpo_deliveries SET next_attempt_at = now() - interval '1 second' WHERE status = 'pending' RETURNING 1",
     );
     assert_eq!(worker.scheduled(now_ms()), "ok", "{}", worker.log());
     assert_eq!(summarised("story"), STORIES as i64, "{}", worker.log());

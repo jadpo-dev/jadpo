@@ -1,0 +1,5 @@
+type Sterling = Money {
+    currency: Currency.gbp
+    min: 0
+    rounding: Rounding.half_even
+}

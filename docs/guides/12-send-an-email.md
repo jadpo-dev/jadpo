@@ -1,12 +1,12 @@
 # Send an email
 <!-- topic: guide-send-an-email -->
 
-An email in Jadpo is a type with its fields, and your code emits one the
-way it emits an event. It goes after the action commits, so a change that
-is rolled back never sends anything. The compiler checks each template
-against the type, and tests and `jadpo dev` catch the mail so nothing
-leaves your machine. This guide sends a new member of a book club a
-welcome email over SMTP.
+This guide sends a new member of a book club a welcome email over SMTP.
+
+An email in Jadpo is a type with its fields, and your code emits one the way
+it emits an event. It goes after the action commits, so a change that is
+rolled back never sends anything. Tests and `jadpo dev` catch the mail, so
+nothing leaves your machine.
 
 You start from an app with a `POST /members` route that runs an action called
 `join`, the `NewMember` and `Joined` types it takes and answers with, and the
@@ -85,6 +85,17 @@ locales {
     supported: [Locale.en_gb]
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `mail: {` | Names the connection. |
+| `driver: Driver.smtp` | Talks to a mail server. |
+| `host: config.smtp_host` | The server's address. |
+| `credential: {` | The user name and password to sign in to it with. |
+| `connection: mail` | Sends every email through `mail`. |
+| `from: config.mail_sender` | The address every email comes from. |
+| `default: Locale.en_gb` | The app's own language, for text with no other language chosen. |
+| `supported: [Locale.en_gb]` | Every language the app has words for. |
 
 The `config.` values are settings, each declared in `config.jadpo`. `secret: true`
 keeps the password out of your code, and `jadpo dev` catches mail, so it never needs
@@ -195,6 +206,13 @@ action join(address: Member.address, name: Member.name) -> Member {
     return member
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `emit WelcomeEmail {` | Sends the email, once the action has committed. |
+| `to: member.address` | Who it goes to. |
+| `locale: Locale.en_gb` | The language to word it in. |
+| `name: member.name` | The value for the `name` field, which the subject and body use. |
 
 That is a working email. The rest of this guide gives it a link and an HTML version, and
 has a route send it.
@@ -325,6 +343,9 @@ test "joining welcomes the new member" {
     assert list.all(sent, item -> list.contains(item.links, "https://club.example"))
 }
 ```
+
+`list.any` checks that some item passes, and `list.all` that every one does.
+Each `SentEmail` has the address, the subject and the links of one email.
 
 ```sh
 jadpo test

@@ -865,6 +865,10 @@ fn looking(nightly: bool) -> Vec<(&'static str, &'static str)> {
     let mut files = vec![
         HOME_CONFIG,
         (
+            "policy.jadpo",
+            "use cafe\n\npolicy {\n    actions: {\n        cafe.keep_sheet: [Access.public]\n        cafe.look_devices: [Access.system]\n    }\n}\n",
+        ),
+        (
             "domains/cafe/actions/look_devices.jadpo",
             "use app { home }\n\n/// Looks at the fabric's devices.\naction look_devices() -> Unit {\n    var page: Page<Matter.Device> = home.devices.list()\n}\n",
         ),
@@ -913,6 +917,51 @@ fn one_deployable_reaches_the_fabric() {
             "app.jadpo deployable.matter_shared: `kiosk` and `office` both reach `home`, whose fabric one deployable holds"
         ]
     );
+}
+
+/// A border router needs Linux, so a build on another system is refused
+/// for the deployable that holds the fabric, and for no other (area 11,
+/// "Jadpo as a border router"; chunk MT16).
+#[test]
+fn a_border_router_is_built_for_linux_alone() {
+    let routing = HOME.replace(
+        "            domains: [cafe]\n",
+        "            domains: [cafe]\n            thread: {\n                dataset: config.thread_dataset\n                radio: config.thread_radio\n                border_router: true\n            }\n",
+    );
+    let refused = |connection: &str, os: &str| -> Vec<Option<String>> {
+        let db = Database::default();
+        let application = app(&declared(NATIVE, NATIVE), connection);
+        let config = "config {\n    /// The fabric's keys.\n    home_fabric: Matter.Fabric\n    /// The Thread network.\n    thread_dataset: Matter.ThreadDataset\n    /// Its radio.\n    thread_radio: FilePath\n}\n";
+        let more = looking(false);
+        let mut files: Vec<(&str, &str)> = vec![
+            ("app.jadpo", application.as_str()),
+            ("config.jadpo", config),
+        ];
+        files.extend(more.iter().filter(|(path, _)| *path != "config.jadpo"));
+        files.extend(
+            CAFE.iter()
+                .filter(|(path, _)| !more.iter().any(|(again, _)| again == path)),
+        );
+        let project = support::project(&db, Layout::Project, &files);
+        jadpo_check::deployables::deployables(&db, project)
+            .list
+            .iter()
+            .map(|one| {
+                let found = jadpo_check::deployables::border_router_refused(&db, project, one, os)?;
+                assert_eq!(found.rule.id, "deployable.target_unsupported");
+                Some(found.message)
+            })
+            .collect()
+    };
+    assert_eq!(
+        refused(&routing, "macos"),
+        [
+            Some("`kiosk` can't be a border router on macOS, which this build is for".to_string()),
+            None
+        ]
+    );
+    assert_eq!(refused(&routing, "linux"), [None, None]);
+    assert_eq!(refused(HOME, "macos"), [None, None]);
 }
 
 /// The connections each deployable reaches, by name, with `more` files.

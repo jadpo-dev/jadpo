@@ -61,6 +61,11 @@ product_name
 measurement
 humidity
 
+# rs-matter's own names for its mDNS side, which the controller calls:
+# `mdns_responder` and `try_deposit_mdns_resolve`.
+deposit
+responder
+
 # mDNS's own word for looking up the services on a network, which the
 # Matter controller's search for a device uses, as rs-matter names it
 # (`MdnsBrowseQuery`; chunk MT3)
@@ -835,3 +840,21 @@ subscriptions
 # Words the language itself defines: `Matter`, the namespace every Matter type
 # is under and a name an app can't take (area 19, "Matter types")
 matter
+
+# TLS's own messages, `ClientHello` and `ServerHello`, which the session with
+# a border router sends and reads (area 11, chunk MT10)
+hello
+
+# Ordinary English, what `jadpo matter fabric rotate` says it did: the
+# command's own word, as `removed` is `jadpo matter remove`'s (area 14,
+# chunk MT11)
+rotated
+
+# OpenThread's own calls and a DNS service record's field, which say where a
+# Thread network's devices register and register one (area 11, chunk MT13)
+add_service
+priority
+
+# tokio-postgres's own name for what asks PostgreSQL to stop a statement
+# (docs/compiler-runtime.md §2.6, "Deadlines and request limits")
+cancel_token

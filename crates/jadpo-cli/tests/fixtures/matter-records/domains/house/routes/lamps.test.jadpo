@@ -1,0 +1,168 @@
+use app { home }
+use house/entities { Lamp, Person }
+use house/types { LampPlace }
+
+test "a command is held to the record its endpoint was read from" {
+    var plug: Matter.Device = make.Matter.Device {
+        device_types: [Matter.DeviceType.on_off_plug_in_unit]
+    }
+    var owner: Person = make.Person {}
+    var guest: Person = make.Person {}
+    match list.first(plug.endpoints) {
+        some(part) -> {
+            var lamp: Lamp = make.Lamp {
+                owner_id: owner.id
+                endpoint: part.endpoint
+                spare: part.endpoint
+                place: LampPlace {
+                    part: part.endpoint
+                }
+            }
+            var guest_direct: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/direct"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(guest)
+            }
+            var guest_named: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/named"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(guest)
+            }
+            var guest_placed: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/placed"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(guest)
+            }
+            var guest_spare: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/spare"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(guest)
+            }
+            var guest_either: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/either"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(guest)
+            }
+            var guest_dim: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/dim"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(guest)
+            }
+            var guest_given: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/given"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(guest)
+            }
+            assert [guest_direct.status, guest_named.status, guest_placed.status, guest_spare.status, guest_either.status, guest_dim.status, guest_given.status] == [403, 403, 403, 403, 403, 403, 204]
+            assert list.count(home.on_off.on.requests) == 1
+            var owner_direct: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/direct"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(owner)
+            }
+            var owner_named: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/named"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(owner)
+            }
+            var owner_placed: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/placed"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(owner)
+            }
+            var owner_spare: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/spare"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(owner)
+            }
+            var owner_either: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/either"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(owner)
+            }
+            var owner_dim: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/dim"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(owner)
+            }
+            var owner_given: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/given"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(owner)
+            }
+            assert [owner_direct.status, owner_named.status, owner_placed.status, owner_spare.status, owner_either.status, owner_dim.status, owner_given.status] == [204, 204, 204, 204, 204, 422, 204]
+            assert list.count(home.on_off.on.requests) == 7
+            var forgotten: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/forget"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(guest)
+            }
+            assert forgotten.status == 204
+            var guest_gone: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/direct"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(guest)
+            }
+            var owner_gone: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/direct"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(owner)
+            }
+            assert [guest_gone.status, owner_gone.status] == [403, 404]
+        }
+        none -> {
+            assert list.count(plug.endpoints) == 1
+        }
+    }
+}

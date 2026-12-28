@@ -1,0 +1,17 @@
+use stall/entities { Crate, CrateNotFound }
+use stall/types { Stage }
+use stall/events { CrateSold }
+
+/// Sells a crate, and tells whoever keeps the notes.
+action sell_crate(crate_id: Crate.id) fails CrateNotFound -> Crate {
+    var crate: Crate = attempt Crate.update(crate_id) {
+        set: {
+            stage: Stage.sold
+            sold_at: clock.now
+        }
+    }
+    emit CrateSold {
+        crate_id: crate.id
+    }
+    return crate
+}

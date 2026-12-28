@@ -11,6 +11,10 @@ mail on port 25, and only a Worker receives or publishes to a Cloudflare
 queue or counts in Cloudflare's rate-limiting binding. Catching it here means the app doesn't
 fail in production, the first time a request gets that far.
 
+A native deployable runs on the system `jadpo build` runs on, so a build
+stops there too when what it reaches needs another system: a Thread
+network's border router needs Linux.
+
 Jadpo won't pick the replacement for you, since it decides where your data
 or your work lives. Each refusal names what to use instead.
 
@@ -302,6 +306,28 @@ error: `edge` can't read the client's address from `X-Forwarded-For` on Workers
 check failed: 1 error, 1 file
 ```
 
+A house's app that is its Thread network's border router (`border_router:
+true`) checks cleanly anywhere, and is refused when it is built on a Mac:
+
+```text
+$ jadpo build
+error: `app` can't be a border router on macOS, which this build is for
+ --> app.jadpo:13:32
+   |
+13 |                 border_router: true
+   |                                ^^^^ needs Linux
+  reason: A border router routes through a network interface of its own, which takes Linux's TUN device and two of its permissions, `CAP_NET_ADMIN` and `CAP_NET_RAW`, and `jadpo build` builds a native deployable for the system it runs on. `app` reaches `home` through `switch_lamp`.
+  next: Build `app` on Linux, or remove `border_router: true` from `home` (human)
+  rule: deployable.target_unsupported
+  help: https://jadpo.dev/docs/errors/deployable.target_unsupported
+
+build stopped: 1 error, 9 files
+```
+
+`(human)` at the end of the `next:` line tells your coding agent to stop
+and ask you which fix you want, because the choice is yours to make: it
+decides which machine the house's network routes through.
+
 ## How to fix it
 
 The question is whether the work has to stay on that target.
@@ -527,9 +553,64 @@ application {
 
 Rate limits now count the address Cloudflare gives each request.
 
+**If a border router is built on another system**, build it on the Linux
+machine that has the radio, or in a Linux container. To run the app on the
+Mac itself, remove `border_router: true`:
+
+```jadpo check project=e-deployable-border-router-fix file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+            thread: {
+                radio: config.thread_radio
+                dataset: config.home_thread_dataset
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+}
+```
+
+```jadpo check project=e-deployable-border-router-fix file=config.jadpo hidden
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+    /// The credentials of the Thread network the radio is on.
+    home_thread_dataset: Matter.ThreadDataset
+    /// The radio's serial device.
+    thread_radio: FilePath
+}
+```
+
+```jadpo check project=e-deployable-border-router-fix file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+/// A lamp, and the part of a Matter device that switches it.
+entity Lamp {
+    id: Uuid
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+
+    policy: {
+        read: [Access.authenticated]
+        update: [Access.authenticated]
+    }
+}
+```
+
+The radio works on the Mac, and only Jadpo reaches the network's devices.
+
 ## Related
 
 - [Its target, checked](../language/14-tooling.md#its-target-checked)
 - [A Workers deployable](../language/14-tooling.md#a-workers-deployable)
 - [Client addresses](../language/10-configuration-and-time.md#client-addresses)
 - [Rate limits](../language/16-built-in-services.md#rate-limits)
+- [Jadpo as a border router](../language/11-integrations.md#jadpo-as-a-border-router)

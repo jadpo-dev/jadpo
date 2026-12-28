@@ -13,6 +13,10 @@ autotests = false
 # Worker can't reach a house's network (area 11, "Where it runs"). Every
 # rs-matter crate it takes is pinned to one release in the root manifest.
 [dependencies]
+# How a Thread dataset is read (chunk MT9): the checker, the settings and
+# the controller share one reader. The tests also read each virtual
+# device's pairing code with it, as the runtime does.
+jadpo-std.workspace = true
 rs-matter-cert.workspace = true
 rs-matter-crypto.workspace = true
 rs-matter-tlv.workspace = true
@@ -45,18 +49,51 @@ async-channel.workspace = true
 socket2.workspace = true
 if-addrs.workspace = true
 log.workspace = true
+# Reading a border router's dataset (chunk MT10), with the feature
+# `border-router`: the root manifest says why each.
+aes = { workspace = true, optional = true }
+ccm = { workspace = true, optional = true }
+hmac = { workspace = true, features = ["zeroize"], optional = true }
+subtle = { workspace = true, optional = true }
+verhoeff = { workspace = true, optional = true }
+domain = { workspace = true, optional = true }
+
+[features]
+# `jadpo thread dataset fetch`'s side of a border router. Only `jadpo`
+# takes it: an app that runs never opens such a session, so a deployable
+# doesn't compile it.
+border-router = [
+    "dep:aes",
+    "dep:ccm",
+    "dep:hmac",
+    "sha2/zeroize",
+    "dep:subtle",
+    "dep:verhoeff",
+    "dep:domain",
+]
 
 # On a Mac devices are found through the system's own mDNS responder,
-# Bonjour (rs-matter's `astro-dnssd`, over the dns_sd API in libSystem),
-# which holds port 5353; on Linux rs-matter's own mDNS runs beside any
-# other on the port.
+# Bonjour (`astro-dnssd`, over the dns_sd API in libSystem), which holds
+# port 5353; on Linux rs-matter's own mDNS runs beside any other on the
+# port.
 [target.'cfg(target_os = "macos")'.dependencies]
-rs-matter = { workspace = true, features = ["astro-dnssd"] }
+astro-dnssd.workspace = true
+# A device out of its box is reached over Bluetooth (chunk MT8): through
+# CoreBluetooth here, on a thread that runs the Tokio btleplug needs.
+btleplug.workspace = true
+corebluetooth.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "macros"] }
+
+# And through BlueZ on Linux, over D-Bus: see the root manifest for why
+# this links no C library.
+[target.'cfg(target_os = "linux")'.dependencies]
+rs-matter = { workspace = true, features = ["zbus"] }
+zbus.workspace = true
+# mDNS runs on several interfaces at once, each socket hearing its own
+# alone (`IP_MULTICAST_ALL`).
+socket2 = { workspace = true, features = ["all"] }
 
 [dev-dependencies]
-# The controller's tests read each virtual device's pairing code as the
-# runtime does.
-jadpo-std.workspace = true
 matter-cert.workspace = true
 # Chains of the attestation tests' own, an expired intermediate's among
 # them: rcgen, already the other crates' certificate maker in tests.

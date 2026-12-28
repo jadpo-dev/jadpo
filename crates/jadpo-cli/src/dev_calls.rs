@@ -294,6 +294,11 @@ pub(crate) fn stand_in(type_name: &str) -> String {
     match type_name {
         "ProviderEnvironment" => "sandbox".to_string(),
         "Matter.Fabric" => NO_FABRIC.to_string(),
+        // Read beside a stand-in for the fabric alone, so no device is
+        // ever given it; without randomness it is refused as no dataset.
+        "Matter.ThreadDataset" => {
+            jadpo_std::matter::dataset::generate(&crate::config::random).unwrap_or_default()
+        }
         "Url" => "https://provider.invalid".to_string(),
         _ => "jadpo-dev-unset".to_string(),
     }

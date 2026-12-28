@@ -2192,14 +2192,18 @@ pub static COMMANDS: &[Command] = &[
                       <setting> --root-key <file>` makes its keys on this machine, with no network: \
                       the setting goes to `.env.local`, or with `--stdout` into a pipe, and the root \
                       key to its own file, readable by you only and never written over. \
-                      `--vendor-id` gives your company's vendor ID. The rest ask the running app, \
+                      `--vendor-id` gives your company's vendor ID. `fabric rotate <setting> \
+                      --root-key <file>` gives the fabric a new intermediate key, signed by the root \
+                      key in that file, and writes the setting again; its devices stay paired. The rest ask the running app, \
                       `jadpo dev` or with `--deployable` a native deployable on this machine: `fabric \
                       show` for the fabric's id, vendor, root fingerprint, next node id and devices, \
                       never a key; `pair` pairs a device on the network from the code it shows, typed \
                       at a hidden prompt, `--label` naming it; `devices` lists the fabric's devices \
                       and `devices show <device>` one's endpoints and clusters; `remove <device>` \
                       tells a device to forget the fabric, and `--forget` deletes the record of one \
-                      that can't be reached, which asks first unless `--yes`; `log` lists the \
+                      that can't be reached, which asks first unless `--yes`; `share <device>` \
+                      opens a device's pairing window for 15 minutes, or `--window`, and prints the \
+                      code another app pairs it with; `log` lists the \
                       commands sent, newest first, the last day's unless `--since`, one device's \
                       with `--device`, one caller's with `--by`, and `--follow` each as it is \
                       written; `simulate <device type>` adds a simulated device to `jadpo dev`'s \
@@ -2213,13 +2217,13 @@ pub static COMMANDS: &[Command] = &[
             },
             Argument {
                 name: "action",
-                description: "For fabric: new, rotate or show; for devices: list or show; for remove: the device",
+                description: "For fabric: new, rotate or show; for devices: list or show; for remove and share: the device",
                 required: false,
                 values: Values::Id,
             },
             Argument {
                 name: "setting",
-                description: "For fabric new: the Matter.Fabric setting to write; for devices show: the device",
+                description: "For fabric new and rotate: the Matter.Fabric setting to write; for devices show: the device",
                 required: false,
                 values: Values::Id,
             },
@@ -2228,7 +2232,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--root-key",
                 value: Some("file"),
-                description: "Write the fabric's root key to this new file",
+                description: "The fabric's root key file, which new makes",
                 values: &[],
             },
             Flag {
@@ -2265,6 +2269,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--yes",
                 value: None,
                 description: "For remove --forget: don't ask first",
+                values: &[],
+            },
+            Flag {
+                name: "--window",
+                value: Some("minutes"),
+                description: "For share: minutes open, 3 to 15",
                 values: &[],
             },
             Flag {
@@ -2314,6 +2324,14 @@ pub static COMMANDS: &[Command] = &[
                 command: "jadpo matter remove 4c1e77a0",
             },
             Example {
+                description: "Let another app pair a device too",
+                command: "jadpo matter share 4c1e77a0",
+            },
+            Example {
+                description: "Give the fabric a new intermediate key",
+                command: "jadpo matter fabric rotate home_fabric --root-key ~/keys/home-fabric-root.pem",
+            },
+            Example {
                 description: "The commands sent to one device in the last two hours",
                 command: "jadpo matter log --device 4c1e77a0 --since 2h",
             },
@@ -2328,10 +2346,94 @@ pub static COMMANDS: &[Command] = &[
             &rule::MATTER_REMOVE_UNREACHABLE,
             &rule::MATTER_UNAVAILABLE,
             &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
-            &rule::TOOLCHAIN_NOT_BUILT_YET,
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
         ],
         run: commands::matter,
+    },
+    Command {
+        name: "thread",
+        synonyms: &[],
+        group: "Production",
+        summary: "Show the Thread radio",
+        description: "Shows the running app's own Thread radio (External services, \"Thread \
+                      networks\"): its serial device and firmware, the network it is on, Jadpo's role \
+                      there and how many devices are reached through it and through border routers, or \
+                      why the radio isn't in use and what to do. It asks the running app, `jadpo dev` or \
+                      with `--deployable` a native deployable on this machine, and never opens the \
+                      radio itself; for an app without one it lists the border routers on this \
+                      network. `dataset fetch <setting>` reads a Thread network's credentials, its \
+                      dataset, from a border router on this network, so new Thread devices can join \
+                      through the app's Matter connection. Ask the border router's own app for a \
+                      one-time code, then run `dataset fetch <setting>` while it is shown: it finds \
+                      the border router, asks for the code at a hidden prompt, reads the dataset over \
+                      the secure session the code opens, and writes the setting to `.env.local`, or \
+                      with `--stdout` into a pipe. `--border-router` names one when several take a \
+                      code. A code is tried once, and nothing is written unless the dataset was read \
+                      whole; a setting that has a value is left alone.",
+        arguments: &[
+            Argument {
+                name: "command",
+                description: "What to do: dataset",
+                required: false,
+                values: Values::Fixed(crate::thread::COMMANDS),
+            },
+            Argument {
+                name: "action",
+                description: "For dataset: fetch",
+                required: false,
+                values: Values::Id,
+            },
+            Argument {
+                name: "setting",
+                description: "For dataset fetch: the Matter.ThreadDataset setting to write",
+                required: false,
+                values: Values::Id,
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--border-router",
+                value: Some("name"),
+                description: "Ask the border router with this name",
+                values: &[],
+            },
+            Flag {
+                name: "--deployable",
+                value: Some("name"),
+                description: "Ask this deployable running here",
+                values: &[],
+            },
+            Flag {
+                name: "--stdout",
+                value: None,
+                description: "Write the dataset to a pipe, not .env.local",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "See whether the app's radio is on its network",
+                command: "jadpo thread",
+            },
+            Example {
+                description: "Read the dataset of the border router showing a code",
+                command: "jadpo thread dataset fetch home_thread_dataset",
+            },
+            Example {
+                description: "Name the border router, when several show one",
+                command: "jadpo thread dataset fetch home_thread_dataset --border-router \"Hall hub\"",
+            },
+        ],
+        arguments_rule: &rule::CLI_THREAD_ARGUMENTS,
+        raises: &[
+            &rule::CLI_CONFIG_GENERATE_REFUSED,
+            &rule::MATTER_UNAVAILABLE,
+            &rule::THREAD_BORDER_ROUTER_UNAVAILABLE,
+            &rule::THREAD_CODE_REFUSED,
+            &rule::THREAD_FETCH_FAILED,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::thread,
     },
     Command {
         name: "deliveries",
@@ -3866,7 +3968,8 @@ pub static COMMANDS: &[Command] = &[
                       read in a query, an update by `id`, a backfill or another constant. \
                       `set <key> --generate` stores a new key, 32 random bytes, in `.env.local` and \
                       prints nothing; `generate <key>` writes a new key into a pipe and refuses a \
-                      terminal. `rotation` counts the sealed rows still under \
+                      terminal; for a `Matter.ThreadDataset` each makes a new Thread network's \
+                      dataset. `rotation` counts the sealed rows still under \
                       `FIELD_ENCRYPTION_KEY_PREVIOUS`, so you know when it can go. `push \
                       --workers <program>` asks Cloudflare, through Wrangler, which of a Workers \
                       program's settings it already holds, asks at a prompt for each one it \
@@ -3890,7 +3993,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--generate",
                 value: None,
-                description: "With `set`, make a key, printing nothing",
+                description: "With `set`, make a value, printing nothing",
                 values: &[],
             },
             Flag {

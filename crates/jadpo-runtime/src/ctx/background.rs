@@ -18,6 +18,19 @@ pub(crate) struct Handled {
     pub id: [u8; 16],
 }
 
+/// The attempt at a delivery that runs its subscriber's action, which an
+/// unkeyed change the action sends marks as `sending` before it goes out
+/// (area 16, "Parked, never sent again blindly").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Claimed {
+    /// The store its delivery record is in.
+    pub store: String,
+    pub id: [u8; 16],
+    pub attempt: u32,
+    /// Whether it was marked.
+    pub marked: bool,
+}
+
 /// One invocation's background-run state.
 #[derive(Default)]
 pub(crate) struct Background {
@@ -27,6 +40,8 @@ pub(crate) struct Background {
     /// The subscriber's delivery being run, whose handled record the
     /// outermost action commits.
     handled: Option<Handled>,
+    /// The attempt running a subscriber's action.
+    claimed: Option<Claimed>,
     /// How many events led to the work under way from the request that
     /// set the chain off: 0 for a request (area 12, "Limits").
     chain: u32,
@@ -68,6 +83,18 @@ impl Background {
     /// `None`, as none.
     pub(crate) fn set_handled(&mut self, handled: Option<Handled>) {
         self.handled = handled;
+    }
+
+    pub(crate) fn set_claimed(&mut self, claimed: Claimed) {
+        self.claimed = Some(claimed);
+    }
+
+    pub(crate) fn claimed_mut(&mut self) -> Option<&mut Claimed> {
+        self.claimed.as_mut()
+    }
+
+    pub(crate) fn take_claimed(&mut self) -> Option<Claimed> {
+        self.claimed.take()
     }
 
     pub(crate) fn chain(&self) -> u32 {

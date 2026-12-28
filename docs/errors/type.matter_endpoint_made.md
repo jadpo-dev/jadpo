@@ -1,6 +1,6 @@
 # `type.matter_endpoint_made`
 
-Code builds a `Matter.Endpoint` from its parts, or a request, a setting or a constant holds one, where only Jadpo makes one.
+Code builds a `Matter.Endpoint` from its parts, or reads one from a request, a document, a model's answer or a message, where only Jadpo makes one.
 
 ## Why Jadpo refuses it
 
@@ -8,10 +8,14 @@ A `Matter.Endpoint` is the address a command goes to: one part of a
 device on the fabric. Jadpo makes one for each part of each device it
 pairs, in the device's record and in each event the device sends, so a
 command can only reach a device your records name. One built from a
-device id and a number, or one taken from a request, could point a
-command at any device on the fabric, a lock or a heater as easily as a
-lamp. A record of yours keeps an endpoint Jadpo gave it, and a request
-names that record by its id.
+device id and a number, or one read from outside, could point a command at
+any device on the fabric, a lock or a heater as easily as a lamp. So a
+type that holds one, however deep, is refused wherever Jadpo reads a value
+from outside: an `Input` or a route's placeholder, `json.read` and a
+token's claims, `ai.generate`'s `as:`, and an event a queue or a topic
+carries. A record of yours keeps an endpoint Jadpo gave it, and a request
+names that record by its id. Your own records, events and later runs hold
+endpoints as they hold any value.
 
 ## What it looks like
 
@@ -139,6 +143,47 @@ check failed: 1 error, 8 files
 
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
+
+A type read from outside is refused where it is read. Here a scene someone
+sends as text says which light to aim at:
+
+```jadpo check project=e-type-matter-endpoint-read expect=type.matter_endpoint_made
+type SceneText = Text {
+    max_length: 2000
+}
+
+type Scene = Object {
+    light: Matter.Endpoint
+}
+
+type SceneUnreadable = Failure {
+    kind: FailureKind.invalid_value
+    message: "That scene didn't read."
+}
+
+function read_scene(document: SceneText) fails SceneUnreadable -> Scene {
+    return attempt json.read(document, as: Scene) {
+        invalid: SceneUnreadable
+    }
+}
+```
+
+```text output
+error: `json.read` reads `Scene`, which holds a `Matter.Endpoint`, and a document never carries one
+ --> main.jadpo:15:44
+   |
+15 |     return attempt json.read(document, as: Scene) {
+   |                                            ^^^^^ a `Matter.Endpoint`
+  reason: Only Jadpo makes a `Matter.Endpoint`, for each part of a device it paired, so a command can only reach a device the app's records name; one a document gave could point a command at any device on the fabric.
+  next: Take the id of the record that keeps the endpoint, or the device's `Matter.DeviceId`, and read the endpoint from it (agent)
+  rule: type.matter_endpoint_made
+  help: https://jadpo.dev/docs/errors/type.matter_endpoint_made
+
+check failed: 1 error, 1 file
+```
+
+Let the scene name a lamp by its `Lamp.id`, and read the endpoint from
+that lamp.
 
 ## How to fix it
 

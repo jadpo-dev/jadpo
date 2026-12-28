@@ -40,6 +40,7 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "commands::LOG_OUTCOME",
             crate::commands::LOG_OUTCOME.to_string(),
         ),
+        ("commands::OVERDUE", crate::commands::OVERDUE.to_string()),
         ("commands::DEVICE", crate::commands::DEVICE.to_string()),
         ("commands::SWEEP", crate::commands::SWEEP.to_string()),
         ("devices::START", crate::devices::START.to_string()),
@@ -64,6 +65,10 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "devices::UNFINISHED",
             crate::devices::UNFINISHED.to_string(),
         ),
+        (
+            "devices::INTERRUPTED_REMOVALS",
+            crate::devices::INTERRUPTED_REMOVALS.to_string(),
+        ),
         ("devices::DEVICE", crate::devices::DEVICE.to_string()),
         ("devices::DEVICES", crate::devices::DEVICES.to_string()),
         (
@@ -80,6 +85,38 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::devices::DROP_STATE.to_string(),
         ),
         ("devices::COUNT", crate::devices::COUNT.to_string()),
+        (
+            "reports::WATCHED",
+            crate::background::reports::WATCHED.to_string(),
+        ),
+        (
+            "reports::LOCK",
+            crate::background::reports::LOCK.to_string(),
+        ),
+        (
+            "reports::STATE",
+            crate::background::reports::STATE.to_string(),
+        ),
+        (
+            "reports::KEEP_STATE",
+            crate::background::reports::KEEP_STATE.to_string(),
+        ),
+        (
+            "reports::WRITTEN",
+            crate::background::reports::WRITTEN.to_string(),
+        ),
+        (
+            "reports::REACHABLE",
+            crate::background::reports::REACHABLE.to_string(),
+        ),
+        (
+            "reports::RECORD",
+            crate::background::reports::RECORD.to_string(),
+        ),
+        (
+            "reports::LEFT",
+            crate::background::reports::LEFT.to_string(),
+        ),
         ("ai_keep::KEEP", crate::ai_keep::KEEP.to_string()),
         (
             "ai_keep::OLD_CONTENT",

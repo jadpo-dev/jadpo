@@ -14,4 +14,9 @@ application {
     events: {
         store: main
     }
+    receiving: {
+        home: {
+            events: [Matter.DeviceAdded]
+        }
+    }
 }

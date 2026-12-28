@@ -1,0 +1,9 @@
+/// A device that joined.
+entity Arrival {
+    id: Uuid
+    device_id: Matter.DeviceId
+
+    policy: {
+        create: [Access.system]
+    }
+}

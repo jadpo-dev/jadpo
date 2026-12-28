@@ -202,6 +202,29 @@ fn only_a_deployable_reaching_matter_builds_its_controller() {
         ),
         "{binary}"
     );
+    // OpenThread only where the connection names a radio of Jadpo's own
+    // (area 11, "Through a radio of Jadpo's own"; chunk MT12).
+    let radio = plan_of(&[
+        (
+            "app.jadpo",
+            "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n        home: {\n            driver: Driver.matter\n            fabric: config.home_fabric\n            thread: {\n                dataset: config.home_thread_dataset\n                radio: config.thread_radio\n            }\n        }\n    }\n    events: {\n        store: main\n    }\n}\n",
+        ),
+        (
+            "config.jadpo",
+            "config {\n    /// The fabric's keys.\n    home_fabric: Matter.Fabric\n    /// The Thread network's credentials.\n    home_thread_dataset: Matter.ThreadDataset\n    /// The radio's serial device.\n    thread_radio: FilePath\n}\n",
+        ),
+        (
+            "domains/lighting/entities/lamp.jadpo",
+            "/// A lamp.\nentity Lamp {\n    id: Uuid\n    on: Bool\n\n    policy: {\n        read: [Access.authenticated]\n    }\n}\n",
+        ),
+    ]);
+    assert!(jadpo_std::connections::radio(&radio.runtime().connections));
+    assert!(!jadpo_std::connections::radio(
+        &matter.runtime().connections
+    ));
+    let carrying = workspace(&radio, &deployable(&stores)).expect("written");
+    let binary = text(&carrying.files, "deployable/Cargo.toml");
+    assert!(binary.contains("features = [\"radio\"]"), "{binary}");
 }
 
 #[test]

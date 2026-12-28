@@ -53,11 +53,51 @@ they followed.
 > Good: Jadpo needs to know which record a signed-in person is. `subject:`
 > names the field it finds them by, such as `User.email`.
 
+### Get the reader to the first example quickly
+
+Before the first example, a page gives only what that example needs: what
+the reader will have at the end, what they start with, and any term the
+code uses. Everything else goes after the example, or last under a
+heading that says it's optional. This holds for every kind of page. A
+page or topic whose parts have a fixed order keeps that order, and keeps
+what comes before its first example short.
+
+> Bad: a page on writing a route that first describes every file
+> `jadpo new` wrote, 570 words before the reader's first line of code.
+>
+> Good: the same page says what you'll build and what you need, then
+> shows the code. The tour of the other files comes last.
+
+### Explain the code line by line
+
+Straight after an example, say what each line that's new to the reader
+does, in the order the lines appear. With four or more such lines, use a
+table with the columns "Line" and "What it does". With fewer, use a
+sentence each. Say what the line does for the app, and leave out closing
+brackets.
+
+What counts as new depends on the page:
+
+- on the Learn path, a line no earlier page has explained;
+- in a guide or a reference topic, each line that does the job the page or
+  topic is about. Its reader may have come from a search, so for any other
+  line they may not know, give a few words and a link to its topic;
+- on an error page, the line the error points at, and each line a fix
+  changes.
+
+> Bad: "This group answers paths starting `/todos`" below a route of ten
+> lines, with `run:` left for the reader to work out.
+>
+> Good: a row for each line, such as "`run: add_todo(input)`: Runs the
+> action with the checked body."
+
 ### One idea per paragraph, and sentences that read
 
 A paragraph makes one point. A sentence carries one fact, or two joined
-by "and" or "so". Don't stack clauses, and don't cut words to save
-space: a telegraphic sentence costs the reader more time, not less.
+by "and" or "so". Don't stack clauses, and don't drop the small words
+that make a sentence read: a telegraphic one costs the reader more time,
+not less. To make a page shorter, cut a whole point, never the words that
+hold one together.
 
 > Bad: Calls are bare in their own domain; another domain's `public`
 > actions are called through it, `billing.charge(...)`.
@@ -72,8 +112,45 @@ A page that brings in more than about eight new ideas is two pages.
 
 Write "stored record", not "persisted aggregate"; "refuses", not
 "rejects with a diagnostic". When a Jadpo term is the right word, define
-it in the sentence that first uses it, or link the topic that does.
+it once, on the page that owns it, and link that page's topic from
+everywhere else. A few plain words beside the link are enough. Don't
+define what a backend developer already knows, such as a migration or a
+webhook.
 Where TypeScript has a near equivalent, name it: `var` is like `const`.
+
+### Say it once, then cut
+
+Each fact has one page that states it in full. Other pages link it, or
+give the one sentence their reader needs. A rule, its reason and its
+example are three things: don't add a fourth sentence that says the rule
+again.
+
+When a page is finished, read it as someone in a hurry and take out what
+they'd skip: the opening that says what the page will cover, the sentence
+that repeats the code above it, the caveat another page already gives.
+
+> Bad: "`limit:` sets how many records a query returns. A query with
+> `limit: 20` returns at most 20 records. This means your route never
+> sends more than 20."
+>
+> Good: "A query with `limit: 20` returns at most 20 records."
+
+### Don't sound generated
+
+Most of these pages are drafted by a model, and readers notice. What they
+notice is sameness, more than any one word:
+
+- Give the thing that trips people up the most room, and the obvious
+  things a line. Sections of equal length are a sign nobody chose. Where
+  this guide fixes a page's parts, a part with little to say is one
+  sentence.
+- Explain in paragraphs. Use a list for things a reader compares or
+  follows in order, without a bold label on every item, and a table for
+  [the lines of an example](#explain-the-code-line-by-line).
+- Don't use "it's not X, it's Y", threes for rhythm, a colon before each
+  reveal, or a last line that sums up.
+- Let sentences be as long as what they say. A run of equally short ones
+  reads as badly as a run of long ones.
 
 ### Link by name, never by number
 

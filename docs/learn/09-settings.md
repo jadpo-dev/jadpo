@@ -25,15 +25,17 @@ config {
 }
 ```
 
-- The field's name gives its environment variable, in capitals:
-  `max_due_ahead` reads `MAX_DUE_AHEAD`.
-- Its type checks the value before the app starts. `Duration` is a
-  standard type for a length of time, written like `365d`, `12h` or
-  `30m`.
-- `default:` is the value when the variable isn't set. A setting with no
-  default is required, and the app won't start without it.
-- `test:` is the value tests use, whatever the environment says, so
-  tests don't change from one machine to the next.
+| Line | What it does |
+|---|---|
+| `config {` | Holds every setting the app has. |
+| `max_due_ahead: Duration {` | Names the setting and gives its type. `Duration` is a standard type for a length of time, written like `365d`, `12h` or `30m`. |
+| `default: 365d` | The value when the environment variable isn't set. |
+| `test: 30d` | The value tests use, whatever the environment says, so tests don't change from one machine to the next. |
+
+The setting's name in capitals is its environment variable, so
+`max_due_ahead` reads `MAX_DUE_AHEAD`. The type checks the value before
+the app starts. A setting with no default is required, and the app won't
+start without it.
 
 Code reads it as `config.max_due_ahead`, anywhere.
 
@@ -247,11 +249,9 @@ your shell's history keeps it. When you need one on your machine,
 type, checks it against the setting's type, and writes it to
 `.env.local`.
 
-## What you have
+## What comes next
 
-A setting with a default, a test value and a variable to change it, and
-a check that refuses a bad value before the app starts. Next, on page
-10, todos get owners.
+On page 10, todos get owners.
 
 Read more in the reference: [Settings](../language/10-configuration-and-time.md#settings-configjadpo),
 [Secrets](../language/10-configuration-and-time.md#secrets) and

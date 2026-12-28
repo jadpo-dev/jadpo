@@ -25,7 +25,8 @@ type TodoChanges = Input {
 }
 ```
 
-A field the caller leaves out isn't changed. So `{"status": "done"}`
+`optional: true` lets the caller leave a field out, and a field left out
+isn't changed. So `{"status": "done"}`
 marks a todo done and leaves its title as it was.
 
 ## Load, then update
@@ -54,15 +55,22 @@ action change_todo(todo_id: Todo.id, changes: TodoChanges) fails TodoNotFound ->
 }
 ```
 
-- `Todo.get(todo_id)` loads one todo, or fails with `TodoNotFound`, like
-  the query on page 6. Every entity gets `get`, as it gets `create`.
-- `attempt` in front of a call that can fail passes its failure on: if
-  `Todo.get` fails, `change_todo` stops with the same failure. That's why
-  `change_todo` says `fails TodoNotFound`. Without `attempt`, the
-  compiler refuses the call, so a failure can't be ignored by accident.
-- `Todo.update(todo) { patch: changes }` changes only the fields the
-  caller sent, and gives back the todo as stored. To set fields from
-  code instead, write `set: { status: TodoStatus.done }`.
+| Line | What it does |
+|---|---|
+| `action change_todo(todo_id: Todo.id, changes: TodoChanges) fails TodoNotFound -> TodoView {` | Takes the todo's id and the changes, and may fail because there's no such todo. |
+| `var todo: Todo = attempt Todo.get(todo_id)` | Loads the todo. If there isn't one, stops here with `TodoNotFound`. |
+| `var changed: Todo = Todo.update(todo) {` | Updates the todo, and names the result, as stored, `changed`. |
+| `patch: changes` | Changes only the fields the caller sent. |
+
+Every entity gets `get` and `update`, as it gets `create`.
+
+`attempt` goes in front of a call that can fail, and passes its failure
+on. That's why `change_todo` says `fails TodoNotFound`. Without
+`attempt`, the compiler refuses the call, so a failure can't be ignored
+by accident.
+
+To set fields from code instead of from a request, write
+`set: { status: TodoStatus.done }` in place of `patch:`.
 
 `jadpo sql change_todo` shows how a patch reaches the database:
 
@@ -106,7 +114,8 @@ action delete_todo(todo_id: Todo.id) fails TodoNotFound -> Unit {
 }
 ```
 
-`Unit` is the result of an action that gives nothing back, like `void`.
+`Todo.delete(todo)` deletes the todo that the line above it loaded. `Unit`
+is the result of an action that gives nothing back, like `void`.
 
 ## All or nothing
 
@@ -171,8 +180,14 @@ routes Todos {
 }
 ```
 
-`SuccessStatus.no_content` answers `204` with no body, as a delete
-usually does.
+| Line | What it does |
+|---|---|
+| `PATCH /{todo_id: Todo.id} {` | Adds a route for `PATCH` requests to one todo. |
+| `input: TodoChanges` | Checks the request's JSON body against `TodoChanges`. |
+| `run: change_todo(todo_id, input)` | Runs the action with the id from the path and the checked body. |
+| `DELETE /{todo_id: Todo.id} {` | Adds a route for `DELETE` requests to one todo. |
+| `status: SuccessStatus.no_content` | Answers `204` with no body, as a delete usually does. |
+| `run: delete_todo(todo_id)` | Runs the action with the id from the path. |
 
 The entity has to allow the changes too. Add `update:` and `delete:` to
 its policy:
@@ -201,7 +216,8 @@ entity Todo {
 }
 ```
 
-Check the project: it writes the API record and the access record again, with the new routes and grants, and passes.
+Check the project. It writes the API record and the access record again,
+with the new routes and permissions, and passes.
 
 ## Try it
 
@@ -244,11 +260,10 @@ date: Thu, 29 Oct 2026 21:29:19 GMT
 {"error":{"code":"todo_not_found","message":"Not found.","request_id":"req_be2371df39b011e2"}}
 ```
 
-## What you have
+## What comes next
 
-A todo API you can add to, read, change and delete from. You've checked
-each route by hand with `curl`. Next, on page 8, you write tests that do
-it for you, each against a fresh database.
+You've checked each route by hand with `curl`. On page 8 you write tests
+that do it for you, each against a fresh database.
 
 Read more in the reference: [The operations every entity gets](../language/06-reads-and-writes.md#the-operations-every-entity-gets)
 and [All-or-nothing actions and concurrent changes](../language/06-reads-and-writes.md#all-or-nothing-actions-and-concurrent-changes).

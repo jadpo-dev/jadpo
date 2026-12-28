@@ -59,8 +59,8 @@ use jadpo_drivers::factory::Unbuilt;
 use jadpo_runtime::compiled::Program;
 use jadpo_runtime::config::ConfigValues;
 use jadpo_runtime::deployable::{
-    Compared, Log, Logged, Then, compare_store, compare_stores, problem, replay_problem, unbuilt,
-    waiting,
+    Compared, Log, Logged, Then, ahead, compare_store, compare_stores, problem, replay_problem,
+    unbuilt, waiting,
 };
 use jadpo_runtime::http::address::Target;
 use jadpo_runtime::http::{Request, Response};
@@ -172,6 +172,15 @@ fn trigger(program: &Program) -> ScheduleTrigger {
 /// Everything from reading the settings to stopping; the problems that
 /// stopped the start, as log objects.
 fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
+    // Before the first thread it starts, which watches the signals.
+    crate::matter::keep_permissions().map_err(|error| {
+        vec![problem(
+            "permissions_passed_on",
+            format!(
+                "The programs it starts couldn't be kept from having its permissions: {error}."
+            ),
+        )]
+    })?;
     let stop = watched()?;
     let (program, values) = configured(deployable)?;
     let environment = |name: &str| std::env::var(name).ok();
@@ -194,6 +203,15 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
     // chunk MT1).
     let fabric = crate::matter::fabric(program.runtime(), &values, crate::matter::now_unix())
         .map_err(|problem| vec![problem])?;
+    // As a Thread border router it needs permissions and a device, and a
+    // server without them stops here, naming each (area 11, "Jadpo as a
+    // border router"; chunk MT16).
+    if let Some(interface) = crate::matter::border_router(program.runtime(), fabric.as_ref())? {
+        log.event(
+            "matter.border_router_opened",
+            [("interface", Value::from(interface))],
+        );
+    }
     // `jadpo matter` asks it through a socket of its own, on this machine
     // (area 14, "`jadpo matter`"; chunk MT1); another server of it already
     // answering there keeps it, and this one, a standby, opens it once that
@@ -226,6 +244,7 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
     })?;
     let workers = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let unsent = telemetry_unsent(deployable, &program, &values, log);
+    let routing = fabric.clone();
     let server = serve(
         listener,
         workers,
@@ -271,6 +290,11 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
             matter_waiting = None;
         }
     }
+    // Before it drains, which may take longer than it is given.
+    if let Some(fabric) = &routing {
+        fabric.stop_routing();
+    }
+    drop(routing);
     server.stop();
     drop(matter_control);
     // Once nothing more calls them, the services it started are removed.
@@ -557,6 +581,10 @@ fn check_stores(
             };
             match compared {
                 Compared::Current => break,
+                Compared::Ahead(later) => {
+                    ahead(log, store.name, &later);
+                    break;
+                }
                 Compared::Refused(problem) => {
                     problems.push(problem);
                     break;

@@ -1,0 +1,13 @@
+use app { home }
+use house/entities { Lamp, LampNotFound }
+use house/failures { LampOffline, LampUnplugged }
+
+/// Switches a lamp on, its endpoint named first.
+action switch_named(lamp_id: Lamp.id) fails LampNotFound, LampOffline, LampUnplugged -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    var part: Matter.Endpoint = lamp.endpoint
+    attempt home.on_off.on((part)) {
+        unreachable: LampOffline
+        device_gone: LampUnplugged
+    }
+}

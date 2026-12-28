@@ -1,0 +1,21 @@
+use house/entities { Socket }
+use house/failures { SocketNotKeptYet }
+use house/queries { socket_by_endpoint }
+
+/// Keeps what a socket's plug reported, unless a later report came first.
+action note_socket_state(report: Matter.OnOff.Changed) fails SocketNotKeptYet -> Unit {
+    var reported_at: Instant = report.received_at
+    match socket_by_endpoint(report.endpoint) {
+        some(socket) -> {
+            if (reported_at >= socket.reported_at) {
+                Socket.update(socket) {
+                    set: {
+                        on: report.state.on_off
+                        reported_at: reported_at
+                    }
+                }
+            }
+        }
+        none -> reject SocketNotKeptYet
+    }
+}

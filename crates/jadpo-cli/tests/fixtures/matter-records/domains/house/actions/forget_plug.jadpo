@@ -1,0 +1,11 @@
+use app { home }
+use house/entities { Lamp, LampNotFound }
+use house/failures { LampUnplugged }
+
+/// Takes a lamp's plug off the fabric.
+action forget_plug(lamp_id: Lamp.id) fails LampNotFound, LampUnplugged -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    attempt home.devices.remove(lamp.endpoint.device_id, forget: true) {
+        device_gone: LampUnplugged
+    }
+}

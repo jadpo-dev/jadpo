@@ -903,6 +903,8 @@ fn refused(cx: &mut Ctx<'_>, refused: Refused, at: u32) -> Stop {
         Refused::Fault(fault) => value_fault(cx, fault, at),
         Refused::Defect(what) => defect(cx, &what, at),
         Refused::TooDeep => Stop::Fault(cx.fault(FaultKind::RecursionLimit, at)),
+        Refused::Store(effects::Stopped::Failed(failure)) => Stop::Failed(failure),
+        Refused::Store(effects::Stopped::Fault(fault)) => Stop::Fault(fault),
     }
 }
 
@@ -996,6 +998,23 @@ pub fn standard(
     let locales = p.runtime().locales.as_ref();
     effects::standard(cx, &effects, locales, Standard { op, json }, values, None)
         .map_err(|why| refused(cx, why, at))
+}
+
+/// [`standard`] where the body may wait, for an operation that [runs
+/// aside](Op::runs_aside): the thread is given back while the host
+/// runs it.
+pub fn aside<'a, 'p: 'a>(
+    cx: &'a mut Ctx<'p>,
+    op: Op,
+    values: &'a [Value],
+    at: u32,
+) -> LocalFuture<'a, Ran> {
+    crate::boxed(move || async move {
+        match effects::aside(cx, op, values, at).await {
+            Ok(value) => Ok(value),
+            Err(why) => Err(refused(cx, why, at)),
+        }
+    })
 }
 
 /// A collection operation `op` with `values` at site `at`, its inline

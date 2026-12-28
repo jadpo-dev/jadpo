@@ -13,9 +13,12 @@ can say who may reach them.
 A line naming a role held in a tenant, or the caller a tenant's record
 points at, would let a member of any one tenant list, pair or remove
 every tenant's devices. So in an app with a `tenant:`, the line of an
-action that reaches `home.devices` names only callers that depend on no
-record: `Access.authenticated`, a role held across the whole application,
-`Access.public` or `Access.system`, as a listed query's line does.
+action that reaches `home.devices`, itself or through an action it calls,
+names only callers that depend on no record: `Access.authenticated`, a
+role held across the whole application, `Access.public` or
+`Access.system`, as a listed query's line does. Leaving the action out of
+`actions:` doesn't let anyone in either: reaching the devices always needs
+a line ([`policy.effect_ungranted`](policy.effect_ungranted.md)).
 
 ## What it looks like
 

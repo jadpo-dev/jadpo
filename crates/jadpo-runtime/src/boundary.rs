@@ -303,10 +303,11 @@ impl Boundary {
 
     /// Closes its open transaction when it has only read, before an
     /// outside call goes out (area 6, "Outside calls hold no
-    /// transaction"; chunk 7.4): the snapshot reads the versions of the
+    /// transaction"; chunk 7.4) or a password is hashed or checked (chunk
+    /// 9.2b): the snapshot reads the versions of the
     /// rows it loaded, which a write after the call is held to, and rolls
     /// back, having written nothing. A transaction that has written is
-    /// left open, and the call refused. Each other store's snapshot is
+    /// left open, and the call refused, though a password isn't. Each other store's snapshot is
     /// rolled back too (chunk Q5).
     pub(crate) async fn close_snapshot(&mut self) -> Result<(), StoreError> {
         let closed = self.close_own_snapshot().await;
@@ -2170,6 +2171,64 @@ mod tests {
                 "rollback", "begin", "check", "commit"
             ]
         );
+    }
+
+    /// An action that reads, checks a password, then writes when `wrote`
+    /// says it hadn't already.
+    struct ChecksPassword {
+        wrote: bool,
+        open_after: bool,
+    }
+
+    impl<'p> ActionBody<'p> for ChecksPassword {
+        fn isolation(&self) -> Isolation {
+            Isolation::RepeatableRead
+        }
+
+        fn run<'c>(&'c mut self, ctx: &'c mut Ctx<'p>) -> LocalFuture<'c, Outcome> {
+            Box::pin(async move {
+                if ctx.read_transaction("main").await.is_err() {
+                    return refused();
+                }
+                ctx.loaded("main", &versions(), vec![SqlValue::Uuid(ROW)]);
+                if self.wrote && ctx.transaction("main").await.is_err() {
+                    return refused();
+                }
+                let op = jadpo_std::Op::CryptoVerifyPassword;
+                let values = [Value::text("a password"), Value::text("no hash")];
+                if crate::effects::aside(ctx, op, &values, 0).await.is_err() {
+                    return refused();
+                }
+                self.open_after = ctx.transaction_open();
+                if ctx.transaction("main").await.is_err() {
+                    return refused();
+                }
+                ok()
+            })
+        }
+    }
+
+    /// Checking a password closes what the action has only read, as an
+    /// outside call does, and leaves a transaction that has written open,
+    /// where a call would be refused (chunk 9.2b).
+    #[test]
+    fn a_password_closes_a_snapshot_and_keeps_a_transaction_that_wrote() {
+        for (wrote, lines) in [
+            (
+                false,
+                &["begin", "versions", "rollback", "begin", "commit"][..],
+            ),
+            (true, &["begin", "commit"][..]),
+        ] {
+            let host = Recorded::new(0);
+            let mut body = ChecksPassword {
+                wrote,
+                open_after: !wrote,
+            };
+            assert_eq!(run(&host, &mut body), ok());
+            assert_eq!(body.open_after, wrote);
+            assert_eq!(host.lines(), lines);
+        }
     }
 
     /// A caller that read handles the failure of an action it calls that

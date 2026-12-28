@@ -7,7 +7,9 @@
 //! the roles and ids Matter's operational PKI requires. The setting holds
 //! no root key, the root key's file is its owner's alone and never
 //! replaced, and a setting whose certificates, signatures or keys were
-//! changed is refused, naming what without showing any of it.
+//! changed is refused, naming what without showing any of it. A rotated
+//! fabric (chunk MT11) keeps all a device knows it by, and its new
+//! certificates and its old ones form chains to the one root.
 
 use base64ct::{Base64UrlUnpadded, Encoding as _};
 use jadpo_matter::fabric::{JADPO_NODE_ID, MATTER_EPOCH_UNIX, SETTING_PREFIX, TEST_VENDOR_ID};
@@ -351,5 +353,147 @@ fn the_root_key_file_is_its_owners_alone_and_never_replaced() {
     let (_, other) = made();
     assert_eq!(other.write_new(&path), Err(RootKeyError::Exists));
     assert_eq!(std::fs::read_to_string(&path).expect("read"), written);
+    std::fs::remove_dir_all(&folder).expect("cleaned up");
+}
+
+/// The chain a session shows for `fabric`, to the root `device` was given.
+fn trusted_by(device: &Fabric, fabric: &Fabric, at: u64) -> Result<(), matter_cert::Error> {
+    let mut roots = TrustedRoots::new();
+    roots.add(TrustAnchor::from_root_cert(&parsed(
+        device.root_certificate(),
+    )));
+    CertificateChain::new(&[
+        parsed(fabric.operational_certificate()),
+        parsed(fabric.intermediate_certificate()),
+    ])
+    .validate(&roots, MatterTime::from_unix_secs(at))
+}
+
+/// What a device was given at pairing stays as it was, so nothing has to
+/// reach it; everything the setting signs with is new.
+#[test]
+fn a_rotated_fabric_keeps_what_devices_know_and_changes_every_key_it_signs_with() {
+    let (before, root) = made();
+    let later = NOW + 40 * 24 * 60 * 60;
+    let after = before.rotated(&root, later).expect("rotated");
+    let (old, new) = (setting_bytes(&before), setting_bytes(&after));
+    // Version, fabric id, vendor, node id and group key.
+    assert_eq!(old[..ICAC_KEY], new[..ICAC_KEY]);
+    assert_eq!(before.root_certificate(), after.root_certificate());
+    assert_eq!(before.summary(), after.summary());
+    assert_ne!(old[ICAC_KEY..NOC_KEY], new[ICAC_KEY..NOC_KEY]);
+    assert_ne!(old[NOC_KEY..ROOT_CERT], new[NOC_KEY..ROOT_CERT]);
+    let ids = |fabric: &Fabric| {
+        let icac = parsed(fabric.intermediate_certificate());
+        let noc = parsed(fabric.operational_certificate());
+        (
+            icac.subject().icac_id().expect("an intermediate"),
+            icac.public_key().as_bytes().to_vec(),
+            noc.public_key().as_bytes().to_vec(),
+            noc.subject().node_id(),
+        )
+    };
+    let (old_id, old_icac, old_noc, old_node) = ids(&before);
+    let (new_id, new_icac, new_noc, new_node) = ids(&after);
+    assert_ne!(old_id, new_id);
+    assert_ne!(old_icac, new_icac);
+    assert_ne!(old_noc, new_noc);
+    assert_eq!(
+        (old_node, new_node),
+        (Some(JADPO_NODE_ID), Some(JADPO_NODE_ID))
+    );
+    // The root key is in neither.
+    let key = root_bytes(&root);
+    assert!(!new.windows(key.len()).any(|window| window == key));
+    // And it reads back as any setting does.
+    let read = Fabric::from_setting(&after.to_setting(), later).expect("it reads back");
+    assert_eq!(*read.to_setting(), *after.to_setting());
+}
+
+/// A rotation stopped anywhere leaves one setting or the other, on one
+/// server or on each of two: a device answers whichever chain it is shown,
+/// before the rotation, after it, after another, and after going back.
+#[test]
+fn a_device_trusts_the_old_the_new_and_every_later_certificate() {
+    let (first, root) = made();
+    let second = first.rotated(&root, NOW + 60).expect("rotated");
+    let third = second.rotated(&root, NOW + 120).expect("rotated again");
+    for device in [&first, &second, &third] {
+        for shown in [&first, &second, &third] {
+            for at in [NOW, NOW + 60, NOW + 20 * 365 * 24 * 60 * 60] {
+                trusted_by(device, shown, at).expect("one root");
+            }
+        }
+    }
+    let (stranger, _) = made();
+    trusted_by(&stranger, &second, NOW).expect_err("another fabric's root");
+}
+
+/// Rotated on a machine whose clock is years ahead, the certificates are
+/// still valid to a device whose clock is right.
+#[test]
+fn rotated_certificates_are_valid_from_when_the_root_is() {
+    let (before, root) = made();
+    let ahead = NOW + 10 * 365 * 24 * 60 * 60;
+    let after = before.rotated(&root, ahead).expect("rotated");
+    let from = parsed(before.root_certificate()).not_before();
+    for certificate in [
+        after.intermediate_certificate(),
+        after.operational_certificate(),
+    ] {
+        assert_eq!(parsed(certificate).not_before(), from);
+        assert_eq!(parsed(certificate).not_after(), MatterTime::NO_EXPIRY);
+    }
+    trusted_by(&before, &after, NOW).expect("valid at once");
+}
+
+#[test]
+fn another_fabrics_root_key_rotates_nothing() {
+    let (fabric, _) = made();
+    let (_, other) = made();
+    let error = fabric.rotated(&other, NOW).expect_err("refused");
+    assert!(matches!(error, FabricError::KeyMismatch(_)), "{error:?}");
+    assert!(error.to_string().contains("root key"), "{error}");
+}
+
+#[test]
+fn a_root_key_file_is_read_within_bounds() {
+    let (fabric, root) = made();
+    let folder = std::env::temp_dir().join(format!(
+        "jadpo-matter-read-{}-{}",
+        std::process::id(),
+        fabric.summary().fabric_id
+    ));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let path = folder.join("root.pem");
+    root.write_new(&path).expect("written");
+    assert!(RootKey::read(&path).expect("it reads").is_root_of(&fabric));
+    assert_eq!(
+        RootKey::read(&folder.join("none.pem")).map(|_| ()),
+        Err(RootKeyError::Read(std::io::ErrorKind::NotFound))
+    );
+    // A folder, something else, bytes that aren't text, and a file that
+    // goes on: none of them a key.
+    assert_eq!(
+        RootKey::read(&folder).map(|_| ()),
+        Err(RootKeyError::Encoding)
+    );
+    for (name, bytes) in [
+        ("other", b"not a key".to_vec()),
+        ("bytes", vec![0xFF; 64]),
+        ("long", {
+            let mut long = root.to_pem().expect("a PEM").as_bytes().to_vec();
+            long.resize(1 << 20, b'\n');
+            long
+        }),
+    ] {
+        let path = folder.join(name);
+        std::fs::write(&path, bytes).expect("written");
+        assert_eq!(
+            RootKey::read(&path).map(|_| ()),
+            Err(RootKeyError::Encoding),
+            "{name}"
+        );
+    }
     std::fs::remove_dir_all(&folder).expect("cleaned up");
 }

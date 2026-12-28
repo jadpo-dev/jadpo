@@ -1,0 +1,17 @@
+use stall/entities { Crate }
+
+/// What a buyer said about a crate.
+entity BuyerNote {
+    id: Uuid
+    crate_id: Crate.id {
+        on_delete: OnDelete.cascade
+    }
+    words: Text {
+        max_length: 200
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [Access.public]
+    }
+}

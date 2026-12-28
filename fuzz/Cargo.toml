@@ -16,6 +16,9 @@ members = ["."]
 
 [dependencies]
 libfuzzer-sys = "=0.4.13"
+# The tests' border router draws and hashes with these, as `jadpo` does.
+getrandom = "=0.4.3"
+sha2 = "=0.11.1"
 http = "=1.5.0"
 serde_json = "1"
 jadpo-syntax = { path = "../crates/jadpo-syntax" }
@@ -24,8 +27,11 @@ jadpo-db = { path = "../crates/jadpo-db" }
 jadpo-check = { path = "../crates/jadpo-check" }
 jadpo-graph = { path = "../crates/jadpo-graph" }
 jadpo-interp = { path = "../crates/jadpo-interp" }
+jadpo-matter = { path = "../crates/jadpo-matter", features = ["border-router"] }
 jadpo-runtime = { path = "../crates/jadpo-runtime" }
 jadpo-std = { path = "../crates/jadpo-std" }
+# Without OpenThread, so the fuzz crate builds with Rust alone.
+jadpo-thread = { path = "../crates/jadpo-thread" }
 
 # Source text: the parser's guarantees and the formatter's.
 [[bin]]
@@ -49,6 +55,40 @@ bench = false
 [[bin]]
 name = "request"
 path = "fuzz_targets/request.rs"
+test = false
+doc = false
+bench = false
+
+# What a Matter device sends: its messages read as the controller reads
+# them, and what they report kept as the runtime keeps it.
+[[bin]]
+name = "matter"
+path = "fuzz_targets/matter.rs"
+test = false
+doc = false
+bench = false
+
+# What a serial device that should be a Thread radio says.
+[[bin]]
+name = "radio"
+path = "fuzz_targets/radio.rs"
+test = false
+doc = false
+bench = false
+
+# What anything on a Thread network of Jadpo's own sends to be registered.
+[[bin]]
+name = "registry"
+path = "fuzz_targets/registry.rs"
+test = false
+doc = false
+bench = false
+
+# What anything on a home's network sends a Thread border router of
+# Jadpo's.
+[[bin]]
+name = "router"
+path = "fuzz_targets/router.rs"
 test = false
 doc = false
 bench = false

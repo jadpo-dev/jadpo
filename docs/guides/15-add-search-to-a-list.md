@@ -1,11 +1,10 @@
 # Add search to a list
 <!-- topic: guide-add-search-to-a-list -->
 
-Search in Jadpo is one section on an entity. You name the fields people search,
-and the compiler generates the index, keeps it up to date and writes its
-migration, using PostgreSQL's full-text search, so there is nothing else to
-run. Search results always pass policy, so nobody finds a record they couldn't
-read. This guide adds a search box's route to a book catalogue.
+By the end of this guide a book catalogue will have a route for its search box, which
+finds books by title and author, best matches first. You name the fields people search.
+Jadpo writes the index and keeps it up to date with PostgreSQL's full-text search, so
+there is nothing else to run.
 
 You start from an app with a `Book` entity, shown below, and a `POST /books` route
 that adds a book through an action called `add_book`.
@@ -47,12 +46,6 @@ action add_book(input: NewBook) -> BookView {
 
 ## Say what is searched
 
-`search:` lists the fields to search and the language they're written in.
-Fields listed first count most when ordering the results, so a word in a title
-beats the same word in an author's name. The language reduces each word to its
-stem, so "marching" finds "march", and leaves out words such as "the".
-`SearchLanguage.simple` does neither.
-
 `domains/books/entities/book.jadpo`. `search:` is new:
 
 ```jadpo check project=guide-search file=domains/books/entities/book.jadpo
@@ -80,6 +73,13 @@ entity Book {
 }
 ```
 
+`fields: [title, author]` lists the fields to search. Those listed first count most
+when ordering the results, so a word in a title beats the same word in an author's name.
+
+`language: SearchLanguage.english` is the language they're written in. It reduces each
+word to its stem, so "marching" finds "march", and leaves out words such as "the".
+`SearchLanguage.simple` does neither.
+
 The search needs a column and an index, and `jadpo migrate new` writes both:
 
 ```sh
@@ -106,10 +106,8 @@ is no backfill to write or index to keep up to date.
 
 ## Write the query
 
-What someone types is a `SearchText`, a standard type holding 1 to 200
-characters with no line breaks. `PageSize` and `PageCursor` are the standard
-types for a page of results. All three are built into Jadpo, so nothing imports
-them. `BookSearch` and `BookView` are yours.
+The query needs two types of yours. `BookSearch` is what someone asks for, and
+`BookView` is what they get back for each book.
 
 `domains/books/types/book_search.jadpo`:
 
@@ -126,6 +124,12 @@ type BookSearch = Input {
 }
 ```
 
+- `phrase: SearchText` is what they typed: 1 to 200 characters with no line breaks.
+- `page_size: PageSize` is how many books they want at once, 10 unless they say.
+- `after: PageCursor` is where the page starts. Leave it out for the first page.
+
+These three types are built into Jadpo, so nothing imports them.
+
 `domains/books/types/book_view.jadpo`:
 
 ```jadpo check project=guide-search file=domains/books/types/book_view.jadpo
@@ -137,9 +141,7 @@ type BookView = Output {
 }
 ```
 
-A query finds records with `matches`. With no `order:`, the best matches come
-first. It stands on a `where:` line of a list or a page, alone or joined to
-other conditions by `and`.
+The query finds the books with `matches`.
 
 `domains/books/queries/search_books.jadpo`:
 
@@ -158,10 +160,18 @@ query search_books(asked: BookSearch) -> Page<BookView> {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `from: Book` | Searches books. |
+| `where: Book matches asked.phrase` | Keeps the books whose searched fields match the phrase. `matches` works only on a `where:` line of a list or a page, alone or joined to other conditions by `and`. |
+| `size: asked.page_size` | Gives this many books at most. |
+| `after: asked.after` | Starts after the page the caller had last. |
+
+There is no `order:` line, so the best matches come first.
+
 ## Add the route
 
-`domains/books/routes/books.jadpo`. The `GET /search` route and its imports are
-new. On a `GET`, `input:` is read from the query string.
+`domains/books/routes/books.jadpo`. The `GET /search` route and its imports are new:
 
 ```jadpo check project=guide-search file=domains/books/routes/books.jadpo
 use books/types { BookSearch, BookView, NewBook }
@@ -191,11 +201,15 @@ routes Books {
 }
 ```
 
+`input: BookSearch` is read from the query string, because the route is a `GET`.
+`output: Page<BookView>` sends a page of books and the cursor for the next one.
+
 Run `jadpo api update` to bring the API record up to date.
 
 ## Test it
 
-A test can check the order as well as the matches.
+A test can check the order as well as the matches. In the second test, `-dragon` leaves
+out books with that word.
 
 `domains/books/queries/search_books.test.jadpo`:
 
@@ -287,9 +301,9 @@ phrase of only words the language leaves out, such as "the", finds nothing.
 
 ## Who finds what
 
-A search is a query, so policy filters its records in the same statement and
-before the page is cut. A record a caller can't read is never found, never moves
-one they can, and never changes where a page ends.
+Nobody finds a record they couldn't read. A search is a query, so policy filters
+its records in the same statement and before the page is cut. A record a caller
+can't read never moves one they can, and never changes where a page ends.
 
 Each field in `fields:` must be one that everyone who may run the query may
 read, because which records match shows what those fields say. Otherwise
@@ -306,8 +320,3 @@ searched.
 [Order and pages](../language/06-reads-and-writes.md#order-and-pages),
 [When policy says no](../language/09-policy.md#when-policy-says-no) and
 [Marking personal fields](../language/15-personal-data.md#marking-personal-fields).
-
-## Not built yet
-
-- Searching a field of a sensitive category, such as `PersonalData.health`, isn't
-  built yet: it is `toolchain.not_built_yet` in `fields:`.

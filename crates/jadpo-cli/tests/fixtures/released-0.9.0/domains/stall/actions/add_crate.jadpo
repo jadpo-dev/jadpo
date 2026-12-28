@@ -1,0 +1,25 @@
+use stall/entities { Crate }
+use stall/types { CrateLabel, Distance, Grower, Stage, Sterling }
+use stall/failures { LabelTaken }
+
+/// Puts a crate out.
+action add_crate(label: CrateLabel, price: Sterling, away: Distance) fails LabelTaken -> Crate {
+    return attempt Crate.create {
+        set: {
+            label: label
+            price: price
+            grower: Grower {
+                name: "Hill Farm"
+                away: away
+            }
+            tags: ["local", "loose"]
+            weight_kg: 2.5
+            picked_on: CalendarDate("2026-08-14")
+            stage: Stage.picked
+            sold_at: none
+        }
+        conflict: {
+            Crate.label: LabelTaken
+        }
+    }
+}

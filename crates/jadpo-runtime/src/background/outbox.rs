@@ -153,7 +153,9 @@ pub const PARK: &str = "UPDATE \"jadpo_deliveries\" SET \"status\" = 'failed', \
 /// action ran (area 7, `settle:`; chunk 6.3), or whose host began to
 /// shut down while it ran (chunk 6.7): `pending` and due at `$3`, the
 /// attempt not counted, for deferred work or the sweep to run it again.
-pub const RELEASE: &str = "UPDATE \"jadpo_deliveries\" SET \"status\" = 'pending', \"attempts\" = \"attempts\" - 1, \"next_attempt_at\" = $3 WHERE \"id\" = $1 AND \"status\" = 'running' AND \"attempts\" = $2 RETURNING \"id\"";
+/// Its runner gives it back only when no unkeyed call went out, so one it
+/// had marked `sending` is given back too.
+pub const RELEASE: &str = "UPDATE \"jadpo_deliveries\" SET \"status\" = 'pending', \"attempts\" = \"attempts\" - 1, \"next_attempt_at\" = $3 WHERE \"id\" = $1 AND \"status\" IN ('running', 'sending') AND \"attempts\" = $2 RETURNING \"id\"";
 
 /// Claims a delivery and reads all its connections' breakers in the same
 /// statement. A missing breaker still returns the claim; a lost claim

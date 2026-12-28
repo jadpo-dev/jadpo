@@ -1,0 +1,14 @@
+use app { home }
+use house/entities { Lamp, LampNotFound }
+use house/failures { LampOffline, LampUnplugged, LampWont }
+
+/// Dims a lamp to half.
+action dim_lamp(lamp_id: Lamp.id) fails LampNotFound, LampOffline, LampUnplugged, LampWont -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    attempt home.level_control.move_to_level(lamp.endpoint, level: 127) {
+        unreachable: LampOffline
+        unsupported: LampWont
+        refused: LampWont
+        device_gone: LampUnplugged
+    }
+}

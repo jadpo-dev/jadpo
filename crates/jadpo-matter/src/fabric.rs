@@ -28,9 +28,16 @@
 //! the intermediate to the root, each certificate's role and fabric, and
 //! that each private key is the one its certificate names. Nothing
 //! secret is shown by `Debug` or written into a [`FabricError`].
+//!
+//! [`Fabric::rotated`] gives a fabric a new intermediate and Jadpo a new
+//! key and certificate, signed by the root key (area 11, "Sharing a
+//! device, and its access"; chunk MT11). A device keeps the root it was
+//! given and checks the certificates each session shows against that, so
+//! every device paired before answers the new ones, the old ones and
+//! both at once, and nothing is sent to any of them.
 
 use std::fmt;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::Path;
 
 use base64ct::{Base64UrlUnpadded, Encoding as _};
@@ -75,10 +82,18 @@ pub const MATTER_EPOCH_UNIX: u64 = 946_684_800;
 /// device whose clock is behind.
 const BACKDATED_BY: u64 = 24 * 60 * 60;
 
+/// The field of a certificate that says when it is valid from (Matter
+/// Core 6.5.2).
+const NOT_BEFORE: u8 = 4;
+
 const KEY_LEN: usize = 32;
 const IPK_LEN: usize = 16;
 const PUBLIC_KEY_LEN: usize = 65;
 const SETTING_VERSION: u8 = 1;
+
+/// The longest root key file read: a P-256 key in PKCS #8 PEM is about 240
+/// bytes, and a tool may write a few lines of text before it.
+const ROOT_KEY_FILE_MAX: usize = 8 * 1024;
 
 /// The fabric's keys and certificates as the running app holds them: what
 /// a `Matter.Fabric` setting carries. It holds no root key.
@@ -273,6 +288,76 @@ fn kind_name(kind: CertType) -> &'static str {
     }
 }
 
+/// What the root key signs, and what that signs: a new intermediate, and
+/// Jadpo's own key and certificate.
+struct Issued {
+    icac_cert: Vec<u8>,
+    icac_key: Zeroizing<[u8; KEY_LEN]>,
+    noc_cert: Vec<u8>,
+    noc_key: Zeroizing<[u8; KEY_LEN]>,
+}
+
+/// A new intermediate for fabric `fabric_id`, signed by `root_key`, the
+/// key of the root named `root_id`, and a new key and certificate for
+/// Jadpo's own node, `node_id`, signed by the intermediate.
+fn issue<C: Crypto>(
+    crypto: &C,
+    validity: Validity,
+    fabric_id: u64,
+    root_id: u64,
+    node_id: u64,
+    root_key: &[u8; KEY_LEN],
+    root_public: &CanonPkcPublicKey,
+) -> Result<Issued, FabricError> {
+    let (icac_key, icac_public) = key_pair(crypto)?;
+    let icac_id = random_id()?;
+    let icac_cert = certificate(
+        crypto,
+        CertType::Icac,
+        validity,
+        SubjectDN {
+            node_id: None,
+            fabric_id: Some(fabric_id),
+            cat_ids: &[],
+            ca_id: Some(icac_id),
+        },
+        IssuerDN {
+            ca_id: Some(root_id),
+            fabric_id: Some(fabric_id),
+            is_rcac: true,
+        },
+        &icac_public,
+        Some(root_public),
+        root_key,
+    )?;
+    let (noc_key, noc_public) = key_pair(crypto)?;
+    let noc_cert = certificate(
+        crypto,
+        CertType::Noc,
+        validity,
+        SubjectDN {
+            node_id: Some(node_id),
+            fabric_id: Some(fabric_id),
+            cat_ids: &[],
+            ca_id: None,
+        },
+        IssuerDN {
+            ca_id: Some(icac_id),
+            fabric_id: Some(fabric_id),
+            is_rcac: false,
+        },
+        &noc_public,
+        Some(&icac_public),
+        &icac_key,
+    )?;
+    Ok(Issued {
+        icac_cert,
+        icac_key,
+        noc_cert,
+        noc_key,
+    })
+}
+
 /// A new fabric for vendor `vendor_id`, made at `now_unix`, seconds since
 /// the Unix epoch: the fabric the setting holds, and its root key, kept
 /// apart.
@@ -308,46 +393,14 @@ pub fn new_fabric(vendor_id: u16, now_unix: u64) -> Result<(Fabric, RootKey), Fa
         None,
         &root_key,
     )?;
-    let (icac_key, icac_public) = key_pair(&crypto)?;
-    let icac_id = random_id()?;
-    let icac_cert = certificate(
+    let issued = issue(
         &crypto,
-        CertType::Icac,
         validity,
-        SubjectDN {
-            node_id: None,
-            fabric_id: Some(fabric_id),
-            cat_ids: &[],
-            ca_id: Some(icac_id),
-        },
-        IssuerDN {
-            ca_id: Some(root_id),
-            fabric_id: Some(fabric_id),
-            is_rcac: true,
-        },
-        &icac_public,
-        Some(&root_public),
+        fabric_id,
+        root_id,
+        JADPO_NODE_ID,
         &root_key,
-    )?;
-    let (noc_key, noc_public) = key_pair(&crypto)?;
-    let noc_cert = certificate(
-        &crypto,
-        CertType::Noc,
-        validity,
-        SubjectDN {
-            node_id: Some(JADPO_NODE_ID),
-            fabric_id: Some(fabric_id),
-            cat_ids: &[],
-            ca_id: None,
-        },
-        IssuerDN {
-            ca_id: Some(icac_id),
-            fabric_id: Some(fabric_id),
-            is_rcac: false,
-        },
-        &noc_public,
-        Some(&icac_public),
-        &icac_key,
+        &root_public,
     )?;
     let mut ipk = Zeroizing::new([0u8; IPK_LEN]);
     loop {
@@ -361,10 +414,10 @@ pub fn new_fabric(vendor_id: u16, now_unix: u64) -> Result<(Fabric, RootKey), Fa
         vendor_id,
         node_id: JADPO_NODE_ID,
         root_cert,
-        icac_cert,
-        icac_key,
-        noc_cert,
-        noc_key,
+        icac_cert: issued.icac_cert,
+        icac_key: issued.icac_key,
+        noc_cert: issued.noc_cert,
+        noc_key: issued.noc_key,
         ipk,
     };
     // What was made is held to the same checks as a setting read back.
@@ -519,6 +572,59 @@ impl Fabric {
         Ok(fabric)
     }
 
+    /// This fabric with a new intermediate key and certificate and a new
+    /// key and certificate of Jadpo's own, signed by `root`, its root key,
+    /// checked whole at `now_unix`; refused for any other fabric's.
+    ///
+    /// Everything a device holds or finds Jadpo by stays: the root
+    /// certificate, the fabric's id, Jadpo's node id, which its access
+    /// list names, the group key and the vendor. The certificates are
+    /// valid from when the root is, so a device whose clock took the old
+    /// ones takes these.
+    pub fn rotated(&self, root: &RootKey, now_unix: u64) -> Result<Fabric, FabricError> {
+        if !root.is_root_of(self) {
+            return Err(FabricError::KeyMismatch(
+                "the root key isn't the one the fabric's root certificate names",
+            ));
+        }
+        let crypto = crypto()?;
+        let root_cert = TLVElement::new(&self.root_cert);
+        let not_before = root_cert
+            .structure()
+            .and_then(|fields| fields.find_ctx(NOT_BEFORE))
+            .and_then(|field| field.u32())
+            .map_err(|_| FabricError::Certificate("root certificate"))?;
+        let root_id = CertRef::new(root_cert)
+            .get_ca_id()
+            .map_err(|_| FabricError::Certificate("root certificate"))?;
+        let mut root_public = CanonPkcPublicKey::new();
+        crypto
+            .secret_key(CanonPkcSecretKeyRef::new(&root.0))
+            .and_then(|key| key.pub_key()?.write_canon(&mut root_public))
+            .map_err(|_| FabricError::Certificate("signing key"))?;
+        let issued = issue(
+            &crypto,
+            Validity {
+                not_before,
+                not_after: 0,
+            },
+            self.fabric_id,
+            root_id,
+            self.node_id,
+            &root.0,
+            &root_public,
+        )?;
+        let fabric = Fabric {
+            icac_cert: issued.icac_cert,
+            icac_key: issued.icac_key,
+            noc_cert: issued.noc_cert,
+            noc_key: issued.noc_key,
+            ..self.clone()
+        };
+        fabric.check(now_unix.saturating_sub(MATTER_EPOCH_UNIX))?;
+        Ok(fabric)
+    }
+
     /// Every check a fabric is held to, at `matter_now`, seconds since
     /// Matter's epoch.
     fn check(&self, matter_now: u64) -> Result<(), FabricError> {
@@ -623,6 +729,29 @@ impl RootKey {
         Ok(RootKey(bytes))
     }
 
+    /// The root key the file at `path` holds, for `fabric rotate`: a
+    /// regular file, read no further than such a file goes on, its text
+    /// wiped once read.
+    pub fn read(path: &Path) -> Result<RootKey, RootKeyError> {
+        let failed = |error: std::io::Error| RootKeyError::Read(error.kind());
+        // Asked first: opening a pipe would wait for its writer.
+        if !std::fs::metadata(path).map_err(failed)?.is_file() {
+            return Err(RootKeyError::Encoding);
+        }
+        let file = std::fs::File::open(path).map_err(failed)?;
+        // Room for the whole of it at once, so no copy is left behind as
+        // it grows.
+        let mut bytes = Zeroizing::new(Vec::with_capacity(ROOT_KEY_FILE_MAX + 1));
+        file.take(ROOT_KEY_FILE_MAX as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(failed)?;
+        if bytes.len() > ROOT_KEY_FILE_MAX {
+            return Err(RootKeyError::Encoding);
+        }
+        let pem = std::str::from_utf8(&bytes).map_err(|_| RootKeyError::Encoding)?;
+        RootKey::from_pem(pem)
+    }
+
     /// Whether it is the key `fabric`'s root certificate names.
     pub fn is_root_of(&self, fabric: &Fabric) -> bool {
         let Ok(secret) = p256::SecretKey::from_slice(self.0.as_ref()) else {
@@ -668,6 +797,8 @@ pub enum RootKeyError {
     Exists,
     /// The file couldn't be made or written.
     Write(std::io::ErrorKind),
+    /// The file couldn't be read.
+    Read(std::io::ErrorKind),
     /// The key doesn't encode as PKCS #8, or the file holds no P-256 key.
     Encoding,
 }
@@ -679,6 +810,7 @@ impl fmt::Display for RootKeyError {
                 f.write_str("a file is already there, and it is never replaced")
             }
             RootKeyError::Write(kind) => write!(f, "it couldn't be written: {kind}"),
+            RootKeyError::Read(kind) => write!(f, "it couldn't be read: {kind}"),
             RootKeyError::Encoding => f.write_str("it isn't a P-256 key in PKCS #8 PEM"),
         }
     }

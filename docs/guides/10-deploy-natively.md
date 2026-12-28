@@ -1,10 +1,9 @@
 # Deploy to your own server
 <!-- topic: guide-deploy-natively -->
 
-`jadpo build` turns your app into one program, with nothing else to
-install beside it, that you run on any Linux or macOS server with a
-PostgreSQL database. This guide builds a book catalogue, applies its
-migrations to a real database and runs it.
+This guide builds a book catalogue into one program, applies its migrations
+to a real database and runs it. The program needs nothing else installed
+beside it, and runs on any Linux or macOS server with a PostgreSQL database.
 
 You need PostgreSQL that the server can reach, and `jadpo` on the
 machine you build on. You start from an app with a `Book` entity and routes
@@ -133,6 +132,9 @@ application {
 }
 ```
 
+`driver: Driver.postgres` says it's a PostgreSQL database, and
+`url: config.database_url` reads its address from a setting.
+
 `config.jadpo`. The `database_url` setting is new.
 
 ```jadpo check project=guide-native file=config.jadpo
@@ -251,10 +253,85 @@ date: Sat, 31 Oct 2026 11:03:38 GMT
 
 The routes answer as they do under `jadpo dev`. Ctrl-c, or the `SIGTERM`
 a service manager sends, stops it cleanly: it finishes the requests it
-has, then exits. On a real server, run it under a service manager such
-as systemd, which restarts it if it stops, behind a proxy that serves
-HTTPS. The program runs the app's schedules and delivers its events
-itself; [Run background work](07-run-background-work.md) covers those.
+has, then exits. The program runs the app's schedules and delivers its
+events itself; [Run background work](07-run-background-work.md) covers
+those.
+
+## Keep it running on a server
+
+The program runs on the kind of machine it was built on, so build on the
+server itself, or on another with the same system and processor. A
+program built on a Mac doesn't run on Linux.
+
+On a Linux server with systemd, copy the program to `/opt/books/app` and
+the settings to `/etc/books-app.env`, readable by root alone, and add two
+lines to the settings, so only this machine can reach the program:
+
+```text
+HOST=127.0.0.1
+PORT=8080
+```
+
+`/etc/systemd/system/books.service`:
+
+```text
+[Unit]
+Description=The book catalogue
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/books/app
+EnvironmentFile=/etc/books-app.env
+DynamicUser=yes
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl enable --now books
+journalctl --unit books --follow
+```
+
+It starts with the server, restarts if it stops, and `journalctl` shows
+its log. People reach it through a proxy that serves HTTPS, which an app
+with sign-in needs, since its session cookie is sent only over HTTPS.
+[Caddy](https://caddyserver.com) gets and renews the certificate itself,
+with this as its whole `/etc/caddy/Caddyfile`:
+
+```text
+books.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Behind a proxy every request comes from the proxy's address, so say how to
+find the client's, or they all share one rate limit
+([Count clients behind a proxy](14-limit-how-often-a-route-is-called.md#count-clients-behind-a-proxy)).
+
+To release a new version, keep the old program beside it, apply the new
+one's migrations, replace `/opt/books/app` and run `sudo systemctl restart
+books`. If the new version turns out wrong, put the old program back and
+restart: it starts unless `jadpo migrate apply` said a build made before a
+migration won't
+([Going back to the build before](../language/05-data.md#going-back-to-the-build-before)).
+
+## Give the database enough connections
+
+The program opens up to 10 connections for each of its workers, and has a
+worker for each processor core: up to 40 on a server with four cores.
+PostgreSQL allows 100 in all unless its `max_connections` says otherwise,
+so count every copy of the program you run against that.
+
+## Run more than one copy
+
+Each copy of the program counts rate limits in its own memory, so two copies
+let a client through twice as often. To share one count, name a Redis store in
+`rate_limits: { store: }`
+([Where the counts are kept](../language/16-built-in-services.md#where-the-counts-are-kept-rate_limits--store-)).
 
 ## Read more
 
@@ -264,9 +341,3 @@ itself; [Run background work](07-run-background-work.md) covers those.
 [Values on your machine and in production](../language/10-configuration-and-time.md#values-on-your-machine-and-in-production)
 and [Health](../language/07-http.md#health). To run on Cloudflare
 instead, see [Deploy to Cloudflare Workers](11-deploy-to-workers.md).
-
-## Not built yet
-
-Counting rate limits in Redis isn't built yet, so a server program
-counts each route's requests in its own memory. Run one copy of it, or
-expect each copy to count on its own.

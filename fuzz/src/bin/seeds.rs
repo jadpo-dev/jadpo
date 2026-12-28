@@ -3,12 +3,15 @@
 //! file of the teaching examples and the golden todo, the parser's broken
 //! files and each `jadpo` block of the error pages; for `check`, each
 //! teaching example whole too; for `request`, each route of each app
-//! `request` serves. Run it after `cargo fuzz build`, from its build
-//! (docs/security.md, "Fuzzing").
+//! `request` serves; for `matter`, each cluster's attributes, what a device
+//! says it is, its answers, and a Thread dataset; for `radio`, each
+//! firmware's answers; for `registry`, a Thread device's registrations; for
+//! `router`, a home's other routers and hosts. Run it after `cargo fuzz
+//! build`, from its build (docs/security.md, "Fuzzing").
 
 use std::path::{Path, PathBuf};
 
-use jadpo_fuzz::{check, request, root};
+use jadpo_fuzz::{check, matter, radio, registry, request, root, router};
 
 // This build is instrumented for coverage, whose callbacks libFuzzer
 // defines, and libFuzzer needs a target: one that does nothing. Its own
@@ -68,11 +71,23 @@ fn main() {
         .flat_map(|(app, program)| request::seeds(app as u8, program))
         .collect();
     write(&out.join("request"), &requests);
+    let messages = matter::seeds();
+    write(&out.join("matter"), &messages);
+    let lines = radio::seeds();
+    write(&out.join("radio"), &lines);
+    let updates = registry::seeds();
+    write(&out.join("registry"), &updates);
+    let neighbours = router::seeds();
+    write(&out.join("router"), &neighbours);
     println!(
-        "wrote {} parse, {} check and {} request seeds under {}",
+        "wrote {} parse, {} check, {} request, {} matter, {} radio, {} registry and {} router seeds under {}",
         sources.len(),
         projects.len(),
         requests.len(),
+        messages.len(),
+        lines.len(),
+        updates.len(),
+        neighbours.len(),
         out.display()
     );
 }

@@ -17,7 +17,9 @@ own pull request.
 It builds in the gate's build folder, so it compiles only the
 workspace's own crates again, and puts back the `jadpo` the gate built
 there. tools/verify.py runs it in the `release` group, after every other
-step.
+step. With JADPO_CHECK_PACKAGES=true, as CI's `release` job sets it, the
+copy's `jadpo` is then held to Jadpo's published packages and the live
+registry (tools/release/packages.py).
 
   python3 tools/release/rehearsal.py
 """
@@ -35,6 +37,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import packages  # noqa: E402
 import versions  # noqa: E402
 
 # What release-please-config.json has release-please write the version
@@ -200,8 +203,11 @@ def main() -> int:
     if failed:
         return 1
     print(f'the docs check and the teaching examples pass at {version}')
+    failed = 0
+    if os.environ.get('JADPO_CHECK_PACKAGES') == 'true':
+        failed = packages.verify(jadpo, os.environ.get('JADPO_RELEASE_PULL_REQUEST') == 'true')
     shutil.rmtree(scratch.parent)
-    return 0
+    return failed
 
 
 if __name__ == '__main__':

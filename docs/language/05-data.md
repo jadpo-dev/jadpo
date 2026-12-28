@@ -4265,9 +4265,11 @@ migration {
   migrate status` lists the migrations and which a database has applied.
 - **A native deployable checks its database.** A native deployable built
   by `jadpo build` refuses to start against a database that hasn't applied
-  every migration it was built with, or that applied one it doesn't have
-  or that changed since, naming the store and the migrations
-  ([A native deployable](14-tooling.md#a-native-deployable)).
+  every migration it was built with, or that applied one that changed
+  since, naming the store and the migrations
+  ([A native deployable](14-tooling.md#a-native-deployable)). It starts
+  after a later one it doesn't have only when that one is safe for it
+  ([Going back to the build before](#going-back-to-the-build-before)).
 - **The test database.** `jadpo test` gives each action test its own copy
   of a template built from the migrations, on the server
   `JADPO_TEST_DATABASE_URL` names or a disposable one, with copies
@@ -4280,6 +4282,48 @@ index as the snapshot does: a table after its entity's born name in
 and indexes `<table>_<name>_key`, `_fkey` and `_idx`, cut short with a
 digest past PostgreSQL's 63 bytes. Each store that holds an entity also
 gets the runtime's [system tables](#system-tables), prefixed `jadpo_`.
+
+### Going back to the build before
+
+A new version that turns out wrong is taken back by starting the build
+before it. The database keeps the new version's migrations, since none is
+ever undone, so whether the older build starts depends on what they did.
+`jadpo migrate apply` works that out for each migration and records it in
+the store. The older build starts when every later migration only adds:
+
+- an entity whose fields hold nothing the runtime acts on, and whose
+  references are `OnDelete.cascade` or `OnDelete.cleared`;
+- an optional field that isn't unique, on an entity with no `lifecycle:`,
+  `retention:`, `search:`, `audit:`, `time_series:` or cached records;
+- an index.
+
+An added field, in a new entity or an old one, that is personal data,
+encrypted, a stored file, a total or has a `retention:` or `erase:` of its
+own refuses the older build, which would neither erase it nor keep it up.
+So does everything else: a required field, a unique rule, a type that
+changed, a new variant, a field or entity retired, any migration with a
+decision in `changes.jadpo`, and one whose SQL isn't what `jadpo migrate
+new` writes. On D1 every later migration refuses it.
+
+`jadpo migrate apply` says which migrations it applied are of that kind,
+so you know before you deploy:
+
+```text
+Applied 1 migration to `main`
+    20261027T0915_add_email  applied
+      going back             a build made before it won't start
+```
+
+After one of those, fix the fault in a new version instead. To make a
+risky release easy to take back, add an optional field in one version and
+make it required in a later one.
+
+An older build that starts beside later migrations logs
+`runtime.store_ahead` with their names. Records it writes have `none` in
+the fields it doesn't know. It follows its own code in everything else, so
+if the new version tightened who may read a record, going back loosens it
+again. `jadpo migrate apply`, `jadpo dev` and `jadpo
+seed` still refuse a project that lacks a migration its database applied.
 
 ### Changing a column's type
 
@@ -4760,9 +4804,16 @@ Every step of such a migration takes `jadpo_migrations`' lock first, as
 every migration does. A batch is up to 1000 rows, its own transaction at
 read committed, in key order from where the last ended (`"id" > $1 ORDER
 BY "id" LIMIT 1000`). It fills only the rows still without a value, so a
-batch run twice fills nothing twice, and it takes only its rows' locks. A
-batch that meets a concurrent change (a deadlock with a request writing
-the same rows) is tried again, up to three times, then the run stops.
+batch run twice fills nothing twice, and it takes only its rows' locks.
+
+No step of any migration waits long for a lock. While a step waits to
+change a table, PostgreSQL makes every later read of that table wait
+behind it, so one long query or a backup would hold up the running
+application for as long as it lasts. A step therefore waits two seconds,
+rolls back, lets the requests behind it run for a second and tries again,
+as does a batch that meets a concurrent change (a deadlock with a request
+writing the same rows). After ten tries the run stops, naming the
+migration; what committed stays, and the next run carries on.
 
 Every backfill fills before any column is required. A store's section that
 fills a backfill in batches runs every backfill's batches first, in the
@@ -4782,8 +4833,8 @@ reads and writes go on. The last makes each column required, which
 PostgreSQL 12 and later do without reading a row once a proved check says
 every row has a value, then drops the check and records the migration.
 Adding the check, requiring the column and dropping the check each take
-`ACCESS EXCLUSIVE` for a moment, which waits for reads already running and
-holds new ones back meanwhile; no form of `SET NOT NULL` avoids that.
+`ACCESS EXCLUSIVE` for a moment, which waits for reads already running,
+two seconds at most, and holds new ones back meanwhile; no form of `SET NOT NULL` avoids that.
 `postgres.sql` opens each such step with a `-- step:` line saying what it
 does, and names the check `<table>_<column>_filled`.
 

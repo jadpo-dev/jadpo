@@ -162,7 +162,8 @@ Rust 1.88 or later).
 | `jadpo-runtime` | Everything in §2.6, behind a `Host` trait | yes |
 | `jadpo-drivers` | Capability drivers over a host-supplied transport, a cargo feature each: PostgreSQL, the package driver (JSON over HTTP), the S3 driver over the same HTTP, SMTP, and Redis | yes |
 | `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver, the container engine's client for services run by Jadpo; the inbox with email | |
-| `jadpo-matter` | The Matter controller (area 11), native only, on rs-matter: a fabric's keys and certificates, made and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger; the controller on a thread of its own, pairing a device on the network step by step and removing one; and the test rig's virtual devices, an example built on rs-matter's device side | |
+| `jadpo-matter` | The Matter controller (area 11), native only, on rs-matter: a fabric's keys and certificates, made, issued again and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger; the controller on a thread of its own, pairing a device on the network, or out of its box over Bluetooth, step by step, commanding, watching, sharing and removing one, with a bound on everything a device sends; with its feature `border-router`, which only `jadpo` turns on, reading a Thread border router's dataset; and the test rig's virtual devices, an example built on rs-matter's device side | |
+| `jadpo-thread` | A Thread radio of Jadpo's own (area 11), native only, on Linux and macOS: a dongle's serial device, Spinel's framing and the questions that tell its firmware; and, with the feature `openthread`, OpenThread over it on a thread of its own, through the `openthread` crate, with the server its network's devices register with and Matter's messages to and from them; and, on Linux, the network interface Jadpo routes that network through as its border router |
 | `jadpo-host-workers` | wasm-bindgen and Jadpo's own bindings to Workers: `connect()` sockets, `fetch()`, timers, `waitUntil`, bindings (§2.6, "The Workers host"); with `testing`, a test Worker's handler (§2.6, "Route tests on workerd") | yes |
 | `jadpo-term` | The [CLI design language](cli-design-language.md): rich, plain and JSON output | |
 | `jadpo-test` | Test runner, PostgreSQL harness, field-by-field value diffs; the differential comparison with compiled code, natively and inside workerd | |
@@ -268,8 +269,8 @@ same isolation tests, and is never served with. No seccomp filter is set:
 what limits a package's code that got out of the interpreter is the
 namespaces, and the container Cloudflare runs the verifier in, which holds
 nothing else. CI's `tests`
-job installs bubblewrap and sets `JADPO_REQUIRE_SANDBOX`, so those tests can't
-silently skip, and `.github/workflows/verifier-image.yml` starts the image
+job installs bubblewrap and sets `JADPO_REQUIRE_SANDBOX`, so those tests, and
+`jadpo-thread`'s in a network of their own, can't silently skip, and `.github/workflows/verifier-image.yml` starts the image
 and uses it before anything is published (`deploy/verifier/smoke.py`).
 
 **`jadpo-registry`** is what the `jadpo` tool and the registry
@@ -1980,6 +1981,15 @@ deadline every 4,096 calls, the interpreter's interval in tasks: an
 one, and a function, which can't, stops with `deadline_exceeded` once it
 has passed.
 
+A function that reaches a password operation (`Op::runs_aside`), itself or
+through one it calls, is written twice: as the plain `fn` that an inline
+function, a policy and everything else that can't wait calls, and as an
+`async fn`, `c12_function_signs_in_aside`, that a body that can wait calls
+(`body::asides`). So an action gives its thread back for a password
+wherever its code keeps the call (§2.6, "Passwords off the worker's
+thread"). The interpreter needs no second form: its machine pauses there
+(`Target::Aside`) when whoever runs it can wait.
+
 What isn't compiled is refused by name: `generate` gives every
 `Refusal` (the form, `` `for` ``, `` `list.count` ``, `` `Type(value)` ``,
 and where it is written) rather than a crate that faults where a test
@@ -2939,7 +2949,13 @@ reads it from the migration folders) and say where it stands, recording each in 
 store's `jadpo_migrations` table under the table's lock (a row lock, never
 an advisory one) and refusing a store that applied a migration the project
 doesn't have, one that changed since, or one out of order; `jadpo migrate
-apply` and the test database both run them. A snapshot's
+apply` and the test database both run them. After applying, `jadpo migrate
+apply` calls `mark_older_builds` with the migrations a build made before
+them can start after (`jadpo_check::data::older`, over
+`jadpo_graph::older`, which takes away what it knows to be safe and
+refuses unless the snapshot before is left exactly), and a deployable's
+`starting` reads them (`older_builds` in `jadpo_migrations`). A
+snapshot's
 column also records what its field allows beyond the column type
 (`Column::allows`: an enum's variants, the field's bounds, lengths and
 patterns), so allowing less is a migration whose `backfill:` decision
@@ -3114,7 +3130,10 @@ value under neither key is the problem `field_key_missing`.
 runtime records about a person's data through `Host::log`: a deployable's
 standard output or console, or a test's record so the two executors'
 events are compared line by line. `Hasher` keys a value's hash with the
-record's key in a test, `JADPO_LOG_HASH_KEY`, else one drawn per process.
+record's key in a test, else the run's own (`test_run::HashKey`, which
+`jadpo-test` draws once a process and gives every run, record or not, and
+a test Worker with each test), else `JADPO_LOG_HASH_KEY`, else one drawn
+per process.
 A plan's `FailurePlan` field says it is `hashed` when the flow walk finds
 personal data reaches it, by the same walk that follows values to a
 connection (`exits::failure_fields_holding`); a `Select` carries
@@ -4730,7 +4749,12 @@ reads its answers doesn't keep its connection), the listener holds at
 most 1,024 connections (`http::MAX_CONNECTIONS`), and each worker's
 `Postgres` opens
 at most 10 connections (`MAX_OPEN`), a transaction past that waiting for
-one to go idle or close. `jadpo-check` derives each route's OpenAPI
+one to go idle or close. A statement whose caller gave up on it (a
+request past its deadline, a run stopped) has the server asked to stop it
+(`postgres::driver::Running`), over a connection of its own, and its place
+among the ten goes back once the server was asked; a `COMMIT` is left to
+finish. On Workers nothing is asked, since a socket there ends with its
+request. `jadpo-check` derives each route's OpenAPI
 responses from what it runs (`openapi::facts`: policy reach through calls,
 `types::used_stores` for 503, `types::written_stores` and
 `types::unkept_responses` for what an `Idempotency-Key` keeps), writes
@@ -5302,12 +5326,29 @@ path. *Rejected:*
 multi-threaded tokio with `Send` bounds switched off on wasm32, which
 doubles the async signatures and lets bugs hide on one target.
 
+**Passwords off the worker's thread** (chunk 9.2). Argon2id holds a core
+for its whole cost, so `crypto.hash_password` and `crypto.verify_password`
+don't run on the worker that asks. `effects::aside` draws a new hash's salt
+from the invocation, copies the password into work that wipes its copy when
+dropped (`crypto::PasswordWork`), and awaits `Host::aside`. The native host
+runs the work on tokio's blocking pool, at most one a core at once for the
+whole process, which bounds its memory at 19 MiB a core for the release's
+hashes; the rest wait in order without a thread. A request that runs out of
+time while its password waits gives its place up, and one already running
+finishes and keeps its place until then. `effects::aside` first closes what
+the action has only read (`Ctx::close_snapshot`, as before an outside call;
+chunk 9.2b), so a sign-in waiting its turn holds no database connection. A
+transaction that has written stays open, as does a batch's page, which its
+run opened to write. Every other host runs
+the work where it is: a Worker's isolate has one thread. So does an inline
+function, a policy or anything else that can't wait, natively too.
+
 | Component | Does | On Workers |
 |---|---|---|
 | HTTP | Router from the route table, input decoding, body limit, deadline, health, idempotency keys, failure envelope, `request_id` | fetch event |
 | Identity | Sessions, CSRF, API tokens, service keys, OIDC sign-in, revocation delay | same |
 | Policy | Principal, tenancy and memberships; predicates arrive compiled in the plan's SQL and the runtime binds the caller | same |
-| Transactions | Read committed or repeatable read by what the action does, a snapshot closed before each outside call and row versions checked after it, a batch's item that calls a batch of its own, rerun within the budget | same |
+| Transactions | Read committed or repeatable read by what the action does, a snapshot closed before each outside call or password and row versions checked after it, a batch's item that calls a batch of its own, rerun within the budget | same |
 | Idempotency | A key claimed in one statement before the action; its response stored in the action's transaction, or in one statement for a failure | same |
 | Outbox | Delivery, retries, dead letters and a circuit breaker, run by the runner after the response, natively as a task on the worker's thread | `waitUntil` after the response, what one invocation leaves handed on to a fresh one, swept by the minute tick |
 | Scheduler | Due times in the schedule's state row from its first tick, leases, run records; native timer, and tick adapters | Cloudflare cron |
@@ -6587,7 +6628,7 @@ than acknowledging it as a handler that ends well does.
 `jadpo build` adds `queues: { consumers: [ ] }` to the Wrangler file from
 the deployable's plan (one part of `workers::wrangler`, through `jadpo_std::receiving::wrangler_queues`), which keeps the queues only
 where subscribers run. The file is checked against Wrangler itself:
-Wrangler 4.155.0 is pinned in `tools/fixtures/workers/` beside workerd, whose
+Wrangler 4.168.0 is pinned in `tools/fixtures/workers/` beside workerd, whose
 release it is held to by an npm override, and installed with it by the
 shared installer (`jadpo_test::workerd_install::wrangler`), about 70 MB
 more in `tools/fixtures/workers/`; the test runs
@@ -7309,9 +7350,9 @@ commit, and sends what is due every second. `BrokerStates` answers
 **The Matter connection and its fabric** (area 11, "Matter devices").
 The checker reads the one `driver: Driver.matter` connection in
 `matter::matter_connections` (`fabric:`, a `Matter.Fabric` setting,
-`domains:`, `label:` and `interface:`; the keys later chunks build are
-`toolchain.not_built_yet`), refuses a second
-(`connection.matter_repeated`) and one with no events store, puts the
+`domains:`, `label:`, `interface:`, `wifi:`'s two settings, `thread:`'s
+one; the keys later chunks build are `toolchain.not_built_yet`), refuses a
+second (`connection.matter_repeated`) and one with no events store, puts the
 `jadpo_matter_*` tables (`jadpo_std::system::MATTER`) in that store, lists
 the connection in the network report as reaching `the local network`, and
 refuses it on Workers in `deployables::target_problems`. The plan carries
@@ -7329,7 +7370,16 @@ share, which is the runtime's `fabric::Controller` (`Host::matter`).
 `jadpo_runtime::fabric::hold`, which `Serving::holding` starts on the
 first worker beside `Serving::hold_sockets`, takes `Database::hold`'s lock on
 `jadpo_std::matter::lock_key`, makes and reads the fabric's row and checks
-the lock every five seconds; while another server holds it,
+the lock every `LOCK_CHECK_MS`, an answer later than `LOCK_ANSWER_MS`
+counting as a lost lock. What the holder does is pieces of work
+(`background::holding`): what the controller says happened, what an
+operator asks and what each check finds, those about one device or pairing
+in order and the rest beside each other (`crew`), and the deliveries of
+the events they write in tasks of their own (`Lanes`), so nothing a device
+or a subscriber does delays the check. The check also starts a controller
+that stopped again, ends log entries left `sending`
+(`commands::settle`), and finishes or puts back removals whose caller is
+gone (`devices::Work::check`). While another server holds the lock,
 `fabric::standby` answers every request but the health checks 503
 `unavailable` and skips the tick, and `/health/ready` is `not_ready`.
 `jadpo dev` runs the same, or an empty stand-in while no fabric is set;
@@ -7361,8 +7411,9 @@ certification key as DER, checked again as it is read, and the revoked
 serial numbers under each issuer's key id and name; `TrustStore::read`
 refuses a production half sharing a key with the test half.
 `jadpo_matter::dcl::make` turns a reading of the ledger (`DclRead`) into one
-half, checking every revocation list's signer chain and signature and
-keeping what an unreadable list revoked before;
+half, checking every revocation list's signer chain and signature,
+naming one that can't be read or is past its `nextUpdate`, and keeping
+every serial an earlier half had revoked;
 `tools/release/matter_trust_store.py` does the reading, from the CSA's
 ledger's REST API or the pinned connectedhomeip commit's test files, and
 runs the `trust_store` example, and `--check`, the gate's release-group
@@ -7371,6 +7422,217 @@ release-please's pull request. The connection's `test_devices:` is
 `MatterConnection::test_devices` and `MatterPlan::test_devices`, and the
 access record's `matter <connection>` entry, compared for
 `PolicyChange.matter_test_devices`.
+
+**A device out of its box** (area 11, "Pairing a new device"). `wifi:` is
+`MatterPlan::wifi`, two setting numbers, and `thread:` `MatterPlan::thread`,
+one, read as the server starts into a `jadpo_matter::Wifi` and a
+`jadpo_matter::ThreadDataset`, wiped when dropped and redacted in `Debug`.
+`jadpo_std::matter::dataset` is the one reader of a dataset, for the checker's
+test values, `jadpo config`, the server's start and the controller: it holds a
+dataset to OpenThread's own rules (`ValidateTlvs`), allows the parts a device
+can join without to be left out, and keeps every byte. It also makes one for
+`--generate`, from randomness its caller gives it. Beside a pairing's steps
+`bluetooth::Nearby` runs what they last asked of the radio: to look for the
+code's discriminator, to talk to the device found, or to rest.
+`bluetooth::Machine` is the system's: `bluez` over D-Bus in Rust on Linux
+(rs-matter's `zbus` feature, no C library), `mac` through btleplug on a thread
+with a Tokio runtime of its own, and `rig`, a TCP stand-in only tests name
+(`Config::bluetooth`). Each gives a `Link`, two characteristics to write to and
+hear, over which `bluetooth::carry` runs rs-matter's `Btp`; `bluetooth::Radio`
+joins it to the controller's network beside its UDP socket, dropping at once
+what is for a device no connection is open to, so one that takes nothing holds
+up no other. BlueZ remembers devices, so `bluez` has it forget the new Matter
+devices nothing uses before a search and the one it talked to after, and a
+search finds only what it hears. `controller::joining` opens the PASE session
+over it, asks what network the device needs, and gives it the credentials
+(`Step::Joining`, which says which kind): a Wi-Fi network by its name, a Thread
+one by its extended PAN ID. A device that joined and is found only at addresses
+this machine has no route to fails saying so. On Linux `mdns::Mdns::run` runs
+one of rs-matter's responders on each eligible interface, a question going out
+on all of them. On a Mac `mdns::bonjour` browses with the system's Bonjour,
+which lists devices that are gone and takes up to five seconds over each before
+the next, so `mdns::asking` asks the network beside it on each eligible
+interface, for a device by its name or for those ready to pair, from a port of
+its own that the answers come back to (RFC 6762, section 6.7). The first answer
+to a search is taken, one of Bonjour's only after half a second; the next search
+for the same device prefers an answer other than the last, so a wrong one costs
+a try.
+
+**A border router's dataset** (area 11, "Through a border router on your
+network"). `jadpo thread dataset fetch` (`jadpo_cli::thread`) is
+`jadpo_matter::border_router`, behind the feature `border-router`, which
+`jadpo` and the fuzz crate turn on and no deployable does
+(`crate_graph.rs`). `find` looks for `_meshcop-e._udp`, which a border router
+advertises while it shows a code: on Linux it asks on `mdns::socket` for each
+eligible interface and reads the answers with the `domain` crate, on a Mac
+through Bonjour. `dataset` opens the session and makes one request in it.
+The session is a DTLS 1.2 client of one cipher suite,
+`TLS_ECJPAKE_WITH_AES_128_CCM_8`, **hand-written** because the one pure Rust
+crate found with the suite calls itself early, and Mbed TLS would bring CMake
+and Clang to every build of `jadpo` (area 11's notes): `ecjpake` is the key exchange on RustCrypto's
+`p256` and `sha2`, `dtls` the records, the handshake and the keys on `aes`,
+`ccm` and `hmac`, `coap` the request (`MGMT_ACTIVE_GET`, a `POST` to `/c/ag`)
+and its answer. `dtls::Client` does no I/O of its own, so the tests and the
+fuzz target drive it without a network: against the reference handshake Mbed
+TLS checks itself with, and against a border router of the tests' own that
+does each thing wrong in turn (`crates/jadpo-matter/tests/border_router/`).
+`tools/checks/border_router.py` runs the whole command against OpenThread's
+own border agent: its POSIX daemon over a simulated radio, in a container
+built from its pinned commit
+(`tools/fixtures/openthread/Dockerfile`).
+
+**A Thread radio of Jadpo's own** (area 11, "Through a radio of Jadpo's
+own"). `jadpo-thread` runs OpenThread in-process over a dongle on its radio
+co-processor firmware. OpenThread is C++, which the `openthread-sys` crate
+carries and compiles with CMake, a C++ compiler and libclang, so it is
+behind features no build turns on by default: `openthread` of
+`jadpo-thread`, `radio` of `jadpo-host-native`, which `jadpo build` writes
+into the manifest of a deployable whose connection names a radio, and
+`radio` of `jadpo-cli`, on in the Release builds (`crate_graph.rs`). A host
+without it has `radio_absent.rs`, and refuses a plan that names a radio
+(`radio_unbuilt`). `jadpo_std::matter::OPENTHREAD_FLAGS` says how it is
+compiled: `jadpo build` adds it to `CXXFLAGS`, and `.cargo/config.toml` sets
+it here. One flag marks OpenThread's version text, by which `stack` refuses a
+build the flags didn't reach.
+
+`port` holds the serial device alone (`flock` and `TIOCEXCL`) and wipes each
+frame it encoded once it is written or isn't, since one gives the radio its
+keys, `hdlc` cuts its line into frames, and `probe::opened` asks it, at each speed, to reset and
+say Spinel's version, its firmware's name and its capabilities; a device
+that doesn't answer is asked what Silicon Labs' ASH and CPC and Texas
+Instruments' ZNP each answer, to be refused by name (`Refusal`). `stack`
+then runs OpenThread, whose state is one a process and no other thread may
+touch, in one future on a thread named `jadpo-thread`, and tells its owner
+what `Happened`; nothing of OpenThread's leaves it. `link` stands between
+the two. The `openthread` crate unwraps an error its radio gives and doesn't
+notice one that reset by itself, so `link::Guard` gives it none: it marks
+the radio `Broken`, which ends the future, and `link::Line` watches for a
+reset nobody asked for. OpenThread starts again over the same `kept::Kept`,
+its settings in memory wiped as they go, as it would after a restart of its
+own: its frame counters are stored ahead of those it has used, so none is
+used twice under one key. A radio may count from nothing again as it takes
+its keys, which the crate gives it after the counter, so the `Guard` gives
+the counter once more after them. A new process keeps nothing and has a new
+random address, with which the same counters make other nonces. The server
+that holds the fabric starts and stops the radio with the controller
+(`host-native`'s `radio.rs`), and what happens to it comes to the same
+worker as `fabric::Happening::Radio`, for the log.
+
+How the radio is now is a `Status` its thread keeps and `Radio::status`
+reads: its state, its firmware, and its network's name, channel and PAN id.
+`/health/ready` gives the state's one word (`Controller::radio`). `jadpo
+thread` (`jadpo_cli::thread_radio`) asks `{"do": "thread"}` of the socket
+`jadpo matter` uses, and never opens the serial device; the answer has the
+status and how many Thread devices are reached which way, never which.
+`matter.rs` counts them from the records and from what the controller says
+at once, sending nothing (`Handle::on_radio`): each device on the radio's
+network, and whether the session its next request would go on, or the way
+one would be opened first, is through the radio. With no radio the command looks for
+`_meshcop._udp` itself (`border_router::networks`). Between tries `stack`
+looks at the device's name every two seconds without opening it, so one
+plugged in again is taken up at once; `probe::look` does the same for a
+server waiting as a standby (`Controller::radio_refused`), which logs what it
+finds once each time it begins to wait.
+
+`srp` is the network's registration server (RFC 9665), in Rust over the
+`openthread` crate's UDP socket: a device's DNS Update read with `domain`,
+its SIG(0) signature checked with `p256`, and what it said kept in a
+`Registry` until its lease ends, as strictly as OpenThread's own server
+reads one. That server isn't used: the crate has no safe calls for it, and
+it would check strangers' signatures with the Mbed TLS OpenThread carries.
+`advert` says in the network data that the server is here, unless another
+is there, and takes it back as the app stops. The crate has no call for that
+either, so `advert.rs` makes four of `openthread-sys`'s through
+`OpenThread::with_instance`. It, and `given.rs` and `border/tun.rs`, below,
+are the workspace's only files with `unsafe`, which the crate's own `[lints]`
+denies elsewhere.
+
+`border` is Jadpo as its Thread network's border router (`border_router:
+true`, `MatterThread::border_router`), on Linux alone; it needs no
+OpenThread, so the workspace's lint and tests build it. First its own
+network interface. `border::open` reads the process's effective capabilities
+and opens `/dev/net/tun`, giving every `Missing` thing at once, each with what was
+found and its fix. `border/tun.rs` then makes the interface with the one
+`ioctl` Linux has for that (`TUNSETIFF`), and `border/netlink.rs` sets its
+MTU to 1,280, turns off the address the kernel would give it, and brings it
+up. `host-native`'s `matter::border_router` opens it as a deployable starts,
+after the fabric's settings are read, and the `MatterFabric` keeps it until
+the process ends; nothing makes it persist, so the kernel removes it as its
+descriptor closes, a killed process's too, and it is closed in the programs
+the server starts. Those programs don't get the server's permissions either:
+`border::keep_permissions` clears the ambient capabilities, which Linux keeps
+for each thread and hands to the threads it starts, so `deployable::start`
+calls it first, while the server has one thread. `jadpo dev` never opens an
+interface. Nothing reads or writes the descriptor yet. `stack` leaves that
+interface's addresses out of the machine's own networks, by its number, or
+`Prefixes` would refuse the network's own prefix; and `jadpo-matter`'s mDNS
+leaves out every interface named `jadpo`. `jadpo build` asks
+`jadpo_check::deployables::border_router_refused` before it fetches or
+compiles anything. The network record's `border_router true` line, under the
+connection, is compared for `NetworkChange.border_router`.
+
+Then what is announced on the home's network. `BorderRouter::start` runs a
+thread (`border/run.rs`), which the radio's thread tells what network there
+is through a `Side`: Jadpo's own to announce, another border router's, or
+none. It wakes for a message, a change of network or something due, and
+every two seconds looks at the machine's interfaces.
+
+- `nd` reads router solicitations and advertisements (RFC 4861) and writes
+  Jadpo's, with RFC 4191's routes. `read` takes one only with a hop limit of
+  255, from a link-local address, at most 2,048 bytes, and keeps eight
+  ranges of it. `advertisement` has no argument for a router lifetime, so
+  Jadpo's is always 0.
+- `announce` decides: an `Announcer` is one link's, with no socket and no
+  clock of its own, so its tests run hours in no time and the fuzz target
+  `router` runs it over anything. It asks what routers there are three
+  times, four seconds apart, before it says anything; gives a range only
+  when none it heard works; says what changed three times, 16 seconds
+  apart, and all of it every 154 to 206 seconds; and speaks at most once in
+  three seconds. It keeps 16 routers. `Ranges::of` derives both ranges from
+  the extended PAN ID.
+- `links` chooses the interface, from `getifaddrs` and the kernel's lists of
+  routes.
+- The socket is a raw ICMPv6 one, bound to the machine's link-local address
+  there. It reads at most 32 messages before it pauses for 50 ms. `nix`
+  gives the hop limit a message came with, which rustix has no safe call
+  for.
+- `netlink` gives Jadpo's own interface one address in the Thread network's
+  range, a `/128` with no route beside it, and the home's interface one in
+  the range Jadpo gives, with that range's own lifetimes: Linux doesn't
+  hear its own advertisements, so without it the machine couldn't answer.
+  The kernel answers neighbour discovery for both.
+
+`given` puts the Thread network's range in its network data, which devices
+make their addresses from, unless another border router's is there; the
+crate has no call for that, so it makes three of `openthread-sys`'s, as
+`advert` does. It needs OpenThread's `border-router` and not
+`border-routing`: OpenThread announces nothing and reads nothing of the
+home's. `BorderRouter::doing` is what `jadpo thread` shows, as
+`radio.border_router`, and each change comes to the log as the radio's own
+do. As a server stops it calls `MatterFabric::stop_routing` before it
+drains, so what was announced is taken back while the radio still runs.
+
+`Mesh` is what the rest of Jadpo holds of the network: two bounded queues of
+datagrams, what is registered now, and whether an address is reached through
+the radio, which outlast a radio lost and found, and a controller started
+again. `jadpo-matter`'s `mesh.rs` takes one as a trait, which `host-native`
+gives it: it stands beside the UDP socket and Bluetooth in rs-matter's
+`ChainedNetwork`, and gives each search rs-matter has under way the devices
+registered, as mDNS gives those it finds, a little after it.
+
+Without `openthread` the crate is Rust alone, which the workspace's lint and
+tests and the fuzz targets `radio` and `registry` build.
+`tools/checks/thread_radio.py` lints and tests the rest: processes that form
+and join a network, each over `ot-rcp`, OpenThread's simulated radio, built
+from the sources the crate carries, on a pseudo-terminal; radios that hang,
+reset or send nonsense; and the virtual device paired onto Jadpo's network,
+with an OpenThread of its own (`jadpo-thread`'s `testing`) that registers it
+by OpenThread's client and carries its messages, commanded and reporting
+through a radio that is lost and found (`host-native`'s `tests/radio.rs`);
+and `jadpo thread` asked of a running `jadpo dev` as its radio comes and goes
+(`jadpo-cli`'s `tests/thread_radio.rs`). The `jadpo` that needs goes to
+`target/thread-radio/`, beside the one without a radio that other tests run,
+and the two share cargo's build folder.
 
 **Commands, reads and writes** (area 11, "Commands, reads and writes").
 The checker reads `home.<cluster>.<call>` against the generated data
@@ -7385,12 +7647,55 @@ the device's rate window, writes the log entry as `sending`, asks the
 `fabric::Controller` (`jadpo_host_native::matter` turns the ask into
 `jadpo_matter` TLV), writes the outcome and emits `Matter.CommandRecorded`;
 a lost answer to a repeatable command is `unreachable`, to any other
-`outcome_unknown`. Each tick deletes entries past the connection's
+`outcome_unknown`, and so is an outcome the log couldn't be given.
+Before a command that isn't repeatable goes out, `Ctx::delivery_sending`
+marks the delivery it runs for `sending`, in the store, as an unkeyed
+send's is, so the sweep parks it when its worker is lost
+(`outbox::RELEASE`, `runner::run_job`), and the call counts among those
+that may have acted, so a run cut off or started again at a commit is
+`outcome_unknown`. An answer's values are read against the model's types
+and bounds (`commands::decode`), and a state holding one the
+specification doesn't allow for an attribute the cluster must have is
+none. Each tick deletes entries past the connection's
 `audit:` retention (`commands::sweep`). A test's fabric is
 `fabric::SimulatedFabric`, whose devices `make.Matter.Device` pairs and
 whose answers the connection's fake scripts; `jadpo dev`'s simulated
 devices are rows with no certificate, answered by
 `background::simulated`, which keeps their attributes in the process.
+
+**Reports** (area 11, "What devices report" and "Subscriptions"). The
+checker reads a Matter connection's entry in `receiving:`
+(`receiving::matter`) into `MatterPlan`'s `events` and its two intervals.
+The server holding the fabric asks its controller to watch each paired
+device (`background::reports::watch`, `fabric::Controller::watch`), and
+`jadpo_matter::controller::subscriptions` keeps one task for each, on the
+controller's thread: a subscription over the clusters listed that the
+device has, its descriptor and its basic information, whose reports are
+gathered whole before they are told, within the limits of
+`controller::answers` and of its own, and told no sooner than
+`min_interval:` after the last, the ones between put together; opened
+again, with a new session, after a wait drawn from a second doubling to a
+minute; and `Happening::Unreachable` once the interval the device granted
+has passed with no report and it can't be reached. What waits for the
+runtime is one report for each device, later ones merged into it
+(`controller::happenings`). `Happening::Left` is a device that
+said it was leaving this fabric and then refused a new session, or that
+answers over an authenticated session that it doesn't hold it; one that
+says so unsigned is only marked (`Controller::disowned`).
+`reports::reported` locks the device's
+row, passes over an endpoint or a cluster its record lacks and a value the
+specification doesn't allow, compares each attribute with
+`jadpo_matter_state` and writes the
+state, the reachability and the events in one transaction, each event's
+outbox id a version 8 UUID of the device, endpoint, cluster and data
+version; `reports::described` rewrites the device's record. A write that
+fails leaves the device to be watched afresh, so its whole state is
+compared again. A simulated device's calls report through the same
+`reports::reported` (`reports::simulated`). The rig,
+`crates/jadpo-matter/examples/virtual_device.rs`, stands in for devices,
+one out of its box among them, over the `rig` radio or a Linux Bluetooth
+adapter: `crates/jadpo-cli/tests/matter_bluetooth.rs` pairs it over the
+kernel's virtual controllers, ignored where there are none.
 
 **Embeddings and recordings** (area 21). The checker reads `embedding_dimensions:` into
 `ai::AiSettings` and checks `ai.embed` and `ai.embed_all`
@@ -8181,9 +8486,18 @@ a time or when the run ends, since every drop waits for a checkpoint of
 the whole server. When a run ends its copies are not dropped but left,
 emptied, under `jadpo_free_<template hash>_…` names, and a later run on
 the same server (a later `jadpo test`, or the next test binary) takes one
-by renaming it to a name of its own before it makes a new one. Every
-database a process creates is named with a tag of its own (its id and
-start time), so names never collide. A test whose database couldn't be
+by renaming it to a name of its own before it makes a new one. A copy its
+test never gave back is left the same way. Every
+database a process creates is named with a tag of its own (its
+start time, and a digest of that and its id), so names never collide and
+say how old they are. On a server that outlives the run, the first store a
+process uses starts a sweep in the background (`jadpo_test::leftovers`),
+one process at a time: it drops emptied copies made, and templates last
+used, over a day ago, and anything else of a run's after a week, unless
+somebody is connected to it. A template's last use is in its database
+comment, since its name is a digest. A name with no time in it, as an
+older Jadpo gave, is left alone, but for a template, whose day starts
+when a sweep first sees it. A test whose database couldn't be
 made faults at the store operation with the reason. `--keep-failed` keeps
 a failed test's copy and names it in the report (`data: kept as …`).
 Reusing emptied copies makes each further copy cost milliseconds rather
@@ -8362,7 +8676,8 @@ every other binary keeps libtest's default, since `compiler tests` is the
 longest step and mostly waits on the processes its tests start, and
 capping it as well makes the whole gate slower. The gate finds what cargo built, and the wasm32
 examples, where cargo says they are, so `CARGO_TARGET_DIR` holds.
-`--group lint|docs|tests|compiled|wasm32` runs one CI job's share (a run
+`--group lint|docs|tests|live|compiled|deployables|wasm32|release` runs one
+CI job's share (a run
 whose steps need fewer packages' tests than the workspace's builds only
 those: `--group compiled` builds `jadpo-cli`'s, and `jadpo-test`'s when
 it starts the server), and
@@ -8397,13 +8712,15 @@ workerd") share the step's test file but are a step of the `wasm32`
 group, skipped by this one, since the `wasm32` job builds the runtime
 crates for wasm32 already.
 
-**CI.** GitHub Actions on Linux runs the gate's six groups as parallel
-jobs, each with the pinned toolchain and its own cargo cache: `lint`
+**CI.** GitHub Actions on Linux runs the gate's eight groups as parallel
+jobs, each with the pinned toolchain and a cargo cache, and the gate
+refuses to run if one of its groups has no job: `lint`
 (formatting, clippy, the name ban, the editor grammar), `docs` (the pages
-and the teaching examples), `tests` (every test, with the live PostgreSQL
-steps running at once on one PostgreSQL container named by
-`JADPO_TEST_DATABASE_URL`), `compiled` (the differential run above) and
-`wasm32` (the runtime crates for wasm32, their checks under Node, the
+and the teaching examples), `tests` (every test but the live PostgreSQL
+steps), `live` (those steps, running at once on one PostgreSQL container
+named by `JADPO_TEST_DATABASE_URL`), `compiled` (the differential run
+above), `deployables` (the golden todo's cases interpreted and native, and
+a released `jadpo` building outside the checkout), `wasm32` (the runtime crates for wasm32, their checks under Node, the
 Workers host, a Workers deployable and the route tests under workerd,
 which its tests install into `tools/fixtures/workers/` with `npm ci` the runner's
 Node provides) and `release` (the next release rehearsed:
@@ -8412,20 +8729,32 @@ minor version as release-please would, brings the lock files into step
 as `release-please.yml` does, then builds `jadpo` with `--locked` and runs
 the docs check and the teaching examples without PostgreSQL, reusing the
 build folder's dependencies; [documentation](documentation.md),
-"Versions and releases"); `docs`, `tests`, `compiled` and `wasm32` each build and
-start their own container from `tools/fixtures/postgres/Dockerfile`, PostgreSQL 16
+"Versions and releases"); `docs`, `tests`, `live`, `compiled`, `deployables`
+and `wasm32` each build and start their own container from `tools/fixtures/postgres/Dockerfile`, PostgreSQL 16
 with pgvector, PostGIS and TimescaleDB (Apache edition, preloaded) at
 pinned versions (area 21, "Without pgvector"), while the toolchain
-installs. A local run's disposable server comes from the machine's own
+installs. `tests` builds a second image in the background,
+`tools/fixtures/openthread/Dockerfile`, OpenThread's border router at a pinned
+commit, for the check of `jadpo thread dataset fetch` against it, which needs
+Linux and says it was skipped elsewhere. It also compiles OpenThread for
+`tools/checks/thread_radio.py`, which says it was skipped on a machine
+without CMake and libclang. A local run's disposable server comes from the machine's own
 PostgreSQL tools, which need pgvector for the vector tests and PostGIS
 for the geography tests (Postgres.app ships both); it preloads
 TimescaleDB where it is installed beside them, and the time-series tests
 and examples are skipped, saying so, where it isn't. The harness's workspace is kept under
 `target/`, so the `compiled` job's cache keeps the registry crates built
 in its target folder as well as the workspace's: the cache action keeps
-every registry crate's build in each target folder it finds there. The
-`supported-language` job needs all six and passes only when each did; it
-is the check branch protection requires. Beside the gate, the
+every registry crate's build in each target folder it finds there. `live`
+reads the `tests` job's cache and `deployables` the `compiled` job's, since
+a cache of their own would pass the 10 GB GitHub keeps. The
+`supported-language` job needs all of them and passes only when each did; it
+is the check branch protection requires, on a pull request and again on
+what the merge queue would make of `main`. release-please's own pull
+request, rewritten at every merge, runs only `lint`, `docs` and `release`
+until it is queued, when every job runs. `main` itself runs them only when
+a change gives the build caches new keys, since the queue tested that very
+commit. Beside the gate, the
 `commit-type` workflow checks a pull request's Conventional Commit title
 against what it changes, rerunning alone when the title is edited, and
 release-please's and dist's workflows make releases

@@ -3672,6 +3672,13 @@ with nothing left to check is
 [`policy.lookup_unchecked`](../errors/policy.lookup_unchecked.md). The
 line's entries still decide the action's writes, as above.
 
+An action that commands a Matter device through an endpoint read from no
+record, or that reaches the fabric's devices, is checked as it starts
+whatever its line names, since the device would be reached before a write
+of the action's own was refused. An entry that depends on a record lets
+nobody in there
+([Commands to a Matter device](#commands-to-a-matter-device)).
+
 ### A call the listing doesn't cover
 
 Because a called action keeps its own grants, a listed action can call
@@ -4208,14 +4215,324 @@ entity Lamp {
 ```
 
 A member of the household may switch its lamps, and nobody else may, in
-the same check that lets them rename one. A command to an endpoint that
-came from `home.devices`, or from a `Matter.Device` in an event, touches
-none of your records, so its action needs a line, as any action that
-touches no entity does. Reading the fabric's devices, `home.devices.list`
-and `get`, needs a line too, and in an app with a `tenant:` that line may
-only hold entries that depend on no record, as for a listed query, since
-the fabric's devices belong to no tenant (`policy.matter_devices_tenant`).
-Pairing and removing a device take a line the same way:
+the same check that lets them rename one.
+
+#### Which record decides
+
+Jadpo follows an endpoint back to the record it was read from. It may be
+written where the command is sent, `lamp.endpoint`, held first in a
+variable that never changes, bound by a `match` on a field that may be
+`none`, or given by a `match` whose every arm gives an endpoint of the
+same record. Each is an update of the record it was read from.
+
+The gate follows the record the endpoint was **read from**. An app that
+copies an endpoint into another record lets whoever may update that other
+record command the device too. Keep each endpoint in the one record whose
+`update:` should decide, and name that record by its `id` elsewhere;
+`unique: true` on the field stops a second record of the same entity
+holding it.
+
+Any other endpoint is read from no record: one an action is given as a
+parameter, one out of a list, one a function returns, one in a `var mut`
+or that may be either of two records', and one from `home.devices` or a
+`Matter.Device` in an event. No grant can say who may command it, so the
+action that sends the command always needs its own line under `actions:`,
+wherever it is called from and whatever else it touches. A line for an
+action that calls it doesn't cover it. Without the line, a route that
+reaches it is `policy.effect_ungranted`, and work the system runs is
+`policy.system_grant_missing`.
+
+Here a lamp may have a reading light, a second part of the same device,
+which its owner switches through the lamp. `show_part` switches on a part
+of any device on the fabric, to show an installer which it is, so it is
+listed:
+
+```jadpo check project=matter-commands file=app.jadpo hidden
+use lighting/entities { Housemate }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        home: {
+            driver: Driver.matter
+            fabric: config.home_fabric
+            domains: [lighting]
+        }
+    }
+    events: {
+        store: main
+    }
+}
+
+principal {
+    user: {
+        subject: Housemate.handle
+    }
+}
+```
+
+```jadpo check project=matter-commands file=config.jadpo hidden
+config {
+    /// The keys of the devices Jadpo controls, which `jadpo matter fabric new` makes.
+    home_fabric: Matter.Fabric
+}
+```
+
+```jadpo check project=matter-commands file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "lighting_session"
+    }
+}
+```
+
+```jadpo check project=matter-commands file=domains/lighting/types/handle.jadpo hidden
+/// What someone signs in as.
+type Handle = Text {
+    max_length: 40
+}
+```
+
+```jadpo check project=matter-commands file=domains/lighting/types/staff_role.jadpo hidden
+/// What someone on your own staff does.
+type StaffRole = Enum {
+    installer
+}
+```
+
+```jadpo check project=matter-commands file=domains/lighting/entities/housemate.jadpo hidden
+use lighting/types { Handle }
+
+/// Someone who signs in.
+entity Housemate {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [id]
+    }
+}
+```
+
+```jadpo check project=matter-commands file=domains/lighting/entities/staff_member.jadpo hidden
+use lighting/entities { Housemate }
+use lighting/types { StaffRole }
+
+/// Someone on your own staff.
+entity StaffMember {
+    id: Uuid
+    housemate_id: Housemate.id {
+        on_delete: OnDelete.cascade
+    }
+    role: StaffRole
+
+    membership: {
+        scope: MembershipScope.application
+        member: housemate_id
+        role: role
+    }
+
+    policy: {
+        read: [housemate_id]
+    }
+}
+```
+
+`domains/lighting/entities/lamp.jadpo`:
+
+```jadpo check project=matter-commands file=domains/lighting/entities/lamp.jadpo migrate=initial
+use lighting/entities { Housemate }
+
+/// A lamp, which its owner switches.
+entity Lamp {
+    id: Uuid
+    owner_id: Housemate.id {
+        on_delete: OnDelete.cascade
+    }
+    endpoint: Matter.Endpoint {
+        unique: true
+    }
+    reading_light: Matter.Endpoint?
+
+    policy: {
+        read: [Access.authenticated]
+        update: [owner_id]
+    }
+}
+```
+
+```jadpo check project=matter-commands file=domains/lighting/failures/lamp_offline.jadpo hidden
+/// The lamp didn't answer.
+type LampOffline = Failure {
+    kind: FailureKind.unavailable
+    message: "That lamp didn't answer."
+}
+```
+
+```jadpo check project=matter-commands file=domains/lighting/failures/device_missing.jadpo hidden
+/// The device isn't on the fabric.
+type DeviceMissing = Failure {
+    kind: FailureKind.not_found
+    message: "That device isn't paired."
+}
+```
+
+`domains/lighting/actions/switch_reading_light.jadpo`:
+
+```jadpo check project=matter-commands file=domains/lighting/actions/switch_reading_light.jadpo
+use app { home }
+use lighting/entities { Lamp, LampNotFound }
+use lighting/failures { LampOffline }
+
+/// Switches on a lamp's reading light, when it has one.
+action switch_reading_light(lamp_id: Lamp.id) fails LampNotFound, LampOffline -> Unit {
+    var lamp: Lamp = attempt Lamp.get(lamp_id)
+    match lamp.reading_light {
+        some(part) -> {
+            attempt home.on_off.on(part) {
+                unreachable: LampOffline
+            }
+        }
+        none -> {}
+    }
+}
+```
+
+`domains/lighting/actions/show_part.jadpo`:
+
+```jadpo check project=matter-commands file=domains/lighting/actions/show_part.jadpo
+use app { home }
+use lighting/failures { DeviceMissing, LampOffline }
+
+/// Switches on a device's first part, to show which device it is.
+action show_part(device_id: Matter.DeviceId) fails DeviceMissing, LampOffline -> Unit {
+    var device: Matter.Device = attempt home.devices.get(device_id) {
+        device_gone: DeviceMissing
+    }
+    match list.first(device.endpoints) {
+        some(part) -> {
+            attempt home.on_off.on(part.endpoint) {
+                unreachable: LampOffline
+            }
+        }
+        none -> {}
+    }
+}
+```
+
+`policy.jadpo`:
+
+```jadpo check project=matter-commands file=policy.jadpo
+use lighting/types { StaffRole }
+use lighting
+
+policy {
+    actions: {
+        lighting.show_part: [StaffRole.installer]
+    }
+}
+```
+
+```jadpo check project=matter-commands file=domains/lighting/routes/lamps.jadpo hidden
+use lighting/entities { Lamp }
+use lighting/actions { show_part, switch_reading_light }
+
+/// The lamps, and the devices behind them.
+routes Lamps {
+    prefix: /lamps
+
+    /// Switches a lamp's reading light on.
+    POST /{lamp_id: Lamp.id}/reading-light {
+        status: SuccessStatus.no_content
+        run: switch_reading_light(lamp_id)
+    }
+
+    /// Shows which device it is.
+    POST /devices/{device_id: Matter.DeviceId}/show {
+        status: SuccessStatus.no_content
+        run: show_part(device_id)
+    }
+}
+```
+
+`domains/lighting/routes/lamps.test.jadpo`:
+
+```jadpo check project=matter-commands file=domains/lighting/routes/lamps.test.jadpo
+use lighting/entities { Housemate, Lamp, StaffMember }
+use lighting/types { StaffRole }
+
+test "a lamp's owner switches its reading light, and an installer any part" {
+    var twin_light: Matter.Device = make.Matter.Device {
+        device_types: [Matter.DeviceType.on_off_light, Matter.DeviceType.on_off_light]
+    }
+    var owner: Housemate = make.Housemate {}
+    var installer: Housemate = make.Housemate {}
+    var staff: StaffMember = make.StaffMember {
+        housemate_id: installer.id
+        role: StaffRole.installer
+    }
+    match list.last(twin_light.endpoints) {
+        some(second) -> {
+            var lamp: Lamp = make.Lamp {
+                owner_id: owner.id
+                endpoint: second.endpoint
+                reading_light: second.endpoint
+            }
+            var by_owner: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/reading-light"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(owner)
+            }
+            var by_installer: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/{lamp_id}/reading-light"
+                params: {
+                    lamp_id: lamp.id
+                }
+                as: Principal.user(installer)
+            }
+            assert [by_owner.status, by_installer.status] == [204, 403]
+            var shown_to_owner: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/devices/{device_id}/show"
+                params: {
+                    device_id: twin_light.id
+                }
+                as: Principal.user(owner)
+            }
+            var shown_to_installer: Response = request {
+                method: HttpMethod.post
+                path: "/lamps/devices/{device_id}/show"
+                params: {
+                    device_id: twin_light.id
+                }
+                as: Principal.user(installer)
+            }
+            assert [shown_to_owner.status, shown_to_installer.status] == [403, 204]
+        }
+        none -> {
+            assert staff.role != StaffRole.installer
+        }
+    }
+}
+```
+
+#### The fabric's devices
+
+`home.devices.list`, `get`, `pair` and `remove` reach the fabric's
+devices, which are none of your records. So an action that calls one
+always needs a line, whatever else it touches: its own, or that of an
+action that calls it. In an app with a `tenant:`, every line that reaches
+them, itself or through the actions it calls, holds only entries that
+depend on no record, as for a listed query, since the fabric's devices
+belong to no tenant (`policy.matter_devices_tenant`):
 
 ```jadpo fragment
 // policy.jadpo
@@ -4228,12 +4545,24 @@ policy {
 }
 ```
 
-A subscriber's action runs as the system, as every subscriber's does, so
-one that answers a sensor by switching a heater needs no grant. The check
-is made before the command is sent, so a refused caller's command never
-reaches the device. [The permissions report](#the-permissions-report)
-lists, for each entity with a `Matter.Endpoint` field, the commands sent
-to its endpoints and who may send them, and every command, whoever sent
+#### Commands the system sends
+
+A subscriber's action runs as the system, as every subscriber's does, and
+so does a schedule's and a later run's. One that answers a sensor by
+switching a heater your records name needs `Access.system` in the
+heater's `update:`. One that commands an endpoint read from no record, or
+reaches the fabric's devices, needs a line that names it
+([Policy and background work](#policy-and-background-work)).
+
+#### When the check is made
+
+The check comes before anything about the device: whether it is still
+paired, what it can do and how often it is commanded. So a refused
+caller gets `not_permitted` and learns nothing about the device, and
+nothing is sent. [The permissions report](#the-permissions-report) lists,
+for each entity with a `Matter.Endpoint` field, the commands sent to its
+endpoints and who may send them, and each command to an endpoint read
+from no record with the action that sends it. Every command, whoever sent
 it, is in the connection's command log
 ([Every command is kept](11-integrations.md#every-command-is-kept)).
 
@@ -5328,7 +5657,9 @@ Policy is written beside each entity, so nobody has to keep a central
 copy. To see the whole app at once, read the report `jadpo check` writes:
 `build/report/permissions.md`, with a `.json` twin. It says who can do
 what to every entity and field, which actions and queries are listed
-separately, and who may hear each channel.
+separately, who may send each
+[Matter command that no record decides](#which-record-decides), and who
+may hear each channel.
 Each list is shown as written, and an effect nobody is granted says so.
 
 Here is part of the report for [Policy, end to end](#policy-end-to-end):
@@ -6117,7 +6448,7 @@ Everything on this page is built except the features below. Each is
 | [Scopes](#scopes): `scopes:`, with the tokens `external_token` narrows | Built. |
 | Scopes on `oauth_token` tokens | Built: an OAuth access token is narrowed to the scopes its person approved, or a client credentials token to those its client asked for ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)). |
 | [Who may subscribe to a channel](#who-may-subscribe-to-a-channel) | Built: a key's record's `read:` grants and tenant, `channels:` lines in place of them, and `policy.channel_ungranted`, asked as a socket opens, at each message and once a minute, the permissions report's channels, and a message held to what everyone who may subscribe may read. |
-| [Commands to a Matter device](#commands-to-a-matter-device) | Built: a command or write to an endpoint read from a record is checked as an update of that record, or by the action's line, before it is sent; actions that reach `home.devices` need a line, which in a tenant app names only callers that depend on no record (`policy.matter_devices_tenant`); the permissions report lists the commands sent to each entity's endpoints. |
+| [Commands to a Matter device](#commands-to-a-matter-device) | Built: a command or write to an endpoint read from a record is checked as an update of that record, or by the action's line, before anything about the device is; one to any other endpoint needs the line of the action that sends it; reaching `home.devices` needs a line, which in a tenant app names only callers that depend on no record (`policy.matter_devices_tenant`); the permissions report lists the commands sent to each entity's endpoints, and those no record decides. |
 | An acceptance for a change that widens access, with `access.jadpo_record` ([Acceptances](18-records-and-manifest.md#acceptances)) | Built. |
 | A field copy a person approves, `PolicyChange.field_copied` ([What else shows a field](#what-else-shows-a-field)) | Built. |
 | The approval report that shows the report's changes in plain terms ([Reviewing a change](17-debugging-and-review.md#reviewing-a-change)) | Built. |

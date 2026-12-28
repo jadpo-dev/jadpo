@@ -413,6 +413,8 @@ keeps it on the server:
 - a connection's `url:`;
 - an integration's `credential:`, and its webhook `secret:`
   ([Connecting in `app.jadpo`](11-integrations.md#connecting-in-appjadpo));
+- a Matter connection's `fabric:`, its `wifi:` and its `thread:`
+  ([Keys and secrets](11-integrations.md#keys-and-secrets));
 - an authentication `signing_key:`
   ([The application and revocation](08-identity.md#the-application-and-revocation));
 - the application's `field_encryption_key:`
@@ -574,7 +576,9 @@ refused by naming the rule it breaks, never by printing the value.
 
 It writes `.env.local` safely: only to an ordinary file, through a
 temporary file only its owner can read, only if the file hasn't changed
-since it was read, and with `.env.local` added to `.gitignore`.
+since it was read, and with `.env.local` added to `.gitignore` first. That
+line covers the temporary file too, so git leaves out one that a command
+cut off half-way left behind.
 
 Nobody needs to type a key, so nobody should see one. `jadpo config set
 field_encryption_key --generate` makes 32 random bytes for a setting of a key
@@ -588,6 +592,10 @@ so it only ever goes into a pipe:
 ```text
 $ jadpo config generate field_encryption_key | wrangler secret put FIELD_ENCRYPTION_KEY
 ```
+
+For a `Matter.ThreadDataset` setting both make a new Thread network's
+dataset the same way
+([Thread networks](11-integrations.md#thread-networks)).
 
 ### Checking values: `jadpo config check`
 
@@ -662,7 +670,7 @@ Wrangler file doesn't list, and never deletes a secret, so a value stored
 as a secret survives the next deploy.
 
 It reaches Cloudflare through Wrangler: the `wrangler` on `PATH`, or else
-Wrangler 4.155.0 through `npx`. Sign in to Wrangler first, with `npx
+Wrangler 4.168.0 through `npx`. Sign in to Wrangler first, with `npx
 wrangler login`. It asks with `wrangler secret list`, which gives names and
 never values. It stores with one `wrangler secret bulk`, handed the values
 as JSON on its standard input, so a value is never written to a file, an

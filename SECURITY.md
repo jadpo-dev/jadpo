@@ -33,8 +33,9 @@ work are out of scope.
 
 ## What to expect
 
-Jadpo is experimental and has no release yet, so fixes land on `main`.
-Expect an acknowledgement within a week, then a fix, or an explanation of
+Jadpo is experimental. A fix lands on `main` and goes out in the next
+release, so only the newest release has every fix: older ones aren't
+patched. Expect an acknowledgement within a week, then a fix, or an explanation of
 why it isn't one. We agree with you when the report and its fix are
 published, within 90 days of the report at the latest, and credit you
 unless you would rather not be named.

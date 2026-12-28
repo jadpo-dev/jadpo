@@ -461,7 +461,7 @@ fn only_a_native_deployable_reaching_matter_builds_rs_matter() {
             "--prefix",
             "none",
             "--format",
-            "{p}",
+            "{p} {f}",
         ];
         args.extend_from_slice(features);
         let output = Command::new(env!("CARGO"))
@@ -475,8 +475,12 @@ fn only_a_native_deployable_reaching_matter_builds_rs_matter() {
         );
         String::from_utf8_lossy(&output.stdout)
             .lines()
-            .filter_map(|line| line.split_whitespace().next())
-            .map(str::to_string)
+            .filter_map(|line| Some((line.split_whitespace().next()?, line.rsplit(' ').next()?)))
+            // Each crate, then each of its features as `<crate>/<feature>`.
+            .flat_map(|(name, features)| {
+                let features = features.split(',').map(move |one| format!("{name}/{one}"));
+                std::iter::once(name.to_string()).chain(features)
+            })
             .collect()
     };
     let matter = |reached: &BTreeSet<String>| -> Vec<String> {
@@ -502,6 +506,54 @@ fn only_a_native_deployable_reaching_matter_builds_rs_matter() {
             reaching.contains(present),
             "{present} isn't reached with `matter`: {reaching:?}"
         );
+    }
+    // Reading a border router's dataset is `jadpo`'s, and no deployable's
+    // (chunk MT10).
+    assert!(
+        reaching.contains("jadpo-host-native/matter")
+            && !reaching.contains("jadpo-matter/border-router"),
+        "a deployable has the border router's client: {reaching:?}"
+    );
+    // OpenThread is C++, which takes tools to build that no other app
+    // needs, so only a deployable with a radio of its own has it (chunk
+    // MT12).
+    let openthread = |reached: &BTreeSet<String>| {
+        reached
+            .iter()
+            .any(|name| name.starts_with("openthread") || name.as_str() == "jadpo-thread")
+    };
+    assert!(!openthread(&plain), "a deployable without Matter");
+    assert!(!openthread(&reaching), "a deployable without a radio");
+    if cfg!(unix) {
+        let radio = reached(&["--features", "jadpo-host-native/radio"]);
+        for present in ["jadpo-matter", "jadpo-thread/openthread", "openthread-sys"] {
+            assert!(
+                radio.contains(present),
+                "{present} isn't reached with `radio`: {radio:?}"
+            );
+        }
+        // Its DTLS and J-PAKE, which `coaps`, `joiner` and `commissioner`
+        // turn on, are an old Mbed TLS's (docs/security.md, "A
+        // Jadpo app"), and nothing needs them. Its registration server and
+        // client check and make signatures with that Mbed TLS too, and
+        // Jadpo has a server of its own (chunk MT13).
+        assert!(
+            radio.contains("openthread-sys/ftd"),
+            "openthread-sys's features aren't listed: {radio:?}"
+        );
+        for absent in [
+            "_ot-dtls",
+            "coaps",
+            "joiner",
+            "commissioner",
+            "ecdsa",
+            "srp-server",
+            "srp-client",
+            "cli",
+        ] {
+            let feature = format!("openthread-sys/{absent}");
+            assert!(!radio.contains(&feature), "`radio` reaches {feature}");
+        }
     }
 }
 

@@ -43,6 +43,9 @@ pub enum Session {
     /// `jadpo matter pair`, which asks for the pairing code at a hidden
     /// prompt, or `jadpo matter remove --forget`, which asks first.
     Matter(Box<crate::matter_devices::MatterArgs>),
+    /// `jadpo thread dataset fetch`, which asks for a border router's
+    /// one-time code at a hidden prompt.
+    Thread(Box<crate::thread::FetchArgs>),
     /// `jadpo config push`, which asks for each value a Worker lacks at a
     /// prompt, then stores them on Cloudflare.
     ConfigPush(Box<crate::config_push::PushArgs>),
@@ -340,6 +343,16 @@ pub(crate) fn finish(
                 stderr: String::new(),
                 code: 0,
                 session: Some(Session::Matter(args)),
+            };
+        }
+        Reply::Session(Session::Thread(mut args)) => {
+            args.choice = choice;
+            args.json = json;
+            return Output {
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 0,
+                session: Some(Session::Thread(args)),
             };
         }
         Reply::Session(Session::ConfigPush(mut args)) => {
@@ -660,6 +673,9 @@ pub fn spinner(args: &[String], env: &Environment) -> jadpo_term::Spinner {
         (Some("search"), Some("reindex")) => "Rebuilding the index",
         // A schedule's run retried waits for the app's tick (chunk 6.12).
         (Some("deliveries"), Some("retry" | "resolve")) => "Acting on it",
+        // Without a radio it looks for border routers, which it then says
+        // (chunk MT15); `dataset fetch` has a line of its own.
+        (Some("thread"), None) => "Asking the app",
         _ => "",
     };
     if quiet || doing.is_empty() {
@@ -904,7 +920,10 @@ fn dispatch(parsed: Parsed, env: &Environment, json: bool) -> (Option<&'static s
         // `jadpo help topic <id>`: a topic, by its ID.
         || (command.name == "help"
             && parsed.arguments.first().map(String::as_str) == Some("topic")
-            && parsed.arguments.len() == 2);
+            && parsed.arguments.len() == 2)
+        // `jadpo thread` refuses a word too many itself, without repeating
+        // it: it may be a one-time code.
+        || command.name == "thread";
     // `jadpo dev` answers a word it doesn't have itself, however many follow
     // it: what would be kept of them here is no command.
     let unknown_dev_word =

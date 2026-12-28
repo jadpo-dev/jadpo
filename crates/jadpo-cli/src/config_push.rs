@@ -66,7 +66,7 @@ use crate::run::{Call, Reply, Session, both, quoted};
 /// The Wrangler release Jadpo pins (`tools/fixtures/workers`), whose
 /// `secret list` and `secret bulk` this command is written against. With
 /// no `wrangler` on `PATH`, `npx` runs this release.
-pub const WRANGLER_RELEASE: &str = "4.155.0";
+pub const WRANGLER_RELEASE: &str = "4.168.0";
 
 /// The most secrets `wrangler secret bulk` takes at once.
 const BULK_LIMIT: usize = 100;
@@ -655,7 +655,8 @@ pub(crate) fn push(call: &Call) -> Reply {
     if asked.is_empty() {
         // Only keys to make: nothing is typed, so it runs here, terminal
         // or not, and an agent can rotate a key.
-        let mut answer = |_: &Setting| Err("Nothing is asked for here.".to_string());
+        let mut answer =
+            |_: &Setting, _: &mut dyn FnMut()| Err("Nothing is asked for here.".to_string());
         let style = Style::new(jadpo_term::Mode::Plain);
         return match push_with(&args, &mut answer, &mut std::io::sink(), &style) {
             Ok(screen) => Reply::screen(screen, data(&args)),
@@ -998,14 +999,18 @@ fn stored_screen(args: &PushArgs) -> Screen {
 
 // --- asking and storing ------------------------------------------------------------
 
+/// Shows the prompt it is handed, and gives what was typed for a setting.
+pub type Answer<'a> = dyn FnMut(&Setting, &mut dyn FnMut()) -> Result<String, String> + 'a;
+
 /// Asks for each value `args` found missing or to reset, checks each
 /// against its setting's type, asking again when it breaks it, then
-/// stores them all on Cloudflare at once. `answer` gives what was typed
-/// for a setting; `prompts` is where the prompts and refusals go. The
+/// stores them all on Cloudflare at once. `answer` shows the prompt it is
+/// handed and gives what was typed for a setting; `prompts` is where the
+/// prompts and refusals go. The
 /// screen that says what was stored; never a value.
 pub fn push_with(
     args: &PushArgs,
-    answer: &mut dyn FnMut(&Setting) -> Result<String, String>,
+    answer: &mut Answer<'_>,
     prompts: &mut dyn Write,
     style: &Style,
 ) -> Result<Screen, Box<Diagnostic>> {
@@ -1033,18 +1038,20 @@ pub fn push_with(
         let mut attempt = 0;
         let typed = loop {
             attempt += 1;
-            let _ = write!(
-                prompts,
-                "{} Enter {}  {}  ",
-                paint(Token::Accent, "?"),
-                setting.variable,
-                paint(
-                    Token::Muted,
-                    if setting.secret { "hidden" } else { "visible" }
-                )
-            );
-            let _ = prompts.flush();
-            let typed = answer(setting).map_err(|why| {
+            let mut prompt = || {
+                let _ = write!(
+                    prompts,
+                    "{} Enter {}  {}  ",
+                    paint(Token::Accent, "?"),
+                    setting.variable,
+                    paint(
+                        Token::Muted,
+                        if setting.secret { "hidden" } else { "visible" }
+                    )
+                );
+                let _ = prompts.flush();
+            };
+            let typed = answer(setting, &mut prompt).map_err(|why| {
                 let _ = writeln!(prompts);
                 Box::new(
                     Diagnostic::new(
@@ -1162,7 +1169,9 @@ pub fn serve(args: &PushArgs, env: &Environment) -> u8 {
     let style = Style::detect(env, false, args.choice, Stream::Stdout);
     let err_style = Style::detect(env, false, args.choice, Stream::Stderr);
     let mut err = std::io::stderr();
-    let mut answer = |setting: &Setting| crate::config::read_value(setting.secret);
+    let mut answer = |setting: &Setting, prompt: &mut dyn FnMut()| {
+        crate::config::read_value(setting.secret, prompt)
+    };
     match push_with(args, &mut answer, &mut err, &err_style) {
         Ok(screen) => {
             let _ = std::io::stdout().write_all(screen.render(&style).as_bytes());

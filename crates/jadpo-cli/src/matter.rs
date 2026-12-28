@@ -1,9 +1,9 @@
 //! `jadpo matter` (area 11, "Making a fabric"; area 14, "`jadpo
-//! matter`"; chunk MT1): `fabric new` makes a fabric's keys on this
-//! machine, with no network, and `fabric show` asks the running app how
-//! its fabric stands, through the socket it listens on
-//! ([`jadpo_host_native::matter`]). `share` comes with a later chunk, and
-//! is `toolchain.not_built_yet` until then.
+//! matter`"; chunks MT1 and MT11): `fabric new` makes a fabric's keys on
+//! this machine, `fabric rotate` gives it a new intermediate key there, both
+//! with no network, and `fabric show` asks the running app how its fabric
+//! stands, through the socket it listens on
+//! ([`jadpo_host_native::matter`]).
 //!
 //! Designed before it was built (impeccable's shape pass against the CLI
 //! design language, run unattended, so its assumptions are marked):
@@ -33,6 +33,18 @@
 //!   `0x0001` to `0xFFFE`, hexadecimal with `0x` or decimal). The root key
 //!   is written first; when the setting then can't be written, the root
 //!   key file is removed again, so a retry starts clean.
+//! - `fabric rotate <setting> --root-key <file>` prints the fields `fabric
+//!   new` does, so the person sees that it is the same fabric, then `✓
+//!   rotated  fabric <setting> · its devices stay paired`, the one thing
+//!   they will worry about, and the hint `→ jadpo dev  uses the new keys
+//!   once it is started again`, since a running app read its setting as it
+//!   started. `--stdout` is `fabric new`'s. It asks nothing first
+//!   (assumption: unlike `remove --forget`, nothing is lost, since every
+//!   device answers either setting). Refusals come before anything is made
+//!   and leave the setting as it was: one with no value (`cli.matter_arguments`),
+//!   one the environment sets, which a value in `.env.local` wouldn't
+//!   replace (`cli.config_generate_refused`), a root key file that can't be
+//!   read, holds no key or is another fabric's (`cli.matter_arguments`).
 //! - `fabric show` prints the fields area 14 names, `fabric`, `vendor`,
 //!   `root` (the root certificate's SHA-256, 64 digits, so it fits whole),
 //!   `next id` and `devices`, then a footer saying whether this server
@@ -115,17 +127,7 @@ pub fn matter(call: &Call) -> Reply {
         Some("remove") => crate::matter_devices::remove(call),
         Some("log") => crate::matter_log::log(call),
         Some("simulate") => crate::matter_log::simulate(call),
-        Some("share") => Reply::failed(
-            Diagnostic::new(
-                &rule::TOOLCHAIN_NOT_BUILT_YET,
-                "`jadpo matter share` isn't built yet",
-            )
-            .reason("Sharing a device comes with a later chunk of the Matter controller.")
-            .next_for(
-                "Pair the device from its own app's pairing window for now",
-                Decider::Agent,
-            ),
-        ),
+        Some("share") => crate::matter_devices::share(call),
         Some(other) => {
             let names: Vec<&str> = COMMANDS.iter().map(|value| value.name).collect();
             Reply::failed(arguments(
@@ -153,6 +155,7 @@ fn fabric(call: &Call) -> Reply {
     let action = call.arguments.get(1).map(String::as_str);
     let allowed: &[&str] = match action {
         Some("new") => &["--root-key", "--vendor-id", "--stdout"],
+        Some("rotate") => &["--root-key", "--stdout"],
         Some("show") => &["--deployable"],
         _ => &[],
     };
@@ -162,7 +165,7 @@ fn fabric(call: &Call) -> Reply {
         .copied()
         .chain(call.values.iter().map(|(flag, _)| *flag))
         .find(|given| !allowed.contains(given))
-        && action.is_some_and(|action| FABRIC_ACTIONS.contains(&action) && action != "rotate")
+        && action.is_some_and(|action| FABRIC_ACTIONS.contains(&action))
     {
         let action = action.unwrap_or_default();
         return Reply::failed(arguments(
@@ -177,17 +180,7 @@ fn fabric(call: &Call) -> Reply {
     match action {
         Some("new") => new(call),
         Some("show") => show(call),
-        Some("rotate") => Reply::failed(
-            Diagnostic::new(
-                &rule::TOOLCHAIN_NOT_BUILT_YET,
-                "`jadpo matter fabric rotate` isn't built yet",
-            )
-            .reason("A fabric's new intermediate key comes with sharing a device; until then a fabric keeps the one `fabric new` made.")
-            .next_for(
-                "Keep the root key offline until `fabric rotate` is built",
-                Decider::Human,
-            ),
-        ),
+        Some("rotate") => rotate(call),
         Some(other) => Reply::failed(arguments(
             format!("`{other}` isn't something `jadpo matter fabric` does"),
             "It makes a fabric's keys, `new`, gives it a new intermediate key, `rotate`, and shows the running app's, `show`.".to_string(),
@@ -198,7 +191,7 @@ fn fabric(call: &Call) -> Reply {
         )),
         None => Reply::failed(arguments(
             "`jadpo matter fabric` needs an action".to_string(),
-            "It makes a fabric's keys, `new`, and shows the running app's, `show`.".to_string(),
+            "It makes a fabric's keys, `new`, gives it a new intermediate key, `rotate`, and shows the running app's, `show`.".to_string(),
             "Run `jadpo matter fabric new <setting> --root-key <file>`, or `jadpo matter fabric show`".to_string(),
         )),
     }
@@ -243,28 +236,8 @@ fn new(call: &Call) -> Reply {
         },
     };
     let stdout = call.flag("--stdout");
-    if stdout && call.json {
-        return Reply::failed(arguments(
-            "`jadpo matter fabric new --stdout` can't write JSON".to_string(),
-            "It writes the setting and nothing else into a pipe, and a document wrapping it would be kept by whatever reads it.".to_string(),
-            "Leave out `--json`, and pipe it into your secret manager".to_string(),
-        ));
-    }
-    if stdout && call.environment.stdout_terminal {
-        return Reply::failed(
-            Diagnostic::new(
-                &rule::CLI_CONFIG_GENERATE_REFUSED,
-                "`jadpo matter fabric new --stdout` writes a fabric's keys, and this is a terminal",
-            )
-            .reason("The setting holds the keys that sign every device in; on a screen it reaches scrollback, screen shares and a coding agent's context, so `--stdout` writes it only into a pipe.")
-            .next_for(
-                format!(
-                    "Pipe it into your secret manager, `jadpo matter fabric new {setting} --root-key {written_path} --stdout | <your secret manager>`, or leave out `--stdout` to keep it in `{}`",
-                    local::FILE
-                ),
-                Decider::Human,
-            ),
-        );
+    if stdout && let Some(refused) = not_a_pipe(call, "new", setting, written_path) {
+        return refused;
     }
     let cwd = call.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
     let Some(root) = jadpo_db::find_root(&cwd) else {
@@ -274,7 +247,7 @@ fn new(call: &Call) -> Reply {
     if let Err(problems) = Prepared::load(&loaded.db, loaded.project) {
         return blocked(&loaded, &cwd, problems, "matter stopped");
     }
-    let variable = match fabric_setting(&loaded, setting) {
+    let variable = match fabric_setting(&loaded, "new", setting) {
         Ok(variable) => variable,
         Err(reply) => return *reply,
     };
@@ -356,32 +329,95 @@ fn new(call: &Call) -> Reply {
         let _ = std::fs::remove_file(&path);
         return Reply::failed(*problem);
     }
-    let summary = fabric.summary();
-    let shown_path = home_relative(&path, call.environment.var("HOME"));
-    let screen = Screen::new()
-        .with(Block::Fields(vec![
-            ("fabric".to_string(), summary.fabric_id.clone()),
-            ("vendor".to_string(), vendor_words(summary.vendor_id)),
-            (
-                "setting".to_string(),
-                format!("{variable} in {}", local::FILE),
-            ),
-            (
-                "root key".to_string(),
-                format!("{shown_path}, readable by you only"),
-            ),
-        ]))
+    let kept = Kept {
+        setting,
+        variable: &variable,
+        root: &root,
+        path: &path,
+        home: call.environment.var("HOME"),
+    };
+    let screen = kept
+        .screen(&fabric, ", readable by you only")
         .with(Block::summary(
             Outcome::Success,
             "made",
             vec![Fact::plain(format!("fabric {setting}"))],
         ))
         .with(Block::hint("jadpo matter pair", "pairs its first device"));
-    Reply::screen(
-        screen,
+    Reply::screen(screen, kept.json(&fabric))
+}
+
+/// Why `fabric <action> --stdout` can't write the setting where it was
+/// asked to: only into a pipe, and never in a document.
+fn not_a_pipe(call: &Call, action: &str, setting: &str, written_path: &str) -> Option<Reply> {
+    if call.json {
+        return Some(Reply::failed(arguments(
+            format!("`jadpo matter fabric {action} --stdout` can't write JSON"),
+            "It writes the setting and nothing else into a pipe, and a document wrapping it would be kept by whatever reads it.".to_string(),
+            "Leave out `--json`, and pipe it into your secret manager".to_string(),
+        )));
+    }
+    call.environment.stdout_terminal.then(|| {
+        Reply::failed(
+            Diagnostic::new(
+                &rule::CLI_CONFIG_GENERATE_REFUSED,
+                format!("`jadpo matter fabric {action} --stdout` writes a fabric's keys, and this is a terminal"),
+            )
+            .reason("The setting holds the keys that sign every device in; on a screen it reaches scrollback, screen shares and a coding agent's context, so `--stdout` writes it only into a pipe.")
+            .next_for(
+                format!(
+                    "Pipe it into your secret manager, `jadpo matter fabric {action} {setting} --root-key {written_path} --stdout | <your secret manager>`, or leave out `--stdout` to keep it in `{}`",
+                    local::FILE
+                ),
+                Decider::Human,
+            ),
+        )
+    })
+}
+
+/// Where a fabric's setting and its root key are kept, as `fabric new` and
+/// `fabric rotate` say it.
+struct Kept<'a> {
+    setting: &'a str,
+    variable: &'a str,
+    /// The project's folder.
+    root: &'a Path,
+    /// The root key's file.
+    path: &'a Path,
+    home: Option<&'a str>,
+}
+
+impl Kept<'_> {
+    /// `fabric`'s id and vendor and where both are, `after` following the
+    /// root key's file, with an alert for one that could be committed.
+    fn screen(&self, fabric: &jadpo_matter::Fabric, after: &str) -> Screen {
+        let summary = fabric.summary();
+        let mut screen = Screen::new().with(Block::Fields(vec![
+            ("fabric".to_string(), summary.fabric_id.clone()),
+            ("vendor".to_string(), vendor_words(summary.vendor_id)),
+            (
+                "setting".to_string(),
+                format!("{} in {}", self.variable, local::FILE),
+            ),
+            (
+                "root key".to_string(),
+                format!("{}{after}", home_relative(self.path, self.home)),
+            ),
+        ]));
+        if in_folder(self.path, self.root) {
+            screen.push(Block::Alerts(vec![
+                "The root key is in the project's folder: move it out, so it is never committed"
+                    .to_string(),
+            ]));
+        }
+        screen
+    }
+
+    fn json(&self, fabric: &jadpo_matter::Fabric) -> Json {
+        let summary = fabric.summary();
         Json::object([
-            ("setting", Json::from(setting.as_str())),
-            ("variable", Json::from(variable.as_str())),
+            ("setting", Json::from(self.setting)),
+            ("variable", Json::from(self.variable)),
             ("file", Json::from(local::FILE)),
             ("fabric_id", Json::from(summary.fabric_id.as_str())),
             ("vendor_id", Json::from(u32::from(summary.vendor_id))),
@@ -389,14 +425,206 @@ fn new(call: &Call) -> Reply {
                 "root_fingerprint",
                 Json::from(summary.root_fingerprint.as_str()),
             ),
-            ("root_key", Json::from(path.display().to_string().as_str())),
-        ]),
+            (
+                "root_key",
+                Json::from(self.path.display().to_string().as_str()),
+            ),
+        ])
+    }
+}
+
+// --- fabric rotate -----------------------------------------------------------
+
+/// `jadpo matter fabric rotate <setting> --root-key <file>`.
+///
+/// It asks no device and no app anything: a device trusts the root, which
+/// stays, so it answers the old setting and the new, and the only thing
+/// that changes hands is the setting. That is written last, whole or not at
+/// all ([`local::write`]), so a rotation cut off anywhere leaves a setting
+/// every device answers.
+fn rotate(call: &Call) -> Reply {
+    let Some(setting) = call.arguments.get(2) else {
+        return Reply::failed(arguments(
+            "`jadpo matter fabric rotate` needs the setting".to_string(),
+            "It gives the fabric one `Matter.Fabric` setting holds a new intermediate key, so it needs to know which.".to_string(),
+            "Run `jadpo matter fabric rotate <setting> --root-key <file>`".to_string(),
+        ));
+    };
+    if call.arguments.len() > 3 {
+        return Reply::failed(arguments(
+            "`jadpo matter fabric rotate` takes one setting".to_string(),
+            format!("It was given `{}`.", call.arguments[2..].join(" ")),
+            format!("Run `jadpo matter fabric rotate {setting} --root-key <file>`"),
+        ));
+    }
+    let Some(written_path) = call.value("--root-key") else {
+        return Reply::failed(arguments(
+            "`jadpo matter fabric rotate` needs `--root-key`".to_string(),
+            "The root key signs the new intermediate key, and only the file `jadpo matter fabric new` wrote holds it.".to_string(),
+            format!("Run `jadpo matter fabric rotate {setting} --root-key <file>`"),
+        ));
+    };
+    let stdout = call.flag("--stdout");
+    if stdout && let Some(refused) = not_a_pipe(call, "rotate", setting, written_path) {
+        return refused;
+    }
+    let cwd = call.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
+    let Some(root) = jadpo_db::find_root(&cwd) else {
+        return project_not_found("matter");
+    };
+    let loaded = jadpo_db::load(&root);
+    if let Err(problems) = Prepared::load(&loaded.db, loaded.project) {
+        return blocked(&loaded, &cwd, problems, "matter stopped");
+    }
+    let variable = match fabric_setting(&loaded, "rotate", setting) {
+        Ok(variable) => variable,
+        Err(reply) => return *reply,
+    };
+    // Read once, so what is written replaces what was rotated: a file
+    // saved meanwhile is refused as it is written.
+    let mut file = match local::read(&root) {
+        Ok(file) => file,
+        Err(problem) => return Reply::failed(*problem),
+    };
+    let process = call
+        .environment
+        .var(&variable)
+        .filter(|value| !value.is_empty());
+    if process.is_some() && !stdout {
+        return Reply::failed(
+            Diagnostic::new(
+                &rule::CLI_CONFIG_GENERATE_REFUSED,
+                format!("`{variable}` is set in the environment, so `jadpo matter fabric rotate` leaves `{}` alone", local::FILE),
+            )
+            .reason(format!(
+                "The app reads the environment before `{}`, so a new value there would go unused.",
+                local::FILE
+            ))
+            .next_for(
+                format!(
+                    "Write it where the environment's value is kept, `jadpo matter fabric rotate {setting} --root-key {written_path} --stdout | <your secret manager>`"
+                ),
+                Decider::Human,
+            ),
+        );
+    }
+    let held = process.map(str::to_string).or_else(|| {
+        file.values()
+            .remove(&variable)
+            .filter(|value| !value.is_empty())
+    });
+    let Some(held) = held.map(zeroize::Zeroizing::new) else {
+        return Reply::failed(arguments(
+            format!("`{variable}` has no value, so there is no fabric to rotate"),
+            format!("Neither the environment nor `{}` sets it.", local::FILE),
+            format!("Make a fabric with `jadpo matter fabric new {setting} --root-key <file>`"),
+        ));
+    };
+    let now = jadpo_host_native::matter::now_unix();
+    let fabric = match jadpo_matter::Fabric::from_setting(&held, now) {
+        Ok(fabric) => fabric,
+        Err(error) => {
+            return Reply::failed(a_persons(
+                format!("`{variable}` isn't a fabric `jadpo matter fabric new` made"),
+                format!("Reading it failed: {error}."),
+                format!(
+                    "Give `{variable}` the setting its fabric was made with, from your backup or secret manager"
+                ),
+            ));
+        }
+    };
+    let path = given_path(&cwd, written_path);
+    let root_key = match jadpo_matter::RootKey::read(&path) {
+        Ok(root_key) => root_key,
+        Err(error) => return Reply::failed(root_key_unread(written_path, &error)),
+    };
+    if !root_key.is_root_of(&fabric) {
+        return Reply::failed(a_persons(
+            format!("`{written_path}` holds another fabric's root key"),
+            format!(
+                "The devices on fabric {} trust its own root key, so they would refuse what this one signs.",
+                fabric.summary().fabric_id
+            ),
+            format!("Name the file `jadpo matter fabric new` wrote when it made `{variable}`"),
+        ));
+    }
+    let rotated = match fabric.rotated(&root_key, now) {
+        Ok(rotated) => rotated,
+        Err(jadpo_matter::FabricError::Randomness) => {
+            return Reply::failed(crate::config::no_randomness());
+        }
+        Err(error) => {
+            return Reply::failed(
+                Diagnostic::new(
+                    &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
+                    "The fabric's new keys couldn't be made",
+                )
+                .reason(format!(
+                    "Making them failed: {error}. `{variable}` is as it was."
+                ))
+                .next_for("Run the command again", Decider::Agent),
+            );
+        }
+    };
+    let text = rotated.to_setting();
+    if stdout {
+        return Reply::Pipe(format!("{}\n", text.as_str()));
+    }
+    file.set(&variable, &text);
+    if let Err(problem) = local::write(&root, &file) {
+        return Reply::failed(*problem);
+    }
+    let kept = Kept {
+        setting,
+        variable: &variable,
+        root: &root,
+        path: &path,
+        home: call.environment.var("HOME"),
+    };
+    let screen = kept
+        .screen(&rotated, "")
+        .with(Block::summary(
+            Outcome::Success,
+            "rotated",
+            vec![
+                Fact::plain(format!("fabric {setting}")),
+                Fact::plain("its devices stay paired"),
+            ],
+        ))
+        .with(Block::hint(
+            "jadpo dev",
+            "uses the new keys once it is started again",
+        ));
+    Reply::screen(screen, kept.json(&rotated))
+}
+
+/// Why the root key at `written` can't be used, `error` saying what its
+/// file is.
+fn root_key_unread(written: &str, error: &jadpo_matter::RootKeyError) -> Diagnostic {
+    let (message, reason) = match error {
+        jadpo_matter::RootKeyError::Encoding => (
+            format!("`{written}` holds no root key"),
+            "A fabric's root key is a PEM file, `-----BEGIN PRIVATE KEY-----`, as `jadpo matter fabric new` writes it.".to_string(),
+        ),
+        error => (
+            format!("The root key couldn't be read from `{written}`"),
+            format!("Reading it failed: {error}."),
+        ),
+    };
+    a_persons(
+        message,
+        reason,
+        "Name the file `jadpo matter fabric new` wrote with `--root-key`".to_string(),
     )
 }
 
-/// The variable of `setting`, a `Matter.Fabric` setting of the project's,
-/// or why it isn't one.
-fn fabric_setting(loaded: &jadpo_db::Loaded, setting: &str) -> Result<String, Box<Reply>> {
+/// The variable of `setting`, a `Matter.Fabric` setting of the project's
+/// that `fabric <action>` writes, or why it isn't one.
+fn fabric_setting(
+    loaded: &jadpo_db::Loaded,
+    action: &str,
+    setting: &str,
+) -> Result<String, Box<Reply>> {
     use jadpo_check::types::TypeView;
     let lookup = jadpo_check::lookups::Lookup::new(&loaded.db, loaded.project);
     let model = jadpo_check::config::config(&loaded.db, loaded.project);
@@ -428,13 +656,19 @@ fn fabric_setting(loaded: &jadpo_db::Loaded, setting: &str) -> Result<String, Bo
         return Err(Box::new(Reply::failed(arguments(
             format!("`{setting}` isn't a `Matter.Fabric` setting"),
             format!(
-                "`jadpo matter fabric new` writes a fabric's keys to a setting of type `Matter.Fabric`; `{setting}` is `{}`.",
+                "`jadpo matter fabric {action}` writes a fabric's keys to a setting of type `Matter.Fabric`; `{setting}` is `{}`.",
                 found.ty
             ),
             "Name the setting the Matter connection's `fabric:` reads".to_string(),
         ))));
     }
     Ok(found.variable.clone())
+}
+
+/// Whether the file at `path` is in `folder`, links followed.
+fn in_folder(path: &Path, folder: &Path) -> bool {
+    let whole = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    whole(path).starts_with(whole(folder))
 }
 
 fn root_key_exists(written: &str) -> Diagnostic {
@@ -609,6 +843,14 @@ fn arguments(message: String, reason: String, next: String) -> Diagnostic {
     Diagnostic::new(&rule::CLI_MATTER_ARGUMENTS, message)
         .reason(reason)
         .next_for(next, Decider::Agent)
+}
+
+/// As [`arguments`], for what only the person who keeps the fabric's keys
+/// can put right.
+fn a_persons(message: String, reason: String, next: String) -> Diagnostic {
+    Diagnostic::new(&rule::CLI_MATTER_ARGUMENTS, message)
+        .reason(reason)
+        .next_for(next, Decider::Human)
 }
 
 fn unavailable(message: String, reason: String, next: String, decider: Decider) -> Diagnostic {

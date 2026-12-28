@@ -323,6 +323,8 @@ rules! {
         "A `jadpo suggest` command names an action it doesn't have, or a suggestion the last scan didn't find";
     CLI_TEST_ARGUMENTS: "cli.test_arguments", area 14, Error, Agent,
         "A `jadpo test` command names a path that isn't there, or a seed, a kind or a `--name` it can't use, or asks for `--affected` with nothing to compare with or `--interactive` where it can't open";
+    CLI_THREAD_ARGUMENTS: "cli.thread_arguments", area 14, Error, Agent,
+        "A `jadpo thread` command names an action it doesn't have, a setting that isn't a Thread dataset, or runs where no code can be typed";
     CLI_TOOLCHAIN_ARGUMENTS: "cli.toolchain_arguments", area 14, Error, Agent,
         "A `jadpo toolchain` command names an action it doesn't have, or a release that isn't kept";
     CLI_TRACE_ARGUMENTS: "cli.trace_arguments", area 14, Error, Agent,
@@ -1527,6 +1529,12 @@ rules! {
         "A subscriber failed for good during a test, or its rerun no longer matched the record of its steps";
     TEST_UNEXPECTED_FAILURE: "test.unexpected_failure", area 13, Error, Agent,
         "A test ended in a failure it didn't check for";
+    THREAD_BORDER_ROUTER_UNAVAILABLE: "thread.border_router_unavailable", area 14, Error, Human,
+        "No border router on the network takes a one-time code now, the one named doesn't, or several do and none was named";
+    THREAD_CODE_REFUSED: "thread.code_refused", area 14, Error, Human,
+        "A border router refused the one-time code, or what was typed can't be one";
+    THREAD_FETCH_FAILED: "thread.fetch_failed", area 14, Error, Human,
+        "A border router didn't give its dataset: it didn't answer, ended the session, or gave something that isn't one";
     THRESHOLD_DECLARATION_INVALID: "threshold.declaration_invalid", area 16, Error, Agent,
         "A threshold in `thresholds { }` doesn't watch one thing, gives a limit that doesn't apply to it, or gives a value a limit can't take";
     THRESHOLD_SUBJECT_UNKNOWN: "threshold.subject_unknown", area 16, Error, Agent,
@@ -1776,7 +1784,7 @@ rules! {
     TYPE_MATCH_WILDCARD_REQUIRED: "type.match_wildcard_required", area 3, Error, Agent,
         "A `match` on text or a number lists some values but has no `_` arm for all the others";
     TYPE_MATTER_ENDPOINT_MADE: "type.matter_endpoint_made", area 11, Error, Agent,
-        "Code builds a `Matter.Endpoint` from its parts, or a request, a setting or a constant holds one, where only Jadpo makes one";
+        "Code builds a `Matter.Endpoint` from its parts, or reads one from a request, a document, a model's answer or a message, where only Jadpo makes one";
     TYPE_MISMATCH: "type.mismatch", area 2, Error, Agent,
         "A value of one type is used where a different type is required";
     TYPE_MISSING_FIELD: "type.missing_field", area 2, Error, Agent,
@@ -1839,6 +1847,8 @@ rules! {
         "A secret value, such as a password or an API key, is sent, stored, logged or read as text";
     TYPE_SETTING_VALUE: "type.setting_value", area 2, Error, Agent,
         "A setting is given the wrong kind of value, such as a bare `email` where `TextFormat.email` belongs";
+    TYPE_SETUP_CODE_SENT_TO_PROVIDER: "type.setup_code_sent_to_provider", area 19, Error, Agent,
+        "A `Matter.SetupCode` goes out on a provider's operation";
     TYPE_SIBLING_MISMATCH: "type.sibling_mismatch", area 2, Error, Agent,
         "A value of one declaration's field type is used where another declaration's field type is required, such as one entity's `id` for another's";
     TYPE_STANDARD_CLASH: "type.standard_clash", area 19, Error, Agent,

@@ -2109,7 +2109,9 @@ fn start_config(
     // publishes is logged, and `jadpo dev` reads no topic, opens no socket
     // and connects to no broker, so its address is never reached. A Matter
     // connection's fabric that nothing gives is an empty stand-in, so the
-    // app runs before a fabric is made (chunk MT1).
+    // app runs before a fabric is made (chunk MT1); it pairs nothing, so
+    // the rest of the connection's settings may be missing with it, and
+    // only with it: a real fabric would give a device a made-up network.
     for at in prepared
         .plan()
         .connections()
@@ -2123,7 +2125,15 @@ fn start_config(
                 .collect(),
             jadpo_std::connections::ConnectionDriver::Kafka(plan) => plan.settings(),
             jadpo_std::connections::ConnectionDriver::WebSocket(plan) => plan.settings(),
-            jadpo_std::connections::ConnectionDriver::Matter(plan) => vec![plan.fabric],
+            jadpo_std::connections::ConnectionDriver::Matter(matter) => {
+                let given = plan
+                    .fields
+                    .get(matter.fabric as usize)
+                    .is_some_and(|field| {
+                        field.default.is_some() || layered.variable(&field.variable).is_some()
+                    });
+                if given { Vec::new() } else { matter.settings() }
+            }
             jadpo_std::connections::ConnectionDriver::Mqtt(plan) => plan.settings(),
             _ => Vec::new(),
         })
@@ -2181,12 +2191,41 @@ fn dev_fabric(
         .map_err(|problem| {
             let message = problem["message"].as_str().unwrap_or_default().to_string();
             let variable = problem["variable"].as_str().unwrap_or_default().to_string();
-            Box::new(
-                Diagnostic::new(&rule::CLI_DEV_START_FAILED, "The app's Matter fabric can't be read")
-                    .reason(message)
-                    .next(format!(
+            let is = |setting: u32| {
+                let field = plan.config.fields.get(setting as usize);
+                field.is_some_and(|field| field.variable == variable)
+            };
+            let (title, next) = if is(matter.fabric) {
+                (
+                    "The app's Matter fabric can't be read",
+                    format!(
                         "Give `{variable}` the setting `jadpo matter fabric new` wrote, or remove it to start with no fabric"
-                    )),
+                    ),
+                )
+            } else if matter.thread.as_ref().is_some_and(|thread| is(thread.dataset)) {
+                (
+                    "The Thread network for new Matter devices can't be used",
+                    format!("Give `{variable}` your network's active dataset in `.env.local`"),
+                )
+            } else if matter.thread.as_ref().and_then(|thread| thread.radio).is_some_and(is) {
+                (
+                    "The app's own Thread radio can't be used",
+                    if cfg!(feature = "radio") || !cfg!(unix) {
+                        format!("Give `{variable}` the radio's serial device in `.env.local`, or leave `radio:` out")
+                    } else {
+                        "Use a released `jadpo`, or build this one with `--features radio`, which takes CMake, a C++ compiler and libclang".to_string()
+                    },
+                )
+            } else {
+                (
+                    "The Wi-Fi network for new Matter devices can't be used",
+                    format!("Give `{variable}` your network's in `.env.local`"),
+                )
+            };
+            Box::new(
+                Diagnostic::new(&rule::CLI_DEV_START_FAILED, title)
+                    .reason(message)
+                    .next(next),
             )
         })
 }

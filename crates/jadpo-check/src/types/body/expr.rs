@@ -286,12 +286,15 @@ impl Body<'_> {
             self.mismatch(expr, actual, expected);
             return;
         }
-        if super::super::secrets::holds_password(self.table, actual) {
-            let span = self.span(expr);
-            self.out.push(super::super::secrets::sent_in_any_object(
-                shown(&object),
-                span,
-            ));
+        for kept in super::super::secrets::KEPT_FROM_PROVIDERS {
+            if super::super::secrets::holds(self.table, actual, kept) {
+                let span = self.span(expr);
+                self.out.push(super::super::secrets::sent_in_any_object(
+                    shown(&object),
+                    kept,
+                    span,
+                ));
+            }
         }
     }
 

@@ -1,0 +1,21 @@
+use house/entities { Socket }
+
+/// What a socket was drawing when its plug reported.
+entity PowerReading {
+    id: Uuid
+    socket_id: Socket.id {
+        on_delete: OnDelete.cascade
+    }
+    taken_at: Instant
+    power: Power
+
+    policy: {
+        read: [Access.system]
+        create: [Access.system]
+    }
+
+    time_series: {
+        time: taken_at
+        partition: 7d
+    }
+}

@@ -1,0 +1,585 @@
+{
+  "format": 1,
+  "stores": {
+    "main": {
+      "driver": "postgres",
+      "tables": {
+        "buyer_note": {
+          "checks": {
+            "buyer_note_words_rules": {
+              "column": "words",
+              "rules": {
+                "max_length": 200
+              },
+              "values": []
+            }
+          },
+          "columns": {
+            "crate_id": {
+              "allows": {},
+              "field": "crate_id",
+              "position": 1,
+              "type": "uuid"
+            },
+            "id": {
+              "allows": {},
+              "field": "id",
+              "position": 0,
+              "type": "uuid"
+            },
+            "words": {
+              "allows": {
+                "max_length": 200
+              },
+              "field": "words",
+              "position": 2,
+              "type": "text"
+            }
+          },
+          "entity": "BuyerNote",
+          "foreign_keys": {
+            "buyer_note_crate_id_fkey": {
+              "columns": [
+                "crate_id"
+              ],
+              "on_delete": "cascade",
+              "table": "crate"
+            }
+          },
+          "indexes": {
+            "buyer_note_crate_id_idx": {
+              "columns": [
+                "crate_id"
+              ],
+              "reason": "reference BuyerNote.crate_id"
+            }
+          },
+          "primary_key": {
+            "columns": [
+              "id"
+            ],
+            "name": "buyer_note_pkey"
+          }
+        },
+        "crate": {
+          "checks": {
+            "crate_label_rules": {
+              "column": "label",
+              "rules": {
+                "max_length": 40
+              },
+              "values": []
+            },
+            "crate_price_amount_rules": {
+              "column": "price_amount",
+              "rules": {
+                "min": "0"
+              },
+              "values": []
+            },
+            "crate_price_currency_check": {
+              "column": "price_currency",
+              "values": [
+                "GBP"
+              ]
+            },
+            "crate_stage_rules": {
+              "column": "stage",
+              "rules": {},
+              "values": [
+                "picked",
+                "sold"
+              ]
+            }
+          },
+          "columns": {
+            "grower": {
+              "allows": {
+                "json": {
+                  "shape": {
+                    "named": "Grower"
+                  },
+                  "types": {
+                    "Grower": {
+                      "object": {
+                        "fields": {
+                          "away": {
+                            "min": "0.000000",
+                            "value": "Length"
+                          },
+                          "name": {
+                            "max_length": 80,
+                            "value": "Text"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "field": "grower",
+              "position": 4,
+              "type": "jsonb"
+            },
+            "id": {
+              "allows": {},
+              "field": "id",
+              "position": 0,
+              "type": "uuid"
+            },
+            "label": {
+              "allows": {
+                "max_length": 40
+              },
+              "field": "label",
+              "position": 1,
+              "type": "text"
+            },
+            "picked_on": {
+              "allows": {},
+              "field": "picked_on",
+              "position": 7,
+              "type": "date"
+            },
+            "price_amount": {
+              "allows": {
+                "min": "0"
+              },
+              "field": "price",
+              "position": 2,
+              "type": "bigint"
+            },
+            "price_currency": {
+              "allows": {
+                "values": [
+                  "GBP"
+                ]
+              },
+              "field": "price",
+              "position": 3,
+              "type": "char(3)"
+            },
+            "sold_at": {
+              "allows": {},
+              "field": "sold_at",
+              "nullable": true,
+              "position": 9,
+              "type": "timestamptz(3)"
+            },
+            "stage": {
+              "allows": {
+                "values": [
+                  "picked",
+                  "sold"
+                ]
+              },
+              "field": "stage",
+              "position": 8,
+              "type": "text"
+            },
+            "tags": {
+              "allows": {
+                "json": {
+                  "shape": {
+                    "set": {
+                      "value": "Text"
+                    }
+                  }
+                }
+              },
+              "field": "tags",
+              "position": 5,
+              "type": "jsonb"
+            },
+            "weight_kg": {
+              "allows": {},
+              "field": "weight_kg",
+              "position": 6,
+              "type": "numeric"
+            }
+          },
+          "entity": "Crate",
+          "indexes": {
+            "crate_label_sorted_idx": {
+              "collate_c": [
+                "label"
+              ],
+              "columns": [
+                "label"
+              ],
+              "reason": "query all_crates"
+            }
+          },
+          "primary_key": {
+            "columns": [
+              "id"
+            ],
+            "name": "crate_pkey"
+          },
+          "unique": {
+            "crate_label_key": {
+              "columns": [
+                "label"
+              ],
+              "rule": "Crate.label"
+            }
+          }
+        },
+        "jadpo_circuit_breakers": {
+          "columns": {
+            "alerted_at": {
+              "nullable": true,
+              "position": 8,
+              "type": "timestamptz(3)"
+            },
+            "connection": {
+              "position": 0,
+              "type": "text"
+            },
+            "failures": {
+              "position": 2,
+              "type": "integer"
+            },
+            "opened_at": {
+              "nullable": true,
+              "position": 3,
+              "type": "timestamptz(3)"
+            },
+            "pauses": {
+              "position": 4,
+              "type": "integer"
+            },
+            "probe_at": {
+              "nullable": true,
+              "position": 5,
+              "type": "timestamptz(3)"
+            },
+            "probe_id": {
+              "nullable": true,
+              "position": 6,
+              "type": "uuid"
+            },
+            "probe_until": {
+              "nullable": true,
+              "position": 7,
+              "type": "timestamptz(3)"
+            },
+            "state": {
+              "position": 1,
+              "type": "text"
+            }
+          },
+          "primary_key": {
+            "columns": [
+              "connection"
+            ],
+            "name": "jadpo_circuit_breakers_pkey"
+          },
+          "system": "circuit_breakers"
+        },
+        "jadpo_deliveries": {
+          "columns": {
+            "attempts": {
+              "position": 4,
+              "type": "integer"
+            },
+            "held_for": {
+              "nullable": true,
+              "position": 9,
+              "type": "text"
+            },
+            "held_ms": {
+              "nullable": true,
+              "position": 11,
+              "type": "bigint"
+            },
+            "held_since": {
+              "nullable": true,
+              "position": 10,
+              "type": "timestamptz(3)"
+            },
+            "id": {
+              "position": 0,
+              "type": "uuid"
+            },
+            "last_failure": {
+              "nullable": true,
+              "position": 6,
+              "type": "jsonb"
+            },
+            "last_tried_at": {
+              "nullable": true,
+              "position": 7,
+              "type": "timestamptz(3)"
+            },
+            "next_attempt_at": {
+              "nullable": true,
+              "position": 5,
+              "type": "timestamptz(3)"
+            },
+            "outbox_id": {
+              "position": 1,
+              "type": "uuid"
+            },
+            "retried_at": {
+              "nullable": true,
+              "position": 8,
+              "type": "timestamptz(3)"
+            },
+            "status": {
+              "position": 3,
+              "type": "text"
+            },
+            "subscriber": {
+              "position": 2,
+              "type": "text"
+            }
+          },
+          "foreign_keys": {
+            "jadpo_deliveries_outbox_id_fkey": {
+              "columns": [
+                "outbox_id"
+              ],
+              "on_delete": "cascade",
+              "table": "jadpo_outbox"
+            }
+          },
+          "indexes": {
+            "jadpo_deliveries_status_next_attempt_at_idx": {
+              "columns": [
+                "status",
+                "next_attempt_at"
+              ],
+              "reason": "system deliveries"
+            }
+          },
+          "primary_key": {
+            "columns": [
+              "id"
+            ],
+            "name": "jadpo_deliveries_pkey"
+          },
+          "system": "deliveries",
+          "unique": {
+            "jadpo_deliveries_outbox_id_subscriber_key": {
+              "columns": [
+                "outbox_id",
+                "subscriber"
+              ],
+              "rule": "system deliveries"
+            }
+          }
+        },
+        "jadpo_handled_deliveries": {
+          "columns": {
+            "handled_at": {
+              "position": 1,
+              "type": "timestamptz(3)"
+            },
+            "id": {
+              "position": 0,
+              "type": "uuid"
+            }
+          },
+          "primary_key": {
+            "columns": [
+              "id"
+            ],
+            "name": "jadpo_handled_deliveries_pkey"
+          },
+          "system": "handled_deliveries"
+        },
+        "jadpo_housekeeping": {
+          "columns": {
+            "last_cleaned_at": {
+              "nullable": true,
+              "position": 3,
+              "type": "timestamptz(3)"
+            },
+            "lease_id": {
+              "nullable": true,
+              "position": 1,
+              "type": "uuid"
+            },
+            "lease_until": {
+              "nullable": true,
+              "position": 2,
+              "type": "timestamptz(3)"
+            },
+            "slot": {
+              "position": 0,
+              "type": "integer"
+            }
+          },
+          "primary_key": {
+            "columns": [
+              "slot"
+            ],
+            "name": "jadpo_housekeeping_pkey"
+          },
+          "system": "housekeeping"
+        },
+        "jadpo_idempotency_keys": {
+          "columns": {
+            "kept_until": {
+              "position": 6,
+              "type": "timestamptz(3)"
+            },
+            "key": {
+              "position": 1,
+              "type": "text"
+            },
+            "request_digest": {
+              "position": 2,
+              "type": "text"
+            },
+            "response": {
+              "nullable": true,
+              "position": 4,
+              "type": "jsonb"
+            },
+            "scope": {
+              "position": 0,
+              "type": "text"
+            },
+            "status": {
+              "nullable": true,
+              "position": 3,
+              "type": "smallint"
+            },
+            "stored_at": {
+              "position": 5,
+              "type": "timestamptz(3)"
+            }
+          },
+          "indexes": {
+            "jadpo_idempotency_keys_kept_until_idx": {
+              "columns": [
+                "kept_until"
+              ],
+              "reason": "system idempotency keys"
+            }
+          },
+          "primary_key": {
+            "columns": [
+              "scope",
+              "key"
+            ],
+            "name": "jadpo_idempotency_keys_pkey"
+          },
+          "system": "idempotency_keys"
+        },
+        "jadpo_operator_actions": {
+          "columns": {
+            "acted_at": {
+              "position": 1,
+              "type": "timestamptz(3)"
+            },
+            "action": {
+              "position": 2,
+              "type": "text"
+            },
+            "event": {
+              "nullable": true,
+              "position": 6,
+              "type": "text"
+            },
+            "id": {
+              "position": 0,
+              "type": "uuid"
+            },
+            "item": {
+              "position": 4,
+              "type": "uuid"
+            },
+            "kind": {
+              "position": 3,
+              "type": "text"
+            },
+            "operator": {
+              "position": 8,
+              "type": "text"
+            },
+            "role": {
+              "position": 9,
+              "type": "text"
+            },
+            "target": {
+              "position": 5,
+              "type": "text"
+            },
+            "was": {
+              "position": 7,
+              "type": "text"
+            }
+          },
+          "indexes": {
+            "jadpo_operator_actions_item_idx": {
+              "columns": [
+                "item"
+              ],
+              "reason": "system operator actions"
+            }
+          },
+          "primary_key": {
+            "columns": [
+              "id"
+            ],
+            "name": "jadpo_operator_actions_pkey"
+          },
+          "system": "operator_actions"
+        },
+        "jadpo_outbox": {
+          "columns": {
+            "depth": {
+              "nullable": true,
+              "position": 6,
+              "type": "integer"
+            },
+            "emitted_at": {
+              "position": 3,
+              "type": "timestamptz(3)"
+            },
+            "encoding": {
+              "nullable": true,
+              "position": 5,
+              "type": "smallint"
+            },
+            "event": {
+              "position": 1,
+              "type": "text"
+            },
+            "id": {
+              "position": 0,
+              "type": "uuid"
+            },
+            "payload": {
+              "position": 2,
+              "type": "jsonb"
+            },
+            "traceparent": {
+              "nullable": true,
+              "position": 4,
+              "type": "text"
+            }
+          },
+          "indexes": {
+            "jadpo_outbox_emitted_at_idx": {
+              "columns": [
+                "emitted_at"
+              ],
+              "reason": "system outbox"
+            }
+          },
+          "primary_key": {
+            "columns": [
+              "id"
+            ],
+            "name": "jadpo_outbox_pkey"
+          },
+          "system": "outbox"
+        }
+      }
+    }
+  }
+}

@@ -1,11 +1,10 @@
 # Deploy to Cloudflare Workers
 <!-- topic: guide-deploy-to-workers -->
 
-`jadpo build` can build your app as WebAssembly for Cloudflare Workers,
-with the JavaScript that loads it and the description Wrangler,
-Cloudflare's command-line tool, deploys. This guide builds a book
-catalogue as a Worker that reaches its PostgreSQL database through
-Hyperdrive.
+This guide deploys a book catalogue to Cloudflare Workers, where it reaches
+its PostgreSQL database through Hyperdrive, Cloudflare's service that keeps
+database connections open. `jadpo build` builds the app as WebAssembly, with
+everything Wrangler, Cloudflare's command-line tool, needs to deploy it.
 
 You need:
 
@@ -169,19 +168,24 @@ application {
 }
 ```
 
-- The `main` connection is your database, read through the `database_url`
-  setting.
-- `deployables:` lists the programs the app is built into. Without it
-  there is one, `app`, built as a server program. `web` is built for
-  Workers, `Target.wasm`, and `serves: [main]` means it answers the
-  API's routes.
-- Every route is rate-limited. A server program counts requests in its
-  own memory, but a Worker runs in many places at once, so the counts
-  are kept by Cloudflare's rate-limiting binding, through the `limits`
-  connection. `namespace: 1001` is a number you choose; Cloudflare needs
-  an id for each limit, and Jadpo numbers them from this one.
-- An app that sends email or has subscribers or schedules also says the
-  Worker runs them: `runs: [Trigger.subscribers, Trigger.schedules]`.
+| Line | What it does |
+|---|---|
+| `main: {` | Names the connection to your database. |
+| `url: config.database_url` | Reads its address from the setting. |
+| `limits: {` | Names a connection for counting requests. |
+| `driver: Driver.cloudflare_rate_limits` | Has Cloudflare's rate-limiting binding keep the counts. |
+| `namespace: 1001` | A number you choose. Cloudflare needs an id for each limit, and Jadpo numbers them from this one. |
+| `store: limits` | Counts every route's requests through the `limits` connection. |
+| `deployables: {` | Lists the programs the app is built into. Without it there is one, `app`, built as a server program. |
+| `serves: [main]` | Makes `web` answer the routes of the API called `main`. |
+| `target: Target.wasm` | Builds it for Workers. |
+
+Every route is rate-limited. A server program counts requests in its own
+memory, but a Worker runs in many places at once, so Cloudflare keeps the
+counts.
+
+An app that sends email or has subscribers or schedules also says the
+Worker runs them: `runs: [Trigger.subscribers, Trigger.schedules]`.
 
 ## Build it
 
@@ -216,8 +220,8 @@ there too, as one the Worker needs.
 ## Connect the database through Hyperdrive
 
 A Worker keeps no connection to your database open between requests,
-and opening one for each request is slow. Hyperdrive is Cloudflare's
-service that keeps connections open and hands one to each request.
+and opening one for each request is slow. Hyperdrive keeps connections
+open and hands one to each request.
 Create one for your database with caching off, since a cache could
 answer a read with data that has since changed. Keep the database's
 address in a file only you can read, such as `~/books-app.env`, holding

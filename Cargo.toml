@@ -27,6 +27,7 @@ runtime = [
     "jadpo-host-native",
     "jadpo-host-workers",
     "jadpo-matter",
+    "jadpo-thread",
 ]
 tooling = [
     "jadpo-term",
@@ -44,7 +45,7 @@ tooling = [
 # jadpo-host-workers is built for wasm32 there, and natively too, where
 # its bindings to Workers' JavaScript compile but are never called.
 [workspace.metadata.targets]
-native_only = ["jadpo-host-native", "jadpo-matter"]
+native_only = ["jadpo-host-native", "jadpo-matter", "jadpo-thread"]
 
 [workspace.package]
 version = "0.9.0"
@@ -79,6 +80,7 @@ jadpo-cldr = { path = "crates/jadpo-cldr" }
 jadpo-registry = { path = "crates/jadpo-registry" }
 jadpo-verifier = { path = "crates/jadpo-verifier" }
 jadpo-matter = { path = "crates/jadpo-matter" }
+jadpo-thread = { path = "crates/jadpo-thread" }
 rowan = "=0.16.1"
 ungrammar = "=1.16.1"
 serde_json = "1"
@@ -340,8 +342,7 @@ p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 # encoding (`rs-matter-cert`: the Matter TLV form of the fabric's root,
 # intermediate and operational certificates, signed over their X.509
 # form) and its RustCrypto back end (`rs-matter-crypto`, over the `p256`
-# and `sha2` above); no OpenSSL or mbedTLS. Default features off, so no
-# Bluetooth (BlueZ) or D-Bus is linked.
+# and `sha2` above); no OpenSSL or mbedTLS.
 rs-matter-cert = { version = "=0.5.1", default-features = false, features = ["std", "log"] }
 rs-matter-crypto = { version = "=0.5.1", default-features = false, features = ["std", "rustcrypto", "log"] }
 rs-matter-tlv = { version = "=0.5.1", default-features = false, features = ["std", "log"] }
@@ -359,8 +360,30 @@ rs-matter-utils = { version = "=0.5.1", default-features = false, features = ["s
 # `unicode-linebreak` crate's, since from 0.16.3 it is ICU4X's segmenter,
 # whose data a deployable's build doesn't carry (`ICU4X_DATA_DIR`, the
 # locale data of jadpo-cldr), so a native deployable wouldn't build.
-# crates/jadpo-cli/tests/matter_devices.rs builds one.
-rs-matter = { version = "=0.5.1", default-features = false, features = ["os", "rustcrypto", "log", "async-io"] }
+# crates/jadpo-cli/tests/matter_devices.rs builds one. The controller keeps
+# a session with every device it watches (chunk MT6), and rs-matter drops
+# the one idle longest once its table is full, so the table is the largest
+# rs-matter offers: 64 sessions, where 16 is its default.
+rs-matter = { version = "=0.5.1", default-features = false, features = ["os", "rustcrypto", "log", "async-io", "max-sessions-64"] }
+# Bluetooth, for a device out of its box (jadpo-matter only, chunk MT8).
+# On Linux BlueZ is asked over D-Bus by rs-matter's own central, through
+# its `zbus` feature rather than its `bluer` one: `zbus` speaks D-Bus in
+# Rust, where `bluer` links the C libdbus, which a static build and a
+# machine without BlueZ would then need. Its version is the one rs-matter
+# takes, named here for the adapter Jadpo picks itself.
+zbus = { version = "=5.19.0", default-features = false, features = ["async-io"] }
+# On a Mac it is CoreBluetooth through btleplug (MIT, Apache-2.0 or
+# BSD-3-Clause), as rs-matter has no central there and Jadpo's own crates
+# hold no `unsafe`, which every call to CoreBluetooth needs. It runs on
+# Tokio. `corebluetooth` (MIT or Apache-2.0) answers one question btleplug
+# doesn't: whether this terminal has been allowed Bluetooth, without which
+# macOS would ask, or end the program. Neither is built for Linux, where
+# btleplug would link libdbus.
+btleplug = { version = "=0.13.7", default-features = false }
+corebluetooth = { version = "=0.2.1", default-features = false }
+# A Mac's own mDNS responder, which holds port 5353 there (jadpo-matter
+# only, on macOS only).
+astro-dnssd = "0.3.12"
 # What rs-matter's std transport runs on (jadpo-matter only): async-io's
 # sockets and reactor, futures-lite's `block_on` on the controller's own
 # thread, embassy-time's std clock with a generic timer queue (rs-matter's
@@ -369,6 +392,10 @@ async-io = { version = "=2.7.0", default-features = false }
 futures-lite = { version = "=2.7.0", default-features = false, features = ["std"] }
 embassy-time = { version = "=0.5.2", default-features = false, features = ["std"] }
 embassy-time-queue-utils = { version = "=0.3.2", default-features = false, features = ["generic-queue-64"] }
+# The lock that embassy's queues and OpenThread's one instance take, which
+# each program must name one implementation of: a host's own mutex
+# (jadpo-thread only; rs-matter's `std` turns the same one on).
+critical-section = { version = "=1.2.0", features = ["std"] }
 async-channel = { version = "=2.5.0", default-features = false, features = ["std"] }
 if-addrs = { version = "=0.16.0", default-features = false }
 socket2 = { version = "=0.6.5", default-features = false }
@@ -377,6 +404,25 @@ socket2 = { version = "=0.6.5", default-features = false }
 log = { version = "=0.4.34", default-features = false }
 # The virtual devices' own state, made once a process (dev-dependency).
 static_cell = { version = "=2.1.1", default-features = false }
+# A Thread radio of Jadpo's own (jadpo-thread only, chunk MT12).
+# OpenThread 1.4, compiled from the sources in openthread-sys, with a safe
+# interface: MIT or Apache-2.0, OpenThread itself BSD-3-Clause and the Mbed
+# TLS 3.6.0 it carries Apache-2.0. Only its feature `openthread` takes it,
+# since it needs CMake, a C++ compiler and libclang. `ftd` is a device that
+# can be a router and `rcp` its side of Spinel; `service` lets it say in the
+# network data where devices register, and `border-router` which address
+# range they have, both kept by calls alone: it routes nothing, and reads
+# nothing from the home's network. `use-gcc` builds with the
+# machine's own C++ compiler and headers, whichever that is; the crate's
+# own stand-in headers don't compile on a Mac. Its `log` feature stays off:
+# it would print frames and keys. Both are pinned: `.cargo/config.toml`'s
+# flags and crates/jadpo-thread/src/link.rs answer for faults of these
+# releases.
+openthread = { version = "=0.5.0", default-features = false, features = ["border-router", "ftd", "rcp", "service", "use-gcc"] }
+# The serial device, in raw mode and at any speed: BSD-2-Clause or
+# Apache-2.0, over libc alone. A speed above 230400 is set on a Mac by an
+# ioctl rustix has no safe call for.
+serial2 = "=0.2.41"
 # The generator rs-matter-crypto's back end draws from (jadpo-matter only):
 # rand_core 0.10's traits, which `getrandom`'s `sys_rng` gives the
 # operating system's generator through.
@@ -385,6 +431,26 @@ rand_core = { version = "=0.10.1", default-features = false }
 # dropped (jadpo-matter only): RustCrypto's, already in the lock under the
 # ciphers above.
 zeroize = { version = "=1.9.1", default-features = false, features = ["alloc"] }
+# Reading a border router's dataset (jadpo-matter's feature
+# `border-router`, which only jadpo-cli takes; chunk MT10). All six are in
+# the lock already, under rs-matter. The one cipher suite a border router's
+# one-time code opens, TLS_ECJPAKE_WITH_AES_128_CCM_8, is AES-128
+# (`zeroize` wipes the key's schedule) in CCM, which keeps no copy of the
+# key; HMAC-SHA-256 (`hmac` above) makes its keys, its keyed states wiped
+# by `sha2/zeroize`, which that feature turns on, and `subtle` compares
+# them. No crate that has the suite would do: `mbedtls-rs` builds Mbed TLS
+# with CMake and libclang, which only a Thread radio of Jadpo's own needs,
+# at a release behind its security fixes, and `rs-thread-dtls` calls itself
+# early work.
+# crates/jadpo-matter/src/border_router/dtls.rs has the rest.
+aes = { version = "=0.9.4", default-features = false, features = ["zeroize"] }
+ccm = { version = "=0.6.1", default-features = false }
+# The check digit of Thread's nine-digit one-time code (Verhoeff's), as
+# rs-matter takes it for a pairing code's.
+verhoeff = { version = "=1.0.0", default-features = false }
+# Reads the mDNS messages that name the border routers taking a code
+# (on Linux, where rs-matter's own mDNS reads its devices' with it).
+domain = { version = "=0.12.3", default-features = false, features = ["std"] }
 # The fabric setting's text (jadpo-matter only): RustCrypto's
 # constant-time Base64url, already in the lock under the PEM readers, so
 # decoding the keys a setting holds takes the same time whatever they are.
@@ -431,6 +497,13 @@ webpki-roots = { version = "=1.0.10", default-features = false }
 # name (`uname`), which names an instance (area 12, "Watching schedules").
 # Bytecode Alliance, Apache-2.0 or MIT.
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "system"] }
+# The hop limit an IPv6 message arrived with (`IPV6_RECVHOPLIMIT` and
+# `recvmsg`), which tells a neighbour's from one sent on by a router, and
+# the machine's link-local addresses (`getifaddrs`), neither of which rustix
+# has a safe call for (jadpo-thread's border router only, on Linux; area 11,
+# "Jadpo as a border router"; chunk MT17). In the lock already, under
+# rs-matter. MIT.
+nix = { version = "=0.31.4", default-features = false }
 # Counts a test binary's allocations (jadpo-runtime's route-allocation test
 # only, chunk 8.1k): the system allocator behind atomic counters, MIT, no
 # dependencies. The workspace forbids `unsafe`, which a global allocator
@@ -473,6 +546,13 @@ missing_debug_implementations = "warn"
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
+
+# Line tables keep backtraces' file and line, and leave out the rest of the
+# debug information, which made a test build about a fifth larger and
+# slower. To step through code in a debugger, build with
+# CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
 
 # Argon2id at the release's parameters (19 MiB, 2 passes) takes seconds
 # unoptimised, and every test that hashes a password runs it, so the

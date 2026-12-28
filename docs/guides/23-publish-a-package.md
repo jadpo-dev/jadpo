@@ -1,13 +1,13 @@
 # Publish a package
 <!-- topic: guide-publish-a-package -->
 
-A package you publish on the registry at jadpo.dev can be installed by
-anyone, by name: `jadpo package add @acme/tidying`. The registry never takes
-an upload. It fetches each release from a tag in your public git repository,
-builds and tests it itself, and lists it for you to publish with a passkey.
-This guide starts a small library package, `Tidying`, that takes the spaces
-off what people type, checks it, tags it and publishes it as
-`@acme/tidying`.
+By the end of this guide you'll have published a small library package,
+`Tidying`, which takes the spaces off what people type. Anyone can then install
+it with `jadpo package add @acme/tidying`.
+
+You never upload anything. The registry at jadpo.dev fetches each release from a
+tag in your public git repository, builds and tests it itself, and lists it for
+you to publish with a passkey.
 
 You start from an empty folder, with `jadpo` and `git` installed and a public
 repository on GitHub or another git host to push to. `@acme` and
@@ -48,11 +48,7 @@ recipes compile in. This package has none.
 
 ## Say what it is
 
-`package.jadpo` is the package's index: one sentence on what it does, who
-publishes it, its licence and the lowest Jadpo release line it needs. The
-registry carries only open licences, so choose one: `Licence.mit` here.
-`package`, `Licence` and the keys are built into Jadpo; the name `Tidying` is
-yours, and its version label, `v1`, is its first major version.
+`package.jadpo` says what the package is.
 
 `package.jadpo` (replace the whole file):
 
@@ -64,6 +60,15 @@ package Tidying.v1 {
     jadpo: "X.Y"
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `package Tidying.v1 {` | Names the package. `Tidying` is yours to choose, and `v1` is its first major version. |
+| `publisher: "@acme"` | Says who publishes it. |
+| `licence: Licence.mit` | Gives its licence. The registry carries only open ones. |
+| `jadpo: "X.Y"` | Is the lowest Jadpo release line it needs. |
+
+The `///` sentence above them says what it does, for people searching.
 
 ## Write the code
 
@@ -99,10 +104,7 @@ public type NothingEntered = Failure {
 }
 ```
 
-The function is new. Every public declaration needs a `///` description, and
-every function of a public library needs an example in its description,
-which runs as a test when the package is checked. The example shows each
-failure the function can raise. `text.trim` is built in.
+The function is new.
 
 `libraries/tidy.jadpo`:
 
@@ -123,6 +125,16 @@ public library tidy {
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `public library tidy {` | Starts a library that apps can use. `tidy` is its name. |
+| `/// Takes the spaces off both ends of what someone typed.` | Describes the function. Every public declaration needs a description. |
+| `/// var tidied: TidyText = attempt tidy.entered("  Hello ")` | Starts the example, which every function of a public library needs. It runs as a test when the package is checked. |
+| `/// assert tidy.entered("   ") fails NothingEntered` | Shows a failure. The example has to show each one the function can raise. |
+| `function entered(typed: EnteredText) fails NothingEntered -> TidyText {` | Takes what was typed, and gives tidy text or fails. |
+| `return attempt TidyText(text.trim(typed)) {` | Trims the text with `text.trim`, which is built in, and makes a `TidyText` of it. |
+| `invalid: NothingEntered` | Fails with `NothingEntered` when the result isn't a valid `TidyText`. |
 
 Tests sit beside the file, as in an app.
 
@@ -280,10 +292,3 @@ fix.
 [`jadpo package check`](../language/14-tooling.md#jadpo-package-check) and
 [`jadpo package publish`](../language/14-tooling.md#jadpo-package-publish). To
 install a package, see [Use a package from the registry](22-use-a-package-from-the-registry.md).
-
-## Not built yet
-
-An organisation with several members who confirm releases isn't built yet at
-jadpo.dev, so a publisher name has one person. Nor are automatic release of
-routine versions and urgent releases: every version waits for you to publish
-it with your passkey.

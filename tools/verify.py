@@ -8,6 +8,7 @@ here, so this script stays the single gate that CI and every session run
   python3 tools/verify.py                  # everything
   python3 tools/verify.py --profile quick  # without live PostgreSQL, compiled code or the wasm32 steps
   python3 tools/verify.py --group lint     # one CI job's share (repeatable)
+  python3 tools/verify.py --group live     # the live PostgreSQL steps alone
   python3 tools/verify.py --group compiled # the differential run alone
   python3 tools/verify.py --group release  # the next release rehearsed
   python3 tools/verify.py --require-examples  # fail on a feature no example uses
@@ -43,7 +44,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WASM = 'wasm32-unknown-unknown'
 # The CI jobs a step belongs to (.github/workflows/validation.yml).
-GROUPS = ('lint', 'docs', 'tests', 'compiled', 'wasm32', 'release')
+GROUPS = ('lint', 'docs', 'tests', 'live', 'compiled', 'deployables', 'wasm32', 'release')
 # Each test binary is a process of its own and runs its tests on threads;
 # this many run at once.
 JOBS = os.cpu_count() or 4
@@ -116,6 +117,9 @@ class Step:
     ok: bool | None = None
     output: str = ''
     seconds: float = 0.0
+    # What each of its test runs took by itself: `seconds` has the wait for
+    # a turn in it too.
+    ran: list[float] = field(default_factory=list)
 
 
 @dataclass
@@ -293,6 +297,9 @@ COMPILED_SHOWN = ('compared ', 'teaching examples:', 'skipped:')
 # what the tests prove doesn't depend on it, and the profile itself is
 # checked as `jadpo build` writes it (jadpo-codegen's tests).
 TEST_RELEASE_PROFILE = {'CARGO_PROFILE_RELEASE_LTO': 'false', 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS': '16'}
+# The one live test file whose deployable is built exactly as a user's is,
+# so the gate still runs an app built in the profile `jadpo build` writes.
+SHIPPED_PROFILE = ('jadpo-cli', 'mcp_tools')
 
 # The Workers host under workerd, Cloudflare's own Workers runtime, on this
 # machine (docs/compiler-runtime.md §2.6, "The Workers host"; chunk 8.2a):
@@ -326,7 +333,7 @@ WORKERS_DEPLOYABLE = ('a Workers deployable built and served by workerd', [('jad
 # cache, fetching its pinned toolchain and its crates from stand-ins on the
 # loopback address (crates/jadpo-cli/tests/support/rust_dist.rs), then
 # building a native and a Workers deployable, the runtime compiled from
-# nothing. The `compiled` group, beside its other steps; it takes minutes.
+# nothing. The `deployables` group; it takes minutes.
 RELEASED = ('a released jadpo builds outside this checkout', [('jadpo-cli', 'released')])
 WORKERS_SHOWN = ('skipped:', 'measured:')
 
@@ -334,6 +341,9 @@ WORKERS_SHOWN = ('skipped:', 'measured:')
 # A test file with a live part calls the one helper that says whether it
 # runs (crates/jadpo-test/src/live.rs).
 LIVE_CALL = re.compile(r'(?<![\w])live\(\)')
+# A test that reads the variable itself: it would pass, having run nothing
+# and said nothing, where `live()` is found and given a server.
+SILENT_SKIP = re.compile(r'\bvar(?:_os)?\(\s*"JADPO_SKIP_POSTGRES"')
 # A module of an integration binary's main.rs, with the file `#[path]` names.
 TEST_MODULE = re.compile(r'^[ \t]*(?:#\[path\s*=\s*"([^"]+)"\]\s*)?mod\s+(\w+)\s*;', re.MULTILINE)
 
@@ -376,7 +386,7 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # `jadpo test` (Phase 2) and are exported to build/spec-corpus/
         # (docs/compiler-runtime.md §2.7). It checks the topic IDs, a page
         # per rule and every link, and builds the docs bundle into
-        # build/docs-bundle/, which CI keeps on main (docs/documentation.md).
+        # build/docs-bundle/ (docs/documentation.md).
         Step('language specification and jadpo test over the spec corpus', 'docs',
              [python, 'tools/docs/language_docs.py', '--check', '--export-corpus', '--bundle', 'build/docs-bundle'], jadpo=True,
              postgres=full, env=no_postgres, show='skipped:'),
@@ -528,17 +538,20 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
                            [python, 'benchmarks/golden-todo/typescript/adapter/verify.py'], postgres=True, alone=True))
         # Each prints its `skipped:` lines (a server too old for a test, on
         # a developer's machine), which libtest otherwise keeps to itself.
-        checks += [Step(name, 'tests', tests=modules(tests),
+        # Several build deployables, whose links decide how long they all
+        # take; the one that links longest starts first.
+        checks += [Step(name, 'live', tests=modules(tests),
                         args=args if '--nocapture' in args else [*args, '--show-output'],
-                        show=True if '--nocapture' in args else 'skipped:', postgres=True)
-                   for name, tests, args in postgres]
+                        show=True if '--nocapture' in args else 'skipped:', postgres=True,
+                        env={} if SHIPPED_PROFILE in tests else dict(TEST_RELEASE_PROFILE))
+                   for name, tests, args in sorted(postgres, key=lambda step: SHIPPED_PROFILE not in step[1])]
         name, tests, args = COMPILED
         checks.append(Step(name, 'compiled', tests=modules(tests), args=[*args, '--show-output'],
                            show=COMPILED_SHOWN, postgres=True, env=dict(TEST_RELEASE_PROFILE)))
-        checks.append(Step(RELEASED[0], 'compiled', tests=modules(RELEASED[1])))
+        checks.append(Step(RELEASED[0], 'deployables', tests=modules(RELEASED[1])))
         # The interpreter and generated native code run the same contract
         # through one controller binary, built once (chunk 10.1).
-        checks.append(Step('golden todo: all 44 cases interpreted and native', 'compiled',
+        checks.append(Step('golden todo: all 44 cases interpreted and native', 'deployables',
                            [python, 'benchmarks/contract/run.py', '--targets', 'interpreted,native'], jadpo=True, postgres=True, lane='cargo',
                            env=dict(TEST_RELEASE_PROFILE), show=True))
         # rust-toolchain.toml lists the target, so rustup installs it with
@@ -575,6 +588,18 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # tools/fixtures/openapi/, which it installs there the first time.
         checks.append(Step('OpenAPI documents are valid OpenAPI 3.1', 'tests',
                            [python, 'tools/checks/openapi_valid.py'], jadpo=True))
+        # `jadpo thread dataset fetch` against OpenThread's own border
+        # router (area 11, "Through a border router on your network"), in a
+        # container built from its pinned commit
+        # (tools/fixtures/openthread/). Linux alone; elsewhere it says so.
+        checks.append(Step('a Thread border router\'s dataset, read with its one-time code', 'tests',
+                           [python, 'tools/checks/border_router.py'], jadpo=True, show=('skipped:', 'passed:')))
+        # A Thread radio of Jadpo's own, with OpenThread compiled in, over
+        # OpenThread's simulated radio (area 11, "Through a radio of Jadpo's
+        # own"). Every other step leaves OpenThread out, since building it
+        # takes CMake and libclang; without them it says it was skipped.
+        checks.append(Step('a Thread radio of Jadpo\'s own, with OpenThread', 'tests',
+                           [python, 'tools/checks/thread_radio.py'], postgres=True, lane='cargo', show=('skipped:', 'passed:')))
         checks.append(Step('golden todo: all 44 workerd cases', 'wasm32',
                            [python, 'benchmarks/contract/run.py', '--targets', 'workerd'],
                            jadpo=True, postgres=True, lane='cargo', env=dict(TEST_RELEASE_PROFILE), show=True))
@@ -744,24 +769,30 @@ class PostgresServer:
 
 
 def strays(binary: TestBinary, prefixes: list[str]) -> list[str]:
-    """`--skip` arguments for the tests `prefixes` would match by substring
-    but whose names don't start with one of them."""
+    """The tests `prefixes` would match by substring but whose names don't
+    start with one of them."""
     ok, out = run([binary.executable, '--list', '--format', 'terse'], cwd=binary.manifest_dir)
     if not ok:
         return []
     names = [line.rsplit(': ', 1)[0] for line in out.splitlines() if line.endswith(': test')]
-    stray = sorted({name for name in names
-                    if any(prefix in name for prefix in prefixes)
-                    and not any(name.startswith(prefix) for prefix in prefixes)})
-    return [arg for name in stray for arg in ('--skip', name)]
+    return sorted({name for name in names
+                   if any(prefix in name for prefix in prefixes)
+                   and not any(name.startswith(prefix) for prefix in prefixes)})
 
 
 def test_jobs(step: Step, binaries: list[TestBinary]):
     """The (label, command, cwd, env) of each binary `step` runs, as `cargo
     test` would run it: from its package's folder."""
     if step.tests == 'everything':
-        chosen = [(b, [arg for package, filter in sorted(step.owned) if package == b.package
-                       and b.kind == 'test' for arg in ('--skip', filter)]) for b in binaries]
+        chosen = []
+        for b in binaries:
+            owned = [filter for package, filter in sorted(step.owned) if package == b.package and b.kind == 'test']
+            chosen.append((b, [arg for filter in owned for arg in ('--skip', filter)]))
+            # `--skip` matches anywhere in a name too, so a test of
+            # `dev_provider_calls::` goes with `provider_calls::`, which
+            # another step runs: each such test is run by its own name.
+            if owned and (left := strays(b, owned)):
+                chosen.append((b, ['--exact', *left]))
     else:
         packages = sorted({package for package, _ in step.tests})
         integration = {b.package: b for b in binaries if b.kind == 'test' and b.target == INTEGRATION}
@@ -771,7 +802,8 @@ def test_jobs(step: Step, binaries: list[TestBinary]):
         # libtest matches a filter anywhere in a test's name, so `deliveries::`
         # would also run `step_deliveries::`; skip every listed test whose
         # module only ends with the one asked for.
-        chosen = [(integration[package], [*prefixes, *strays(integration[package], prefixes)])
+        chosen = [(integration[package], [*prefixes, *(arg for name in strays(integration[package], prefixes)
+                                                          for arg in ('--skip', name))])
                   for package in packages
                   for prefixes in [[filter for p, filter in step.tests if p == package]]]
     for binary, filters in chosen:
@@ -798,7 +830,9 @@ class Report:
     def finished(self, step: Step) -> None:
         with self.lock:
             word = 'ok' if step.ok else 'FAILED'
-            print(f'{word:<6} {step.seconds:6.1f} s  {step.name}', flush=True)
+            ran = sum(step.ran)
+            waited = f' (ran {ran:.1f} s)' if ran and step.seconds - ran > 1 else ''
+            print(f'{word:<6} {step.seconds:6.1f} s  {step.name}{waited}', flush=True)
             shown = step.output.strip('\n')
             if isinstance(step.show, (str, tuple)):
                 shown = '\n'.join(line for line in shown.splitlines() if line.startswith(step.show))
@@ -808,6 +842,14 @@ class Report:
 
 def indent(text: str) -> str:
     return '\n'.join(f'    {line}' for line in text.rstrip().splitlines())
+
+
+def timed(step: Step, command: list[str], env: dict[str, str] | None, cwd: Path | str) -> tuple[bool, str]:
+    """[`run`], adding the time it took to the step's own."""
+    start = time.monotonic()
+    done = run(command, env, cwd)
+    step.ran.append(time.monotonic() - start)
+    return done
 
 
 def run_step(step: Step, binaries: list[TestBinary], pool: ThreadPoolExecutor | None,
@@ -832,10 +874,10 @@ def run_step(step: Step, binaries: list[TestBinary], pool: ThreadPoolExecutor | 
             jobs, step.ok, step.output = [], False, str(error)
         if jobs:
             if pool:
-                futures = [(label, pool.submit(run, command, env, cwd)) for label, command, cwd, env in jobs]
+                futures = [(label, pool.submit(timed, step, command, env, cwd)) for label, command, cwd, env in jobs]
                 results = [(label, *future.result()) for label, future in futures]
             else:
-                results = [(label, *run(command, env, cwd)) for label, command, cwd, env in jobs]
+                results = [(label, *timed(step, command, env, cwd)) for label, command, cwd, env in jobs]
             if step.tests != 'everything':
                 # A step whose filter matches nothing would pass on nothing.
                 results = [(label, ok and not NOTHING_RAN.search(output),
@@ -862,6 +904,13 @@ def self_test() -> list[str]:
     """What the gate promises about live PostgreSQL tests (chunk 5.8), checked
     before it runs: the problems found, if any."""
     problems = []
+    # Every group is a CI job's, so no step is left out of CI.
+    workflow = (ROOT / '.github/workflows/validation.yml').read_text()
+    unrun = [group for group in GROUPS if f'verify.py --group {group}\n' not in workflow
+             and not re.search(rf'^ +- group: {group}$', workflow, re.MULTILINE)
+             and f'verify.py --group {group} ' not in workflow]
+    if unrun:
+        problems.append(f'groups no job of validation.yml runs: {", ".join(unrun)}')
     with tempfile.TemporaryDirectory() as tmp:
         tests = Path(tmp) / 'crates/jadpo-x/tests'
         tests.mkdir(parents=True)
@@ -876,6 +925,10 @@ def self_test() -> list[str]:
         named = [name for name, _, _ in postgres_steps([], Path(tmp))]
         if len(named) != 2:
             problems.append(f'steps for a sample tree\'s live files with an empty table: {named}')
+    silent = [str(file.relative_to(ROOT)) for file in sorted(ROOT.glob('crates/*/tests/**/*.rs'))
+              if SILENT_SKIP.search(file.read_text())]
+    if silent:
+        problems.append(f'tests that skip without jadpo_test::live(), so no step runs them: {", ".join(silent)}')
     live = modules(live_test_files())
     if not live:
         problems.append('no test file calls jadpo_test::live()')
@@ -912,6 +965,9 @@ def self_test() -> list[str]:
         os.environ.pop('CI', None)
         if ci is not None:
             os.environ['CI'] = ci
+    shipped = [step.name for step in steps('full') if step.group == 'live' and not step.env]
+    if len(shipped) != 1:
+        problems.append(f'live steps in the profile `jadpo build` writes, which should be one: {shipped}')
     quick = next(step for step in steps('quick') if step.tests == 'everything')
     if quick.env.get('JADPO_REQUIRE_LIVE') or quick.env.get('JADPO_SKIP_POSTGRES') != '1':
         problems.append('the quick profile\'s compiler tests don\'t skip live tests')

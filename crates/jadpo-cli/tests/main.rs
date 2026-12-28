@@ -8,6 +8,25 @@ mod support;
 #[path = "../../jadpo-syntax/tests/support/examples.rs"]
 mod syntax_examples;
 
+// The border router of crates/jadpo-matter's tests, for `thread_fetch` and
+// for the fuzz target's seeds in `matter_fuzz`.
+#[expect(
+    dead_code,
+    reason = "crates/jadpo-matter's tests ask for the rest of what it does wrong"
+)]
+#[path = "../../jadpo-matter/tests/border_router/server.rs"]
+mod border_router_server;
+
+// OpenThread's simulated radio, for `matter_bluetooth` and `thread_radio`.
+#[cfg(all(unix, feature = "radio"))]
+#[allow(dead_code)]
+#[path = "../../jadpo-thread/tests/line.rs"]
+mod line;
+#[cfg(all(unix, feature = "radio"))]
+#[allow(dead_code)]
+#[path = "../../jadpo-thread/tests/simulated.rs"]
+mod simulated;
+
 mod accept_language;
 mod acceptances;
 mod across;
@@ -118,6 +137,7 @@ mod geo_layers;
 mod geo_queries;
 mod geography;
 mod github_sign_in;
+mod going_back;
 mod gotenberg;
 mod grant_calls;
 mod grant_owners;
@@ -147,8 +167,12 @@ mod manifest;
 mod manifest_protocol;
 mod marked_logs;
 mod matter;
+mod matter_bluetooth;
 mod matter_commands;
 mod matter_devices;
+mod matter_fuzz;
+mod matter_reports;
+mod matter_sharing;
 mod mcp_tools;
 mod migrate;
 mod mqtt;
@@ -177,6 +201,7 @@ mod package_upgrades;
 mod packages;
 mod passkey_tokens;
 mod passkeys;
+mod password_snapshots;
 mod path_coverage;
 mod path_ids;
 mod personal_data_export;
@@ -207,6 +232,7 @@ mod refits;
 mod registry_commands;
 mod related_records;
 mod released;
+mod released_data;
 mod removals;
 mod rename;
 mod replay;
@@ -260,6 +286,9 @@ mod tenant_moves;
 mod tenant_reach;
 #[path = "test.rs"]
 mod test_command;
+mod thread_dataset;
+mod thread_fetch;
+mod thread_radio;
 mod thresholds;
 mod tick_deletes;
 mod time_series;

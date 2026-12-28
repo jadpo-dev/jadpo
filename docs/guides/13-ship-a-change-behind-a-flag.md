@@ -1,12 +1,13 @@
 # Ship a change behind a flag
 <!-- topic: guide-ship-a-change-behind-a-flag -->
 
-A feature flag lets you merge and deploy a change switched off, then turn
-it on for some users or for everyone without another deploy. Jadpo knows
-every read of every flag, so a misspelt flag is a compile error, both sides
-of each flag must have a test, and removing a flag is one command. This
-guide puts a shop's new one-page checkout behind a flag, switches it on in
-a running app, and removes the flag.
+This guide puts a shop's new one-page checkout behind a feature flag,
+switches it on in a running app, and removes the flag.
+
+A flag lets you merge and deploy a change switched off, then turn it on for
+some users or for everyone without another deploy. Jadpo knows every read of
+every flag, so a misspelt flag is a compile error, both sides of each flag
+must have a test, and removing a flag is one command.
 
 You start from an app with a `GET /checkout` route that runs an action
 called `start_checkout`, which answers with how many pages the checkout
@@ -49,14 +50,7 @@ routes Checkout {
 
 Every flag is declared once, in `flags.jadpo` at the root of the project.
 `flags { }` and `Bool` are built into Jadpo, and the name `new_checkout` is
-yours. `default:` is what everyone gets until you change it. `owner:` and
-`expires:` make sure a flag doesn't stay for good: past that date
-`jadpo check` fails with an error naming the owner.
-
-A flag is meant to be short-lived. You deploy it switched off, turn it on, and
-remove it with its old code once the change has proved itself, so give yours an
-`expires:` a few weeks ahead. The date here is far off only so that this example
-never expires.
+yours.
 
 `flags.jadpo`:
 
@@ -71,16 +65,25 @@ flags {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `new_checkout: Bool {` | Names the flag. It is `true` or `false`. |
+| `default: false` | What everyone gets until you change it. |
+| `owner: "payments"` | Who looks after the flag. |
+| `expires: "2099-01-31"` | When the flag should be gone. Past that date `jadpo check` fails with an error naming the owner. |
+
+A flag is meant to be short-lived. You deploy it switched off, turn it on, and
+remove it with its old code once the change has proved itself, so give yours an
+`expires:` a few weeks ahead. The date here is far off only so that this example
+never expires.
+
 A flag that chooses between named options, such as two layouts, is an enum
 instead of a `Bool`.
 
 ## Read it
 
-An action reads the flag as `flags.new_checkout`. The value stays the same
-for the whole operation, so one request never sees it change halfway
-through. You don't pass the caller: Jadpo already knows who is asking. Reading
-a flag sends no query, because each server holds the values in memory and rereads
-them from your database at most every 5 seconds, as a request begins.
+An action reads the flag as `flags.new_checkout`. You don't pass the caller:
+Jadpo already knows who is asking.
 
 `CheckoutShown` is what the action answers with, a type of your own:
 
@@ -113,6 +116,14 @@ action start_checkout() -> CheckoutShown {
     }
 }
 ```
+
+When the flag is on, the action answers with one page and stops there. When it's
+off, it carries on to the old answer.
+
+The value stays the same for the whole operation, so one request never sees it
+change halfway through. Reading a flag sends no query, because each server holds
+the values in memory and rereads them from your database at most every 5 seconds,
+as a request begins.
 
 Actions and a route's `run:` arguments can read a flag. Functions and
 queries can't, so you pass them its value as a parameter.
@@ -326,8 +337,3 @@ project still checks. Review the diff and commit it as you would any change.
 [Flag rules: changing, listing, removing](../language/16-built-in-services.md#flag-rules-changing-listing-removing),
 [`jadpo flags`](../language/14-tooling.md#jadpo-flags) and
 [Test settings](../language/13-testing.md#test-settings).
-
-## Not built yet
-
-- Giving a named tenant a fixed value isn't built yet. Name the tenant's
-  users with `--users` for now.

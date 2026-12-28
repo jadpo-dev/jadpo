@@ -218,8 +218,8 @@ release added each, `| Release | Standard types it adds |`, which a compiler tes
 reads.
 
 `python3 tools/docs/language_docs.py --bundle <dir>` builds it; the gate builds
-it into `build/docs-bundle/`, and on `main` CI keeps that folder as the
-`docs-bundle` artifact. A release attaches the bundle to its GitHub
+it into `build/docs-bundle/`, and every push to `main` builds it again and
+keeps it as the `docs-bundle` artifact (`.github/workflows/docs-bundle.yml`). A release attaches the bundle to its GitHub
 Release.
 
 ## The reference's manifest
@@ -520,6 +520,43 @@ needs, or use a local clone with a file-reading coding agent.
   break the release pull request fails on its own. No page names the
   release line, so moving it breaks none ([docs/writing.md](writing.md),
   "The release line").
+- The rehearsal also holds the next version's `jadpo` to what is already
+  published (`tools/release/packages.py`, in CI only): each `package-*`
+  repository of `jadpo-dev` passes `jadpo package check`, and each package
+  installs from jadpo.dev. A problem is a warning on an ordinary pull
+  request, which shows the change that breaks a package, and fails the
+  release pull request. A fix that only the next version accepts can't
+  merge in the package's repository before the release, so push it to a
+  `next-jadpo` branch there, which is checked instead of the default one,
+  and publish it once the release is out.
+- An app's data moves to the next release with nothing for a person to
+  decide. `crates/jadpo-cli/tests/released_data.rs` holds every change to
+  databases earlier releases left: each folder
+  `crates/jadpo-cli/tests/fixtures/released-<version>/` is a small app and
+  a dump of its database, both written by that release. The current
+  `jadpo` checks the app, migrates the database, reads every record as the
+  release did, handles the event it stopped in the middle of, and writes
+  on. A release that changes what a database holds adds a folder, made
+  with the released binary, and none is edited: a change that needs one
+  edited breaks someone's app.
+- jadpo.dev has to be ready before a release goes out
+  (`tools/release/site_rehearsal.py`). When the release pull request is in
+  the merge queue, CI's `website` job has the website's
+  `release-rehearsal.yml` build the site from this release's docs, hold the
+  code and compiler output on its own pages to this release's `jadpo`, and
+  check that those pages have been read against the release. A maintainer
+  can release anyway by putting the label `website-can-wait` on the release
+  pull request; the problem is then a warning.
+- The registry behind jadpo.dev is a Jadpo app, `registry/` in
+  `jadpo-dev/jadpo-website`, and moves to each release
+  (`tools/release/registry.py`). When the release pull request is in the
+  merge queue, CI's `website` job builds this release's `jadpo` and has
+  the website's `registry-upgrade.yml` move the registry to it, test it and
+  build it, keeping nothing. When the registry needs a change to its code or a
+  person's acceptance, make it on that repository's `registry-next-jadpo`
+  branch. Once the release is out, the same workflow moves the registry on
+  staging, then in production, and puts back the version before if either
+  deploy fails.
 - A release carries the Matter trust store (area 11, "The trust store"),
   whose production half is read from the CSA's ledger by
   `python3 tools/release/matter_trust_store.py`, run and merged in a
@@ -532,7 +569,13 @@ needs, or use a local clone with a file-reading coding agent.
 - The release then gets the docs bundle as `docs-bundle.tar.gz`, and
   dist's workflow (`.github/workflows/release.yml`) builds the installers,
   attaches them, publishes the release, then the Homebrew formula and the
-  npm package. The site publishes `/v/X.Y.Z/`.
+  npm package.
+- jadpo.dev is built and deployed as soon as the release is published
+  (`.github/workflows/website.yml`), and the workflow fails if the site
+  doesn't offer the new version within ten minutes. The site then has the
+  release's own docs at `/v/X.Y/`. If it fails, fix the site and run the
+  workflow again for the tag. The same workflow moves the registry to the
+  release.
 - The VS Code extension (`editors/vscode`) is packaged at the release's
   version and attached to the release, then published to the VS Code
   Marketplace and Open VSX once the release is out
@@ -559,6 +602,10 @@ needs, or use a local clone with a file-reading coding agent.
     stores, which needs no token: the Marketplace publisher `jadpo` has a
     trusted publishing policy for `vscode-extension.yml`, and the Open VSX
     namespace `jadpo` a trusted publisher for it.
+  - The site's deploy needs a `WEBSITE_DEPLOY_TOKEN` secret: a
+    fine-grained token for `jadpo-dev/jadpo-website` alone, with Actions
+    read and write and nothing else, so it can start the site's build and
+    can't change its code.
   - The egress gateway's container image (`deploy/gateway/`), which a
     service run by Jadpo reaches its granted hosts through, is built for
     amd64 and arm64 and tested with the release's own `jadpo` on each

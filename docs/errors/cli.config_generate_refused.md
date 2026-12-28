@@ -8,7 +8,14 @@ Nobody needs to see a key, and losing or leaking one can't be undone. So
 `jadpo config generate` writes one only into a pipe, never to a terminal or
 inside a JSON document, where it would stay in scrollback or a coding agent's
 context. And `jadpo config set <field> --generate` won't replace a key already
-set: everything the old key sealed would be unreadable, for good.
+set: everything the old key sealed would be unreadable, for good. Nor will it
+replace a Thread network's dataset, which holds that network's key: the
+devices on the network would stay on it, out of the new one's reach.
+`jadpo thread dataset fetch` keeps to both: it writes a dataset over no other,
+and with `--stdout` only into a pipe. So does `jadpo matter fabric new`.
+`jadpo matter fabric rotate` does replace its setting, since every device
+answers the old one and the new, but not where the environment sets it and the
+new one would go unused.
 
 ## What it looks like
 
@@ -69,6 +76,26 @@ jadpo config set field_encryption_key --generate
 The app then reads both until nothing needs the old one
 ([Rotating the key](../language/15-personal-data.md#rotating-the-key)).
 
+**If you want a new Thread network** in place of the one a
+`Matter.ThreadDataset` setting holds, move its value somewhere safe, remove the
+line from `.env.local`, and run the command again:
+
+```sh
+jadpo config set home_thread_dataset --generate
+```
+
+Pair each device again to move it to the new network.
+
+**If you want the dataset a border router has now**, after its network's key or
+channel changed, do the same with the old value, then fetch it with a new
+one-time code:
+
+```sh
+jadpo thread dataset fetch home_thread_dataset
+```
+
+`.env.local` then holds the network's dataset as it is now.
+
 **If you want a key for somewhere else**, pipe it there:
 
 ```sh
@@ -82,3 +109,4 @@ holds it.
 
 - [Setting a value: `jadpo config set`](../language/10-configuration-and-time.md#setting-a-value-jadpo-config-set)
 - [What can't be undone](../language/15-personal-data.md#what-cant-be-undone)
+- [Thread networks](../language/11-integrations.md#thread-networks)
