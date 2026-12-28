@@ -15,7 +15,7 @@ const APP: (&str, &str) = (
 const FILES: [(&str, &str); 8] = [
     (
         "domains/orders/translations/en_gb.jadpo",
-        "translations {\n    place_order: {\n        stages: {\n            placed: \"We've got your order\"\n            ready: \"Ready to collect\"\n            collected: \"All done\"\n            cancelled: \"Cancelled\"\n        }\n    }\n}\n",
+        "translations {\n    place_order: {\n        stages: {\n            placed: \"We've got your order\"\n            ready: \"Ready to collect\"\n            collected: \"All done\"\n            cancelled: \"Cancelled\"\n        }\n    }\n    order_moved: \"This order has moved on.\"\n    order_not_found: \"We can't find that order.\"\n}\n",
     ),
     (
         "domains/orders/types/order_stage.jadpo",

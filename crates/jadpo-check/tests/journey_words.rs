@@ -51,6 +51,7 @@ const ENGLISH: &str = r#"translations {
             mended: "Ready to ride"
         }
     }
+    repair_not_found: "We can't find that repair."
 }
 "#;
 
@@ -63,6 +64,7 @@ const GERMAN: &str = r#"translations {
             mended: "Fertig"
         }
     }
+    repair_not_found: "Diese Reparatur gibt es nicht."
 }
 "#;
 
@@ -77,6 +79,8 @@ fn problems(english: &str, german: Option<&str>) -> Vec<String> {
     support::problems(Layout::Project, &files(english, german))
         .into_iter()
         .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
+        // Jadpo ships none of its own messages in German.
+        .filter(|problem| !problem.contains("translation.jadpo_missing"))
         .collect()
 }
 
@@ -165,7 +169,12 @@ fn a_wording_writes_only_what_the_route_returns() {
 #[test]
 fn a_title_is_a_string() {
     let found = with("mended: \"Ready to ride\"", "mended: 3");
-    assert!(found[0].contains("translation.wording_shape"), "{found:?}");
+    assert!(
+        found
+            .iter()
+            .any(|p| p.contains("translation.wording_shape")),
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -174,7 +183,10 @@ fn a_journey_with_a_mistake_says_nothing_of_its_words() {
     let broken = FILES[6].1.replace("Ending.goal", "3");
     files.retain(|(path, _)| *path != FILES[6].0);
     files.push((FILES[6].0, &broken));
-    let found = support::problems(Layout::Project, &files);
+    let found: Vec<String> = support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| !problem.contains("translation.jadpo_missing"))
+        .collect();
     assert!(found.iter().any(|p| p.contains("journey.")), "{found:?}");
     assert!(
         !found.iter().any(|p| p.contains("translation.")),
@@ -223,6 +235,14 @@ fn written(german: Option<&str>, changes: &[(&str, &str)]) -> String {
     jadpo_fmt::format_file(&out).expect("the file parses")
 }
 
+/// The journey's German words alone.
+fn german() -> String {
+    GERMAN.replace(
+        "    repair_not_found: \"Diese Reparatur gibt es nicht.\"\n",
+        "",
+    )
+}
+
 const BACK: [(&str, &str); 3] = [
     ("booked", "Wir reparieren es"),
     ("booked.say", "{bicycle} ist bei uns."),
@@ -232,8 +252,8 @@ const BACK: [(&str, &str); 3] = [
 #[test]
 fn what_comes_back_is_written_where_it_nests() {
     // No file, one with nothing of the journey's, and ones with some of it.
-    assert_eq!(written(None, &BACK), GERMAN);
-    assert_eq!(written(Some("translations {\n}\n"), &BACK), GERMAN);
+    assert_eq!(written(None, &BACK), german());
+    assert_eq!(written(Some("translations {\n}\n"), &BACK), german());
     assert_eq!(
         written(
             Some(
@@ -241,7 +261,7 @@ fn what_comes_back_is_written_where_it_nests() {
             ),
             &BACK
         ),
-        GERMAN
+        german()
     );
     assert_eq!(
         written(
@@ -250,7 +270,7 @@ fn what_comes_back_is_written_where_it_nests() {
             ),
             &BACK
         ),
-        GERMAN
+        german()
     );
     assert_eq!(written(Some(GERMAN), &BACK), GERMAN);
 }

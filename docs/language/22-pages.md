@@ -34,7 +34,7 @@ moves on.
 
 Here is a small store, where a customer orders something and collects it.
 `app.jadpo` puts the API under `/api`, which leaves the plain addresses for
-pages, and lists the languages its pages are read in:
+pages, and lists the languages they are read in, here one:
 
 ```jadpo check project=journey-store file=app.jadpo
 application {
@@ -47,7 +47,7 @@ application {
 
 locales {
     default: Locale.en_gb
-    supported: [Locale.en_gb, Locale.de_de]
+    supported: [Locale.en_gb]
 }
 ```
 
@@ -171,8 +171,8 @@ journey PlaceOrder {
 ```
 
 What the page says at each stage is in
-`domains/orders/translations/en_gb.jadpo` and `de_de.jadpo`
-([Words](#words)):
+`domains/orders/translations/en_gb.jadpo` ([Words](#words)), beside the
+wording of the failure its route can answer with:
 
 ```jadpo check project=journey-store file=domains/orders/translations/en_gb.jadpo
 translations {
@@ -189,24 +189,7 @@ translations {
             }
         }
     }
-}
-```
-
-```jadpo check project=journey-store file=domains/orders/translations/de_de.jadpo
-translations {
-    place_order: {
-        stages: {
-            placed: "Wir haben deine Bestellung" {
-                say: "Sie ist in wenigen Stunden fertig."
-            }
-            collected: "Alles erledigt" {
-                say: "Danke für deinen Besuch."
-            }
-            cancelled: "Storniert" {
-                say: "Du musst nichts weiter tun."
-            }
-        }
-    }
+    order_not_found: "We can't find that order."
 }
 ```
 

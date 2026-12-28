@@ -34,6 +34,7 @@ translations {
             cancelled: "Cancelled"
         }
     }
+    repair_not_found: "We can't find that repair."
 }
 ```
 
@@ -189,6 +190,7 @@ translations {
             cancelled: "Cancelled"
         }
     }
+    repair_not_found: "We can't find that repair."
 }
 ```
 
