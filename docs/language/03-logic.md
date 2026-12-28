@@ -24,10 +24,10 @@ You write behaviour in three kinds of callable:
 - A **query** reads stored data and never changes it
   ([Named queries](06-reads-and-writes.md#named-queries)).
 
-An action that writes nothing, emits no email and makes no changing call,
-itself or through any action it calls, is read-only; it may emit an event. You don't mark it:
-the compiler works it out from what the action does. A read-only action can
-answer a `GET`, as a query can
+An action is read-only when it writes nothing, sends no email and makes no
+changing call, itself or through any action it calls. It may still emit an
+event. You don't mark it: the compiler works it out from what the action
+does. A read-only action can answer a `GET`, as a query can
 ([A `GET` that runs an action](07-http.md#a-get-that-runs-an-action)).
 
 Here is a function. Save this as `main.jadpo` and run `jadpo test
@@ -54,6 +54,15 @@ test "six packs of four need 24" {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `/// Total for one order line before discounts.` | Describes the function, for people and for generated documentation. |
+| `function stock_needed(per_pack: Stock, packs: Quantity) -> Stock {` | Names the function and its two parameters, each with a type. The type after `->` is what it returns. |
+| `var total: Stock = Stock(per_pack * packs)` | Works out the total and makes it a `Stock`, since multiplying gives a plain `Int`. |
+| `return total` | Gives the result to the caller. |
+| `test "six packs of four need 24" {` | Starts a test, which `jadpo test` runs. |
+| `assert stock_needed(4, 6) == 24` | Calls the function and checks its result. |
+
 `Int` is built in. `Stock`, `Quantity` and `stock_needed` are defined here.
 
 And an action, which loads a todo, changes it and returns a view of it:
@@ -69,6 +78,14 @@ action complete_todo(todo_id: Todo.id) fails TodoNotFound -> TodoView {
     return TodoView(done)
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `action complete_todo(todo_id: Todo.id) fails TodoNotFound -> TodoView {` | Takes a todo's `id`, and returns a view of the todo or fails. |
+| `var todo: Todo = attempt Todo.get(todo_id)` | Reads the todo. When there is none, `attempt` ends the action with `TodoNotFound`. |
+| `var done: Todo = Todo.update(todo) {` | Changes the stored todo, and gives back the changed one. |
+| `status: TodoStatus.done` | Is the one field that changes. |
+| `return TodoView(done)` | Returns what the caller may see of it. |
 
 Each kind may call only some of the others:
 
@@ -189,6 +206,9 @@ function batch_for(needed: Stock) -> Stock {
 }
 ```
 
+`constant bulk_from: Stock = 5000` names a fixed value, with its type.
+`batch_for` then reads both constants by name, as it would a variable.
+
 - **Form.** `constant name: Type = value`. The name is lower_snake_case,
   like any value. There is no mutable form: `constant mut` is
   `syntax.expected_name`, whose edit removes `mut`.
@@ -258,6 +278,9 @@ function charged(batch: Stock) -> BatchCharged {
     return BatchCharged(batch in batch_sizes)
 }
 ```
+
+`large_batch` is worked out from `small_batch`, and `batch_sizes` is a list of
+the two. `batch in batch_sizes` is true when the list holds that size.
 
 Each of these mistakes is one error, with its edit:
 
@@ -406,6 +429,10 @@ function holdback(per_pack: Stock) -> Stock {
     return stocking.holdback_of(per_pack)
 }
 ```
+
+`library stocking` groups a constant and a function. Outside it, code reads
+`stocking.holdback_rate` with no brackets, and calls
+`stocking.holdback_of(per_pack)` with them.
 
 A library's own functions and constants read its constants by name alone,
 as they call its functions. That holds in a library package too, an object
@@ -620,6 +647,14 @@ function vat_rate_on(day: VatDate) -> VatRate {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `constant uk_bands: VatBands = [` | Holds the rates, oldest first, each with the date it starts. |
+| `var mut found: VatRate = 0.0000` | Starts at zero, the answer for a day before the first rate. `mut` lets the loop change it. |
+| `for band in uk_bands {` | Goes through the rates in order. |
+| `if (band.valid_from <= day) {` | Picks out each rate that had started by that day. |
+| `found = band.band_rate` | Keeps it, so the last one kept is the rate for the day. |
+
 - A change of rate is an edit to the list, reviewed as a diff. Test it
   with the test clock on each side of the date ([Testing](13-testing.md)).
 - Make it an entity only when someone who isn't a developer must change it
@@ -730,6 +765,11 @@ action check_due(due_at: DueAt, latest_due_at: DueAt) fails DueDateInPast, DueDa
     }
 }
 ```
+
+A date that has passed ends the action with `DueDateInPast`. The `else if`
+is tried only when the first condition is false, and a date past the latest
+allowed ends it with `DueDateTooFar`. Any other date passes both, and the
+action finishes.
 
 The condition must be a `Bool`, or a type built on `Bool`. Nothing else
 counts as true or false. A condition is always in brackets, and `else if`
@@ -871,6 +911,16 @@ action follow_up(todo: Todo) -> Unit {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `return match outcome {` | Uses the `match` as a value: `receipt` returns what the arm that fits gives. |
+| `PaymentOutcome.pending -> none` | Gives `none` for a payment still pending. |
+| `PaymentOutcome.paid(paid) -> paid.receipt_id` | Names a paid variant's fields `paid`, and gives its receipt. |
+| `some(subtitle) -> subtitle` | Gives the subtitle, when the listing has one. |
+| `none -> listing.name` | Gives the name when it doesn't. |
+| `match todo.status {` | Uses the `match` as a statement, for what its arms do. |
+| `TodoStatus.done -> {}` | Does nothing for a todo that's done. The arm is still needed. |
+
 A `match` on a call that can fail names its success value and each
 failure ([Handling a failure in `match`](04-failures.md#handling-a-failure-in-match)):
 
@@ -912,6 +962,9 @@ function lookup_or_default(key: LookupCode) fails LookupRejected -> LookupResult
 }
 ```
 
+The first arm gives the result when the call worked, the second recovers with
+a value, and the third turns one failure into another.
+
 | Pattern | Matches |
 |---|---|
 | `Enum.variant` | a plain variant, or a variant whose fields this arm doesn't read |
@@ -952,6 +1005,9 @@ return attempt todo_by_id(todo_id)
 attempt Todo.get(todo_id)
 ```
 
+The first keeps the todo in a variable, the second returns the result, and
+the third only checks that the todo is there.
+
 It can't stand inside an expression, so this is refused:
 
 ```jadpo fragment
@@ -991,6 +1047,10 @@ function stock_total(lines: List<OrderLine>) -> Stock {
     return total
 }
 ```
+
+`var mut total: Stock = 0` starts the total, and `mut` lets the loop change
+it. `for line in lines` runs the body once for each line, and
+`total = Stock(total + line.needed)` adds that line's stock.
 
 `for` is the only loop. There is no `while`, `break` or `continue`, and
 `return` is allowed inside the body.
@@ -1072,6 +1132,10 @@ var open: List<Todo> = list.filter(todos, todo -> todo.status == TodoStatus.open
 var titles: List<TodoTitle> = list.map(todos, todo -> todo.title)
 ```
 
+`todo -> todo.status == TodoStatus.open` is true for an open todo, so
+`list.filter` keeps those. `todo -> todo.title` gives a todo's title, so
+`list.map` makes a list of the titles.
+
 An inline function:
 
 - is one expression;
@@ -1121,6 +1185,9 @@ function sold(morning: List<Stock>, evening: List<Stock>) -> List<Sold> {
 }
 ```
 
+`in_stock` keeps the entries whose `count` is over zero. `sold` takes one item
+from each list at a time, `before` and `after`, and gives the difference.
+
 An inline function with a different number of parameters from what its
 operation gives is `type.inline_function_parameters`. One with two
 parameters anywhere else is `type.inline_function_placement`, as one with
@@ -1153,7 +1220,7 @@ The batch helpers take inline functions written with `->` too: `each:` and
 `json.write` and `batches.each`
 ([Batches](12-jobs-and-events.md#batches)).
 They run later, in the background, after the action that started them
-commits, so they differ from the collection operations in two ways:
+commits.
 
 ```jadpo fragment
 csv.read(
@@ -1163,6 +1230,16 @@ csv.read(
     finished: summary -> import_finished(summary, import: import.id)
 )
 ```
+
+| Line | What it does |
+|---|---|
+| `import.sheet,` | Is the file to read. |
+| `as: ProductRow,` | Is the type each row is read as. |
+| `each: row -> save_product(row, account: import.account_id),` | Runs for each row, saving a product. |
+| `finished: summary -> import_finished(summary, import: import.id)` | Runs once, when every row has been read. |
+
+Because they run later, they differ from the collection operations in two
+ways:
 
 - Where there is nothing to write to (`each:` when reading,
   `batches.each`'s `each:`, and every `finished:`), the body is one call to
@@ -1212,6 +1289,10 @@ function reply_count(comment: Comment) -> ReplyTotal {
 }
 ```
 
+`for reply in comment.replies` goes through the comment's own replies.
+`count + 1 + reply_count(reply)` adds that reply and all the replies under
+it, which `reply_count` finds by calling itself.
+
 Only functions may recurse. An action or query in a cycle of calls is an
 error (`effect.recursive_action`).
 
@@ -1224,12 +1305,13 @@ same in the interpreter and in a compiled build, on every target:
   body through the functions it calls.
 
 Past either, the call or operation that would go deeper is the
-`recursion_limit` fault, at its place in the code. That holds in
-`jadpo test` and `jadpo dev` as in a deployable, a compiled build of your
-app, and on Cloudflare's own network, where the deepest walks answered and
-the next level faulted, the Worker serving on (measured once, from one location (London, LHR), on 2026-11-04). So `reply_count` above walks a thread a thousand replies deep, and
-the same walk written as `list.map(comment.replies, reply -> ...)` four
-hundred.
+`recursion_limit` fault, at its place in the code. That holds in `jadpo test`
+and `jadpo dev` as in a deployable, a compiled build of your app, and on
+Cloudflare's own network. There, the deepest walks answered, the next level
+faulted, and the Worker went on serving (measured once, from one location
+(London, LHR), on 2026-11-04). So `reply_count` above walks a thread a
+thousand replies deep, and the same walk written as `list.map(comment.replies,
+reply -> ...)` four hundred.
 
 Inline functions have the lower limit because compiled code runs each one
 inside its operation, several of the runtime's frames deep. On Workers
@@ -1291,6 +1373,10 @@ function party_label(party: PartyId) -> PartyTitle {
     }
 }
 ```
+
+Each variant carries one kind of `id`. A caller says which it has, and the
+`match` gives each kind an arm, where the `id` has its own type:
+`customer.id` is a `Customer.id`.
 
 `function first<T>(items: List<T>) -> T` and `Customer.id | Supplier.id`
 are not Jadpo: your own code has no generics or unions.
@@ -1371,19 +1457,19 @@ compiler's actual output.
 - [`syntax.colon_required`](../errors/syntax.colon_required.md)
 - [`syntax.condition_brackets`](../errors/syntax.condition_brackets.md)
 - [`syntax.expected_expression`](../errors/syntax.expected_expression.md)
+
 ### Habits from other languages
 
-People and agents write constructs from other languages out of habit. Each has an error of its own that names
-the habit and the Jadpo form, with an edit, and parsing carries on as if
-the Jadpo form had been written. A syntax error never brings a second on
-its line: anything else the line holds is reported once the first is
-fixed, so `pub fn total(): Stock {` shows `pub`, then `fn`, then `:`.
+People and agents write constructs from other languages out of habit. Each has
+an error of its own that names the habit and the Jadpo form, with an edit, and
+parsing carries on as if the Jadpo form had been written. A syntax error never
+brings a second on its line: anything else the line holds is reported once the
+first is fixed, so `pub fn total(): Stock {` shows `pub`, then `fn`, then `:`.
 When the Jadpo form only renames or drops words (`let` for `var`, `&&` for
-`and`, a `;` at the end of a line), the tree is the one the Jadpo form
-gives and the rest of the project is checked too, leaving out only
-problems on the habit's line. The catalogue is `jadpo_syntax::habits`,
-and a corpus of broken files checks one error a line
-(`crates/jadpo-syntax/tests/broken/`).
+`and`, a `;` at the end of a line), the tree is the one the Jadpo form gives
+and the rest of the project is checked too, leaving out only problems on the
+habit's line. The catalogue is `jadpo_syntax::habits`, and a corpus of broken
+files checks one error a line (`crates/jadpo-syntax/tests/broken/`).
 
 - [`syntax.variable_keyword`](../errors/syntax.variable_keyword.md)
 - [`syntax.function_keyword`](../errors/syntax.function_keyword.md)

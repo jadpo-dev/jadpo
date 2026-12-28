@@ -28,7 +28,7 @@ types the language's own features need.
 ### Representation types
 
 The representation types say how a value is held: as a number, as text, as
-bytes. They are the raw material you build your own types from. Here is one
+bytes. You build your own types from them. Here is one
 in use. Save this as `main.jadpo` and run `jadpo test main.jadpo`:
 
 ```jadpo check project=built-in-types
@@ -42,8 +42,11 @@ test "a title is text up to its limit" {
 }
 ```
 
-`Text` is built in, and `TodoTitle` is a type of your own, defined here. The
-six representation types are:
+`type TodoTitle = Text` declares a type of your own, built on the built-in
+`Text`, and `max_length: 200` is the rule its values follow. The test makes
+one, and the text is checked against the rule as the file is compiled.
+
+The six representation types are:
 
 | Type | What it holds |
 |---|---|
@@ -67,11 +70,10 @@ so a JavaScript client, which reads every JSON number as a double, reads it
 exactly. A `Decimal` is always a string, `"12.50"`, since a double can't
 hold one exactly.
 
-Jadpo writes an `Int` exactly however large it is, so a bare `Int` that
-goes past 2^53 - 1 reaches a client whole and a JavaScript client rounds
-it. A field that can hold numbers that large declares its range, and is
-then a string. OpenAPI gives an `Int` that is a number as `integer`, with
-`format: int64` when a side has no bound.
+Jadpo writes an `Int` exactly however large it is, but a JavaScript client
+rounds a bare `Int` past 2^53 - 1. So give a field that can hold numbers that
+large a declared range, which makes it a string. OpenAPI gives an `Int` that
+is a number as `integer`, with `format: int64` when a side has no bound.
 
 An `Int` is read in the form Jadpo writes it. In a request's body and in
 `json.read`'s text, an `Int` is accepted only as a JSON number, and one of
@@ -128,6 +130,17 @@ test "an Int is read in the form Jadpo writes it" {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `max: 500` | Keeps `CakeCount` well inside what JavaScript holds, so it is a JSON number. |
+| `max: 9000000000000000000` | Takes `TakingsPence` past it, so it is a JSON string. |
+| `return attempt json.read(sent, as: TillLine) {` | Reads the text as a `TillLine`, checking every field. |
+| `malformed: NotALine` | Is the failure when the text isn't JSON. |
+| `mismatch: NotALine` | Is the failure when a field has the wrong type or breaks a rule. |
+
+The test's last two lines each send one field in the other form, and both are
+refused.
+
 Text that arrives from outside, such as a request body, is put into Unicode's
 NFC form as it is read, before its rules are checked. NFC writes each
 character one way, so the same text always compares equal.
@@ -150,23 +163,21 @@ type PartnerRef = Uuid {
 
 The standard types are one shared definition each of the things most apps
 need: a postal address, an amount of money, a length, a point on the earth.
-Without them, every app and every package would invent its own. Each has one
-way to build it that checks its rules, one JSON shape and one storage shape.
-Its fields are named, never positional:
-`Point { latitude: ... longitude: ... }`.
+Each has one way to build it that checks its rules, one JSON shape and one
+storage shape. Its fields are named, never positional: `Point { latitude: ...
+longitude: ... }`.
 
 Their names are global, like `Int`, so you never import one. Their
 operations are grouped under a prefix such as `money.`, `units.` or
 `temporal.`. [Standard types](https://jadpo.dev/docs/types) lists every one, from
 A to Z and by group, each with its own page.
 
-The money types have a few rules of their own, because money is where
-mistakes cost most. `Money` holds a whole number of a currency's minor units,
-such as pence or cents, and its `Currency`. It never holds a decimal number of
-pounds. A type built on `Money` takes `currency:`, `rounding:`, and `min:` and
-`max:` in minor units. The `money.` operations (`money.from_minor`,
-`money.minor`, `money.sum`, `money.allocate`) build amounts and work them out.
-A named type for an amount in pounds:
+The money types have a few rules of their own. `Money` holds a whole number of
+a currency's minor units, such as pence or cents, and its `Currency`. It never
+holds a decimal number of pounds. A type built on `Money` takes `currency:`,
+`rounding:`, and `min:` and `max:` in minor units. The `money.` operations
+(`money.from_minor`, `money.minor`, `money.sum`, `money.allocate`) build
+amounts and work them out. A named type for an amount in pounds:
 
 ```jadpo check project=money-type
 type Sterling = Money {
@@ -175,6 +186,11 @@ type Sterling = Money {
     rounding: Rounding.half_even
 }
 ```
+
+- `currency: Currency.gbp` fixes the currency.
+- `min: 0` refuses a negative amount.
+- `rounding: Rounding.half_even` says how a part of a penny is rounded: to the
+  nearest penny, and a half to the even one.
 
 An amount in another currency doesn't compile where a `Sterling` is wanted.
 Use `Int` for counts and sizes, and `Money` for amounts of money.
@@ -212,13 +228,13 @@ as a standard type is `type.standard_clash`. Both are explained under
 
 ### What the standard types do
 
-Standard types come with their own arithmetic, units and rules, so you
-write a sum as you would on paper and it is checked as strictly as a call.
+You write a sum of standard types as you would on paper, and it is checked as
+strictly as a call.
 Which operators work on which types is set by the
 [standard operator table](19-standard-library.md#the-standard-operator-table).
 
-A sum of lengths can mix units, and the result is a `Length`. Inches are
-written `inch`, because `m` means minutes:
+A sum of lengths can mix units, and the result is a `Length`. Metres are
+written `metre`, since `m` means minutes:
 
 ```jadpo check project=std-length
 type Shelf = Length {}
@@ -234,6 +250,9 @@ test "units mix within a kind" {
     assert fifth_of(Shelf(1metre)) == Shelf((1metre + 2.3inch + 3cm) * 20%)
 }
 ```
+
+`* 20%` takes a fifth of the sum, and `Shelf(...)` makes the result a `Shelf`
+again.
 
 Mix up a unit and the compiler says so. Here `1m` is one minute, a
 `Duration`, which can't be added to a `Length`:
@@ -261,12 +280,11 @@ error: A duration and a quantity can't be added: a `Duration` and a `Length` are
 check failed: 1 error, 1 file
 ```
 
-Money is a whole number of minor units in one currency, so the operator
-table allows less on it. A percentage scales it: `price * 120%` adds 20% VAT.
-To share an amount out, use `money.split`, which loses no penny: £10.00 three
-ways is £3.34, £3.33 and £3.33. Dividing, as in `price / 3`, is refused with
-`type.money_split`, which suggests `money.split`
-([Money operations](19-standard-library.md#money-operations)):
+The operator table allows less on money. A percentage scales it: `price *
+120%` adds 20% VAT. To share an amount out, use `money.split`, which loses no
+penny: £10.00 three ways is £3.34, £3.33 and £3.33. Dividing, as in `price /
+3`, is refused with `type.money_split`, which suggests `money.split` ([Money
+operations](19-standard-library.md#money-operations)):
 
 ```jadpo check project=std-money
 type CakePrice = Money {
@@ -298,6 +316,9 @@ test "VAT and sharing lose nothing" {
     ]
 }
 ```
+
+`price * 120%` is the price and 20% of it. `money.split(total, 3)` gives a list
+of three amounts, and `list.map` makes each one a `Payment`.
 
 `price + 20%` could mean two things, so it is refused. Write `price * 120%`
 instead:
@@ -396,6 +417,10 @@ test "calendar and clock arithmetic" {
 }
 ```
 
+`day + CalendarPeriod { ... }` moves the date on by the years, months and days
+given, here one month. `end - start` is the time between the two moments, and
+`150m` in the test is 150 minutes.
+
 ### Other built-in types
 
 These types belong to features of the language. Each row links the page
@@ -453,6 +478,11 @@ type ProductName = Text {
 type OrderId = Uuid {}
 ```
 
+- `Stock` is a whole number that is never below 0.
+- `Quantity` is one from 1 to 1000.
+- `ProductName` is text of 1 to 120 characters.
+- `OrderId` is a `Uuid`.
+
 `OrderId` has no rules, but it is still its own type: an `OrderId` can't be
 passed where another UUID-based type is expected. Every `type` declaration
 creates a new type. There are no aliases, names that are just another way of
@@ -477,6 +507,10 @@ function catalogue_name(name: ShortProductName) -> ProductName {
     return name
 }
 ```
+
+`ShortProductName` keeps `min_length: 1` and tightens the maximum to 40.
+`catalogue_name` returns one as a `ProductName` with no construction, since
+every short name follows the longer type's rules.
 
 ### Constraints
 
@@ -590,6 +624,9 @@ function free() -> ItemPrice {
 }
 ```
 
+`return 1` gives a `Quantity` and `return 0.00` an `ItemPrice`. A literal
+takes the type its place expects, so you needn't write `Quantity(1)`.
+
 When the value is a literal, the compiler checks it while compiling:
 `Quantity(0)` is a compile error,
 [`type.invalid_literal`](../errors/type.invalid_literal.md). When the value is
@@ -673,6 +710,10 @@ function from_count(n: Count) fails OrderEmpty, OrderTooLarge -> CakeCount {
 }
 ```
 
+In `doubled`, `count` is at least 1, so `count * 2` can break only `max`, and
+`max: OrderTooLarge` is the one arm. In `from_count`, `n` can be any number.
+`max:` maps one rule, and `invalid: OrderEmpty` covers the other, `min`.
+
 - **The keys are rules.** Each key names a rule of the type, or of a type it
   builds on, that neither the declared ranges nor a condition proves holds: `min`, `max`,
   `min_length`, `max_length`, `pattern`, `format`, `version`, a `Money`
@@ -734,6 +775,10 @@ function work_address(address: Email) fails NotWork -> WorkEmail {
 }
 ```
 
+`work_email` starts from any text, so it needs an arm for the address check,
+`format:`, and one for the type's own `pattern:`. `work_address` starts from
+an `Email`, which is already an address, so only `pattern:` can break.
+
 ### Conditions as proof
 
 An `if` condition counts as proof. After a check that leaves the function
@@ -781,6 +826,10 @@ function inside_range(n: Count) fails OrderTooLarge -> CakeCount {
     reject OrderTooLarge
 }
 ```
+
+`doubled_checked` leaves when `count * 2` is over 12, so what follows is at
+most 12. `from_count` leaves when `n` is too small and when it is too large.
+`inside_range` builds the value inside the `if`, where both comparisons hold.
 
 What counts as proof, exactly:
 
@@ -962,6 +1011,10 @@ function edited(before: CustomerNote, after: CustomerNote) -> NoteWasEdited {
 }
 ```
 
+`edited` takes two `CustomerNote`s and returns a `NoteWasEdited`, so its
+signature says what each value means. `before != after` gives a plain `Bool`,
+which `NoteWasEdited(...)` turns into the named type.
+
 `Email`, `Url`, `IpAddress`, objects, enums, field types and `Unit` are
 allowed. Inside a body, local variables can still hold built-in types.
 
@@ -1099,6 +1152,9 @@ function view(name: ProductName, stock: Stock) -> ProductView {
 }
 ```
 
+`name: name` gives the field `name` the value of the parameter `name`.
+`stock: StockTag { ... }` builds the nested object in place.
+
 Every declared field must be given, and unknown fields are errors. Fields can
 hold other objects and lists, nested as deeply as needed.
 
@@ -1137,6 +1193,12 @@ function make_badge(profile: Profile) fails BadgeNameTooLong -> Badge {
     }
 }
 ```
+
+- `max_length: 12` is a rule on this one field, so its type, `Badge.name`,
+  allows less than the profile's name does.
+- `attempt Badge.name(profile.display_name)` builds the field's value, and
+  `max_length: BadgeNameTooLong` is the failure when the name is too long.
+- `name: name` then fits, because the value is already a `Badge.name`.
 
 ### Names from reserved words
 
@@ -1429,6 +1491,10 @@ function supplier_contact(supplier: Supplier) -> Email {
 }
 ```
 
+`customer_contact` passes a `Customer.email` and `supplier_contact` a
+`Supplier.email`. `contact_address` takes both, because each can be used as an
+`Email`.
+
 Field types are how identifiers stay apart: `Customer.id` and `Supplier.id`
 are both UUIDs, and passing one where the other is expected is
 `type.sibling_mismatch`. To move a value into a field type on purpose, use the
@@ -1452,6 +1518,8 @@ type Badge = Object {
     }
 }
 ```
+
+A `Badge.label` follows `ProductName`'s rules and is at most 12 characters.
 
 Reading through a nested object gives the inner object's field type:
 `customer.billing_address.postal_code` has type `Address.postal_code`, whether
@@ -1514,6 +1582,14 @@ test "a booking that ends before it starts is refused" {
     assert book_checked("2026-03-02T10:00:00Z", "2026-03-02T09:00:00Z") fails BookingBackwards
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `rule ends_after_start: ends > starts` | Names the rule, and says what has to be true of the fields. |
+| `var booking: Booking = attempt Booking {` | Builds a booking. `attempt` is there because nothing says which moment is later. |
+| `ends_after_start: BookingBackwards` | Is the failure when the rule breaks, keyed by the rule's name. |
+| `if (ends <= starts) {` | Checks the same thing first, so the booking after it can't break the rule and takes no `attempt`. |
+| `assert book_checked("2026-03-02T10:00:00Z", "2026-03-02T09:00:00Z") fails BookingBackwards` | Checks that a booking that ends before it starts is refused. |
 
 - **Written in the type's block.** `rule name: condition`, one per line,
   usually after the fields. A rule's name is lower_snake_case and its own:
@@ -1633,6 +1709,11 @@ function party(adults: GuestCount, children: ChildCount) -> Party {
     }
 }
 ```
+
+`children` is optional, so `children_with_adults` reads it with `match`:
+`some(count)` compares the number, and `none -> true` lets a search without
+children pass. In `Party`, `not_crowded` always holds, because the types allow
+at most 6 children and at least 1 adult.
 
 A construction whose every rule is proved can't fail, so it takes no
 `attempt`, and the error points at the condition that proves it, as it
@@ -1787,6 +1868,15 @@ type TodoReminder = Object {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `pick: [Todo.id, Todo.title, Todo.status, Todo.due_at]` | Gives `TodoView` these four fields of `Todo`. |
+| `include: [Todo]` | Gives `TodoDetail` every field of `Todo`. |
+| `omit: [Todo.deleted_at]` | Takes one of them out again. |
+| `owner_email: User.email` | Adds a field, with the type of the user's `email`. |
+| `optional: all` | Lets a `PatchTodo` leave out any of its fields. |
+| `lines: List<OrderLineView>` | Replaces the `lines` that `include: [Order]` brought in. |
+
 Rules:
 
 - **Top to bottom.** The same kind of line may appear more than once, and the
@@ -1864,6 +1954,9 @@ function headline(listing: Listing) -> ProductName {
 }
 ```
 
+`subtitle: ProductName?` may hold a name or `none`. `headline` handles both:
+`some(subtitle)` gives the subtitle, and `none` falls back to the name.
+
 A field that may be `none` must still be given: a `Listing` must say
 `subtitle: none` explicitly. Being allowed to leave a field out is a separate
 idea, and only an `Input` has it:
@@ -1923,6 +2016,9 @@ function reopen() -> TicketStatus {
 }
 ```
 
+The three lines inside `Enum { }` are the variants. `TicketStatus.open` is a
+value of the enum, written with the enum's name.
+
 A variant can carry its own fields, which makes an enum a tagged union: each
 value is exactly one variant and has only that variant's fields.
 
@@ -1965,6 +2061,12 @@ function label(outcome: PaymentOutcome) -> OutcomeLabel {
     }
 }
 ```
+
+- `paid: { ... }` is a variant with two fields, and `pending` one with none.
+- `PaymentOutcome.declined { reason: reason }` builds a declined payment, with
+  its field.
+- `label` gives each variant an arm. It doesn't read their fields, so no arm
+  names them.
 
 The only way to read a variant's fields is to `match` on it. Payload fields
 have field types too, written `PaymentOutcome.declined.reason`.
@@ -2011,6 +2113,9 @@ type Basket = Output {
     }
 }
 ```
+
+A `Basket` has any number of lines, each a `BasketLine`. `max_length: 10`
+allows at most 10 tags.
 
 A collection keeps its element type: a `List<Customer.email>` is not a
 `List<Email>`. Nothing converts one collection into another:
@@ -2120,6 +2225,15 @@ function signed_in(guests: Guests) -> GuestBook {
     return GuestBook(guests)  // at least one name, each kept once
 }
 ```
+
+- `guest_list` takes a list of any length, so both rules can break and each has
+  an arm.
+- `seated` checks the length with `list.count` first, so `Guests(invited)` can't
+  fail.
+- `signed_in` makes a set from a list that has at least one name, so
+  `min_length: 1` always holds.
+
+What each kind of construction allows:
 
 - **The items already are the item type.** Building the collection never
   converts its items: a `Text` becomes a `GuestName` where it is built,
@@ -2272,6 +2386,13 @@ test "each region's delivery surcharge" {
     assert delivery.surcharges == [Region.overseas: 40%, Region.islands: 15%, Region.mainland: 0%]  // in any order
 }
 ```
+
+- `Map<Region, DeliverySurcharge>` maps each region to its surcharge.
+- `Region.mainland: 0%` is one entry, its key and its value.
+- `map.get(surcharges, region)` looks a region up. A map may not hold the key,
+  so the `match` handles `some(surcharge)` and `none`.
+
+The rules of a map literal:
 
 - **Where a map is expected.** A map literal takes the map type its place
   expects, as a list literal takes a list's: a `var`'s or constant's
