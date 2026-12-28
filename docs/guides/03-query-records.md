@@ -1,11 +1,12 @@
 # Query records
 <!-- topic: guide-query-records -->
 
-Every read of stored records is a named query: one file that says which
-entity it reads, which records it keeps, in what order and how many. You
-call it by name, from a route or an action, and Jadpo writes the SQL.
-This guide reads books: one by its id, and a list a page at a time that
-a caller can narrow.
+This guide reads stored books in two ways: one by its id, and a list, a
+page at a time, that a caller can narrow.
+
+Every read is a named query: one file that says which entity it reads,
+which records it keeps, in what order and how many. You call it by name,
+from a route or an action, and Jadpo writes the SQL.
 
 You start from an app with a stored record to read, a `Book` entity that anyone
 may read, and a `BookView`, the part of a book the API sends. Both are shown
@@ -76,13 +77,16 @@ query book_by_id(book_id: Book.id) fails BookNotFound -> BookView {
 }
 ```
 
-- `from:` names the entity.
-- `where:` keeps the records that match. Fields are named with their
-  entity, as `Book.id`.
-- The result type says how many records come back. A plain `BookView`
-  is exactly one, so the query needs `missing:`, the failure it gives
-  when nothing matches. A route answers `BookNotFound` with `404`.
-- The query reads only the fields `BookView` needs.
+| Line | What it does |
+|---|---|
+| `query book_by_id(book_id: Book.id) fails BookNotFound -> BookView {` | Takes a book's id, and gives back one `BookView` or fails with `BookNotFound`. |
+| `from: Book` | The entity to read. |
+| `where: Book.id == book_id` | Keeps the records that match. Fields are named with their entity, as `Book.id`. |
+| `missing: BookNotFound` | The failure to give when nothing matches. A route answers it with `404`. |
+
+The result type says how many records come back. A plain `BookView` is
+exactly one, which is why the query needs `missing:`. The query reads only
+the fields `BookView` needs.
 
 ## Read a list, a page at a time
 
@@ -111,7 +115,7 @@ type BookFilter = Input {
 }
 ```
 
-`PageSize` is a standard type for how many records a page holds, from 1
+`optional: true` lets the caller leave a value out. `PageSize` is a standard type for how many records a page holds, from 1
 to 100, and `PageCursor` the opaque cursor a page hands back for the
 next one.
 
@@ -134,15 +138,17 @@ query list_books(filter: BookFilter) -> Page<BookView> {
 }
 ```
 
-- `where_present:` applies its condition only when the value on the
-  right is there: leave out `author` and every author comes back.
-- `order:` is required for a list, so the same request always gives the
-  same order.
-- `Page<BookView>` comes back as one page and a cursor for the next.
-  For a fixed number of records with no cursor, give
-  `List<BookView>` and `limit:` instead of `page:`. For every record
-  that matches at once, up to 10,000, give `List<BookView>` and
-  `limit: every`.
+| Line | What it does |
+|---|---|
+| `query list_books(filter: BookFilter) -> Page<BookView> {` | Takes the filter, and gives back one page of books and a cursor for the next. |
+| `where_present: Book.author == filter.author` | Keeps only that author's books, when the caller sent one. Leave out `author` and every author comes back. |
+| `order: [Book.added_at desc]` | Puts the newest first. A list must have an order, so the same request always gives the same one. |
+| `size: filter.page_size` | How many books a page holds. |
+| `after: filter.after` | Where the page starts: the cursor from the page before, or the beginning. |
+
+For a fixed number of records with no cursor, give `List<BookView>` and
+`limit:` instead of `page:`. For every record that matches at once, up to
+10,000, give `List<BookView>` and `limit: every`.
 
 `jadpo sql` shows the statement it sends. A missing filter and the
 first page's missing cursor are written `IS NULL OR`, so the query

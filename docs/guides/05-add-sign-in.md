@@ -1,11 +1,12 @@
 # Add sign-in
 <!-- topic: guide-add-sign-in -->
 
-Jadpo writes the sign-in routes for you: you say which ways in your app
-accepts, which stored record is a person, and what happens the first
-time someone new signs in. This guide lets people sign in to a book club
-with an emailed link, or with their Google account, and gives every
-route a signed-in caller.
+By the end of this guide people can sign in to a book club with an emailed
+link or their Google account, and every route has a signed-in caller.
+
+Jadpo writes the sign-in routes for you. You say which ways in your app
+accepts, which stored record is a person, and what happens the first time
+someone new signs in.
 
 You start from an app with one domain, `club`, and nothing stored yet.
 
@@ -31,8 +32,9 @@ entity Member {
 }
 ```
 
-`Access.system` means only Jadpo itself may create a member, on a first
-sign-in, and `read: [id]` means each member may read only their own
+`unique: true` means no two members have the same address.
+`create: [Access.system]` means only Jadpo itself may create a member, on a
+first sign-in, and `read: [id]` means each member may read only their own
 record.
 
 ## Connect Google and a mail server
@@ -73,10 +75,18 @@ principal {
 }
 ```
 
-- `Driver.oidc` is for Google and any other OpenID Connect provider;
-  Google's discovery document gives Jadpo the rest.
-- `principal { user: ... }` says a signed-in person is a `Member`,
-  found by their `email`.
+| Line | What it does |
+|---|---|
+| `display_name: "The book club"` | The app's name, which the sign-in email uses. |
+| `google: {` | Names a connection. The name is part of the sign-in routes' paths. |
+| `driver: Driver.oidc` | Works with Google and any other OpenID Connect provider. |
+| `issuer: config.google_issuer` | Google's address. Jadpo reads the rest from the discovery document there. |
+| `client_id: config.google_client_id` | The ID Google gives your app. |
+| `credential: config.google_client_secret` | The secret Google gives your app. |
+| `driver: Driver.smtp` | Connects to a mail server, at the address in `host:`. |
+| `connection: mail` | Sends every email through the `mail` connection. |
+| `from: config.mail_from` | The address every email comes from. |
+| `subject: Member.email` | Says a signed-in person is a `Member`, found by their `email`. |
 
 The settings it reads go in `config.jadpo`:
 
@@ -144,15 +154,15 @@ authentication {
 }
 ```
 
-- `browser_session:` keeps a signed-in person in a cookie. `origin:` is
-  the address your site is served from; a write is accepted only from
-  there.
-- `magic_link:` emails a link and a code. `link:` is the page of your
-  site the link opens, which sends the link's token on.
-- `providers: [google]` names the connection to sign in through.
-- `on_first_sign_in:` names the action that decides what happens the
-  first time someone signs in whom the app has no record for, whichever
-  way they came in.
+| Line | What it does |
+|---|---|
+| `browser_session: {` | Keeps a person signed in with a cookie. |
+| `cookie: "club_session"` | The cookie's name. |
+| `origin: config.site` | The address your site is served from. A write is accepted only from there. |
+| `magic_link: {` | Lets people sign in with an emailed link or code. |
+| `link: "/sign-in"` | The page of your site the link opens, which sends the link's token on. |
+| `providers: [google]` | The connections people can sign in through. |
+| `on_first_sign_in: club.welcome_member` | The action to run the first time someone signs in whom the app has no record for, whichever way they came in. |
 
 ## Decide who may join
 
@@ -205,13 +215,24 @@ action welcome_member(first: FirstSignIn) fails AddressUnverified, AlreadyAMembe
 }
 ```
 
-It runs as the system, and gives back the new member's `id`. Any
-failure refuses the person, who sees only `sign_in_refused`. A magic
-link proves the address is theirs, so `address_verified` is `true`;
-from Google it is `true` only when Google has verified the address.
-Jadpo keeps the link between a Google account and its member, so a
-later Google sign-in finds them without running this again. Here
-anyone may join; a club that takes on members itself would refuse
+| Line | What it does |
+|---|---|
+| `action welcome_member(first: FirstSignIn) fails AddressUnverified, AlreadyAMember -> Member.id {` | Takes what Jadpo knows about the person, in the built-in type `FirstSignIn`, and gives back the new member's id. |
+| `if (not first.address_verified) {` | Refuses someone whose address isn't known to be theirs. |
+| `match first.address {` | Looks at the address, which may be missing. |
+| `none -> {` | Refuses someone with no address. |
+| `some(address) -> {` | Runs when there is one, and names it `address`. |
+| `var member: Member = attempt Member.create {` | Makes the member, or fails if the address is taken. |
+
+The action runs as the system. Any failure refuses the person, who sees only
+`sign_in_refused`.
+
+A magic link proves the address is theirs, so `address_verified` is `true`.
+From Google it is `true` only when Google has verified the address. Jadpo
+keeps the link between a Google account and its member, so a later Google
+sign-in finds them without running this again.
+
+Here anyone may join. A club that takes on members itself would refuse
 addresses it doesn't know.
 
 ## Use the person signed in

@@ -1,12 +1,13 @@
 # Use a package from the registry
 <!-- topic: guide-use-a-package-from-the-registry -->
 
-A package is Jadpo code someone else wrote for you to install: a library of
-types and functions, or a provider package that describes another company's
-API. Public packages are published on the registry at jadpo.dev, by name.
-This guide finds a package that sends email, installs it, reads what it
-offers, and then keeps it up to date, checks it for advisories and removes
-it.
+By the end of this guide you'll have found a package that sends email,
+installed it and seen what it offers. You'll also know how to keep it up to
+date, check it for advisories and remove it.
+
+A package is Jadpo code someone else wrote: a library of types and functions,
+or a provider package that describes another company's API. Public packages are
+published by name on the registry at jadpo.dev.
 
 You start from any Jadpo project, such as the one `jadpo new` writes, and
 run each command in its folder. Every command here but `jadpo check` and
@@ -15,9 +16,7 @@ page is copied from real runs.
 
 ## Find a package
 
-Describe what you need in a few words. `jadpo package search` looks through
-the standard library and every published package, and lists what Jadpo has
-built in first, since you need no package for that:
+Describe what you need in a few words:
 
 ```sh
 jadpo package search send an email
@@ -33,8 +32,10 @@ next: jadpo package add @jadpo/resend  installs the first package found
 ```
 
 `@jadpo/resend` is a registry name: the publisher, `@jadpo`, then the
-package's own part, `resend`. Each result also names the declaration that
-matched. [jadpo.dev/packages](https://jadpo.dev/packages) searches the same
+package's own part, `resend`. `SendEmailRequest` is the declaration in it that
+matched. The search covers the standard library too, and lists what Jadpo has
+built in first, since you need no package for that.
+[jadpo.dev/packages](https://jadpo.dev/packages) searches the same
 packages in a browser, and each package's page shows what it can do and its
 releases.
 

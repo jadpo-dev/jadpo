@@ -1,11 +1,12 @@
 # Handle failures
 <!-- topic: guide-handle-failures -->
 
+This guide refuses to lend a book that is already out, shows the client a
+`409`, and lets one caller turn the failure into an ordinary answer.
+
 In Jadpo, a way an action can fail is a type of its own, listed in the
-action's signature, and the compiler makes every caller deal with it.
-There are no exceptions to forget. This guide refuses to lend a book
-that is already out, shows the client a `409`, and lets one caller turn
-the failure into an ordinary answer.
+action's signature. The compiler makes every caller deal with it, so there
+are no exceptions to forget.
 
 You start from an app with a fixture, `shelved_book`, that stores a book for
 tests. [Write tests](08-write-tests.md) shows how to write one. Everything else
@@ -130,10 +131,17 @@ action lend_book(book_id: Book.id) fails BookNotFound, BookOnLoan -> LoanView {
 }
 ```
 
-`Book.get` can fail with `BookNotFound`, the failure Jadpo declares for every
-entity, and `attempt` passes that on, so it is in the list too. The compiler checks the list both ways: a
-failure that can leave but isn't listed is an error, and so is one that
-is listed but can never happen.
+| Line | What it does |
+|---|---|
+| `action lend_book(book_id: Book.id) fails BookNotFound, BookOnLoan -> LoanView {` | Lists both failures that can leave the action. |
+| `var book: Book = attempt Book.get(book_id)` | Reads the book. If there isn't one, `attempt` passes on `BookNotFound`, the failure Jadpo declares for every entity. |
+| `if (book.on_loan) {` | Runs its block when the book is out. |
+| `reject BookOnLoan` | Ends the action with that failure. Nothing after it runs. |
+| `var lent: Book = Book.update(book) {` | Marks the book as out, and names the changed record `lent`. |
+| `return LoanView {` | Builds the answer from it. |
+
+The compiler checks the `fails` list both ways: a failure that can leave but
+isn't listed is an error, and so is one that is listed but can never happen.
 
 A route that runs `lend_book` needs nothing more. Each failure reaches
 the client as its status, in the same error body every failure has:
@@ -176,11 +184,19 @@ action lend_at_kiosk(book_id: Book.id) fails BookNotFound -> LendOutcome {
 }
 ```
 
-Every failure needs an arm, and there is no catch-all, so a failure
-added to `lend_book` later stops this file compiling until someone
-decides what the kiosk does with it. An arm can recover with a value,
-as `BookOnLoan` does here; turn it into another failure, with
-`reject SomeOtherFailure`; or pass it on, with `propagate`.
+| Line | What it does |
+|---|---|
+| `return match lend_book(book_id) {` | Calls the action, and picks an arm by what happened. |
+| `success -> LendOutcome.lent` | When the book was lent, answers `lent`. |
+| `BookOnLoan -> LendOutcome.already_out` | When it was out, answers `already_out` instead of failing. |
+| `BookNotFound -> propagate` | Passes this failure on, so it is still in the `fails` list. |
+
+An arm can also turn the failure into another one, with
+`reject SomeOtherFailure`.
+
+Every failure needs an arm, and there is no catch-all. So a failure added to
+`lend_book` later stops this file compiling until someone decides what the
+kiosk does with it.
 
 ## Serve it and test it
 

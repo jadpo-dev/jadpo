@@ -1,18 +1,15 @@
 # Build an API
 <!-- topic: guide-build-an-api -->
 
-An API in Jadpo is a set of routes, each saying what it takes in, what
-it sends back and what it runs, and Jadpo does the rest. It checks every
-request against the input type, turns failures into HTTP errors, keeps
-a committed record of the API and writes an OpenAPI document for it. This guide
-starts with the smallest route there is, then adds two to a book catalogue: one that
-adds a book and one that reads it back.
+By the end of this guide you'll have an API with three routes: one that says
+hello, one that adds a book to a catalogue, and one that reads it back. Each route
+says what it takes in, what it sends back and what it runs. Jadpo checks the
+requests, turns failures into HTTP errors and writes the API's OpenAPI document.
 
-For those two you start from an app with a `Book` entity, an action `add_book` that
+The first route needs nothing but a project. For the other two you start from an app with a `Book` entity, an action `add_book` that
 stores one, and a query `book_by_id` that reads one.
 [Store and change a record](02-store-and-change-a-record.md) and
-[Query records](03-query-records.md) show how to write those. The first route needs
-none of them.
+[Query records](03-query-records.md) show how to write those.
 
 ```jadpo check project=guide-api file=app.jadpo hidden
 application {}
@@ -98,9 +95,17 @@ routes Greetings {
 }
 ```
 
-Every route needs a signed-in caller unless it says otherwise, and
-`authentication: RouteAuthentication.none`, built into Jadpo, lets anyone call this
-one. `Greeting` and `greet` are yours, in the files below.
+| Line | What it does |
+|---|---|
+| `routes Greetings {` | Starts a group of routes, with a name you choose. |
+| `prefix: /greetings` | Starts every path in the group with `/greetings`. |
+| `GET / {` | Adds a route for `GET /greetings`. |
+| `authentication: RouteAuthentication.none` | Lets anyone call it. Without this line, a route needs a signed-in caller. |
+| `output: Greeting` | The type of what it sends back. |
+| `run: greet()` | The action it runs. |
+
+`RouteAuthentication` is built into Jadpo. `Greeting` and `greet` are yours, in the
+files below.
 
 What the route sends back is a type built on `Output`, which lists its fields.
 
@@ -130,6 +135,7 @@ action greet() -> Greeting {
 
 An action takes its permission from the stored records it touches. This one touches
 none, so one line of `policy.jadpo`, at the root of the project, says who may run it.
+`Access.public` means anyone.
 
 `policy.jadpo`:
 
@@ -208,17 +214,21 @@ routes Books {
 }
 ```
 
-- `input:` is read from the request's JSON body for `POST`. A body that
-  doesn't fit `NewBook` is answered `422 invalid_input`, listing each
-  field's problem, and never reaches the action.
-- `status: SuccessStatus.created` answers `201`. Without it a route
-  answers `200`.
-- `/{book_id: Book.id}` is a path placeholder with its type. A value
-  that isn't a valid id is a `422` too.
-- `run:` names the action or query the route runs, with the values it
-  passes.
-- `authentication: RouteAuthentication.none` lets anyone call these two;
-  [Add sign-in](05-add-sign-in.md) takes it away again.
+| Line | What it does |
+|---|---|
+| `POST / {` | Adds a route for `POST /books`. |
+| `input: NewBook` | Checks the request's JSON body against `NewBook` before the action runs. |
+| `status: SuccessStatus.created` | Answers `201`. Without it a route answers `200`. |
+| `run: add_book(input)` | Runs the action with the checked body. |
+| `GET /{book_id: Book.id} {` | Adds a route whose path ends in an id. `{book_id: Book.id}` is a placeholder with its type. |
+| `run: book_by_id(book_id)` | Runs the query with the id from the path. |
+
+A body that doesn't fit `NewBook` is answered `422 invalid_input`, listing each
+field's problem, and never reaches the action. A path value that isn't a valid id is
+a `422` too.
+
+Anyone can call these two routes for now. [Add sign-in](05-add-sign-in.md) takes
+`authentication: RouteAuthentication.none` away again.
 
 `book_by_id` can fail with `BookNotFound`, the failure Jadpo declares
 for every entity, so the route answers `404 book_not_found` for a book

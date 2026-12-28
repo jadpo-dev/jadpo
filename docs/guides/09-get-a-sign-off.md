@@ -1,13 +1,14 @@
 # Approve a risky change
 <!-- topic: guide-get-a-sign-off -->
 
-Some changes can hurt someone outside the code: removing a field a
-client reads, letting more people see a record, sending data to a new
-outside host, or dropping data for good. `jadpo check` fails on each of them
-until a person accepts it in an acceptance, a small file that says what
-was decided and why. A coding agent asks you first, and drafts the file
-only once you agree, with your own words as the reason. This guide
-removes a field from an API's output and gets it accepted.
+This guide removes a field from an API's output and gets the change accepted.
+
+Some changes can hurt someone outside the code: removing a field a client
+reads, letting more people see a record, sending data to a new outside host,
+or dropping data for good. `jadpo check` fails on each of them until a person
+accepts it in an acceptance, a small file that says what was decided and why.
+A coding agent asks you first, and drafts the file only once you agree, with
+your own words as the reason.
 
 You start from a small book catalogue, committed to git: a stored `Book`, a
 `BookView` output type that sends each book's `author`, and a route,
@@ -89,7 +90,7 @@ type BookView = Output {
 }
 ```
 
-`domains/books/actions/add_book.jadpo`, changed. The `author:` line is gone.
+If an action builds a `BookView`, take its `author:` line out too.
 
 Run `jadpo api update`, which rewrites the API record. Its diff shows
 the field gone:
@@ -195,6 +196,10 @@ acceptance {
     }
 }
 ```
+
+Each line under `changes:` names what changed and the kind of change it is:
+here, the `author` field of `BookView` in the API called `main`, an output
+field removed.
 
 `jadpo check` passes. Commit the acceptance with the change. It counts
 only in the change that adds it: once merged, it is history, and
