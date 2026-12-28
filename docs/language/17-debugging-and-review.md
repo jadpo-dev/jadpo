@@ -1106,15 +1106,19 @@ report's JSON, which it carries, with the source of every file the report
 names as it is now and as it was:
 
 - **A walk through the change.** A route down the side lists each decision
-  with its state, then newly reachable code, the flow chart, the other
-  behaviour and the source; `j` and `k` step through them in that order, and
-  `?` lists every key.
+  with its state, then newly reachable code, what production uses, query
+  cost, the flow chart, the other behaviour and the source; `j` and `k`
+  step through them in that order, and `?` lists every key.
 - **Each decision on its own.** Its sentence and state, its acceptance
   entry, the record line it shows in, the record's lines that changed, and
   the paths that make it true, each opened on what else reaches each step
   and what each step reaches besides. `jadpo acceptance new <purpose>`
   drafts one acceptance of every change still waiting, so a reviewer keeps
   the lines they accept and writes why on its `///` line.
+- **Production and queries.** With `--production`, each path production
+  took that the change touches, the busiest first, with its requests, its
+  failures and what changed on it; and each route, schedule and subscriber
+  whose most queries changed. The opening says both in one line each.
 - **The flow chart** draws what the change touches, from callers to the
   data and types read and carried: each declaration it added, changed or
   removed, the decisions' paths through what it didn't, and what it newly

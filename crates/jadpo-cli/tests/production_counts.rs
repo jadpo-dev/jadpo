@@ -323,10 +323,21 @@ fn approval_says_how_much_of_what_production_uses_the_change_touches() {
         ),
         "{markdown}"
     );
+    // The page carries the same, with the terminal's sentence.
+    let page = crate::review_page::data_at(&root);
+    assert_eq!(&page["report"]["production"], production);
+    assert_eq!(
+        page["said"]["traffic"],
+        "touches paths that served 38% of requests in the 7 days to 2026-11-29; one failed 12 times"
+    );
+    assert!(page["said"].get("queries").is_none(), "{}", page["said"]);
     // Without counts, nothing is said of production.
     let output = crate::acceptances::jadpo(&root, &["approval", "--json"]);
     let document: Value = serde_json::from_str(&output.stdout).expect("JSON");
     assert!(document["data"].get("production").is_none());
+    let page = crate::review_page::data_at(&root);
+    assert!(page["report"].get("production").is_none());
+    assert!(page["said"].get("traffic").is_none(), "{}", page["said"]);
     // A file that isn't counts stops it before anything is built.
     write(&root, "bad.json", "{\"paths\": []}");
     let output = crate::acceptances::jadpo(&root, &["approval", "--production", "bad.json"]);
@@ -416,6 +427,12 @@ fn approval_says_the_queries_a_change_adds_the_busiest_route_first() {
             "after": 2,
             "requests": 4210,
         }])
+    );
+    let page = crate::review_page::data_at(&root);
+    assert_eq!(page["report"]["queries"], document["data"]["queries"]);
+    assert_eq!(
+        page["said"]["queries"],
+        "adds 1 to POST /books/{book_id}/borrow (4210 requests)"
     );
     // Neither path runs what changed: one stopped before the action, the
     // other runs only the query.

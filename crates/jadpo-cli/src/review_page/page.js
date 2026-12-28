@@ -225,6 +225,11 @@
   const decisions = R.decisions || [];
   const notices = R.notice_list || [];
   const reachable = R.newly_reachable || [];
+  const production = R.production || null;
+  const touched = (production && production.touched.paths) || [];
+  const costs = R.queries || [];
+  // The terminal's own sentences for those two.
+  const SAID = DATA.said || {};
   const source = R.source || [];
   const compared = !R.before.not_judged_because;
   const missing = decisions.filter((d) => d.acceptance === 'missing');
@@ -381,6 +386,8 @@
         h('span', { class: 'text' }, label), h('span', { class: 'n' }, count)));
       route.append(group('Everything else', null, h('ol', { class: 'rest' },
         row('reachable', 'Newly reachable', String(reachable.length)),
+        production ? row('production', 'What production uses', production.not_judged_because ? '' : String(touched.length)) : null,
+        row('queries', 'Query cost', String(costs.length)),
         row('chart', 'The flow chart', ''),
         row('other', 'Other behaviour', String(otherChanges)),
         row('changes', 'Source by declaration', String(source.length)))));
@@ -422,6 +429,8 @@
         ? [mark('decision', 'decision'), plural(decisions.length, 'decision needs', 'decisions need') + ' a person']
         : [mark('success', 'success'), 'No decision needs a person']),
       facts,
+      SAID.traffic ? h('p', { class: 'facts evidence' }, h('b', null, 'traffic'), ' ', said(SAID.traffic)) : null,
+      SAID.queries ? h('p', { class: 'facts evidence' }, h('b', null, 'queries'), ' ', said(SAID.queries)) : null,
     ]);
     if (baseErrors) {
       intro.append(h('div', { class: 'banner warn', role: 'note' }, mark('warning'), h('p', null,
@@ -687,6 +696,67 @@
       stopHead('reachable', plural(reachable.length, 'declaration') + ' newly reachable'),
       h('p', { class: 'about' }, 'Declarations this change didn’t edit that are now reached from somewhere new, which a line diff never shows.'),
       baseCaveat(), rows));
+  }
+
+  // --- what production uses, and the queries the change adds ------------------------------
+
+  // `38%`, `under 1%`, as the terminal says a share.
+  function share(part, whole) {
+    const percent = whole ? Math.floor((part * 100 + whole / 2) / whole) : 0;
+    return percent === 0 && part > 0 ? 'under 1%' : percent + '%';
+  }
+
+  // A route, schedule or subscriber's source, when the change's graph
+  // holds it.
+  function runLink(runs, name) {
+    const node = NODES.get(runs + ' ' + name);
+    return node && node.file ? placeLink(node.file, node.lines && node.lines[0], { key: node.key }) : null;
+  }
+
+  // The first rows, which are the busiest, with the rest a press away.
+  const MOST_ROWS = 20;
+  function rowsOf(list, what) {
+    const rows = h('div', { class: 'rows' }, list.slice(0, MOST_ROWS));
+    if (list.length <= MOST_ROWS) return rows;
+    const rest = list.slice(MOST_ROWS);
+    const more = h('button', {
+      class: 'more', type: 'button',
+      onclick: () => { more.remove(); rows.append(...rest); rest[0].setAttribute('tabindex', '-1'); rest[0].focus({ preventScroll: true }); },
+    }, 'Show ' + plural(rest.length, 'more ' + what));
+    return [rows, more];
+  }
+
+  function renderProduction() {
+    const title = 'What production uses';
+    if (production.not_judged_because) return quietStop('production', title, ['Not judged: ', said(production.not_judged_because), '.']);
+    if (!touched.length) return quietStop('production', title, [said(SAID.traffic, true), '.']);
+    const rows = touched.map((p) => h('div', { class: 'row' },
+      h('span', { class: 'sign chg', title: 'touched' }, '~'),
+      h('div', { class: 'main' }, h('code', null, breakable(p.route))),
+      h('div', { class: 'tail' }, h('span', { class: 'num' }, plural(p.requests, 'request') + ', ' + share(p.requests, production.requests)), runLink('route', p.route)),
+      h('p', { class: 'detail' }, 'path ' + p.path + ' ', h('code', null, p.key), p.failed ? [' · ', h('span', { class: 'failed' }, p.failed + ' failed')] : null,
+        ' · changed on it: ', p.changed.map((name, n) => [n ? ', ' : '', h('code', null, breakable(name))]))));
+    return addStop('production', title, h('section', { class: 'stop', id: 'production', 'aria-labelledby': 'production-h' },
+      stopHead('production', title, plural(touched.length, 'path') + ' touched'),
+      h('p', { class: 'about' }, said(SAID.traffic, true), '. A path is touched when a declaration it ran changed or went: its route, or an action, function or query it called.'),
+      rowsOf(rows, 'path')));
+  }
+
+  function renderQueries() {
+    if (!costs.length) return quietStop('queries', 'Query cost', 'No route, schedule or subscriber sends more or fewer queries than before.');
+    const rows = costs.map((c) => {
+      const added = c.after - c.before;
+      return h('div', { class: 'row' },
+        h('span', { class: 'sign ' + (added > 0 ? 'chg' : 'stands'), title: added > 0 ? 'sends more' : 'sends fewer' }, (added > 0 ? '+' : '−') + Math.abs(added)),
+        h('div', { class: 'main' }, c.runs === 'route' ? null : h('span', { class: 'kind' }, c.runs), h('code', null, breakable(c.name))),
+        h('div', { class: 'tail' }, runLink(c.runs, c.name)),
+        h('p', { class: 'detail' }, 'at most ' + plural(c.after, 'query', 'queries') + ', before ' + c.before,
+          c.runs === 'route' && c.requests != null ? ' · ' + plural(c.requests, 'request') + ' in production' : null));
+    });
+    return addStop('queries', 'Query cost', h('section', { class: 'stop', id: 'queries', 'aria-labelledby': 'queries-h' },
+      stopHead('queries', 'Query cost', plural(costs.length, 'change')),
+      h('p', { class: 'about' }, 'The most queries one request or run sends, as the query report counts them on each side.'),
+      rowsOf(rows, 'change')));
   }
 
   // --- the change as a flow chart ---------------------------------------------------------
@@ -1706,7 +1776,9 @@
   if (compared) {
     if (decisions.length) add(stage, decisions.map(renderDecision));
     else stage.append(quietStop('decisions', 'Decisions', 'None: nothing this change does needs a person’s acceptance.'));
-    stage.append(renderReachable(), renderChart(), renderOther(), renderChanges());
+    stage.append(renderReachable());
+    if (production) stage.append(renderProduction());
+    stage.append(renderQueries(), renderChart(), renderOther(), renderChanges());
   }
   stage.append(renderClose());
   renderRail();

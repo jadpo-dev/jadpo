@@ -400,6 +400,8 @@ kbd {
 .intro .facts .sep { white-space: pre; }
 .intro .facts .waiting { color: var(--decision); }
 .intro .facts .done { color: var(--success); }
+.intro .evidence { margin-top: 4px; max-width: 72ch; }
+.intro .evidence b { font-family: var(--mono); font-weight: 400; font-size: 13px; margin-right: 6px; }
 .intro .lede { margin-top: 12px; max-width: 66ch; color: var(--muted); font-size: 14px; }
 
 .banner {
@@ -808,6 +810,8 @@ button.more { min-height: 26px; padding: 3px 6px; border-radius: 5px; color: var
 .row .main .kind { color: var(--muted); margin-right: 6px; font-size: 13px; }
 .row .tail { display: flex; align-items: center; gap: 6px; justify-self: end; text-align: right; }
 .row .detail { grid-column: 2 / -1; color: var(--muted); font-size: 13px; }
+.row .detail .failed { color: var(--failure); }
+.row .tail .num { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .row .open { grid-column: 2 / -1; margin: 6px 0 4px; }
 
 .group { margin-top: 10px; }
@@ -1395,6 +1399,7 @@ button.more { min-height: 26px; padding: 3px 6px; border-radius: 5px; color: var
   .headline { font-size: 22px; }
   .intro .facts { display: grid; gap: 2px; }
   .intro .facts .sep { display: none; }
+  .intro .facts.evidence { display: block; }
   .decision-head { grid-template-columns: 16px minmax(0, 1fr); }
   .decision-head .statechip { grid-column: 2; grid-row: 2; }
   .decision-head .ordinal { grid-row: 3; }
@@ -1409,7 +1414,7 @@ button.more { min-height: 26px; padding: 3px 6px; border-radius: 5px; color: var
   .section-toggle { grid-template-columns: 74px minmax(0, 1fr) 14px; }
   .section-body { padding-left: 0; }
   .row { grid-template-columns: 22px minmax(0, 1fr); }
-  .row .tail { grid-column: 2; justify-self: start; text-align: left; }
+  .row .tail { grid-column: 2; justify-self: start; text-align: left; flex-wrap: wrap; }
   .inspect.idle { display: none; }
   .drawer, .shell.with-drawer .drawer { left: 0; right: 0; width: auto; top: 0; bottom: 0; height: auto; z-index: 45; border-left: 0; }
   body.reading .tray { display: none; }

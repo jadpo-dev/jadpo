@@ -97,6 +97,11 @@ fn page_data(html: &str) -> serde_json::Value {
     serde_json::from_str(between(html, DATA_OPEN, "</script>")).expect("the page's data is JSON")
 }
 
+/// The data the page written at `root` carries.
+pub(crate) fn data_at(root: &Path) -> serde_json::Value {
+    page_data(&page_text(root))
+}
+
 /// The page's own script: the last script element.
 fn page_script(html: &str) -> &str {
     let start = html.rfind("<script>").expect("the page's script") + "<script>".len();

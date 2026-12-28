@@ -8,7 +8,8 @@
 //! is carried in a data block with every `<`, `>` and `&` in it escaped,
 //! so nothing written in the change can end the block, and beside it the
 //! source of every file the report names, as it is now and at the base,
-//! and the report's other parts in order with the terminal's counts. The
+//! and the report's other parts in order with the terminal's counts and
+//! its words for production's traffic and the queries added. The
 //! script (`review_page/page.js`) draws the page from that data with the
 //! DOM's text nodes alone; what its copy button may copy is
 //! `review_page/request.js`, and how its flow chart lays its lines, in the
@@ -124,6 +125,17 @@ pub(crate) fn report_data(root: &Path, report: &Report, json: &Value) -> Value {
         "sections",
         report.other.iter().map(section).collect::<Vec<_>>(),
     );
+    // What production uses and the queries the change adds, in the
+    // terminal's own words.
+    let mut said = Value::object();
+    if let Some(traffic) = &report.traffic {
+        said.set("traffic", traffic.said().as_str());
+    }
+    said.set_some(
+        "queries",
+        approval::evidence::queries_said(&report.queries).as_deref(),
+    );
+    data.set("said", said);
     let files = files_named(json);
     let before = if report.base.commit.is_empty() {
         BTreeMap::new()
