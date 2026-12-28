@@ -2262,6 +2262,20 @@ body; and each placeholder given its type's text and other text. The
 first difference fails the compiled step with the request and both
 results.
 
+*Strings.* Both write text through one function
+(`jadpo_value::json::write_string`), which finds what JSON must escape
+eight bytes at a time and copies what lies between whole. Pushed a
+character at a time, a 64 KB text took over half the CPU of the request
+that read it. It uses ordinary arithmetic rather than vector
+instructions, so a Worker's Wasm gains too, and writes a word with three
+or more characters to escape byte by byte, since the runs in JSON or CSV
+held as text are too short to be worth copying. The one realistic text
+known to lose is CSV of short fields, all quoted, where about half the
+characters are escaped: as Wasm it takes some 15% longer than a character
+at a time. Finding such stretches and writing each whole byte by byte won
+back up to 10%, but the check cost prose, code and ordinary CSV about as
+much, so it was left out.
+
 *Why:* reading a request by its entry makes about a third of the codec
 walk's allocations and takes under half its time; writing gains less,
 since both share each scalar's canonical text and the body's growth.
