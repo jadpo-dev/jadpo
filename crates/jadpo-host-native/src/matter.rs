@@ -73,6 +73,9 @@ pub struct MatterFabric {
     ),
     /// Whether a controller was told to stop and hasn't yet.
     stopping: AtomicBool,
+    /// What a test has the next stop wait for, until it is sent to.
+    #[cfg(test)]
+    stop_after: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     /// Whether `jadpo matter simulate` may add devices: `jadpo dev`'s
     /// fabric alone (chunk MT5).
     simulates: AtomicBool,
@@ -151,6 +154,8 @@ impl MatterFabric {
             mesh: Default::default(),
             heard: async_channel::bounded(RADIO_WAITING),
             stopping: AtomicBool::new(false),
+            #[cfg(test)]
+            stop_after: Mutex::new(None),
             asked: async_channel::bounded(REQUESTS_WAITING),
         }
     }
@@ -469,6 +474,10 @@ impl Controller for Shared {
             let stopping = std::thread::Builder::new()
                 .name("jadpo-matter-stop".to_string())
                 .spawn(move || {
+                    #[cfg(test)]
+                    if let Some(told) = lock(&fabric.stop_after).take() {
+                        let _ = told.recv_timeout(std::time::Duration::from_secs(60));
+                    }
                     controller.stop();
                     drop(controller);
                     if let Some(radio) = radio {
@@ -1495,19 +1504,22 @@ mod tests {
         });
         controller.start().unwrap();
         assert!(controller.running());
+        // It stops only once the worker is seen to be free, however late
+        // the worker looks.
+        let (stop, told) = std::sync::mpsc::channel();
+        *lock(&fabric.stop_after) = Some(told);
         block_on(async {
             let lost = controller.lost();
             // Before anything is waited for, nothing asks it any more.
             assert_eq!(controller.standing(), Standing::Standby);
             assert!(!controller.running());
             let mut lost = std::pin::pin!(lost);
-            let mut polls = 0;
-            std::future::poll_fn(|cx| {
-                polls += 1;
-                lost.as_mut().poll(cx)
-            })
-            .await;
-            assert!(polls > 1, "the worker waited for the controller to stop");
+            let free = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(lost.as_mut().poll(cx).is_pending())
+            });
+            assert!(free.await, "the worker waited for the controller to stop");
+            stop.send(()).unwrap();
+            lost.await;
         });
         // The next to take it starts another.
         controller.start().unwrap();
