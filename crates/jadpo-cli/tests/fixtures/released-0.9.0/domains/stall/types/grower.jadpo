@@ -1,0 +1,9 @@
+use stall/types { Distance }
+
+/// Who grew it, kept whole.
+type Grower = Object {
+    name: Text {
+        max_length: 80
+    }
+    away: Distance
+}

@@ -1,0 +1,7 @@
+use stall/entities { BuyerNote }
+
+query all_notes() -> List<BuyerNote> {
+    from: BuyerNote
+    limit: every
+    order: [BuyerNote.id asc]
+}

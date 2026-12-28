@@ -1,0 +1,22 @@
+use stall/types { CrateLabel, Grower, Stage, Sterling }
+
+/// A crate of something grown nearby.
+entity Crate {
+    id: Uuid
+    label: CrateLabel {
+        unique: true
+    }
+    price: Sterling
+    grower: Grower
+    tags: Set<Text>
+    weight_kg: Decimal
+    picked_on: CalendarDate
+    stage: Stage
+    sold_at: Instant?
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}

@@ -1,0 +1,7 @@
+use stall/actions { note_sale }
+use stall/events { CrateSold }
+
+subscriber note_each_sale {
+    on: CrateSold
+    run: note_sale(event.crate_id)
+}
