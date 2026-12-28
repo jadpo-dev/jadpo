@@ -7459,7 +7459,21 @@ certificate's issuer or, with no key id, by vendor; the runtime logs them as
 `Attested::certificates`, the issuer's key id and name and the serial number
 of both certificates, is written as JSON to `jadpo_matter_devices`'s
 `attested_by`, `NULL` for a simulated device and for one paired before the
-column was added;
+column was added. `fabric::holding` asks about each of them before it starts
+the controller (`devices::Work::recheck`), every time it has the lock, since
+the store is read for the controller anyway and a device is a few lookups:
+`Controller::revocations`, which is `TrustStore::revocation`, the same check
+of both certificates against both halves, `Unknown` when a list not read may
+name one or `attested_by` is `NULL` or doesn't read. A store that doesn't
+read ends `holding`, logged as `matter.controller_failed` once for each
+reason, and the lock is given up and tried for again. A revoked device's
+`revoked_at` is set where it was `NULL`, and only that logs
+`matter.device_revoked`; nothing sets it back. `commands::call` refuses by the
+column, and `reports::WATCHED`, `LOCK` and `LEFT` pass such a row over, so a
+server that has just lost the fabric keeps nothing either;
+`Controller::is_revoked`, the node ids marked as the fabric was taken, is
+asked again as a command goes out and as a device is subscribed to.
+`devices::remove` asks neither;
 `tools/release/matter_trust_store.py` does the reading, from the CSA's
 ledger's REST API or the pinned connectedhomeip commit's test files, and
 runs the `trust_store` example, and `--check`, the gate's release-group

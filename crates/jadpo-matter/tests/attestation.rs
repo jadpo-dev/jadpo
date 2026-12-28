@@ -9,7 +9,9 @@
 //! authorities and certification keys of the tests' own.
 
 use jadpo_matter::attestation::{Attestation, Certificate, Evidence, NONCE_LEN, Refusal, verify};
-use jadpo_matter::trust_store::{Authorities, Named, Revoked, StoreFile, TrustStore, Unread};
+use jadpo_matter::trust_store::{
+    Authorities, Named, Revocation, Revoked, StoreFile, TrustStore, Unread,
+};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
 use p256::pkcs8::DecodePrivateKey as _;
@@ -444,6 +446,53 @@ fn an_unread_list_lets_in_no_device_another_check_refuses() {
         expired.answer().check(&store, true),
         Err(Refusal::Expired(Certificate::Intermediate))
     );
+}
+
+/// A paired device is asked about again by what was kept of it: a store
+/// that has come to revoke either certificate says so, one whose list
+/// couldn't be read that it isn't known, and one with a list only out of
+/// date that it is clear.
+#[test]
+fn a_paired_device_is_asked_about_again_by_what_was_kept() {
+    let made = Made::new(None);
+    let kept = verify(&made.answer().evidence(), &made.store(), true, NOW)
+        .unwrap()
+        .certificates;
+    assert_eq!(made.store().revocation(&kept), Some(Revocation::Clear));
+    let revoking = |issued: &jadpo_matter::attestation::Issued| Revoked {
+        authority_key_id: issued.issuer_key_id.clone(),
+        issuer: issued.issuer.clone(),
+        serials: vec![issued.serial.clone()],
+    };
+    for issued in [&kept.device, &kept.intermediate] {
+        let list = unread(0xFFF2, Some(&issued.issuer_key_id));
+        let store = changed(&made, |file| file.unread = vec![list.clone()]);
+        assert_eq!(store.revocation(&kept), Some(Revocation::Unknown));
+        let store = changed(&made, |file| {
+            file.unread = vec![Unread {
+                out_of_date: true,
+                ..list.clone()
+            }];
+        });
+        assert_eq!(store.revocation(&kept), Some(Revocation::Clear));
+        let store = changed(&made, |file| {
+            file.unread = vec![list.clone()];
+            file.revoked.push(revoking(issued));
+        });
+        assert_eq!(store.revocation(&kept), Some(Revocation::Revoked));
+        // In the production half too, whichever let the device in.
+        let mut file: StoreFile =
+            serde_json::from_str(include_str!("../src/trust/production.json")).unwrap();
+        file.revoked.push(revoking(issued));
+        let store = TrustStore {
+            production: Authorities::from_file(&file).unwrap(),
+            test: made.store().test,
+        };
+        assert_eq!(store.revocation(&kept), Some(Revocation::Revoked));
+    }
+    let mut broken = kept;
+    broken.device.serial = "not hexadecimal".to_string();
+    assert_eq!(made.store().revocation(&broken), None);
 }
 
 /// A store whose unread list names an issuer that isn't one doesn't read.

@@ -27,7 +27,7 @@ use serde_json::{Value as Json, json};
 
 use crate::fabric::{
     Asked, Controller, Description, Fabric, Happening, Next, Pairing, Radio, Removed, Report,
-    ReportEndpoint, Request, Shared,
+    ReportEndpoint, Request, Revocation, Shared,
 };
 use crate::holding::{About, Duty};
 use crate::outbox::{Delivery, Sealed};
@@ -85,10 +85,20 @@ pub(crate) const DEVICE: &str = "SELECT \"node_id\", \"record\" FROM \"jadpo_mat
 /// newest device has the largest.
 pub(crate) const DEVICES: &str = "SELECT \"node_id\", \"record\" FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"state\" = 'paired' AND ($2::bigint IS NULL OR \"node_id\" < $2) ORDER BY \"node_id\" DESC LIMIT $3";
 
+/// Each device that joined, holding a certificate: what its attestation was
+/// checked by, whether it is marked revoked already, and its record's
+/// vendor.
+pub(crate) const JOINED: &str = "SELECT \"node_id\", \"device_id\", \"attested_by\", \"revoked_at\" IS NOT NULL, \"record\" FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"record\" IS NOT NULL AND \"certificate\" IS NOT NULL ORDER BY \"node_id\"";
+
+/// A device found revoked, marked for good: nothing clears it but the
+/// device's removal, and whether it answers is no longer known.
+pub(crate) const MARK_REVOKED: &str = "UPDATE \"jadpo_matter_devices\" SET \"revoked_at\" = $3, \"reachable\" = NULL WHERE \"fabric_id\" = $1 AND \"node_id\" = $2 AND \"revoked_at\" IS NULL RETURNING \"node_id\"";
+
 /// Every device, whatever its state, with the label a pairing gives,
-/// whether it answers and when a report last changed what is kept of it,
-/// for `jadpo matter devices`.
-pub(crate) const EVERY_DEVICE: &str = "SELECT \"d\".\"node_id\", \"d\".\"device_id\", \"d\".\"state\", \"d\".\"record\", \"p\".\"label\", \"d\".\"reachable\", (SELECT max(\"s\".\"reported_at\") FROM \"jadpo_matter_state\" AS \"s\" WHERE \"s\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"s\".\"node_id\" = \"d\".\"node_id\") FROM \"jadpo_matter_devices\" AS \"d\" LEFT JOIN \"jadpo_matter_pairings\" AS \"p\" ON \"p\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"p\".\"node_id\" = \"d\".\"node_id\" WHERE \"d\".\"fabric_id\" = $1 ORDER BY \"d\".\"node_id\" DESC LIMIT $2";
+/// whether it answers, when a report last changed what is kept of it,
+/// whether it joined as a device with certificates and when it was found
+/// revoked, for `jadpo matter devices`.
+pub(crate) const EVERY_DEVICE: &str = "SELECT \"d\".\"node_id\", \"d\".\"device_id\", \"d\".\"state\", \"d\".\"record\", \"p\".\"label\", \"d\".\"reachable\", (SELECT max(\"s\".\"reported_at\") FROM \"jadpo_matter_state\" AS \"s\" WHERE \"s\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"s\".\"node_id\" = \"d\".\"node_id\"), (\"d\".\"record\" IS NOT NULL AND \"d\".\"certificate\" IS NOT NULL), \"d\".\"revoked_at\" FROM \"jadpo_matter_devices\" AS \"d\" LEFT JOIN \"jadpo_matter_pairings\" AS \"p\" ON \"p\".\"fabric_id\" = \"d\".\"fabric_id\" AND \"p\".\"node_id\" = \"d\".\"node_id\" WHERE \"d\".\"fabric_id\" = $1 ORDER BY \"d\".\"node_id\" DESC LIMIT $2";
 
 /// A device marked `removing` before it is told, one marked already whose
 /// removal never ended among them: its node id, whether it ever joined or
@@ -1132,6 +1142,15 @@ struct Ending {
     from: i64,
 }
 
+/// Why the fabric's devices couldn't be asked about in this release's
+/// revocation lists, so that it isn't taken.
+pub(crate) enum Unchecked {
+    /// The store didn't say which there are, or keep what was found.
+    Store,
+    /// The lists don't read, for this reason.
+    Lists(String),
+}
+
 /// What the server holding the fabric does, a piece at a time
 /// ([`crate::holding`]): each pairing's steps and end, each device's
 /// reports, each operator's request, and what each check of the lock finds
@@ -1155,6 +1174,9 @@ pub(crate) struct Work<'p> {
     settled: Cell<i64>,
     /// Why the controller didn't start, as last logged.
     failed: RefCell<Option<String>>,
+    /// The devices of which this release's lists don't say whether they are
+    /// revoked, by node id.
+    unknown: RefCell<BTreeSet<i64>>,
 }
 
 impl<'p> Work<'p> {
@@ -1169,6 +1191,7 @@ impl<'p> Work<'p> {
             begun: Cell::new(false),
             settled: Cell::new(0),
             failed: RefCell::default(),
+            unknown: RefCell::default(),
         }
     }
 
@@ -1240,6 +1263,79 @@ impl<'p> Work<'p> {
             Duty::Removals => self.removals().await,
         }
         Vec::new()
+    }
+
+    /// Asks this release's revocation lists about each device on the fabric
+    /// by what was kept as it paired (area 11, "Attestation"), as this
+    /// server takes the fabric and before it serves a call or listens to a
+    /// device: one they name is marked revoked in the store, for every
+    /// server and for good, and logged that once. It is done each time the
+    /// fabric is taken, since the lists are read for the controller anyway
+    /// and a device is a few lookups in them.
+    pub(crate) async fn recheck(&self) -> Result<(), Unchecked> {
+        let database = self
+            .host()
+            .database(self.fabric.store)
+            .ok_or(Unchecked::Store)?;
+        let fabric = SqlValue::Text(self.fabric.fabric_id.to_string());
+        let rows = database
+            .query_once(JOINED, std::slice::from_ref(&fabric))
+            .await
+            .map_err(|_| Unchecked::Store)?;
+        let attested_by: Vec<Option<String>> =
+            rows.iter().map(|row| json_text(row.get(2))).collect();
+        let found = self
+            .fabric
+            .controller
+            .revocations(&attested_by)
+            .map_err(Unchecked::Lists)?;
+        if found.len() != rows.len() {
+            return Err(Unchecked::Lists(
+                "The revocation lists didn't answer for every device".into(),
+            ));
+        }
+        let (mut revoked, mut unknown) = (Vec::new(), BTreeSet::new());
+        for (row, found) in rows.iter().zip(found) {
+            let Some(node) = int(row.first()) else {
+                return Err(Unchecked::Store);
+            };
+            // Marked by an earlier release, whatever this one's lists say.
+            if !matches!(row.get(3), Some(SqlValue::Bool(false))) {
+                revoked.push(node);
+                continue;
+            }
+            match found {
+                Revocation::Clear => {}
+                Revocation::Unknown => {
+                    unknown.insert(node);
+                }
+                Revocation::Revoked => {
+                    let now = crate::outbox::micros(self.host().now_ms().unwrap_or_default());
+                    let marked = database
+                        .query_once(MARK_REVOKED, &[fabric.clone(), SqlValue::Int8(node), now])
+                        .await
+                        .map_err(|_| Unchecked::Store)?;
+                    revoked.push(node);
+                    if !marked.is_empty() {
+                        let record = json_text(row.get(4))
+                            .and_then(|record| serde_json::from_str::<Json>(&record).ok())
+                            .unwrap_or_default();
+                        self.log(
+                            "matter.device_revoked",
+                            json!({
+                                "device_id": record.get("id"),
+                                "node_id": node,
+                                "vendor_id": record.get("vendor_id"),
+                                "message": "One of the device's certificates was revoked since it paired, so the app sends it nothing and takes none of its reports until it is removed",
+                            }),
+                        );
+                    }
+                }
+            }
+        }
+        self.fabric.controller.revoked(revoked);
+        *self.unknown.borrow_mut() = unknown;
+        Ok(())
     }
 
     /// Starts the controller, as this server takes the fabric or once it
@@ -1566,6 +1662,7 @@ impl<'p> Work<'p> {
                     Ok(record) => {
                         if let Some(warning) = revocation_unknown(&record, &report) {
                             self.log("matter.revocation_unknown", warning);
+                            self.unknown.borrow_mut().insert(node_id);
                         }
                         super::reports::watch(&held, node_id, &record);
                         self.say(&pairing, &json!({ "paired": record }), true);
@@ -1797,6 +1894,9 @@ impl<'p> Work<'p> {
         if paired.simulated {
             return refused("simulated");
         }
+        if paired.revoked || held.controller.is_revoked(paired.node) {
+            return refused("revoked");
+        }
         let id = |name: &str| {
             paired
                 .record
@@ -1817,6 +1917,12 @@ impl<'p> Work<'p> {
             }
             Shared::Unreachable => refused("share_unreachable"),
         }
+    }
+
+    /// Every device on the fabric, as an operator is told of it.
+    async fn every(&self, held: &Held<'_>) -> Vec<Json> {
+        let unknown = self.unknown.borrow().clone();
+        every(self.host(), held, &unknown).await
     }
 
     async fn asked(&self, request: Request) {
@@ -1877,11 +1983,11 @@ impl<'p> Work<'p> {
                 }
             }
             Asked::Devices => {
-                let devices = every(self.host(), &held).await;
+                let devices = self.every(&held).await;
                 let _ = (request.say)(json!({ "devices": devices }).to_string());
             }
             Asked::Device { ref device } => {
-                let devices = every(self.host(), &held).await;
+                let devices = self.every(&held).await;
                 let found = named(&devices, device);
                 let answer = match found {
                     Named::One(device) => {
@@ -1895,7 +2001,7 @@ impl<'p> Work<'p> {
                 let _ = (request.say)(answer.to_string());
             }
             Asked::Remove { ref device, forget } => {
-                let devices = every(self.host(), &held).await;
+                let devices = self.every(&held).await;
                 let answer = match named(&devices, device) {
                     Named::One(found) => {
                         match found["device_id"]
@@ -1931,7 +2037,7 @@ impl<'p> Work<'p> {
                 ref device,
                 minutes,
             } => {
-                let devices = every(self.host(), &held).await;
+                let devices = self.every(&held).await;
                 let answer = match named(&devices, device) {
                     Named::One(found) => self.shared(&held, found, minutes).await,
                     Named::None => json!({ "refused": "device_unknown" }).to_string(),
@@ -1945,7 +2051,7 @@ impl<'p> Work<'p> {
                 ref device,
                 ref by,
             } => {
-                let devices = every(self.host(), &held).await;
+                let devices = self.every(&held).await;
                 let answer = match device.as_deref().map(|device| named(&devices, device)) {
                     Some(Named::None) => json!({ "refused": "device_unknown" }),
                     Some(Named::Several) => json!({ "refused": "device_ambiguous" }),
@@ -2271,9 +2377,10 @@ async fn ended(
 
 /// Every device on the fabric, as `jadpo matter devices` lists them: each
 /// paired device's record with its state, whether it answers, whether it
-/// says it holds no fabric of this app's and when it last reported, and the
+/// says it holds no fabric of this app's, when it last reported and whether
+/// it is revoked, which isn't known of `unknown`'s, and the
 /// node id, id, state and label of one pairing or being removed.
-async fn every(host: &dyn Host, held: &Held<'_>) -> Vec<Json> {
+async fn every(host: &dyn Host, held: &Held<'_>, unknown: &BTreeSet<i64>) -> Vec<Json> {
     let Some(database) = host.database(&held.store) else {
         return Vec::new();
     };
@@ -2322,6 +2429,22 @@ async fn every(host: &dyn Host, held: &Held<'_>) -> Vec<Json> {
                 object.insert(
                     "last_report_at".into(),
                     json!(heard.map(jadpo_std::format_instant)),
+                );
+                let revoked_at = match row.get(8) {
+                    Some(SqlValue::Timestamp(at)) => Some(at.div_euclid(1000)),
+                    _ => None,
+                };
+                // `null` for one that has no certificate to revoke.
+                let revocation = match row.get(7) {
+                    _ if revoked_at.is_some() => json!("revoked"),
+                    Some(SqlValue::Bool(true)) if unknown.contains(&node) => json!("unknown"),
+                    Some(SqlValue::Bool(true)) => json!("clear"),
+                    _ => Json::Null,
+                };
+                object.insert("revocation".into(), revocation);
+                object.insert(
+                    "revoked_at".into(),
+                    json!(revoked_at.map(jadpo_std::format_instant)),
                 );
             }
             Some(shown)

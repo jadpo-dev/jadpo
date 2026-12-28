@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::http::Dev;
-use crate::matter_devices::{Device, events, holding, jadpo, labelled, of_pairing};
+use crate::matter_devices::{Device, events, holding, jadpo, labelled, of_pairing, revokes};
 
 /// The app at a fresh folder called `name`, its migration written and a
 /// fabric made for it.
@@ -753,4 +753,194 @@ fn a_restored_store_gives_no_node_id_again_and_a_removal_is_finished() {
     }
     assert_eq!(left(), 1, "{}", dev.log());
     assert!(node(&second) > given);
+}
+
+/// A paired device whose certificate a later release's lists revoke is
+/// marked as the next server takes the fabric, logged once, and refused for
+/// good: a delivery already waiting, commands, writes, reads and sharing,
+/// with nothing sent or logged, and nothing it reports is kept. A server
+/// started again, whose lists don't name it, still refuses it. It is taken
+/// off only by being removed. One that nothing was kept of works on, its
+/// revocation unknown.
+#[test]
+fn a_device_revoked_since_it_paired_is_refused_until_it_is_removed() {
+    if !jadpo_test::live() {
+        return;
+    }
+    // The app, hearing its plugs too, so that it subscribes to them.
+    let root = project("revoked");
+    let app = fs::read_to_string(root.join("app.jadpo")).expect("the app");
+    let hearing = app.replacen(
+        "events: [Matter.DeviceAdded]",
+        "events: [Matter.DeviceAdded, Matter.OnOff.Changed]\n            min_interval: 1s\n            max_interval: 3s",
+        1,
+    );
+    assert_ne!(hearing, app);
+    fs::write(root.join("app.jadpo"), hearing).expect("the app");
+    let house = root.join("domains/house");
+    fs::write(
+        house.join("subscribers/hear_plug.jadpo"),
+        "use house/actions { note_plug }\n\n/// Hears each plug.\nsubscriber hear_plug {\n    on: Matter.OnOff.Changed\n    run: note_plug(event)\n}\n",
+    )
+    .expect("a subscriber");
+    fs::write(
+        house.join("actions/note_plug.jadpo"),
+        "/// Hears a plug that changed.\naction note_plug(change: Matter.OnOff.Changed) -> Unit {}\n",
+    )
+    .expect("an action");
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database("matter").expect("a database");
+    let dev = holding(&root, &url);
+    let mut revoked_device = Device::start("plug", &["--max-interval", "3"]);
+    let mut kept_device = Device::start("plug", &["--max-interval", "3"]);
+    let pairings = [
+        pair(&dev, &revoked_device, "Revoked"),
+        pair(&dev, &kept_device, "Kept"),
+    ];
+    let added = events(&url, "DeviceAdded", 2, Duration::from_secs(240));
+    let id = |at: usize| {
+        of_pairing(&added, &pairings[at])["device"]["id"]
+            .as_str()
+            .expect("a device id")
+            .to_string()
+    };
+    let (revoked, kept) = (id(0), id(1));
+    let (revoked_lamp, kept_lamp) = (lamp(&dev, &revoked, true), lamp(&dev, &kept, true));
+    // What is kept of a device's reports.
+    let state = |device: &str| {
+        crate::deployable::rows(
+            &url,
+            &format!(
+                "SELECT state::text, reported_at::text FROM jadpo_matter_state WHERE node_id = (SELECT node_id FROM jadpo_matter_devices WHERE device_id = '{device}') ORDER BY endpoint, cluster"
+            ),
+        )
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while (state(&revoked).is_empty() || state(&kept).is_empty()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(!state(&revoked).is_empty() && !state(&kept).is_empty());
+
+    // A delivery that waits to try the device again as the server stops.
+    revoked_device.lose(100);
+    let asked = dev.send("POST", &format!("/lamps/{revoked_lamp}/on-later"), &[], "");
+    assert_eq!(asked.status, 204, "{}", asked.text());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !outcomes(&url, &revoked)
+        .iter()
+        .any(|(_, outcome)| outcome == "unreachable")
+    {
+        assert!(Instant::now() < deadline, "{}", dev.log());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drop(dev);
+    let kept_of_it = crate::deployable::rows(
+        &url,
+        &format!(
+            "SELECT attested_by::text FROM jadpo_matter_devices WHERE device_id = '{revoked}'"
+        ),
+    )[0][0]
+        .clone();
+    revokes(&url, "Revoked");
+    crate::deployable::rows(
+        &url,
+        &format!("UPDATE jadpo_matter_devices SET attested_by = NULL WHERE device_id = '{kept}'"),
+    );
+    let (log_before, state_before) = (outcomes(&url, &revoked), state(&revoked));
+
+    let shown = |device: &str| -> Value {
+        let shown = jadpo(
+            &root,
+            &["matter", "devices", "show", device, "--json"],
+            false,
+        );
+        assert_eq!(shown.code, 0, "{}{}", shown.stdout, shown.stderr);
+        let shown: Value = serde_json::from_str(&shown.stdout).expect("JSON");
+        shown["data"]["device"].clone()
+    };
+    let refuses = |dev: &Dev| {
+        let on = dev.send("POST", &format!("/lamps/{revoked_lamp}/on"), &[], "");
+        assert!(on.status >= 400, "{}", on.text());
+        let set = post(
+            dev,
+            "/heating/setpoint",
+            &json!({"device_id": revoked, "setpoint": celsius("19")}),
+        );
+        assert_eq!(
+            set.json()["error"]["code"],
+            "setting_refused",
+            "{}",
+            set.text()
+        );
+        let read = dev.send("GET", &format!("/heating/meter/{revoked}"), &[], "");
+        assert!(read.status >= 400, "{}", read.text());
+        let shared = jadpo(&root, &["matter", "share", &revoked], false);
+        assert_eq!(shared.code, 1, "{}{}", shared.stdout, shared.stderr);
+        assert!(shared.stderr.contains("is revoked"), "{}", shared.stderr);
+        assert_eq!(shown(&revoked)["revocation"], "revoked");
+        // The other works on.
+        let on = dev.send("POST", &format!("/lamps/{kept_lamp}/on"), &[], "");
+        assert_eq!(on.status, 204, "{}\n{}", on.text(), dev.log());
+    };
+
+    let dev = holding(&root, &url);
+    let told = |dev: &Dev| dev.log().matches("matter.device_revoked").count();
+    assert_eq!(told(&dev), 1, "{}", dev.log());
+    refuses(&dev);
+    assert_eq!(shown(&kept)["revocation"], "unknown");
+    assert!(shown(&revoked)["revoked_at"].is_string());
+    let waiting = "SELECT status FROM jadpo_deliveries WHERE subscriber LIKE '%switch_on_when_asked' AND status IN ('succeeded', 'pending', 'running', 'sending')";
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !crate::deployable::rows(&url, waiting).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert!(
+        crate::deployable::rows(&url, waiting).is_empty(),
+        "the delivery failed: {:?}\n{}",
+        crate::deployable::rows(&url, "SELECT subscriber, status FROM jadpo_deliveries"),
+        dev.log()
+    );
+    // Both are pressed; only the other is heard.
+    let heard = |device: &str| {
+        events(&url, "OnOff.Changed", 0, Duration::ZERO)
+            .iter()
+            .filter(|event| event["endpoint"]["device_id"] == device)
+            .count()
+    };
+    let (heard_revoked, heard_kept) = (heard(&revoked), heard(&kept));
+    let before = state(&kept);
+    revoked_device.tell("on", "on");
+    kept_device.tell("off", "on");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while state(&kept) == before {
+        assert!(Instant::now() < deadline, "{}", dev.log());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(state(&revoked), state_before);
+    assert_eq!(heard(&revoked), heard_revoked);
+    assert!(heard(&kept) > heard_kept);
+    assert_eq!(outcomes(&url, &revoked), log_before);
+    let listed = jadpo(&root, &["matter", "devices"], false);
+    assert_eq!(listed.code, 0, "{}{}", listed.stdout, listed.stderr);
+    assert!(listed.stdout.contains("revoked"), "{}", listed.stdout);
+    drop(dev);
+
+    // Lists that no longer name it clear nothing.
+    crate::deployable::rows(
+        &url,
+        &format!(
+            "UPDATE jadpo_matter_devices SET attested_by = '{kept_of_it}' WHERE device_id = '{revoked}'"
+        ),
+    );
+    let dev = holding(&root, &url);
+    refuses(&dev);
+    assert_eq!(told(&dev), 0, "{}", dev.log());
+    assert_eq!(outcomes(&url, &revoked), log_before);
+    assert_eq!(state(&revoked), state_before);
+
+    let removed = jadpo(&root, &["matter", "remove", &revoked], false);
+    assert_eq!(removed.code, 0, "{}{}", removed.stdout, removed.stderr);
+    revoked_device.fabrics_until(<[Value]>::is_empty, Duration::from_secs(20));
+    assert_eq!(crate::deployable::count(&url, "jadpo_matter_devices"), 1);
 }
