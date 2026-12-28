@@ -640,6 +640,55 @@ fn the_system_needs_the_line_too() {
     );
 }
 
+/// So do a schedule's action and a batch's, each run as the system.
+#[test]
+fn a_schedule_and_a_batch_need_the_line_too() {
+    let go = "use lighting/entities { Lamp }\n\n/// Does nothing.\naction go(lamp_id: Lamp.id) -> Unit {\n    assert lamp_id == lamp_id\n}\n";
+    let public = "lighting.go: [Access.public]";
+
+    let first = "use app { home }\nuse lighting/failures { LampOffline }\n\n/// Switches on the newest device's first part.\naction switch_newest() fails LampOffline -> Unit {\n    var page: Page<Matter.Device> = home.devices.list()\n    match list.first(page.items) {\n        some(device) -> {\n            match list.first(device.endpoints) {\n                some(part) -> {\n                    attempt home.on_off.on(part.endpoint) {\n                        unreachable: LampOffline\n                    }\n                }\n                none -> {}\n            }\n        }\n        none -> {}\n    }\n}\n";
+    let nightly = "use lighting/actions { switch_newest }\n\n/// Switches it on each night.\nschedule switch_nightly {\n    every: 1d\n    run: switch_newest()\n}\n";
+    let extra = [
+        ("domains/lighting/actions/switch_newest.jadpo", first),
+        ("domains/lighting/schedules/switch_nightly.jadpo", nightly),
+    ];
+    assert_eq!(
+        reached_problems("Access.system", &[public], go, &extra),
+        [
+            "domains/lighting/schedules/switch_nightly.jadpo policy.system_grant_missing: `switch_nightly` runs as the system, which nothing lets send `home.on_off.on` to an endpoint read from no record"
+        ]
+    );
+    // A line that names only people doesn't let the system in.
+    let people = "lighting.switch_newest: [Access.public]";
+    assert!(has(
+        &reached_problems("Access.system", &[public, people], go, &extra),
+        "domains/lighting/schedules/switch_nightly.jadpo policy.system_grant_missing:"
+    ));
+    let system = "lighting.switch_newest: [Access.system]";
+    assert_eq!(
+        reached_problems("Access.system", &[public, system], go, &extra),
+        Vec::<String>::new()
+    );
+
+    let page = "/// A page of lamps.\ntype LampPage = Input {\n    page_size: PageSize {\n        default: 25\n    }\n    after: PageCursor {\n        optional: true\n    }\n}\n";
+    let query = "use lighting/entities { Lamp }\nuse lighting/types { LampPage }\n\n/// Every lamp.\nquery lamps(page: LampPage) -> Page<Lamp> {\n    from: Lamp\n    order: [Lamp.id asc]\n    page: {\n        size: page.page_size\n        after: page.after\n    }\n}\n";
+    let start = "use lighting/actions { switch_part }\nuse lighting/queries { lamps }\nuse lighting/types { LampPage }\n\n/// Switches every lamp on.\naction switch_all(page: LampPage) -> BatchRun {\n    return batches.each(\n        from: lamps(page),\n        each: lamp -> switch_part(lamp.endpoint)\n    )\n}\n";
+    let extra = [
+        ("domains/lighting/types/lamp_page.jadpo", page),
+        ("domains/lighting/queries/lamps.jadpo", query),
+        ("domains/lighting/actions/switch_part.jadpo", SWITCH_PART),
+        ("domains/lighting/actions/switch_all.jadpo", start),
+    ];
+    let refused = |lines: &[&str]| {
+        has(
+            &reached_problems("Access.system", lines, go, &extra),
+            "domains/lighting/actions/switch_all.jadpo policy.system_grant_missing: `switch_part` runs as the system, which nothing lets send `home.on_off.on` to an endpoint read from no record",
+        )
+    };
+    assert!(refused(&[public]));
+    assert!(!refused(&[public, "lighting.switch_part: [Access.system]"]));
+}
+
 /// A tool an agent calls over MCP needs the line as a route does: for a
 /// command to an endpoint read from no record, and to reach the fabric.
 #[test]
