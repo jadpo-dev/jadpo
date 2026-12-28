@@ -7491,6 +7491,22 @@ that holds the fabric starts and stops the radio with the controller
 (`host-native`'s `radio.rs`), and what happens to it comes to the same
 worker as `fabric::Happening::Radio`, for the log.
 
+How the radio is now is a `Status` its thread keeps and `Radio::status`
+reads: its state, its firmware, and its network's name, channel and PAN id.
+`/health/ready` gives the state's one word (`Controller::radio`). `jadpo
+thread` (`jadpo_cli::thread_radio`) asks `{"do": "thread"}` of the socket
+`jadpo matter` uses, and never opens the serial device; the answer has the
+status and how many Thread devices are reached which way, never which.
+`matter.rs` counts them from the records and from what the controller says
+at once, sending nothing (`Handle::on_radio`): each device on the radio's
+network, and whether the session its next request would go on, or the way
+one would be opened first, is through the radio. With no radio the command looks for
+`_meshcop._udp` itself (`border_router::networks`). Between tries `stack`
+looks at the device's name every two seconds without opening it, so one
+plugged in again is taken up at once; `probe::look` does the same for a
+server waiting as a standby (`Controller::radio_refused`), which logs what it
+finds once each time it begins to wait.
+
 `srp` is the network's registration server (RFC 9665), in Rust over the
 `openthread` crate's UDP socket: a device's DNS Update read with `domain`,
 its SIG(0) signature checked with `p256`, and what it said kept in a
@@ -7519,7 +7535,11 @@ from the sources the crate carries, on a pseudo-terminal; radios that hang,
 reset or send nonsense; and the virtual device paired onto Jadpo's network,
 with an OpenThread of its own (`jadpo-thread`'s `testing`) that registers it
 by OpenThread's client and carries its messages, commanded and reporting
-through a radio that is lost and found (`host-native`'s `tests/radio.rs`).
+through a radio that is lost and found (`host-native`'s `tests/radio.rs`);
+and `jadpo thread` asked of a running `jadpo dev` as its radio comes and goes
+(`jadpo-cli`'s `tests/thread_radio.rs`). The `jadpo` that needs goes to
+`target/thread-radio/`, beside the one without a radio that other tests run,
+and the two share cargo's build folder.
 
 **Commands, reads and writes** (area 11, "Commands, reads and writes").
 The checker reads `home.<cluster>.<call>` against the generated data

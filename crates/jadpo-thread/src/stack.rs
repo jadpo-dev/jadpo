@@ -15,6 +15,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
@@ -38,8 +39,8 @@ use crate::srp::{Registry, UPDATE_MAX};
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
-/// How often a device that isn't a radio is looked at, to see whether it
-/// has been unplugged.
+/// How often a device that isn't in use is looked at, without opening it,
+/// to see whether it has been unplugged or plugged in.
 const LOOKING: Duration = Duration::from_secs(2);
 
 /// How often the stack's role is looked at when nothing says it changed.
@@ -130,9 +131,85 @@ pub enum Happened {
     Stopped(String),
 }
 
+/// How a radio is now, none of it secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub state: State,
+    /// The radio's own words for its firmware, once it has given them.
+    pub firmware: Option<String>,
+    /// The network it is on, or is joining, or was on when it was lost.
+    pub network: Option<Network>,
+}
+
+/// What a radio is doing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// Its device is being asked what it is for the first time.
+    Opening,
+    /// Its device can't be used, and is looked for again.
+    Refused(Refusal),
+    /// It is forming or joining its network, or has fallen off it.
+    Joining,
+    Joined(Role),
+    /// It was in use and is lost, for what is given, and is looked for
+    /// again.
+    Lost(String),
+    /// It is given up until the app restarts.
+    Stopped {
+        why: String,
+        /// What to do about it, as an order.
+        fix: String,
+    },
+}
+
+/// What a network says of itself to anyone in range of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Network {
+    /// Whatever the network was named: whoever shows it takes out what a
+    /// terminal would obey.
+    pub name: String,
+    pub channel: u8,
+    pub pan_id: u16,
+}
+
+/// A radio's [`Status`], which its thread keeps and others read.
+#[derive(Clone, Debug)]
+struct Now(Arc<Mutex<Status>>);
+
+impl Now {
+    fn change(&self, change: impl FnOnce(&mut Status)) {
+        change(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    fn is(&self, state: State) {
+        self.change(|now| now.state = state);
+    }
+
+    /// The device was refused. One that was in use and is no longer there,
+    /// or no longer answers, is lost still; for any other reason what is
+    /// there is another device, or can't be asked.
+    fn refused(&self, refusal: &Refusal) {
+        let away = matches!(
+            refusal,
+            Refusal::Missing | Refusal::Silent | Refusal::Stopped | Refusal::Unopened(_)
+        );
+        self.change(|now| match now.state {
+            State::Lost(_) if away => now.state = State::Lost(refusal.found()),
+            _ => {
+                *now = Status {
+                    state: State::Refused(refusal.clone()),
+                    firmware: None,
+                    network: None,
+                }
+            }
+        });
+    }
+}
+
 /// A radio in use, or looked for, until it is stopped or dropped.
 #[derive(Debug)]
 pub struct Radio {
+    now: Now,
     stop: async_channel::Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -145,11 +222,17 @@ impl Radio {
         say: impl Fn(Happened) + Send + 'static,
     ) -> std::io::Result<Radio> {
         let (stop, stopped) = async_channel::bounded::<()>(1);
+        let now = Now(Arc::new(Mutex::new(Status {
+            state: State::Opening,
+            firmware: None,
+            network: None,
+        })));
+        let kept_now = now.clone();
         let thread = std::thread::Builder::new()
             .name("jadpo-thread".to_string())
             .spawn(move || {
                 let run = std::panic::AssertUnwindSafe(|| {
-                    let kept = Lasting::new(stopped.clone());
+                    let kept = Lasting::new(stopped.clone(), now.clone());
                     async_io::block_on(future::or(
                         async {
                             let _ = stopped.recv().await;
@@ -165,15 +248,25 @@ impl Radio {
                 // OpenThread's state after a panic is anyone's guess, so it
                 // isn't started again.
                 if failed {
-                    say(Happened::Stopped(
-                        "it failed in a way that needs the app restarted".to_string(),
-                    ));
+                    let why = "it failed in a way that needs the app restarted";
+                    now.is(State::Stopped {
+                        why: why.to_string(),
+                        fix: "Start the app again".to_string(),
+                    });
+                    say(Happened::Stopped(why.to_string()));
                 }
             })?;
         Ok(Radio {
+            now: kept_now,
             stop,
             thread: Some(thread),
         })
+    }
+
+    /// How it is now.
+    pub fn status(&self) -> Status {
+        let now = self.now.0.lock().unwrap_or_else(PoisonError::into_inner);
+        now.clone()
     }
 
     /// Stops the radio, and waits until its device is closed.
@@ -194,6 +287,7 @@ impl Drop for Radio {
 /// What outlasts a radio lost and found, while the app runs.
 struct Lasting {
     stopped: async_channel::Receiver<()>,
+    now: Now,
     /// Whether devices are told to register here.
     serving: Cell<bool>,
     registry: RefCell<Registry>,
@@ -204,9 +298,10 @@ struct Lasting {
 }
 
 impl Lasting {
-    fn new(stopped: async_channel::Receiver<()>) -> Lasting {
+    fn new(stopped: async_channel::Receiver<()>, now: Now) -> Lasting {
         Lasting {
             stopped,
+            now,
             serving: Cell::new(false),
             registry: RefCell::default(),
             registering: port(&REGISTERING),
@@ -237,9 +332,10 @@ fn port(ports: &Range<u16>) -> u16 {
 /// Runs the radio until dropped.
 async fn run(config: &Config, lasting: &Lasting, say: &impl Fn(Happened)) {
     if !OpenThread::version().contains(BUILT) {
-        say(Happened::Stopped(
-            "OpenThread was compiled without Jadpo's settings. Build the app again from an empty target folder".to_string(),
-        ));
+        let why = "OpenThread was compiled without Jadpo's settings".to_string();
+        let fix = "Build the app again from an empty target folder".to_string();
+        say(Happened::Stopped(format!("{why}. {fix}")));
+        lasting.now.is(State::Stopped { why, fix });
         return;
     }
     let mut kept = Kept::default();
@@ -249,10 +345,15 @@ async fn run(config: &Config, lasting: &Lasting, say: &impl Fn(Happened)) {
         let refusal = match probe::opened(&config.device).await {
             Ok((port, found)) => {
                 refused = None;
+                lasting.now.change(|now| {
+                    now.state = State::Joining;
+                    now.firmware = Some(found.firmware.clone());
+                });
                 let started = Instant::now();
                 let why = on(port, &found, config, lasting, &mut kept, say).await;
                 config.mesh.lost();
                 lasting.serving.set(false);
+                lasting.now.is(State::Lost(why.clone()));
                 say(Happened::Lost(why));
                 // One that keeps failing as it starts isn't tried in a rush.
                 if started.elapsed() > LONGEST_WAIT {
@@ -264,23 +365,37 @@ async fn run(config: &Config, lasting: &Lasting, say: &impl Fn(Happened)) {
         };
         if let Some(refusal) = refusal {
             let other = refusal.is_other();
+            lasting.now.refused(&refusal);
             if refused.as_ref() != Some(&refusal) {
                 say(Happened::Refused(refusal.clone()));
                 refused = Some(refusal);
             }
             if other {
-                unplugged(&config.device).await;
+                replugged(&config.device).await;
                 wait = FIRST_WAIT;
                 continue;
             }
         }
-        Timer::after(wait).await;
-        wait = (wait * 2).min(LONGEST_WAIT);
+        // One plugged in again is taken up at once, however long it was
+        // away, and one whose permissions change is asked again.
+        let changed = async {
+            replugged(&config.device).await;
+            true
+        };
+        let waited = async {
+            Timer::after(wait).await;
+            false
+        };
+        wait = if future::or(changed, waited).await {
+            FIRST_WAIT
+        } else {
+            (wait * 2).min(LONGEST_WAIT)
+        };
     }
 }
 
-/// Waits until the device at `path` is gone, or another is there.
-async fn unplugged(path: &Path) {
+/// Waits until the device at `path` is gone, or there, or another is.
+async fn replugged(path: &Path) {
     use std::os::unix::fs::MetadataExt as _;
     let seen = || {
         let about = std::fs::metadata(path).ok()?;
@@ -552,6 +667,15 @@ impl On<'_, '_> {
                 Some(_) => self.serve(),
                 None => self.mesh.lost(),
             }
+            self.lasting.now.change(|now| {
+                now.state = role.map_or(State::Joining, State::Joined);
+                // Read each time, since the network can change them.
+                now.network = Some(Network {
+                    name: thread.network_name(str::to_string),
+                    channel: thread.channel(),
+                    pan_id: thread.pan_id(),
+                });
+            });
             if role != last {
                 if let Some(role) = role {
                     say(Happened::Joined {

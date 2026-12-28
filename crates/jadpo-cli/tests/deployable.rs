@@ -654,6 +654,7 @@ fn next_after_failures(lines: &Receiver<Value>, seconds: u64) -> Value {
     }
 }
 
+#[track_caller]
 fn ticked(lines: &Receiver<Value>, seconds: u64, wanted: impl Fn(&Value) -> bool) -> Value {
     let until = Instant::now() + Duration::from_secs(seconds);
     loop {
@@ -1170,14 +1171,15 @@ fn a_teaching_example_is_built_refuses_to_start_out_of_date_serves_and_drains_th
     assert_eq!(line["problems"], serde_json::json!([]), "{line}");
     assert_eq!(line["unbuilt"], serde_json::json!([]), "{line}");
     // A store the tick can't work in is logged too: here the table of
-    // idempotency keys the hourly pass sweeps, made due then gone for a moment.
-    rows(
-        &connection,
-        "UPDATE jadpo_housekeeping SET last_cleaned_at = NULL",
-    );
+    // idempotency keys the hourly pass sweeps, gone for a moment, then made
+    // due: a tick between the two the other way round would sweep it.
     rows(
         &connection,
         "ALTER TABLE jadpo_idempotency_keys RENAME TO jadpo_idempotency_keys_away",
+    );
+    rows(
+        &connection,
+        "UPDATE jadpo_housekeeping SET last_cleaned_at = NULL",
     );
     let line = ticked(&lines, 30, |line| {
         line["problems"]

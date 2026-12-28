@@ -540,6 +540,7 @@ pub struct Controller {
     asks: async_channel::Sender<Ask>,
     watches: async_channel::Sender<Watching>,
     keeps: async_channel::Sender<Kept>,
+    placings: async_channel::Sender<Placing>,
     heard: Heard,
     happenings: Happenings,
     stopping: Arc<AtomicBool>,
@@ -563,6 +564,7 @@ impl Controller {
         let (watches, watch_requests) = async_channel::unbounded();
         // One answer for the one pairing under way.
         let (keeps, kept) = async_channel::bounded(1);
+        let (placings, placing) = async_channel::bounded(REQUESTS_WAITING);
         let heard = Heard::default();
         let hearing = heard.clone();
         let (happened, happenings) = happenings::channel();
@@ -581,6 +583,7 @@ impl Controller {
                     asks: ask_requests,
                     watches: watch_requests,
                     kept,
+                    placings: placing,
                     heard: hearing,
                     happened,
                     stopped,
@@ -598,6 +601,7 @@ impl Controller {
                 asks,
                 watches,
                 keeps,
+                placings,
                 heard,
                 happenings,
                 stopping,
@@ -669,6 +673,7 @@ impl Controller {
             asks: self.asks.clone(),
             watches: self.watches.clone(),
             keeps: self.keeps.clone(),
+            placings: self.placings.clone(),
             heard: self.heard.clone(),
             happenings: self.happenings.clone(),
         }
@@ -698,6 +703,7 @@ impl Controller {
         self.others.close();
         self.asks.close();
         self.watches.close();
+        self.placings.close();
         let Some(thread) = self.thread.take() else {
             return;
         };
@@ -722,9 +728,18 @@ pub struct Handle {
     asks: async_channel::Sender<Ask>,
     watches: async_channel::Sender<Watching>,
     keeps: async_channel::Sender<Kept>,
+    placings: async_channel::Sender<Placing>,
     heard: Heard,
     happenings: Happenings,
 }
+
+/// Who asks which devices are on the radio's network, and waits.
+type Placing = std::sync::mpsc::SyncSender<OnRadio>;
+
+/// The devices on the network of the controller's radio, by node id, and
+/// whether each is reached through the radio now: one found over IP too may
+/// be reached there.
+pub type OnRadio = std::collections::BTreeMap<u64, bool>;
 
 /// Whether the runtime kept that a pairing is about to complete.
 struct Kept {
@@ -887,6 +902,17 @@ impl Handle {
         answered.recv().await.ok().flatten()
     }
 
+    /// The devices on the radio's network and which of them it reaches, by
+    /// the sessions there are and, for a device with none, the way one would
+    /// be opened first. It sends nothing and opens nothing, and blocks for
+    /// at most `within`: `None` when the controller hasn't said by then, or
+    /// has stopped.
+    pub fn on_radio(&self, within: StdDuration) -> Option<OnRadio> {
+        let (answer, answered) = std::sync::mpsc::sync_channel(1);
+        self.placings.try_send(answer).ok()?;
+        answered.recv_timeout(within).ok()
+    }
+
     /// Sends `asking` to the device with node id `node_id` over its
     /// operational session, waiting at most `timeout_ms` in all, its turn
     /// and the session opened included. Calls to one device go in the order
@@ -927,6 +953,7 @@ struct Lines {
     asks: async_channel::Receiver<Ask>,
     watches: async_channel::Receiver<Watching>,
     kept: async_channel::Receiver<Kept>,
+    placings: async_channel::Receiver<Placing>,
     heard: Heard,
     happened: Teller,
     stopped: async_channel::Receiver<()>,
@@ -1169,7 +1196,10 @@ impl<C: Crypto> Node<'_, C> {
             );
             let _ = futures_lite::future::zip(
                 futures_lite::future::zip(others, self.asks()),
-                futures_lite::future::zip(self.subscriptions(), self.moves()),
+                futures_lite::future::zip(
+                    self.subscriptions(),
+                    futures_lite::future::zip(self.moves(), self.placings()),
+                ),
             )
             .await;
             core::future::pending::<Result<(), Error>>().await

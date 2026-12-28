@@ -59,4 +59,4 @@ pub mod testing;
 pub use mesh::{DATAGRAM_MAX, Datagram, Mesh};
 pub use probe::Refusal;
 #[cfg(feature = "openthread")]
-pub use stack::{Config, Happened, Radio, Role};
+pub use stack::{Config, Happened, Network, Radio, Role, State, Status};

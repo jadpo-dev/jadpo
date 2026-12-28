@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use async_io::Timer;
 use futures_lite::future;
+use rustix::fs::Access;
 
 use crate::hdlc;
 use crate::port::{Port, SPEEDS};
@@ -49,6 +50,8 @@ pub enum Refusal {
     Forbidden,
     /// Another program has it.
     Busy,
+    /// It is a file, or another kind of device.
+    NotSerial,
     /// The system couldn't open it, for what it says.
     Unopened(String),
     /// Nothing answered.
@@ -86,10 +89,14 @@ impl Refusal {
 
     fn unopened(error: &std::io::Error) -> Refusal {
         use std::io::ErrorKind;
+        if error.raw_os_error() == Some(rustix::io::Errno::NOTTY.raw_os_error()) {
+            return Refusal::NotSerial;
+        }
         match error.kind() {
             ErrorKind::NotFound => Refusal::Missing,
             ErrorKind::PermissionDenied => Refusal::Forbidden,
             ErrorKind::ResourceBusy => Refusal::Busy,
+            ErrorKind::IsADirectory => Refusal::NotSerial,
             _ => Refusal::Unopened(error.to_string().chars().take(REASON_MAX).collect()),
         }
     }
@@ -97,45 +104,85 @@ impl Refusal {
 
 const FLASH: &str = "Flash it with OpenThread's radio co-processor firmware (`ot-rcp`)";
 
-impl std::fmt::Display for Refusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Refusal {
+    /// What was found, starting in lower case, with nothing at its end.
+    pub fn found(&self) -> String {
         match self {
-            Refusal::Missing => f.write_str(
-                "there is no such device. Connect the radio, or give the setting its serial device's name",
-            ),
-            Refusal::Forbidden => f.write_str(
-                "this user can't read and write it. Give the app's user access, through the `dialout` group on most Linux systems",
-            ),
-            Refusal::Busy => f.write_str("another program is using it. Stop that program, or give Jadpo a radio of its own"),
-            Refusal::Unopened(reason) => write!(f, "it couldn't be opened: {reason}"),
-            Refusal::Silent => write!(
-                f,
-                "nothing answered. {FLASH}, or give the setting the radio's own serial device"
-            ),
-            Refusal::Unknown => write!(
-                f,
-                "it answered, but not as a Thread radio. {FLASH}, or give the setting the radio's own serial device"
-            ),
-            Refusal::Zigbee(whose) => write!(f, "it runs {whose} Zigbee firmware. {FLASH}"),
-            Refusal::Multiprotocol => write!(
-                f,
-                "it runs Silicon Labs' multiprotocol firmware, which shares one radio between Zigbee and Thread. {FLASH}"
-            ),
-            Refusal::WholeDevice { firmware } => write!(
-                f,
-                "it runs OpenThread as a whole Thread device (`{firmware}`), not as a radio. {FLASH}"
+            Refusal::Missing => "there is no such device".to_string(),
+            Refusal::Forbidden => "this user can't read and write it".to_string(),
+            Refusal::Busy => "another program is using it".to_string(),
+            Refusal::NotSerial => "it isn't a serial device".to_string(),
+            Refusal::Unopened(reason) => format!("it couldn't be opened: {reason}"),
+            Refusal::Silent => "nothing answered".to_string(),
+            Refusal::Unknown => "it answered, but not as a Thread radio".to_string(),
+            Refusal::Zigbee(whose) => format!("it runs {whose} Zigbee firmware"),
+            Refusal::Multiprotocol => {
+                "it runs Silicon Labs' multiprotocol firmware, which shares one radio between Zigbee and Thread".to_string()
+            }
+            Refusal::WholeDevice { firmware } => format!(
+                "it runs OpenThread as a whole Thread device (`{firmware}`), not as a radio"
             ),
             Refusal::Version {
                 firmware,
                 major,
                 minor,
-            } => write!(
-                f,
-                "its firmware (`{firmware}`) speaks version {major}.{minor} of Spinel, and Jadpo speaks version {}. {FLASH} of a current release",
+            } => format!(
+                "its firmware (`{firmware}`) speaks version {major}.{minor} of Spinel, and Jadpo speaks version {}",
                 spinel::MAJOR
             ),
-            Refusal::Stopped => f.write_str("it stopped answering as it was asked what it is"),
+            Refusal::Stopped => "it stopped answering as it was asked what it is".to_string(),
         }
+    }
+
+    /// What to do about it, as an order, with nothing at its end.
+    pub fn fix(&self) -> String {
+        match self {
+            Refusal::Missing => {
+                "Connect the radio, or give the setting its serial device's name".to_string()
+            }
+            // A program keeps the groups it was started with.
+            Refusal::Forbidden if cfg!(target_os = "linux") => {
+                "Give the app's user access, through the `dialout` group on most Linux systems, then start the app again".to_string()
+            }
+            Refusal::Forbidden => {
+                "Give the app's user access to it, then start the app again".to_string()
+            }
+            Refusal::Busy => "Stop that program, or give Jadpo a radio of its own".to_string(),
+            Refusal::NotSerial => {
+                "Give the setting the name of the radio's serial device".to_string()
+            }
+            Refusal::Unopened(_) | Refusal::Stopped => {
+                "Unplug the radio, then connect it again".to_string()
+            }
+            Refusal::Silent | Refusal::Unknown => {
+                format!("{FLASH}, or give the setting the radio's own serial device")
+            }
+            Refusal::Version { .. } => format!("{FLASH} of a current release"),
+            Refusal::Zigbee(_) | Refusal::Multiprotocol | Refusal::WholeDevice { .. } => {
+                FLASH.to_string()
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}. {}", self.found(), self.fix())
+    }
+}
+
+/// Whether the serial device at `path` is there and this user may read and
+/// write it, without opening it, which could reset the radio or take it
+/// from the program that has it. What it is, only [`opened`] says.
+pub fn look(path: &Path) -> Result<(), Refusal> {
+    use std::os::unix::fs::FileTypeExt as _;
+    let about = std::fs::metadata(path).map_err(|error| Refusal::unopened(&error))?;
+    if !about.file_type().is_char_device() {
+        return Err(Refusal::NotSerial);
+    }
+    match rustix::fs::access(path, Access::READ_OK | Access::WRITE_OK) {
+        Err(rustix::io::Errno::ACCESS | rustix::io::Errno::PERM) => Err(Refusal::Forbidden),
+        _ => Ok(()),
     }
 }
 
@@ -422,13 +469,29 @@ mod tests {
             Refusal::Missing,
             Refusal::Forbidden,
             Refusal::Busy,
+            Refusal::NotSerial,
+            Refusal::Unopened("Input/output error (os error 5)".to_string()),
             Refusal::Silent,
             Refusal::Unknown,
             Refusal::Zigbee("Silicon Labs'"),
             Refusal::Multiprotocol,
+            Refusal::WholeDevice {
+                firmware: "OPENTHREAD/1".to_string(),
+            },
+            Refusal::Version {
+                firmware: "OPENTHREAD/1".to_string(),
+                major: 3,
+                minor: 9,
+            },
+            Refusal::Stopped,
         ] {
-            let said = refusal.to_string();
-            assert!(said.contains(". ") && !said.ends_with('.'), "{said}");
+            let (found, fix) = (refusal.found(), refusal.fix());
+            assert!(found.starts_with(char::is_lowercase), "{found}");
+            assert!(fix.starts_with(char::is_uppercase), "{fix}");
+            assert!(!found.ends_with('.') && !fix.ends_with('.'), "{refusal}");
+            assert_eq!(refusal.to_string(), format!("{found}. {fix}"));
         }
+        let said = Refusal::Forbidden.to_string();
+        assert_eq!(said.contains("dialout"), cfg!(target_os = "linux"));
     }
 }

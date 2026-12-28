@@ -7,13 +7,16 @@ takes CMake, a C++ compiler and libclang to build. This lints the crates
 that have it, then runs their tests with it, over OpenThread's simulated
 radio, `ot-rcp`, which the tests build from the sources the `openthread-sys`
 crate carries: processes that form and join a network, and a Matter device
-paired onto Jadpo's, which registers there and is reached through the radio.
+paired onto Jadpo's, which registers there and is reached through the radio;
+and `jadpo thread` asked of a running `jadpo dev` whose radio comes and goes,
+which uses PostgreSQL as every live test does.
 
 A machine without CMake or libclang says it was skipped.
 
   python3 tools/checks/thread_radio.py
 """
 
+import json
 import os
 import re
 import shutil
@@ -45,6 +48,17 @@ def run(*command: str) -> str:
     return done.stdout
 
 
+def apart() -> list[str]:
+    """What has cargo put the `jadpo` it builds in a folder of its own, not in
+    place of the one without a radio that other steps run meanwhile, and
+    still share what the two are built from."""
+    found = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--no-deps', '--locked'],
+                           cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
+    folders = json.loads(found.stdout)
+    return ['--config', f'build.build-dir={json.dumps(folders["build_directory"])}',
+            '--target-dir', str(Path(folders['target_directory']) / 'thread-radio')]
+
+
 def main() -> None:
     lacking = [name for name, there in (
         ('CMake', shutil.which('cmake')), ('libclang', libclang())) if not there]
@@ -58,7 +72,9 @@ def main() -> None:
         '--', '-D', 'warnings')
     said = run('cargo', 'test', '--locked', '-p', 'jadpo-thread', '--features', 'testing')
     said += run('cargo', 'test', '--locked', '-p', 'jadpo-host-native', '--features', 'radio-testing',
-                '--test', 'integration', 'radio::')
+                '--lib', '--test', 'integration', 'radio::')
+    said += run('cargo', 'test', '--locked', *apart(), '-p', 'jadpo-cli', '--features', 'radio',
+                '--test', 'integration', 'thread_radio::')
     passed = sum(int(count) for count in re.findall(r'(\d+) passed', said))
     print(f'passed: {passed} tests of a Thread radio of Jadpo\'s own, over OpenThread\'s simulated one')
 

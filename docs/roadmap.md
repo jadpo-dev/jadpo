@@ -80,7 +80,7 @@ pinned, wrapped in a native-only crate behind Jadpo's own types; Jadpo's
 own Thread radio is OpenThread, embedded through esp-rs/openthread over
 Spinel. Neither the C++ SDK nor ot-br-posix is used. The stages are taken
 in order: devices on the network (to MT7), Bluetooth and Thread
-datasets (MT8 to MT11), a radio of Jadpo's own (MT15), and Jadpo
+datasets (MT8 to MT11), a radio of Jadpo's own, and Jadpo
 as a border router (MT16 to MT20). Each
 chunk turns the fragments of the topics it builds into checked examples,
 and designs each CLI screen it builds with the design skills first.
@@ -110,18 +110,8 @@ radios.
   Done when the device pairs onto the network `wifi:` names and answers a
   command, and the failure without the profile names it.
   Rows: area 11, "Pairing a new Matter device over Bluetooth".
-- [ ] **MT15 Radio checks, and `jadpo thread`** `opus · high`:
-  area 11, "Radios Jadpo works with" and "Where Thread runs"; area 14,
-  "`jadpo thread`". `jadpo thread` and its `--json`; the serial device
-  checked as the app starts (present, readable and writable, with the
-  `dialout` hint), its firmware named; a radio unplugged and plugged in
-  again recovered; `/health/ready`'s line for the radio. Done when each
-  refusal names its fix, a radio that returns is in use again within a
-  minute with no restart, and `jadpo thread` shows the simulated network.
-  Rows: area 11, "A Thread radio of Jadpo's own"; area 14, "jadpo matter
-  and jadpo thread".
-- [ ] **MT16 OpenThread's border router, built in** `opus · xhigh` after
-  MT15: area 11, "Jadpo as a border router". OpenThread's border-routing
+- [ ] **MT16 OpenThread's border router, built in** `opus · xhigh`:
+  area 11, "Jadpo as a border router". OpenThread's border-routing
   features in the native crate; `border_router: true` and its checks;
   `NetworkChange.border_router`; `CAP_NET_ADMIN`, `CAP_NET_RAW` and a TUN
   device checked as the deployable starts and listed by `jadpo build`;
@@ -165,8 +155,8 @@ radios.
   way, and reaches the Thread device from a phone through Jadpo as the
   border router. Done when both reviews' findings are fixed or written on
   the pages, and the maintainer's devices work as the pages say.
-  Rows: area 11, "Pairing a new Matter device over Bluetooth", "A Thread
-  radio of Jadpo's own", "Jadpo as a Thread border router".
+  Rows: area 11, "Pairing a new Matter device over Bluetooth", "Jadpo as a
+  Thread border router".
 
 ## Phase 9: Performance
 

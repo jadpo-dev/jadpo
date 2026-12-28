@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use futures_lite::future::{block_on, or};
 use jadpo_matter::{
     Answered, Asking, Bluetooth, Code, Config, Controller, Discriminator, Happening, Network,
-    PairRequest, Removal, Step, ThreadDataset, Tlv, TrustStore, Watch, new_fabric,
+    OnRadio, PairRequest, Removal, Step, ThreadDataset, Tlv, TrustStore, Watch, new_fabric,
 };
 use jadpo_thread::{Happened, Mesh, Radio};
 use serde_json::Value;
@@ -242,6 +242,9 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
     // One on this machine's network is reached there beside it.
     pairs(&controller, &plug, PLUG);
     assert_eq!(switch(&controller, 0x52, true), Answered::Done);
+    // What `jadpo thread` counts by.
+    let placed = |controller: &Controller| controller.handle().on_radio(PATIENCE);
+    assert_eq!(placed(&controller), Some(OnRadio::from([(BULB, true)])));
 
     let watch = |node_id: u64| Watch {
         node_id,
@@ -292,6 +295,10 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
     hears(&controller, BULB, true);
     assert_eq!(switch(&controller, 0x52, false), Answered::Done);
     assert_eq!(switch(&controller, 0x53, false), Answered::Done);
+    let placed = placed(&controller).unwrap();
+    assert_eq!(placed.get(&BULB), Some(&true));
+    // Whichever way it is reached by now.
+    assert!(placed.contains_key(&LAMP) && !placed.contains_key(&PLUG));
 
     assert_eq!(block_on(controller.remove(BULB)), Removal::Removed);
     controller.stop();

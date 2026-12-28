@@ -187,6 +187,13 @@ fn controller_with(fabric: Fabric, air: &Arc<Air>) -> Controller {
     .expect("the controller starts")
 }
 
+/// The devices the controller says are on the radio's network, and whether
+/// it says the radio reaches each.
+fn placed(controller: &Controller) -> Vec<(u64, bool)> {
+    let said = controller.handle().on_radio(PATIENCE);
+    said.expect("it says").into_iter().collect()
+}
+
 /// Sends the switch's command `command`: 0 off, 1 on, 2 to the other.
 fn switch(controller: &Controller, node_id: u64, command: u32) -> Answered {
     let asking = Asking::Invoke {
@@ -240,11 +247,14 @@ fn a_device_found_both_ways_goes_by_the_radio_and_over_ip_while_that_is_gone() {
     air.register(&name, &[Some(&lamp)]);
     let controller = controller_with(fabric, &air);
 
+    // With no session yet, by the way one would be opened, unasked.
+    assert_eq!(placed(&controller), [(LAMP, true)]);
     assert_eq!(switch(&controller, PLUG, 1), Answered::Done);
     assert_eq!(air.carried(), 0, "it isn't on the radio's network");
     assert_eq!(switch(&controller, LAMP, 1), Answered::Done);
     assert!(air.carried() > 0, "it is on the radio's network");
     assert_eq!(block_on(controller.route(LAMP)), Some(true));
+    assert_eq!(placed(&controller), [(LAMP, true)]);
     // At least a minute between its reports, so only its session closing
     // has it subscribed to again.
     assert!(controller.watch(Watch {
@@ -263,18 +273,23 @@ fn a_device_found_both_ways_goes_by_the_radio_and_over_ip_while_that_is_gone() {
     lamp.tell("on", "on");
     hears(&controller, true);
     assert_eq!(switch(&controller, PLUG, 0), Answered::Done);
+    assert_eq!(placed(&controller), []);
 
     // It returns, and has to last before anything goes back to it.
     air.turn(true);
     let returned = Instant::now();
     assert_eq!(switch(&controller, LAMP, 0), Answered::Done);
     hears(&controller, false);
+    // Registered there, and said to be reached as it is.
+    assert_eq!(placed(&controller), [(LAMP, false)]);
     assert_eq!(air.carried(), carried, "over IP still");
-    while air.carried() == carried {
+    // How long that is, `controller/ways.rs`'s own tests say, by a clock
+    // they set. Here a session lost on a busy machine may end it sooner,
+    // since the next one is opened by the radio.
+    while placed(&controller) != [(LAMP, true)] {
         assert!(returned.elapsed() < 2 * PATIENCE, "it never went back");
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(returned.elapsed() >= Duration::from_secs(25));
     // Its subscription goes back with it, whichever session it was on.
     std::thread::sleep(Duration::from_secs(2));
     let carried = air.carried();
@@ -282,6 +297,7 @@ fn a_device_found_both_ways_goes_by_the_radio_and_over_ip_while_that_is_gone() {
     hears(&controller, true);
     assert_eq!(switch(&controller, LAMP, 0), Answered::Done);
     assert!(air.carried() > carried);
+    assert_eq!(placed(&controller), [(LAMP, true)]);
     assert_eq!(block_on(controller.remove(LAMP)), Removal::Removed);
 }
 
@@ -358,6 +374,7 @@ fn a_device_the_radio_reaches_no_more_is_reached_over_ip() {
         assert_eq!(switch(&controller, LAMP, command), Answered::Done);
         assert!(asked.elapsed() < Duration::from_secs(1), "it has a session");
     }
+    assert_eq!(placed(&controller), [(LAMP, false)], "it is registered");
 }
 
 /// What registers under a device's name is only where to look. Another
@@ -378,8 +395,11 @@ fn a_stranger_under_a_devices_name_on_the_radios_network_only_costs_a_try() {
         // It isn't tried again for each command.
         let carried = air.carried();
         assert_eq!(switch(&controller, LAMP, 0), Answered::Done);
+        assert_eq!(placed(&controller), [(LAMP, false)]);
         assert_eq!(air.carried(), carried);
         controller.stop();
+        let stopped = controller.handle().on_radio(PATIENCE);
+        assert_eq!(stopped, None);
     }
 }
 

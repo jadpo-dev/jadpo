@@ -84,7 +84,7 @@ fn with_thread(name: &str, fabric: bool) -> PathBuf {
 }
 
 /// The same with a radio of the app's own, and a fabric.
-fn with_radio(name: &str) -> PathBuf {
+pub(super) fn with_radio(name: &str) -> PathBuf {
     let root = with_thread(name, true);
     for (path, from, to) in [
         (
@@ -107,13 +107,13 @@ fn with_radio(name: &str) -> PathBuf {
 }
 
 /// A new Thread network's dataset.
-fn dataset() -> String {
+pub(super) fn dataset() -> String {
     jadpo_std::matter::dataset::generate(&|bytes| getrandom::fill(bytes).is_ok())
         .expect("a dataset")
 }
 
 /// Whether `shown` holds any eight bytes of `dataset`.
-fn shows(shown: &str, dataset: &str) -> bool {
+pub(super) fn shows(shown: &str, dataset: &str) -> bool {
     let shown = shown.to_lowercase();
     (0..=dataset.len().saturating_sub(16))
         .step_by(2)
@@ -121,7 +121,7 @@ fn shows(shown: &str, dataset: &str) -> bool {
 }
 
 /// Adds `lines` to the project's `.env.local`.
-fn set(root: &Path, lines: &str) {
+pub(super) fn set(root: &Path, lines: &str) {
     let mut file = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -473,7 +473,7 @@ fn a_device_that_needs_wifi_fails_no_network_without_it() {
 #[ignore = "needs Linux with BlueZ and two Bluetooth controllers, as hci_vhci makes"]
 fn a_thread_device_joins_the_apps_own_network_and_is_reached_through_its_radio() {
     controllers();
-    let air = crate::simulated::Air::new(9);
+    let air = crate::simulated::Air::new(7);
     let (own, others) = (air.radio(1), air.radio(2));
     let root = with_radio("bluetooth-radio");
     let dataset = dataset();

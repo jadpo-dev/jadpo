@@ -18,6 +18,10 @@ impl Mesh {
     }
 }
 
+pub(crate) fn refused(_setting: &RadioSetting) -> Option<String> {
+    None
+}
+
 pub(crate) struct Radio;
 
 impl Radio {
@@ -28,6 +32,14 @@ impl Radio {
         _told: &async_channel::Sender<Happened>,
     ) -> Option<Radio> {
         None
+    }
+
+    pub(crate) fn word(&self) -> &'static str {
+        "stopped"
+    }
+
+    pub(crate) fn shown(&self) -> serde_json::Value {
+        serde_json::Value::Null
     }
 
     pub(crate) fn stop(self) {}

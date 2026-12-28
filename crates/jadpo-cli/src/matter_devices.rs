@@ -101,12 +101,23 @@ pub struct App {
     pub setting: Option<String>,
 }
 
+/// `command` as it is typed: `jadpo thread`, or one of `jadpo matter`'s.
+fn typed(command: &str) -> String {
+    match command {
+        "thread" => "jadpo thread".to_string(),
+        _ => format!("jadpo matter {command}"),
+    }
+}
+
 /// The running app `call` names, found from the project at its folder:
-/// `jadpo dev`'s, or with `--deployable` that deployable's.
+/// `jadpo dev`'s, or with `--deployable` that deployable's. `command` is
+/// `thread`, or what follows `jadpo matter`.
 pub fn app(call: &Call, command: &str) -> Result<App, Box<Reply>> {
+    let (typed, thread) = (typed(command), command == "thread");
     let cwd = call.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
     let Some(root) = jadpo_db::find_root(&cwd) else {
-        return Err(Box::new(project_not_found("matter")));
+        let name = if thread { "thread" } else { "matter" };
+        return Err(Box::new(project_not_found(name)));
     };
     let loaded = jadpo_db::load(&root);
     let whose = match call.value("--deployable") {
@@ -116,14 +127,18 @@ pub fn app(call: &Call, command: &str) -> Result<App, Box<Reply>> {
             if declared.get(name).is_none() {
                 let names = declared.names();
                 let listed: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
-                return Err(Box::new(Reply::failed(arguments(
+                let mut refused = arguments(
                     format!("`{name}` isn't one of the app's deployables"),
                     format!("The app's deployables are {}.", listed.join(", ")),
                     match jadpo_diag::nearest(name, names.iter().copied()) {
                         Some(near) => format!("Use `--deployable {near}`"),
                         None => "Name one of them with `--deployable`".to_string(),
                     },
-                ))));
+                );
+                if thread {
+                    refused.rule = &rule::CLI_THREAD_ARGUMENTS;
+                }
+                return Err(Box::new(Reply::failed(refused)));
             }
             Whose::Deployable(name.to_string())
         }
@@ -133,7 +148,7 @@ pub fn app(call: &Call, command: &str) -> Result<App, Box<Reply>> {
         return Err(Box::new(Reply::failed(unavailable(
             "The app has no Matter connection".to_string(),
             format!(
-                "`jadpo matter {command}` works on a Matter connection's fabric, `driver: Driver.matter` in `app.jadpo`, and the app declares none."
+                "`{typed}` works on a Matter connection's fabric, `driver: Driver.matter` in `app.jadpo`, and the app declares none."
             ),
             "Declare one, then make its fabric with `jadpo matter fabric new`".to_string(),
             Decider::Agent,
@@ -181,10 +196,11 @@ pub fn ask(
 /// The folder the app's socket is in isn't this user's alone, as `why`
 /// says, so nothing was sent there.
 fn not_yours(command: &str, why: &str) -> Diagnostic {
+    let typed = typed(command);
     unavailable(
         "The folder the app listens in isn't yours alone".to_string(),
         format!(
-            "{why}. `jadpo matter {command}` asks only through a folder no other user can change, since whoever answers in another could take a pairing code."
+            "{why}. `{typed}` asks only through a folder no other user can change, since whoever answers in another could take a pairing code."
         ),
         format!(
             "Run it as the user the app runs as, with the `{}` it was started with",
@@ -214,6 +230,7 @@ fn refused(app: &App, command: &str, code: &str, answer: &Value) -> Diagnostic {
         .and_then(Value::as_str)
         .unwrap_or(code)
         .to_string();
+    let typed = typed(command);
     match code {
         "no_fabric" => unavailable(
             format!("{} has no fabric", running(&app.whose)),
@@ -223,14 +240,17 @@ fn refused(app: &App, command: &str, code: &str, answer: &Value) -> Diagnostic {
         ),
         "standby" => unavailable(
             format!("{} waits as a standby", running(&app.whose)),
-            format!("{message}: only the server that holds the fabric pairs and removes devices."),
-            format!("Run `jadpo matter {command}` on the machine whose server holds it"),
+            match command {
+                "thread" => format!("{message}: only the server that holds the fabric runs its radio."),
+                _ => format!("{message}: only the server that holds the fabric pairs and removes devices."),
+            },
+            format!("Run `{typed}` on the machine whose server holds it"),
             Decider::Human,
         ),
         "busy" => unavailable(
             format!("{} is busy", running(&app.whose)),
             format!("{message}."),
-            format!("Run `jadpo matter {command}` again in a few seconds"),
+            format!("Run `{typed}` again in a few seconds"),
             Decider::Agent,
         ),
         "device_unknown" => arguments(
@@ -257,7 +277,7 @@ fn refused(app: &App, command: &str, code: &str, answer: &Value) -> Diagnostic {
         _ => unavailable(
             format!("{} couldn't do it", running(&app.whose)),
             format!("{message}."),
-            format!("Run `jadpo matter {command}` again once it has started"),
+            format!("Run `{typed}` again once it has started"),
             Decider::Human,
         ),
     }
@@ -1419,19 +1439,18 @@ pub fn running(whose: &Whose) -> String {
 
 /// Nothing answers where the app listens.
 pub fn unreachable(whose: &Whose, command: &str) -> Diagnostic {
+    let typed = typed(command);
     match whose {
         Whose::Dev => unavailable(
             "No `jadpo dev` is running for this project".to_string(),
-            format!(
-                "`jadpo matter {command}` asks the running app, which holds the fabric, never the devices."
-            ),
-            format!("Start `jadpo dev`, then run `jadpo matter {command}` again"),
+            format!("`{typed}` asks the running app, which holds the fabric, never the devices."),
+            format!("Start `jadpo dev`, then run `{typed}` again"),
             Decider::Agent,
         ),
         Whose::Deployable(name) => unavailable(
             format!("`{name}` isn't running on this machine"),
             format!(
-                "`jadpo matter {command} --deployable {name}` asks the running deployable, and nothing answers where it listens. A deployable started with another `{}` listens in that folder instead.",
+                "`{typed} --deployable {name}` asks the running deployable, and nothing answers where it listens. A deployable started with another `{}` listens in that folder instead.",
                 jadpo_host_native::matter::FOLDER_VARIABLE
             ),
             format!(

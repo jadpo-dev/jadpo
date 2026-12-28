@@ -1,9 +1,8 @@
 //! `jadpo thread` (area 14, "`jadpo thread`"; area 11, "Through a border
 //! router on your network"; chunk MT10): `dataset fetch <setting>` reads a
 //! Thread network's dataset from its border router with the one-time code
-//! its app shows ([`jadpo_matter::border_router`]). The rest, the running
-//! app's radio and network, comes with the radio, and is
-//! `toolchain.not_built_yet` until then.
+//! its app shows ([`jadpo_matter::border_router`]). On its own it shows the
+//! running app's radio and network ([`crate::thread_radio`]).
 //!
 //! Designed before it was built (impeccable's shape pass against the CLI
 //! design language, run unattended, so its assumptions are marked):
@@ -119,21 +118,11 @@ pub fn thread(call: &Call) -> Reply {
             "It reads a border router's dataset, `fetch <setting>`.",
             "Run `jadpo thread dataset fetch <setting>`",
         )),
-        [] => Reply::failed(
-            Diagnostic::new(
-                &rule::TOOLCHAIN_NOT_BUILT_YET,
-                "`jadpo thread` can't show the app's radio and network yet",
-            )
-            .reason("It comes with a Thread radio of Jadpo's own; `jadpo thread dataset fetch` is built.")
-            .next_for(
-                "Run `jadpo matter devices` to see the devices behind your border routers",
-                Decider::Agent,
-            ),
-        ),
+        [] => crate::thread_radio::status(call),
         [other, ..] => Reply::failed(arguments(
             &format!("`{other}` isn't something `jadpo thread` does"),
-            "It reads a border router's dataset, `dataset fetch <setting>`.",
-            "Run `jadpo thread dataset fetch <setting>`",
+            "On its own it shows the app's radio and network, and `dataset fetch <setting>` reads a border router's dataset.",
+            "Run `jadpo thread`, or `jadpo thread dataset fetch <setting>`",
         )),
     }
 }

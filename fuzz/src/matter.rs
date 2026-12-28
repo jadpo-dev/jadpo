@@ -362,6 +362,22 @@ fn found(messages: &[&[u8]]) {
         // Two may show one name once it is cleaned, so all are counted.
         assert!(of.values().sum::<usize>() <= routers * 2 * addresses);
     }
+    // And to the search for every one, with its network's name.
+    let mut seen = Seen::of_networks();
+    for message in messages {
+        seen.read(message);
+        assert!(seen.missing() <= routers);
+        assert!(seen.questions().len() <= 1400, "a question past a packet");
+        let found = seen.border_routers();
+        assert!(found.len() <= routers);
+        for one in found {
+            let network = one.network.as_deref().unwrap_or("none");
+            for (text, longest) in [(one.name.as_str(), 63), (network, 16)] {
+                assert!((1..=longest).contains(&text.chars().count()), "{text:?}");
+                assert!(!text.chars().any(char::is_control), "{text:?}");
+            }
+        }
+    }
 }
 
 fn hexadecimal(bytes: &[u8]) -> String {
@@ -762,15 +778,18 @@ fn whole_session(dataset: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// An mDNS answer that names two border routers, one with its port and
-/// addresses, and a second message with the rest.
+/// addresses, a second message with the rest, and a third that names one
+/// with its network.
 fn answers_to_the_search() -> Vec<Vec<u8>> {
     const SERVICE: &[u8] = b"\x0a_meshcop-e\x04_udp\x05local\x00";
+    const NETWORKS: &[u8] = b"\x08_meshcop\x04_udp\x05local\x00";
     const HOST: &[u8] = b"\x03hub\x05local\x00";
     let instance = |called: &[u8]| {
         let length = u8::try_from(called.len()).expect("a label");
         [&[length], called, SERVICE].concat()
     };
     let (one, two) = (instance(b"Hall hub"), instance(b"Study hub"));
+    let any = [&b"\x08Hall hub"[..], NETWORKS].concat();
     let port = |port: u16| [&[0, 0, 0, 0], &port.to_be_bytes()[..], HOST].concat();
     // Each its name, type and data, in class `IN` for two minutes.
     let message = |records: &[(&[u8], u16, Vec<u8>)]| {
@@ -798,6 +817,10 @@ fn answers_to_the_search() -> Vec<Vec<u8>> {
         message(&[
             (&two, 33, port(49192)),
             (HOST, 28, [&[0xfe, 0x80][..], &[0; 13], &[1]].concat()),
+        ]),
+        message(&[
+            (NETWORKS, 12, any.clone()),
+            (&any, 16, b"\x04rv=1\x0ann=Example".to_vec()),
         ]),
     ]
 }

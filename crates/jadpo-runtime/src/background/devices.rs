@@ -1687,13 +1687,7 @@ impl<'p> Work<'p> {
                     }
                 };
                 self.log(event, fields);
-                // No request or tick may come on this worker for a while,
-                // so `jadpo logs` and the collector have it now.
-                if let Some(telemetry) = self.host().telemetry()
-                    && let Some(sending) = telemetry.left(self.host())
-                {
-                    self.host().defer(sending);
-                }
+                crate::fabric::heard_now(self.host());
             }
             Happening::Trouble { what, message } => {
                 self.log(

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jadpo_thread::hdlc::{Decoder, encoded};
-use jadpo_thread::{Config, Happened, Mesh, Radio};
+use jadpo_thread::{Config, Happened, Mesh, Radio, State, Status};
 use zeroize::Zeroizing;
 
 use crate::line;
@@ -70,10 +70,68 @@ fn a_process_with_a_radio() {
             std::thread::sleep(Duration::from_millis(50));
         }
     });
-    // Until the test closes this process's input.
-    let _ = std::io::stdin().read(&mut [0]);
-    drop(radio.unwrap());
+    let radio = radio.unwrap();
+    let stopping = AtomicBool::new(false);
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            let mut known = None;
+            while !stopping.load(Ordering::SeqCst) {
+                let now = radio.status();
+                if known.as_ref() != Some(&now) {
+                    let _ = writeln!(std::io::stderr(), "said status: {}", shown(&now));
+                    known = Some(now);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        // Until the test closes this process's input.
+        let _ = std::io::stdin().read(&mut [0]);
+        stopping.store(true, Ordering::SeqCst);
+    });
+    drop(radio);
     let _ = writeln!(std::io::stderr(), "said closed");
+}
+
+/// How a radio is, on one line.
+fn shown(status: &Status) -> String {
+    let state = match &status.state {
+        State::Opening => "opening".to_string(),
+        State::Refused(refusal) => format!("refused, {}", refusal.found()),
+        State::Joining => "joining".to_string(),
+        State::Joined(role) => format!("joined as {}", role.name()),
+        State::Lost(why) => format!("lost, {why}"),
+        State::Stopped { why, .. } => format!("stopped, {why}"),
+    };
+    let network = status.network.as_ref().map(|network| {
+        format!(
+            "{} {} {:04x}",
+            network.name, network.channel, network.pan_id
+        )
+    });
+    let part = |part: Option<&str>| part.unwrap_or("none").to_string();
+    format!(
+        "{state}; {}; {}",
+        part(network.as_deref()),
+        part(status.firmware.as_deref())
+    )
+}
+
+/// The name, channel and PAN id in a dataset, as [`shown`] has them.
+fn named(dataset: &str) -> String {
+    let dataset = bytes(dataset);
+    let mut rest = &dataset[..];
+    let (mut name, mut channel, mut pan_id) = (String::new(), 0, 0);
+    while let [part, length, after @ ..] = rest {
+        let (value, after) = after.split_at(usize::from(*length));
+        match (part, value) {
+            (0, [_, a, b]) => channel = u16::from_be_bytes([*a, *b]),
+            (1, [a, b]) => pan_id = u16::from_be_bytes([*a, *b]),
+            (3, name_of) => name = String::from_utf8(name_of.to_vec()).unwrap(),
+            _ => {}
+        }
+        rest = after;
+    }
+    format!("{name} {channel} {pan_id:04x}")
 }
 
 fn bytes(hex: &str) -> Vec<u8> {
@@ -197,6 +255,9 @@ fn two_processes_form_and_join_one_network_from_one_dataset() {
     let mut first = Process::new(radios[0].path(), &network);
     let said = first.says("leader");
     assert!(said.starts_with("leader: OPENTHREAD/"), "{said}");
+    let said = first.says("status: joined");
+    let expected = format!("status: joined as leader; {}; OPENTHREAD/", named(&network));
+    assert!(said.starts_with(&expected), "{said}, not {expected}");
     // The second finds the first's network and joins it, rather than
     // forming one of its own, and is soon a router on it.
     let mut second = Process::new(radios[1].path(), &network);
@@ -258,6 +319,10 @@ fn a_radio_that_is_lost_is_used_again_once_it_is_back() {
     let said = router.says("lost");
     assert_eq!(said, "lost: it stopped answering");
     router.says("refused: nothing answered");
+    // It is lost still, not refused, and what it was is known.
+    let said = router.says("status: lost, nothing answered");
+    let of = format!("; {}; OPENTHREAD/", named(&network));
+    assert!(said.contains(&of), "{said}");
     second.start();
     router.says("router");
     // One that restarts too fast to be missed says so itself.
@@ -266,6 +331,40 @@ fn a_radio_that_is_lost_is_used_again_once_it_is_back() {
     router.says("router");
     router.closed();
     leader.closed();
+}
+
+/// A radio unplugged, and plugged in again as another device under the same
+/// name, is in use again within a minute, with nothing restarted.
+#[test]
+fn a_radio_plugged_in_again_is_in_use_within_a_minute() {
+    let air = Air::new(3);
+    let folder = std::env::temp_dir().join(format!("jadpo-radio-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let name = folder.join("radio");
+    let _ = std::fs::remove_file(&name);
+    let radio = air.radio(1);
+    std::os::unix::fs::symlink(radio.path(), &name).unwrap();
+    let network = dataset();
+    let mut process = Process::new(&name, &network);
+    process.says("leader");
+    std::fs::remove_file(&name).unwrap();
+    drop(radio);
+    process.says("lost");
+    process.says("refused: there is no such device");
+    process.says("status: lost, there is no such device");
+    // Long enough that its next try is 13 seconds off, unless it looks.
+    std::thread::sleep(Duration::from_secs(17));
+    let radio = air.radio(1);
+    std::os::unix::fs::symlink(radio.path(), &name).unwrap();
+    let back = Instant::now();
+    process.says("status: joining");
+    let taken_up = back.elapsed();
+    assert!(taken_up < Duration::from_secs(10), "{taken_up:?}");
+    process.says("leader");
+    let joined = back.elapsed();
+    assert!(joined < Duration::from_secs(60), "{joined:?}");
+    process.closed();
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 /// A radio on other firmware is refused by a running app, naming it, and
@@ -287,6 +386,11 @@ fn a_radio_on_other_firmware_is_refused_naming_what_it_found() {
     assert_eq!(
         said,
         "refused: it runs Silicon Labs' Zigbee firmware. Flash it with OpenThread's radio co-processor firmware (`ot-rcp`)"
+    );
+    let said = process.says("status: refused");
+    assert_eq!(
+        said,
+        "status: refused, it runs Silicon Labs' Zigbee firmware; none; none"
     );
     process.closed();
 }

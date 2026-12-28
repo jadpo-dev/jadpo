@@ -12217,7 +12217,11 @@ before it uses it.
   holds the fabric (`held`), waits for it (`standby`, and not ready) or
   runs `jadpo dev`'s stand-in (`no_fabric`), and how many devices are
   reachable of those on the fabric, with `"controller": "stopped"` while
-  the controller isn't running. It never fails for a device that is off.
+  the controller isn't running. A connection with a [Thread radio of its
+  own](#through-a-radio-of-jadpos-own) adds how it is, `"radio":
+  "joined"`: `opening`, `refused`, `joining`, `joined`, `lost` or
+  `stopped`. It never fails for a device that is off, nor for the radio,
+  and says nothing else of it, since anyone may read it.
 
 ### Matter in development and tests
 
@@ -13272,8 +13276,9 @@ stops. The log says when Jadpo is on the network and as what
 routers), and when the radio is refused or lost (`matter.radio_refused`,
 `matter.radio_lost`), and why. Neither stops the app: devices it reaches
 over IP still answer, and Jadpo looks for the radio again, after a second
-at first and at most every 30. A radio that resets or is plugged in again
-rejoins as the same router. What the network has told Jadpo is kept only
+at first and at most every 30, and at once when it is plugged in. A radio
+that resets or is plugged in again rejoins as the same router within a
+minute, with no restart. What the network has told Jadpo is kept only
 in memory, so a restarted app joins it again, from the dataset, as a new
 one.
 
@@ -13298,13 +13303,17 @@ other routers.
 A radio running OpenThread's radio co-processor firmware, which speaks
 Spinel over USB serial: Nordic's nRF52840 dongle, sticks built on
 Silicon Labs' EFR32MG21 or MG24, and Espressif's ESP32-H2 or ESP32-C6,
-each flashed with that firmware, at 460,800 baud or 115,200. Jadpo checks
-the firmware's protocol version when the radio opens, and refuses a radio
-on another firmware, such as Zigbee's or a multiprotocol one, or on a
-version it doesn't speak, naming what it found. It asks such a radio
-nothing more until it is unplugged. `jadpo thread` shows the radio, its
-firmware, the network, its channel, Jadpo's role on it and the devices it
-reaches.
+each flashed with that firmware, at 460,800 baud or 115,200. As the app
+starts, Jadpo checks that the serial device is there, that the app's user
+can read and write it and that no other program has it, then asks the
+radio for its firmware and protocol version. It refuses a radio on another
+firmware, such as Zigbee's or a multiprotocol one, or on a version it
+doesn't speak, naming what it found, and asks such a radio nothing more
+until it is unplugged. Each refusal says what to do about it. A server
+that waits as a standby checks its own device without opening it, and logs
+what is wrong with it before it has to take over. `jadpo thread` shows the
+radio, its firmware, the network, its channel, Jadpo's role on it and how
+many devices it reaches ([`jadpo thread`](14-tooling.md#jadpo-thread)).
 
 ### Jadpo as a border router
 
@@ -13318,6 +13327,8 @@ reach its devices:
   register themselves;
 - it forwards packets between the two, and translates a Thread device's
   IPv6 to IPv4 for an address with no IPv6.
+
+`jadpo thread` then gives its role as `router · border router`.
 
 A border router changes how your network routes, so adding
 `border_router: true` needs an acceptance, `home:
@@ -13357,8 +13368,7 @@ more than Rust ([What it compiles
 with](14-tooling.md#what-it-compiles-with)). A released `jadpo` for Linux
 or macOS has it, for `jadpo dev`.
 
-`border_router:` (`toolchain.not_built_yet`) and `jadpo thread`'s account
-of the radio aren't built yet.
+`border_router:` isn't built yet (`toolchain.not_built_yet`).
 
 ## How the Matter controller works
 <!-- topic: how-the-matter-controller-works -->
@@ -14136,7 +14146,7 @@ package's name, as its types are.
 | Matter commands, reads and writes | Built: each cluster's calls on the connection; the Matter failures; commands that set a value marked safe to repeat, and those that step one unkeyed; a delivery parked whenever such a one's outcome is lost; `timeout:` and `rate_limit:`; the command log, written before each command is sent and ended for one whose sender is gone, `audit:` and `Matter.CommandRecorded` ([Controlling Matter devices](#controlling-matter-devices)); `jadpo dev`'s development fabric and `jadpo matter simulate`, and a test's simulated fabric, `make.Matter.Device`, the connection's fake and `.requests` ([Matter in development and tests](#matter-in-development-and-tests)). |
 | Matter device reports | Built: a Matter connection in `receiving:`, its events and its keys checked (`receiving.invalid`); one subscription for each device covering the clusters `receiving:` lists, its descriptor and its basic information, `min_interval:`, held to, `max_interval:` and the device's own choice; values the specification doesn't allow left out; each change emitted as its cluster's `Changed` event in the transaction that keeps the state, its id from the device's data version; a subscription opened again with a new session, after a wait that doubles to a minute; reachability with `Matter.ReachabilityChanged`, `Matter.DeviceChanged`, and `Matter.DeviceRemoved` for a device that left by itself; and a simulated device's reports on `jadpo dev` ([What devices report](#what-devices-report), [Subscriptions](#subscriptions)). |
 | Thread through a border router on the network | Built: `thread: { dataset: }` and `Matter.ThreadDataset` settings, pasted and checked, made with `--generate`, or read from a border router with `jadpo thread dataset fetch`, against OpenThread's own border router over a simulated radio; and a Thread device out of its box paired with them, against the test rig's virtual device ([Through a border router on your network](#through-a-border-router-on-your-network)). |
-| A Thread radio of Jadpo's own | Partly built: `thread: { radio: }`, on Linux and macOS: OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset as a router, the firmware check, and a radio lost and found again; devices registering with Jadpo, a Thread device paired out of its box onto that network, and its commands and reports through the radio; and a device found both ways reached through the radio, and over IP while that can't; all against OpenThread's simulated radio. Not built yet: `jadpo thread` ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
+| A Thread radio of Jadpo's own | Built: `thread: { radio: }`, on Linux and macOS: OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset as a router, the firmware check, a radio lost and found again, and `jadpo thread`; devices registering with Jadpo, a Thread device paired out of its box onto that network, and its commands and reports through the radio; and a device found both ways reached through the radio, and over IP while that can't; all against OpenThread's simulated radio ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
 | Jadpo as a Thread border router | Not built yet: `border_router: true` and `NetworkChange.border_router`, on Linux; announcing routes to the Thread network, publishing its devices on mDNS, forwarding and NAT64; the permissions checked as the deployable starts ([Jadpo as a border router](#jadpo-as-a-border-router)). |
 | Importers other than OpenAPI | Not built yet. |
 | Choosing a provider when deploying | Not built yet. |

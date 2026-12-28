@@ -416,6 +416,20 @@ pub trait Controller {
         None
     }
 
+    /// How the connection's own Thread radio is, in a word, while this
+    /// server runs one: `opening`, `refused`, `joining`, `joined`, `lost` or
+    /// `stopped`.
+    fn radio(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Why the connection's own Thread radio couldn't be used if this
+    /// server, a standby, took the fabric now, so that it is known before
+    /// it does. The radio isn't opened to find out.
+    fn radio_refused(&self) -> Option<String> {
+        None
+    }
+
     /// Whether it is a test's simulated fabric, whose devices a test makes
     /// with `make.Matter.Device` and whose calls answer through the
     /// connection's fake (area 11, "Matter in development and tests").
@@ -431,12 +445,24 @@ pub trait Controller {
     }
 }
 
+/// Has `jadpo logs` and the collector hear now what was just logged, since
+/// no request or tick may come on this worker for a while.
+pub(crate) fn heard_now(host: &dyn Host) {
+    if let Some(telemetry) = host.telemetry()
+        && let Some(sending) = telemetry.left(host)
+    {
+        host.defer(sending);
+    }
+}
+
 /// What `/health/ready` lists for the Matter connection `controller`
 /// runs, under `integrations`: where this server stands with the fabric,
 /// and how many of its devices answer of how many it has, never failing
 /// for a device that is off: `{"fabric":"held","reachable":2,"devices":3}`,
-/// with `"controller":"stopped"` when the controller of a fabric it holds
-/// isn't running.
+/// with `"radio":"joined"`, or the word for how it is otherwise, when it
+/// runs a Thread radio, and `"controller":"stopped"` when the controller of
+/// a fabric it holds isn't running. Anyone may read it, so of the radio and
+/// its network it says that word alone.
 pub fn health(controller: &dyn Controller) -> String {
     let (reachable, devices) = controller.devices();
     let standing = controller.standing();
@@ -445,8 +471,11 @@ pub fn health(controller: &dyn Controller) -> String {
     } else {
         ""
     };
+    let radio = controller
+        .radio()
+        .map_or_else(String::new, |word| format!(",\"radio\":\"{word}\""));
     format!(
-        "{{\"fabric\":\"{}\",\"reachable\":{reachable},\"devices\":{devices}{stopped}}}",
+        "{{\"fabric\":\"{}\",\"reachable\":{reachable},\"devices\":{devices}{radio}{stopped}}}",
         standing.name()
     )
 }
@@ -508,6 +537,8 @@ pub async fn hold(executor: Rc<dyn Executor>, host: Rc<dyn Host>) {
     };
     let key = jadpo_std::matter::lock_key(name);
     let lanes = Rc::new(Lanes::default());
+    // Whether this server has looked at its radio since it began to wait.
+    let mut looked = false;
     loop {
         let Some(database) = host.database(&store) else {
             return;
@@ -515,9 +546,20 @@ pub async fn hold(executor: Rc<dyn Executor>, host: Rc<dyn Host>) {
         let held = match race(host.stopping(), database.hold(key)).await {
             First::Left(()) => return,
             First::Right(Ok(Some(held))) => Some(held),
-            First::Right(Ok(None) | Err(_)) => None,
+            First::Right(Ok(None)) => {
+                if !std::mem::replace(&mut looked, true)
+                    && let Some(message) = controller.radio_refused()
+                {
+                    let fields = serde_json::Map::from_iter([("message".into(), message.into())]);
+                    host.log("matter.radio_refused", fields);
+                    heard_now(&*host);
+                }
+                None
+            }
+            First::Right(Err(_)) => None,
         };
         if let Some(held) = held {
+            looked = false;
             let fabric = Fabric {
                 executor: &executor,
                 host: &host,
