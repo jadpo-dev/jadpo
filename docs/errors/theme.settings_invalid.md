@@ -1,6 +1,6 @@
 # `theme.settings_invalid`
 
-The application's `theme:` gives no colour, one that isn't `#` and six digits, or something `theme:` doesn't have.
+The application's `theme:` is empty, or gives a colour, a size or a name it can't have, or something `theme:` doesn't have.
 
 ## Why Jadpo refuses it
 
@@ -52,9 +52,28 @@ application {
 
 Your pages take that colour, and Jadpo works out the rest from it.
 
-`brand:` is all `theme:` takes for now, so remove anything else in it. To have
-Jadpo's green, remove `theme:` as well.
+**If a colour of your own has one shade**, give it both:
+
+```jadpo check project=e-theme-settings-invalid-colours file=app.jadpo
+application {
+    theme: {
+        colours: {
+            sale: {
+                light: "#b3261e"
+                dark: "#ff9a9a"
+            }
+        }
+        sizes: {
+            poster: 320
+        }
+    }
+}
+```
+
+A size is a whole number of pixels, with no `px`. A name that Jadpo's design
+has already, such as `error`, needs another.
 
 ## Related
 
 - [Your brand colour](../language/22-pages.md#your-brand-colour)
+- [Your own colours and sizes](../language/22-pages.md#your-own-colours-and-sizes)

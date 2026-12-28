@@ -99,6 +99,16 @@ answers, seven choices as the most shown at once, and Jadpo's own words.
 - **What is chosen and what has the keyboard** are outlined in the text's
   colour, not the brand's, which may be too pale or too like an error to see.
 
+- **An app's CSS is checked, not rewritten.** It reads as any CSS does, so
+  whoever knows CSS can write it, and what is refused is what CSS itself lets by
+  in silence: a shade that drifts, a class nothing has, a misspelt name.
+- **Only colours and fixed lengths go by name.** Tools that refuse every
+  unnamed value are complained of for refusing `inherit` and one-off sizes.
+  Words, percentages, and lengths that follow the text or the window are left
+  alone, and a one-off takes a line in `theme:`.
+- **Lines up to 3 pixels wide need no name,** since `1px solid` is how a line is
+  drawn, not a spacing someone chose.
+
 ## Related areas
 
 - **Area 1:** `journeys/` is one of a domain's folders.

@@ -747,7 +747,99 @@ Anything but `#` and six digits is
 stays red whatever the brand, so a red brand's buttons look much like errors;
 the icon and the words still tell them apart.
 
-You can't change the rest of the look yet.
+### Your own colours and sizes
+
+Jadpo's design has the names below, and an app adds its own in `theme:`:
+
+```jadpo check project=app-css file=app.jadpo
+application {
+    theme: {
+        brand: "#1f5fd1"
+        colours: {
+            sale: {
+                light: "#b3261e"
+                dark: "#ff9a9a"
+            }
+        }
+        sizes: {
+            poster: 320
+        }
+    }
+}
+```
+
+- **A colour has two shades,** for a light page and a dark one.
+- **A size is in pixels** at the browser's usual text size, and grows with the
+  text when a reader makes that larger.
+- **A name is written `on_offer` here and `--on-offer` in CSS.** It can't be one
+  of Jadpo's.
+
+| Jadpo's colours | For |
+|---|---|
+| `--brand`, `--on-brand`, `--brand-hover` | The main button, the text on it, and the button pointed at |
+| `--mark` | A link, and a chosen option |
+| `--page`, `--panel` | Behind everything, and behind a quiet part |
+| `--text`, `--muted` | Words, and quieter words |
+| `--line`, `--edge` | A line between things, and the edge of a box to type in |
+| `--second`, `--second-hover` | Any other button |
+| `--error`, `--error-soft` | A mistake, and behind one |
+
+Jadpo's sizes are `--size-4`, `--size-8`, `--size-12`, `--size-14`,
+`--size-16`, `--size-24`, `--size-32`, `--size-48` and `--size-64`, each named
+by its pixels, and `--corner`, how round a corner is.
+
+### Your own CSS
+
+Write `app.css` beside `app.jadpo`. It is ordinary CSS, for every page the app
+has. Here the store's main button is black, or white on a dark page, and an
+order's page has a larger heading:
+
+```jadpo check project=journey-store file=app.css
+.primary > button {
+    background: var(--text);
+    color: var(--page);
+}
+
+.page-place-order h1 {
+    font-size: var(--size-48);
+    max-width: 20ch;
+}
+```
+
+Your CSS always wins over Jadpo's, whatever the selectors. It is sent inside
+the page with its comments left out.
+
+**What you can style:** any element, such as `h1` and `main`, and these
+classes, which stay the same from release to release:
+
+| Class | What it is |
+|---|---|
+| `.page-<journey>` | Every page of one journey: `PlaceOrder` is `.page-place-order`. Jadpo's sign-in page is `.page-sign-in`. |
+| `.buttons` | The row of a page's buttons |
+| `.primary`, `.secondary` | A page's button, or a form's main one; `.second` and `.quiet` are a form's other ones |
+| `.link` | A button that looks like a link |
+| `.needs` | Why a button can't be pressed yet |
+| `.step` | "Step 1 of 3" |
+| `.field`, `.label`, `.hint` | One question, its label and its hint |
+| `.choices`, `.choice`, `.price`, `.left`, `.none` | What there is to choose from, one of them, its price, how many are left, and that there are none |
+| `.wrong`, `.refused` | A mistake beside its answer, and a refusal above the page |
+| `.answers` | Every answer, before it is sent |
+
+**What `jadpo check` refuses:**
+
+- **A colour or a fixed size written out,** such as `#ff0000`, `red` or `13px`:
+  [`theme.value_raw`](../errors/theme.value_raw.md) names the closest you have.
+  Everything else is yours to write: `inherit`, `50%`, `60ch`, `1.4`, `0`, a line
+  up to `3px` wide, and the widths in `@media ( )`.
+- **What would quietly do nothing,** such as a misspelt class or name, or a
+  block that is never closed:
+  [`theme.css_invalid`](../errors/theme.css_invalid.md).
+- **Anything loaded from another site,** which a page's policy would stop. A
+  picture can come from one of the app's own routes, `url(/...)`.
+
+For a size or colour you need only once, name it in `theme:` and use the name.
+
+You can't replace a part of the page with one of your own yet.
 
 ## What is built
 <!-- topic: pages-built -->
@@ -766,7 +858,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Drawing lists and baskets | Not built yet: a form or a button that asks for one isn't drawn. |
 | Jadpo's own look | Built. |
 | An app's own brand colour, `theme: { brand: }` | Built. |
-| Changing the rest of how an app's pages look | Not built yet. |
+| An app's own colours and sizes, and `app.css` | Built. |
+| Replacing a part of a page, and keeping a look until you choose the new one | Not built yet. |
 
 ### Errors
 
@@ -787,4 +880,6 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 - [`journey.stage_missing`](../errors/journey.stage_missing.md)
 - [`journey.stage_next_required`](../errors/journey.stage_next_required.md)
 - [`journey.stages_invalid`](../errors/journey.stages_invalid.md)
+- [`theme.css_invalid`](../errors/theme.css_invalid.md)
 - [`theme.settings_invalid`](../errors/theme.settings_invalid.md)
+- [`theme.value_raw`](../errors/theme.value_raw.md)

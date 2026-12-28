@@ -421,16 +421,17 @@ from the one before. After PG6c a maintainer looks at one real journey, drawn, b
 starts.
 
 - [ ] **PG6c An app's own look** `opus · xhigh`, **needs a maintainer** at the
-  end, to look at one real journey. Its brand colour is
-  built (`theme: { brand: }`, names to confirm); an app may also add colours
-  and sizes to its design, add CSS, or replace a component. A colour or size
-  outside the design is refused, and a change to Jadpo's look reaches an app
-  that changed its own only when the app takes the new version. The look so far
+  end, to look at one real journey. Its brand colour, its own
+  colours and sizes and its own CSS are built (`theme: { }`, names to confirm,
+  and `app.css`). Left: an app may replace a component, and a change to Jadpo's
+  look reaches an app that changed its own only when the app takes the new
+  version. The look so far
   covers what pages draw; the rest of the agreed component set, such as a
   record's stages and what it has cost, comes with the pages that need it.
   Names to confirm. Done when the store's journey passes the prototype's
   checks.
-  Rows: area 22, "Changing the rest of how an app's pages look".
+  Rows: area 22, "Replacing a part of a page, and keeping a look until
+  you choose the new one".
 - [ ] **PG7 General pages** `opus · xhigh`: `page`, for a search, a list with
   more to load, or one record that has no stages. Names to confirm.
 - [ ] **PG8 An app's own components** `opus · xhigh`: `component`, with what it
