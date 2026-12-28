@@ -146,6 +146,20 @@ fn a_page_is_drawn_from_what_its_route_answers() {
     );
     assert!(policy[0].contains(&named), "{policy:?}");
     assert!(!html.contains(" style="), "{html}");
+    // The app serves the typeface itself, for a browser to keep for good.
+    let font = look
+        .split_once("url(")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .map(|(font, _)| font)
+        .expect("a typeface");
+    let font = get_with(&root, font, &[]);
+    assert_eq!(font.status, 200);
+    assert_eq!(header(&font, "content-type"), ["font/woff2"]);
+    assert_eq!(
+        header(&font, "cache-control"),
+        ["public, max-age=31536000, immutable"]
+    );
+    assert!(font.body.starts_with(b"wOF2"));
     assert_eq!(page.route.as_deref(), Some("GET /orders/{order_id}"));
 
     // A button that can't be pressed yet says why.
@@ -160,7 +174,7 @@ fn a_page_is_drawn_from_what_its_route_answers() {
         "/orders/00000000-0000-4000-8000-000000000002",
         &[],
     ));
-    assert!(!packed.contains("disabled"), "{packed}");
+    assert!(!packed.contains(" disabled"), "{packed}");
     assert!(packed.contains("class=\"primary\""), "{packed}");
 
     // In the reader's own language.

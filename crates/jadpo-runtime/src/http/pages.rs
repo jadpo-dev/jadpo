@@ -4,8 +4,6 @@
 //! answered is drawn as finished HTML. The page never sees anything its
 //! route wouldn't send this caller.
 
-use std::sync::LazyLock;
-
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{PageButton, PageField, PageNeed, PagePlan, PageSegment, PageStage};
 use jadpo_std::translation::TranslationEntry;
@@ -14,6 +12,7 @@ use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
 use super::forms::{self, Answers, Listed, Reader, Wrong};
+use super::look::{FONT_PATH, LOOK, POLICY};
 use super::trie::{Found, Methods, segments};
 use super::{
     App, BODY_LIMIT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Reading, Request,
@@ -513,20 +512,6 @@ pub(super) fn why(
         .unwrap_or_else(|| "This page can't be shown.".to_string())
 }
 
-/// How every page looks. It is sent inside the page, since a file of its own
-/// would cost a first visit another trip to the server, and it is all in one
-/// CSS layer, so any rule outside it wins.
-const LOOK: &str = include_str!("look.css");
-
-/// Nothing runs and nothing loads from elsewhere: a page is its HTML and its
-/// look, which is named by its hash so that no other style is let in.
-static POLICY: LazyLock<String> = LazyLock::new(|| {
-    let look = jadpo_value::encoding::to_base64(&jadpo_value::hash::sha256(LOOK.as_bytes()));
-    format!(
-        "default-src 'none'; style-src 'sha256-{look}'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-    )
-});
-
 /// The headers a page sets itself, in place of its route's.
 const OWN: [&str; 7] = [
     "content-type",
@@ -797,7 +782,7 @@ fn document(body: &Body, locale: u32) -> String {
         inside,
     } = body;
     format!(
-        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>{LOOK}</style></head><body><main>{above}<h1>{title}</h1>{inside}</main></body></html>\n"
+        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style></head><body><main>{above}<h1>{title}</h1>{inside}</main></body></html>\n"
     )
 }
 

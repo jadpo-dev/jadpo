@@ -78,6 +78,10 @@ answers, seven choices as the most shown at once, and Jadpo's own words.
   another trip to the server, and the whole of it is smaller than most icons.
   Its hash is in the page's policy, so a style that got into a page some other
   way isn't used.
+- **The typeface is served by the app**, at an address with its hash in it. A
+  font service would learn of everyone who opened a page. Only a deployable
+  that draws pages holds it. It is under the SIL Open Font License, which goes
+  with it.
 - **It is one CSS layer**, `jadpo`, so an app's own rule will win over it
   whatever each one's selector.
 - **What is chosen and what has the keyboard** are outlined in the text's

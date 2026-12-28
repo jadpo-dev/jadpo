@@ -46,6 +46,7 @@ pub struct Loaded {
     /// The trie of the route table's routes, health's paths and the
     /// webhooks', built once as the plan is loaded (chunk 8.1k).
     routes: Routes,
+    font: Option<&'static [u8]>,
 }
 
 impl Loaded {
@@ -87,7 +88,14 @@ impl Loaded {
             validators,
             shapes,
             routes,
+            font: None,
         }
+    }
+
+    /// With `font`, the typeface its pages are drawn with (area 22).
+    pub fn with_font(mut self, font: Option<&'static [u8]>) -> Loaded {
+        self.font = font;
+        self
     }
 
     /// The plan it loaded.
@@ -125,6 +133,7 @@ impl Loaded {
             flags: Some(&plan.flags),
             routes: Some(&plan.routes),
             trie: Some(&self.routes),
+            font: self.font,
             events: Some(&plan.events),
             event_numbers: &plan.json.events,
             batches: &plan.batches,
@@ -177,6 +186,9 @@ pub struct Plan<'a> {
     /// webhooks' (chunk 8.1k), which [`Loaded`] builds with the plan:
     /// what [`Plan::app`] finds a request's route in.
     pub trie: Option<&'a Routes>,
+    /// The typeface its pages are drawn with ([`crate::http::FONT`]), in a
+    /// program that draws any.
+    pub font: Option<&'static [u8]>,
     /// The program's subscribers, and each event type's number in the JSON
     /// table.
     pub events: Option<&'a EventsPlan>,
@@ -261,6 +273,7 @@ impl Plan<'static> {
         flags: None,
         routes: None,
         trie: None,
+        font: None,
         events: None,
         event_numbers: &[],
         batches: &[],

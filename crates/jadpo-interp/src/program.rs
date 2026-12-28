@@ -237,7 +237,8 @@ impl Program {
         let loaded = Loaded::sharing(
             Arc::clone(prepared.plan.shared_runtime()),
             Arc::clone(&prepared.validators),
-        );
+        )
+        .with_font(Some(jadpo_runtime::http::FONT));
         // Until it is given the settings an application started with, a
         // program reads the ones a test run does: each `test:` value and
         // default.

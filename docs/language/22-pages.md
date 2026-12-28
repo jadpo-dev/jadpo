@@ -675,7 +675,11 @@ or a desktop, a green main button, and light or dark as the reader's device
 asks.
 
 - **It is sent inside the page,** about 2 KB compressed, so a first visit
-  waits for no second file. The page's policy lets in that style and no other.
+  waits for nothing else before it is drawn. The page's policy lets in that
+  style and no other.
+- **Its typeface, Hanken Grotesk, is served by your app,** never a font
+  service: 62 KB, which a browser fetches once and keeps. The device's own is
+  shown until it arrives, and for an alphabet it doesn't have.
 - **Colour is never the only sign.** A mistake has an icon and words, and is
   beside the answer it is about.
 - **Text can be made larger** in the browser, and everything grows with it.

@@ -66,6 +66,7 @@ pub mod identity;
 mod int_forms;
 #[cfg(feature = "testing")]
 pub mod local_issuer;
+mod look;
 pub mod magic_links;
 mod mcp;
 pub mod oauth_provider;
@@ -103,6 +104,7 @@ use crate::ratelimit::Allowed;
 use crate::socket::{Socket, Socketed};
 use crate::{Clock, Ctx, Env, Executor, Failure, Fault, Frame, Host, Outcome, StoreOp, Stored};
 use idempotency::{Claim, Guard};
+pub use look::FONT;
 pub use trie::{Found, Methods, Routes};
 
 /// A request, as a host hands it over.
@@ -910,6 +912,10 @@ async fn respond(
             health::answer(app.table, ctx, request, request_id, readiness, ready).await;
         response.route = Some(app.routes.health_label(readiness));
         return response;
+    }
+    // What its pages are drawn with (area 22).
+    if let Some(font) = look::font(request, executor.plan().font) {
+        return font;
     }
     // A webhook's route is the runtime's own (area 11, "Receiving from
     // outside"; chunk 7.7), counted against its address before anything

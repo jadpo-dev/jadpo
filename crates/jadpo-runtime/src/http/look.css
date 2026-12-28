@@ -1,4 +1,5 @@
 @layer jadpo {
+@font-face{font-family:"Hanken Grotesk";font-weight:100 900;font-display:swap;src:url(/_jadpo/hanken-grotesk-170db667.woff2) format("woff2")}
 :root{color-scheme:light dark;--brand:#0b7a63;--on-brand:#fff;--brand-hover:#016450;--mark:#0b7a63;--page:#fff;--panel:#f6f6f6;--line:#e4e4e4;--edge:#868686;--text:#171717;--muted:#5e5e5e;--second:#ececec;--second-hover:#d7d7d7;--error:#b3212a;--error-soft:#fdeeee;--corner:8px}
 @media(prefers-color-scheme:dark){:root{--mark:#399880;--page:#121212;--panel:#1b1b1b;--line:#2e2e2e;--edge:#7d7d7d;--text:#f2f2f2;--muted:#a9a9a9;--second:#2c2c2c;--second-hover:#404040;--error:#ff9a9a;--error-soft:#331719}}
 *,::before,::after{box-sizing:border-box;margin:0}

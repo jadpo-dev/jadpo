@@ -116,6 +116,8 @@ pub struct Code {
     pub callable: fn(u32) -> Option<Callable>,
     pub row: fn(u32, u32) -> Option<Row>,
     pub routes: crate::http::Entries,
+    /// The typeface of a program that draws pages.
+    pub font: Option<&'static [u8]>,
     pub shared: &'static Shared,
 }
 
@@ -202,7 +204,8 @@ impl Program {
             Ok(process) => Arc::clone(process),
             Err(unreadable) => return Err(unreadable.clone()),
         };
-        let loaded = Loaded::sharing(Arc::clone(&process.plan), Arc::clone(&process.validators));
+        let loaded = Loaded::sharing(Arc::clone(&process.plan), Arc::clone(&process.validators))
+            .with_font(code.font);
         let constants = process
             .plan
             .sites
