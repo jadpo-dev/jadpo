@@ -65,20 +65,23 @@ properties are in `fuzz/src/`:
 | `forwarder` | What anything on either network, or a machine with no IPv6, gives it to pass on: steps, each after a byte for how long nothing came, one for what it is, and what it holds, its length in two: a packet from one side or the other, as it is or made with its sum right, an answer in a session, a session that fails, or the machine on another network or none, in more ranges of the home's or fewer, with what devices registered, at any address and port | Passed on or refused as Jadpo does, on a clock that passes: no panic; every packet sent reads back with its lengths and sum right, and is at most 1,280 bytes; between an address of a device's and a host's on the home's network alone, never this machine's; to a device only on Matter's port or one registered at that address, none below 1024 or of Thread's own, or in answer to it; from one never to a network's own services; a range of the home's that is passed between never giving way to another while the machine has it; no more sessions, bytes, errors or packets that may be to nobody than the limits; and nothing left open once either network is gone |
 
 The seeds are the teaching examples, the golden todo, the parser's broken
-files, the error pages' `jadpo` blocks, and a request for each route of
-each served example, its placeholders and input made from their types; for
-`matter`, each cluster's attributes as a device starts with them, reported
-and read, what a device says it is, answers to a command and a write, a
-new device's advertisement with what it says over Bluetooth, an answer to
-where a device is, a Thread dataset, answers to the search for border
-routers, and a border router's side of a whole session, whose keys are the
-same on every run; for `radio`, what each firmware answers as it is asked
-what it is; for `registry`, a device's registrations, renewed and taken back;
-for `router`, a home's own router, other border routers and hosts that ask;
-for `publisher`, devices that come, change and go, and neighbours that ask for
-them, have their names or are about to; for `forwarder`, a controller and a
-device that speak to each other, a device that asks a host with IPv6 or
-without, and each way of speaking to somebody else.
+files, the error pages' `jadpo` blocks, and a request for each route of each
+served example, its placeholders and input made from their types; for
+`matter`, each cluster's attributes as a device starts with them, reported and
+read, what a device says it is, answers to a command and a write, a new
+device's advertisement with what it says over Bluetooth, an answer to where a
+device is, a Thread dataset, answers to the search for border routers, and a
+border router's side of a whole session, whose keys are the same on every run;
+for `radio`, what each firmware answers as it is asked what it is; for
+`registry`, a device's registrations, renewed and taken back, another's at its
+address, and one with many names; for `router`, a home's own router, other
+border routers and hosts that ask; for `publisher`, devices that come, change
+and go, and neighbours that ask for them, have their names or are about to,
+and another border router's range with a router that leads there, without one,
+on the link or on the internet; for `forwarder`, a controller and a device
+that speak to each other, a device that asks a host with IPv6 or without, each
+way of speaking to somebody else, ports that are registered and may not be,
+more ranges than are passed between, and more packets to nobody than may be.
 With no sanitizer (the code they run forbids `unsafe`), cargo-fuzz runs on the
 pinned stable toolchain:
 
