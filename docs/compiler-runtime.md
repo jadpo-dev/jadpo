@@ -7538,7 +7538,9 @@ finds once each time it begins to wait.
 `openthread` crate's UDP socket: a device's DNS Update read with `domain`,
 its SIG(0) signature checked with `p256`, and what it said kept in a
 `Registry` until its lease ends, as strictly as OpenThread's own server
-reads one. That server isn't used: the crate has no safe calls for it, and
+reads one. An address it gives is left out while another key's lease holds
+it, once four other names have it, or where it is Jadpo's own; with none left
+the update is refused. That server isn't used: the crate has no safe calls for it, and
 it would check strangers' signatures with the Mbed TLS OpenThread carries.
 `advert` says in the network data that the server is here, unless another
 is there, and takes it back as the app stops. The crate has no call for that
@@ -7559,11 +7561,15 @@ up. `host-native`'s `matter::border_router` opens it as a deployable starts,
 after the fabric's settings are read, and the `MatterFabric` keeps it until
 the process ends; nothing makes it persist, so the kernel removes it as its
 descriptor closes, a killed process's too, and it is closed in the programs
-the server starts. Those programs don't get the server's permissions either:
-`border::keep_permissions` clears the ambient capabilities, which Linux keeps
-for each thread and hands to the threads it starts, so `deployable::start`
-calls it first, while the server has one thread. `jadpo dev` never opens an
-interface. Nothing reads or writes the descriptor: what
+the server starts. Linux keeps a process's capabilities for each thread, which
+hands its own to the threads and programs it starts. So `deployable::start`
+calls `border::keep_permissions` first, while the server has one thread. It
+starts one thread that keeps them (`border/permitted.rs`), then gives up
+`CAP_NET_ADMIN` and `CAP_NET_RAW` in the calling one, from every set and, with
+`CAP_SETPCAP`, the bounding one, and starts async-io's thread, which is the
+whole process's and would be the border router's otherwise. The interface and
+the border router's own thread are then started from the one that kept them,
+which ends. `jadpo dev` never opens an interface. Nothing reads or writes the descriptor: what
 passes doesn't go by it. `stack` leaves that
 interface's addresses out of the machine's own networks, by its number, or
 `Prefixes` would refuse the network's own prefix; and `jadpo-matter`'s mDNS
@@ -7581,7 +7587,7 @@ every two seconds looks at the machine's interfaces.
 - `nd` reads router solicitations and advertisements (RFC 4861) and writes
   Jadpo's, with RFC 4191's routes. `read` takes one only with a hop limit of
   255, from a link-local address, at most 2,048 bytes, and keeps eight
-  ranges of it. `advertisement` has no argument for a router lifetime, so
+  ranges of it, eight that are on the link and eight `/64`s it leads to. `advertisement` has no argument for a router lifetime, so
   Jadpo's is always 0.
 - `announce` decides: an `Announcer` is one link's, with no socket and no
   clock of its own, so its tests run hours in no time and the fuzz target
@@ -7590,7 +7596,9 @@ every two seconds looks at the machine's interfaces.
   when none it heard works; says what changed three times, 16 seconds
   apart, and all of it every 154 to 206 seconds; and speaks at most once in
   three seconds. It keeps 16 routers. `Ranges::of` derives both ranges from
-  the extended PAN ID.
+  the extended PAN ID. `leads_to` says whether a range another border router
+  gives the Thread network is one a router here leads to, without which `run`
+  gives `publish` no devices.
 - `links` chooses the interface, from `getifaddrs` and the kernel's lists of
   routes.
 - The socket is a raw ICMPv6 one, bound to the machine's link-local address
@@ -7602,7 +7610,12 @@ every two seconds looks at the machine's interfaces.
   the range Jadpo gives, with that range's own lifetimes: Linux doesn't
   hear its own advertisements, so without it the machine couldn't answer.
   The kernel answers neighbour discovery for both. A route to the Thread
-  range by Jadpo's own interface has the kernel drop what `relay` takes.
+  range by Jadpo's own interface has the kernel drop what `relay` takes. A
+  second socket hears of each address the machine gains or loses. `run` reads
+  them all again then, before `relay` takes another packet, and passes nothing
+  while they can't be read. `relay` also asks the kernel for its route to each
+  new host, 256 of them remembered until an address changes, and sends
+  nothing to one that is local.
 - `publish` says which Matter devices are registered, over mDNS: a
   `Publisher` is one link's, again with no socket and no clock, which the
   fuzz target `publisher` runs. It asks for each name three times, 250 ms
@@ -7613,7 +7626,8 @@ every two seconds looks at the machine's interfaces.
   the machine alone goes to whatever else has the port.
 - `gate` decides what passes between the two networks: a `Gate` takes a
   packet of either side's and says what to send, with no socket and no
-  clock, which the fuzz target `forwarder` runs. `packet` reads and writes
+  clock, which the fuzz target `forwarder` runs. It keeps the home's ranges
+  it already passes between, three at most, as long as the machine has them. `packet` reads and writes
   IPv6, UDP and ICMPv6 whole and by their lengths, and refuses any other
   header; `nat64` keeps the sessions with hosts that have no IPv6. `relay`
   has the gate's sockets, open only while the Thread network has its range
