@@ -81,7 +81,7 @@ own Thread radio is OpenThread, embedded through esp-rs/openthread over
 Spinel. Neither the C++ SDK nor ot-br-posix is used. The stages are taken
 in order: devices on the network (to MT7), Bluetooth and Thread
 datasets (MT8 to MT11), a radio of Jadpo's own, and Jadpo
-as a border router (MT19 and MT20). Each
+as a border router (MT20). Each
 chunk turns the fragments of the topics it builds into checked examples,
 and designs each CLI screen it builds with the design skills first.
 Stage one covers the devices most homes have: lights, plug sockets with
@@ -110,18 +110,11 @@ radios.
   Done when the device pairs onto the network `wifi:` names and answers a
   command, and the failure without the profile names it.
   Rows: area 11, "Pairing a new Matter device over Bluetooth".
-- [ ] **MT19 Forwarding and NAT64** `opus · xhigh`: area 11,
-  "Jadpo as a border router". Packets between the Thread network and the
-  infrastructure link, held to the network's prefixes; NAT64 for an
-  address with no IPv6. Done when a host on the link commands a Matter
-  device on Jadpo's Thread network over IP, and a Thread device reaches an
-  IPv4-only host.
-  Rows: area 11, "Jadpo as a Thread border router".
 - [ ] **MT20 Security review of Thread and the border router** `opus ·
-  xhigh` after MT19, **needs a maintainer** at the end, with a real radio
+  xhigh`, **needs a maintainer** at the end, with a real radio
   and devices: area 11, "Pairing a new device", "Thread networks", "Jadpo
   as a border router". Two
-  reviewers go over MT8 to MT19 against the pages: Wi-Fi and Thread
+  reviewers go over all of it against the pages: Wi-Fi and Thread
   credentials (settings, memory, logs, Bluetooth), the dataset fetch's
   session, the Spinel parser with a fuzz target, service registration,
   what forwarding lets through and what the border router exposes, and the

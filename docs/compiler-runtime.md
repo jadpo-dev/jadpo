@@ -7542,7 +7542,8 @@ the server starts. Those programs don't get the server's permissions either:
 `border::keep_permissions` clears the ambient capabilities, which Linux keeps
 for each thread and hands to the threads it starts, so `deployable::start`
 calls it first, while the server has one thread. `jadpo dev` never opens an
-interface. Nothing reads or writes the descriptor yet. `stack` leaves that
+interface. Nothing reads or writes the descriptor: what
+passes doesn't go by it. `stack` leaves that
 interface's addresses out of the machine's own networks, by its number, or
 `Prefixes` would refuse the network's own prefix; and `jadpo-matter`'s mDNS
 leaves out every interface named `jadpo`. `jadpo build` asks
@@ -7576,10 +7577,11 @@ every two seconds looks at the machine's interfaces.
   gives the hop limit a message came with, which rustix has no safe call
   for.
 - `netlink` gives Jadpo's own interface one address in the Thread network's
-  range, a `/128` with no route beside it, and the home's interface one in
+  range, a `/128`, and the home's interface one in
   the range Jadpo gives, with that range's own lifetimes: Linux doesn't
   hear its own advertisements, so without it the machine couldn't answer.
-  The kernel answers neighbour discovery for both.
+  The kernel answers neighbour discovery for both. A route to the Thread
+  range by Jadpo's own interface has the kernel drop what `relay` takes.
 - `publish` says which Matter devices are registered, over mDNS: a
   `Publisher` is one link's, again with no socket and no clock, which the
   fuzz target `publisher` runs. It asks for each name three times, 250 ms
@@ -7588,11 +7590,24 @@ every two seconds looks at the machine's interfaces.
   `domain`, as `srp` does a registration's. `port` has its two sockets, bound
   to mDNS's group addresses on the one interface, so that what is sent to
   the machine alone goes to whatever else has the port.
+- `gate` decides what passes between the two networks: a `Gate` takes a
+  packet of either side's and says what to send, with no socket and no
+  clock, which the fuzz target `forwarder` runs. `packet` reads and writes
+  IPv6, UDP and ICMPv6 whole and by their lengths, and refuses any other
+  header; `nat64` keeps the sessions with hosts that have no IPv6. `relay`
+  has the gate's sockets, open only while the Thread network has its range
+  by Jadpo: a packet socket on the one interface with a filter in the
+  kernel, a raw one held to that interface to send by, and one for each
+  session, watched together by an epoll. `Side` has a queue of 64 packets
+  each way between that thread and OpenThread's, where `stack` gives
+  OpenThread one only while half its buffers are free, which leaves Jadpo's
+  own messages room.
 
 `given` puts the Thread network's range in its network data, which devices
 make their addresses from, unless another border router's is there; the
 crate has no call for that, so it makes three of `openthread-sys`'s, as
-`advert` does. It needs OpenThread's `border-router` and not
+`advert` does, and three more for the routes to the home's own ranges and
+to its hosts with no IPv6. It needs OpenThread's `border-router` and not
 `border-routing`: OpenThread announces nothing and reads nothing of the
 home's. `BorderRouter::doing` is what `jadpo thread` shows, as
 `radio.border_router`, and each change comes to the log as the radio's own
@@ -7617,7 +7632,9 @@ from the sources the crate carries, on a pseudo-terminal; radios that hang,
 reset or send nonsense; and the virtual device paired onto Jadpo's network,
 with an OpenThread of its own (`jadpo-thread`'s `testing`) that registers it
 by OpenThread's client and carries its messages, commanded and reporting
-through a radio that is lost and found (`host-native`'s `tests/radio.rs`);
+through a radio that is lost and found, and shared with another machine's
+controller, which pairs and commands it through Jadpo as the border router
+(`host-native`'s `tests/radio.rs`);
 and `jadpo thread` asked of a running `jadpo dev` as its radio comes and goes
 (`jadpo-cli`'s `tests/thread_radio.rs`). The `jadpo` that needs goes to
 `target/thread-radio/`, beside the one without a radio that other tests run,
