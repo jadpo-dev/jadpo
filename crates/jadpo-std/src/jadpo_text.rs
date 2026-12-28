@@ -75,6 +75,9 @@ pub enum Feature {
     /// A journey's page signs people in (area 22, "Signing in from a
     /// page"; chunk PG6b).
     PageSignIn,
+    /// A page's button leaves for another site (area 22; chunk PG11): what
+    /// is said when it can't.
+    Leaving,
 }
 
 impl Feature {
@@ -100,6 +103,7 @@ impl Feature {
             Feature::OAuthProvider => "Acting as an OAuth provider",
             Feature::Forms => "Forms",
             Feature::PageSignIn => "Signing in from a page",
+            Feature::Leaving => "Leaving for another site",
         }
     }
 
@@ -124,6 +128,7 @@ impl Feature {
             Feature::OAuthProvider => "oauth_provider",
             Feature::Forms => "forms",
             Feature::PageSignIn => "page_sign_in",
+            Feature::Leaving => "leaving",
         }
     }
 
@@ -148,10 +153,11 @@ impl Feature {
             Feature::OAuthProvider => "the application acts as an OAuth provider",
             Feature::Forms => "a page asks for something",
             Feature::PageSignIn => "a page signs people in",
+            Feature::Leaving => "a page's button leaves for another site",
         }
     }
 
-    pub const ALL: [Feature; 18] = [
+    pub const ALL: [Feature; 19] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -170,6 +176,7 @@ impl Feature {
         Feature::OAuthProvider,
         Feature::Forms,
         Feature::PageSignIn,
+        Feature::Leaving,
     ];
 }
 
@@ -304,7 +311,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 98] = [
+pub static MESSAGES: [Message; 99] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -953,6 +960,13 @@ pub static MESSAGES: [Message; 98] = [
         &[],
         "The button that goes back to give another email address.",
         "Use another address",
+    ),
+    message(
+        "page_cant_leave",
+        Feature::Leaving,
+        &[],
+        "A button should lead to another site, such as one where people pay, and the address isn't one the page may open.",
+        "We can't open the other site just now. Try again later.",
     ),
 ];
 

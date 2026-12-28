@@ -18,8 +18,9 @@ use jadpo_graph::TypeRef;
 use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
-    Asks, FormWords, PageButton, PageChoices, PageField, PageForm, PageLeft, PageNeed, PagePerson,
-    PagePlan, PageRefusal, PageSegment, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
+    Asks, FormWords, PageButton, PageChoices, PageField, PageForm, PageLeave, PageLeft, PageNeed,
+    PagePerson, PagePlan, PageRefusal, PageSegment, PageStage, PageStep, PageWords, SignInByEmail,
+    SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -90,6 +91,7 @@ pub(crate) fn pages(
     project: Project,
     table: &RouteTable,
     mut people: BTreeMap<String, Vec<PagePerson>>,
+    setting: &dyn Fn(&str) -> Option<u32>,
     pruned: bool,
 ) -> (Vec<PagePlan>, Vec<PageForm>) {
     let mut pages = Vec::new();
@@ -110,6 +112,7 @@ pub(crate) fn pages(
                 api,
                 record,
                 table,
+                setting,
                 words: &analyse(db, project, Name::new(db, scope)).pages,
             })
         })()
@@ -287,8 +290,8 @@ fn address(segments: &[Segment]) -> Vec<PageSegment> {
         .collect()
 }
 
-/// What Jadpo says around a form, when any page of `table` asks for
-/// something.
+/// What Jadpo itself says on a page, when any of `table` asks for something
+/// or leaves for another site.
 pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> Option<FormWords> {
     let asks = table.sign_in.is_some()
         || !table.forms.is_empty()
@@ -297,7 +300,7 @@ pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> O
             .iter()
             .flat_map(|page| &page.stages)
             .flat_map(|stage| &stage.buttons)
-            .any(|button| !button.fields.is_empty());
+            .any(|button| !button.fields.is_empty() || button.leaves_for.is_some());
     asks.then(|| FormWords {
         app_name: jadpo_check::emails::settings(db, project)
             .display_name
@@ -320,6 +323,8 @@ struct Page<'a> {
     api: String,
     record: u32,
     table: &'a RouteTable,
+    /// The number of the setting of this name.
+    setting: &'a dyn Fn(&str) -> Option<u32>,
     words: &'a [TranslationEntry],
 }
 
@@ -524,26 +529,43 @@ impl Page<'_> {
         place: impl Fn(&Person) -> Option<u32>,
     ) -> Option<PageButton> {
         let key = format!("{at}.actions.{}", button.name);
-        let pressers = self
-            .model
-            .people
-            .pressers
-            .iter()
-            .find(|held| held.route == button.on_press)?;
+        let pressers = match &button.on_press {
+            Some(route) => Some(
+                self.model
+                    .people
+                    .pressers
+                    .iter()
+                    .find(|held| held.route == *route)?,
+            ),
+            None => None,
+        };
         Some(PageButton {
             name: button.name.clone(),
-            route: self.route(&button.on_press)?,
-            fields: self.fields(&button.on_press, &key, &button.fields)?,
+            route: match &button.on_press {
+                Some(route) => Some(self.route(route)?),
+                None => None,
+            },
+            leaves_for: match &button.leaves_for {
+                Some(leave) => Some(PageLeave {
+                    field: leave.field.clone(),
+                    only: (self.setting)(&leave.only)?,
+                    setting: leave.only.clone(),
+                }),
+                None => None,
+            },
+            fields: match &button.on_press {
+                Some(route) => self.fields(route, &key, &button.fields)?,
+                None => Vec::new(),
+            },
             refused: button
                 .refused
                 .iter()
                 .filter_map(|(failure, field)| Some((self.code(failure), field.clone()?)))
                 .collect(),
             primary: button.look == Look::Primary,
-            people: match pressers.everyone {
-                true => None,
-                false => Some(pressers.people.iter().filter_map(place).collect()),
-            },
+            people: pressers
+                .filter(|pressers| !pressers.everyone)
+                .map(|pressers| pressers.people.iter().filter_map(place).collect()),
             needs: match &button.needs {
                 Some((list, field)) => Some(PageNeed {
                     list: list.clone(),

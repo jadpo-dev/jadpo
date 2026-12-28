@@ -10,6 +10,7 @@
 
 mod button;
 mod form;
+mod leave;
 mod people;
 
 use std::sync::Arc;
@@ -32,6 +33,7 @@ pub const ITEMS: [&str; 6] = ["path", "load", "only", "made_for", "form", "stage
 
 pub use button::{ButtonModel, Look, Moves, moves};
 pub use form::{Choices, FieldModel, FormModel, StepModel};
+pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};
 
 /// What a journey will hold, each a later chunk's.
@@ -176,7 +178,7 @@ impl JourneyModel {
         });
         let buttons = self.stages.iter().flat_map(|stage| &stage.buttons);
         form.chain(buttons.flat_map(|button| {
-            let input = input(&button.on_press);
+            let input = button.on_press.as_deref().and_then(input);
             button
                 .fields
                 .iter()
@@ -224,6 +226,21 @@ pub fn signs_in(db: &dyn Db, project: Project) -> bool {
                 .iter()
                 .any(|read| read.model.is_some())
         })
+}
+
+/// Whether any page has a button that leaves for another site.
+pub fn any_leaves(db: &dyn Db, project: Project) -> bool {
+    project.files(db).iter().any(|file| {
+        journeys_in(db, project, *file).iter().any(|read| {
+            read.model.as_ref().is_some_and(|model| {
+                model
+                    .stages
+                    .iter()
+                    .flat_map(|stage| &stage.buttons)
+                    .any(|button| button.leaves_for.is_some())
+            })
+        })
+    })
 }
 
 /// The addresses checked together: a page never shares one with a route or
@@ -630,6 +647,7 @@ impl<'a> Reader<'a> {
             (Some((segments, _)), Some((load, output)), Some(followed)) => {
                 let page = button::Page {
                     segments,
+                    load: &load,
                     output: &output,
                     entity: &followed.entity,
                     field: &followed.field,

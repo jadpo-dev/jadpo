@@ -2,7 +2,8 @@
 //! presses. What the route's action does to the record says whether the
 //! button can work at that stage, since a lifecycle's transition starts
 //! only where its `when:` holds; and what it fails with says what the page
-//! has to do before or after a press.
+//! has to do before or after a press. One that leaves for another site may
+//! call no route at all, when the page already has the address.
 
 use std::collections::BTreeSet;
 
@@ -13,6 +14,7 @@ use jadpo_graph::body::{Expr as BodyExpr, Node};
 use jadpo_syntax::ast;
 
 use super::form::{FieldModel, put_right, required};
+use super::leave::LeaveModel;
 use super::{Named, Reader, holds, params};
 use crate::data::lifecycle::LifecycleModel;
 use crate::lookups::Name;
@@ -23,7 +25,14 @@ use crate::types::{
 };
 
 /// What a button holds.
-const ITEMS: [&str; 5] = ["on_press", "button", "fields", "needs", "if_refused"];
+const ITEMS: [&str; 6] = [
+    "on_press",
+    "leaves_for",
+    "button",
+    "fields",
+    "needs",
+    "if_refused",
+];
 
 /// How a button looks, `Button.secondary`. Only `button:` reads it, so an
 /// app may still have a `Button` of its own.
@@ -52,8 +61,11 @@ impl Look {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ButtonModel {
     pub name: String,
-    /// The route it calls, as `jadpo routes` prints it.
-    pub on_press: String,
+    /// The route it calls, as `jadpo routes` prints it; `None` for one that
+    /// only leaves for the address the page has.
+    pub on_press: Option<String>,
+    /// The other site it leaves for, once its route has answered.
+    pub leaves_for: Option<LeaveModel>,
     pub look: Look,
     /// What it asks for first.
     pub fields: Vec<FieldModel>,
@@ -127,7 +139,8 @@ pub fn moves<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> Moves {
 /// What a stage's buttons are held to.
 pub(super) struct Page<'m> {
     pub segments: &'m [Segment],
-    /// What the page's route returns.
+    /// The page's route, as `jadpo routes` prints it, and what it returns.
+    pub load: &'m str,
     pub output: &'m str,
     pub entity: &'m str,
     pub field: &'m str,
@@ -174,6 +187,11 @@ impl Reader<'_> {
         let before = self.out.len();
         let items = self.items(entry.block(), "a button", &ITEMS, &[]);
         let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
+        if get("on_press").is_none()
+            && let Some((_, leaves, key)) = get("leaves_for")
+        {
+            return self.leaves_only(&name, &items, leaves, key, page);
+        }
         let Some((_, press, key)) = get("on_press") else {
             // A misspelt item has said so already.
             if self.out.len() == before {
@@ -234,16 +252,67 @@ impl Reader<'_> {
             Some((_, member, key)) => self.look(member, key.clone())?,
             None => Look::Primary,
         };
+        let leaves_for = get("leaves_for").and_then(|(_, member, key)| {
+            let output = match &route.output {
+                Some(Ty::Named(output)) => Some(output.as_str()),
+                _ => None,
+            };
+            self.leaves(&name, member, key, &label, output)
+        });
         if self.out.len() > before {
             return None;
         }
         Some(ButtonModel {
             name,
-            on_press: label,
+            on_press: Some(label),
+            leaves_for,
             look,
             fields,
             needs,
             refused,
+        })
+    }
+
+    /// A button that calls no route, and leaves for the address the page's
+    /// own route answered with.
+    fn leaves_only(
+        &mut self,
+        name: &str,
+        items: &[(&'static str, ast::Member, Span)],
+        leaves: &ast::Member,
+        key: &Span,
+        page: &Page<'_>,
+    ) -> Option<ButtonModel> {
+        let before = self.out.len();
+        let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
+        for item in ["fields", "if_refused"] {
+            if let Some((_, _, key)) = get(item) {
+                self.report(
+                    &rule::JOURNEY_BUTTON_INVALID,
+                    format!("`{name}` calls no route, so `{item}:` has nothing to do"),
+                    (key.clone(), "no `on_press:`"),
+                    "A button asks for what its route needs, and explains what its route refuses. One with only `leaves_for:` just leaves.",
+                    format!("Remove `{item}:`, or add `on_press: POST /<path>`"),
+                );
+            }
+        }
+        let leaves_for = self.leaves(name, leaves, key, page.load, Some(page.output));
+        let needs = get("needs").and_then(|(_, member, key)| self.needs(member, key, page));
+        let look = match get("button") {
+            Some((_, member, key)) => self.look(member, key.clone())?,
+            None => Look::Primary,
+        };
+        if self.out.len() > before {
+            return None;
+        }
+        Some(ButtonModel {
+            name: name.to_string(),
+            on_press: None,
+            leaves_for: Some(leaves_for?),
+            look,
+            fields: Vec::new(),
+            needs,
+            refused: Vec::new(),
         })
     }
 

@@ -1396,7 +1396,14 @@ impl Plan {
             &numbering,
             &setting_number,
         );
-        let (pages, forms) = pages::pages(db, project, &routes, page_people, pruning.is_some());
+        let (pages, forms) = pages::pages(
+            db,
+            project,
+            &routes,
+            page_people,
+            &setting_number,
+            pruning.is_some(),
+        );
         routes.sign_in = pages::sign_in(&routes, identity.as_ref(), &pages, &forms);
         routes.refusals = pages::refusals(db, project, &pages, &forms, routes.sign_in.as_ref());
         (routes.pages, routes.forms) = (pages, forms);

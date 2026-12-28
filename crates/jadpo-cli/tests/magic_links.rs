@@ -415,10 +415,15 @@ action send_sign_in_link(request: MagicLinkRequest) -> Unit {
     }
     if variant == Variant::Pages {
         files.extend(loans());
+        with_deposit(&mut files);
+        let words = LOAN_WORDS.replace(
+            "asked: \"You have {thing}\"\n",
+            "asked: \"You have {thing}\" {\n                actions: {\n                    deposit: \"Pay the deposit\"\n                }\n            }\n",
+        );
         files.push((
             "domains/notes/translations/en_gb.jadpo",
             format!(
-                "translations {{\n{LOAN_WORDS}    member_not_found: \"We couldn't find you.\"\n    sign_up_closed: \"Signing up is closed.\"\n}}\n"
+                "translations {{\n{words}    member_not_found: \"We couldn't find you.\"\n    sign_up_closed: \"Signing up is closed.\"\n}}\n"
             ),
         ));
         if let Some((_, app)) = files.iter_mut().find(|(path, _)| *path == "app.jadpo") {
@@ -857,6 +862,55 @@ journey Borrow {
     ]
     .map(|(path, text)| (path, text.to_string()))
     .to_vec()
+}
+
+/// A loan's deposit is paid on another site (area 22, "Leaving for another
+/// site"; chunk PG11).
+fn with_deposit(files: &mut [(&'static str, String)]) {
+    for (path, from, to) in [
+        (
+            "config.jadpo",
+            "    smtp_host: Hostname {\n",
+            "    pay_site: Url {\n        default: \"https://pay.test\"\n    }\n    smtp_host: Hostname {\n",
+        ),
+        (
+            "domains/notes/entities/loan.jadpo",
+            "    stage: LoanStage\n",
+            "    stage: LoanStage\n    deposit_at: Url?\n",
+        ),
+        (
+            "domains/notes/types/loan_view.jadpo",
+            "Loan.stage]",
+            "Loan.stage, Loan.deposit_at]",
+        ),
+        (
+            "domains/notes/actions/ask_for_loan.jadpo",
+            "            thing: input.thing\n",
+            "            thing: input.thing\n            deposit_at: Url(\"https://pay.test/deposit\")\n",
+        ),
+        (
+            "domains/notes/actions/ask_for_loan.jadpo",
+            "        stage: loan.stage\n",
+            "        stage: loan.stage\n        deposit_at: loan.deposit_at\n",
+        ),
+        (
+            "domains/notes/journeys/borrow.jadpo",
+            "use notes/entities { Loan }\n",
+            "use notes/entities { Loan }\nuse notes/types { LoanView }\n",
+        ),
+        (
+            "domains/notes/journeys/borrow.jadpo",
+            "                member: 7d\n            }\n",
+            "                member: 7d\n            }\n            actions: {\n                deposit: {\n                    leaves_for: LoanView.deposit_at {\n                        only: config.pay_site\n                    }\n                }\n            }\n",
+        ),
+    ] {
+        let (_, text) = files
+            .iter_mut()
+            .find(|(held, _)| *held == path)
+            .expect("the file");
+        assert_eq!(text.matches(from).count(), 1, "{path}: {from}");
+        *text = text.replace(from, to);
+    }
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) {
@@ -2160,7 +2214,31 @@ fn a_page_signs_someone_in_and_brings_them_back() {
     ));
     assert_eq!(made.status, 303, "{}", text(&made));
     let loan = location(&made).to_string();
-    assert!(text(&get(&ada, &loan, None, None)).contains("You have Ladder"));
+    let page = text(&get(&ada, &loan, None, None));
+    assert!(page.contains("You have Ladder"), "{page}");
+
+    // She leaves for the payment site, still signed in, and comes back.
+    let press = "_press=asked.deposit";
+    let left = live.send(&posted(&ada, &loan, press));
+    assert_eq!(
+        (left.status, location(&left)),
+        (303, "https://pay.test/deposit"),
+        "{}",
+        text(&left)
+    );
+    // The browser leaves her cookie out when another site sends her here,
+    // so the page opens itself again, and is then sent it.
+    let back = get(&Browser::default(), &loan, None, Some("cross-site"));
+    assert_eq!(
+        (back.status, location(&back)),
+        (401, format!("0;url={loan}").as_str())
+    );
+    let back = get(&ada, &loan, None, Some("same-origin"));
+    assert!(text(&back).contains("You have Ladder"), "{}", text(&back));
+    // Pressed once her session has ended, it leads to the page, which asks
+    // her to sign in, and never to the payment site.
+    let ended = live.send(&posted(&Browser::default(), &loan, press));
+    assert_eq!((ended.status, location(&ended)), (303, loan.as_str()));
 
     // Someone signed out who follows a link to it comes back to it, here
     // by the email's link. Opening the link signs no one in.

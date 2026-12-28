@@ -241,8 +241,13 @@ pub struct PageRefusal {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PageButton {
     pub name: String,
-    /// The route a press calls, by its number.
-    pub route: u32,
+    /// The route a press calls, by its number; `None` for one that only
+    /// leaves for the address the page's own route answered with.
+    pub route: Option<u32>,
+    /// The other site it leaves for once its route has answered (chunk
+    /// PG11).
+    #[serde(default)]
+    pub leaves_for: Option<PageLeave>,
     /// Whether it is the one most people want.
     pub primary: bool,
     /// The people it is shown to, by place in the page's `people`; `None`
@@ -257,6 +262,17 @@ pub struct PageButton {
     pub fields: Vec<PageField>,
     /// The code of each refusal that goes back to an answer, and which.
     pub refused: Vec<(String, String)>,
+}
+
+/// Where a button leaves for (area 22, "Leaving for another site").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageLeave {
+    /// The field of the route's answer that holds the address.
+    pub field: String,
+    /// The setting that holds the one site it may be on, by its number and
+    /// its name.
+    pub only: u32,
+    pub setting: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

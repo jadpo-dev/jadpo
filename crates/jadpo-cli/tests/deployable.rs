@@ -1613,6 +1613,62 @@ fn a_deployable_signs_people_in_from_a_page() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// A button that leaves for a payment site (area 22, "Leaving for another
+/// site"; chunk PG11), compiled: as on `jadpo dev` (`drawn_payments.rs`).
+#[test]
+fn a_deployable_takes_someone_to_pay_and_back() {
+    use super::drawn_payments::{
+        Answered, PAY_KEY, PAY_SECRET, PAY_SITE, Till, built, header, pays_as_on_every_host,
+    };
+    if !jadpo_test::live() {
+        return;
+    }
+    let till = Till::start();
+    let root = built("deployable/payments", "native");
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("payments").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &root.join("build/target/shop/shop"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+            ("PAY_HOST", till.url()),
+            ("PAY_KEY", PAY_KEY),
+            ("PAY_SITE", PAY_SITE),
+            ("PAY_WEBHOOK_SECRET", PAY_SECRET),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    pays_as_on_every_host(
+        &format!("http://{address}"),
+        &|method, path, headers, body| {
+            let (status, head, body) = exchanged_with(address, method, path, headers, body);
+            Answered {
+                status,
+                location: header(&head, "location"),
+                policy: header(&head, "content-security-policy"),
+                body,
+            }
+        },
+        &till,
+        &|sql| super::drawn_people::changed(&url, sql),
+    );
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
 /// Channels on a native deployable (area 12, "Channels"; chunk WS2): two
 /// servers of one compiled deployable on one database, a lamp's socket
 /// held by one and its commands switched on the other, do what `jadpo dev`

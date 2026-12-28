@@ -6,7 +6,7 @@
 
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    PageButton, PageField, PageNeed, PagePlan, PageSegment, PageStage, page_class,
+    PageButton, PageField, PageLeave, PageNeed, PagePlan, PageSegment, PageStage, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
@@ -14,11 +14,12 @@ use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
 use super::forms::{self, Answers, Listed, Reader, Wrong};
+use super::leaving::{self, Leaving};
 use super::look::{FONT_PATH, LOOK, policy};
 use super::trie::{Found, Methods, segments};
 use super::{
-    App, BODY_LIMIT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Reading, Request,
-    Response, UNAVAILABLE, identity, limited_request, percent_decode, placeholders,
+    App, BODY_LIMIT, INTERNAL_FAULT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Reading,
+    Request, Response, UNAVAILABLE, identity, limited_request, percent_decode, placeholders,
     runtime_failure,
 };
 use crate::ctx::PageReader;
@@ -44,13 +45,27 @@ pub(super) async fn answer(
     let locale = locale(locales, request);
     let reader = locales.map(|plan| Reader { app, locale, plan });
     let mut refused = None;
+    let mut fault = None;
     if sent {
-        match pressed(app, executor, ctx, request, request_id, page, reader).await {
+        match pressed(
+            app,
+            executor,
+            ctx,
+            request,
+            request_id,
+            (number, page),
+            reader,
+        )
+        .await
+        {
             Ok(mut answered) => {
                 answered.route = label;
                 return answered;
             }
-            Err(why) => refused = Some(why),
+            Err(mut why) => {
+                fault = why.response.fault.take();
+                refused = Some(why);
+            }
         }
     }
     let Some((asked, route)) = asked(app.table, &page.segments, page.load, request) else {
@@ -67,15 +82,18 @@ pub(super) async fn answer(
         .map_or_else(Vec::new, |reader| reader.people);
     // What the buttons it draws are chosen from.
     let mut listed = Vec::new();
+    // The sites they leave for.
+    let mut sites = Vec::new();
     if let Some(reader) = reader.filter(|_| response.status == 200) {
         let stage = stage(app, page, &response.body);
-        let fields = stage.into_iter().flat_map(|(_, stage)| {
+        let buttons = stage.into_iter().flat_map(|(_, stage)| {
             stage
                 .buttons
                 .iter()
                 .filter(|button| button.shown_to(&people))
-                .flat_map(|button| &button.fields)
         });
+        sites = leaving::sites(ctx, buttons.clone());
+        let fields = buttons.flat_map(|button| &button.fields);
         match forms::listed(app, executor, ctx, request, request_id, fields, reader).await {
             Ok(found) => listed = found,
             Err(why) => response = *why,
@@ -94,7 +112,11 @@ pub(super) async fn answer(
         refused: refused.as_deref(),
     };
     let mut response = drawn(app, locales, &shown, locale, response);
+    leaving::let_leave(app.table, &mut response, &sites);
     response.route = label;
+    if response.fault.is_none() {
+        response.fault = fault;
+    }
     response
 }
 
@@ -113,7 +135,7 @@ async fn pressed(
     ctx: &mut Ctx<'_>,
     request: &Request,
     request_id: &str,
-    page: &PagePlan,
+    (number, page): (u32, &PagePlan),
     reader: Option<Reader<'_>>,
 ) -> Result<Response, Box<Refusal>> {
     if request.too_large || request.body.len() > BODY_LIMIT {
@@ -139,10 +161,30 @@ async fn pressed(
         .and_then(|(stage, name)| {
             let stage = page.stages.iter().find(|held| held.name == stage)?;
             let button = stage.buttons.iter().find(|held| held.name == name)?;
-            let call = asked(app.table, &page.segments, button.route, request)?;
-            Some((stage, button, call))
+            Some((stage, button))
         });
-    let Some((stage, button, (mut call, found))) = pressed else {
+    if let Some((stage, button)) = pressed
+        && button.route.is_none()
+        && let Some(leave) = &button.leaves_for
+    {
+        let from = (stage, button, leave);
+        return left(
+            app,
+            executor,
+            ctx,
+            (request, request_id),
+            (number, page),
+            reader,
+            from,
+        )
+        .await;
+    }
+    let pressed = pressed.and_then(|(stage, button)| {
+        let route = button.route?;
+        let call = asked(app.table, &page.segments, route, request)?;
+        Some((stage, button, route, call))
+    });
+    let Some((stage, button, route, (mut call, found))) = pressed else {
         return Err(Refusal::of(runtime_failure(
             INVALID_REQUEST,
             request_id,
@@ -153,7 +195,7 @@ async fn pressed(
     let input = app
         .table
         .routes
-        .get(button.route as usize)
+        .get(route as usize)
         .filter(|route| route.method != HttpMethod::Delete)
         .and_then(|route| route.input.as_ref());
     if let Some(input) = input {
@@ -169,6 +211,7 @@ async fn pressed(
                 button: Some((stage.name.clone(), button.name.clone())),
                 answers,
                 wrong,
+                says: None,
             }));
         }
         call.headers
@@ -196,23 +239,94 @@ async fn pressed(
             button: Some((stage.name.clone(), button.name.clone())),
             answers,
             wrong,
+            says: None,
         }));
     }
-    let mut headers = vec![
-        ("location".to_string(), own_path(&request.path)),
-        ("cache-control".to_string(), "no-store".to_string()),
-    ];
-    headers.extend(
+    let to = match &button.leaves_for {
+        Some(leave) => match leaving::leaving(app, ctx, leave, route, &answered) {
+            Leaving::To(address) => address,
+            Leaving::Stay => own_path(&request.path),
+            Leaving::Refused(why) => return Err(cant_leave(reader, request_id, why)),
+        },
+        None => own_path(&request.path),
+    };
+    let mut response = redirect(to);
+    response.headers.extend(
         answered
             .headers
             .into_iter()
             .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie")),
     );
-    Ok(Response {
+    Ok(response)
+}
+
+/// A button that calls no route, pressed: the page's own route is read
+/// again for the address, so none is ever in the page, and one the record
+/// has moved on from is never followed: its reader sees where it is now.
+async fn left(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    (request, request_id): (&Request, &str),
+    (number, page): (u32, &PagePlan),
+    reader: Option<Reader<'_>>,
+    (at, button, leave): (&PageStage, &PageButton, &PageLeave),
+) -> Result<Response, Box<Refusal>> {
+    let stay = || redirect(own_path(&request.path));
+    let Some((call, found)) = asked(app.table, &page.segments, page.load, request) else {
+        return Ok(stay());
+    };
+    // Whoever `only:` leaves out is refused here as they are the page.
+    ctx.set_page(Some(Box::new(PageReader {
+        page: number,
+        people: Vec::new(),
+    })));
+    let answered =
+        crate::boxed(|| limited_request(app, executor, ctx, &call, request_id, found)).await;
+    ctx.take_page();
+    // What refused it, the page says when it is opened again.
+    let still = answered.status == 200
+        && stage(app, page, &answered.body).is_some_and(|(record, stage)| {
+            stage.name == at.name
+                && button
+                    .needs
+                    .as_ref()
+                    .is_none_or(|needs| met(needs, &record) == Some(true))
+        });
+    if !still {
+        return Ok(stay());
+    }
+    match leaving::leaving(app, ctx, leave, page.load, &answered) {
+        Leaving::To(address) => Ok(redirect(address)),
+        Leaving::Stay => Ok(stay()),
+        Leaving::Refused(why) => Err(cant_leave(reader, request_id, why)),
+    }
+}
+
+/// Why a button led nowhere: its address isn't one the page may follow.
+fn cant_leave(
+    reader: Option<Reader<'_>>,
+    request_id: &str,
+    fault: Box<crate::Fault>,
+) -> Box<Refusal> {
+    let mut refusal = Refusal::of(Response {
+        fault: Some(fault),
+        ..runtime_failure(INTERNAL_FAULT, request_id, None)
+    });
+    refusal.says = reader.and_then(|reader| reader.own("page_cant_leave", &[]));
+    refusal
+}
+
+/// A redirect a browser follows with a `GET`, and never keeps.
+fn redirect(to: String) -> Response {
+    Response {
         status: 303,
-        headers,
+        headers: vec![
+            ("location".to_string(), to),
+            ("cache-control".to_string(), "no-store".to_string()),
+        ],
         ..Response::default()
-    })
+    }
 }
 
 /// Why pressing a button changed nothing, and what was filled in to press
@@ -223,6 +337,8 @@ struct Refusal {
     button: Option<(String, String)>,
     answers: Answers,
     wrong: Vec<Wrong>,
+    /// What Jadpo itself says of it, ahead of the failure's own words.
+    says: Option<String>,
 }
 
 impl Refusal {
@@ -232,6 +348,7 @@ impl Refusal {
             button: None,
             answers: Answers::default(),
             wrong: Vec::new(),
+            says: None,
         })
     }
 }
@@ -434,7 +551,7 @@ fn drawn(
                     let beside = reader
                         .filter(|_| !refused.wrong.is_empty())
                         .and_then(|reader| reader.own("page_check_answers", &[]));
-                    let why = beside.unwrap_or_else(|| {
+                    let why = refused.says.clone().or(beside).unwrap_or_else(|| {
                         let json = serde_json::from_slice(&sent.body).ok();
                         why(app, api, json.as_ref(), locale, locales)
                     });
@@ -505,7 +622,7 @@ pub(super) fn finish(
             ("vary", "accept-language"),
             ("referrer-policy", "same-origin"),
             ("x-content-type-options", "nosniff"),
-            ("content-security-policy", &policy(theme)),
+            ("content-security-policy", &policy(theme, &[])),
         ]
         .map(|(name, value)| (name.to_string(), value.to_string())),
     );

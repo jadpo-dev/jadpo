@@ -446,10 +446,6 @@ starts.
   signed in, choices that depend on each other, and stock or a price that
   changes before paying. Names to confirm.
   Rows: area 22, "Drawing lists and baskets".
-- [ ] **PG11 Paying on another site** `opus · xhigh`: a button that leaves for
-  one named site, and coming back paid, refused, given up or before the
-  payment is known. Pressing twice pays once. Stock held by an order nobody
-  pays for goes back. Names to confirm.
 - [ ] **PG12 Reports of what went wrong** `opus · high`: a page that goes wrong
   saves a report that replays it, with personal data left out.
 
