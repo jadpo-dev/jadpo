@@ -5,6 +5,7 @@
 //! translation service is sent them and gives them back.
 
 use jadpo_check::translations::exchange::{Wording, catalogue, file_for, write_members};
+use jadpo_check::translations::sources::{Entry, hash, record_path, render};
 use jadpo_db::{Database, Layout};
 
 use crate::support;
@@ -273,4 +274,54 @@ fn what_comes_back_is_written_where_it_nests() {
         german()
     );
     assert_eq!(written(Some(GERMAN), &BACK), GERMAN);
+}
+
+#[test]
+fn words_that_changed_make_their_translation_stale() {
+    let entry = |member: &str, from: &str, wording: &str| Entry {
+        locale: "de_de".to_string(),
+        member: member.to_string(),
+        from: hash(from),
+        wording: hash(wording),
+        accepted: true,
+    };
+    let record = |booked: &str| {
+        render(&[
+            entry("book_repair.stages.booked", booked, "Wir reparieren es"),
+            entry(
+                "book_repair.stages.booked.say",
+                "Your {bicycle} is with us.",
+                "{bicycle} ist bei uns.",
+            ),
+            entry("book_repair.stages.mended", "Ready to ride", "Fertig"),
+            entry(
+                "repair_not_found",
+                "We can't find that repair.",
+                "Diese Reparatur gibt es nicht.",
+            ),
+        ])
+    };
+    let stale = |booked: &str| -> Vec<String> {
+        let db = Database::default();
+        let path = record_path("repairs");
+        let record = record(booked);
+        let project = support::project_with_records(
+            &db,
+            Layout::Project,
+            &files(ENGLISH, Some(GERMAN)),
+            &[(path.as_str(), record.as_str())],
+        );
+        jadpo_check::check(&db, project)
+            .iter()
+            .filter(|found| found.rule.id.starts_with("translation.s"))
+            .map(|found| format!("{} {}", found.rule.id, found.message))
+            .collect()
+    };
+    assert_eq!(stale("We're mending it"), Vec::<String>::new());
+    assert_eq!(
+        stale("It's in the workshop"),
+        [
+            "translation.stale `book_repair.stages.booked` in `de_de` was translated from `en_gb` wording that has since changed"
+        ]
+    );
 }

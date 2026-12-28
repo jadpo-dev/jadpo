@@ -9,6 +9,10 @@ failure a route can answer with. A call in French of a message the French
 file leaves out would have no words to show. Jadpo won't quietly show
 English instead, because a supported locale is meant to be complete.
 
+Every stage of a [journey](../language/22-pages.md#words) needs a title in
+every supported locale too, because someone can open its page at any stage.
+The text under a title is optional until one language file has it.
+
 A locale that isn't finished yet says so in `in_progress:`, and only such
 a locale falls back to the default where its wording is missing.
 
