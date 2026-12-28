@@ -16,6 +16,9 @@
 //!   when, and `links` which of the machine's networks is the home's;
 //! - `run`, on Linux, is the thread with the sockets, and `netlink` asks
 //!   the kernel for the addresses;
+//! - what the network's devices register with Jadpo is found on the home's
+//!   too (chunk MT18): [`mdns`] reads and writes those messages, [`publish`]
+//!   says which and when, and `port` has the sockets;
 //! - Jadpo's own interface holds one address of the Thread network's while
 //!   it is announced, and no route: what is sent to that one is answered,
 //!   and nothing yet goes on to its devices.
@@ -26,9 +29,13 @@ pub mod announce;
     allow(dead_code, reason = "only Linux has an interface to choose for")
 )]
 mod links;
+pub mod mdns;
 pub mod nd;
 #[cfg(target_os = "linux")]
 mod netlink;
+#[cfg(target_os = "linux")]
+mod port;
+pub mod publish;
 #[cfg(target_os = "linux")]
 mod run;
 #[cfg(target_os = "linux")]
@@ -39,7 +46,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use announce::Ranges;
 pub use links::Links;
 use nd::Prefix;
+pub use publish::Count;
 
+use crate::srp::Registered;
 use jadpo_std::matter::{
     BORDER_ROUTER_CAPABILITIES as CAPABILITIES, BORDER_ROUTER_DEVICE as DEVICE,
 };
@@ -263,6 +272,8 @@ struct Shared {
     /// The number of Jadpo's own interface on it.
     index: u32,
     known: Mutex<Known>,
+    /// The Matter services registered with Jadpo.
+    devices: Mutex<Arc<Vec<Registered>>>,
     changed: (async_channel::Sender<()>, async_channel::Receiver<()>),
 }
 
@@ -272,8 +283,9 @@ enum Known {
     /// The radio is on none, or no longer.
     #[default]
     Lost,
-    /// It is on one whose range another border router gives, and routes to.
-    Anothers,
+    /// It is on one whose range is this, which another border router gives,
+    /// and routes to.
+    Anothers(Prefix),
     /// It is on one whose range Jadpo gives.
     Ours(Ranges),
 }
@@ -284,6 +296,7 @@ impl Side {
         Side(Arc::new(Shared {
             index,
             known: Mutex::default(),
+            devices: Mutex::default(),
             changed: async_channel::bounded(1),
         }))
     }
@@ -297,7 +310,7 @@ impl Side {
     pub fn network(&self) -> Option<Ranges> {
         match self.known() {
             Known::Ours(network) => Some(network),
-            Known::Anothers | Known::Lost => None,
+            Known::Anothers(_) | Known::Lost => None,
         }
     }
 
@@ -306,9 +319,22 @@ impl Side {
         self.say(Known::Ours(network));
     }
 
-    /// The radio is on a network whose range another border router gives.
-    pub fn anothers(&self) {
-        self.say(Known::Anothers);
+    /// The radio is on a network whose range is `range`, which another
+    /// border router gives.
+    pub fn anothers(&self, range: Prefix) {
+        self.say(Known::Anothers(range));
+    }
+
+    /// The Matter services of the network's devices that Jadpo is to have
+    /// found on the home's: those `registered` with it, none while they
+    /// register elsewhere.
+    pub fn devices(&self, registered: Vec<Registered>) {
+        let devices = self.0.devices.lock();
+        let mut devices = devices.unwrap_or_else(PoisonError::into_inner);
+        if **devices != registered {
+            *devices = Arc::new(registered);
+            let _ = self.0.changed.0.try_send(());
+        }
     }
 
     /// The radio is on no network, for now at least.
@@ -327,6 +353,12 @@ impl Side {
 
     fn known(&self) -> Known {
         *self.0.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Those services, as it was last told of them.
+    pub fn registered(&self) -> Arc<Vec<Registered>> {
+        let devices = self.0.devices.lock();
+        Arc::clone(&devices.unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -416,6 +448,57 @@ impl std::fmt::Display for Waiting {
     }
 }
 
+/// Which of the Thread network's devices are found on the home's network.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Published {
+    pub count: Count,
+    /// Why none is, where something needs doing.
+    pub refused: Option<Unpublished>,
+}
+
+/// Why no device is found on the home's network.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unpublished {
+    /// Another program has mDNS's port, and shares it with none.
+    Taken,
+    /// The system refused what it takes, for the reason it gave.
+    Failed(String),
+}
+
+impl Unpublished {
+    /// What was found.
+    pub fn found(&self) -> String {
+        match self {
+            Unpublished::Taken => {
+                "another program on this machine keeps mDNS's port, UDP 5353, to itself, so nothing on the home's network finds the Thread network's devices".to_string()
+            }
+            Unpublished::Failed(why) => format!(
+                "the system refused what it takes to have the Thread network's devices found on the home's: {why}"
+            ),
+        }
+    }
+
+    /// What to do about it, as an order.
+    pub fn fix(&self) -> String {
+        match self {
+            Unpublished::Taken => {
+                "Find it with `ss -ulpn 'sport = 5353'`, and stop it or have it share the port"
+                    .to_string()
+            }
+            Unpublished::Failed(_) => {
+                "Look for what confines the server, such as a seccomp or SELinux policy".to_string()
+            }
+        }
+    }
+}
+
+/// What the log is told of a border router, as it changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Told {
+    Doing(Doing),
+    Unpublished(Unpublished),
+}
+
 /// Jadpo as its Thread network's border router, on a thread of its own,
 /// until it is stopped or dropped.
 #[derive(Debug)]
@@ -423,33 +506,41 @@ pub struct BorderRouter {
     /// Its own interface's name.
     interface: String,
     side: Side,
-    doing: Arc<Mutex<Doing>>,
+    now: Arc<Mutex<Now>>,
     stop: async_channel::Sender<()>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
+/// What a border router does now, as its thread keeps it and others read it.
+#[derive(Debug, Default)]
+struct Now {
+    doing: Doing,
+    published: Published,
+}
+
 impl BorderRouter {
     /// Announces the network behind `interface`, once there is one, on the
-    /// machine's own that `links` chooses, telling `say` each time what it
-    /// does changes, but at most every ten seconds.
+    /// machine's own that `links` chooses, and has its devices found there,
+    /// telling `say` each time what it does changes, but at most every ten
+    /// seconds.
     #[cfg(target_os = "linux")]
     pub fn start(
         interface: Interface,
         links: Links,
-        say: impl Fn(Doing) + Send + 'static,
+        say: impl Fn(Told) + Send + 'static,
     ) -> std::io::Result<BorderRouter> {
         let name = interface.name.clone();
         let side = Side::new(interface.index);
-        let doing = Arc::default();
+        let now = Arc::default();
         let (stop, stopped) = async_channel::bounded(1);
-        let work = run::Work::new(interface, links, side.clone(), Arc::clone(&doing))?;
+        let work = run::Work::new(interface, links, side.clone(), Arc::clone(&now))?;
         let thread = std::thread::Builder::new()
             .name("jadpo-border".to_string())
             .spawn(move || run::run(work, &stopped, &say))?;
         Ok(BorderRouter {
             interface: name,
             side,
-            doing,
+            now,
             stop,
             thread: Mutex::new(Some(thread)),
         })
@@ -460,7 +551,7 @@ impl BorderRouter {
     pub fn start(
         _interface: Interface,
         _links: Links,
-        _say: impl Fn(Doing) + Send + 'static,
+        _say: impl Fn(Told) + Send + 'static,
     ) -> std::io::Result<BorderRouter> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
@@ -477,8 +568,14 @@ impl BorderRouter {
 
     /// What it does now.
     pub fn doing(&self) -> Doing {
-        let doing = self.doing.lock().unwrap_or_else(PoisonError::into_inner);
-        doing.clone()
+        let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        now.doing.clone()
+    }
+
+    /// Which devices are found on the home's network now.
+    pub fn published(&self) -> Published {
+        let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        now.published.clone()
     }
 
     /// Takes back what it announced, and stops, its interface gone: a fifth
@@ -549,6 +646,13 @@ mod tests {
             assert!(fix.starts_with(char::is_uppercase), "{fix}");
             assert!(!found.ends_with('.') && !fix.ends_with('.'));
             assert_eq!(waiting.to_string(), format!("{found}. {fix}"));
+        }
+        let failed = Unpublished::Failed("Resource busy".to_string());
+        for unpublished in [Unpublished::Taken, failed] {
+            let (found, fix) = (unpublished.found(), unpublished.fix());
+            assert!(found.starts_with(char::is_lowercase), "{found}");
+            assert!(fix.starts_with(char::is_uppercase), "{fix}");
+            assert!(!found.ends_with('.') && !fix.ends_with('.'));
         }
     }
 

@@ -57,6 +57,14 @@ pub const ADDRESSES_MAX: usize = 8;
 /// The longest text record kept.
 pub const TEXT_MAX: usize = 512;
 
+/// The most subtypes kept of one service: a Matter device that can be paired
+/// has five, for its two codes, its maker, its kind and how it is paired.
+pub const SUBTYPES_MAX: usize = 8;
+
+/// The longest subtype kept, and more than Matter's longest, `_I` and a
+/// fabric's sixteen digits.
+const SUBTYPE_MAX: usize = 32;
+
 /// How long a registration, and the hold on its name after it, is kept,
 /// whatever is asked for: OpenThread's own bounds, in seconds.
 const LEASE: std::ops::RangeInclusive<u32> = 30..=27 * 3600;
@@ -89,11 +97,19 @@ pub struct Registered {
     /// a fabric's and a node's.
     pub instance: String,
     pub kind: Kind,
+    /// Its host's own label, where that is a Matter device's: the digits of
+    /// an address of its radio's.
+    pub host: Option<String>,
     pub port: u16,
     /// Each on the Thread network.
     pub addresses: Vec<Ipv6Addr>,
     /// Its text record, a sequence of strings each after its length.
     pub text: Vec<u8>,
+    /// What it is found by beside its kind, each an underscore, then letters
+    /// and digits.
+    pub subtypes: Vec<String>,
+    /// When its lease ends.
+    pub until: Instant,
 }
 
 /// Which of Matter's services one is.
@@ -103,6 +119,16 @@ pub enum Kind {
     Operational,
     /// `_matterc._udp`: a device that can be paired.
     Commissionable,
+}
+
+impl Kind {
+    /// The two labels of its type.
+    pub fn labels(self) -> [&'static str; 2] {
+        match self {
+            Kind::Operational => ["_matter", "_tcp"],
+            Kind::Commissionable => ["_matterc", "_udp"],
+        }
+    }
 }
 
 /// The registrations of one network's devices.
@@ -136,6 +162,7 @@ struct Service {
 struct At {
     port: u16,
     text: Vec<u8>,
+    subtypes: Vec<String>,
 }
 
 /// What an update says, and where its signature is, which nothing has
@@ -222,9 +249,12 @@ impl Registry {
                     found.push(Registered {
                         instance,
                         kind,
+                        host: device(&host.name),
                         port: at.port,
                         addresses: host.addresses.clone(),
                         text: at.text.clone(),
+                        subtypes: at.subtypes.clone(),
+                        until: service.until.min(host.until),
                     });
                 }
             }
@@ -370,16 +400,35 @@ impl Registry {
 fn matter(instance: &Owned) -> Option<(String, Kind)> {
     let mut labels = instance.iter();
     let own = labels.next()?.as_slice();
-    let kind = match (labels.next()?, labels.next()?) {
-        (of, over) if named(of, b"_matter") && named(over, b"_tcp") => Kind::Operational,
-        (of, over) if named(of, b"_matterc") && named(over, b"_udp") => Kind::Commissionable,
-        _ => return None,
-    };
+    let (of, over) = (labels.next()?, labels.next()?);
+    let kind = [Kind::Operational, Kind::Commissionable]
+        .into_iter()
+        .find(|kind| {
+            let [own_of, own_over] = kind.labels();
+            named(of, own_of.as_bytes()) && named(over, own_over.as_bytes())
+        })?;
     let plain = own
         .iter()
         .all(|byte| byte.is_ascii_hexdigit() || *byte == b'-');
     let text = std::str::from_utf8(own).ok()?;
     (plain && own.len() <= 33).then(|| (text.to_string(), kind))
+}
+
+/// The own label of `host` if it is one Matter gives a device: twelve or
+/// sixteen hexadecimal digits.
+fn device(host: &Owned) -> Option<String> {
+    let own = host.iter().next()?.as_slice();
+    let digits = own.iter().all(u8::is_ascii_hexdigit);
+    let text = std::str::from_utf8(own).ok()?;
+    (digits && [12, 16].contains(&own.len())).then(|| text.to_string())
+}
+
+/// `label` as a subtype that is kept.
+fn subtype(label: &Label) -> Option<String> {
+    let text = std::str::from_utf8(label.as_slice()).ok()?;
+    let own = text.strip_prefix('_')?;
+    let plain = !own.is_empty() && own.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    (plain && text.len() <= SUBTYPE_MAX).then(|| text.to_string())
 }
 
 fn named(label: &Label, name: &[u8]) -> bool {
@@ -614,6 +663,28 @@ impl Parts {
         Ok(parts)
     }
 
+    /// What `instance` is found by beside its type.
+    fn subtypes(&self, instance: &Owned) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        for (of, found_by, taken) in &self.points {
+            let labels = within(of);
+            let [own, sub, kind @ ..] = labels.as_slice() else {
+                continue;
+            };
+            let of_its_type = within(instance).get(1..).is_some_and(|its| its == kind);
+            if *taken || found_by != instance || !named(sub, b"_sub") || !of_its_type {
+                continue;
+            }
+            if let Some(own) = subtype(own)
+                && found.len() < SUBTYPES_MAX
+                && !found.iter().any(|known| known.eq_ignore_ascii_case(&own))
+            {
+                found.push(own);
+            }
+        }
+        found
+    }
+
     /// The one host's registration these are, refused when they are
     /// anything more or less.
     fn whole(self, lease: Lease, on_network: &impl Fn(&Ipv6Addr) -> bool) -> Result<Update, Rcode> {
@@ -639,6 +710,7 @@ impl Parts {
                 (Some((_, _, port)), Some((_, text)), false) => Some(At {
                     port: *port,
                     text: text.clone(),
+                    subtypes: self.subtypes(instance),
                 }),
                 (None, None, true) => None,
                 _ => return Err(Rcode::REFUSED),
@@ -747,6 +819,7 @@ pub fn fuzzed(mut data: &[u8], on_network: impl Fn(&Ipv6Addr) -> bool) {
             assert!(!one.addresses.is_empty() && one.addresses.len() <= ADDRESSES_MAX);
             assert!(one.addresses.iter().all(&on_network));
             assert!(one.text.len() <= TEXT_MAX);
+            assert!(one.subtypes.len() <= SUBTYPES_MAX && one.until > now);
         }
         for host in &taken.hosts {
             assert!(host.services.len() <= SERVICES_MAX);

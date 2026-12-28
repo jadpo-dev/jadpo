@@ -74,7 +74,7 @@ const AGAIN: Duration = Duration::from_secs(1800);
 
 /// How long the radio may be lost before what was announced is taken back:
 /// one plugged in again changes nothing.
-const LOST: Duration = Duration::from_secs(60);
+pub(crate) const LOST: Duration = Duration::from_secs(60);
 
 /// The longest anything heard is believed without being heard again.
 const LONGEST: u32 = 7 * 24 * 60 * 60;
@@ -565,16 +565,20 @@ impl Announcer {
         self.due = Some(now);
     }
 
-    /// Up to `most`, at random (SplitMix64).
     fn jitter(&mut self, most: Duration) -> Duration {
-        self.random = self.random.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut mixed = self.random;
-        mixed = (mixed ^ mixed >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        mixed = (mixed ^ mixed >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
-        mixed ^= mixed >> 31;
-        let most = u64::try_from(most.as_millis()).unwrap_or(u64::MAX);
-        Duration::from_millis(mixed % most.saturating_add(1))
+        jitter(&mut self.random, most)
     }
+}
+
+/// Up to `most`, at random (SplitMix64).
+pub(super) fn jitter(random: &mut u64, most: Duration) -> Duration {
+    *random = random.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut mixed = *random;
+    mixed = (mixed ^ mixed >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed = (mixed ^ mixed >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^= mixed >> 31;
+    let most = u64::try_from(most.as_millis()).unwrap_or(u64::MAX);
+    Duration::from_millis(mixed % most.saturating_add(1))
 }
 
 #[cfg(test)]

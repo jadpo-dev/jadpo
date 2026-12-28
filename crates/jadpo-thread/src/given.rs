@@ -33,7 +33,7 @@ pub(crate) enum Whose {
     /// None yet.
     Nobodys,
     Ours,
-    Anothers,
+    Anothers(Prefix),
 }
 
 /// The range Jadpo gives.
@@ -58,9 +58,9 @@ impl Given {
         if self.said.is_some_and(|said| said != own) {
             self.withdraw(thread);
         }
-        if gives_way(own, self.said.is_some(), there) {
+        if let Some(other) = gives_way(own, self.said.is_some(), there) {
             self.withdraw(thread);
-            return Whose::Anothers;
+            return Whose::Anothers(other);
         }
         if self.said.is_none() {
             let now = Instant::now();
@@ -98,14 +98,16 @@ fn prefix(one: &OtBorderRouterConfig) -> Option<Prefix> {
     (used && length == Prefix::LENGTH && prefix.is_for_hosts()).then_some(prefix)
 }
 
-/// Whether one of `there` takes the place of `own`: any does before `own`
-/// is `said`, and then one more preferred, or as little and lower. Another
-/// Jadpo on this network gives the same.
-fn gives_way(own: Prefix, said: bool, there: &[OtBorderRouterConfig]) -> bool {
-    there.iter().any(|one| {
+/// Which of `there` takes the place of `own`, the best of them: any does
+/// before `own` is `said`, and then one more preferred, or as little and
+/// lower. Another Jadpo on this network gives the same.
+fn gives_way(own: Prefix, said: bool, there: &[OtBorderRouterConfig]) -> Option<Prefix> {
+    let others = there.iter().filter_map(|one| {
         let low = one.preference == OtRoutePreference::OtRoutePreferenceLow;
-        prefix(one).is_some_and(|other| other != own && (!said || !low || other < own))
-    })
+        let other = prefix(one)?;
+        (other != own && (!said || !low || other < own)).then_some((low, other))
+    });
+    others.min().map(|(_, other)| other)
 }
 
 /// Adds the range to this machine's part of the network data, which
@@ -189,8 +191,8 @@ mod tests {
             ("fe80::", MED, false, false),
         ] {
             let there = [given(range, preference)];
-            assert_eq!(gives_way(own, false, &there), before, "{range}");
-            assert_eq!(gives_way(own, true, &there), after, "{range}");
+            assert_eq!(gives_way(own, false, &there).is_some(), before, "{range}");
+            assert_eq!(gives_way(own, true, &there).is_some(), after, "{range}");
         }
     }
 
@@ -209,7 +211,7 @@ mod tests {
         for (at, change) in changes.into_iter().enumerate() {
             let mut one = given("fd11::", OtRoutePreference::OtRoutePreferenceHigh);
             change(&mut one);
-            assert!(!gives_way(own, false, &[one]), "{at}");
+            assert_eq!(gives_way(own, false, &[one]), None, "{at}");
         }
     }
 }

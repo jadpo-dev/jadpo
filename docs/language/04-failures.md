@@ -65,13 +65,19 @@ test "the last one sells, and then there are none" {
 }
 ```
 
-`Failure`, `FailureKind` and `Int` are built in. `OutOfStock`, `Stock` and
-`after_sale` are defined here. `fails OutOfStock` says the function can fail
-this way, and `reject` raises the failure.
+| Line | What it does |
+|---|---|
+| `/// There isn't enough stock to fill the order.` | Describes the failure in generated documentation and OpenAPI. This documentation comment is optional. |
+| `type OutOfStock = Failure {` | Declares the failure, with a name of yours. |
+| `kind: FailureKind.conflict` | Says what sort of failure it is, which sets the HTTP status. |
+| `message: "There isn't enough stock."` | Is the text the caller gets. |
+| `function after_sale(stock: Stock) fails OutOfStock -> Stock {` | Says the function can fail this way. |
+| `reject OutOfStock` | Raises the failure, and ends the function. |
+| `var left: Stock = attempt after_sale(1)` | Calls the function. `attempt` passes a failure on, which in a test fails the test. |
+| `assert after_sale(0) fails OutOfStock` | Checks that the call fails, and with this failure. |
 
-The `///` line above `OutOfStock` is a documentation comment. It is
-optional, and becomes the failure's description in generated documentation
-and OpenAPI.
+`Failure`, `FailureKind` and `Int` are built in. `OutOfStock`, `Stock` and
+`after_sale` are defined here.
 
 The base, `Failure`, gives the type its settings: `kind`, `message`,
 `client`, `internal` and, rarely, `code`.
@@ -146,6 +152,9 @@ type QuantityUnavailable = Failure {
     }
 }
 ```
+
+When there isn't enough stock, the caller is told how many are `available`.
+Which product it was, and how many were `requested`, go only to the logs.
 
 A field name can't be in both. A failure has no fields outside these two
 blocks. The caller gets a JSON body with `code`, `message`, `request_id`
@@ -303,6 +312,10 @@ action rename(todo_id: Todo.id, title: TodoTitle) fails TodoNotFound, TitleBlank
 }
 ```
 
+- `check_title` rejects with `TitleBlank`, so it lists `TitleBlank`.
+- `rename` lists two. `attempt check_title(title)` passes on `TitleBlank`, and
+  `attempt Todo.get(todo_id)` passes on `TodoNotFound`.
+
 `fails` comes before the result type's `->`
 ([Signatures and settings](03-logic.md#signatures-and-settings)). It
 lists exactly the failures that can leave the callable: everything a
@@ -334,9 +347,9 @@ action reserve(product: Product, requested: Quantity) fails QuantityUnavailable 
 }
 ```
 
-The block after the failure's name gives every client and internal field
-at once. A failure with no fields is rejected by its name alone. A
-missing, unknown or repeated field is an error.
+Nothing after the `reject` runs. The block after the failure's name gives
+every client and internal field at once. A failure with no fields is rejected
+by its name alone. A missing, unknown or repeated field is an error.
 
 There is no `reject "text"` and no `throw`: every failure has a declared
 type. `reject` can also be the result of a `match` arm
@@ -410,6 +423,10 @@ action reorder(order_id: Order.id) fails OrderNotFound, QuantityUnavailable -> R
     return attempt inventory.reserve_for_order(order)  // can fail with QuantityUnavailable
 }
 ```
+
+When the order isn't there, the first `attempt` ends `reorder` with
+`OrderNotFound`, and the second line never runs. When it is, the second
+`attempt` returns the reservation, or ends with `QuantityUnavailable`.
 
 ### Building a value at run time
 
@@ -493,6 +510,9 @@ query todo_by_id(todo_id: Todo.id) fails TodoNotFound -> TodoView {
 }
 ```
 
+`missing: TodoNotFound` is the failure when no todo has that `id`, and the
+block gives the failure its `todo_id` field.
+
 ### A value built at run time: rule keys and `invalid:`
 
 A construction is keyed by the rule that can break
@@ -504,6 +524,9 @@ var quantity: Quantity = attempt Quantity(count) {
     invalid: QuantityOutOfRange
 }
 ```
+
+`max: QuantityTooLarge` is the failure when `count` is over the maximum, and
+`invalid: QuantityOutOfRange` covers every other rule.
 
 `invalid:` is the catch-all only for a construction's rules. A read's, a
 write's or an integration call's conditions each need their own arm, and
@@ -526,6 +549,9 @@ var account: Account = attempt Account.create {
 }
 ```
 
+`Account.handle: HandleTaken` is the failure when another account already has
+that handle.
+
 ### A failure from a call: `match`
 
 A `match` on the call gives each of its failures an arm
@@ -537,6 +563,9 @@ var receipt: Receipt = match payments.charge(order) {
     CardDeclined -> reject PaymentDeclined
 }
 ```
+
+`success(receipt) -> receipt` gives the receipt when the charge worked. When
+it fails with `CardDeclined`, the caller gets `PaymentDeclined` instead.
 
 ### Decoding JSON
 
@@ -602,9 +631,15 @@ function lookup_or_default(key: LookupCode) fails LookupRejected -> LookupResult
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `return match lookup(key) {` | Calls `lookup`, and returns what the arm that fits gives. |
+| `success(value) -> value` | Runs when the call worked, naming its result `value`. |
+| `LookupMissing -> "not found"` | Recovers from this failure with a value. |
+| `LookupRefused -> reject LookupRejected` | Turns this failure into one of the function's own. |
+
 Every failure needs an arm, and there is no `_` for the rest. An arm can
-recover with a value, as `LookupMissing` does here, map to another
-failure with `reject`, or pass the failure on with `propagate`.
+also pass the failure on as it is, with `propagate`.
 
 The arms handle only the call itself. A failure that leaves while the
 call's arguments are worked out leaves the callable around the `match`, as
@@ -648,8 +683,9 @@ failures: {
 }
 ```
 
-The action then lists only those domain failures, never `unavailable` or
-`outcome_unknown`:
+When the provider refuses the recipient, the action gets `ReminderRejected`,
+and when it says to slow down, `ReminderDelayed`. The action lists only
+those, never `unavailable` or `outcome_unknown`:
 
 ```jadpo fragment
 action send_reminder(todo: Todo) fails ReminderRejected, ReminderDelayed -> Receipt {

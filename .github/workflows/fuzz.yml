@@ -23,7 +23,7 @@ concurrency:
 jobs:
   fuzz:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +49,7 @@ jobs:
           "fuzz/target/$host/release/seeds"
       - name: Fuzz each target for five minutes
         run: |
-          for target in parse check request matter radio registry router; do
+          for target in parse check request matter radio registry router publisher; do
             cargo fuzz run -s none "$target" "fuzz/corpus/$target" -- \
               -max_total_time=300 -timeout=30 -rss_limit_mb=4096 -print_final_stats=1
           done

@@ -163,7 +163,7 @@ Rust 1.88 or later).
 | `jadpo-drivers` | Capability drivers over a host-supplied transport, a cargo feature each: PostgreSQL, the package driver (JSON over HTTP), the S3 driver over the same HTTP, SMTP, and Redis | yes |
 | `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver, the container engine's client for services run by Jadpo; the inbox with email | |
 | `jadpo-matter` | The Matter controller (area 11), native only, on rs-matter: a fabric's keys and certificates, made, issued again and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger; the controller on a thread of its own, pairing a device on the network, or out of its box over Bluetooth, step by step, commanding, watching, sharing and removing one, with a bound on everything a device sends; with its feature `border-router`, which only `jadpo` turns on, reading a Thread border router's dataset; and the test rig's virtual devices, an example built on rs-matter's device side | |
-| `jadpo-thread` | A Thread radio of Jadpo's own (area 11), native only, on Linux and macOS: a dongle's serial device, Spinel's framing and the questions that tell its firmware; and, with the feature `openthread`, OpenThread over it on a thread of its own, through the `openthread` crate, with the server its network's devices register with and Matter's messages to and from them; and, on Linux, the network interface Jadpo routes that network through as its border router |
+| `jadpo-thread` | A Thread radio of Jadpo's own (area 11), native only, on Linux and macOS: a dongle's serial device, Spinel's framing and the questions that tell its firmware; and, with the feature `openthread`, OpenThread over it on a thread of its own, through the `openthread` crate, with the server its network's devices register with and Matter's messages to and from them; and, on Linux, the network interface Jadpo routes that network through as its border router, what it announces of it on the home's network, and the devices it publishes there |
 | `jadpo-host-workers` | wasm-bindgen and Jadpo's own bindings to Workers: `connect()` sockets, `fetch()`, timers, `waitUntil`, bindings (§2.6, "The Workers host"); with `testing`, a test Worker's handler (§2.6, "Route tests on workerd") | yes |
 | `jadpo-term` | The [CLI design language](cli-design-language.md): rich, plain and JSON output | |
 | `jadpo-test` | Test runner, PostgreSQL harness, field-by-field value diffs; the differential comparison with compiled code, natively and inside workerd | |
@@ -1095,6 +1095,27 @@ newly reachable callables and the other behaviour, and walks today's edges
 decisions themselves are `acceptances::needs`, the same list `check` judges,
 each carrying its plain words and the callers it lets in from where its
 record is read.
+
+**The review page** (chunk U1, area 17, "The web view") is
+`jadpo-cli`'s `review_page`. `jadpo approval` writes it beside the report
+from the report's JSON, which now carries `graph`
+(`jadpo_check::approval::graph`): each node a changed declaration, a
+decision's path or newly reached code touches, with one step around each,
+its edges and what the change did to them, and each path step's, source
+change's and newly reached declaration's key. The page carries that JSON,
+the report's other parts with the terminal's counts, and the source of
+each file the report names, read from disk and, for the base, through
+`before::texts_at`'s `git cat-file --batch`, within a budget. Its style and
+script (`review_page/page.css`, `request.js`, `route.js` and `page.js`) are
+inline, pinned by SHA-256 in its policy with Trusted Types, and the data's
+`<`, `>`, `&` and line separators are escaped. `request.js`, what the copy
+button may copy, and `route.js`, which lays the flow chart's lines in the
+gutters between its columns and the gaps between its declarations, have
+their own tests in Node (`request.test.mjs`, and `route.test.mjs`, which
+checks that no line passes over a declaration across random charts), and
+the page's script starts with both, which the Rust tests check. A source with
+errors writes the page from its diagnostics instead and removes the
+report an earlier run left.
 
 Records are never judged against the base (area 18, "Checking a
 record"): a view Jadpo could have written that disagrees with the source
@@ -7580,6 +7601,14 @@ every two seconds looks at the machine's interfaces.
   the range Jadpo gives, with that range's own lifetimes: Linux doesn't
   hear its own advertisements, so without it the machine couldn't answer.
   The kernel answers neighbour discovery for both.
+- `publish` says which Matter devices are registered, over mDNS: a
+  `Publisher` is one link's, again with no socket and no clock, which the
+  fuzz target `publisher` runs. It asks for each name three times, 250 ms
+  apart, before it says it, twice; leaves one that is another's; and gives up
+  one that another asks for. `mdns` reads and writes its messages with
+  `domain`, as `srp` does a registration's. `port` has its two sockets, bound
+  to mDNS's group addresses on the one interface, so that what is sent to
+  the machine alone goes to whatever else has the port.
 
 `given` puts the Thread network's range in its network data, which devices
 make their addresses from, unless another border router's is there; the
@@ -7597,7 +7626,9 @@ the radio, which outlast a radio lost and found, and a controller started
 again. `jadpo-matter`'s `mesh.rs` takes one as a trait, which `host-native`
 gives it: it stands beside the UDP socket and Bluetooth in rs-matter's
 `ChainedNetwork`, and gives each search rs-matter has under way the devices
-registered, as mDNS gives those it finds, a little after it.
+registered, as mDNS gives those it finds, a little after it. `Mesh::is_own`
+tells the addresses Jadpo publishes itself, which the controller, hearing
+them over mDNS, leaves out of its ways over IP.
 
 Without `openthread` the crate is Rust alone, which the workspace's lint and
 tests and the fuzz targets `radio` and `registry` build.

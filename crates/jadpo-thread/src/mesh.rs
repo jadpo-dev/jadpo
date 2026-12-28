@@ -7,9 +7,12 @@
 
 use std::net::{Ipv6Addr, SocketAddrV6};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 
+use crate::border::announce::LOST;
+use crate::border::nd::Prefix;
 use crate::srp::Registered;
 
 /// The most datagrams waiting each way.
@@ -18,6 +21,10 @@ const WAITING: usize = 64;
 /// The longest datagram carried, a whole packet's: 1280 bytes less the
 /// headers of IPv6 and UDP. Matter's are no longer.
 pub const DATAGRAM_MAX: usize = 1280 - 48;
+
+/// How long after the radio is lost Jadpo may still say where its devices
+/// are: that it does no longer takes a moment to say too.
+const UNSAID: Duration = Duration::from_secs(LOST.as_secs() + 5);
 
 /// The device a datagram is to or from, and what it says.
 pub type Datagram = (SocketAddrV6, Vec<u8>);
@@ -37,7 +44,11 @@ struct Shared {
 #[derive(Debug, Default)]
 struct Known {
     joined: bool,
+    /// When it was last lost.
+    lost: Option<Instant>,
     prefixes: Option<Prefixes>,
+    /// The address range Jadpo gives the network, as its border router.
+    given: Option<Prefix>,
     registered: Vec<Registered>,
 }
 
@@ -181,6 +192,28 @@ impl Mesh {
                     .any(|one| one.addresses.contains(address))
     }
 
+    /// Whether `address` is one Jadpo itself has found on the home's network,
+    /// as the Thread network's border router: what is sent there over IP
+    /// would come back to this radio, if anywhere. It stays so for as long
+    /// after the radio is lost as Jadpo says it.
+    pub fn is_own(&self, address: &Ipv6Addr) -> bool {
+        self.was_own(address, Instant::now())
+    }
+
+    fn was_own(&self, address: &Ipv6Addr, now: Instant) -> bool {
+        let known = self.known();
+        let is_said = known.joined || known.lost.is_some_and(|lost| now < lost + UNSAID);
+        let mut registered = known.registered.iter();
+        is_said
+            && known.given == Some(Prefix::of(*address))
+            && registered.any(|one| one.addresses.contains(address))
+    }
+
+    /// Jadpo gives the network the range `given`, or none.
+    pub(crate) fn gives(&self, given: Option<Prefix>) {
+        self.known().given = given;
+    }
+
     pub(crate) fn joined(&self, prefixes: Prefixes) {
         let mut known = self.known();
         if !known.joined {
@@ -192,7 +225,11 @@ impl Mesh {
     }
 
     pub(crate) fn lost(&self) {
-        self.known().joined = false;
+        let mut known = self.known();
+        if known.joined {
+            known.lost = Some(Instant::now());
+        }
+        known.joined = false;
     }
 
     pub(crate) fn prefixes(&self) -> Option<Prefixes> {
@@ -288,12 +325,16 @@ mod tests {
         let lan = [("2001:db8:1:2::", 64)];
         let (own, shared) = (at("fd11::1"), at("2001:db8:1:2::7"));
         mesh.joined(on(&lan, &[]));
+        let until = Instant::now() + Duration::from_secs(60);
         let registered = |addresses| Registered {
             instance: "1-1".to_string(),
             kind: Kind::Operational,
+            host: None,
             port: 5540,
             addresses,
             text: Vec::new(),
+            subtypes: Vec::new(),
+            until,
         };
         mesh.register(vec![
             registered(vec![*own.ip(), *shared.ip()]),
@@ -346,9 +387,12 @@ mod tests {
         mesh.register(vec![Registered {
             instance: "1-1".to_string(),
             kind: Kind::Operational,
+            host: None,
             port: 5540,
             addresses: vec![*shared.ip()],
             text: Vec::new(),
+            subtypes: Vec::new(),
+            until: Instant::now() + Duration::from_secs(60),
         }]);
         assert!(mesh.carries(own.ip()) && mesh.carries(shared.ip()));
         assert!(!mesh.send(at("2001:db8::1"), b"one"));
@@ -364,5 +408,34 @@ mod tests {
         mesh.joined(on);
         assert_eq!(mesh.registered().len(), 1);
         assert!(mesh.0.sent.1.is_empty());
+    }
+
+    /// What Jadpo has found on the home's network leads back to it.
+    #[test]
+    fn an_address_jadpo_itself_gives_and_says_is_its_own() {
+        let mesh = joined();
+        let (given, elsewhere) = (at("fd22::1"), at("fd22::2"));
+        let one = Registered {
+            instance: "1-1".to_string(),
+            kind: Kind::Operational,
+            host: None,
+            port: 5540,
+            addresses: vec![*given.ip(), *at("fd33::1").ip()],
+            text: Vec::new(),
+            subtypes: Vec::new(),
+            until: Instant::now() + Duration::from_secs(60),
+        };
+        mesh.register(vec![one]);
+        assert!(!mesh.is_own(given.ip()), "another border router's range");
+        mesh.gives(Some(Prefix::of(*given.ip())));
+        assert!(mesh.is_own(given.ip()));
+        assert!(!mesh.is_own(elsewhere.ip()) && !mesh.is_own(at("fd33::1").ip()));
+        mesh.lost();
+        let now = Instant::now();
+        assert!(mesh.was_own(given.ip(), now + LOST));
+        // Another Jadpo of the network's may route to it by then.
+        assert!(!mesh.was_own(given.ip(), now + UNSAID));
+        mesh.lost();
+        assert!(!mesh.was_own(given.ip(), now + UNSAID));
     }
 }

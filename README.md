@@ -63,6 +63,17 @@ readiness and performance against established stacks are not established.
 The [roadmap](docs/roadmap.md) is the list of what remains, and
 [jadpo.dev/status](https://jadpo.dev/status) shows what is built today.
 
+## What you can count on
+
+Jadpo is experimental and has one maintainer. Two things hold all the same:
+
+- **Security:** a release fixing a serious vulnerability is out within
+  seven days of it being confirmed, and is announced on GitHub.
+  [SECURITY.md](SECURITY.md) has the details.
+- **Help:** a question or a bug in
+  [GitHub issues](https://github.com/jadpo-dev/jadpo/issues) gets a first
+  answer within two working days. There is no help out of hours.
+
 ## Build from source
 
 You need Git and Rust through `rustup`; the repository pins the toolchain.

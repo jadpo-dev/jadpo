@@ -81,7 +81,7 @@ own Thread radio is OpenThread, embedded through esp-rs/openthread over
 Spinel. Neither the C++ SDK nor ot-br-posix is used. The stages are taken
 in order: devices on the network (to MT7), Bluetooth and Thread
 datasets (MT8 to MT11), a radio of Jadpo's own, and Jadpo
-as a border router (MT18 to MT20). Each
+as a border router (MT19 and MT20). Each
 chunk turns the fragments of the topics it builds into checked examples,
 and designs each CLI screen it builds with the design skills first.
 Stage one covers the devices most homes have: lights, plug sockets with
@@ -110,13 +110,7 @@ radios.
   Done when the device pairs onto the network `wifi:` names and answers a
   command, and the failure without the profile names it.
   Rows: area 11, "Pairing a new Matter device over Bluetooth".
-- [ ] **MT18 The advertising proxy** `opus · xhigh`: area 11,
-  "Jadpo as a border router". Each Thread device's registration published
-  on the infrastructure link's mDNS, updated and withdrawn. Done when a
-  host on the link finds a Thread device's Matter service and loses it
-  when the device leaves.
-  Rows: area 11, "Jadpo as a Thread border router".
-- [ ] **MT19 Forwarding and NAT64** `opus · xhigh` after MT18: area 11,
+- [ ] **MT19 Forwarding and NAT64** `opus · xhigh`: area 11,
   "Jadpo as a border router". Packets between the Thread network and the
   infrastructure link, held to the network's prefixes; NAT64 for an
   address with no IPv6. Done when a host on the link commands a Matter
@@ -125,7 +119,8 @@ radios.
   Rows: area 11, "Jadpo as a Thread border router".
 - [ ] **MT20 Security review of Thread and the border router** `opus ·
   xhigh` after MT19, **needs a maintainer** at the end, with a real radio
-  and devices: area 11, "Pairing a new device", "Thread networks". Two
+  and devices: area 11, "Pairing a new device", "Thread networks", "Jadpo
+  as a border router". Two
   reviewers go over MT8 to MT19 against the pages: Wi-Fi and Thread
   credentials (settings, memory, logs, Bluetooth), the dataset fetch's
   session, the Spinel parser with a fuzz target, service registration,
@@ -265,32 +260,21 @@ what is left on either side. R13 to R15 are **parked**.
 This shows a developer why Jadpo is worth trying, so it comes ahead of the
 work below.
 
-- [ ] **U1 The review web view** **needs a maintainer**: built and designed in
-  pull request 804, which waits for Richard's review. Area 17, "Reviewing a
-  change" and "The web view". A static page in `build/review/` written by
-  `jadpo approval`, from the report's JSON: decisions first, each with its
-  state and the command that writes its acceptance, then the change in the
-  report's order, the graph of the change as a flow chart, each path opened to
-  see what surrounds it, what the change newly reaches, and links from every
-  line to its source. A button copies the selected nodes' keys and the
-  reviewer's request for a coding agent, and nothing written in the change. No
-  accounts and no approvals; acceptances stay files. Done when a change to the
-  golden todo opens as this page and CI can publish it beside the pull
-  request.
-  Rows: area 17, "The developer console".
-- [ ] **U2 `jadpo review <pr>`** `opus · high` after U1: area 17, "The web
+- [ ] **U2 `jadpo review <pr>`** `opus · high`: area 17, "The web
   view". Fetches a pull request into a worktree of its own, never touching
   the developer's checkout or uncommitted work, runs the report and opens the
   page. The base branch's `jadpo` release produces the report, since a pull
   request can change its project's `jadpo:` line and `jadpo.lock`, and the
   page says when it does. First check that a pull request's `jadpo.lock`
   live-checkout link can't read outside the worktree.
+  Rows: area 17, "jadpo review <pr>".
 - [ ] **U3 Watching a change, and what changed between revisions** **needs a
   maintainer** to decide whether the view stays a file or gains a small local
   server, after U2: area 17, "The web view". The page follows the worktree
   while an agent edits it: the report re-run when edits go quiet, the last
   good report kept with "source has errors" over it, and what changed since
   you last looked between an agent's successive revisions.
+  Rows: area 17, "jadpo review <pr>".
 - [ ] **U4 Handing a question to a coding agent** **needs a maintainer** to
   decide whether Jadpo launches agents at all, after U3: an agent adapter per
   tool, carrying node keys and the reviewer's words only, and copy-only for a
@@ -346,7 +330,7 @@ Each capability comes with its fake and its conformance suite.
 ## The console and production
 
 - [ ] **V1 The developer console** `opus · high` **needs a maintainer**
-  to approve its design first, as U1's: area 17, "The developer
+  to approve its design first: area 17, "The developer
   console" and "The request timeline in `jadpo dev`"; area 16, "The inbox
   page" and "In development"; area 13, "Keeping a failed test's database:
   `--keep-failed`". The local page: recent requests and their timelines,

@@ -7,6 +7,7 @@
 //! alone.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::Ipv6Addr;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jadpo_thread::border::Side;
+use jadpo_thread::border::nd::Prefix;
 use jadpo_thread::hdlc::{Decoder, encoded};
 use jadpo_thread::{Config, Happened, Mesh, Radio, State, Status};
 use zeroize::Zeroizing;
@@ -85,6 +87,23 @@ fn a_process_with_a_radio() {
                     let _ = writeln!(std::io::stderr(), "said status: {}", shown(&now));
                     known = Some(now);
                 }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        threads.spawn(|| {
+            let mut known = Vec::new();
+            while !stopping.load(Ordering::SeqCst) {
+                let range = border.network().map(|network| network.route);
+                let is_found = |at: &Ipv6Addr| range == Some(Prefix::of(*at));
+                let there = border.registered();
+                let there = there
+                    .iter()
+                    .filter(|one| one.addresses.iter().any(is_found));
+                let now: Vec<String> = there.map(|one| one.instance.clone()).collect();
+                if now != known {
+                    let _ = writeln!(std::io::stderr(), "said publishes: {}", now.join(" "));
+                }
+                known = now;
                 std::thread::sleep(Duration::from_millis(50));
             }
         });
@@ -312,11 +331,14 @@ fn two_processes_form_and_join_one_network_from_one_dataset() {
 
 /// A network has one server for its devices to register with: a second
 /// Jadpo on it steps back, and takes over when the first stops, to which
-/// the device then goes by itself.
+/// the device then goes by itself. Only the one it is registered with has it
+/// published on the home's network, at an address of the range both give
+/// (chunk MT18).
 #[cfg(feature = "testing")]
 #[test]
 fn a_device_registers_with_one_server_and_with_the_next_when_it_stops() {
     const NAMED: &str = "registered: 0011223344556677";
+    const PUBLISHES: &str = "publishes: 0011223344556677";
     let air = Air::new(2);
     let radios = [air.radio(1), air.radio(2), air.radio(3)];
     let network = dataset();
@@ -327,13 +349,16 @@ fn a_device_registers_with_one_server_and_with_the_next_when_it_stops() {
     let mut first = Process::new(radios[1].path(), &network);
     first.says(NAMED);
     device.says("registered 0011223344556677");
+    first.has_said(PUBLISHES);
     let mut second = Process::new(radios[2].path(), &network);
     second.says("child");
     // Longer than a server waits before it says it is there.
     std::thread::sleep(Duration::from_secs(6));
-    assert!(second.said.try_iter().all(|line| !line.contains(NAMED)));
+    let said: Vec<String> = second.said.try_iter().collect();
+    let has = |line: &String| line.contains(NAMED) || line.contains("publishes: ");
+    assert!(!said.iter().any(has), "{said:#?}");
     first.closed();
-    second.says(NAMED);
+    second.says(PUBLISHES);
     device.closed();
     second.closed();
 }
