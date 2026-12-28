@@ -49,6 +49,9 @@ pub enum Next {
     Ends(Ending),
 }
 
+/// Each stage a journey covers, with what happens at it.
+type StageList = Vec<(String, Next)>;
+
 /// One journey, without positions.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct JourneyModel {
@@ -61,7 +64,7 @@ pub struct JourneyModel {
     pub entity: String,
     pub field: String,
     /// Each stage, in the enum's order.
-    pub stages: Vec<(String, Next)>,
+    pub stages: StageList,
 }
 
 /// One journey read from its file.
@@ -619,11 +622,7 @@ impl Reader<'_> {
     }
 
     /// `stages:`: the entity, its stage field and what happens at each.
-    fn stages(
-        &mut self,
-        member: &ast::Member,
-        key: Span,
-    ) -> Option<(String, String, Vec<(String, Next)>)> {
+    fn stages(&mut self, member: &ast::Member, key: Span) -> Option<(String, String, StageList)> {
         const REASON: &str = "A journey follows a record through the stages its entity's `lifecycle:` moves it between, and `stages:` names the field that holds them.";
         let value = member.value();
         let Some(Expr::RecordExpr(record)) = value else {
@@ -708,7 +707,7 @@ impl Reader<'_> {
             return None;
         };
 
-        let mut given: Vec<(String, Next)> = Vec::new();
+        let mut given: StageList = Vec::new();
         let mut seen: Vec<(String, Span)> = Vec::new();
         for (name, stage) in tree::members(record.member_list()) {
             let Some(text) = tree::name_text(&name) else {

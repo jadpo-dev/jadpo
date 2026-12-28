@@ -2301,10 +2301,10 @@ mod tests {
         }
         assert_eq!(area_name(9), "Policy");
         assert_eq!(area_name(0), "");
-        assert_eq!(area_name(22), "");
+        assert_eq!(area_name(23), "");
         assert!(
             CATALOGUE.iter().all(|rule| !rule.area_name().is_empty()),
-            "every rule's area is one of the 21"
+            "every rule's area is one of the 22"
         );
     }
 
@@ -2332,7 +2332,7 @@ mod tests {
                 );
             }
             assert!(
-                (1..=21).contains(&rule.area),
+                (1..=22).contains(&rule.area),
                 "{}: area {}",
                 rule.id,
                 rule.area
