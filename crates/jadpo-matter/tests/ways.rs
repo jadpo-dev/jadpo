@@ -8,7 +8,7 @@
 //! radio.
 
 use std::collections::BTreeMap;
-use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -146,7 +146,7 @@ impl Mesh for Air {
         address.segments()[0] == 0xfd00
     }
 
-    fn is_own(&self, _: &Ipv6Addr) -> bool {
+    fn is_own(&self, _: IpAddr) -> bool {
         self.says.load(Ordering::SeqCst)
     }
 

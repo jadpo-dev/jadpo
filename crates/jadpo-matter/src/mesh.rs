@@ -44,7 +44,7 @@ pub trait Mesh: Send + Sync {
     /// Whether `address` is one Jadpo itself has found on the machine's own
     /// networks, as this one's border router (chunk MT18): what is sent
     /// there over IP leads back to this radio.
-    fn is_own(&self, address: &Ipv6Addr) -> bool;
+    fn is_own(&self, address: IpAddr) -> bool;
 
     /// The devices registered on the network now.
     fn registered(&self) -> Vec<Registered>;
@@ -147,7 +147,7 @@ impl Carrier {
     /// IP is by Jadpo's own word alone, that is no other way to it.
     pub(crate) fn is_own(&self, address: &Address) -> bool {
         match (&self.mesh, address.udp()) {
-            (Some(mesh), Some(SocketAddr::V6(v6))) => mesh.is_own(v6.ip()),
+            (Some(mesh), Some(at)) => mesh.is_own(at.ip()),
             _ => false,
         }
     }
@@ -331,8 +331,8 @@ mod tests {
             self.0.addresses.contains(address)
         }
 
-        fn is_own(&self, address: &Ipv6Addr) -> bool {
-            self.0.addresses.first() == Some(address)
+        fn is_own(&self, address: IpAddr) -> bool {
+            self.0.addresses.first().map(|own| IpAddr::V6(*own)) == Some(address)
         }
 
         fn registered(&self) -> Vec<Registered> {

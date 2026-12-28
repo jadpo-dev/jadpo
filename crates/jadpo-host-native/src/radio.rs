@@ -3,7 +3,7 @@
 //! and what happens to it told to the worker holding the fabric. A host
 //! built without the `radio` feature has `radio_absent.rs` in its place.
 
-use std::net::{Ipv6Addr, SocketAddrV6};
+use std::net::{IpAddr, Ipv6Addr, SocketAddrV6};
 use std::sync::Arc;
 
 use jadpo_matter::mesh::Registered;
@@ -46,8 +46,9 @@ impl jadpo_matter::Mesh for Mesh {
         self.0.carries(address)
     }
 
-    fn is_own(&self, address: &Ipv6Addr) -> bool {
-        self.0.is_own(address)
+    /// A Thread network has no IPv4 address to say.
+    fn is_own(&self, address: IpAddr) -> bool {
+        matches!(address, IpAddr::V6(address) if self.0.is_own(&address))
     }
 
     fn registered(&self) -> Vec<Registered> {
