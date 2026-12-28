@@ -538,33 +538,33 @@ fn runs(plan: &Plan) -> Vec<String> {
 /// connections, settings and event types among the whole's.
 #[test]
 fn every_corpus_projects_deployables_hold_what_they_name() {
-    let mut projects: Vec<(String, Database, Project)> = Vec::new();
-    for (name, files) in crate::syntax_examples::projects() {
-        if name.starts_with("examples ") {
-            continue;
-        }
-        let db = Database::default();
-        let mut sorted = files.clone();
-        sorted.sort();
-        let inputs: Vec<File> = sorted
-            .iter()
-            .map(|(path, text)| File::new(&db, path.clone(), text.clone()))
-            .collect();
-        let layout = if files.iter().any(|(path, _)| path == "app.jadpo") {
-            Layout::Project
-        } else {
-            Layout::Loose
-        };
-        let project = Project::new(
-            &db,
-            inputs,
-            Vec::new(),
-            layout,
-            Default::default(),
-            Vec::new(),
-        );
-        projects.push((name, db, project));
-    }
+    // Each project is read, planned and let go before the next: all of
+    // them held at once took 12 GB.
+    let pages = crate::syntax_examples::projects()
+        .into_iter()
+        .filter(|(name, _)| !name.starts_with("examples "))
+        .map(|(name, mut files)| {
+            let layout = if files.iter().any(|(path, _)| path == "app.jadpo") {
+                Layout::Project
+            } else {
+                Layout::Loose
+            };
+            files.sort();
+            let db = Database::default();
+            let inputs: Vec<File> = files
+                .into_iter()
+                .map(|(path, text)| File::new(&db, path, text))
+                .collect();
+            let project = Project::new(
+                &db,
+                inputs,
+                Vec::new(),
+                layout,
+                Default::default(),
+                Vec::new(),
+            );
+            (name, db, project)
+        });
     let root = crate::syntax_examples::root().join("examples");
     let mut folders: Vec<_> = std::fs::read_dir(&root)
         .expect("examples/")
@@ -572,23 +572,24 @@ fn every_corpus_projects_deployables_hold_what_they_name() {
         .filter(|path| path.join("app.jadpo").is_file())
         .collect();
     folders.sort();
-    for folder in folders {
+    let examples = folders.into_iter().map(|folder| {
         let loaded = jadpo_db::load(&folder);
-        projects.push((folder.display().to_string(), loaded.db, loaded.project));
-    }
+        (folder.display().to_string(), loaded.db, loaded.project)
+    });
     let mut problems: Vec<String> = Vec::new();
     let mut planned_count = 0;
-    for (name, db, project) in &projects {
-        let blocked = jadpo_check::check(db, *project)
+    for (name, db, project) in pages.chain(examples) {
+        let db = &db;
+        let blocked = jadpo_check::check(db, project)
             .iter()
             .any(jadpo_check::blocks_running);
         if blocked {
             continue;
         }
-        let whole = Plan::build(db, *project);
-        let deployables = jadpo_check::deployables::deployables(db, *project);
+        let whole = Plan::build(db, project);
+        let deployables = jadpo_check::deployables::deployables(db, project);
         for deployable in &deployables.list {
-            let plan = match Plan::for_deployable(db, *project, deployable) {
+            let plan = match Plan::for_deployable(db, project, deployable) {
                 Ok(plan) => plan,
                 Err(unkept) => {
                     problems.push(format!("{name} {}: {unkept}", deployable.name));
