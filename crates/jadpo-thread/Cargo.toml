@@ -45,12 +45,17 @@ if-addrs = { workspace = true, optional = true }
 # chunk MT16): the server's permissions read, and the kernel asked over
 # netlink.
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true, features = ["net", "thread"] }
+rustix = { workspace = true, features = ["event", "net", "thread"] }
 # The hop limit a message came with, which says a neighbour sent it, and the
 # machine's link-local addresses, which if-addrs leaves out: rustix has no
 # safe call for either (src/border/run.rs, src/border/links.rs). In the lock
 # already, under rs-matter.
 nix = { workspace = true, features = ["net", "socket", "uio"] }
+# The kernel's filter on the packets the border router passes on, so it is
+# given those to the Thread network alone (src/border/relay.rs, chunk MT19):
+# neither of the two above has a safe call for it. In the lock already,
+# under jadpo-matter.
+socket2 = { workspace = true, features = ["all"] }
 
 [features]
 # OpenThread itself, compiled from C++: it needs CMake, a C++ compiler and
@@ -87,7 +92,7 @@ path = "tests/main.rs"
 
 # The workspace's own, but for `unsafe`, which it forbids: src/advert.rs has
 # four calls of OpenThread's the `openthread` crate has no safe one for and
-# src/given.rs three, src/border/tun.rs the one of Linux's that makes a TUN
+# src/given.rs six, src/border/tun.rs the one of Linux's that makes a TUN
 # interface, and `forbid` can't be lifted for one file, as `deny` can.
 [lints.rust]
 unsafe_code = "deny"

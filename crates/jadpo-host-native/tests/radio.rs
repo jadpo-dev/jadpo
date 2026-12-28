@@ -31,6 +31,9 @@ use crate::simulated::Air;
 
 const ON_OFF: u32 = 0x0006;
 
+/// Where the examples are, once they are built.
+const EXAMPLES: &str = "JADPO_TEST_EXAMPLES";
+
 /// Longer than any step takes on a machine busy with other tests.
 const PATIENCE: Duration = Duration::from_secs(120);
 
@@ -111,6 +114,10 @@ impl Drop for Device {
 
 /// `package`'s example `name`, built if it isn't.
 fn example(package: &str, name: &str, features: &[&str]) -> PathBuf {
+    // Built before, for a test in a network of its own.
+    if let Some(folder) = std::env::var_os(EXAMPLES) {
+        return Path::new(&folder).join(name);
+    }
     let done = Command::new(env!("CARGO"))
         .args(["build", "--locked", "-p", package, "--example", name])
         .args(features)
@@ -304,6 +311,298 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
     assert_eq!(block_on(controller.remove(BULB)), Removal::Removed);
     controller.stop();
     drop(radio);
+}
+
+/// Another machine's app has a Thread device of Jadpo's through Jadpo, its
+/// border router (area 11, "Jadpo as a border router"; chunk MT19): found on
+/// the home's network by what it registered, paired by the code Jadpo gives
+/// to share it, and commanded, all over IP. jadpo-thread's `forwarding.rs`
+/// has what else passes, and what doesn't.
+#[cfg(target_os = "linux")]
+mod shared {
+    use jadpo_matter::{ShareRequest, Shared};
+    use jadpo_std::matter::setup_code;
+    use jadpo_thread::border::{BorderRouter, Links, open};
+
+    use super::*;
+
+    const RUN: &str = "radio::shared::a_machine_with_a_network_of_its_own";
+    const ROLE: &str = "JADPO_TEST_ROLE";
+    const LAMP: u64 = 0x61;
+    /// How long a machine may take to end.
+    const ENDS: Duration = Duration::from_secs(10);
+
+    #[test]
+    #[ignore = "run by the test below, in a network of its own"]
+    fn a_machine_with_a_network_of_its_own() {
+        match std::env::var(ROLE).as_deref() {
+            Ok("home") => home(),
+            Ok("server") => server(),
+            Ok("phone") => phone(),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn another_machines_app_pairs_and_commands_a_thread_device_through_jadpo() {
+        const OWN: [&str; 5] = ["unshare", "--user", "--map-root-user", "--net", "--mount"];
+        let may = Command::new(OWN[0]).args(&OWN[1..]).arg("true").output();
+        let may = may.is_ok_and(|made| made.status.success());
+        if !may || !Path::new("/dev/net/tun").exists() {
+            assert!(
+                std::env::var_os("JADPO_REQUIRE_SANDBOX").is_none(),
+                "no user namespaces or no TUN device on a machine that must have them"
+            );
+            println!("skipped: a network of the test's own needs user namespaces and a TUN device");
+            return;
+        }
+        // Built here, where there is a network to build with.
+        let built = example("jadpo-thread", "thread_device", &["--features", "testing"]);
+        example("jadpo-matter", "virtual_device", &[]);
+        drop(Air::new(6).radio(1));
+        let mut home = Machine::new(&OWN, "home", built.parent().unwrap());
+        assert_eq!(home.says("done"), "");
+        assert!(home.running.wait().unwrap().success());
+    }
+
+    /// This test binary again as `role`, run by `by`, and what it says.
+    struct Machine {
+        running: Child,
+        said: std::sync::mpsc::Receiver<String>,
+    }
+
+    impl Machine {
+        fn new(by: &[&str], role: &str, examples: &Path) -> Machine {
+            let mut running = Command::new(by[0])
+                .args(&by[1..])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", RUN, "--ignored", "--nocapture"])
+                .env(ROLE, role)
+                .env(EXAMPLES, examples)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let (tell, said) = channel();
+            let lines = BufReader::new(running.stderr.take().unwrap()).lines();
+            std::thread::spawn(move || {
+                for line in lines.map_while(Result::ok) {
+                    let _ = tell.send(line);
+                }
+            });
+            Machine { running, said }
+        }
+
+        /// One of the home's, wired to its bridge.
+        fn wired(role: &str, number: u8) -> Machine {
+            let examples = std::env::var_os(EXAMPLES).unwrap();
+            let mut machine = Machine::new(&["unshare", "--net"], role, Path::new(&examples));
+            machine.says("ready");
+            let (wire, id) = (format!("wire{number}"), machine.running.id());
+            ip(&format!(
+                "link add {wire} type veth peer name eth0 netns {id}"
+            ));
+            ip(&format!("link set {wire} master home up"));
+            machine
+        }
+
+        /// Waits until it says something that starts with `words`: the rest.
+        fn says(&mut self, words: &str) -> String {
+            let (start, mut heard) = (Instant::now(), Vec::new());
+            loop {
+                let left = PATIENCE.saturating_sub(start.elapsed());
+                let Ok(line) = self.said.recv_timeout(left) else {
+                    panic!("never said `{words}`: {heard:#?}");
+                };
+                let said = line.strip_prefix("said ");
+                if let Some(rest) = said.and_then(|said| said.strip_prefix(words)) {
+                    return rest.to_string();
+                }
+                heard.push(line);
+            }
+        }
+    }
+
+    impl Drop for Machine {
+        /// One that nobody speaks to any more ends by itself, and what it
+        /// started with it, which would run on if it were only killed.
+        fn drop(&mut self) {
+            drop(self.running.stdin.take());
+            let start = Instant::now();
+            while matches!(self.running.try_wait(), Ok(None)) && start.elapsed() < ENDS {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = self.running.kill();
+            let _ = self.running.wait();
+        }
+    }
+
+    fn say(said: &str) {
+        // Straight to the file: the test harness holds what is printed.
+        let _ = writeln!(std::io::stderr(), "said {said}");
+    }
+
+    fn ip(arguments: &str) {
+        let done = Command::new("ip").args(arguments.split(' ')).output();
+        let done = done.unwrap();
+        assert!(done.status.success(), "ip {arguments}: {done:?}");
+    }
+
+    /// Is one of the home's machines: one Linux has take a route as short
+    /// as a Thread network's, as a phone does by itself.
+    fn joins_the_home(number: u8) {
+        let set = |name: &str, to: &str| {
+            std::fs::write(format!("/proc/sys/net/ipv6/conf/default/{name}"), to).unwrap();
+        };
+        set("accept_dad", "0");
+        set("accept_ra_rt_info_max_plen", "64");
+        say("ready");
+        let start = Instant::now();
+        let has = || std::fs::read_to_string("/proc/self/net/dev").unwrap();
+        while !has().contains("eth0") {
+            assert!(start.elapsed() < PATIENCE, "never wired");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ip("link set lo up");
+        ip("link set eth0 up");
+        ip(&format!("address add 192.0.2.{number}/24 dev eth0"));
+    }
+
+    /// The home: Jadpo's server and somebody's phone, on one network.
+    fn home() {
+        std::fs::write("/proc/sys/net/ipv6/conf/default/accept_dad", "0").unwrap();
+        ip("link set lo up");
+        ip("link add home type bridge mcast_snooping 0");
+        ip("link set home up");
+        let mut server = Machine::wired("server", 1);
+        let lamp = PathBuf::from(format!("/proc/{}", server.says("runs a lamp ")));
+        let code = server.says("shared by ");
+        let mut phone = Machine::wired("phone", 2);
+        writeln!(phone.running.stdin.as_ref().unwrap(), "{code}").unwrap();
+        phone.says("paired");
+        phone.says("switched");
+        // It is the one device, which says so to Jadpo as well.
+        server.says("heard that it is on");
+        let passed = server.says("passed ");
+        assert!(!passed.split(' ').any(|count| count == "0"), "{passed}");
+        assert!(lamp.exists());
+        drop(server);
+        assert!(!lamp.exists(), "the lamp runs on");
+        say("done");
+    }
+
+    fn controller(bluetooth: Bluetooth, thread: Option<&str>, mesh: Option<&Mesh>) -> Controller {
+        let (fabric, _) = new_fabric(0xFFF1, jadpo_matter::controller::now_unix()).unwrap();
+        Controller::start(Config {
+            fabric,
+            label: "Jadpo tests".to_string(),
+            interface: None,
+            test_devices: true,
+            wifi: None,
+            thread: thread.map(|made| ThreadDataset::read(made).unwrap()),
+            bluetooth,
+            mesh: mesh.map(jadpo_host_native::over_radio),
+            trust: TrustStore::built_in().unwrap(),
+        })
+        .unwrap()
+    }
+
+    /// Jadpo, as a deployable has it: a radio, a border router, and a
+    /// controller that pairs a lamp onto its network and shares it.
+    fn server() {
+        let interface = open().unwrap();
+        joins_the_home(1);
+        let links = Links {
+            named: Some("eth0".to_string()),
+            eligible: |_| false,
+        };
+        let router = BorderRouter::start(interface, links, |_| {}).unwrap();
+        let air = Air::new(0);
+        let (own, others) = (air.radio(1), air.radio(2));
+        let made = jadpo_std::matter::dataset::generate(&|bytes| getrandom::fill(bytes).is_ok());
+        let made = made.unwrap();
+        let mesh = Mesh::default();
+        let config = jadpo_thread::Config {
+            device: own.path().to_path_buf(),
+            dataset: Zeroizing::new(bytes(&made)),
+            mesh: mesh.clone(),
+            border: Some(router.side()),
+        };
+        let _radio = Radio::start(config, |_| {}).unwrap();
+        let lamp = Device::new(Some(others.path()), false);
+        say(&format!("runs a lamp {}", lamp.running.id()));
+        let at = lamp.ready["bluetooth"].as_str().unwrap().parse().unwrap();
+        let ours = controller(Bluetooth::Rig(vec![at]), Some(&made), Some(&mesh));
+        assert_eq!(pairs(&ours, &lamp, LAMP), Network::Thread);
+        let start = Instant::now();
+        while !router.passage().is_passing {
+            assert!(start.elapsed() < PATIENCE, "{:?}", router.passage());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let shared = block_on(ours.handle().share(ShareRequest {
+            node_id: LAMP,
+            vendor_id: 0xFFF1,
+            product_id: 0x8001,
+            window_secs: 180,
+        }));
+        let Shared::Opened(code) = shared else {
+            panic!("{shared:?}");
+        };
+        // A test's device, whose code opens nothing else.
+        say(&format!("shared by {}", *code.qr));
+        assert!(ours.watch(Watch {
+            node_id: LAMP,
+            clusters: vec![ON_OFF],
+            min_interval_ms: 0,
+            max_interval_ms: 4_000,
+        }));
+        hears(&ours, LAMP, true);
+        say("heard that it is on");
+        let passed = router.passage().passed;
+        say(&format!("passed {} {}", passed.inward, passed.outward));
+        // Until the home is done with it.
+        let _ = std::io::stdin().read_line(&mut String::new());
+    }
+
+    /// Another maker's app, on a machine with no radio.
+    fn phone() {
+        joins_the_home(2);
+        let mut code = String::new();
+        std::io::stdin().read_line(&mut code).unwrap();
+        let read = setup_code::parse(code.trim()).unwrap();
+        let setup_code::Discriminator::Long(discriminator) = read.discriminator else {
+            panic!("the QR code's has twelve bits");
+        };
+        let theirs = controller(Bluetooth::Rig(Vec::new()), None, None);
+        let mut pairing = [0; 16];
+        getrandom::fill(&mut pairing).unwrap();
+        assert!(theirs.pair(PairRequest {
+            pairing,
+            node_id: LAMP,
+            code: Code::new(read.passcode, Discriminator::Long(discriminator)),
+        }));
+        loop {
+            match next(&theirs, PATIENCE).expect("the pairing ends") {
+                Happening::Step { step, pairing, .. } => {
+                    if step == Step::Completing {
+                        theirs.handle().keeps(pairing, true);
+                    }
+                }
+                Happening::Paired { report, .. } => {
+                    assert_eq!(report.network, Network::Thread);
+                    break;
+                }
+                other => panic!("expected the device to pair, got {other:?}"),
+            }
+        }
+        say("paired");
+        // Over IP, since it has no radio.
+        assert_eq!(block_on(theirs.route(LAMP)), Some(true));
+        let node = i64::try_from(LAMP).unwrap();
+        assert_eq!(switch(&theirs, node, true), Answered::Done);
+        say("switched");
+    }
 }
 
 /// A server that is to be its Thread network's border router opens its own

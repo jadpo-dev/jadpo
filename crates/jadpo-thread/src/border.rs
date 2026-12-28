@@ -1,6 +1,7 @@
 //! Jadpo as its Thread network's border router (area 11, "Jadpo as a border
-//! router"): a network interface of its own (chunk MT16), and what is
-//! announced of the network on the home's (chunk MT17).
+//! router"): a network interface of its own (chunk MT16), what is announced
+//! of the network on the home's (chunk MT17), and what passes between the
+//! two (chunk MT19).
 //!
 //! [`open`] checks what the machine must give for one, Linux, two of its
 //! permissions and a TUN device, and names every one lacking with its fix.
@@ -19,23 +20,33 @@
 //! - what the network's devices register with Jadpo is found on the home's
 //!   too (chunk MT18): [`mdns`] reads and writes those messages, [`publish`]
 //!   says which and when, and `port` has the sockets;
+//! - what passes between the two networks is decided by a [`gate`], which
+//!   [`packet`] reads the packets for and [`nat64`] keeps the sessions with
+//!   hosts that have no IPv6 for; `relay` has the sockets, on the home's
+//!   side, and the radio's thread the other ([`Side`]);
 //! - Jadpo's own interface holds one address of the Thread network's while
-//!   it is announced, and no route: what is sent to that one is answered,
-//!   and nothing yet goes on to its devices.
+//!   it is announced, and the machine's route there, so that the kernel,
+//!   which forwards nothing, drops its copy of what Jadpo passes on without
+//!   telling the sender there is no way.
 
 pub mod announce;
+pub mod gate;
 #[cfg_attr(
     not(target_os = "linux"),
     allow(dead_code, reason = "only Linux has an interface to choose for")
 )]
 mod links;
 pub mod mdns;
+pub mod nat64;
 pub mod nd;
 #[cfg(target_os = "linux")]
 mod netlink;
+pub mod packet;
 #[cfg(target_os = "linux")]
 mod port;
 pub mod publish;
+#[cfg(target_os = "linux")]
+mod relay;
 #[cfg(target_os = "linux")]
 mod run;
 #[cfg(target_os = "linux")]
@@ -44,7 +55,9 @@ mod tun;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use announce::Ranges;
+use gate::Passed;
 pub use links::Links;
+use nat64::Mapped;
 use nd::Prefix;
 pub use publish::Count;
 
@@ -68,6 +81,8 @@ pub enum Missing {
     /// The server may not ask the kernel over netlink, as under a systemd
     /// unit that restricts which sockets it opens.
     Netlink,
+    /// Nor may it open the socket it hears by what is to be passed on.
+    Packets,
     /// The kernel refuses the interface to a server that has the
     /// permission, as it does one in a container run by a user other than
     /// root on the host's network.
@@ -88,6 +103,7 @@ impl Missing {
             Missing::Device => "tun_missing",
             Missing::DeviceRefused => "tun_refused",
             Missing::Netlink => "netlink_refused",
+            Missing::Packets => "packets_refused",
             Missing::Refused | Missing::Failed(_) => "interface_failed",
             Missing::Ipv6 => "ipv6_off",
         }
@@ -106,6 +122,10 @@ impl Missing {
             }
             Missing::Netlink => {
                 "the server isn't allowed the netlink socket its network interface is set up through"
+                    .to_string()
+            }
+            Missing::Packets => {
+                "the server isn't allowed the packet socket it passes on what is sent to the Thread network through"
                     .to_string()
             }
             Missing::Refused => {
@@ -136,6 +156,9 @@ impl Missing {
             ),
             Missing::Netlink => {
                 "Add `AF_NETLINK` to `RestrictAddressFamilies=` in its systemd unit".to_string()
+            }
+            Missing::Packets => {
+                "Add `AF_PACKET` to `RestrictAddressFamilies=` in its systemd unit".to_string()
             }
             Missing::Refused => {
                 "Run its container as root rather than rootless, on the host's network".to_string()
@@ -230,6 +253,15 @@ pub fn open() -> Result<Interface, Vec<Missing>> {
             None
         }
     };
+    // Without the permission it is refused too, which was said.
+    if held.contains(CapabilitySet::NET_RAW)
+        && let Err(error) = relay::allowed()
+    {
+        missing.push(match error {
+            Errno::AFNOSUPPORT | Errno::PERM | Errno::ACCESS => Missing::Packets,
+            other => Missing::Failed(other.to_string()),
+        });
+    }
     let (Some(device), Some(socket), true) = (device, socket, missing.is_empty()) else {
         return Err(missing);
     };
@@ -274,7 +306,40 @@ struct Shared {
     known: Mutex<Known>,
     /// The Matter services registered with Jadpo.
     devices: Mutex<Arc<Vec<Registered>>>,
+    /// The packets on their way to the Thread network, and from it.
+    entering: Queue,
+    leaving: Queue,
+    /// What the Thread network is to be told is reached through Jadpo.
+    beyond: Mutex<Beyond>,
+    /// Whose range for hosts with no IPv6 it has.
+    nat64: Mutex<Whose>,
     changed: (async_channel::Sender<()>, async_channel::Receiver<()>),
+}
+
+type Queue = (
+    async_channel::Sender<Vec<u8>>,
+    async_channel::Receiver<Vec<u8>>,
+);
+
+/// The most packets that wait for one of the two threads.
+const WAITING: usize = 64;
+
+/// What a Thread network's devices reach through Jadpo.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Beyond {
+    /// The ranges of the home's network.
+    pub ranges: Vec<Prefix>,
+    /// Where its hosts with no IPv6 are, if they are reached.
+    pub nat64: Option<Mapped>,
+}
+
+/// Whose range for hosts with no IPv6 a Thread network has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Whose {
+    #[default]
+    Nobodys,
+    Ours,
+    Anothers,
 }
 
 /// What is known of the network.
@@ -297,6 +362,10 @@ impl Side {
             index,
             known: Mutex::default(),
             devices: Mutex::default(),
+            entering: async_channel::bounded(WAITING),
+            leaving: async_channel::bounded(WAITING),
+            beyond: Mutex::default(),
+            nat64: Mutex::default(),
             changed: async_channel::bounded(1),
         }))
     }
@@ -359,6 +428,54 @@ impl Side {
     pub fn registered(&self) -> Arc<Vec<Registered>> {
         let devices = self.0.devices.lock();
         Arc::clone(&devices.unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// A packet came from the Thread network that isn't for anyone there,
+    /// lost if too many wait.
+    pub fn leave(&self, packet: Vec<u8>) {
+        if self.0.leaving.0.try_send(packet).is_ok() {
+            let _ = self.0.changed.0.try_send(());
+        }
+    }
+
+    /// The next of those.
+    pub fn left(&self) -> Option<Vec<u8>> {
+        self.0.leaving.1.try_recv().ok()
+    }
+
+    /// Passes a packet to the Thread network, unless too many wait.
+    pub fn enter(&self, packet: Vec<u8>) -> bool {
+        self.0.entering.0.try_send(packet).is_ok()
+    }
+
+    /// Waits for the next of those.
+    pub async fn next_in(&self) -> Vec<u8> {
+        match self.0.entering.1.recv().await {
+            Ok(packet) => packet,
+            // It has the other end itself, so it never closes.
+            Err(_) => std::future::pending().await,
+        }
+    }
+
+    /// What the network's devices reach through Jadpo now.
+    pub fn beyond(&self) -> Beyond {
+        let beyond = self.0.beyond.lock();
+        beyond.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Has it be `beyond` from now on.
+    pub fn reaches(&self, beyond: Beyond) {
+        *self.0.beyond.lock().unwrap_or_else(PoisonError::into_inner) = beyond;
+    }
+
+    /// Whose range for hosts with no IPv6 the network has now.
+    pub fn nat64(&self) -> Whose {
+        *self.0.nat64.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Has it be `whose` from now on.
+    pub fn has_nat64(&self, whose: Whose) {
+        *self.0.nat64.lock().unwrap_or_else(PoisonError::into_inner) = whose;
     }
 }
 
@@ -492,11 +609,57 @@ impl Unpublished {
     }
 }
 
+/// What passes between the Thread network and the home's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Passage {
+    /// Whether anything may.
+    pub is_passing: bool,
+    /// How much did since Jadpo started, and why the rest was refused.
+    pub passed: Passed,
+    /// Where devices reach the home's hosts that have no IPv6, if they do
+    /// through Jadpo.
+    pub nat64: Option<Mapped>,
+    /// Whether they do through another border router.
+    pub nat64_elsewhere: bool,
+    /// Why no host with IPv6 is reached, where something needs doing.
+    pub refused: Option<Unreached>,
+}
+
+/// Why no host on the home's network with IPv6 is reached, nor reaches a
+/// device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unreached {
+    /// This machine has no address on this interface that others there
+    /// would write to, so there is no telling which are.
+    Addressless(String),
+}
+
+impl Unreached {
+    /// What was found.
+    pub fn found(&self) -> String {
+        match self {
+            Unreached::Addressless(name) => format!(
+                "this machine has no IPv6 address on `{name}` but its link-local one, so Jadpo can't tell which hosts are on the home's network, and passes nothing between them and the Thread network"
+            ),
+        }
+    }
+
+    /// What to do about it, as an order.
+    pub fn fix(&self) -> String {
+        match self {
+            Unreached::Addressless(name) => format!(
+                "Set `net.ipv6.conf.{name}.accept_ra=2` with `sysctl`, which has this machine take the address its router offers, or give it one in the network's range"
+            ),
+        }
+    }
+}
+
 /// What the log is told of a border router, as it changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Told {
     Doing(Doing),
     Unpublished(Unpublished),
+    Unreached(Unreached),
 }
 
 /// Jadpo as its Thread network's border router, on a thread of its own,
@@ -516,13 +679,14 @@ pub struct BorderRouter {
 struct Now {
     doing: Doing,
     published: Published,
+    passage: Passage,
 }
 
 impl BorderRouter {
     /// Announces the network behind `interface`, once there is one, on the
-    /// machine's own that `links` chooses, and has its devices found there,
-    /// telling `say` each time what it does changes, but at most every ten
-    /// seconds.
+    /// machine's own that `links` chooses, has its devices found there, and
+    /// passes on what Matter takes between the two, telling `say` each time
+    /// what it does changes, but at most every ten seconds.
     #[cfg(target_os = "linux")]
     pub fn start(
         interface: Interface,
@@ -578,6 +742,12 @@ impl BorderRouter {
         now.published.clone()
     }
 
+    /// What passes between the two networks now.
+    pub fn passage(&self) -> Passage {
+        let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        now.passage.clone()
+    }
+
     /// Takes back what it announced, and stops, its interface gone: a fifth
     /// of a second.
     pub fn stop(&self) {
@@ -610,6 +780,7 @@ mod tests {
             Missing::Device,
             Missing::DeviceRefused,
             Missing::Netlink,
+            Missing::Packets,
             Missing::Refused,
             Missing::Ipv6,
             Missing::Failed("Resource busy".to_string()),
@@ -654,6 +825,11 @@ mod tests {
             assert!(fix.starts_with(char::is_uppercase), "{fix}");
             assert!(!found.ends_with('.') && !fix.ends_with('.'));
         }
+        let unreached = Unreached::Addressless("eth0".to_string());
+        let (found, fix) = (unreached.found(), unreached.fix());
+        assert!(found.starts_with(char::is_lowercase), "{found}");
+        assert!(fix.starts_with(char::is_uppercase), "{fix}");
+        assert!(!found.ends_with('.') && !fix.ends_with('.'));
     }
 
     #[cfg(not(target_os = "linux"))]

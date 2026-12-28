@@ -206,6 +206,9 @@ pub enum Radio {
     /// Nothing there finds the Thread network's devices, for `message`
     /// (chunk MT18).
     Unpublished { message: String },
+    /// Nothing passes between the Thread network and the home's by IPv6, for
+    /// `message` (chunk MT19).
+    Unreached { message: String },
 }
 
 /// How a removal went.

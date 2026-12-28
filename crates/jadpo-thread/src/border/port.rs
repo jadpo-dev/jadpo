@@ -222,7 +222,7 @@ fn place(addresses: &[(IpAddr, u8, bool)], from: IpAddr) -> Place {
 
 /// The machine's addresses, each with its network's length, and whether it
 /// is on the interface numbered `index`.
-fn addresses(index: u32) -> rustix::io::Result<Vec<(IpAddr, u8, bool)>> {
+pub(super) fn addresses(index: u32) -> rustix::io::Result<Vec<(IpAddr, u8, bool)>> {
     let name = nix::net::if_::if_indextoname(index).map_err(errno)?;
     let one = |one: nix::ifaddrs::InterfaceAddress| {
         let on = one.interface_name.as_bytes() == name.as_bytes();

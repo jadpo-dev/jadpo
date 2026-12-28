@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use jadpo_matter::mesh::Registered;
 use jadpo_runtime::fabric::Radio as Happened;
-use jadpo_thread::border::{self, Doing, Published, Told};
+use jadpo_thread::border::{self, Doing, Passage, Published, Told};
 use jadpo_thread::{State, Status};
 use serde_json::{Value, json};
 
@@ -94,8 +94,9 @@ pub(crate) fn keep_permissions() -> std::io::Result<()> {
 }
 
 /// Jadpo as its Thread network's border router: a network interface of its
-/// own (chunk MT16), and the network announced on the home's (chunk MT17)
-/// with its devices found there (chunk MT18), until it is dropped.
+/// own (chunk MT16), the network announced on the home's (chunk MT17) with
+/// its devices found there (chunk MT18), and what Matter takes passed on
+/// between the two (chunk MT19), until it is dropped.
 #[derive(Debug)]
 pub(crate) struct BorderRouter(jadpo_thread::border::BorderRouter);
 
@@ -119,6 +120,9 @@ impl BorderRouter {
             let happened = match what {
                 Told::Doing(doing) => happened(&doing),
                 Told::Unpublished(why) => Some(Happened::Unpublished {
+                    message: format!("{}. {}.", capital(&why.found()), why.fix()),
+                }),
+                Told::Unreached(why) => Some(Happened::Unreached {
                     message: format!("{}. {}.", capital(&why.found()), why.fix()),
                 }),
             };
@@ -146,7 +150,7 @@ impl BorderRouter {
 
     /// What `jadpo thread` is told of it.
     pub(crate) fn shown(&self) -> Value {
-        routing(&self.0.doing(), &self.0.published())
+        routing(&self.0.doing(), &self.0.published(), &self.0.passage())
     }
 }
 
@@ -176,8 +180,9 @@ fn happened(doing: &Doing) -> Option<Happened> {
 }
 
 /// What a border router does, for `jadpo thread`: which devices are found
-/// is numbers alone, since their names are their own words.
-fn routing(doing: &Doing, published: &Published) -> Value {
+/// is numbers alone, since their names are their own words, and so is what
+/// was passed on, since whose it was is nobody else's to know.
+fn routing(doing: &Doing, published: &Published, passage: &Passage) -> Value {
     let (state, on, route, range, why) = match doing {
         Doing::Idle => ("idle", None, None, None, None),
         Doing::Anothers => ("another", None, None, None, None),
@@ -208,6 +213,34 @@ fn routing(doing: &Doing, published: &Published) -> Value {
             "reason": published.refused.as_ref().map(|why| sentence(&why.found())),
             "next": published.refused.as_ref().map(border::Unpublished::fix),
         },
+        "passing": passing(passage),
+    })
+}
+
+/// What passes between the Thread network and the home's.
+fn passing(passage: &Passage) -> Value {
+    let (passed, refused) = (&passage.passed, &passage.passed.refused);
+    let nat64 = passage.nat64.map(|range| {
+        json!({
+            "range": range.to_string(),
+            "sessions": passed.sessions,
+        })
+    });
+    json!({
+        "open": passage.is_passing,
+        "to_devices": passed.inward,
+        "from_devices": passed.outward,
+        "refused": {
+            "elsewhere": refused.elsewhere,
+            "not_matter": refused.not_matter,
+            "here": refused.here,
+            "too_many": refused.too_many,
+            "broken": refused.broken,
+        },
+        "nat64": nat64,
+        "nat64_elsewhere": passage.nat64_elsewhere,
+        "reason": passage.refused.as_ref().map(|why| sentence(&why.found())),
+        "next": passage.refused.as_ref().map(border::Unreached::fix),
     })
 }
 
@@ -347,7 +380,9 @@ fn capital(words: &str) -> String {
 mod tests {
     use super::*;
     use jadpo_thread::border::announce::Ranges;
-    use jadpo_thread::border::{Count, Unpublished, Waiting};
+    use jadpo_thread::border::gate::{Passed, Refused};
+    use jadpo_thread::border::nat64::Mapped;
+    use jadpo_thread::border::{Count, Unpublished, Unreached, Waiting};
     use jadpo_thread::{Network, Refusal, Role};
 
     fn status(state: State, name: Option<&str>) -> Status {
@@ -435,6 +470,22 @@ mod tests {
                     "reason": null,
                     "next": null,
                 },
+                "passing": {
+                    "open": true,
+                    "to_devices": 20,
+                    "from_devices": 10,
+                    "refused": {
+                        "elsewhere": 1,
+                        "not_matter": 2,
+                        "here": 3,
+                        "too_many": 4,
+                        "broken": 5,
+                    },
+                    "nat64": {"range": "fd64::64:0:0:0/96", "sessions": 6},
+                    "nat64_elsewhere": false,
+                    "reason": null,
+                    "next": null,
+                },
             })
         };
         let mut published = Published {
@@ -442,6 +493,24 @@ mod tests {
                 devices: 3,
                 elsewhere: 1,
             },
+            refused: None,
+        };
+        let mut passage = Passage {
+            is_passing: true,
+            passed: Passed {
+                inward: 20,
+                outward: 10,
+                refused: Refused {
+                    elsewhere: 1,
+                    not_matter: 2,
+                    here: 3,
+                    too_many: 4,
+                    broken: 5,
+                },
+                sessions: 6,
+            },
+            nat64: Some(Mapped::new([0xFD, 0x64, 0, 0, 0, 0, 0, 0, 0, 0x64, 0, 0])),
+            nat64_elsewhere: false,
             refused: None,
         };
         let (routed, given) = ("fded:1e33:f167:1::/64", "fd01:2345:6789:cdef::/64");
@@ -490,25 +559,39 @@ mod tests {
             ),
         ] {
             assert_eq!(happened(&doing), logged);
-            assert_eq!(routing(&doing, &published), expected);
+            assert_eq!(routing(&doing, &published, &passage), expected);
         }
 
         let waiting = Doing::Waiting(Waiting::Several(vec!["eth0".into(), "wlan0".into()]));
         let why = "This machine is on several networks (`eth0`, `wlan0`), and has no default route to say which is the home's.";
         let fix = "Name the home's with `interface:` in the Matter connection";
         assert_eq!(happened(&waiting), quiet(&format!("{why} {fix}.")));
-        let shown = routing(&waiting, &published);
+        let shown = routing(&waiting, &published, &passage);
         assert_eq!(shown["state"], "waiting");
         assert_eq!(shown["reason"], why);
         assert_eq!(shown["next"], fix);
 
         published.refused = Some(Unpublished::Taken);
-        let shown = routing(&announcing(None), &published);
+        let shown = routing(&announcing(None), &published, &passage);
         assert_eq!(shown["reason"], Value::Null, "it announces all the same");
         assert_eq!(
             shown["published"]["reason"],
             "Another program on this machine keeps mDNS's port, UDP 5353, to itself, so nothing on the home's network finds the Thread network's devices."
         );
         assert_eq!(shown["published"]["next"], Unpublished::Taken.fix());
+
+        let unreached = Unreached::Addressless("eth0".to_string());
+        passage = Passage {
+            nat64_elsewhere: true,
+            refused: Some(unreached.clone()),
+            ..Passage::default()
+        };
+        let shown = routing(&announcing(None), &published, &passage);
+        let passing = &shown["passing"];
+        assert_eq!(passing["nat64"], Value::Null);
+        assert_eq!(passing["nat64_elsewhere"], true);
+        let why = passing["reason"].as_str().unwrap();
+        assert!(why.starts_with("This machine has no IPv6 address on `eth0`"));
+        assert_eq!(passing["next"], unreached.fix());
     }
 }

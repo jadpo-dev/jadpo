@@ -102,6 +102,14 @@ test = false
 doc = false
 bench = false
 
+# What anything on either network gives it to pass on to the other.
+[[bin]]
+name = "forwarder"
+path = "fuzz_targets/forwarder.rs"
+test = false
+doc = false
+bench = false
+
 # Writes each target's seed corpus from the teaching examples and the
 # parser's broken files; not a fuzz target.
 [[bin]]

@@ -2839,7 +2839,8 @@ $ jadpo thread
 Where Jadpo is the network's [border
 router](11-integrations.md#jadpo-as-a-border-router), its role says so, and
 the route it announces is shown, with the address range it gives your
-network when it gives one, and how many Thread devices it publishes there:
+network when it gives one, how many Thread devices it publishes there, and
+what it passes on between the two:
 
 ```text
 $ jadpo thread
@@ -2850,6 +2851,9 @@ $ jadpo thread
   route      fded:1e33:f167:1::/64 · announced on eth0
   range      fd01:2345:6789:cdef::/64 · given to eth0
   published  2 devices on eth0
+  passed     214 to devices · 198 from them
+  refused    12 not Matter's
+  nat64      fd12:3456:789a:64::/96 · 1 session
   devices    2 reached · 2 through the radio
 
 ✓ thread up  leader · 2 devices
@@ -2866,6 +2870,15 @@ registers there. A device shared with other apps counts once for each. When
 Jadpo can publish none, `reason` and `next` say why, and the footer is `▲
 devices not published`
 ([Which devices it publishes](11-integrations.md#which-devices-it-publishes)).
+
+`passed` counts the packets since the app started, and `refused` those that
+weren't passed on, by why. `nat64` is where Thread devices reach the machines
+on your network that have no IPv6, and says `by another border router` where
+one does that. What they say of a device that is found and doesn't answer is
+in [What passes between the
+networks](11-integrations.md#what-passes-between-the-networks). When nothing
+can pass, `reason` and `next` say why, and the footer is `▲ nothing passed
+on`.
 
 It never opens the radio itself, so it takes nothing from the app that has
 it. A radio that isn't in use has the reason and what to do, and the
@@ -2902,9 +2915,12 @@ with its `device`, `state`, `firmware`, `network`, `role`, `reason` and
 `next`, and its `border_router`, `null` where Jadpo is to be none, with its
 `state` (`idle`, `looking`, `announcing`, `another` or `waiting`),
 `interface`, `route`, `range`, `reason` and `next`, and `published`, with
-the `devices` published, those `elsewhere`, `reason` and `next`; the
-`devices` counted;
-and the `border_routers` found, or why the search failed, `search_failed`.
+the `devices` published, those `elsewhere`, `reason` and `next`, and
+`passing`, with whether it is `open`, the packets `to_devices` and
+`from_devices`, those `refused` by why (`elsewhere`, `not_matter`, `here`,
+`too_many`, `broken`), the `nat64` range and its `sessions` or
+`nat64_elsewhere`, `reason` and `next`; the `devices` counted; and the
+`border_routers` found, or why the search failed, `search_failed`.
 Neither shows a key, the dataset or which devices they are, which `jadpo
 matter devices` does. With no app running, and on a server that waits as a
 standby, it is `matter.unavailable`.
@@ -4655,7 +4671,10 @@ with the stamp's fields (`build`, `commit`, `modified`, `compiler`,
   network](11-integrations.md#what-it-announces-on-your-network)), and why it
   can publish no device there is `matter.border_router_unpublished`
   ([Which devices it
-  publishes](11-integrations.md#which-devices-it-publishes));
+  publishes](11-integrations.md#which-devices-it-publishes)). Why it can
+  pass nothing on is `matter.border_router_unreached`
+  ([What passes between the
+  networks](11-integrations.md#what-passes-between-the-networks));
 - `runtime.store_ahead`, when a database applied later migrations that the
   build can start after, with the store and their names (`migrations`);
 - `runtime.erasures_replayed`, with how many entries the erasure log holds and

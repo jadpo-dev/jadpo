@@ -40,6 +40,12 @@
 //!   number: what to compare when another app's hub or phone doesn't find
 //!   one. Those another machine answers for, as a hub that has them now
 //!   does, are counted beside. That none can be found is an alert too.
+//! - *What passes between the two networks* is `passed`, `refused` and
+//!   `nat64`, by number, for a device that is found and doesn't answer:
+//!   nothing to devices says the other machine never found the way, some to
+//!   them and none back that the device is silent, and what is refused why.
+//!   So `passed` is there while nothing has, and `refused` only once
+//!   something was. That nothing can pass is an alert too.
 //! - *Which way each device is reached* is told only while the radio is on
 //!   its network or there is none: in between nobody knows.
 //! - *Never shown:* the dataset, a key, or which devices they are, for
@@ -232,8 +238,15 @@ fn with_radio(radio: &Value, connection: &str, devices: &Devices) -> Screen {
     if unpublished("reason").is_none() {
         field("published", published.and_then(|all| found(all, interface)));
     }
+    let passing = joined.then_some(&router["passing"]);
+    let unreached = |name: &str| passing.and_then(|all| all[name].as_str());
+    if let Some(passing) = passing {
+        field("passed", passed(passing));
+        field("refused", refused(&passing["refused"]));
+        field("nat64", nat64(passing));
+    }
     let why = |name: &str| {
-        let router = routing(name).or(unpublished(name));
+        let router = routing(name).or(unreached(name)).or(unpublished(name));
         text(name).or(router.map(str::to_string))
     };
     field("reason", why("reason"));
@@ -252,6 +265,12 @@ fn with_radio(radio: &Value, connection: &str, devices: &Devices) -> Screen {
         "joined" if routing("state") == Some("waiting") => (
             Outcome::Alert,
             "border router waiting".to_string(),
+            facts(text("role")),
+            None,
+        ),
+        "joined" if unreached("reason").is_some() => (
+            Outcome::Alert,
+            "nothing passed on".to_string(),
             facts(text("role")),
             None,
         ),
@@ -314,6 +333,49 @@ fn found(published: &Value, interface: &str) -> Option<String> {
         said = format!("{said} · {elsewhere} by another machine");
     }
     Some(said)
+}
+
+/// `214 to devices · 198 from them`: the packets passed on, while any may.
+fn passed(passing: &Value) -> Option<String> {
+    let count = |name: &str| passing[name].as_u64().unwrap_or_default();
+    (passing["open"] == true).then(|| {
+        format!(
+            "{} to devices · {} from them",
+            count("to_devices"),
+            count("from_devices")
+        )
+    })
+}
+
+/// `3 to or from elsewhere · 12 not Matter's`: those that weren't, by why.
+fn refused(refused: &Value) -> Option<String> {
+    let parts = [
+        ("elsewhere", "to or from elsewhere"),
+        ("not_matter", "not Matter's"),
+        ("here", "to this machine"),
+        ("too_many", "too many at once"),
+        ("broken", "broken"),
+    ];
+    let part = |(name, why): (&str, &str)| {
+        let count = refused[name].as_u64().filter(|count| *count > 0)?;
+        Some(format!("{count} {why}"))
+    };
+    let said: Vec<String> = parts.into_iter().filter_map(part).collect();
+    (!said.is_empty()).then(|| said.join(" · "))
+}
+
+/// `fd12:3456:789a:64::/96 · 2 sessions`: where devices reach the hosts that
+/// have no IPv6.
+fn nat64(passing: &Value) -> Option<String> {
+    if passing["nat64_elsewhere"] == true {
+        return Some("by another border router".to_string());
+    }
+    let nat64 = &passing["nat64"];
+    let sessions = nat64["sessions"].as_u64().unwrap_or_default();
+    let sessions = usize::try_from(sessions).unwrap_or(usize::MAX);
+    let range = nat64["range"].as_str()?;
+    let sessions = plural(sessions, "session", "sessions");
+    Some(format!("{range} · {sessions}"))
 }
 
 /// `jadpo-4f1e · channel 15 · PAN 0x4f1e`, without the name when nothing

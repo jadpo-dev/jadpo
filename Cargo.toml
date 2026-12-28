@@ -387,7 +387,8 @@ astro-dnssd = "0.3.12"
 # What rs-matter's std transport runs on (jadpo-matter only): async-io's
 # sockets and reactor, futures-lite's `block_on` on the controller's own
 # thread, embassy-time's std clock with a generic timer queue (rs-matter's
-# timers), and socket2 for the dual-stack UDP socket.
+# timers), and socket2 for the dual-stack UDP socket, and for the filter on
+# what a border router is given to pass on (jadpo-thread, on Linux).
 async-io = { version = "=2.7.0", default-features = false }
 futures-lite = { version = "=2.7.0", default-features = false, features = ["std"] }
 embassy-time = { version = "=0.5.2", default-features = false, features = ["std"] }

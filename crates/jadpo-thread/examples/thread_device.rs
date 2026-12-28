@@ -13,7 +13,7 @@
 use std::io::BufRead as _;
 use std::path::PathBuf;
 
-use jadpo_thread::testing::{Service, run};
+use jadpo_thread::testing::{Service, Task, run};
 use serde_json::Value;
 
 fn main() {
@@ -29,14 +29,14 @@ fn main() {
         .step_by(2)
         .map(|at| u8::from_str_radix(&dataset[at..at + 2], 16).expect("hexadecimal"))
         .collect();
-    let (send, services) = async_channel::unbounded();
+    let (send, tasks) = async_channel::unbounded();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-            let _ = send.send_blocking(service(&line).expect("a service"));
+            let _ = send.send_blocking(Task::Register(service(&line).expect("a service")));
         }
         std::process::exit(0);
     });
-    let why = run(&device, &dataset, port, &services, &|said| {
+    let why = run(&device, &dataset, port, &tasks, &|said| {
         eprintln!("thread_device: {said}");
     });
     eprintln!("thread_device: {why}");
