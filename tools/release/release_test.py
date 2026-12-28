@@ -2,8 +2,8 @@
 """Tests for tools/release/: what may change in a lock file when the
 version moves on, the version the rehearsal moves to, when the Matter
 trust store is too old to release, what the published packages' checks
-add up to, which run of the registry's workflow is the one started, and
-which pull request the merge queue is testing.
+add up to, which run of the registry's workflow is the one started, which
+pull request the merge queue is testing, and which release is the newest.
 
   python3 tools/release/release_test.py
 """
@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 
 import matter_trust_store
+import newest
 import packages
 import registry
 import rehearsal
@@ -173,6 +174,25 @@ class SiteRehearsal(unittest.TestCase):
 
     def test_a_ref_that_names_no_pull_request_can_t_wait(self):
         self.assertFalse(site_rehearsal.can_wait('refs/heads/main'))
+
+
+class Newest(unittest.TestCase):
+    PUBLISHED = ['v0.10.0', 'v0.9.0', 'v0.4.1']
+
+    def test_a_fix_for_an_earlier_line_is_not_the_newest(self):
+        self.assertFalse(newest.newest('v0.9.1', self.PUBLISHED))
+
+    def test_a_later_release_is_whatever_its_digits_sort_as(self):
+        self.assertTrue(newest.newest('v0.10.1', self.PUBLISHED))
+        self.assertTrue(newest.newest('v0.11.0', self.PUBLISHED))
+        self.assertTrue(newest.newest('v1.0.0', self.PUBLISHED))
+
+    def test_a_release_run_again_once_published_is_still_the_newest(self):
+        self.assertTrue(newest.newest('v0.10.0', self.PUBLISHED))
+
+    def test_a_pre_release_is_never_the_newest_and_hides_none(self):
+        self.assertFalse(newest.newest('v0.11.0-rc.1', self.PUBLISHED))
+        self.assertTrue(newest.newest('v0.10.1', [*self.PUBLISHED, 'v0.11.0-rc.1']))
 
 
 if __name__ == '__main__':

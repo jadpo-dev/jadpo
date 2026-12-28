@@ -626,6 +626,36 @@ needs, or use a local clone with a file-reading coding agent.
     and the registry's polling, once a minute while a verification runs, keeps
     it awake until the verification ends.
 
+## Fixing an earlier line
+
+[SECURITY.md](../SECURITY.md) promises security fixes for the minor version
+before the newest, for 30 days. release-please only works on `main`, so a
+fix for that version is released by hand. For 0.9, once 0.10.0 is out:
+
+1. Fix `main` first, and release it.
+2. Make the branch `line-0.9` from the newest `v0.9.Z` tag, or use it if
+   it's there. On a branch from it, cherry-pick the fix, write `0.9.1`
+   into the files `release-please-config.json` names, and run
+   `python3 tools/release/versions.py`. Open a pull request into
+   `line-0.9` titled as the fix is, and merge it when CI passes.
+3. Tag the merged commit `v0.9.1`, push the tag, and make a draft release
+   for it that holds the notes. Attach `docs-bundle.tar.gz` to it, as the
+   `bundle` job of `release-please.yml` does.
+4. Start `release.yml`, then `gateway-image.yml`, each with
+   `--ref v0.9.1 -f tag=v0.9.1`. Don't start the website's, the
+   extension's or the verifier's: those follow the newest release.
+5. Publish the security advisory with both fixed versions.
+
+`release.yml` sees that a newer release is out
+(`tools/release/newest.py`), so GitHub keeps the newer one as its latest,
+Homebrew stays on it, and npm gets the fix under the tag `line-0.9` in place
+of `latest`. A project on 0.9 gets it as it would any patch: `jadpo` runs
+the newest release of the project's line
+([Which jadpo runs](language/14-tooling.md#which-jadpo-runs)).
+
+0.9.0 predates that check in `release.yml`, so `line-0.9` needs that
+commit cherry-picked as well. No release has gone out this way yet.
+
 ## Installing
 
 Each release carries prebuilt `jadpo` binaries for macOS (arm64 and
