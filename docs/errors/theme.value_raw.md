@@ -1,6 +1,6 @@
 # `theme.value_raw`
 
-`app.css` writes a colour or a fixed size itself, where the app's design has names for them.
+An app's `app.css` writes a colour or a fixed size itself, where the app's design has names for them.
 
 ## Why Jadpo refuses it
 

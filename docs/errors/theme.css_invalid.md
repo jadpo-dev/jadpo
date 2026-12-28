@@ -1,6 +1,6 @@
 # `theme.css_invalid`
 
-`app.css` can't be read as CSS, loads something from elsewhere, or uses a name or a class the app's pages don't have.
+An app's `app.css` can't be read as CSS, loads something from elsewhere, or uses a name or a class the app's pages don't have.
 
 ## Why Jadpo refuses it
 
