@@ -8,42 +8,23 @@ checked-with: this checkout's jadpo on every gate run
 # Tools
 <!-- topic: tooling -->
 
-The `jadpo` command and everything around it: the formatter, the editor
-support, how errors are shown, the generated `build/` folder, the tools
-agents use to look things up before they change code, and how an app is
-built into the programs you deploy.
+You do everything in Jadpo with one command, `jadpo`: start a project, check
+it, test it, run it and build it. In a new folder:
 
-Everything here comes from the compiler. The editor, the agent skill and
-every generated file are made by the same check as `jadpo check`, so they
-can't disagree with it.
+- `jadpo new todo-app` starts a project that already works.
+- `jadpo dev` runs it at `http://localhost:3000`, rebuilding on every save.
+- `jadpo check` says what is wrong with it.
+- `jadpo test` runs its tests.
+
+This page also covers the formatter, the editor support, how errors are shown,
+the generated `build/` folder, the tools agents use to look things up, and how
+an app is built into the programs you deploy.
+
+The editor, the agent skill and every generated file are made by the same
+check as `jadpo check`, so they can't disagree with it.
 
 ## The `jadpo` command
 <!-- topic: the-jadpo-command -->
-
-You work with Jadpo through one command, `jadpo`, and a short list of
-subcommands. Run them anywhere inside your project: each finds the project
-by walking up from the current folder to `app.jadpo`, so you only give a
-path to work on another project. Every subcommand takes `--json`, for
-output an agent reads instead of prose, except the interactive modes,
-which need a terminal. Every `--json` document says how long the command
-took, in `durationMs`.
-
-A report keeps what an agent reads short: what it repeats points back at
-the first, and what says nothing is left out. Every subcommand takes
-`--full`, which shows whole what a report shortens, on the screen or under
-`--json`. A report that counts what passed, such as `jadpo test`'s, lists it
-only under `--json --full`.
-
-Without it, a diagnostic or a failed test that repeats an earlier one keeps
-its headline and its place, and its `reason` points back at the first
-(`sameAs` under `--json`). Long output from another program is cut to the
-line that says why. `--json` leaves out `null` and empty lists and objects,
-counts the tests that passed, and `jadpo check` counts its files.
-
-Commands have plain synonyms where people reach for either word, such as
-`fmt` and `format`, and an unknown command suggests the nearest. Tab
-completes commands, flags and your project's own names, and a command
-missing an argument asks for it from a searchable list.
 
 The commands you use every day:
 
@@ -58,7 +39,30 @@ The commands you use every day:
 | `jadpo ci` | Runs everything a change must pass before it merges, as CI does |
 
 `jadpo build`, `jadpo dev` and `jadpo ci` are described in [Building,
-running and CI](#building-running-and-ci).
+running and CI](#building-running-and-ci). These hold for every command:
+
+- **Run it anywhere inside your project.** It finds the project by walking up
+  from the current folder to `app.jadpo`, so you only give a path to work on
+  another project.
+- **`--json`** gives output for an agent to read instead of prose, and says how
+  long the command took, in `durationMs`. The interactive modes, which need a
+  terminal, don't take it.
+- **`--full`** shows whole what a report shortens, on the screen or under
+  `--json`. A report that counts what passed, such as `jadpo test`'s, lists it
+  only under `--json --full`.
+- **Synonyms and help.** Where people reach for either word, both work, such as
+  `fmt` and `format`. An unknown command suggests the nearest. Tab completes
+  commands, flags and your project's own names, and a command missing an
+  argument asks for it from a searchable list.
+
+Without `--full`, a report leaves out what an agent has already read:
+
+- A diagnostic or a failed test that repeats an earlier one keeps its headline
+  and its place, and its `reason` points back at the first (`sameAs` under
+  `--json`).
+- Long output from another program is cut to the line that says why.
+- `--json` leaves out `null` and empty lists and objects, counts the tests that
+  passed, and `jadpo check` counts its files.
 
 ### `jadpo new`
 
@@ -104,40 +108,38 @@ todo-app/
   greeting. The API record is written by the code `jadpo api update`
   runs, from these routes, and `access.jadpo_record`, who may run
   `greet`, by the code `jadpo records update` runs.
-- `AGENTS.md` says what Jadpo is, the release line `app.jadpo` names,
-  where the docs are (the primer, the index and the error pages on the
-  site), and
-  which commands to run after a change. It gives an agent a working
-  method: one concern at a time, `jadpo check` after each connected
-  change (a declaration and the first thing that uses it, since a
-  supporting type alone is `layout.unused_declaration`), one
-  topic read rather than a whole page, a feature declared and checked
-  before it is designed around, `jadpo help <rule>` for an error, and
-  for a change that needs a person, a stop to ask them and, once they
-  agree to that change, `jadpo acceptance new` with their words as the
-  reason ([Acceptances](18-records-and-manifest.md#acceptances)); a
-  request that widens a written rule in so many words still needs the
-  owner to say the widening's limits (who, which records, under what
-  conditions). It also stops, once, asking every open point in one
-  question, when a request changes or contradicts a rule the project
-  writes down (the README's rules, an entity's policy or `about:`), or
-  leaves open a case the rules or the product would decide: who may do it
-  and to which records, deadlines and whether a time boundary is
-  inclusive, what happens when related data is missing, and whether a
-  limit can move. It chooses a reasonable reading only of presentation,
-  such as wording, names and order, and writes it down where the owner
-  will see it. Before a stop it leaves
-  the project passing `jadpo check` and `jadpo test`, the part that
-  waits on the owner backed out. In an app that has code, the app is the
-  agent's closest example: it runs `jadpo explain` first, reads the
-  app's code before the docs and doesn't reopen a page it has read. It ends with
-  the closest teaching example for each feature, for a new app with no
-  code yet, linked at this
-  `jadpo`'s own release, and what isn't built
-  yet, area by area, both written from the docs, so they
-  can't drift from them. `.gitignore` holds `build/`, and
-  `.gitattributes` holds the lines that keep records readable in a diff
-  ([Review and records](18-records-and-manifest.md)).
+- `AGENTS.md` tells an agent how to work on the app. It holds:
+  - what Jadpo is, the release line `app.jadpo` names, where the docs are, and
+    which commands to run after a change;
+  - a working method: one concern at a time, `jadpo check` after each connected
+    change, one topic read rather than a whole page, a feature declared and
+    checked before it is designed around, and `jadpo help <rule>` for an error.
+    A connected change is a declaration and the first thing that uses it, since
+    a supporting type alone is `layout.unused_declaration`;
+  - to run `jadpo explain` first in an app that has code, and to read the app's
+    code before the docs;
+  - the closest teaching example for each feature, for a new app with no code
+    yet, linked at this `jadpo`'s own release, and what isn't built yet. Both
+    are written from the docs.
+- `AGENTS.md` also says when an agent must stop and ask a person:
+  - for a change that needs a person's agreement. Once they agree, it runs
+    `jadpo acceptance new` with their words as the reason
+    ([Acceptances](18-records-and-manifest.md#acceptances)). A request that
+    widens a written rule in so many words still needs the owner to say the
+    widening's limits: who, which records and under what conditions;
+  - once, with every open point in one question, when a request changes or
+    contradicts a rule the project writes down (the README's rules, an entity's
+    policy or `about:`), or leaves open a case the rules would decide. Such
+    cases are who may do it and to which records, whether a time boundary is
+    inclusive, what happens when related data is missing, and whether a limit
+    can move.
+
+  It chooses a reasonable reading only of presentation, such as wording, names
+  and order, and writes it down where the owner will see it. Before a stop it
+  leaves the project passing `jadpo check` and `jadpo test`, with the part that
+  waits on the owner backed out.
+- `.gitignore` holds `build/`, and `.gitattributes` holds the lines that keep
+  records readable in a diff ([Review and records](18-records-and-manifest.md)).
 - `.github/workflows/jadpo.yml` is the workflow `jadpo ci init github`
   writes, which runs `jadpo ci` on every push and pull request ([Generated
   CI](#generated-ci)). `.github/` is the one hidden folder, since GitHub
@@ -146,13 +148,14 @@ todo-app/
   value is `cli.new_arguments`.
 
 The project is named after the folder: the last part of `<name>`, or the
-folder it runs in for `jadpo new .`. A folder that holds anything, hidden
-files included, is refused with `toolchain.scaffold_destination_not_empty`
-and left as it was; a file of that name is
-`toolchain.scaffold_destination_exists`, and a `<name>` that ends in no
-folder's name, such as `..`, is `toolchain.scaffold_name_invalid`. If a
-write fails partway, `jadpo new` removes what it wrote and reports
-`toolchain.scaffold_write_failed`.
+folder it runs in for `jadpo new .`. When it can't be made:
+
+| Error | When |
+|---|---|
+| `toolchain.scaffold_destination_not_empty` | The folder holds anything, hidden files included. It is left as it was |
+| `toolchain.scaffold_destination_exists` | There is a file of that name |
+| `toolchain.scaffold_name_invalid` | `<name>` ends in no folder's name, such as `..` |
+| `toolchain.scaffold_write_failed` | A write failed partway. `jadpo new` removes what it wrote |
 
 The screen is one status line, then the command to run next:
 
@@ -172,64 +175,83 @@ line, the `routes` and the `files` it wrote.
 
 `jadpo check` checks the whole project and writes the files derived from
 it: `build/manifest.json` and the catalogues in `build/catalogue/`
-([The `build/` folder](#the-build-folder)). Outside CI it also writes each
-committed record that is out of date, and the next migration when it
-needs no decision, says each file it wrote, and checks again; with `CI`
-set it fails on them instead, naming the command
-([How `jadpo check` keeps records up to date](18-records-and-manifest.md#how-jadpo-check-keeps-records-up-to-date)). In a git repository it
-compares the change with the default branch at its merge base, and fails
-on each change that needs a person's acceptance and has none
-([Review and sign-off](#review-and-sign-off)); `--before <branch or
-commit>` compares with another. The default branch is the one a remote's
-`HEAD` names, else a remote's `main` or `master`, else a local `main` or
-`master`; on the default branch itself the change is its last commit. An
-acceptance entry that matches no change says which of these it compared
-with and why, and, while other errors stand, which records weren't
-compared, since a change in them isn't seen until those are fixed. With `--json`, `data` holds the `layout`,
-the `root`, the `fileCount` and the `errors`, and any `notice_list`,
-`providers`, `per_instance` and `before`; `--full` lists the `files` and what it
-wrote to `build`. What a first commit holds that nothing can compare, such as a
-new project's public write or personal data anyone may read, passes and is said as a notice for a person, in
-`notice_list`
+([The `build/` folder](#the-build-folder)).
+
+**Records and migrations.** Outside CI it also writes each committed record
+that is out of date, and the next migration when it needs no decision. It says
+each file it wrote, and checks again. With `CI` set it fails on them instead,
+naming the command
+([How `jadpo check` keeps records up to date](18-records-and-manifest.md#how-jadpo-check-keeps-records-up-to-date)).
+
+**Changes that need a person.** In a git repository it compares the change with
+the default branch at its merge base. It fails on each change that needs a
+person's acceptance and has none ([Review and sign-off](#review-and-sign-off)).
+
+- `--before <branch or commit>` compares with another.
+- The default branch is the one a remote's `HEAD` names, else a remote's `main`
+  or `master`, else a local `main` or `master`. On the default branch itself the
+  change is its last commit.
+- An acceptance entry that matches no change says what was compared, and why.
+  While other errors stand, it also says which records weren't compared, since
+  a change in them isn't seen until those are fixed.
+
+**What to ask the person.** Errors that need a person's agreement,
+`acceptance.missing` and a copy of a restricted field among them, are said
+together once, before the summary: a `decision` with an `ask` line for each
+question, the `accept` entries their agreement writes, ready to paste, and the
+next step, theirs. Each such error's own `next:` points there, so an agent asks
+the owner once.
+
+**What to fix.** When some errors carry an automatic fix, the last line names
+it: `next: jadpo fix  fixes 3 of these 5 errors for you, then checks again`. A
+migration the next check writes itself once the other errors are fixed isn't
+reported beside them.
+
+**A first commit.** What it holds that nothing can compare, such as a new
+project's public write or personal data anyone may read, passes and is said as
+a notice for a person
 ([What a first record holds](18-records-and-manifest.md#what-a-first-record-holds)).
 
-Errors that need a person's agreement, `acceptance.missing` and a copy
-of a restricted field among them, are said together once, before the
-summary: a `decision` with an `ask` line for each question to put to
-the person, the `accept` entries their agreement writes, ready to paste,
-and the next step, theirs. Each such error's own `next:` points there,
-so an agent asks the owner once. `--json` gives them in `data.sign_off`,
-each with its `rule`, `question` and `entries`, and keeps every error's
-`next` whole. When some errors carry an automatic fix, the one hint, the last line
-after the summary, names it, counting only those:
-`next: jadpo fix  fixes 3 of these 5 errors for you, then checks again`;
-`data.automatic_fixes` counts them. A migration the next check writes
-itself once the other errors are fixed isn't reported beside them at all.
+With `--json`, `data` holds:
+
+| Key | Holds |
+|---|---|
+| `layout`, `root`, `fileCount`, `errors` | Always there |
+| `notice_list` | The notices for a person |
+| `providers`, `per_instance`, `before` | When there are any |
+| `sign_off` | Each question for a person, with its `rule`, `question` and `entries`. Every error's `next` is kept whole |
+| `automatic_fixes` | How many errors `jadpo fix` can fix |
+| `files`, `build` | With `--full`: the files checked, and what it wrote |
 
 ### `jadpo fmt`
 
 `jadpo fmt` formats the files edited since the last commit: staged,
-unstaged and new ones git doesn't ignore. Its summary says so, as
-`formatted: 2 files edited since the last commit, 1 changed`, and its hint
-names `jadpo fmt --all`, which formats every file. A project outside git,
-or with nothing committed yet, has every file formatted. `jadpo fmt <path>`
-formats the file or folder named. It fixes each file's imports first, then
-lays the file out, writing each file's declarations before their use, the
-primary declaration last. `--check` only reports what it would change, and
-reads every file, as CI runs it; `--layout` also makes promotion moves,
-across every file ([Formatting](#formatting)).
+unstaged and new ones git doesn't ignore. It fixes each file's imports, writes
+its declarations before their use with the primary declaration last, and lays
+it out ([Formatting](#formatting)).
+
+- `jadpo fmt --all` formats every file. So does `jadpo fmt` in a project outside
+  git, or with nothing committed yet.
+- `jadpo fmt <path>` formats the file or folder named.
+- `--check` only reports what it would change, and reads every file, as CI runs
+  it.
+- `--layout` also makes promotion moves, across every file.
+
+Its summary says which files it read, as `formatted: 2 files edited since the
+last commit, 1 changed`.
 
 ### `jadpo test`
 
-`jadpo test` runs every test. It runs pure and action tests in the
-interpreter, route tests, and schedule tests (`--kind schedule`). It also
-reads each recording of the app's own integrations through its
-operation's decoders (`--kind recording`), and each recorded answer to a
-prompt through each type the prompt is asked for as. A recording made from
-an older version of the prompt is an alert on the report and in
-`data.alerts` ([Kinds of test](13-testing.md#kinds-of-test)). And it runs
-the tests it generates for each route the application declares, counted
-apart ([Tests generated for each route](13-testing.md#tests-generated-for-each-route)).
+`jadpo test` runs every test ([Kinds of test](13-testing.md#kinds-of-test)):
+
+- pure and action tests, in the interpreter;
+- route tests, and the tests it generates for each route, counted apart
+  ([Tests generated for each route](13-testing.md#tests-generated-for-each-route));
+- schedule tests (`--kind schedule`);
+- each recording of the app's own integrations, read through its operation's
+  decoders (`--kind recording`), and each recorded answer to a prompt. A
+  recording made from an older version of the prompt is an alert on the report
+  and in `data.alerts`.
 
 To run fewer tests:
 
@@ -239,19 +261,15 @@ To run fewer tests:
   kind of test, and `--failed` the last run's failures.
 - `--seed <n>` reruns the tests in the order a given seed sets.
 
-`jadpo test --watch` reruns the affected tests on every save. Each save
-reruns the tests that reach something whose digest, a hash of its code,
-changed since the last run, within the path, name and kind you gave. While
-the build is broken it shows the errors and runs nothing. With `--json` it
-writes one envelope per line. In a terminal, `enter` reruns the last run's
-tests, `a` runs them all and `f` the failing ones; `q` or ctrl-c quits.
+`jadpo test --watch` reruns on every save the tests that reach something you
+changed, within the path, name and kind you gave. While the build is broken it
+shows the errors and runs nothing. With `--json` it writes one envelope per
+line. In a terminal, `enter` reruns the last run's tests, `a` runs them all and
+`f` the failing ones; `q` or ctrl-c quits.
 
-`jadpo test --affected` runs the tests that reach what changed since the
-merge base with `main`, measured as `--watch` measures a save: the tests
-reaching any node whose digest differs from that commit's, the commit
-found as `jadpo check` finds its before side ([`jadpo
-check`](#jadpo-check)); on `main` itself, the previous commit. Run it
-before pushing, or in CI.
+`jadpo test --affected` runs the tests that reach what changed since the merge
+base with `main`, found as [`jadpo check`](#jadpo-check) finds it. On `main`
+itself, that is since the previous commit. Run it before pushing, or in CI.
 
 `jadpo test --interactive` opens a keyboard view of every test: search,
 move between tests, run a file, one test or all, rerun failures, read a
@@ -264,24 +282,24 @@ both in the report; `jadpo trace <id>` shows the trace.
 The footer counts the paths through the app the tests' requests took,
 and `--full` lists them under each route
 ([Coverage by path](17-debugging-and-review.md#coverage-by-path)).
-`--production <file>` reads production path counts exported from your
-monitoring tool, and lists the paths production took that no test
-takes, the busiest first, and those it hasn't used for 90 days, as
-candidates for removal; a file that isn't them is
-[`cli.production_counts`](../errors/cli.production_counts.md).
+`--production <file>` reads path counts exported from your monitoring tool. It
+lists the paths production took that no test takes, the busiest first, and those
+it hasn't used for 90 days, as candidates for removal. A file that isn't path
+counts is [`cli.production_counts`](../errors/cli.production_counts.md).
 
-`jadpo test --kind contract` runs the tests that reach a provider
-operation against the provider's sandbox, as a scheduled job runs it:
-each call their `fakes:` doesn't script goes through the connection,
-with the credential, environment and address `jadpo dev` reads, and
-every call to a live API is refused
-([`test.contract_refused`](../errors/test.contract_refused.md)). It fails
-when no case sends an operation the app calls that was written from the
-provider's documentation and that no recording confirms
-([`test.contract_uncovered`](../errors/test.contract_uncovered.md)), and
-it takes each of the app's own integrations' conformance suites through
-`jadpo package conform --live` ([Tests and fakes](11-integrations.md#tests-and-fakes)).
-It doesn't watch.
+`jadpo test --kind contract` runs the tests that reach a provider against the
+provider's sandbox, as a scheduled job does
+([Tests and fakes](11-integrations.md#tests-and-fakes)). It doesn't watch.
+
+- **What goes out.** Each call the tests' `fakes:` don't script goes through
+  the connection, with the credential, environment and address `jadpo dev`
+  reads. Every call to a live API is refused
+  ([`test.contract_refused`](../errors/test.contract_refused.md)).
+- **When it fails for want of a test.** An operation the app calls was written
+  from the provider's documentation, no recording confirms it, and no case sends
+  it ([`test.contract_uncovered`](../errors/test.contract_uncovered.md)).
+- **The app's own integrations** have their conformance suites run through
+  `jadpo package conform --live`.
 
 When the tests need a database and none can be had, no test runs and the
 one error is [`test.database_unavailable`](../errors/test.database_unavailable.md),
@@ -324,12 +342,9 @@ Each save that checks cleanly serves the next request. While a save has
 errors, the last good version keeps serving. `--no-run` only checks on
 every save and writes `build/`, and `--json` writes one envelope per line.
 
-An editor that saves a file in place first empties it, then writes its
-text. So a save that leaves a file empty that had text isn't taken as
-finished yet: the reload waits up to 2 seconds for the file's text. An
-empty routes file checks cleanly, with no routes, so this keeps a
-half-saved file from replacing the version serving. A file still empty
-after that reloads as saved. `jadpo test --watch` waits the same way.
+A save that empties a file that had text is taken as half-finished, since some
+editors empty a file before writing it. The reload waits up to 2 seconds for the
+text, then takes the file as saved. `jadpo test --watch` waits the same way.
 
 **Settings.** The settings `config.jadpo` declares are read from the
 environment, then `.env.local`, and checked before the app starts. A
@@ -338,13 +353,13 @@ setting and its variable, never the value. A save of `.env.local` is
 checked like a save of source, so the last good version keeps serving.
 
 **Databases.** Each database opens at the address its connection's `url:`
-setting holds, or the one `--url` names. A store whose address no
-variable gives gets a disposable PostgreSQL for the session. Jadpo starts
-that from PostgreSQL's own programs (`initdb`, `pg_ctl` and `postgres`), so
-PostgreSQL has to be installed on your machine; you don't create a
-database or set a password. Pending migrations are applied as they appear, and
-the erasure log is replayed as it starts ([What erasure doesn't
-rewrite](15-personal-data.md#what-erasure-doesnt-rewrite)).
+setting holds, or the one `--url` names. A store whose address no variable
+gives gets a disposable PostgreSQL for the session, so you don't create a
+database or set a password. Jadpo starts it from PostgreSQL's own programs
+(`initdb`, `pg_ctl` and `postgres`), which have to be installed on your machine.
+Pending migrations are applied as they appear, and the erasure log is replayed
+as it starts
+([What erasure doesn't rewrite](15-personal-data.md#what-erasure-doesnt-rewrite)).
 While it runs, the address of each database it started is in
 `build/dev/stores.json`, for `jadpo schedules` and `jadpo why`.
 
@@ -359,35 +374,36 @@ so it goes straight into a header, and signs in for an hour:
 curl -H "Authorization: Bearer $(jadpo dev token <user-id>)" localhost:3000/staff/me
 ```
 
-With `--json` it gives the token, its `subject` and `expiresAt`. It needs
-a running `jadpo dev` in the project, whose key it signs with: the key is
-made for the session, kept in `build/dev/issuer.json`, readable only by
-you, while it runs, and removed when it stops.
+With `--json` it gives the token, its `subject` and `expiresAt`. It needs a
+running `jadpo dev`, whose key it signs with. The key is made for the session,
+kept in `build/dev/issuer.json`, readable only by you, and removed when the
+session stops.
 
 **OAuth grants.** `jadpo dev grants add <connection> --owner <id>`, beside
-a running session, gives that record a fake OAuth grant on a connection
-whose credential is a grant, in the database the session serves, so code
-calling the connection on its behalf runs without connecting at the
-provider ([Fake OAuth grants](17-debugging-and-review.md#fake-oauth-grants)).
+a running session, gives that record a fake OAuth grant on a connection whose
+credential is a grant. Code calling the connection on its behalf then runs
+without connecting at the provider
+([Fake OAuth grants](17-debugging-and-review.md#fake-oauth-grants)).
 
 **Sign-in providers.** An app that signs in through a provider
-([Providers](08-identity.md#providers)) gets the local issuer in each
-provider's place, so none of the provider's settings is needed. Its start
-route sends the browser to the local issuer's account-chooser page, on
-its own port beside the app, which the ready screen gives on its
-`sign-in` line (`signIn` with `--json`). There you choose a test account
-or add one (subject, email, whether it is verified, name) and come back
-signed in, or cancel and come back refused
+([Providers](08-identity.md#providers)) gets a local stand-in, so you need none
+of the provider's settings. Its start route sends the browser to an
+account-chooser page, whose address the ready screen gives on its `sign-in`
+line (`signIn` with `--json`). There you choose a test account or add one
+(subject, email, whether it is verified, name) and come back signed in, or
+cancel and come back refused
 ([In `jadpo dev`](08-identity.md#in-jadpo-dev)). The accounts are kept in
 `build/dev/accounts.json` for the next session.
 
-**Background work.** Each schedule run and each skipped tick (a paused
-schedule's, once) gets a line with its trace's id, its outcome, what it
-emitted or its failure, and its time. Each alert gets a line when it
-starts. Each step reached by an action with several changing calls is a
-line under its request's line. A delivery whose action reached steps gets
-a line of its own, with `jadpo deliveries show <id>` when it needs an
-operator ([Background work](12-jobs-and-events.md)).
+**Background work.** The screen gets a line for:
+
+- each schedule run and each skipped tick (a paused schedule's, once), with its
+  trace's id, its outcome, what it emitted or its failure, and its time;
+- each alert, when it starts;
+- each step reached by an action with several changing calls, under its
+  request's line;
+- each delivery whose action reached steps, with `jadpo deliveries show <id>`
+  when it needs an operator ([Background work](12-jobs-and-events.md)).
 
 **Provider calls.** Every call to an outside provider is faked by default,
 so you need no credential. A connection's `development: { sandbox: }`
@@ -415,23 +431,27 @@ its line ([The request timeline in
 `jadpo dev`](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)).
 
 **Services.** Each connection to a package Jadpo runs as a container
-(`runs:`) gets its service, started through the container engine the
-machine has once its image is accepted, and its calls go to it rather than
-a fake; `--fake <connection>` keeps them faked and starts nothing. The
-ready screen's `services` row gives each one's address on this machine, or
-why it isn't running, with an alert saying what to do: accept its image,
-or install and start Docker Desktop or Podman. Saves keep the services in
-step, and stopping removes them ([How `jadpo dev` runs a
+(`runs:`) gets its service, once its image is accepted, and its calls go to it
+rather than a fake. `--fake <connection>` keeps them faked and starts nothing.
+The ready screen's `services` row gives each one's address on this machine, or
+why it isn't running and what to do: accept its image, or install and start
+Docker Desktop or Podman. Saves keep the services in step, and stopping removes
+them ([How `jadpo dev` runs a
 service](11-integrations.md#how-jadpo-dev-runs-a-service)).
 
 ### `jadpo ci`
 
-`jadpo ci` runs `jadpo check`, `jadpo fmt --check`, every test, every
-deployable's build and, when the app has a package from the registry,
-`jadpo package audit`, in that order, each with `CI` set, and stops at
-the first that fails ([Generated CI](#generated-ci)). Run it before you
-push, or in the job of any CI service. `jadpo ci init github` and
-`jadpo ci init gitlab` write the file that runs it on GitHub or GitLab.
+`jadpo ci` runs these in order, each with `CI` set, and stops at the first
+that fails ([Generated CI](#generated-ci)):
+
+1. `jadpo check`
+2. `jadpo fmt --check`
+3. every test
+4. every deployable's build
+5. `jadpo package audit`, when the app has a package from the registry
+
+Run it before you push, or in the job of any CI service. `jadpo ci init github`
+and `jadpo ci init gitlab` write the file that runs it on GitHub or GitLab.
 
 The screen is the failing step's own findings, as that command shows
 them, then each step and its state, the footer, and the failing step's
@@ -487,10 +507,9 @@ and a domain's move.
 
 ### `jadpo explain`
 
-Prints a digest of the app, read from the graph `jadpo check` builds, so it
-can't drift from the code. It is a map an agent reads before changing an
-app that has code, in place of every file and many pages; it is not
-documentation. In order:
+Prints a digest of the app: a map to read before changing an app that has
+code, in place of every file and many pages. It is read from the graph `jadpo
+check` builds, so it can't drift from the code. In order:
 
 - **Rules**: where the product's rules are written, the project's
   `README.md` and its sections on rules, policy or who may do what, with
@@ -499,11 +518,12 @@ documentation. In order:
 - **Access**: each kind of caller, the ways to sign in, the tenant and
   the entities it scopes, those it doesn't, the membership roles, and the
   actions root policy lists.
-- **Each entity**, with where it is written: its description's first
-  line, its fields, with what deleting a referenced record does, its
-  unique rules, its lifecycle (`visible`, each transition as a `change`,
-  and `purge`), who may create, read, update and delete it as written,
-  and each field's own policy.
+- **Each entity**, with where it is written:
+  - its description's first line, its fields, with what deleting a referenced
+    record does, and its unique rules;
+  - its lifecycle (`visible`, each transition as a `change`, and `purge`);
+  - who may create, read, update and delete it, as written, and each field's own
+    policy.
 - **Routes**, under their API: method and path, input `->` output (or the
   status of a route with no output), what it runs, and `no sign-in` or
   `fresh sign-in` where the route says so.
@@ -924,26 +944,29 @@ type OrderTotal
 ```
 
 With `--json` it prints the node as the manifest has it, and its fields'
-nodes. A name is a declaration's as code writes it: `place_order`,
-`tallies.larger`, `NewOrder.per_box`, `"POST /basket"`, or its whole key,
-`"type ordering.OrderTotal"`. When two domains each keep a private one of
-that name, it is named with its domain, `ordering.at_least_one`. A name
-the project doesn't have is `cli.inspect_arguments`, with the nearest.
-Tab completes the project's declarations.
+nodes.
 
-`jadpo inspect` and `jadpo impact` refuse a project with errors and show
-them instead: a graph built from one leaves out what couldn't be
-resolved, so the answer would be missing what it left out.
+- **Naming a declaration.** Write it as code does: `place_order`,
+  `tallies.larger`, `NewOrder.per_box`, `"POST /basket"`. Its whole key works
+  too, `"type ordering.OrderTotal"`. When two domains each keep a private one of
+  that name, add the domain, `ordering.at_least_one`.
+- **A name the project doesn't have** is `cli.inspect_arguments`, with the
+  nearest. Tab completes the project's declarations.
+- **A project with errors** is refused by `jadpo inspect` and `jadpo impact`,
+  which show the errors instead: a map built from one would be missing whatever
+  couldn't be resolved.
 
 ### `jadpo impact`
 
-Lists what a change to one declaration reaches ([Seeing a change's
-reach](01-project-layout-and-modules.md#seeing-a-changes-reach)): the
-domains that call it, with how many calls each makes (`callers`); the
-entry points that reach it, its routes, schedules and subscribers
-(`triggers`); the test files that reach it, calling it themselves or
-through a route; and whether it is public. Run it before changing or
-removing anything shared or public.
+Run it before changing or removing anything shared or public. It lists what a
+change to one declaration reaches
+([Seeing a change's reach](01-project-layout-and-modules.md#seeing-a-changes-reach)):
+
+- the domains that call it, with how many calls each makes (`callers`);
+- the entry points that reach it: its routes, schedules and subscribers
+  (`triggers`);
+- the test files that reach it, calling it themselves or through a route;
+- whether it is public.
 
 ```sh run project=shop
 jadpo impact tallies.larger
@@ -959,13 +982,15 @@ function tallies.larger
   public: no
 ```
 
-For a type, a field, a constant or an entity, the domains are those that
-use it (`used in`), each with how many of its declarations do. A change to
-a field is a change to its type, so it reaches what uses the type too, and
-a change to a library reaches what calls any of its functions. Each line
-says `none` when nothing is reached. `--json` names each caller, with its
-calls, each trigger and each test. A name the project doesn't have is
-`cli.impact_arguments`, with the nearest.
+Each line says `none` when nothing is reached.
+
+- **For a type, a field, a constant or an entity,** the domains are those that
+  use it (`used in`), each with how many of its declarations do.
+- **A field** belongs to its type, so a change to it reaches what uses the type
+  too. **A library** reaches what calls any of its functions.
+- **`--json`** names each caller, with its calls, each trigger and each test.
+- **A name the project doesn't have** is `cli.impact_arguments`, with the
+  nearest.
 
 ### `jadpo rename`
 
@@ -1007,61 +1032,66 @@ Renamed greet to welcome
 next: jadpo check  says whether the change needs an acceptance
 ```
 
-A rename keeps what is stored under the old name. It adds a line to the
-identity registry, mapping the name now to the name it was born with
-([Stable identity](18-records-and-manifest.md#stable-identity)), so a
-stored field keeps its column and its rows, and an entity its table. A
-variant of an enum a column stores, and a field of an object stored as
-JSON, keep the name they were stored by, since stored values hold born
-names ([What a rename keeps](05-data.md#what-a-rename-keeps)): `jadpo
-migrate new` finds nothing to migrate, and the screen says what was
-`kept`, `value open in todo.status, todo.label` for a variant and `member
-line in todo.label` for a field kept inside JSON. A second rename changes the line, and a rename back to the born
-name removes it. The records the rename changes, such as
-`access.jadpo_record` here, are written again, and `jadpo check` says
-whether the change needs a person's
-[acceptance](18-records-and-manifest.md#acceptances), as it does for any
-change.
+**Stored data is kept.** A rename adds a line to the identity registry, mapping
+the name now to the name it was born with
+([Stable identity](18-records-and-manifest.md#stable-identity)). So a stored
+field keeps its column and its rows, an entity keeps its table, and `jadpo
+migrate new` finds nothing to migrate.
 
-It renames entities, types, functions, constants, actions, queries,
-fixtures, seeds, schedules, subscribers and libraries, and their fields
-and variants. An entity's not-found failure, `<Entity>NotFound`, follows
-the entity, since its name is derived from the entity's: renaming `Book`
-to `Copy` renames `BookNotFound` to `CopyNotFound` wherever it is
-named, and moves its file when the project declares it; named alone, it
-is refused, pointing at the entity. A field copied
-with `pick:` or `include:` has the name of the field it copies, so naming
-the copy is refused, pointing at that field; a written field that
-replaces a copy is renamed with the copy, never alone. An entity's `id`
-keeps its name, since an entity's first field is always `id`. It never edits a
-migration's folder, which is history, or a package: renaming a package's
-declaration is refused before anything changes.
+- A variant of an enum a column stores, and a field of an object stored as JSON,
+  keep the name they were stored by
+  ([What a rename keeps](05-data.md#what-a-rename-keeps)). The screen says what
+  was `kept`, such as `value open in todo.status, todo.label` or `member line in
+  todo.label`.
+- A second rename changes the line, and a rename back to the born name removes
+  it.
+- The records the rename changes, such as `access.jadpo_record` here, are
+  written again. `jadpo check` says whether the change needs a person's
+  [acceptance](18-records-and-manifest.md#acceptances).
 
-A new name already in use is `cli.rename_arguments`, refused before
-anything changes. It names what holds the name and its file, and lists
-the names in use that share its words, as
-[`semantic.duplicate_declaration`](../errors/semantic.duplicate_declaration.md)
-does. A name is in use where the new one has to be unique: among its
-owner's fields and variants, in its library, in its domain for a private
-function or type, and across the project for everything else. So is a
-name another declaration of its kind was born with, which stored records
-still know it by; `jadpo check` refuses a declaration written by hand
-with such a name the same way, as
-[`semantic.duplicate_declaration`](../errors/semantic.duplicate_declaration.md). A name that isn't one for its kind, the name it has, a
-domain, a route and a test are refused the same way. A rename whose
-result would have an error the project didn't have changes nothing and
-shows the error. It takes `--json`.
+**What it renames.** Entities, types, functions, constants, actions, queries,
+fixtures, seeds, schedules, subscribers and libraries, and their fields and
+variants. With these limits:
+
+- `<Entity>NotFound` follows its entity: renaming `Book` to `Copy` renames
+  `BookNotFound` to `CopyNotFound` wherever it is named, and moves its file when
+  the project declares it. Named alone, it is refused, pointing at the entity.
+- A field copied with `pick:` or `include:` has the name of the field it copies,
+  so naming the copy is refused, pointing at that field. A written field that
+  replaces a copy is renamed with the copy, never alone.
+- An entity's `id` keeps its name.
+- A migration's folder, which is history, is never edited, and renaming a
+  package's declaration is refused.
+
+**What it refuses.** Each of these is `cli.rename_arguments`, before anything
+changes:
+
+- a new name already in use. The error names what holds it and its file, and
+  lists the names in use that share its words, as
+  [`semantic.duplicate_declaration`](../errors/semantic.duplicate_declaration.md)
+  does;
+- a name another declaration of its kind was born with, which stored records
+  still know it by. `jadpo check` refuses a declaration written by hand with such
+  a name too;
+- a name that isn't one for its kind, or the name it has;
+- a domain, a route or a test.
+
+A name is in use where the new one has to be unique: among its owner's fields
+and variants, in its library, in its domain for a private function or type, and
+across the project for everything else. A rename whose result would have an error
+the project didn't have changes nothing and shows the error. It takes `--json`.
 
 ### `jadpo domain`
 
 Renames, splits or merges a domain
-([Domains](01-project-layout-and-modules.md#domains)): moves its files and
-updates every place code names the domain, its `use` lines, the calls
-made through it, its lines in `policy { actions: }` and the settings that
-list it. Every declaration keeps its key
-([Stable identity](18-records-and-manifest.md#stable-identity)), so stored
-data, deliveries and the review still know each thing: `jadpo migrate new`
-finds nothing to migrate, and the app's tests pass as they did.
+([Domains](01-project-layout-and-modules.md#domains)). It moves the files and
+updates every place code names the domain: its `use` lines, the calls made
+through it, its lines in `policy { actions: }` and the settings that list it.
+
+Every declaration keeps its key
+([Stable identity](18-records-and-manifest.md#stable-identity)), so stored data,
+deliveries and the review still know each thing. `jadpo migrate new` finds
+nothing to migrate, and the app's tests pass as they did.
 
 ```sh run project=domain-renaming
 jadpo new todo > /dev/null
@@ -1107,76 +1137,69 @@ are (`kept`).
   or a private name declared in both, is refused: combine or rename one
   first.
 - **`jadpo domain split <domain> <new-domain> <name>...`** moves the
-  declarations named, with their files, the tests beside them and their
-  templates and prompts, to a new domain. It splits only along a seam: a
-  reference between what moves and what stays is refused, naming each,
-  with the command that moves all they reach when that still leaves
-  something behind. The screen gives the seam it cut along: `moved 4
-  declarations`, `stayed 5, with no reference across`. Calls into what
-  moved name the new domain, and a setting that lists the domain lists the
-  new one beside it. Each threshold in the domain's `monitoring.jadpo`
-  watching what moves, and the wording of each message, email, enum and
-  failure that moves, with its `sources.jadpo_record` lines, go to the new
-  domain's files of the same name, keeping their keys; a file whose every
-  part moves goes whole, and each part leaving a file is its own row,
-  `- keeping_notes  threshold, moved to notes`.
+  declarations named to a new domain, with their files, the tests beside them
+  and their templates and prompts.
+  - **It splits only along a seam.** A reference between what moves and what
+    stays is refused, naming each, with the command that moves all they reach
+    when that still leaves something behind. The screen says `moved 4
+    declarations`, `stayed 5, with no reference across`.
+  - **What names them follows.** Calls into what moved name the new domain, and a
+    setting that lists the domain lists the new one beside it.
+  - **Thresholds and wording move too,** to the new domain's files of the same
+    name, keeping their keys: each threshold in `monitoring.jadpo` watching what
+    moves, and the wording of each message, email, enum and failure that moves,
+    with its `sources.jadpo_record` lines. Each part leaving a file is its own
+    row, `- keeping_notes  threshold, moved to notes`.
 
 The records the move changes are written again. A renamed domain needs a
 person's [acceptance](18-records-and-manifest.md#acceptances),
-`greetings: DomainChange.renamed`, as a new one does, and the domain a
-split makes is `DomainChange.created`; a merge makes none. The before side's
-records are read in today's names, so the domain's events, grants and
-thresholds read as kept, not as removed and added.
+`greetings: DomainChange.renamed`, and the domain a split makes is
+`DomainChange.created`. A merge needs none. In the review, the domain's events,
+grants and thresholds read as kept, not as removed and added.
 
-What it can't do is `cli.domain_arguments`, refused before anything
-changes: a domain the project doesn't have, with the nearest; a new name
-that is a domain already, isn't one for a domain, or is generic, reserved
-or declared; and the merges and splits above. A move whose result would
-have an error the project didn't have changes nothing and shows the
-error. It takes `--json`.
+These are `cli.domain_arguments`, refused before anything changes: a domain the
+project doesn't have, with the nearest; a new name that is a domain already,
+isn't one for a domain, or is generic, reserved or declared; and the merges and
+splits above. A move whose result would have an error the project didn't have
+changes nothing and shows the error. It takes `--json`.
 
 ### `jadpo routes`
 
 Lists every route with its full method and path, its file, its API, its
-authentication, the query or action it runs and, for a route you write, what
-it is limited to: `5/1h ip` is five an hour for each address, `600/1m caller`
-a minute's 600 for each caller ([Rate limits](16-built-in-services.md#rate-limits)).
-`--json` gives it as `rate_limit`, `null` for a route the runtime answers.
-Authentication shows
-`required`, `none` or `fresh` ([Routes: signed in by
-default](08-identity.md#routes-signed-in-by-default)). A connection's
-generated webhook shows `signature` ([External
-services](11-integrations.md)), and is listed under `webhooks  /webhooks`
-when the app declares no `webhooks` API.
+authentication, the query or action it runs and, for a route you write, its rate
+limit.
+
+- **Authentication** is `required`, `none` or `fresh`
+  ([Routes: signed in by default](08-identity.md#routes-signed-in-by-default)). A
+  connection's generated webhook shows `signature`
+  ([External services](11-integrations.md)), and is listed under `webhooks
+  /webhooks` when the app declares no `webhooks` API.
+- **A rate limit** of `5/1h ip` is five an hour for each address, and `600/1m
+  caller` is 600 a minute for each caller
+  ([Rate limits](16-built-in-services.md#rate-limits)). `--json` gives it as
+  `rate_limit`, `null` for a route the runtime answers.
 
 ### `jadpo sql`
 
 Prints the SQL a query sends to PostgreSQL: each statement, one for each
-include too, with the parameters that fill it. It takes `--json`.
+include too, with the parameters that fill it. It takes `--json`. Tab completes
+the project's queries and actions, and run without one, it fails and lists them.
 
-Given an action, it prints each `create`, `update`, `delete` and
-transition the action writes, in order, with its parameters as the action
-writes them. With each, it says what a refusal raises: the constraint and
-the failure its `conflict:` arm names, the not-found failure, or a fault.
-For a transition whose `when:` can refuse a record, it also prints the
-statement that asks when no row changed.
-
-With `--explain`, it also shows PostgreSQL's plan for each statement of a
-query, under that statement's fields: the generic plan, made for any
-values, as a fixed statement is run with, and without costs. It plans
-them on a disposable database at the latest migration, as `jadpo test`
-makes one, never on your app's own database, so the plan is for an empty
-table. An action's writes find their record by a key, so they have no
-plan to show. A database it can't make is
-[`cli.sql_explain_unavailable`](../errors/cli.sql_explain_unavailable.md).
-
-Tab completes the project's queries and actions. Run without one, it
-fails and lists them.
-
-For a D1 store it prints the SQLite D1 is sent ([Actions on
-D1](05-data.md#actions-on-d1)), each parameter `?1` with its type and the
-one SQLite keeps it as, `uuid as TEXT`; `--json` adds `"engine":
-"sqlite"`, and `--explain` refuses it.
+- **For an action,** it prints each `create`, `update`, `delete` and transition
+  the action writes, in order, with its parameters. With each, it says what a
+  refusal raises: the constraint and the failure its `conflict:` arm names, the
+  not-found failure, or a fault. For a transition whose `when:` can refuse a
+  record, it also prints the statement that asks when no row changed.
+- **`--explain`** also shows PostgreSQL's plan for each statement of a query. It
+  is the generic plan, made for any values, without costs. The statements are
+  planned on a disposable database at the latest migration, never on your app's
+  own, so the plan is for an empty table. A database it can't make is
+  [`cli.sql_explain_unavailable`](../errors/cli.sql_explain_unavailable.md). An
+  action's writes find their record by a key, so they have no plan to show.
+- **For a D1 store** it prints the SQLite D1 is sent
+  ([Actions on D1](05-data.md#actions-on-d1)), each parameter `?1` with its type
+  and the one SQLite keeps it as, `uuid as TEXT`. `--json` adds `"engine":
+  "sqlite"`, and `--explain` refuses it.
 
 ### `jadpo ai show` and `jadpo ai record`
 
@@ -1235,55 +1258,53 @@ language.
 
 ### `jadpo migrate`
 
-`new` writes the next migration, or finishes the latest once its
-decisions are written ([Migrations](05-data.md#migrations)). Outside CI,
-`jadpo check` writes the next migration itself when it needs no decision,
-named after the purpose `new` would offer, so `new` is what a change that
-needs a decision, or a purpose of your own, runs. An error waiting for a
-person's acceptance (`acceptance.missing`, `acceptance.no_reason`) stops
-neither, since no migration waits for an acceptance. `apply` and
-`status` take the database's URL with `--url`, and `--store` when there
-are several. Otherwise they read it from the connection's setting, in the
-environment and then `.env.local`. A D1 store has no address: `apply` and
-`status` use its database on this machine, workerd's local D1 kept under
-`.jadpo/d1/`, which `jadpo dev` runs too, and refuse `--url` for it
-([Actions on D1](05-data.md#actions-on-d1)).
+- **`new <purpose>`** writes the next migration, or finishes the latest once its
+  decisions are written ([Migrations](05-data.md#migrations)). You run it for a
+  change that needs a decision, or to choose the purpose yourself: outside CI,
+  `jadpo check` writes any other migration for you. An error waiting for a
+  person's acceptance (`acceptance.missing`, `acceptance.no_reason`) stops
+  neither.
+- **`apply` and `status`** take the database's URL with `--url`, and `--store`
+  when there are several. Otherwise they read it from the connection's setting,
+  in the environment and then `.env.local`.
+- **A D1 store** has no address, and refuses `--url`. `apply` and `status` use its
+  database on this machine, workerd's local D1 kept under `.jadpo/d1/`, which
+  `jadpo dev` runs too ([Actions on D1](05-data.md#actions-on-d1)).
 
 With `--remote`, `apply` and `status` use a D1 store's database on
-Cloudflare instead, through Cloudflare's D1 HTTP API, with what Wrangler
-reads from the environment: the API token in `CLOUDFLARE_API_TOKEN`, the
-account in `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_BASE_URL` when
-the API is elsewhere. The database is the one `JADPO_D1_<binding>` names,
-as `jadpo build` writes it into the Wrangler file. Each is read from the
-environment and then `.env.local`, and the token is never shown. Without
-an account, Jadpo asks Cloudflare which accounts the token reaches and
-uses the only one, refusing when there are several. A global API key,
-`CLOUDFLARE_API_KEY`, is refused: a token can be limited to D1. Each
-migration goes as one request, its statements and its record together,
-which D1 runs as one batch.
+Cloudflare instead, through Cloudflare's D1 HTTP API. They read these from the
+environment and then `.env.local`:
+
+| Variable | Holds |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | The API token, never shown. A global API key, `CLOUDFLARE_API_KEY`, is refused, since a token can be limited to D1 |
+| `CLOUDFLARE_ACCOUNT_ID` | The account. Without it, Jadpo uses the only account the token reaches, and refuses when there are several |
+| `CLOUDFLARE_API_BASE_URL` | The API's address, when it is elsewhere |
+| `JADPO_D1_<binding>` | The database, as `jadpo build` writes it into the Wrangler file |
+
+Each migration goes as one request, its statements and its record together, which
+D1 runs as one batch.
 
 ```sh
 CLOUDFLARE_API_TOKEN=… JADPO_D1_MAIN=… jadpo migrate apply --remote
 ```
 
-`new <purpose> --drop <name>` also removes for good a retired field or
-entity, named as `changes.jadpo` names it, `Todo.legacy_flag` or `Todo`,
-one to a migration ([Removing data](05-data.md#removing-data)), or the
-feature flags' two tables, `jadpo_flags`, once no flag is declared. It
-refuses anything not retired, and while the latest migration waits for
-its decisions. With nothing to migrate, `new` lists what is still retired.
-`apply` lists what each migration it ran removed, and refuses a project
-with a removal nobody accepted
+**Removing data for good.** `new <purpose> --drop <name>` also removes a retired
+field or entity, named as `changes.jadpo` names it, `Todo.legacy_flag` or
+`Todo`, one to a migration ([Removing data](05-data.md#removing-data)). It takes
+`jadpo_flags` too, the feature flags' two tables, once no flag is declared. It
+refuses anything not retired, and while the latest migration waits for its
+decisions. With nothing to migrate, `new` lists what is still retired. `apply`
+lists what each migration it ran removed, and refuses a project with a removal
+nobody accepted
 ([`migration.drop_not_accepted`](../errors/migration.drop_not_accepted.md)).
 
-A missing purpose is asked for at a prompt when standard input and
-standard error are terminals: `? What does this migration do?`, offering
-the purpose the changes suggest (`initial` for the first migration), which
-enter takes. An answer no folder can be named after is asked again, naming
-the lower_snake_case form to write. Answered, the prompt collapses to
-`✓ What does this migration do?  add_priority` and the migration is
-written. Without a terminal, with `--json`, or when the input ends, it is
-`cli.migrate_arguments`, naming the purpose to use.
+**A missing purpose** is asked for at a prompt, `? What does this migration
+do?`, offering the purpose the changes suggest (`initial` for the first
+migration), which enter takes. An answer no folder can be named after is asked
+again, naming the lower_snake_case form to write. Without a terminal, with
+`--json`, or when the input ends, it is `cli.migrate_arguments`, naming the
+purpose to use.
 
 ### `jadpo seed`
 
@@ -1335,59 +1356,63 @@ check is undone. It takes `--json`.
 
 ### `jadpo config set` and `jadpo config check`
 
-`check` lists each setting as `set`, `default`, `missing` or `invalid`,
+**`check`** lists each setting as `set`, `default`, `missing` or `invalid`,
 with its variable, against the environment and then `.env.local`. It
 reports each problem as `configuration.value_missing` or
 `configuration.value_invalid` and never prints a value. It takes `--json`.
 
-`set` asks for one value at a prompt, hidden for a secret, so the value
-never goes on the command line. It refuses `--json` and a missing
-terminal. It checks the value against the setting's type, then writes
-`.env.local`: only as an ordinary file, through a private temporary file,
-and only if the file hasn't changed since it was read. It adds
-`.env.local` to `.gitignore`.
+**`set <field>`** asks for one value at a prompt, hidden for a secret, so the
+value never goes on the command line. It checks the value against the setting's
+type, writes it to `.env.local`, and adds `.env.local` to `.gitignore`. It writes
+only an ordinary file, and only if the file hasn't changed since it was read. It
+refuses `--json` and a missing terminal.
 
-`set <field> --generate` writes a new key for a setting of a key type in the
-same way, with no prompt and no terminal, and prints nothing, so no transcript
-holds it; with `--json`, a document naming the setting and never the value. For
-a `Matter.ThreadDataset` it writes a new Thread network's dataset
-([Thread networks](11-integrations.md#thread-networks)). A setting of any other
-type is `cli.config_arguments`, and one that already has a value, in the
-environment or the file, is `cli.config_generate_refused`.
+**Making a key.** Two forms write a new key and never show it:
 
-`generate <field>` writes a new key, or a new dataset, alone to its output, for
-a pipe into a secret manager, and keeps nothing. At a terminal, or with
-`--json`, it is `cli.config_generate_refused`.
+- `set <field> --generate` writes it to `.env.local`, with no prompt and no
+  terminal, and prints nothing. With `--json` it gives a document naming the
+  setting, never the value.
+- `generate <field>` writes it alone to its output, for a pipe into a secret
+  manager, and keeps nothing. At a terminal, or with `--json`, it is
+  `cli.config_generate_refused`.
 
-`rotation` counts each sealed field's rows against the application's
-`field_encryption_key:` and its `_PREVIOUS`, read as `check` reads them, in the
-connection's database or the one `--url` names: how many hold a value, and how
-many of them the current key, the previous key and neither sealed. It ends on
-what to do: `FIELD_ENCRYPTION_KEY_PREVIOUS can go`, `Rotation under way`, `No
-rotation under way`, or `Rows no key opens`, the only one of them it colours as
-a problem. It answers either way, exiting 0, and its `--json` holds
-`can_remove_previous`. It never prints a key
-([Rotating the key](15-personal-data.md#rotating-the-key)). A database it can't
-read is `cli.config_rotation_unavailable`.
+For a `Matter.ThreadDataset`, each writes a new Thread network's dataset
+([Thread networks](11-integrations.md#thread-networks)). With `set`, a setting
+that isn't of a key type is `cli.config_arguments`, and one that already has a
+value, in the environment or the file, is `cli.config_generate_refused`.
+
+**`rotation`** says whether an old field key can go
+([Rotating the key](15-personal-data.md#rotating-the-key)). It counts, for each
+sealed field, how many rows hold a value, and how many of them the
+application's `field_encryption_key:`, its `_PREVIOUS` and neither sealed. It
+reads the connection's database, or the one `--url` names, and never prints a
+key. It ends on one of:
+
+- `FIELD_ENCRYPTION_KEY_PREVIOUS can go`
+- `Rotation under way`
+- `No rotation under way`
+- `Rows no key opens`, the only one it colours as a problem
+
+It exits 0 whichever it is, and its `--json` holds `can_remove_previous`. A
+database it can't read is `cli.config_rotation_unavailable`.
 
 ### `jadpo config push`
 
 `push --workers <program>` stores a Workers program's values on Cloudflare
-([Values on Workers](10-configuration-and-time.md#values-on-workers-jadpo-config-push)).
-The settings are the ones its Wrangler file is built from: each one the
-program reads, except a database's address, which is a Hyperdrive binding.
-It lists the Worker's secrets with `wrangler secret list`, which gives no
-values, and asks, as `set` asks, for each setting with no default that
-Cloudflare lacks. A key, an `EncryptionKey` or a `PrivateKey`, is made
-instead. It checks each value against its type, asking again up to three
-times, then stores them all as secrets with one `wrangler secret bulk`
-reading JSON from its standard input, and lists again to check they
-arrived. It deletes nothing, and lists a secret the app doesn't declare as
-`left as it is`.
+([Values on Workers](10-configuration-and-time.md#values-on-workers-jadpo-config-push)):
 
-The Worker is `<app>-<deployable>`, as `jadpo build` names it, given to
-Wrangler as `--name`. Wrangler is the `wrangler` on `PATH`, else 4.168.0
-through `npx`.
+1. It lists the Worker's secrets with `wrangler secret list`, which gives no
+   values.
+2. It asks, as `set` asks, for each setting with no default that Cloudflare
+   lacks. It makes a key, an `EncryptionKey` or a `PrivateKey`, itself.
+3. It checks each value against its type, asking again up to three times.
+4. It stores them all as secrets with one `wrangler secret bulk`, reading JSON
+   from its standard input, and lists again to check they arrived.
+
+It covers each setting the program reads, except a database's address, which is a
+Hyperdrive binding. It deletes nothing, and lists a secret the app doesn't
+declare as `left as it is`. The Worker is `<app>-<deployable>`, as `jadpo build`
+names it. Wrangler is the `wrangler` on `PATH`, else 4.168.0 through `npx`.
 
 - `--set <setting>` also asks for a setting with a default that Cloudflare
   lacks, and `--reset <setting>` for one Cloudflare holds, replacing it.
@@ -1398,13 +1423,14 @@ through `npx`.
   with its variable, and asks nothing. It takes `--json`, whose `ready`
   says whether nothing is missing.
 
-With nothing to ask for it needs no terminal and takes `--json`. With
-something to ask for it needs a terminal (`cli.config_tty_required`) and
-refuses `--json`. Wrangler absent, signed out or failing is
-`cli.config_push_failed`, with Wrangler's own reason, and a `--reset` of the
-field key while the Worker holds no `FIELD_ENCRYPTION_KEY_PREVIOUS` is
-`cli.config_reset_refused`. A program not built for Workers, and a `--set`
-or `--reset` naming a setting it doesn't hold, are `cli.config_arguments`.
+With nothing to ask for it needs no terminal and takes `--json`. Its errors:
+
+| Error | When |
+|---|---|
+| `cli.config_tty_required` | There is something to ask for, and no terminal. It refuses `--json` then too |
+| `cli.config_push_failed` | Wrangler is absent, signed out or failed. It gives Wrangler's own reason |
+| `cli.config_reset_refused` | `--reset` of the field key while the Worker holds no `FIELD_ENCRYPTION_KEY_PREVIOUS` |
+| `cli.config_arguments` | A program not built for Workers, or a `--set` or `--reset` naming a setting it doesn't hold |
 
 ### `jadpo translations`
 
@@ -1479,10 +1505,10 @@ format](18-records-and-manifest.md#the-record-format), and removes the
 record of an API that has no routes. A record has no `version:`: the
 OpenAPI version is a hash of it.
 
-`jadpo check` writes a record that disagrees with the source itself
-outside CI, and fails on it with `CI` set (`record.out_of_date`); it fails
-everywhere on one edited by hand (`record.edited`). A record under its
-old name, `api/<api>.api`, is removed.
+You rarely run it: outside CI, `jadpo check` writes a record that disagrees with
+the source itself. With `CI` set it fails on one (`record.out_of_date`), and it
+fails everywhere on one edited by hand (`record.edited`). A record under its old
+name, `api/<api>.api`, is removed.
 
 ### `jadpo client`
 
@@ -1555,36 +1581,40 @@ from the source and its records, and a data change's acceptance is
 drafted once the migration making it is written, so neither ever waits
 for the other. Other errors in the source stop it, as they stop `jadpo
 check`. With `--json`, `data` holds the `file`, each change's `subject` and
-`change`, and `reason: false`. A purpose that isn't lower_snake_case,
-nothing waiting for an acceptance, or nothing to compare with (outside
-git, before the first commit) is `cli.acceptance_arguments`; a base the
-clone doesn't hold is `acceptance.base_missing`. `--before <branch or
-commit>` compares with another base, as `jadpo check`'s does.
+`change`, and `reason: false`. `--before <branch or commit>` compares with another base, as `jadpo check`'s
+does.
+
+A purpose that isn't lower_snake_case, nothing waiting for an acceptance, or
+nothing to compare with (outside git, before the first commit) is
+`cli.acceptance_arguments`. A base the clone doesn't hold is
+`acceptance.base_missing`.
 
 ### `jadpo approval`
 
-`jadpo approval` writes `build/review/approval.md` and `.json`, the
-difference between this change and its before side, and the page that
-shows it, `approval.html`
-([The web view](17-debugging-and-review.md#the-web-view)): the default branch at
-its merge base, or the branch or commit `--before <ref>` names, as `jadpo
-check`'s does. It builds the before side with this compiler, once per
-commit, keeping its manifest in `build/before/<commit>/`
-([Comparing two builds](18-records-and-manifest.md#comparing-two-builds)).
-[Reviewing a change](17-debugging-and-review.md#reviewing-a-change) gives
-what it says, in that order, and what it prints. It fails only when it
-can't write the report: a source with errors (`approval not written`, each
-error shown), `cli.approval_arguments` for an argument, a `--before` git
-doesn't know or nothing to compare with, and `acceptance.base_missing` for
-a base the clone doesn't hold. With no before side, what
-[a first record holds](18-records-and-manifest.md#what-a-first-record-holds)
-is still written, as all the report holds. The report says the queries
-the change adds to each route, schedule and subscriber, and with
-`--production <file>`, production path counts exported from your
-monitoring tool, how much of what production uses the change touches
-([Production in review](17-debugging-and-review.md#production-in-review));
-a file that isn't them is
-[`cli.production_counts`](../errors/cli.production_counts.md).
+`jadpo approval` writes what a change does, for a reviewer to read:
+`build/review/approval.md` and `.json`, and a page that shows it,
+`approval.html` ([The web view](17-debugging-and-review.md#the-web-view)).
+[Reviewing a change](17-debugging-and-review.md#reviewing-a-change) gives what it
+says, in order, and what it prints.
+
+- **What it compares.** This change and the default branch at its merge base, or
+  the branch or commit `--before <ref>` names, as `jadpo check`'s does. It builds
+  that side with this compiler, once per commit, keeping its manifest in
+  `build/before/<commit>/`
+  ([Comparing two builds](18-records-and-manifest.md#comparing-two-builds)). With
+  nothing before it, the report holds only what
+  [a first record holds](18-records-and-manifest.md#what-a-first-record-holds).
+- **Queries.** The report says the queries the change adds to each route, schedule
+  and subscriber.
+- **`--production <file>`** takes path counts exported from your monitoring tool,
+  and says how much of what production uses the change touches
+  ([Production in review](17-debugging-and-review.md#production-in-review)). A
+  file that isn't them is
+  [`cli.production_counts`](../errors/cli.production_counts.md).
+- **It fails only when it can't write the report:** a source with errors
+  (`approval not written`, each error shown), `cli.approval_arguments` for an
+  argument, a `--before` git doesn't know or nothing to compare with, and
+  `acceptance.base_missing` for a base the clone doesn't hold.
 
 ### `jadpo declines list` and `clear`
 
@@ -1622,11 +1652,14 @@ Applies fixes through the same code as the editor's quick fix.
 **`jadpo fix` never applies anything that needs a person.** It never
 writes an acceptance or a decline, never widens who can read or write
 anything, and never settles a migration's decision, such as a backfill or
-a drop that loses data. An error whose next step is `(human)`, every
-`acceptance.*` error, a security rule's, and every edit of a `policy.`,
-`privacy.`, `visibility.`, `identity.`, `migration.`, `record.` or
-`decline.` rule, or of a file in `acceptances/`, `database/` or a
-`.jadpo_record`, is left as it is, however mechanical its edit looks.
+a drop that loses data. However mechanical its edit looks, it leaves:
+
+- an error whose next step is `(human)`, every `acceptance.*` error and a
+  security rule's;
+- every edit of a `policy.`, `privacy.`, `visibility.`, `identity.`,
+  `migration.`, `record.` or `decline.` rule;
+- every edit of a file in `acceptances/`, `database/` or a `.jadpo_record`.
+
 `jadpo check` never counts them in its hint.
 
 A fix whose result would add an error changes nothing and shows the
@@ -1698,24 +1731,23 @@ CLOUDFLARE_API_TOKEN=… JADPO_D1_MAIN=… jadpo deliveries --remote
 `delivery` is a synonym, and it takes `--json`.
 
 **What it lists.** A table of what is `failed` or `outcome_unknown`,
-newest first, 20 to a page (`--page`). `--state` lists those `pending`,
-`running`, `held`, `dismissed`, `cancelled`, `diverged`, `unfinished` or
-`abandoned` instead. A delivery is `diverged` when a deploy changed the
-steps of the action it was part way through. Above the table is an alert
-line for each connection whose circuit breaker is holding deliveries; a
-circuit breaker stops calls to a provider that keeps failing, for a time.
-Below it are a footer and one hint.
+newest first, 20 to a page (`--page`), with a footer and one hint. Diverged
+deliveries and a route's unfinished steps are listed too. A delivery is
+`diverged` when a deploy changed the steps of the action it was part way through.
+`--state` lists those `pending`, `running`, `held`, `dismissed`, `cancelled`,
+`diverged`, `unfinished` or `abandoned` instead.
 
-Diverged deliveries and a route's unfinished steps are listed by
-default. Parked queue messages are listed as `failed`, as
-`queue <connection> · <Event>` with their reason as the code. A batch
-run that failed is listed as `batch <action>`, with when it ended and
-how far it got, until `dismiss` sets it aside; `--state running` and
-`--state cancelled` list those going and those stopped. `show <id>`
-shows a batch run as [`jadpo batches show`](#jadpo-batches) does, and
-`cancel <id>` stops a running one as `jadpo batches cancel` does. A
-multi-step run unfinished for a day gets an alert line, and `--json`
-gives the metric on unfinished records.
+- **Alerts** are above the table. There is one for each connection whose circuit
+  breaker is holding deliveries: it stops calls to a provider that keeps failing,
+  for a time. There is one for a multi-step run unfinished for a day, and `--json`
+  gives the metric on unfinished records.
+- **Parked queue messages** are listed as `failed`, as `queue <connection> ·
+  <Event>` with their reason as the code.
+- **A batch run that failed** is listed as `batch <action>`, with when it ended
+  and how far it got, until `dismiss` sets it aside. `--state running` and
+  `--state cancelled` list those going and those stopped. `show <id>` shows one
+  as [`jadpo batches show`](#jadpo-batches) does, and `cancel <id>` stops a
+  running one.
 
 **Acting on one.** `retry`, `dismiss`, `cancel` and `resolve <id> --done`
 or `--not-done` take an id's last 8 hex digits. Each works only from the
@@ -1818,25 +1850,26 @@ doesn't have is `install.not_in_registry`, a yanked release `install.yanked`,
 and a registry it can't read `registry.unreachable` ([How the registry commands
 work](11-integrations.md#how-the-registry-commands-work)).
 
-The package is compiled as the app's own integration, and its surface (the
-names it makes public) is checked byte for byte against its committed
-`surface.jadpo_record` (`install.surface_mismatch`). It is copied without
-hidden files and locked with its version, digest and source. A repository
-or tag that can't be read is `install.fetch_failed`. An install that adds
-a name the app already uses is undone.
+The package is compiled as the app's own integration, copied without hidden
+files, and locked with its version, digest and source. Its surface (the names it
+makes public) must match its committed `surface.jadpo_record` byte for byte
+(`install.surface_mismatch`). A repository or tag that can't be read is
+`install.fetch_failed`. An install that adds a name the app already uses is
+undone.
 
-Given another Jadpo app's folder, `jadpo package add ../depot`, or the
-address its API is called at, `jadpo package add
-https://api.depot.example`, it makes that API's package in one step,
-from the OpenAPI document the app's `jadpo check` would write or the one
-its API serves at `<address>/openapi.json`, exactly, with the events the
-app publishes, then verifies, installs and locks it as `app` with the
-folder or address ([Packages from other Jadpo
-apps](11-integrations.md#packages-from-other-jadpo-apps)). `--api <name>`
-picks one of a folder's APIs, `--as <Name.vN>` names the package, and
-`JADPO_PACKAGE_KEY` holds the service key an address's document is read
-with. A document that isn't a Jadpo application's is
-`cli.package_arguments`: import it with `jadpo package import`.
+**From another Jadpo app.** Give its folder, `jadpo package add ../depot`, or the
+address its API is called at, `jadpo package add https://api.depot.example`. It
+makes that API's package in one step, with the events the app publishes, then
+verifies, installs and locks it as `app`
+([Packages from other Jadpo apps](11-integrations.md#packages-from-other-jadpo-apps)).
+
+- It reads the OpenAPI document the app's `jadpo check` would write, or the one
+  its API serves at `<address>/openapi.json`, exactly.
+- `--api <name>` picks one of a folder's APIs, and `--as <Name.vN>` names the
+  package.
+- `JADPO_PACKAGE_KEY` holds the service key an address's document is read with.
+- A document that isn't a Jadpo application's is `cli.package_arguments`: import
+  it with `jadpo package import`.
 
 ### `jadpo package import`
 
@@ -1846,37 +1879,44 @@ in `shared/providers/<name>/<version>/`, merging your corrections.
 
 ### `jadpo package update` and `remove`
 
-`update` moves a folder's package to what the folder holds, a git package
-to its newest release of the same major version, and a package from the
-registry to its newest release of that major version at least three days old,
-or one marked urgent, naming the newer ones it skipped; `--to <version>` takes
-that release at once. A package made from another Jadpo app's API is made
-again from the folder or address its lock line names: an additive change
-is its next minor version, and a breaking one a new major version
-installed beside it, listing each of the app's calls it breaks ([When the
-other app changes](11-integrations.md#when-the-other-app-changes));
-`--api <name>` picks the API of a folder whose app has several. An installed
-folder changed by hand (`package.digest_mismatch`) is installed again
-from its source, even when its release is the newest. It lists each
-surface entry added, changed or removed, marked `used by the app`, then
-under `Needs a person` each change of what the app uses that an acceptance
-must list: the review [Records and
-manifest](18-records-and-manifest.md#package-upgrades) describes. A package
-from git needs a person's acceptance once installed
-(`PackageChange.git_source`), unless its repository is under one of
-`packages:`'s `own_sources:`. `remove` is refused while
-the app's code has `use packages/<name>` (`install.in_use`).
+What `update` moves a package to depends on where it came from:
 
-`update <name> --plan` takes the same release and changes nothing. It
-compiles the app against the release in a scratch copy and follows each
-change record entry, along the walk [`jadpo impact`](#jadpo-impact) takes,
-to the actions, routes, jobs and stored fields it reaches, then lists the
-compile errors, out-of-date records, schema changes and `Needs a person`
-review that would follow. Run it before an update. With `--to <version>`
-it plans that release, an older one included: going back says `back to`,
-and its change record is worked out from the two surfaces, since the
-registry's records run forwards. Its screen and its `--json` are in [How
-packages are installed and
+| From | Moves to |
+|---|---|
+| A folder | What the folder holds |
+| Git | Its newest release of the same major version |
+| The registry | Its newest release of that major version at least three days old, or one marked urgent, naming the newer ones it skipped |
+| Another Jadpo app's API | The package made again from the folder or address its lock line names ([When the other app changes](11-integrations.md#when-the-other-app-changes)) |
+
+- **`--to <version>`** takes that release at once.
+- **Another app's API.** An additive change is the package's next minor version.
+  A breaking one is a new major version installed beside it, listing each of the
+  app's calls it breaks. `--api <name>` picks the API of a folder whose app has
+  several.
+- **An installed folder changed by hand** (`package.digest_mismatch`) is installed
+  again from its source, even when its release is the newest.
+- **What it lists.** Each surface entry added, changed or removed, marked `used by
+  the app`. Then, under `Needs a person`, each change of what the app uses that an
+  acceptance must list
+  ([Records and manifest](18-records-and-manifest.md#package-upgrades)).
+- **A package from git** needs a person's acceptance once installed
+  (`PackageChange.git_source`), unless its repository is under one of
+  `packages:`'s `own_sources:`.
+
+`remove` is refused while the app's code has `use packages/<name>`
+(`install.in_use`).
+
+**Plan an update first.** `update <name> --plan` takes the same release and
+changes nothing. It compiles the app against the release in a scratch copy, and
+lists:
+
+- each change, with the actions, routes, jobs and stored fields it reaches, found
+  as [`jadpo impact`](#jadpo-impact) finds them;
+- the compile errors, out-of-date records, schema changes and `Needs a person`
+  review that would follow.
+
+With `--to <version>` it plans that release, an older one included: going back
+says `back to`. Its screen and its `--json` are in [How packages are installed and
 linked](11-integrations.md#how-packages-are-installed-and-linked).
 
 ### `jadpo package outdated`
@@ -1885,13 +1925,14 @@ Lists every package the app installs, one line each: the release
 installed, the one `update` would take, the newest of a later major, and
 each advisory against the release installed ([Which packages have a newer
 release](18-records-and-manifest.md#which-packages-have-a-newer-release-jadpo-package-outdated)).
-It asks the registry and reads a git repository's `v<version>` tags by
-name, says `not checked` for a folder or a link, and reads nothing else: it
-compiles nothing, runs no package code and changes nothing, so it passes
-whatever it finds. A source it can't reach is said on its line. Whether the
-app reaches an advisory is `audit`'s, which the hint names; the plan for one
-package is `update <name> --plan`, and a package name given to `outdated`
-is `cli.package_arguments`.
+It compiles nothing, runs no package code and changes nothing, so it passes
+whatever it finds. It asks the registry, and reads a git repository's
+`v<version>` tags by name. It says `not checked` for a folder or a link, and a
+source it can't reach is said on its line.
+
+For whether the app reaches an advisory, run `audit`, which the hint names. For
+one package's plan, run `update <name> --plan`: a package name given to
+`outdated` is `cli.package_arguments`.
 
 ### `jadpo package show`
 
@@ -1901,13 +1942,12 @@ name, its name in code, or, for one from the registry, the registry name
 `jadpo package add` took (`@acme/postcodes`), which `add`'s hint names.
 `packages` is a synonym ([A package's surface](11-integrations.md#a-packages-surface)).
 
-The description is in bold. The package's facts follow: its version and
-source from its lock line, or "the app's own". Then come [what a release
-shows](11-integrations.md#what-a-release-shows), as `jadpo package check`
-prints it and left out while the app's own integration has errors, a list
-per section and a footer counting them. Given a declaration, it prints that in
-full with its file and line and its whole description. `--guide` prints
-the package's `GUIDE.md`.
+It shows the description, the package's facts, its version and source from its
+lock line (or "the app's own"), [what a release
+shows](11-integrations.md#what-a-release-shows), a list per section and a footer
+counting them. What a release shows is left out while the app's own integration
+has errors. Given a declaration, it prints that in full with its file and line and
+its whole description. `--guide` prints the package's `GUIDE.md`.
 
 ### `jadpo package link` and `unlink`
 
@@ -1981,18 +2021,18 @@ an API. `<Name>` is its name in code, in UpperCamelCase and without a version,
 since it starts at `v1`. The folder is made where the command runs and named as
 the registry writes the name: `AcmeCouriers` goes in `acme-couriers/`.
 
-It writes the package format, `recipes/`, a `sample/` app and `GUIDE.md`, with
-a small example of each kind of file to replace, and the `CHANGELOG.md` and
-`surface.jadpo_record` of its first release, so it passes `jadpo package check`
-as written and that command has nothing to change. A library starts with the
-`starter` library, a recipe and a test. A provider starts with the `account`
-resource, its two types listed in `reviewed:`, a recipe and hosts ending
-`.example`, and no recording, so its contract says nothing is confirmed until
-`jadpo package record` has called the API. A type you add goes in `reviewed:`
-once you have gone through it against the API's documentation.
-`.gitignore` and `.gitattributes` sit beside them, and git isn't run: making the
-repository is yours.
+It writes the package format, `recipes/`, a `sample/` app and `GUIDE.md`, with a
+small example of each kind of file to replace, and the `CHANGELOG.md` and
+`surface.jadpo_record` of its first release. So it passes `jadpo package check`
+as written. `.gitignore` and `.gitattributes` sit beside them. Git isn't run:
+making the repository is yours.
 
+- **A library** starts with the `starter` library, a recipe and a test.
+- **A provider** starts with the `account` resource, its two types listed in
+  `reviewed:`, a recipe and hosts ending `.example`. It has no recording, so its
+  contract says nothing is confirmed until `jadpo package record` has called the
+  API. Add a type of your own to `reviewed:` once you have gone through it against
+  the API's documentation.
 - `--publisher <handle>` writes the index's `publisher:`. Without it the command
   asks on a terminal, where enter leaves the key out, and leaves it out
   everywhere else, `--json` included.
@@ -2027,20 +2067,22 @@ answer as a recording, for tests ([Provenance and
 confirmation](11-integrations.md#provenance-and-confirmation)).
 
 `--input` gives the operation's input as JSON, written as a route's body
-is. It calls the sandbox once through the connection, never the live
-service and never with a stand-in credential (`recording.refused`). It
-checks the answer against the operation's output type and keeps it as
-`recordings/<resource>.<operation>.json`, in the app's own integration or
-a linked checkout, its plain values replaced by placeholders, and writes
-when it was made, `recorded <resource>.<operation> <instant>`, in
-`recordings/recorded.jadpo_record`, which the package's facts read as
-its last contract run. An operation with no `output:` gets its output
-type from the answer first, as the importer reads one, with its guesses
-listed to check
-([Recordings](11-integrations.md#recordings)). A refusal,
-no answer, or an answer that doesn't decode or yield a type keeps
-nothing (`recording.failed`). A missing or wrong
-`--input` is `cli.package_arguments`.
+is. A missing or wrong one is `cli.package_arguments`.
+
+1. It calls the sandbox once through the connection, never the live service and
+   never with a stand-in credential (`recording.refused`).
+2. It checks the answer against the operation's output type. An operation with no
+   `output:` gets its output type from the answer first, with its guesses listed
+   to check ([Recordings](11-integrations.md#recordings)).
+3. It keeps the answer as `recordings/<resource>.<operation>.json`, in the app's
+   own integration or a linked checkout, its plain values replaced by
+   placeholders.
+4. It writes when it was made, `recorded <resource>.<operation> <instant>`, in
+   `recordings/recorded.jadpo_record`, which the package's facts read as its last
+   contract run.
+
+A refusal, no answer, or an answer that doesn't decode or yield a type keeps
+nothing (`recording.failed`).
 
 ### `jadpo package conform`
 
@@ -2094,15 +2136,12 @@ and publishing a package](11-integrations.md#developing-and-publishing-a-package
 - The new version's section of `CHANGELOG.md` is written, and needs your
   reason for the release (`publish.changelog_missing`).
 - The version is worked out from the surface at the last `v<version>` tag,
-  and a breaking change is refused (`publish.breaking_change`). The
-  registry counts the releases it published, and a tag can name one it never
-  took, such as a release its verifier refused: `--previous <version>`
-  compares with that tagged release instead, and `--previous none` checks a
-  first release whatever the tags say, as `verify --previous` names the
-  release before. A version no tag the checkout grew from holds is
-  `cli.package_arguments`. `check` stays offline, so a package's CI gets the
-  same answer with or without a network, and the flag says what only the
-  registry knows.
+  and a breaking change is refused (`publish.breaking_change`).
+- `--previous <version>` compares with that tagged release instead, and
+  `--previous none` checks a first release whatever the tags say. You need it when
+  a tag names a release the registry never took, such as one its verifier refused:
+  `check` stays offline, so it can't know. A version no tag the checkout grew from
+  holds is `cli.package_arguments`.
 - A `recipes` row compiles each recipe in the one domain of the package's
   `sample/` app (`publish.sample_missing` without one).
 - A `publisher` row shows who `package.jadpo` names, and says `left out` when
@@ -2163,26 +2202,25 @@ A field an operation sends with no label fails the `compiles` row
 
 ### `jadpo package publish`
 
-Asks the registry to release the package in this repository from its tag,
-sending the repository, the tag and the publisher `package.jadpo` names, with
-no sign-in. Once the registry has checked it, the command ends with the
-release's page on jadpo.dev, where a releaser publishes it with a passkey
-([Releasing](11-integrations.md#releasing)). The
-tag has to be pushed and the checkout that commit, unchanged
-(`publish.not_at_tag`), and the repository reached over HTTPS
-(`publish.repository_refused`). It holds the package to the bar here first, then
-shows what the registry's verifier found; a refusal is `publish.failed`. A
-package whose index names no publisher stops at the bar, having asked nothing
-(`publish.publisher_missing`), and a release that isn't its publisher's to make
-is `publish.publisher_mismatch` ([Names and
-publishers](11-integrations.md#names-and-publishers)). So does a package whose licence is `Licence.proprietary`
-(`publish.licence_proprietary`). `--dry-run` runs the
-verifier and publishes nothing.
+Asks the registry to release the package in this repository from its tag. It
+sends the repository, the tag and the publisher `package.jadpo` names, with no
+sign-in. It holds the package to the bar here first, then shows what the
+registry's verifier found. `--dry-run` runs the verifier and publishes nothing.
+
+| Error | When |
+|---|---|
+| `publish.not_at_tag` | The tag isn't pushed, or the checkout isn't that commit, unchanged |
+| `publish.repository_refused` | The repository can't be reached over HTTPS |
+| `publish.publisher_missing` | The package's index names no publisher. Nothing is asked of the registry |
+| `publish.publisher_mismatch` | The release isn't its publisher's to make ([Names and publishers](11-integrations.md#names-and-publishers)) |
+| `publish.licence_proprietary` | The package's licence is `Licence.proprietary`. Nothing is asked of the registry |
+| `publish.failed` | The verifier refused it |
 
 A release that passes is pending: it ends `release pending: <package>
 <version>, a releaser confirms it with a passkey on jadpo.dev`. It is listed
-under "Ready to publish" on your account page there, and goes live once you
-publish it with your passkey ([Publish a
+under "Ready to publish" on your account page there, and goes live once a
+releaser publishes it with their passkey
+([Releasing](11-integrations.md#releasing); [Publish a
 package](../guides/23-publish-a-package.md)).
 
 ### `jadpo package preview`
@@ -2264,28 +2302,37 @@ removes a flag from the source
 ([Feature flags](16-built-in-services.md#feature-flags)). `flag` is a
 synonym, and it takes `--json`.
 
-- `jadpo flags`, or `list`, is a table of each flag: everyone's value,
-  how many users, or on a flag decided by tenant tenants, are named, its
-  shares, the day it last changed and its
-  state: `○ default` for a flag never changed, `● rolling out` while
-  callers get different values, `● true for everyone` once one value
-  holds, and `✓ ready to remove` when it has held for seven days. A
-  footer and, for the first flag ready to remove, its `remove` command
-  follow. It succeeds whatever it lists.
-- `set <flag> [<value>]` changes one part of the state and leaves the
-  rest: with no option, everyone's value; `--users <id>,…` the named
-  users', or `--tenants <id>,…` the named tenants' on a flag decided by
-  tenant; `--percent <n>` one share, of users or tenants, `0` removing
-  the shares; `--split <value>=<n>,…` a share for each value. A `Bool` flag's value is
-  `true` when an option is given without one. It shows what the flag
-  gave before and gives now, who made the change and that every server
-  has it within ten seconds.
-- `reset <flag>` gives everyone the `default:` again; with `--users` or
-  `--tenants` it stops naming those users or tenants.
-- `remove <flag> --keep <value>` rewrites the source as if the flag had
-  always held that value, lists every change file by file, and checks
-  the result, undoing it when it doesn't check
-  ([Flag rules: changing, listing, removing](16-built-in-services.md#flag-rules-changing-listing-removing)).
+**`jadpo flags`, or `list`,** is a table of each flag: everyone's value, how many
+users are named (tenants, on a flag decided by tenant), its shares, the day it
+last changed and its state. A footer and, for the first flag ready to remove, its
+`remove` command follow. It succeeds whatever it lists. The states are:
+
+| State | Means |
+|---|---|
+| `○ default` | Never changed |
+| `● rolling out` | Callers get different values |
+| `● true for everyone` | One value holds |
+| `✓ ready to remove` | One value has held for seven days |
+
+**`set <flag> [<value>]`** changes one part of the state and leaves the rest. A
+`Bool` flag's value is `true` when an option is given without one. It shows what
+the flag gave before and gives now, who made the change, and that every server has
+it within ten seconds.
+
+| Option | Changes |
+|---|---|
+| None | Everyone's value |
+| `--users <id>,…` | The named users', or with `--tenants <id>,…` the named tenants' on a flag decided by tenant |
+| `--percent <n>` | One share, of users or tenants. `0` removes the shares |
+| `--split <value>=<n>,…` | A share for each value |
+
+**`reset <flag>`** gives everyone the `default:` again. With `--users` or
+`--tenants` it stops naming those users or tenants.
+
+**`remove <flag> --keep <value>`** rewrites the source as if the flag had always
+held that value, lists every change file by file, and checks the result, undoing it
+when it doesn't check
+([Flag rules: changing, listing, removing](16-built-in-services.md#flag-rules-changing-listing-removing)).
 
 ```text
 $ jadpo flags set new_checkout --percent 10
@@ -2297,13 +2344,12 @@ $ jadpo flags set new_checkout --percent 10
 ```
 
 Each change writes a row of `jadpo_flag_changes` in the same statement,
-with the operator's name and the database role, as `jadpo deliveries`
-does. The database is `--url`'s, the connection's setting's, or a
-running `jadpo dev`'s; there is no `--env` flag. An unknown action,
-flag, value, user, tenant or share, and `--tenants` on a flag decided by
-user or `--users` on one decided by tenant, is `cli.flags_arguments`,
-with the nearest,
-and a database it can't read or a flag that changed meanwhile is
+with the operator's name and the database role. The database is `--url`'s, the
+connection's setting's, or a running `jadpo dev`'s; there is no `--env` flag.
+
+An unknown action, flag, value, user, tenant or share is `cli.flags_arguments`,
+with the nearest. So is `--tenants` on a flag decided by user, or `--users` on one
+decided by tenant. A database it can't read, or a flag that changed meanwhile, is
 `flags.unavailable`.
 
 ### `jadpo calls`
@@ -2332,33 +2378,36 @@ with the nearest ([Debugging](17-debugging-and-review.md)).
 Shows one request's timeline from what `jadpo dev` keeps on your machine
 ([The request timeline in
 `jadpo dev`](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)):
-the route and the caller, each action, query and write with its time, rows
-and SQL, each provider call with what was sent and answered, each step's
-state, the failure and where it was raised, and the outcome, with the
-events emitted and the subscribers they ran. It takes any start of a
-request's id or of its trace's id, or the id of a failed test's trace
-`jadpo test --keep-failed` kept (`t-7f3a9c1e`). It gives the path the
-request took and its key ([Path IDs](16-built-in-services.md#path-ids)),
-which `jadpo path dev` draws. Statements and values are
-cut to fit; `--full` gives them whole, and `--json` gives the timeline's
-document. An id nothing kept, or the start of several requests' ids, is
-[`cli.trace_arguments`](../errors/cli.trace_arguments.md).
+
+- the route and the caller;
+- each action, query and write, with its time, rows and SQL;
+- each provider call, with what was sent and answered, and each step's state;
+- the failure and where it was raised;
+- the outcome, with the events emitted and the subscribers they ran;
+- the path the request took and its key
+  ([Path IDs](16-built-in-services.md#path-ids)), which `jadpo path dev` draws.
+
+It takes any start of a request's id or of its trace's id, or the id of a failed
+test's trace `jadpo test --keep-failed` kept (`t-7f3a9c1e`). An id nothing kept, or
+the start of several requests' ids, is
+[`cli.trace_arguments`](../errors/cli.trace_arguments.md). Statements and values are
+cut to fit; `--full` gives them whole, and `--json` gives the timeline's document.
 
 ### `jadpo path`
 
 Draws the way one request went from its path alone
-([Path IDs](16-built-in-services.md#path-ids)). `jadpo path <build>
-<path>` takes the two a request carries: `jadpo.build` and `jadpo.path`
-on its root span, `build` and `path` on its failure's and fault's events.
-`dev` is the build `jadpo dev` runs. It checks the project, finds the
-build among those this source makes, and reads the path against that
-build's manifest as [the manifest protocol](16-built-in-services.md#the-manifest-protocol)
-gives it to a monitoring product, so it draws what the product reads:
-the route, each action and function entered, each choice with the line
-it took, each loop's ways, the queries and writes on the way, and where
-each frame returned or stopped, each with its line of source. `--json`
-gives the same as a tree. A build this source doesn't make, or a number
-that isn't one of its paths, is
+([Path IDs](16-built-in-services.md#path-ids)). `jadpo path <build> <path>` takes
+the two a request carries: `jadpo.build` and `jadpo.path` on its root span, `build`
+and `path` on its failure's and fault's events. `dev` is the build `jadpo dev` runs.
+
+It draws the route, each action and function entered, each choice with the line it
+took, each loop's ways, the queries and writes on the way, and where each frame
+returned or stopped, each with its line of source. It reads the path against the
+build's manifest, as a monitoring product does
+([the manifest protocol](16-built-in-services.md#the-manifest-protocol)). `--json`
+gives the same as a tree.
+
+A build this source doesn't make, or a number that isn't one of its paths, is
 [`cli.path_arguments`](../errors/cli.path_arguments.md).
 
 ### `jadpo replay`
@@ -2366,23 +2415,25 @@ that isn't one of its paths, is
 Runs on your machine a failing request a deployment recorded, and says
 whether it gets the same results: the same status, code and path
 ([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request)).
-A deployment that sets `JADPO_RECORD_FAILING_REQUESTS=true` logs each
-failing request as a `request.recorded` event. `jadpo replay <file>`
-reads that event from a file of the deployment's log, and `jadpo replay
--` from standard input; `--request <id>` names one of several by any
-start of its request id. It runs the request as the route test `jadpo
-test new --from` would write, which it never saves: the records it read
-made in a throwaway database of the test run's, its provider calls
-answered by fakes, its clock and random bytes as recorded, and its
-personal data given generated values. Nothing reaches production or a
-provider, and nothing is written in the project. When the tests need a
-database and none can be had, it is
-[`test.database_unavailable`](../errors/test.database_unavailable.md), as
-for `jadpo test`. Results that differ are
-[`replay.differed`](../errors/replay.differed.md); a log that can't be
-read, holds no recording or doesn't hold the one named is
-[`cli.replay_arguments`](../errors/cli.replay_arguments.md). `--json`
-gives the `recorded` and `replayed` results, whether they are the `same`,
+Nothing reaches production or a provider, and nothing is written in the project.
+
+A deployment that sets `JADPO_RECORD_FAILING_REQUESTS=true` logs each failing
+request as a `request.recorded` event. `jadpo replay <file>` reads that event from a
+file of the deployment's log, and `jadpo replay -` from standard input. `--request
+<id>` names one of several by any start of its request id.
+
+It runs the request as the route test `jadpo test new --from` would write. The
+records it read are made in a throwaway database, its provider calls are answered by
+fakes, its clock and random bytes are as recorded, and its personal data is given
+generated values.
+
+| Error | When |
+|---|---|
+| [`replay.differed`](../errors/replay.differed.md) | The results differ |
+| [`cli.replay_arguments`](../errors/cli.replay_arguments.md) | The log can't be read, holds no recording or doesn't hold the one named |
+| [`test.database_unavailable`](../errors/test.database_unavailable.md) | The request needs a database and none can be had |
+
+`--json` gives the `recorded` and `replayed` results, whether they are the `same`,
 what `differs`, and what the replay gave the request.
 
 ### `jadpo traces`, `jadpo metrics` and `jadpo logs`
@@ -2423,11 +2474,12 @@ credential as the deployed app does, from the environment and then
 ```
 
 A product keeps the first manifest it is sent for a build, so sending
-one again is safe and says `already held`. An app with no `telemetry:`
-section, an endpoint no variable gives, a product that can't be reached
-or one that refuses a manifest is `manifest.send_failed`. It exits 1 so
-the deploy stops there. The endpoint is named by its origin, and the
-credential never. A deployable the app doesn't declare is
+one again is safe and says `already held`. The endpoint is named by its origin, and
+the credential never.
+
+These are `manifest.send_failed`, which exits 1 so the deploy stops there: an app
+with no `telemetry:` section, an endpoint no variable gives, a product that can't be
+reached, or one that refuses a manifest. A deployable the app doesn't declare is
 `cli.manifest_arguments`.
 
 `jadpo manifest protocol <endpoint>` is the protocol's conformance test,
@@ -2575,13 +2627,18 @@ an operator knows what will stop as `diverged`
 ([Deploys](12-jobs-and-events.md#deploys)). It takes `--json`.
 
 `--build` takes the new build's id, `b_` and twelve hex digits, as its
-stamp carries it ([The build stamp](#the-build-stamp)) and the manifest
-lists it for each deployable. It must be the id of a build the checkout
-makes; `cli.runs_arguments` names the ones it does otherwise. It shows a table of each record whose build differs and
-whose action's step shape the build changes, so the record stops as
-diverged, or no longer keeps, so its steps are sent again. It also lists
-each running batch run whose call the build changes, which fails. A footer
-and one hint follow. `--url` and `--store` work as for `jadpo deliveries`
+stamp carries it ([The build stamp](#the-build-stamp)) and the manifest lists it for
+each deployable. It must be the id of a build the checkout makes; otherwise
+`cli.runs_arguments` names the ones it does.
+
+It lists:
+
+- each record that will stop as diverged, because the build changes its action's
+  steps;
+- each record whose steps the build no longer keeps, so they are sent again;
+- each running batch run whose call the build changes, which fails.
+
+A footer and one hint follow. `--url` and `--store` work as for `jadpo deliveries`
 (`runs.unavailable`).
 
 ### `jadpo search reindex`
@@ -2591,13 +2648,12 @@ entity's records ([An engine instead of PostgreSQL](16-built-in-services.md#an-e
 after the index was emptied, on a new index, or when it fell out of step.
 It takes `--json`.
 
-- It sends each record's document, a page at a time in `id` order,
-  through the connection the entity's `search:` names, as the app keeps
-  it after each commit: the searched fields and the tenancy reference,
-  never another field. Once the engine has answered it reads the record
-  again, and sends one that changed meanwhile again, or takes out one that
-  went, an erasure among them. A record erased before is gone, so it is
-  never sent.
+- **What it sends** is each record's document, a page at a time in `id` order,
+  through the connection the entity's `search:` names: the searched fields and the
+  tenancy reference, never another field.
+- **Records that change meanwhile** are read and sent again, and one that went, an
+  erasure among them, is taken out. A record erased before is gone, so it is never
+  sent.
 - The engine's address and credential are the connection's settings, read
   as `jadpo dev` reads them, the environment over `.env.local`; the
   database is `--url`'s, the store's connection's setting's, or a running
@@ -2612,14 +2668,14 @@ $ jadpo search reindex Product
 ✓ Rebuilt the index of `Product`  1,204 records sent to `products_index`
 ```
 
-A record that went while its document was out, or before it was sent,
-is counted after the records sent, as gone since and taken out. An entity the project doesn't declare,
-or doesn't search in an engine, is `cli.search_arguments`, with the
-nearest. A setting the connection reads that nothing gives, a database
-it can't reach or read, and an engine that refuses or can't be reached
-are `search.reindex_failed`: it stops at the first refusal, saying how
-many records were sent, and since sending a record again changes nothing,
-it can be run again from the start.
+Records that went while it ran are counted after the records sent, as gone since
+and taken out. An entity the project doesn't declare, or doesn't search in an
+engine, is `cli.search_arguments`, with the nearest.
+
+It is `search.reindex_failed` when a setting the connection reads has no value, a
+database can't be reached or read, or an engine refuses or can't be reached. It
+stops at the first refusal, saying how many records were sent. Sending a record
+again changes nothing, so you can run it again from the start.
 
 ## Commands for services run beside the app
 <!-- topic: commands-for-services-run-beside-the-app -->
@@ -2702,16 +2758,16 @@ its devices, read its command log, and show the Thread network
 
 ### `jadpo matter`
 
-`fabric new` and `fabric rotate` work on your machine alone, with no
-network. Every other action asks the running app, never the devices
-themselves, as `jadpo services` does: the project's running `jadpo dev`,
-or with `--deployable <name>` that native deployable running on this
-machine, through the socket it listens on in the folder
-`JADPO_MATTER_SOCKETS` names, else `jadpo-matter` in the system's
-temporary folder. The folder must belong to the user who runs the app and
-the command, with no one else able to change it: otherwise the app doesn't
-listen there and the command sends nothing, since whoever answered could
-take a pairing code. Each action takes `--json`.
+Most actions ask the running app, never the devices themselves: the project's
+running `jadpo dev`, or with `--deployable <name>` that native deployable running on
+this machine. `fabric new` and `fabric rotate` work on your machine alone, with no
+network. Each action takes `--json`.
+
+The app listens on a socket in the folder `JADPO_MATTER_SOCKETS` names, else
+`jadpo-matter` in the system's temporary folder. The folder must belong to the user
+who runs the app and the command, with no one else able to change it, since whoever
+answered could take a pairing code. Otherwise the app doesn't listen there and the
+command sends nothing.
 
 - `fabric new <setting> --root-key <file>` makes a fabric's keys and
   writes the setting to `.env.local`, or with `--stdout` to its output
@@ -2801,18 +2857,21 @@ $ jadpo matter log --device 4c1e77a0
 ✓ 3 commands  Desk lamp · since 24 h ago
 ```
 
-With `--json`, `share` gives the `code`, `qr_code`, `window_minutes` and
-whether it `replaced` an earlier code, `devices` lists each device's record
-as `Matter.Device` gives it in JSON, with `reachable`, `last_report_at` and
-`disowned`, whether it says it no longer holds the fabric, and `log` each
-entry's `id`, `sent_at`, `principal`, `action`, `request_id`, `device_id`,
-`endpoint`, `cluster`, `command`, `fields` and `outcome`, with `more` when
-there are older ones. An action or
-option it doesn't take is `cli.matter_arguments`; a running app that can't
-be reached, has no Matter connection, is answering as many requests as it
-takes at once, or can't do what was asked is
-`matter.unavailable`; removing a device that can't be reached without
-`--forget` is `matter.remove_unreachable`.
+With `--json`:
+
+| Action | Gives |
+|---|---|
+| `share` | The `code`, `qr_code`, `window_minutes` and whether it `replaced` an earlier code |
+| `devices` | Each device's record as `Matter.Device` gives it in JSON, with `reachable`, `last_report_at` and `disowned`, whether it says it no longer holds the fabric |
+| `log` | Each entry's `id`, `sent_at`, `principal`, `action`, `request_id`, `device_id`, `endpoint`, `cluster`, `command`, `fields` and `outcome`, with `more` when there are older ones |
+
+Its errors:
+
+| Error | When |
+|---|---|
+| `cli.matter_arguments` | An action or option it doesn't take |
+| `matter.unavailable` | A running app that can't be reached, has no Matter connection, is answering as many requests as it takes at once, or can't do what was asked |
+| `matter.remove_unreachable` | Removing a device that can't be reached without `--forget` |
 
 ### `jadpo thread`
 
@@ -2859,35 +2918,40 @@ $ jadpo thread
 ✓ thread up  leader · 2 devices
 ```
 
-`route  by another border router` says that one gives the Thread network
-its range, and that Jadpo leaves the route to it. When Jadpo should
-announce and can't, the `role` is the plain one, `reason` and `next` say
-why, and the footer is `▲ border router waiting`.
+What each line can say:
 
-`published  1 device on eth0 · 1 by another machine` says that something
-else on your network answers for one of them, as a hub does once the device
-registers there. A device shared with other apps counts once for each. When
-Jadpo can publish none, `reason` and `next` say why, and the footer is `▲
-devices not published`
-([Which devices it publishes](11-integrations.md#which-devices-it-publishes)).
+- **`route  by another border router`**: that one gives the Thread network its range,
+  and Jadpo leaves the route to it.
+- **`published  1 device on eth0 · 1 by another machine`**: something else on your
+  network answers for one of them, as a hub does once the device registers there. A
+  device shared with other apps counts once for each
+  ([Which devices it publishes](11-integrations.md#which-devices-it-publishes)).
+- **`passed`** counts the packets since the app started, and **`refused`** those that
+  weren't passed on, by why. [What passes between the
+  networks](11-integrations.md#what-passes-between-the-networks) says what they tell
+  you about a device that is found and doesn't answer.
+- **`nat64`** is where Thread devices reach the machines on your network that have no
+  IPv6. It says `by another border router` where one does that.
 
-`passed` counts the packets since the app started, and `refused` those that
-weren't passed on, by why. `nat64` is where Thread devices reach the machines
-on your network that have no IPv6, and says `by another border router` where
-one does that. What they say of a device that is found and doesn't answer is
-in [What passes between the
-networks](11-integrations.md#what-passes-between-the-networks). When nothing
-can pass, `reason` and `next` say why, and the footer is `▲ nothing passed
-on`. When some of the machines there can't be reached, it is `▲ not every
-machine reached`.
+When something doesn't work, `reason` and `next` say why, and the footer is one of:
 
-It never opens the radio itself, so it takes nothing from the app that has
-it. A radio that isn't in use has the reason and what to do, and the
-footer says how it stands: `radio refused` for a device the app can't use,
-`radio lost` for one that was in use and is looked for, and `radio stopped`
-for one it has given up until the app is started again. While the app is
-still finding out, it says `radio opening`, then `thread joining`. Each of
-these exits 0, since the app runs on:
+| Footer | Means |
+|---|---|
+| `▲ border router waiting` | Jadpo should announce the route and can't. Its `role` is the plain one |
+| `▲ devices not published` | Jadpo can publish none |
+| `▲ nothing passed on` | Nothing can pass between the two networks |
+| `▲ not every machine reached` | Some of the machines on your network can't be reached |
+
+It never opens the radio itself, so it takes nothing from the app that has it. When
+the radio isn't in use, `reason` and `next` say why and what to do, and the footer
+says how it stands. Each exits 0, since the app runs on:
+
+| Footer | Means |
+|---|---|
+| `radio opening`, then `thread joining` | The app is still finding out |
+| `radio refused` | The app can't use this device |
+| `radio lost` | It was in use, and the app is looking for it |
+| `radio stopped` | The app has given it up until it is started again |
 
 ```text
 $ jadpo thread
@@ -2911,22 +2975,23 @@ $ jadpo thread
 ✓ 1 border router  home has no radio · 3 devices
 ```
 
-`--json` gives the same as data: the `connection`; the `radio`, or `null`,
-with its `device`, `state`, `firmware`, `network`, `role`, `reason` and
-`next`, and its `border_router`, `null` where Jadpo is to be none, with its
-`state` (`idle`, `looking`, `announcing`, `another` or `waiting`),
-`interface`, `route`, `range`, `reason` and `next`, and `published`, with
-the `devices` published, those `elsewhere`, `reason` and `next`, and
-`passing`, with whether it is `open`, the packets `to_devices` and
-`from_devices`, those `refused` by why (`elsewhere`, `not_matter`, `here`,
-`too_many`, `broken`), the `nat64` range and its `sessions` or
-`nat64_elsewhere`, `reason` and `next`; the `devices` counted; and the
-`border_routers` found, or why the search failed, `search_failed`.
-Neither shows a key, the dataset or which devices they are, which `jadpo
-matter devices` does. With no app running, and on a server that waits as a
-standby, it is `matter.unavailable`.
+`--json` gives the same as data:
 
-`dataset fetch <setting>` finds a
+| Key | Holds |
+|---|---|
+| `connection` | The Matter connection |
+| `radio` | `null`, or its `device`, `state`, `firmware`, `network`, `role`, `reason` and `next`, and the three below |
+| `border_router`, in `radio` | `null` where Jadpo is to be none, or its `state` (`idle`, `looking`, `announcing`, `another` or `waiting`), `interface`, `route`, `range`, `reason` and `next` |
+| `published`, in `radio` | The `devices` published, those `elsewhere`, `reason` and `next` |
+| `passing`, in `radio` | Whether it is `open`, the packets `to_devices` and `from_devices`, those `refused` by why (`elsewhere`, `not_matter`, `here`, `too_many`, `broken`), the `nat64` range and its `sessions` or `nat64_elsewhere`, `reason` and `next` |
+| `devices` | How many there are |
+| `border_routers` | Those found, or why the search failed, `search_failed` |
+
+Neither the screen nor `--json` shows a key, the dataset or which devices they are;
+`jadpo matter devices` shows the devices. With no app running, and on a server that
+waits as a standby, it is `matter.unavailable`.
+
+**Joining a network you already have.** `dataset fetch <setting>` finds a
 border router on the network, or the one `--border-router <name>` names,
 asks for the one-time code its own app shows at a hidden prompt, reads
 the network's dataset and writes the setting to `.env.local`, or with
@@ -2946,22 +3011,28 @@ jadpo thread dataset fetch · home_thread_dataset
 ```
 
 `dataset fetch` asks no running app: it needs only the project and the network the
-border router is on. A border router can be found only while its app shows
-a code, so with none it stops before it asks
-(`thread.border_router_unavailable`), as it does when several take a code
-and `--border-router` names none. The code is typed at a terminal, never
-given as an argument or piped in (`cli.thread_arguments`). Nine digits are
-checked by their last before they are sent, and a code is sent once: one
-the border router refuses is `thread.code_refused`, and anything else that
-goes wrong once it was found is `thread.fetch_failed`. Nothing is written
-unless the whole dataset was read and passes the checks a pasted one does.
-A setting that has a value is refused before the code is asked for
-(`cli.config_generate_refused`), and `--stdout` writes only into a pipe.
-Neither the code nor anything of the dataset is shown, and `--json` gives
-the setting, its variable, the file and the border router's name.
+border router is on.
+
+- **The code.** A border router can be found only while its app shows a code. You type
+  the code at a terminal, never as an argument or piped in (`cli.thread_arguments`).
+  Nine digits are checked by their last before they are sent, and a code is sent once.
+- **What it writes.** Nothing, unless the whole dataset was read and passes the checks
+  a pasted one does. `--stdout` writes only into a pipe. Neither the code nor anything
+  of the dataset is shown, and `--json` gives the setting, its variable, the file and
+  the border router's name.
+
+| Error | When |
+|---|---|
+| `thread.border_router_unavailable` | No border router is showing a code, or several are and `--border-router` names none. It stops before it asks |
+| `cli.config_generate_refused` | The setting already has a value. It is refused before the code is asked for |
+| `thread.code_refused` | The border router refuses the code |
+| `thread.fetch_failed` | Anything else went wrong once it was found |
 
 ## Commands for debugging, editors and help
 <!-- topic: commands-for-debugging-editors-and-help -->
+
+These commands say why something happened, connect your editor to Jadpo, and print
+the docs offline.
 
 | Command | Does |
 |---|---|
@@ -2977,75 +3048,72 @@ the setting, its variable, the file and the border router's name.
 | `jadpo version` | Prints the version |
 | `jadpo toolchain` | Lists, removes and pins the Jadpo releases kept for projects |
 
-`jadpo why` explains one decision and ends with the `.jadpo` place that
-made it, and takes `--json`. It takes a request's id (`req_…`), with
-`--query <name>` for where one query's read came from, or `--log <file>`
-(`-` for standard input) to read the request from a production log, as
-`jadpo incident` does; an event's (`evt_…`); a delivery's; a record and a
-caller (`<Entity> <id> --as <user>`); or a schedule's name
-([`jadpo why`](17-debugging-and-review.md#jadpo-why-why-the-language-decided-something);
-[Watching schedules](12-jobs-and-events.md#watching-schedules)). An id
-nothing kept, or a name nothing declares, is `cli.why_arguments`, naming
-the nearest.
+**`jadpo why`** explains one decision and ends with the `.jadpo` place that
+made it
+([`jadpo why`](17-debugging-and-review.md#jadpo-why-why-the-language-decided-something)).
+It takes `--json`, and one of:
 
-`jadpo lsp` is what your editor runs ([Editor support](#editor-support)).
+- a request's id (`req_…`), with `--query <name>` for where one query's read came
+  from, or `--log <file>` (`-` for standard input) to read the request from a
+  production log;
+- an event's id (`evt_…`), or a delivery's;
+- a record and a caller, `<Entity> <id> --as <user>`;
+- a schedule's name ([Watching schedules](12-jobs-and-events.md#watching-schedules)).
 
-`jadpo toolchain` lists the releases kept for projects, `remove
-<version>` deletes one, and `pin` and `unpin` write the release a project
-runs with into `jadpo.lock`. Each takes `--json`
-([Which jadpo runs](#which-jadpo-runs)).
+An id nothing kept, or a name nothing declares, is `cli.why_arguments`, naming the
+nearest.
 
-`jadpo help [command]` explains one command, every command takes `--help`
-with examples, and `jadpo help --json` gives the rule catalogue, every
-standard type's contract under `types` and every standard-library
-operation under `operations`, which the docs' type reference is built
-from, and the schemas of the manifest and of `jadpo test --json`.
+**`jadpo lsp`** is what your editor runs ([Editor support](#editor-support)).
 
-`jadpo help <Type>` prints a standard type's page offline, the same page as
-on the site: what it is, when to use it and what to use instead, its shape, an
-example, what is good to know, its JSON and its details (`jadpo help PersonName`).
-With `--json` it gives the type's fields, which are required, and the page. Any
-spelling finds it, so `personname` and `person_name` do too. `jadpo help types`
-lists every standard type from A to Z.
+**`jadpo toolchain`** lists the releases kept for projects, `remove <version>` deletes
+one, and `pin` and `unpin` write the release a project runs with into `jadpo.lock`.
+Each takes `--json` ([Which jadpo runs](#which-jadpo-runs)).
 
-`jadpo help topic <id>` prints one topic of the language pages offline,
-the same topic as on the site: its prose, its tables a row to a line, and
-each example that isn't hidden, under the file it is in. The ID is the
-one `jadpo explain` names, or one the topic had before it was renamed.
-`jadpo help <id>` does the same when no command has that name; `topic`
-reads one that shares a command's name, such as `schedules`. With
-`--json` it gives the topic's `id`, `area`, `title` and Markdown. An ID
-no topic has is `cli.help_arguments`, naming the nearest.
+**`jadpo help`** prints these offline, the same as on the site:
 
-`jadpo help <rule>`, with the id an error's `rule:` line gives
-(`jadpo help import.unused`), prints the rule's page offline, the page its
-`help:` link opens: the rule, its area, whether it is declinable and who
-decides, then the page's prose and each example in order, under the file
-it is in, and what `jadpo check` printed for it. The supporting files the
-site hides are left out. `--json` gives the rule's facts and the page's
-Markdown. A word with a `.` that is no rule is `cli.unknown_command`,
-naming the nearest rule.
+| Command | Prints |
+|---|---|
+| `jadpo help [command]` | One command, with examples, as `--help` does |
+| `jadpo help <Type>` | A standard type's page: what it is, when to use it and what to use instead, its shape, an example, its JSON and its details. Any spelling finds it: `PersonName`, `personname` or `person_name` |
+| `jadpo help types` | Every standard type from A to Z |
+| `jadpo help topic <id>` | One topic of the language pages: its prose, its tables a row to a line, and each example that isn't hidden, under the file it is in |
+| `jadpo help <rule>` | The page an error's `help:` link opens, by the id on its `rule:` line (`jadpo help import.unused`): the rule, its area, whether it is declinable and who decides, then the page, with what `jadpo check` printed for each example |
 
-`jadpo incident [file | -]` explains a runtime event from a file, from
-standard input (`pbpaste | jadpo incident -`, or a log stream piped in),
-or, with no argument in a terminal, from text pasted at a prompt. It finds
-the Jadpo events inside the surrounding log text, groups them by request,
-and names each one's line in the build that ran, rebuilt with the release
-that made it, and where that code is now, and draws its path against that
-build as `jadpo path` does
+- **A topic's ID** is the one `jadpo explain` names, or one the topic had before it was
+  renamed. `jadpo help <id>` works too when no command has that name; `topic` reads one
+  that shares a command's name, such as `schedules`.
+- **`--json`** gives the type's fields, which are required, and the page; the topic's
+  `id`, `area`, `title` and Markdown; or the rule's facts and the page's Markdown.
+- **`jadpo help --json`** gives the rule catalogue, every standard type's contract under
+  `types`, every standard-library operation under `operations`, and the schemas of the
+  manifest and of `jadpo test --json`.
+- **An unknown one** is named with the nearest: `cli.help_arguments` for a topic, and
+  `cli.unknown_command` for a word with a `.` that is no rule.
+
+**`jadpo incident [file | -]`** explains a runtime event from a deployment's log
 ([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)).
-`--full` lists every place and request.
+Give it a file, standard input (`pbpaste | jadpo incident -`, or a log stream piped
+in), or, with no argument in a terminal, text pasted at a prompt.
 
-`jadpo watch <kind> <name>` waits for one part of the code to run in
+It finds the Jadpo events inside the surrounding log text and groups them by request.
+It names each one's line in the build that ran, rebuilt with the release that made it,
+and where that code is now, and draws its path as `jadpo path` does. `--full` lists
+every place and request.
+
+**`jadpo watch <kind> <name>`** waits for one part of the code to run in
 `jadpo dev` and shows each run: its inputs, its output or failure, what
 ran inside it, each step's state, the events it emitted and its request
 id, with values in full
 ([Watching code run](17-debugging-and-review.md#watching-code-run-jadpo-watch)).
-`--failed` and `--faulted` keep the runs that failed or faulted;
-`--once`, `--count <n>` and `--timeout <duration>` end it; `--full`
-shows each value whole and what ran inside with its values and SQL; and
-`--json` writes each match as one document on a line. A kind or a name
-the project doesn't have is
+
+| Option | Does |
+|---|---|
+| `--failed`, `--faulted` | Keeps the runs that failed or faulted |
+| `--once`, `--count <n>`, `--timeout <duration>` | Ends it |
+| `--full` | Shows each value whole, and what ran inside with its values and SQL |
+| `--json` | Writes each match as one document on a line |
+
+A kind or a name the project doesn't have is
 [`cli.watch_arguments`](../errors/cli.watch_arguments.md), naming the
 nearest, and a timeout before enough runs is
 [`cli.watch_timed_out`](../errors/cli.watch_timed_out.md).
@@ -3063,8 +3131,7 @@ code always looks the same, and a diff only ever shows real changes
 editor formats on save, and `jadpo fmt --check` fails when a file differs
 from what the formatter would write.
 
-Here is what it writes for two types, however they were typed. `Object`,
-`Bool` and `Int` are built in, and `Flags` and `Count` are declared here:
+Here is what it writes for two types, however you typed them:
 
 ```jadpo check project=formatter-first
 type Flags = Object {
@@ -3104,14 +3171,11 @@ order](10-configuration-and-time.md#fields-in-name-order)).
 
 ### Imports
 
-Inside a project, `jadpo fmt` fixes each file's `use` lines before it lays
-the file out ([Imports](01-project-layout-and-modules.md#imports)). It
-adds a missing import, removes an unused one, and moves a name imported
-from the wrong folder, by applying the edits that `jadpo check`'s import
-problems carry. Then it sorts the lines. That needs the project's names
-resolved, so it waits until every file parses. `jadpo fmt --check` fails
-on a file whose imports it would change, as it does on one it would lay
-out differently.
+Inside a project, `jadpo fmt` fixes each file's `use` lines before it lays the file
+out ([Imports](01-project-layout-and-modules.md#imports)). It adds a missing import,
+removes an unused one, moves a name imported from the wrong folder, and sorts the
+lines. It needs to know every name in the project, so it waits until every file parses.
+`jadpo fmt --check` fails on a file whose imports it would change.
 
 ### The order of declarations
 
@@ -3154,10 +3218,9 @@ that runs a command is the one the project names, whatever you have
 installed. You don't do anything for that.
 
 The `jadpo` you install (Homebrew, the npm package `@jadpo/jadpo`, or the
-shell or PowerShell installer) is a whole `jadpo` that can also start
-another release, as the `go` command does. Before a command runs, it
-finds the project: the folder you run it from, walked up to `app.jadpo`,
-or else the first argument that names a file or folder in a project. It
+shell or PowerShell installer) can also start another release, as the `go` command
+does. Before a command runs, it finds the project: the folder you run it from, walked up
+to `app.jadpo`, or else the first argument that names a file or folder in a project. It
 reads the line from `application { jadpo: "X.Y" }`
 ([The root](01-project-layout-and-modules.md#the-root)).
 
@@ -3188,17 +3251,16 @@ else `~/.cache`, else `%LOCALAPPDATA%` on Windows. Nothing is written
 anywhere else, and two commands that need the same release at once fetch
 it once.
 
-Nothing in a download runs until it passes two checks. Its SHA-256 has to
-be the one the release publishes beside it. Its GitHub artifact
-attestation has to verify too: that is a signed record, kept by GitHub
-and Sigstore's public log, saying this repository's `release.yml` built
-that archive at the release's tag. `jadpo` checks it with Sigstore's own
-verifier against the trusted root it carries. A download that fails
-either check is refused, and nothing is kept.
+Nothing in a download runs until it passes two checks. A download that fails
+either is refused, and nothing is kept.
 
-`jadpo incident` fetches a release the same way, into the same cache,
-when a production event's build was made by a release other than the
-one running, so it can rebuild that build
+- **Its SHA-256** has to be the one the release publishes beside it.
+- **Its GitHub artifact attestation** has to verify. That is a signed record, kept by
+  GitHub and Sigstore's public log, saying this repository's `release.yml` built that
+  archive at the release's tag.
+
+`jadpo incident` fetches a release the same way when a production event's build was made
+by another release, so it can rebuild that build
 ([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)).
 It fetches at most three a run, however many the log text names.
 
@@ -3260,12 +3322,11 @@ project needs a later release than this one, and
 
 ### What a release must keep, for older launchers
 
-Every `jadpo` ever installed goes on running the releases later projects
-name, so it fetches them by what it was built knowing. These are a
-contract with every installed `jadpo`, and changing any of them is a
-breaking change to all of them. A test pins each
-(`crates/jadpo-cli/src/launcher.rs`, `contract`), so a change fails the
-gate pointing here.
+You need this only if you change how Jadpo is released. Every `jadpo` ever installed goes
+on fetching the releases later projects name, by what it was built knowing. So these are a
+contract with every installed `jadpo`, and changing any of them breaks all of them. A test
+pins each (`crates/jadpo-cli/src/launcher.rs`, `contract`), so a change fails the gate
+pointing here.
 
 - **The line.** `application { jadpo: "X.Y" }` in `app.jadpo`, the
   `jadpo:` member of the `application` singleton with its value a string
@@ -3295,11 +3356,10 @@ gate pointing here.
   `https://api.github.com/repos/jadpo-dev/jadpo/releases?per_page=100`,
   pages of 100 up to ten, reading each release's `tag_name`, `draft` and
   `prerelease`; and `/attestations/sha256:<digest>` for the attestation,
-  its `attestations[].bundle`. GitHub allows 60 such requests an hour from
-  one address. A fetch takes two or three, and a kept release none, so the
-  limit is met only on a shared address such as CI's. When it is met, the
-  error says GitHub's API refused it for that limit and to run the command
-  again in an hour; nothing is fetched or kept.
+  its `attestations[].bundle`.
+- **GitHub's limit** is 60 such requests an hour from one address. A fetch takes two or
+  three, and a kept release none, so it is met only on a shared address such as CI's. The
+  error then says so, and to run the command again in an hour; nothing is fetched or kept.
 - **The handshake.** A release a `jadpo` starts gets
   `JADPO_TOOLCHAIN_LAUNCHED` set to its own version and runs the command
   itself when that is its version, so it never hands the command on
@@ -3309,14 +3369,11 @@ gate pointing here.
 - **The cache.** `jadpo/releases/<X.Y.Z>/jadpo` in the user's cache
   folder, written whole by a rename under `.<X.Y.Z>.lock`; a folder there
   is a release that was checked.
-- **The trusted root.** Each `jadpo` checks attestations against the
-  Sigstore trusted root it was built with, without refreshing it. After
-  Sigstore rotates a key that signs GitHub's attestations, older launchers
-  refuse releases signed with the new key: the error says Jadpo X couldn't
-  be fetched to run it because its archive's attestation doesn't verify,
-  and to run again, then to install the newest `jadpo`, whose trusted
-  root may be newer, if it fails the same way. Installing a `jadpo` built
-  after the rotation is the fix, and its release notes say so.
+- **The trusted root.** Each `jadpo` checks attestations against the Sigstore trusted root
+  it was built with, without refreshing it. After Sigstore rotates a key that signs
+  GitHub's attestations, older launchers refuse releases signed with the new key. The error
+  says the attestation doesn't verify, and to run again, then to install the newest
+  `jadpo`. Installing one built after the rotation is the fix, and its release notes say so.
 
 ## Editor support
 <!-- topic: editor-support -->
@@ -3339,8 +3396,7 @@ their errors, outline, folding and file links from `jadpo lsp`
 The `jadpo.server.path` setting names the binary: `jadpo` on your `PATH`
 by default, where the installers put it. A language status item names the
 `jadpo` running and its version. When none is found, or it didn't start,
-the item says so with the one step to take, and a notification says so
-once. Nothing is shown when all is well.
+the item and a notification say so, with the one step to take.
 
 "Jadpo: Open Generated File" lists the readable files `jadpo check` wrote
 in `build/`, grouped by folder, leaving out `build/rust/` and
@@ -3389,24 +3445,19 @@ A private name of the same spelling in another domain is never counted.
 
 ### Rename
 
-Rename in the editor runs [`jadpo rename`](#jadpo-rename)'s code, so it
-makes the edits the command makes: every place the name is written, the
-fields copied from a field, the declaration's file and the test beside
-it moved to the new name's, the records written again, and the identity
-registry's line, so an entity field renamed in the editor keeps its
-column and its rows ([Stable
-identity](18-records-and-manifest.md#stable-identity)). It works from
-the declaration or any place its name is written, and the new name is
-the name's own part (`importance` for `Todo.priority`).
+Rename in the editor makes the edits [`jadpo rename`](#jadpo-rename) makes, so an entity
+field renamed in the editor keeps its column and its rows
+([Stable identity](18-records-and-manifest.md#stable-identity)). It works from the
+declaration or any place its name is written, and the new name is the name's own part
+(`importance` for `Todo.priority`).
 
-It renames what the command renames and refuses what it refuses, with the
-command's own words: a parameter, a variable, a route or a test is
-refused before you type a name, and a name that can't be, or is in use,
-when you give it. A file that doesn't parse stops it, and a rename whose
-result would have an error the project didn't have changes nothing and
-says the error, as the command does. The edit renames a moved file
-rather than deleting it and creating another, so a tab open on it
-follows it.
+- **It refuses what the command refuses,** with the command's own words. A parameter, a
+  variable, a route or a test is refused before you type a name, and a name that can't be,
+  or is in use, when you give it.
+- **Errors stop it.** A file that doesn't parse does, and so does a rename whose result would
+  have an error the project didn't have.
+- **A moved file is renamed,** rather than deleted and created again, so a tab open on it
+  follows it.
 
 ### Formatting and quick fixes
 
@@ -3416,12 +3467,9 @@ then lays the file out, as one edit of the whole document. A file that
 doesn't parse gets no edit.
 
 Every error whose next step carries edits is a quick fix, named after that
-step without the command line's "or run ..." alternative. It makes the
-same edits `jadpo check --json` gives an agent. Promotion is one of them,
-made as `jadpo fmt --layout` makes it: the move, every file's imports
-fixed, and each file the move touched laid out if it was laid out before.
-An editor that resolves code actions only gets a quick fix's edit once you
-choose it.
+step. It makes the same edits `jadpo check --json` gives an agent. Promotion is one of
+them, made as `jadpo fmt --layout` makes it: the move, every file's imports fixed, and each
+file the move touched laid out if it was laid out before.
 
 ### Code actions
 
@@ -3454,13 +3502,8 @@ never behave differently.
 
 ### Completion
 
-The editor offers completion for everything as you type. It is generated
-from the same declarations and data the compiler uses, never from a list
-kept for the editor: the project's name and type tables, the standard
-library's stubs and the standard types' data entries, the operation, unit
-and enum tables, the rule catalogue, the settings, the translations'
-messages and the parser's own keyword sets. So every type, unit and
-operation added to Jadpo is offered with no editor code of its own.
+The editor offers completion as you type. It comes from the same declarations and
+data the compiler uses, so every type, unit and operation added to Jadpo is offered.
 
 Where the position needs a value of a known type (an argument, a field, a
 variable's declared type, a `return`), what fits comes first, and a unit or
@@ -3498,9 +3541,8 @@ is in its place and the rest are named
 (`temporal.resolve(${1:date}, at: ${2:at}, zone: ${3:zone})`). For the
 application's own callables every one is in its place.
 
-The server offers what the compiler knows and nothing else: suggestions
-written by a model belong to your agent, never to `jadpo lsp`. VS Code
-asks for completion as you type a word, a `.`, a `:` or a digit.
+The server offers what the compiler knows and nothing else. Suggestions
+written by a model come from your agent, never from `jadpo lsp`.
 
 ## Error messages
 <!-- topic: error-messages (was every-error-has-the-same-shape) -->
@@ -3522,17 +3564,25 @@ error: `titel` isn't defined in this scope
   help: https://jadpo.dev/docs/errors/type.unknown_value
 ```
 
-`(human)` at the end of an error's `next:` line tells your coding agent to
-stop and ask you which fix you want, because the choice is yours to make
-(who can see data, what a setting holds). `(agent)` means your agent can
-make the fix itself. A `notice:` on a check that passes
-([what a first record holds](18-records-and-manifest.md#what-a-first-record-holds))
-is not an error: its `next:` is `(agent)`, meaning carry on and tell the user.
-A `(human)` step and an acceptance are the only decisions Jadpo names as
-the owner's; a product detail a request leaves open is the agent's to
-choose, write down and carry on from. Before stopping for one, the agent
-backs out the part that waits on the owner, so the project it leaves
-passes `jadpo check` and `jadpo test`.
+| Line | Says |
+|---|---|
+| `error:` | What is wrong |
+| `-->` and the code under it | Where |
+| `reason:` | Why |
+| `next:` | The recommended next step, and who decides |
+| `rule:` | The rule's ID, which `jadpo help <rule>` takes |
+| `help:` | The address of the error's own page, which has an example |
+
+**Who decides.** `(agent)` means your coding agent can make the fix itself. `(human)` tells
+it to stop and ask you which fix you want, because the choice is yours to make (who can see
+data, what a setting holds). Before stopping, the agent backs out the part that waits on you,
+so the project it leaves passes `jadpo check` and `jadpo test`.
+
+A `(human)` step and an acceptance are the only decisions Jadpo names as yours. A product
+detail a request leaves open is the agent's to choose, write down and carry on from. A
+`notice:` on a check that passes
+([what a first record holds](18-records-and-manifest.md#what-a-first-record-holds)) is not an
+error: its `next:` is `(agent)`, meaning carry on and tell you.
 
 There is no warning severity. Every finding is an error, and it stops
 `check` and the build until it is answered: fixed or, for the few rules
@@ -3547,9 +3597,6 @@ that allow it, [declined](01-project-layout-and-modules.md#keeping-code-as-it-is
 - A next step of more than a line that the same rule gave an earlier
   error, word for word, reads ``As the first `rule` above``, as a repeated
   reason does; `--full` and `--json` give it whole.
-- The help link is the address of the error's own page on the site,
-  `https://jadpo.dev/docs/errors/<rule>`, which has an example of the
-  rule.
 - Tools read the same fields as JSON with `jadpo check --json`, which gives
   line and column as well as byte offsets, and uses one naming style for
   its keys. A `type.hole` adds `expected`, the type as code writes it, and
@@ -3562,9 +3609,9 @@ that allow it, [declined](01-project-layout-and-modules.md#keeping-code-as-it-is
 
 ### When Jadpo itself fails
 
-Sometimes the fault is Jadpo's. If `jadpo` panics, including inside the
-interpreter that `jadpo dev` and `jadpo test` run, it says so first, so
-you don't hunt for a mistake in your own code. This is the screen:
+Sometimes the fault is Jadpo's. If `jadpo` panics, including while `jadpo dev` or
+`jadpo test` runs your code, it says so first, so you don't hunt for a mistake in your own
+code:
 
 ```text
 ✗ failed  This is a bug in Jadpo, not in your code
@@ -3579,13 +3626,12 @@ What to do next
      https://github.com/jadpo-dev/jadpo/issues/new?template=bug.yml&title=Internal%20error%20in%20jadpo%20check&version=0.1.0%20aarch64-macos
 ```
 
-The screen names only the command word, never an argument, and never the
-panic message. The crash file holds those, so it can quote your project:
-read it before you attach it. Jadpo writes it under `$XDG_CACHE_HOME/jadpo/
-crashes/`, or `~/.cache/jadpo/crashes/`, and keeps the newest 20. It holds
-the version, the platform, the arguments (`jadpo config` keeps only its
-subcommand), the panic message and a backtrace. Jadpo sends nothing
-anywhere.
+The crash file can quote your project, so read it before you attach it. Jadpo sends nothing
+anywhere, and the screen names only the command word, never an argument or the panic message.
+
+The file holds the version, the platform, the arguments (`jadpo config` keeps only its
+subcommand), the panic message and a backtrace. Jadpo writes it under
+`$XDG_CACHE_HOME/jadpo/crashes/`, or `~/.cache/jadpo/crashes/`, and keeps the newest 20.
 
 A deployed app is different: the client sees only `500 internal_fault`, and
 the log says more ([What it logs](#what-it-logs); [Failures](04-failures.md#a-bug-in-jadpo)).
@@ -3624,40 +3670,34 @@ build/
   target/                     the runnable app (jadpo build only)
 ```
 
-For a project, `jadpo check` writes `build/manifest.json` ([Records and
-manifest](18-records-and-manifest.md)) and the catalogues
-`build/catalogue/libraries.md` and `failures.md`, each with a `.json`
-twin. It writes them whether or not there are errors, so what an agent
-looks up is never stale. A file is rewritten only when its bytes change.
-Loose files, outside any project, write nothing.
+For a project, `jadpo check` writes `build/manifest.json`
+([Records and manifest](18-records-and-manifest.md)) and the catalogues whether or not there
+are errors, so what an agent looks up is never stale. A file is rewritten only when its bytes
+change. Loose files, outside any project, write nothing.
 
-Each report is written as Markdown, which an agent can search, with a
-`.json` twin for tools. The query report is specified with
-[Reads and writes](06-reads-and-writes.md), and is kept beside the schema
-report because a reviewer reads them together.
+Each catalogue and report is written as Markdown, which an agent can search, with a `.json`
+twin for tools. The two reports, on the schema and on the queries, are written once the
+project checks without errors, and removed while it has some:
 
 - **The schema report** (`database.md`) lists each store's tables, each
   with its columns (type, whether it may be empty, and the field it
   holds) and its keys and indexes, each saying why it exists and which
   statements it serves. Jadpo's own tables are named in one line; their
   columns are in `database.json`.
-- **The query report** (`queries.md`) lists first any statement no key or
-  index serves, which reads every record of its table. Then each
-  statement a query sends, with the entity it reads, its store, the most
-  rows it returns and the key or index it reads; each place a query is
-  called, with where it reads from; and the most queries one request or
-  run of each route, action, schedule and subscriber sends. That count is
-  each query with one more for each include, and each `get` and
-  `history`, along every branch and through every action it calls. No
-  read sits in a loop, so a request never sends more. Writes aren't
-  counted. It is where a threshold's `queries:` starts
+- **The query report** (`queries.md`, specified with [Reads and
+  writes](06-reads-and-writes.md)) lists, in order:
+  - any statement no key or index serves, which reads every record of its table;
+  - each statement a query sends, with the entity it reads, its store, the most rows it
+    returns and the key or index it reads;
+  - each place a query is called, with where it reads from;
+  - the most queries one request or run of each route, action, schedule and subscriber sends;
+  - for each cached query, what its entries are kept apart by, and the entities whose every
+    change clears them ([What a change clears](05-data.md#what-a-change-clears)).
+- **How the most queries are counted.** Each query, with one more for each include, and each
+  `get` and `history`, along every branch and through every action it calls. No read sits in a
+  loop, so a request never sends more. Writes aren't counted. It is where a threshold's
+  `queries:` starts
   ([Setting and changing them](16-built-in-services.md#setting-and-changing-them)).
-  For each cached query it lists what its entries are kept apart by, and
-  the entities whose every change clears them
-  ([What a change clears](05-data.md#what-a-change-clears)).
-
-Both are written once the project checks without errors, and removed
-while it has some, so neither says less than the code does.
 
 The folders beside them are JSON for tools, each made of the manifest's
 own entries, and written whether or not there are errors:
@@ -3690,64 +3730,49 @@ Coding agents look things up through the compiler rather than by browsing
 folders. Before an agent writes a helper, it reads what already exists;
 before it changes something shared, it asks what the change reaches.
 
-- **The library catalogue** (`build/catalogue/libraries.md`): every
-  library function with its signature, `///` description and callers, and
-  every library constant with its type, value, description and readers
-  ([Logic](03-logic.md)). An agent reads it before writing a helper or a
-  constant.
-- **The similar-helper check**: when a new helper looks like an existing
-  one, `jadpo check` reports `library.similar_exists` and names it. Two
-  constants of the same type holding the same value are
-  `constant.similar_exists` ([Two constants holding one
-  value](03-logic.md#two-constants-holding-one-value)). Both are errors
-  you can decline, not warnings: make the fix, or write a
-  `decline <rule>: "<reason>"` line above the declaration ([Declining a
-  judgement call](01-project-layout-and-modules.md#keeping-code-as-it-is-with-a-reason)).
-- **The failure catalogue** (`build/catalogue/failures.md`): every failure
-  with its code, kind, status and client fields.
-- **The schema and query reports** (`build/report/`): every table, column
-  and index with the queries that read it, and each statement's rows and
-  index, each query call and the queries each request sends.
-- **`jadpo explain`**: a digest of the app, about 1,000 to 3,000 tokens
-  for a mid-size app, which an agent reads first in an app that has code:
-  its access, entities, routes, background work and acceptances, and the
-  one topic for each kind of construct it uses, which `jadpo help topic
-  <id>` prints offline ([`jadpo explain`](#jadpo-explain)).
-- **`jadpo inspect`**: the project map, or one declaration with its
-  fields, signature and edges ([`jadpo inspect`](#jadpo-inspect)).
-- **`jadpo impact <name>`**: what a change to a declaration reaches: the
-  domains that call it, the entry points and the tests
-  ([`jadpo impact`](#jadpo-impact)).
-- **`jadpo rename <name> <new-name>`**: a declaration or field renamed
-  everywhere, its stored data kept, a name in use refused
-  ([`jadpo rename`](#jadpo-rename)).
+What an agent looks up, and when:
 
-- **`jadpo domain rename`, `split` and `merge`**: a domain's files moved
-  and every call updated, its keys kept; a new or renamed domain needs a
-  person's acceptance ([`jadpo domain`](#jadpo-domain)).
-- **The Jadpo agent skill** (`skills/jadpo/SKILL.md` in the docs bundle, and
-  `https://jadpo.dev/.well-known/agent-skills/jadpo/SKILL.md`, which
-  `https://jadpo.dev/llms.txt` links, and in Claude Code and Codex the
-  plugin `jadpo` from the marketplace `jadpo-dev/jadpo`, `claude plugin
-  install jadpo@jadpo` or `codex plugin add jadpo@jadpo`): tells an agent to read the primer, find
-  the page for its task, run `jadpo check --json` and `jadpo test --json` after
-  each connected change, and report a bug in Jadpo through you. It points at
-  these pages for syntax, and it also tells the agent:
-  - Read the catalogues before adding code, running `jadpo check` once
-    first in a fresh workspace, since `build/` isn't committed, and run
-    `jadpo impact <name>` before changing or removing anything shared or
-    public, while the project still checks.
-  - The routine for agents working in parallel workspaces: before
-    pushing, merge `main`, run `jadpo check` (it builds nothing), fix any
-    clash, then push. Private functions and types need only be unique
-    within their domain, so two domains' helpers don't clash. A name
-    another agent took in the same domain, or across the project, does.
-  - The rule for a fixed value: if a deployment could ever need a
-    different value it is a setting in `config.jadpo`, otherwise a
-    `constant` ([A constant or a setting](03-logic.md#a-constant-or-a-setting)).
-    Never both, so a `default:` never names a constant. A constant that
-    turns out to need a value per deployment is moved with
-    `jadpo config move <constant>`, not by hand.
+| Before | It reads |
+|---|---|
+| Working on an app that has code | [`jadpo explain`](#jadpo-explain), a digest of about 1,000 to 3,000 tokens for a mid-size app. It names a topic for each kind of construct the app uses, which `jadpo help topic <id>` prints offline |
+| Writing a helper or a constant | The library catalogue (`build/catalogue/libraries.md`): every library function with its signature, `///` description and callers, and every library constant with its type, value, description and readers ([Logic](03-logic.md)) |
+| Adding or mapping a failure | The failure catalogue (`build/catalogue/failures.md`): every failure with its code, kind, status and client fields |
+| Changing data or a query | The schema and query reports (`build/report/`) |
+| Reading one declaration | [`jadpo inspect`](#jadpo-inspect): the project map, or one declaration with its fields, signature and edges |
+| Changing anything shared | [`jadpo impact <name>`](#jadpo-impact): the domains that call it, the entry points and the tests |
+
+To change a name or a domain, it uses [`jadpo rename`](#jadpo-rename) or
+[`jadpo domain`](#jadpo-domain), which keep stored data. A new or renamed domain needs a
+person's acceptance.
+
+- **The similar-helper check.** When a new helper looks like an existing one, `jadpo check`
+  reports `library.similar_exists` and names it. Two constants of the same type holding the
+  same value are `constant.similar_exists`
+  ([Two constants holding one value](03-logic.md#two-constants-holding-one-value)). Make the
+  fix, or write a `decline <rule>: "<reason>"` line above the declaration
+  ([Declining a judgement call](01-project-layout-and-modules.md#keeping-code-as-it-is-with-a-reason)).
+- **The Jadpo agent skill** tells an agent to read the primer, find the page for its task, run
+  `jadpo check --json` and `jadpo test --json` after each connected change, and report a bug in
+  Jadpo through you. It is:
+  - in Claude Code and Codex, the plugin `jadpo` from the marketplace `jadpo-dev/jadpo`
+    (`claude plugin install jadpo@jadpo` or `codex plugin add jadpo@jadpo`);
+  - `skills/jadpo/SKILL.md` in the docs bundle;
+  - `https://jadpo.dev/.well-known/agent-skills/jadpo/SKILL.md`, which
+    `https://jadpo.dev/llms.txt` links.
+
+  It also tells the agent to:
+  - Read the catalogues before adding code, running `jadpo check` once first in a fresh
+    workspace, since `build/` isn't committed. Run `jadpo impact <name>` before changing or
+    removing anything shared or public, while the project still checks.
+  - When agents work in parallel workspaces, merge `main` before pushing, run `jadpo check`
+    (it builds nothing), fix any clash, then push. Private functions and types need only be
+    unique within their domain, so two domains' helpers don't clash. A name another agent took
+    in the same domain, or across the project, does.
+  - Make a fixed value a setting in `config.jadpo` if a deployment could ever need a different
+    one, otherwise a `constant`
+    ([A constant or a setting](03-logic.md#a-constant-or-a-setting)). Never both, so a
+    `default:` never names a constant. Move a constant that turns out to need a value per
+    deployment with `jadpo config move <constant>`, not by hand.
 - **Generated CI runs `jadpo check` first**, so a name clash or any other
   check error fails in seconds, before tests or a build
   ([Generated CI](#generated-ci)).
@@ -3793,23 +3818,20 @@ Jadpo that adds a step needs no change to the file. What it does:
   service that lives as long as the job, named by
   `JADPO_TEST_DATABASE_URL`. GitLab's images are pinned by digest.
 
-On GitHub, an app whose contract run sends calls through a connection
-also gets `.github/workflows/jadpo-contract.yml`, the scheduled contract
-run ([Against the sandbox: the contract run](11-integrations.md#against-the-sandbox-the-contract-run)).
-A contract run sends through a connection when one of the app's tests
-reaches its provider, a conformance suite runs through it, or it carries
-an operation that needs a case. The file:
+**The scheduled contract run.** On GitHub, an app whose contract run sends calls through a
+connection also gets `.github/workflows/jadpo-contract.yml`
+([Against the sandbox: the contract run](11-integrations.md#against-the-sandbox-the-contract-run)).
+That is an app with a test that reaches a provider, a conformance suite, or an operation that
+needs a case. The file:
 
-- runs `jadpo test --kind contract` every Monday at 06:00 UTC, and when
-  started by hand from the Actions tab, and never on a push or a pull
-  request, so a provider's change shows as a failed run before it reaches
-  your users;
-- gives each setting the run reads for its connections, the credential
-  and the address settings, from the repository secret of the same name,
-  `COURIERS_API_KEY: ${{ secrets.COURIERS_API_KEY }}`, set on that one
-  step. No value is ever written in the file;
-- installs `jadpo`, keeps its cache and asks for read access as
-  `jadpo.yml` does, and checks out only the commit it runs.
+- runs `jadpo test --kind contract` every Monday at 06:00 UTC, and when started by hand from
+  the Actions tab. It never runs on a push or a pull request, so a provider's change shows as a
+  failed run before it reaches your users;
+- gives each setting the run reads for its connections, the credential and the address, from the
+  repository secret of the same name, `COURIERS_API_KEY: ${{ secrets.COURIERS_API_KEY }}`, set on
+  that one step. No value is ever written in the file;
+- installs `jadpo`, keeps its cache and asks for read access as `jadpo.yml` does, and checks out
+  only the commit it runs.
 
 You add each secret in GitHub, under Settings → Secrets and variables →
 Actions, with the sandbox's value. A secret you haven't added reaches the
@@ -3834,17 +3856,15 @@ Secrets to add under Settings → Secrets and variables → Actions
 The settings come from the program, so a project with check errors shows
 them and writes nothing. GitLab gets no scheduled file.
 
-The files are yours once they are written: add a job that deploys beside
-them. `jadpo ci init` writes each file that isn't there yet and leaves one
-that is as it is; when every file it writes is there it writes nothing,
-with `toolchain.ci_file_exists`. So after the app gains an integration,
-running it again adds the contract file beside your `jadpo.yml`. A secret
-for a connection added after the file was written is a line you add to
-it. A host it doesn't write for is `cli.ci_arguments`.
-`jadpo new` writes GitHub's file too, the one hidden folder it makes,
-since GitHub reads workflows only from `.github/`; `jadpo new --ci gitlab`
-writes GitLab's, and `--ci none` neither. On any other host, run
-`jadpo ci`.
+The files are yours once they are written: add a job that deploys beside them.
+
+- **Running it again.** `jadpo ci init` writes each file that isn't there yet and leaves one that
+  is as it is. So after the app gains an integration, it adds the contract file beside your
+  `jadpo.yml`. A secret for a connection added after the file was written is a line you add to it.
+  When every file is there it writes nothing, with `toolchain.ci_file_exists`.
+- **Other hosts.** A host it doesn't write for is `cli.ci_arguments`. There, run `jadpo ci`.
+- **`jadpo new`** writes GitHub's file too. `jadpo new --ci gitlab` writes GitLab's, and
+  `--ci none` neither.
 
 ## Suggestions
 <!-- topic: suggestions -->
@@ -3897,20 +3917,18 @@ The entries with signals so far:
   `uuid` as names on `Text`.
 - The loops of `list.sum`, `list.min_by` and `list.max_by`.
 
-`list.group_by`'s loop builds a map through a chain of calls that the
-graph shows only as calls, so it has no loop signal yet. A type's
-validation texts are data of their own, not its examples, so only the
-types that list them fire.
+`list.group_by`'s loop has no signal yet.
 
-A snippet gives one finding. Where signals for two types fire on one
-snippet, the type whose words more of its names hold wins, then the first
-in the entries' order. Where a snippet holds a smaller one that fires the
-same way, only the smaller is reported. A type with
-`decline type.standard_exists` gives no `shape` finding. A type whose
-whole name is one of a type's units, such as `type Pence = Int {}`, gives
-no `name` finding: it is `type.unit_as_number`, a `jadpo check` error
-([Units and money in plain numbers](02-values-and-types.md#units-and-money-in-plain-numbers)),
-declined or not.
+A snippet gives one finding:
+
+- Where signals for two types fire on one snippet, the type whose words more of its names hold
+  wins, then the first in the entries' order.
+- Where a snippet holds a smaller one that fires the same way, only the smaller is reported.
+- A type with `decline type.standard_exists` gives no `shape` finding.
+- A type whose whole name is one of a type's units, such as `type Pence = Int {}`, gives no `name`
+  finding: it is `type.unit_as_number`, a `jadpo check` error
+  ([Units and money in plain numbers](02-values-and-types.md#units-and-money-in-plain-numbers)),
+  declined or not.
 
 ## Functions that already exist
 <!-- topic: functions-that-already-exist -->
@@ -3920,43 +3938,40 @@ one the standard library already has. Each finding's snippet is the
 declaration, shown as its first line; installed packages under `packages/`,
 tests, fixtures and seeds are left out.
 
-**`published`.** Each of the app's own functions and actions has a source
-fingerprint, worked out exactly as a release's is ([How a release's facts,
-change record and fingerprints are worked out](11-integrations.md#how-a-releases-facts-change-record-and-fingerprints-are-worked-out)):
-its tokens as the formatter writes them, without its description,
-comments, visibility, `decline` lines or its own name, its parameters and
-variables named by position as the similar-helper check names them. So a
-copy of `uk.parse` renamed `read_postcode`, its variables renamed too and
-reformatted, has `uk.parse`'s fingerprint. The finding suggests the package
-and the declaration, `@acme/postcodes uk.parse`, and says the release; a
-fix or an advisory for the package never reaches a copy.
+**`published`: a copy of a package's function.** A copy never gets the package's fixes or
+advisories. So the finding suggests the package and the declaration, `@acme/postcodes uk.parse`,
+and says the release.
 
-`jadpo suggest` asks the registry with the first five hex digits of each
-fingerprint, each once, and never the fingerprints, names or source
-(`POST fingerprints/query`, [The registry protocol](11-integrations.md#the-registry-protocol)).
-The registry answers every published fingerprint starting with one of
-them, so it can't tell which it was asked about, and the scan compares them
-itself. A package of the app's own is never told about its own publisher's
-releases. It asks `JADPO_REGISTRY` when that names a stand-in, as the
-package commands do, and `JADPO_SUGGEST_REGISTRY` set to anything but `on`
-stops it asking, on a machine or in CI. A registry that can't be reached,
-or answers what can't be read, never stops the scan: its other findings
-are listed, and its summary says `registry not reached`.
+Copies are found by a source fingerprint, worked out as a release's is
+([How a release's facts, change record and fingerprints are worked out](11-integrations.md#how-a-releases-facts-change-record-and-fingerprints-are-worked-out)).
+It leaves out the function's description, comments, visibility, `decline` lines and own name, and
+names its parameters and variables by position. So a copy of `uk.parse` renamed `read_postcode`,
+its variables renamed too and reformatted, has `uk.parse`'s fingerprint.
 
-**`function`.** A standard operation has no source of its own to
-fingerprint, so its fingerprint is its name, parameters and result as the
-operation table gives them. A function fires when its own name is the
-operation's, with or without the operation's namespace (`slug` or
-`text_slug` for `text.slug`), every parameter the operation needs is
-there, each fits the operation's in order (built on the type it takes, or
-the list, set or map it takes), and its result fits the operation's. A
-function named for an operation that takes something else, or with more in
-its name (`slug_of`), is left alone.
+**What the registry learns.** `jadpo suggest` sends it the first five hex digits of each
+fingerprint, each once, and never the fingerprints, names or source (`POST fingerprints/query`,
+[The registry protocol](11-integrations.md#the-registry-protocol)). The registry answers every
+published fingerprint starting with one of them, and the scan compares them itself.
 
-The canonical form of a `published` finding is the function's normalised
-tokens, so an ignore lasts until its code changes; a `function` finding's is
-its name, its parameters' types and its result, so an ignore lasts until its
-signature changes.
+- `JADPO_SUGGEST_REGISTRY` set to anything but `on` stops it asking, on a machine or in CI.
+- `JADPO_REGISTRY` names a stand-in to ask, as for the package commands.
+- A registry that can't be reached, or answers what can't be read, never stops the scan. Its other
+  findings are listed, and its summary says `registry not reached`.
+- A package of the app's own is never told about its own publisher's releases.
+
+**`function`: one the standard library has.** A function fires when all of these hold:
+
+- its own name is the operation's, with or without the operation's namespace (`slug` or
+  `text_slug` for `text.slug`);
+- every parameter the operation needs is there, and each fits the operation's in order: built on
+  the type it takes, or the list, set or map it takes;
+- its result fits the operation's.
+
+A function named for an operation that takes something else, or with more in its name (`slug_of`),
+is left alone.
+
+**Ignoring one.** An ignore of a `published` finding lasts until the function's code changes. An
+ignore of a `function` finding lasts until its name, its parameters' types or its result do.
 
 ## Snippets and their canonical form
 <!-- topic: snippets-and-their-canonical-form -->
@@ -4052,13 +4067,11 @@ or `unreachable`) and, when off or unreachable, its `reason`.
 `jadpo suggest --catalogue` lists every signal, generated from the entries
 and the loop table, as text or `--json`.
 
-A finding that is gone at the next scan was taken. The scan keeps a note
-of its last findings in `.jadpo/suggest_last`, which is local and not
-committed. Each one missing from the next scan, and not ignored meanwhile,
-becomes an `accepted` entry to share. The summary counts them. A scan the
-registry didn't answer can't tell a copy from code that changed, so a
-`published` finding missing from it isn't taken, and an ignore of one isn't
-dropped as stale.
+**What counts as taken.** A finding that is gone at the next scan, and wasn't ignored meanwhile,
+was taken. It becomes an `accepted` entry to share, and the summary counts them. The scan compares
+with its last findings, kept in `.jadpo/suggest_last`, which is local and not committed. A scan the
+registry didn't answer can't tell a copy from code that changed, so a `published` finding missing
+from it isn't taken, and an ignore of one isn't dropped as stale.
 
 ## Ignoring a suggestion
 <!-- topic: ignoring-a-suggestion -->
@@ -4214,13 +4227,11 @@ A `suggestions { }` block with a problem stops `share` too.
 
 ### What `share` sends
 
-`share` sends every pending entry's text hash with its kind (`found`,
-`accepted` or `ignored`), its signal and its suggestion, and the token. It
-does so at once, with no prompt: the agent runs it itself at the end of a
-suggest session, as the report's instruction says. The signal and
-suggestion go because HQ reassesses a signal by how often it is ignored,
-and most entries never send their text. Nothing else goes, not even
-Jadpo's version.
+`share` sends the token and, for every pending entry, its text hash, its kind (`found`,
+`accepted` or `ignored`), its signal and its suggestion. Nothing else goes, not even Jadpo's
+version. It does so at once, with no prompt: the agent runs it at the end of a suggest session, as
+the report's instruction says. The signal and suggestion go because HQ reassesses a signal by how
+often it is ignored.
 
 HQ replies with the hashes whose text it wants: those seen from enough
 distinct projects. The command writes the request's address and body to
@@ -4371,13 +4382,12 @@ UTF-8, under a versioned path.
   rate_limited` with `Retry-After` in seconds, and `500`, `502`, `503` or
   `504` for HQ's own trouble.
 - **Timeouts and retries.** 5 seconds to connect and 15 for each answer.
-  A failed connection, a timeout, `429`, and `500`, `502`, `503` and `504`
-  are tried again up to three times: after half a second, 1 and 2 seconds
-  (at most three and a half seconds of waiting), or after `Retry-After`
-  when HQ gives one. A `Retry-After` over 60 seconds ends the attempt.
-  Nothing else is retried. When the last try fails, `share` fails with
-  `suggest.share_failed`, sends nothing more and keeps the pending entries
-  for the next run.
+  - A failed connection, a timeout, `429`, and `500`, `502`, `503` and `504` are tried again up to
+    three times: after half a second, 1 and 2 seconds, or after `Retry-After` when HQ gives one.
+    Nothing else is retried.
+  - A `Retry-After` over 60 seconds ends the attempt.
+  - When the last try fails, `share` fails with `suggest.share_failed`, sends nothing more and keeps
+    the pending entries for the next run.
 - **What HQ keeps.** For each hash, the set of tokens it came from and its
   kinds, signals and suggestions; and the texts and reasons it asked for,
   without a token. Nothing else: addresses are used only to rate-limit, in
@@ -4385,17 +4395,13 @@ UTF-8, under a versioned path.
 
 ### HQ's agent
 
-HQ runs an agent over what is shared. It turns shared patterns into signal
-data for the next release: new constants, words and validation texts on a
-type's entry, a threshold, the tests each new signal is generated with,
-and the release notes saying what changed.
+HQ is planned to run an agent over what is shared. It turns shared patterns into signal data for
+the next release: new constants, words and validation texts on a type's entry, the tests each new
+signal is generated with, and the release notes saying what changed.
 
-It reassesses a signal that is ignored often across distinct projects. It
-reads the ignored snippets and their reasons beside the accepted ones,
-then narrows the signal or removes it, tested against the accepted
-snippets so it keeps catching what it got right. Where a pattern points at
-something the language lacks, it proposes a language feature for a person
-to decide on, and never builds one.
+It narrows or removes a signal that is ignored often across distinct projects, tested against the
+accepted snippets so it keeps catching what it got right. Where a pattern points at something the
+language lacks, it proposes a language feature for a person to decide on, and never builds one.
 
 Not built yet: Jadpo HQ itself, which comes later.
 Sharing is built against a local fake of HQ that speaks the protocol
@@ -4413,15 +4419,17 @@ modules](01-project-layout-and-modules.md)). They all use one form of
 acceptance, a file a person writes saying they accept the change
 ([Acceptances](18-records-and-manifest.md#acceptances)).
 
-`jadpo check` fails until each such change has its acceptance. Acceptances
-are files in one folder that your git host protects, with GitHub's code
-owners and branch protection or the equivalent, and CI runs `jadpo check`,
-which fails without them. So review happens where it already does, on the
-git host: Jadpo has no signing or user accounts of its own. `jadpo new`
-writes a `CODEOWNERS` listing `acceptances/`, `api/`,
-`access.jadpo_record` and `network.jadpo_record`, for the project to put
-its owners after; CI checks out the whole history, so the base commit is
-there to compare with.
+`jadpo check` fails until each such change has its acceptance. Review happens where it already
+does, on your git host:
+
+- Acceptances are files in one folder that your git host protects, with GitHub's code owners and
+  branch protection or the equivalent.
+- CI runs `jadpo check`, which fails without them. It checks out the whole history, so the base
+  commit is there to compare with.
+- `jadpo new` writes a `CODEOWNERS` listing `acceptances/`, `api/`, `access.jadpo_record` and
+  `network.jadpo_record`, for the project to put its owners after.
+
+Jadpo has no signing or user accounts of its own.
 
 [`jadpo approval --before <ref>`](#jadpo-approval) writes the report a
 reviewer reads: what changed in routes, policy, failures and data, with
@@ -4482,19 +4490,19 @@ $ jadpo build
 It checks as `jadpo check` does, writing the same files in `build/`. At
 the first error it stops with the same screen, ending `✗ build stopped`.
 
-Otherwise it writes the deployable's Rust into `build/rust/app/`: the
-program's crate, `jadpo-program-app`, and a binary named after the
-deployable, with the toolchain this Jadpo pins in `rust-toolchain.toml`
-and the runtime crates' `Cargo.lock`. It compiles that in release,
-offline and `--locked`, in the release profile its workspace's
-`Cargo.toml` gives: fat link-time optimisation in one codegen unit at
-`opt-level = 3`, its symbols kept. The paths it was built from are
-remapped and `SOURCE_DATE_EPOCH` is fixed: the variable's value when it is
-set, else the commit's time.
+Otherwise it writes:
 
-The binary is `build/target/app/app`, and each API's OpenAPI document and
-`<api>.failures.<locale>.json` are copied into `build/target/app/openapi/`.
-It is built without the runtime's `testing` feature.
+- **the binary,** `build/target/app/app`;
+- **each API's OpenAPI document** and `<api>.failures.<locale>.json`, in
+  `build/target/app/openapi/`;
+- **the Rust it is compiled from,** in `build/rust/app/`: the program's crate,
+  `jadpo-program-app`, with the toolchain this Jadpo pins in `rust-toolchain.toml` and the runtime
+  crates' `Cargo.lock`.
+
+It compiles in release, offline and `--locked`, for speed: fat link-time optimisation in one
+codegen unit at `opt-level = 3`, its symbols kept. The paths it was built from are remapped and
+`SOURCE_DATE_EPOCH` is fixed: the variable's value when it is set, else the commit's time. The
+runtime's `testing` feature is left out.
 
 A deployable whose connections run services gets `compose.yaml` beside
 its binary too: each service as the deployable starts it, and the egress
@@ -4505,14 +4513,12 @@ The screen's `services` line names them and `compose` gives the file;
 `--json` gives each deployable's `compose`, the file or null, and
 `services`, each one's `service` and `image`.
 
-One that is a Thread network's border router needs two of Linux's
-permissions and a device, which its service manager gives it, so the
-screen's `needs` line lists them (`CAP_NET_ADMIN, CAP_NET_RAW,
-/dev/net/tun`) and `--json` gives each deployable's `needs`, its
-`capabilities` and `devices` ([Jadpo as a border
-router](11-integrations.md#jadpo-as-a-border-router)). On another system
-than Linux the build stops before it compiles anything
-(`deployable.target_unsupported`).
+One that is a Thread network's border router needs two of Linux's permissions and a device, which
+its service manager gives it
+([Jadpo as a border router](11-integrations.md#jadpo-as-a-border-router)). The screen's `needs` line
+lists them (`CAP_NET_ADMIN, CAP_NET_RAW, /dev/net/tun`), and `--json` gives each deployable's
+`needs`, its `capabilities` and `devices`. On another system than Linux the build stops before it
+compiles anything (`deployable.target_unsupported`).
 
 cargo failing to compile it is `toolchain.build_failed`, since the Rust
 Jadpo writes always compiles; crates it can't fetch first are
@@ -4520,14 +4526,15 @@ Jadpo writes always compiles; crates it can't fetch first are
 
 ### What it compiles with
 
-Everything a build needs comes with `jadpo` or is fetched by it, so a
-released `jadpo` builds anywhere and you don't install Rust. A native
-build still needs your machine's C compiler, which links the binary and
-compiles AWS-LC, the cryptography its TLS uses. One whose Matter
-connection names a Thread radio of its own compiles OpenThread too, from
-the source its crate carries, which takes CMake, a C++ compiler and
-libclang; without them the build stops, naming them
-(`toolchain.build_failed`).
+You don't install Rust: everything a build needs comes with `jadpo` or is fetched by it, apart
+from two things on your machine.
+
+- **A C compiler,** which links the binary and compiles AWS-LC, the cryptography its TLS uses.
+- **CMake, a C++ compiler and libclang,** only when a Matter connection names a Thread radio of its
+  own, since it compiles OpenThread too. Without them the build stops, naming them
+  (`toolchain.build_failed`).
+
+What Jadpo brings:
 
 - **The runtime crates' source** is carried in the `jadpo` binary, with
   their `Cargo.lock` and the toolchain file.
@@ -4545,19 +4552,12 @@ libclang; without them the build stops, naming them
   cache folder's `jadpo/cargo/`, each checked against the lock's
   checksum.
 
-Each fetch says what it is fetching (`Fetching Rust 1.99.0 for
-aarch64-apple-darwin`, `Fetching the runtime's crates`). Where stderr
-animates, it is on the live line, each archive with a bar; otherwise it is
-a line on stderr; under `--json` it says nothing. The screen's `fetched`
-line, and `--json`'s `fetched`, say what came (`Rust 1.99.0 (146.9 MB)
-and 292 crates`). A fetch that fails is `toolchain.fetch_failed`: a
-toolchain that can't be fetched, or crates cargo can't fetch, with
-cargo's own lines. A cargo that can't read the workspace Jadpo wrote
-fails before anything is fetched, as `toolchain.build_failed`.
+Each fetch says what it is fetching (`Fetching Rust 1.99.0 for aarch64-apple-darwin`, `Fetching the
+runtime's crates`), and under `--json` nothing. The screen's `fetched` line, and `--json`'s
+`fetched`, say what came (`Rust 1.99.0 (146.9 MB) and 292 crates`). A toolchain or crates that can't
+be fetched are `toolchain.fetch_failed`, with cargo's own lines.
 
-With `CARGO` naming a cargo, that cargo builds instead and nothing is
-fetched. cargo sets `CARGO` for what it runs, and the gate does for this
-repository's tests.
+With `CARGO` naming a cargo, that cargo builds instead and nothing is fetched.
 
 ### The build stamp
 
@@ -4579,51 +4579,39 @@ records the build id where `jadpo dev` records the graph's digest
 
 ### Starting
 
-The binary reads only the variables its settings name, and refuses to
-start when one is missing or invalid. It names each setting and its
-variable, never the value ([Configuration and
-time](10-configuration-and-time.md)).
+The binary starts in this order:
 
-It builds each connection's driver. One it can't build is listed as it
-starts, and answered `misconfigured` when used. A store of files on the
-server's own disk is kept at its `path:`, which it makes, readable by the
-app's user only, when it is missing; one with no `path:`, or whose folder
-other users can write to, isn't built
-([The disk driver](16-built-in-services.md#the-disk-driver)). A database whose
-connection names no `url:` stops the start, since only `jadpo dev` and
-`jadpo test` give one an address of their own.
-
-Each database the project keeps migrations in is compared with the
-migrations the build holds. A migration not applied, or one that changed
-since, stops the start ([Migrations](05-data.md#migrations)). So does a
-later one the build doesn't have, unless it only added what an older build
-can leave alone
-([Going back to the build before](05-data.md#going-back-to-the-build-before)). A database it can't reach yet is
-waited for, trying again after 1 second and doubling to 10, since a
-database that is down isn't a configuration error.
-
-Then it replays the erasure log, so a restored backup is erased before it
-serves anything ([What erasure doesn't
-rewrite](15-personal-data.md#what-erasure-doesnt-rewrite)), waiting the same
-way for a store that can't be reached. One it can't finish stops the start.
-So does a sealed field holding a value sealed with a key it wasn't given,
-the problem `field_key_missing` naming the field
-([What a restore needs](15-personal-data.md#what-a-restore-needs)).
-
-A Matter connection's settings are read next, and a deployable that is a
-Thread network's border router checks its permissions and brings up its
-network interface, stopping when it can't, each thing it lacks named with
-its fix ([Jadpo as a border
-router](11-integrations.md#jadpo-as-a-border-router)).
-
-Then it starts the services its connections run, through the machine's
-container engine, using one already running its image under its name, and
-listens for `jadpo services` on its control socket ([How a native
-deployable runs its
-services](11-integrations.md#how-a-native-deployable-runs-its-services)). A
-service that can't start yet doesn't stop the start. Then it listens on
-`PORT` (8080 when unset) on `HOST` (every IPv4 interface when unset), with
-a worker per core.
+1. **Settings.** It reads only the variables its settings name, and refuses to start when one is
+   missing or invalid. It names each setting and its variable, never the value
+   ([Configuration and time](10-configuration-and-time.md)).
+2. **Connections.** It builds each connection's driver. One it can't build is listed as it starts,
+   and answered `misconfigured` when used. A store of files on the server's own disk is kept at its
+   `path:`, which it makes, readable by the app's user only, when it is missing. One with no
+   `path:`, or whose folder other users can write to, isn't built
+   ([The disk driver](16-built-in-services.md#the-disk-driver)). A database whose connection names no
+   `url:` stops the start.
+3. **Migrations.** Each database is compared with the migrations the build holds. One not applied,
+   or one that changed since, stops the start ([Migrations](05-data.md#migrations)). So does a later
+   one the build doesn't have, unless it only added what an older build can leave alone
+   ([Going back to the build before](05-data.md#going-back-to-the-build-before)). A database it
+   can't reach yet is waited for, trying again after 1 second and doubling to 10.
+4. **Erasures.** It replays the erasure log, so a restored backup is erased before it serves
+   anything ([What erasure doesn't rewrite](15-personal-data.md#what-erasure-doesnt-rewrite)),
+   waiting the same way for a store that can't be reached. One it can't finish stops the start. So
+   does a sealed field holding a value sealed with a key it wasn't given, the problem
+   `field_key_missing` naming the field
+   ([What a restore needs](15-personal-data.md#what-a-restore-needs)).
+5. **Matter and Thread.** It reads a Matter connection's settings. A Thread network's border router
+   checks its permissions and brings up its network interface, stopping when it can't, each thing it
+   lacks named with its fix
+   ([Jadpo as a border router](11-integrations.md#jadpo-as-a-border-router)).
+6. **Services.** It starts the services its connections run, through the machine's container engine,
+   using one already running its image under its name. It listens for `jadpo services` on its control
+   socket
+   ([How a native deployable runs its services](11-integrations.md#how-a-native-deployable-runs-its-services)).
+   A service that can't start yet doesn't stop the start.
+7. **Listening.** It listens on `PORT` (8080 when unset) on `HOST` (every IPv4 interface when unset),
+   with a worker per core.
 
 ### Running and stopping
 
@@ -4664,19 +4652,16 @@ with the stamp's fields (`build`, `commit`, `modified`, `compiler`,
   (`problems`, each with a `problem` code, the setting, variable or store
   it is about, and a `message`);
 - `runtime.waiting`, while a database can't be reached;
-- `matter.border_router_opened`, with the name of the network interface it
-  brought up as a Thread network's border router (`interface`). What it
-  announces, and why it announces nothing, are
-  `matter.border_router_announced` and `matter.border_router_unannounced`
-  ([What it announces on your
-  network](11-integrations.md#what-it-announces-on-your-network)), and why it
-  can publish no device there is `matter.border_router_unpublished`
-  ([Which devices it
-  publishes](11-integrations.md#which-devices-it-publishes)). Why it can
-  pass nothing on, or not to every machine there, is
-  `matter.border_router_unreached`
-  ([What passes between the
-  networks](11-integrations.md#what-passes-between-the-networks));
+- for a Thread network's border router:
+  - `matter.border_router_opened`, with the name of the network interface it brought up
+    (`interface`);
+  - `matter.border_router_announced` and `matter.border_router_unannounced`: what it announces, or
+    why it announces nothing
+    ([What it announces on your network](11-integrations.md#what-it-announces-on-your-network));
+  - `matter.border_router_unpublished`: why it can publish no device there
+    ([Which devices it publishes](11-integrations.md#which-devices-it-publishes));
+  - `matter.border_router_unreached`: why it can pass nothing on, or not to every machine there
+    ([What passes between the networks](11-integrations.md#what-passes-between-the-networks));
 - `runtime.store_ahead`, when a database applied later migrations that the
   build can start after, with the store and their names (`migrations`);
 - `runtime.erasures_replayed`, with how many entries the erasure log holds and
@@ -4701,14 +4686,15 @@ with the stamp's fields (`build`, `commit`, `modified`, `compiler`,
   `tick` command's: `ran`, each schedule it ran or skipped by name with
   its outcome, `deliveries`, `received`, `polled`, `deleted`, `alerts`,
   `problems`, each store it couldn't work in, `unbuilt` and `ms`;
-- `operation.failed`, for a fault behind a 500, with its classification,
-  `cause`, route, `request_id` and `.jadpo` frames ([Failures](04-failures.md),
-  [Debugging](17-debugging-and-review.md)). `cause` is what the
-  runtime or a driver said went wrong, naming a field or a statement's problem
-  and never a value, or `null` when the classification says it all. When the
-  fault is a bug in Jadpo, `bug_in_jadpo` is `true` and `report` holds the issue
-  form's address; otherwise they are `false` and `null`. A 500 with no fault
-  behind it, such as `misconfigured`, is logged too, with its code as its
+- `operation.failed`, for a fault behind a 500 ([Failures](04-failures.md),
+  [Debugging](17-debugging-and-review.md)), with:
+  - its classification, route, `request_id` and `.jadpo` frames;
+  - `cause`, what the runtime or a driver said went wrong, naming a field or a statement's problem and
+    never a value, or `null` when the classification says it all;
+  - `bug_in_jadpo` and `report`: `true` and the issue form's address when the fault is a bug in Jadpo,
+    otherwise `false` and `null`.
+
+  A 500 with no fault behind it, such as `misconfigured`, is logged too, with its code as its
   classification and the connection whose call failed;
 - `failure.rejected`, for each failure ([Logging](04-failures.md#logging));
 - `privacy.exported`, `privacy.erased`, `privacy.read`, `privacy.request_asked`, `privacy.request_received` and `privacy.request_cancelled`, the
@@ -4753,8 +4739,15 @@ application {
 }
 ```
 
-`web`, `back_office` and `backstage` are names you choose, and `main` is
-the API every app has. `Trigger` and `Target` are built in.
+| Line | What it does |
+|---|---|
+| `backstage: {` | Declares a second API, whose routes are all under `/backstage`. `main` is the API every app has. |
+| `web: {` | Names a program. You choose the names of deployables and of APIs. |
+| `serves: [main]` | The APIs this program answers. |
+| `runs: [Trigger.subscribers]` | The background work it runs. |
+| `target: Target.native` | Builds it as a server. |
+
+`jadpo build` builds both:
 
 ```text
 $ jadpo build
@@ -4810,35 +4803,33 @@ declared").
 
 ### What each reaches
 
-A deployable reaches everything its work can lead to. From the routes of
-the APIs it serves, the webhooks' replies, the actions its schedules and
-subscribers run and the batch runs it carries on, through every callable
-they call, to the connections they use: a store of files, a provider's
-operation, a package's action, `ai:`'s model. With them come its polls,
-the webhooks it receives and the queues `receiving:` reads. Where it runs
-subscribers, it also reaches `email:`'s connection, through which the
-app's emails and the sign-in email are delivered, unless
-`magic_link: { send: }` names an action that sends the sign-in email.
+A deployable reaches everything its work can lead to. Its work starts from:
 
-It also reaches what Jadpo runs by name: the action `on_first_sign_in:`
-names, where it serves an API; the action `magic_link: { send: }` names,
-and every email's templates, where it runs subscribers; and every provider
-package's `decode:` and `encode:`.
+- the routes of the APIs it serves, and the webhooks' replies;
+- the actions its schedules and subscribers run, and the batch runs it carries on;
+- its polls, the webhooks it receives and the queues `receiving:` reads.
+
+From there Jadpo follows every callable they call to the connections they use: a store of files, a
+provider's operation, a package's action, `ai:`'s model. It also reaches what Jadpo runs by name:
+
+- where it serves an API, the action `on_first_sign_in:` names;
+- where it runs subscribers, the action `magic_link: { send: }` names, every email's templates, and
+  `email:`'s connection, unless `magic_link: { send: }` names an action that sends the sign-in email;
+- every provider package's `decode:` and `encode:`.
 
 ### What each holds
 
-A deployable's program holds only what it reaches: those callables, the
-routes of the APIs it serves, its schedules and the subscribers' actions
-only where it runs them, the connections it reaches with every database,
-and the settings those read. So it reads no other setting as it starts. A
-subscriber it doesn't run is still listed, so what it emits waits for the
-deployable that does.
+A deployable's program holds only what it reaches, so it reads no other setting as it starts:
 
-An app's wording and its stores are kept whole, and so is who signs in.
-But a sign-in method's `signing_key:` is kept only where the deployable
-serves an API that takes that method, and `origin:` only where it serves
-one that takes browser sessions. So a Worker that only runs the
-subscribers starts without either.
+- those callables, and the routes of the APIs it serves;
+- its schedules and the subscribers' actions, only where it runs them. A subscriber it doesn't run is
+  still listed, so what it emits waits for the deployable that does;
+- the connections it reaches, with every database, and the settings those read.
+
+An app's wording, its stores and who signs in are kept whole. But a sign-in method's `signing_key:`
+is kept only where the deployable serves an API that takes that method, and `origin:` only where it
+serves one that takes browser sessions. So a Worker that only runs the subscribers starts without
+either.
 
 ### Its target, checked
 
@@ -4861,7 +4852,7 @@ A deployable built for Workers that serves an API needs a store for its
 rate limits, `rate_limits: { store: }` ([Rate
 limits](16-built-in-services.md#rate-limits); `rate_limits.store_required`):
 Redis, which counts there as natively, or Cloudflare's rate-limiting binding.
-Here `web` is a Worker, counting in Redis with `back_office`:
+Here `web` is a Worker. `rate_limits: { store: cache }` has it count in Redis, with `back_office`:
 
 `app.jadpo`:
 
@@ -4961,31 +4952,22 @@ $ jadpo build kiosk
 ### What `jadpo build` writes
 
 Its Rust goes in `build/rust/<deployable>/`: the program's crate and a
-`cdylib`, `jadpo-worker-<deployable>`. The `cdylib` exports the Worker's
-`fetch`, `scheduled` and `queue`, and `hand_on` for work handed on,
-through the Workers host. A Worker serving a `WEBSOCKET` route also
-exports the handlers of its sockets' Durable Object: `fetch`,
-`webSocketMessage`, `webSocketClose`, `webSocketError` and `alarm`. It is given the program, its build stamp and
+`cdylib`, `jadpo-worker-<deployable>`. It is given the program, its build stamp and
 each store's migrations, as a native binary is.
 
-It links the package driver, which every Worker has; PostgreSQL's when the
-project keeps a database, since every deployable's tick reaches each
-store; SMTP's when the deployable reaches an SMTP connection; and no
-other.
-
-It runs no services and writes no `compose.yaml`: a connection to a
-package with `runs:` that it calls gives `host:`, where the service is
-hosted, and the Worker calls it there as any API ([Services on
-Workers](11-integrations.md#services-on-workers)).
-
-It is built for `wasm32-unknown-unknown` in release, offline and
-`--locked`, without the runtime's `testing` feature, into the cargo target
-the native deployables share. Its release profile, from its workspace, is
-fat link-time optimisation in one codegen unit at `opt-level = "s"`, for
-size, since a Cloudflare plan limits what a Worker uploads. It is then
-bound by wasm-bindgen's own library, at the release the lock holds, so
-nothing is downloaded and no command-line tool has to match. The module's
-name section and its `producers` section are left out.
+- **What it exports.** The Worker's `fetch`, `scheduled` and `queue`, and `hand_on` for work handed
+  on. A Worker serving a `WEBSOCKET` route also exports the handlers of its sockets' Durable Object:
+  `fetch`, `webSocketMessage`, `webSocketClose`, `webSocketError` and `alarm`.
+- **What it links.** The package driver, which every Worker has; PostgreSQL's when the project keeps a
+  database, since every deployable's tick reaches each store; SMTP's when the deployable reaches an
+  SMTP connection; and no other.
+- **Services.** It runs none and writes no `compose.yaml`. A connection to a package with `runs:` that
+  it calls gives `host:`, where the service is hosted
+  ([Services on Workers](11-integrations.md#services-on-workers)).
+- **How it is compiled.** For `wasm32-unknown-unknown` in release, offline and `--locked`, for size
+  (`opt-level = "s"`), since a Cloudflare plan limits what a Worker uploads. The runtime's `testing`
+  feature, and the module's name and `producers` sections, are left out. wasm-bindgen is built in, so
+  nothing more is downloaded.
 
 Into `build/target/<deployable>/`, over what an earlier build left there,
 go:
@@ -5060,11 +5042,10 @@ for another. Its fields:
   Worker logs only when it is enabled, and the Wrangler Jadpo pins leaves
   it off when the file doesn't say so.
 - **`secrets: { required: [ ] }`**: the variable of each setting without a
-  `default:`. A binding on Workers is a variable or a secret, and a
-  required secret is Wrangler's one way to name a binding that must be set
-  without giving its value. So `wrangler deploy` refuses until each is
-  set, which [`jadpo config push`](#jadpo-config-push) does. A setting with
-  a default is left to it.
+  `default:`. `wrangler deploy` refuses until each is set, which
+  [`jadpo config push`](#jadpo-config-push) does. A required secret is Wrangler's one way to name a
+  binding that must be set without giving its value. A setting with a default is left to
+  it.
 - **`hyperdrive: [ ]`**: each database's address setting as a Hyperdrive
   binding by its variable. Hyperdrive is Cloudflare's connection pool in
   front of your database ([PostgreSQL through
@@ -5128,27 +5109,22 @@ work](12-jobs-and-events.md#running-background-work)). That reaches the
 Worker that handed it on, whatever name `wrangler deploy --name` or
 `--env` gave it.
 
-Wrangler's own `deploy --dry-run`, at the version Jadpo pins, accepts the
-file with no account and no warning, in tests run with every network
-connection refused. A real `wrangler deploy` accepted it too, queue and
-dead-letter consumers, cron, Hyperdrive and rate limits, measured once, from one location (London, LHR), on 2026-11-04.
+Tests run Wrangler's own `deploy --dry-run`, at the version Jadpo pins, on this file, and it accepts
+it with no warning.
 
-`wrangler deploy --env <name>` on this file, which has no such section,
-warns that there is none but deploys, keeping the file's bindings, as a Worker
-named `<name in the file>-<name given>`. That Worker also claims the file's
-queues, and a queue has one consumer, so take the `queues` out of a copy
-of the file before deploying a second Worker beside the first.
+**Deploying a second Worker.** `wrangler deploy --env <name>` deploys this file as a Worker named `<name
+in the file>-<name given>`, keeping the file's bindings, and warns that the file has no such section.
+That Worker also claims the file's queues, and a queue has one consumer. So take the `queues` out of a
+copy of the file before deploying a second Worker beside the first.
 
-**A Worker in the same account.** A call from a Worker to another Worker's
-`workers.dev` address in the same account is refused unless the calling Worker
-has Cloudflare's `global_fetch_strictly_public` compatibility flag, which the
-file doesn't set, so a real provider isn't affected. A model reached this way
-answers `500 misconfigured`, and `operation.failed` logs it.
+**Calling a Worker in the same account.** A call from a Worker to another Worker's `workers.dev` address
+in the same account is refused unless the calling Worker has Cloudflare's `global_fetch_strictly_public`
+compatibility flag, which the file doesn't set. A model reached this way answers `500 misconfigured`, and
+`operation.failed` logs it. A provider outside the account isn't affected.
 
 ### The build stamp
 
-Its target is `wasm`. The module holds the stamp as a constant, as a
-binary does, and the manifest gives the deployable's target as `wasm`.
+The module holds the same stamp a binary does, with the target `wasm`.
 
 ### The screen
 
@@ -5184,8 +5160,8 @@ The `--json` data gives `wrangler`; the module's `path`, `bytes` and
 null; and every deployable's `per_instance`, each `connection` and its
 `max_concurrent`, empty except on a Worker that reaches a cap.
 
-The upload and the start, measured once, from one location (London, LHR), on 2026-11-04, against Cloudflare's limits of 10 MB
-compressed on its paid plan and 1 second to start:
+Cloudflare's limits are 10 MB compressed on its paid plan and 1 second to start. These were measured
+once, from one location, on 2026-11-04:
 
 | Worker | Upload | Gzipped | Start |
 |---|---|---|---|
@@ -5217,19 +5193,17 @@ Hyperdrive](05-data.md#postgresql-through-hyperdrive)). A text binding of
 that name is reached directly, over TLS through `startTls()`. A D1 store
 is its D1 binding's database.
 
-Until each database the project keeps migrations in has been compared
-with the build's migrations and found current, each request compares them
-first. A migration not applied, one that changed since, or one the build
-doesn't have that [an older build can't start
-after](05-data.md#going-back-to-the-build-before), is logged as `runtime.startup_failed` and the
-request answered `503`. A database it can't reach yet is logged as
-`runtime.waiting` and answered the same. So a migration applied after the
-Worker is deployed is picked up by its next request, with no restart. Once
-current, an isolate replays the erasure log before it serves anything, each
-isolate as it starts, answering `503` until it has ([What erasure doesn't
-rewrite](15-personal-data.md#what-erasure-doesnt-rewrite)). Then it doesn't
-compare again, and logs `runtime.started` with
-each connection whose driver wasn't built.
+Before it serves anything, an isolate:
+
+1. **Compares each database's migrations** with the build's, on each request until they are current. It
+   logs `runtime.startup_failed` for a migration not applied, one that changed since, or one the build
+   doesn't have that [an older build can't start
+   after](05-data.md#going-back-to-the-build-before). It logs `runtime.waiting` for a database it can't
+   reach yet. Either way the request is answered `503`. So a migration applied after the Worker is
+   deployed is picked up by its next request, with no restart.
+2. **Replays the erasure log,** answering `503` until it has
+   ([What erasure doesn't rewrite](15-personal-data.md#what-erasure-doesnt-rewrite)).
+3. **Logs `runtime.started`,** with each connection whose driver wasn't built. It doesn't compare again.
 
 ### Serving
 
@@ -5255,14 +5229,11 @@ A streamed answer (`ai.stream`) is a `ReadableStream`, each event sent as
 it is read. A client that goes away ends the request, and with it the
 model's call.
 
-An invocation has at most six connections waiting for their answer's head
-at once, as Cloudflare allows. The runtime counts them across its
-database, its providers, SMTP and its own fetches, the work it leaves in
-`waitUntil` included. A seventh waits for one within its own timeout, and
-one whose timeout passes first never went out, so it is sent again where
-a call may be. `max_concurrent:` caps a connection's calls per isolate,
-and a slot one invocation gives back goes to the call of another that has
-waited longest.
+**Calls at once.** Cloudflare lets an invocation have at most six connections waiting for the start of
+their answer. The runtime counts them across its database, its providers, SMTP and its own fetches, the
+work it leaves in `waitUntil` included. A seventh waits within its own timeout. One whose timeout passes
+first never went out, so it is sent again where a call may be. `max_concurrent:` caps a connection's calls
+per isolate.
 
 ### The tick
 
@@ -5309,9 +5280,7 @@ each message parked whole for an operator as `dead_lettered`, with its id
 and event when they can be read, and acknowledged. So `jadpo deliveries`
 lists it, and a retry has the tick read it again.
 
-A message whose `retry()` throws would be acknowledged when the handler
-ends well. So the handler throws once every message is answered, and
-Cloudflare hands again each one not acknowledged.
+A message Cloudflare isn't told is done is handed over again, even when its `retry()` throws.
 
 ### What it logs
 
