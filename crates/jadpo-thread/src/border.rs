@@ -355,8 +355,8 @@ impl Side {
         *self.0.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    #[cfg(target_os = "linux")]
-    fn registered(&self) -> Arc<Vec<Registered>> {
+    /// Those services, as it was last told of them.
+    pub fn registered(&self) -> Arc<Vec<Registered>> {
         let devices = self.0.devices.lock();
         Arc::clone(&devices.unwrap_or_else(PoisonError::into_inner))
     }

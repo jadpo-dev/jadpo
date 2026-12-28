@@ -64,8 +64,9 @@ openthread = [
     "dep:if-addrs",
 ]
 # A Thread device for tests to pair (src/testing.rs), registering as devices
-# do, by OpenThread's own client: never built outside a test.
-testing = ["openthread", "openthread/srp-client"]
+# do, by OpenThread's own client, at an address it makes in the range the
+# network's border router gives: never built outside a test.
+testing = ["openthread", "openthread/slaac", "openthread/srp-client"]
 
 [target.'cfg(unix)'.dev-dependencies]
 # The pseudo-terminals the tests' radios are on.

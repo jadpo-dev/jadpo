@@ -119,7 +119,8 @@ radios.
   Rows: area 11, "Jadpo as a Thread border router".
 - [ ] **MT20 Security review of Thread and the border router** `opus ·
   xhigh` after MT19, **needs a maintainer** at the end, with a real radio
-  and devices: area 11, "Pairing a new device", "Thread networks". Two
+  and devices: area 11, "Pairing a new device", "Thread networks", "Jadpo
+  as a border router". Two
   reviewers go over MT8 to MT19 against the pages: Wi-Fi and Thread
   credentials (settings, memory, logs, Bluetooth), the dataset fetch's
   session, the Spinel parser with a fuzz target, service registration,

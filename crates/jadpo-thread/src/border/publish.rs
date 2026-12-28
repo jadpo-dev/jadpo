@@ -832,7 +832,8 @@ impl Publisher {
 
     /// Answers a resolver that isn't mDNS's.
     fn reply(&mut self, to: SocketAddr, id: u16, questions: &[Question], now: Instant) {
-        if self.replies.len() >= REPLIES {
+        // Looked at first, so that a flood costs nothing but its reading.
+        if self.replies.len() >= REPLIES || self.reply_room.next() > now {
             return;
         }
         let mut found: Vec<usize> = Vec::new();

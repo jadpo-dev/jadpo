@@ -830,6 +830,7 @@ topics = [
   "pairing-matter-devices",
   "controlling-matter-devices",
   "thread-networks",
+  "jadpo-as-a-border-router",
   "matter-types",
 ]
 details = [
@@ -1186,8 +1187,8 @@ controlling-matter-devices = ["11-integrations: Matter commands, reads and write
 thread-networks = [
   "11-integrations: Thread through a border router on the network",
   "11-integrations: A Thread radio of Jadpo's own",
-  "11-integrations: Jadpo as a Thread border router",
 ]
+jadpo-as-a-border-router = ["11-integrations: Jadpo as a Thread border router"]
 how-the-matter-controller-works = [
   "11-integrations: The Matter connection and its fabric",
   "11-integrations: Pairing and removing a Matter device on the network",
