@@ -121,6 +121,15 @@ impl Device {
         }
     }
 
+    /// How many tries to pair with it there were, since it last said.
+    pub(crate) fn asked(&self) -> u64 {
+        let mut asked = 0;
+        while let Some(count) = self.said("asked", Duration::from_secs(1)) {
+            asked = count.as_u64().expect("a count");
+        }
+        asked
+    }
+
     /// The port it answers at.
     #[cfg(target_os = "macos")]
     pub(crate) fn port(&self) -> u16 {
@@ -541,8 +550,43 @@ fn a_wrong_code_fails_wrong_code_and_leaves_the_device_as_it_was() {
         }
         (_, other) => panic!("expected wrong_code, got {other:?}"),
     }
+    // Asked once, since a device closes its window after 20 failed tries.
+    assert_eq!(device.asked(), 1);
     // The device still pairs from its own code.
     paired(&controller, &device, 3);
+}
+
+/// A device that is busy, or ends the pairing before the passcode is tried,
+/// has said nothing of the code, and is asked again.
+#[test]
+fn a_device_that_hasnt_tried_the_passcode_is_asked_again_and_pairs() {
+    let controller = controller(true);
+    for (node_id, untried) in [(4, "--busy"), (5, "--cuts-short")] {
+        let device = Device::start("plug", &[untried, "2"]);
+        paired(&controller, &device, node_id);
+        assert_eq!(device.asked(), 3, "{untried}");
+    }
+}
+
+/// One that never gets as far as the passcode fails for that, and soon.
+#[test]
+fn a_device_that_always_ends_the_pairing_first_fails_refused() {
+    let controller = controller(true);
+    let device = Device::start("plug", &["--cuts-short", "1000"]);
+    assert!(controller.pair(request(6, device.code())));
+    match ended(&controller, Duration::from_secs(120)) {
+        (
+            _,
+            Happening::Failed {
+                refusal, detail, ..
+            },
+        ) => {
+            assert_eq!(refusal, Refusal::Refused, "{detail}");
+            assert!(detail.contains("other than the passcode"), "{detail}");
+        }
+        (_, other) => panic!("expected refused, got {other:?}"),
+    }
+    assert_eq!(device.asked(), 3);
 }
 
 #[test]
