@@ -144,6 +144,7 @@ mod grant_owners;
 mod hidden_records;
 mod http;
 mod incident;
+mod includes;
 mod inspect;
 mod installing;
 mod interactive;

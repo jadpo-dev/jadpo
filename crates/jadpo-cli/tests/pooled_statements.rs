@@ -3,13 +3,16 @@
 //! `internal_fault` in 8 of 12 runs: tokio-postgres looks up a type it
 //! doesn't know through a *named* statement, and a pooler that hands out a
 //! server connection a transaction at a time may run its `Bind` where its
-//! `Parse` never ran. So the driver names no statement, ever.
+//! `Parse` never ran. So the driver names no statement there: it names one
+//! only where the server's own process number is the one the connection was
+//! told as it opened, which a pooler makes up.
 //!
 //! [`Pooler`] is what the driver would meet: it stands between the driver
 //! and one PostgreSQL connection and, each time that connection goes idle,
 //! deallocates every prepared statement on it, as if the next statement had
 //! landed on another server connection. It passes the client's own
-//! authentication through. Local runs use a server of the test's own on TCP,
+//! authentication through, and gives it a cancel key of its own, as a pooler
+//! must: the client's session is on no one server process. Local runs use a server of the test's own on TCP,
 //! since the pooler speaks TCP.
 
 use std::collections::VecDeque;
@@ -182,7 +185,11 @@ impl Pooler {
         seen: &Seen,
     ) {
         let mut started = false;
-        while let Some(message) = read_typed(server) {
+        while let Some(mut message) = read_typed(server) {
+            if message[0] == b'K' {
+                // The process, then the secret.
+                message[8] ^= 1;
+            }
             let deallocating = matches!(
                 shared.lock().expect("the upstream").asked.front(),
                 Some(Asked::Deallocate)
@@ -274,7 +281,7 @@ fn a_vector_is_read_through_a_pooler_that_moves_between_statements() {
         // A statement on its own, as a read runs and the runtime's short
         // steps do: the lookup that fails on a pool has nothing holding it
         // to one server connection.
-        for _ in 0..3 {
+        for _ in 0..6 {
             let rows = store
                 .query_once("SELECT meaning FROM meaning ORDER BY id", &[])
                 .await

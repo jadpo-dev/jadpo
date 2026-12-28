@@ -146,12 +146,13 @@ Developers won't touch Jadpo if it's slower.
   (`host-workers/src/deployable.rs`) together rather than one after another.
   Done when CPU time per request and cold start under workerd fall, measured
   against the reference.
-- [ ] **9.4 Reads: includes and statements:** `opus · high` includes run one
-  after another and dedupe their keys in O(n²) (`jadpo-runtime/src/read.rs`);
-  PostgreSQL statements aren't prepared once and reused
-  (`jadpo-drivers/src/postgres/driver.rs`); rows allocate a name per field.
-  Done when the signed-in list and large-rows workloads improve with no
-  change in results.
+- [ ] **9.4b Reads: what each row costs:** `opus · high` reading a large row
+  natively uses more CPU a request than Bun or Node. Profile the large-rows
+  and signed-in list workloads (`benchmarks/harness/todo.py`, `golden.py`)
+  and take what pays: text copied more than once between the wire,
+  `SqlValue` and `Value`, and `rules_held` reading values a second time
+  (`jadpo-runtime/src/data/read.rs`). Done when CPU a request on the
+  large-rows workload falls with no change in results.
 - [ ] **9.5 Incremental checking in `jadpo dev` and the LSP:** `opus · xhigh`
   every save re-checks the project from scratch (`jadpo-cli/src/dev.rs`), a
   node's byte offsets invalidate the whole graph (`jadpo-graph/src/node.rs`),

@@ -7,15 +7,20 @@ use std::fmt;
 use std::future::Future;
 use std::rc::Rc;
 use std::task::{Poll, Waker};
+use std::time::Instant;
 
 use bytes::BytesMut;
-use jadpo_runtime::{Database, Isolation, LocalFuture, Row, SqlValue, StoreError, Transaction};
+use jadpo_runtime::{
+    Database, Isolation, LocalFuture, Reading, Readings, Row, SqlValue, StoreError, Transaction,
+};
 use tokio_postgres::config::Host;
+use tokio_postgres::error::SqlState;
 use tokio_postgres::types::{FromSql, IsNull, Kind, ToSql, Type, to_sql_checked};
-use tokio_postgres::{Client, Config, NoTls};
+use tokio_postgres::{Client, Config, NoTls, Statement};
 
 use super::classify::{Cause, classify};
 use super::extension_types::{self, Described};
+use super::statements::{Naming, PLAN_FOR_VALUES, Server, Statements, WHICH_SERVER, Way};
 use super::wire;
 use crate::{Endpoint, Stream, Transport, Trust, within};
 
@@ -69,21 +74,20 @@ impl Slots {
 /// go ([`Counted`]).
 type Written = Rc<std::cell::Cell<u64>>;
 
-/// A connection kept between transactions: its client, what it has
-/// written, where it is told of a statement left running, and its place
-/// among [`MAX_OPEN`].
-type Idle = (Client, Written, Rc<Left>, Slot);
+/// A connection just opened: its client, what it has written, where it is
+/// told of a statement left running, and whether it may name statements.
+type Opened = (Client, Written, Rc<Left>, Naming);
 
 /// What a transaction begins on: an idle connection, or the place for a
 /// new one.
 enum Got {
-    Idle(Idle),
+    Idle(Conn),
     New(Slot),
 }
 
 /// An idle connection, or a place for a new one once fewer than
 /// [`MAX_OPEN`] are open, waiting until there is either.
-async fn next(slots: &Rc<Slots>, idle: &RefCell<Vec<Idle>>) -> Got {
+async fn next(slots: &Rc<Slots>, idle: &RefCell<Vec<Conn>>) -> Got {
     std::future::poll_fn(|cx| {
         if let Some(kept) = idle.borrow_mut().pop() {
             return Poll::Ready(Got::Idle(kept));
@@ -319,10 +323,17 @@ struct Pool {
     /// How long one attempt at an endpoint may take: the address's
     /// `connect_timeout`, or [`CONNECT_MS`].
     connect_ms: u64,
-    idle: RefCell<Vec<Idle>>,
+    idle: RefCell<Vec<Conn>>,
     slots: Rc<Slots>,
     /// The name of each extension's type its columns have had, by number.
     type_names: RefCell<HashMap<u32, String>>,
+    /// How many times a change to the schema has been met that a prepared
+    /// statement can't follow. A connection forgets what it prepared
+    /// before the latest.
+    changes: std::cell::Cell<u64>,
+    /// A statement prepared on a connection wasn't there: something shares
+    /// or clears its sessions, so none names a statement again.
+    unnamed: std::cell::Cell<bool>,
 }
 
 impl Pool {
@@ -330,7 +341,7 @@ impl Pool {
     /// its security says to; the platform's own pooler (Hyperdrive, on
     /// Workers) without, since the pooler uses TLS to the database (chunk
     /// 8.2i).
-    async fn connect(&self) -> Result<(Client, Written, Rc<Left>), StoreError> {
+    async fn connect(&self) -> Result<Opened, StoreError> {
         self.connect_hearing(None).await
     }
 
@@ -339,7 +350,7 @@ impl Pool {
     async fn connect_hearing(
         &self,
         notified: Option<&Rc<RefCell<Notified>>>,
-    ) -> Result<(Client, Written, Rc<Left>), StoreError> {
+    ) -> Result<Opened, StoreError> {
         let mut last = StoreError::Unavailable;
         for endpoint in &self.endpoints {
             // Each attempt within the address's `connect_timeout`, or ten
@@ -394,15 +405,21 @@ impl Pool {
         &self,
         endpoint: &Endpoint,
         notified: Option<Rc<RefCell<Notified>>>,
-    ) -> Result<(Client, Written, Rc<Left>), Attempt> {
+    ) -> Result<Opened, Attempt> {
+        // On Workers every connection is another request's soon, and there
+        // is no clock to read.
+        let direct = !cfg!(target_family = "wasm") && !self.transport.is_pooler(endpoint);
+        let opened = direct.then(Instant::now);
         // A check Workers reports at the first write over TLS.
         let refused = Rc::new(RefCell::new(None));
         let (stream, trust) = self.open(endpoint, &refused).await?;
         let written = Written::default();
+        let described = Described::default();
+        let process = described.process();
         let stream = Counted {
             inner: stream,
             written: Rc::clone(&written),
-            described: Described::default(),
+            described,
         };
         let connected = self.config.connect_raw(stream, NoTls).await;
         if let (Err(_), Some(error), Some(trust), Endpoint::Tcp { host, .. }) =
@@ -438,7 +455,11 @@ impl Pool {
                     }
                     notified.borrow_mut().end();
                 }));
-                Ok((client, written, left))
+                let naming = match (opened, process.get()) {
+                    (Some(opened), Some(process)) => Naming::Unproven(Server { process, opened }),
+                    _ => Naming::Never,
+                };
+                Ok((client, written, left, naming))
             }
             Err(error) => {
                 let error = store_error(&error);
@@ -457,26 +478,35 @@ impl Pool {
     async fn take(&self) -> Result<Conn, StoreError> {
         loop {
             match next(&self.slots, &self.idle).await {
-                Got::Idle((client, written, left, slot)) => {
-                    if client.is_closed() {
+                Got::Idle(mut conn) => {
+                    if conn.client.is_closed() {
                         continue;
                     }
-                    return Ok(Conn {
-                        client,
-                        written,
-                        left,
-                        slot,
-                        reused: true,
-                    });
+                    conn.reused = true;
+                    if self.unnamed.get() {
+                        conn.name_none();
+                    } else if conn.changes != self.changes.get() {
+                        conn.statements.borrow_mut().clear();
+                    }
+                    conn.changes = self.changes.get();
+                    return Ok(conn);
                 }
                 Got::New(slot) => {
-                    let (client, written, left) = self.connect().await?;
+                    let (client, written, left, naming) = self.connect().await?;
+                    let naming = if self.unnamed.get() {
+                        Naming::Never
+                    } else {
+                        naming
+                    };
                     return Ok(Conn {
                         client,
                         written,
                         left,
                         slot,
                         reused: false,
+                        naming: std::cell::Cell::new(naming),
+                        statements: RefCell::default(),
+                        changes: self.changes.get(),
                     });
                 }
             }
@@ -486,18 +516,27 @@ impl Pool {
     /// Keeps a connection for the next transaction, if it is still sound
     /// and fewer than [`MAX_IDLE`] are kept.
     fn give_back(&self, conn: Conn) {
-        let Conn {
-            client,
-            written,
-            left,
-            slot,
-            ..
-        } = conn;
         let mut kept = self.idle.borrow_mut();
-        if !client.is_closed() && kept.len() < MAX_IDLE {
-            kept.push((client, written, left, slot));
+        if !conn.client.is_closed() && kept.len() < MAX_IDLE {
+            kept.push(conn);
             drop(kept);
             self.slots.wake();
+        }
+    }
+
+    /// Notes why `conn`'s prepared statement couldn't run, so that it isn't
+    /// met again: here, or on the store's other connections, which prepared
+    /// theirs before the same change.
+    fn outdated(&self, conn: &Conn, why: &Outdated) {
+        match why {
+            Outdated::Changed => {
+                self.changes.set(self.changes.get() + 1);
+                conn.statements.borrow_mut().clear();
+            }
+            Outdated::Missing => {
+                self.unnamed.set(true);
+                conn.name_none();
+            }
         }
     }
 }
@@ -587,8 +626,10 @@ impl tokio::io::AsyncWrite for Counted {
     }
 }
 
-/// One connection taken from the pool.
+/// One connection, taken from the pool or kept in it between transactions.
 struct Conn {
+    /// Before its statements, so that they are dropped with it gone and
+    /// send no `Close` for each.
     client: Client,
     /// What it has written, so a statement is sent again only when none of
     /// it went.
@@ -600,6 +641,56 @@ struct Conn {
     /// It was idle, so the server may have closed it meanwhile: a first
     /// round trip that finds it gone is sent again on another.
     reused: bool,
+    /// Whether it names the statements it uses again.
+    naming: std::cell::Cell<Naming>,
+    statements: RefCell<Statements<Statement>>,
+    /// The pool's count of schema changes when it last looked.
+    changes: u64,
+}
+
+impl Conn {
+    /// Names no statement from now on.
+    fn name_none(&self) {
+        self.naming.set(Naming::Never);
+        self.statements.borrow_mut().clear();
+    }
+
+    /// What a connection sends before a transaction or a statement outside
+    /// one, in the same round trip, on its way to naming statements: on its
+    /// first, a question that tells whether its session is its own, and on
+    /// its second, how to plan what it names. A connection is any pooler's
+    /// until proven otherwise, and what fails here only leaves its
+    /// statements unnamed.
+    async fn settle(&self) {
+        match self.naming.get() {
+            Naming::Unproven(server) => {
+                let asked = self.client.query_typed(WHICH_SERVER, &[]).await;
+                let proven = asked.is_ok_and(|rows| {
+                    let [row] = rows.as_slice() else {
+                        return false;
+                    };
+                    match (row.try_get(0), row.try_get(1)) {
+                        (Ok(process), Ok(age)) => server.is(process, age, Instant::now()),
+                        _ => false,
+                    }
+                });
+                self.naming.set(if proven {
+                    Naming::Proven
+                } else {
+                    Naming::Never
+                });
+            }
+            Naming::Proven => {
+                // What follows in this round trip may be prepared already:
+                // the setting is there before it runs by name.
+                self.naming.set(Naming::Named);
+                if self.client.batch_execute(PLAN_FOR_VALUES).await.is_err() {
+                    self.name_none();
+                }
+            }
+            Naming::Never | Naming::Named => {}
+        }
+    }
 }
 
 /// Runs `a` and `b` together, `a` polled first, until both finish: what
@@ -632,6 +723,30 @@ async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
         }
     })
     .await
+}
+
+/// Runs each of `all` together, polled in order, until every one finishes:
+/// [`both`] for any number.
+async fn all_of<T>(mut all: Vec<std::pin::Pin<Box<dyn Future<Output = T> + '_>>>) -> Vec<T> {
+    let mut done: Vec<Option<T>> = all.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut waiting = false;
+        for (one, done) in all.iter_mut().zip(&mut done) {
+            if done.is_none() {
+                match one.as_mut().poll(cx) {
+                    Poll::Ready(value) => *done = Some(value),
+                    Poll::Pending => waiting = true,
+                }
+            }
+        }
+        if waiting {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+    done.into_iter().flatten().collect()
 }
 
 /// A statement as a transaction or [`Database::query_once`] sends it.
@@ -775,11 +890,116 @@ impl Stop {
     }
 }
 
-async fn send(client: &Client, op: &Op<'_>) -> Result<Done, tokio_postgres::Error> {
-    match op {
-        Op::Query(sql, params) => client.query_typed(sql, params).await.map(Done::Rows),
-        Op::Execute(sql, params) => client.execute_typed(sql, params).await.map(Done::Count),
-        Op::Batch(sql) => client.batch_execute(sql).await.map(|()| Done::Ran),
+/// Why a statement gave nothing.
+enum Refused {
+    /// It ran or might have, and this is what came of it.
+    Store(StoreError),
+    /// It didn't run, because of how it was prepared, and may be sent again
+    /// unnamed.
+    Outdated(Outdated),
+    /// It ran and gave this, but preparing it for its next use failed,
+    /// which aborts a transaction it was in.
+    Unprepared(Done, Box<tokio_postgres::Error>),
+}
+
+/// Why a prepared statement no longer runs.
+enum Outdated {
+    /// The schema changed so that it would give columns of other types,
+    /// which PostgreSQL refuses a prepared statement for good.
+    Changed,
+    /// The server hasn't it, or has another by its name: the session isn't
+    /// this connection's alone, or something cleared it.
+    Missing,
+}
+
+impl Outdated {
+    /// Whether that is what `error`, of a statement prepared or run by name,
+    /// says. The routine tells PostgreSQL's one refusal from others of its
+    /// code, whatever language its message is in.
+    fn read(error: &tokio_postgres::Error) -> Option<Outdated> {
+        let db = error.as_db_error()?;
+        if *db.code() == SqlState::INVALID_SQL_STATEMENT_NAME
+            || *db.code() == SqlState::DUPLICATE_PSTATEMENT
+        {
+            return Some(Outdated::Missing);
+        }
+        (*db.code() == SqlState::FEATURE_NOT_SUPPORTED
+            && db.routine() == Some("RevalidateCachedQuery"))
+        .then_some(Outdated::Changed)
+    }
+
+    fn or_store(error: &tokio_postgres::Error) -> Refused {
+        match Outdated::read(error) {
+            Some(outdated) => Refused::Outdated(outdated),
+            None => Refused::Store(store_error(error)),
+        }
+    }
+}
+
+/// Sends `op` on `conn`. With `named`, a statement `conn` has used before
+/// runs by the name it was prepared under, or is prepared for its next use
+/// in this one's round trip.
+async fn send(conn: &Conn, op: &Op<'_>, named: bool) -> Result<Done, Refused> {
+    let client = &conn.client;
+    let (sql, params, rows) = match op {
+        Op::Query(sql, params) => (*sql, *params, true),
+        Op::Execute(sql, params) => (*sql, *params, false),
+        Op::Batch(sql) => {
+            let ran = client.batch_execute(sql).await;
+            return ran
+                .map(|()| Done::Ran)
+                .map_err(|error| Refused::Store(store_error(&error)));
+        }
+    };
+    let types: Vec<u32> = params.iter().map(|(_, ty)| ty.oid()).collect();
+    // tokio-postgres would look up the type a parameter sent without one
+    // turns out to have.
+    let way = if named
+        && conn.naming.get() == Naming::Named
+        && !types.contains(&wire::oid::UNSPECIFIED)
+    {
+        conn.statements.borrow_mut().used(sql, &types)
+    } else {
+        Way::Unnamed
+    };
+    if let Way::Named(statement) = &way {
+        let params: Vec<&(dyn ToSql + Sync)> = params.iter().map(|(param, _)| *param).collect();
+        let ran = if rows {
+            client.query(statement, &params).await.map(Done::Rows)
+        } else {
+            client.execute(statement, &params).await.map(Done::Count)
+        };
+        return ran.map_err(|error| Outdated::or_store(&error));
+    }
+    let run = async {
+        if rows {
+            client.query_typed(sql, params).await.map(Done::Rows)
+        } else {
+            client.execute_typed(sql, params).await.map(Done::Count)
+        }
+    };
+    if matches!(way, Way::Unnamed) {
+        return run
+            .await
+            .map_err(|error| Refused::Store(store_error(&error)));
+    }
+    let types: Vec<Type> = params.iter().map(|(_, ty)| ty.clone()).collect();
+    let (ran, prepared) = both(run, client.prepare_typed(sql, &types)).await;
+    let mut statements = conn.statements.borrow_mut();
+    match (ran, prepared) {
+        (ran, Ok(statement)) => {
+            statements.prepared(sql, statement);
+            ran.map_err(|error| Refused::Store(store_error(&error)))
+        }
+        // The statement's own error is the one to give: preparing it in the
+        // transaction it aborted fails after it.
+        (Err(error), Err(_)) => {
+            statements.forget(sql);
+            Err(Refused::Store(store_error(&error)))
+        }
+        // It stays as one being prepared, so that this isn't tried, and a
+        // transaction aborted, each second time it is used.
+        (Ok(done), Err(error)) => Err(Refused::Unprepared(done, Box::new(error))),
     }
 }
 
@@ -912,6 +1132,8 @@ impl Postgres {
                 idle: RefCell::new(Vec::new()),
                 slots: Rc::new(Slots::default()),
                 type_names: RefCell::new(HashMap::new()),
+                changes: std::cell::Cell::new(0),
+                unnamed: std::cell::Cell::new(false),
             }),
         })
     }
@@ -1034,6 +1256,7 @@ impl Database for Postgres {
                 begin: Some(begin_sql(isolation)),
                 failed: None,
                 saved: Vec::new(),
+                batched: false,
             }) as Box<dyn Transaction>)
         })
     }
@@ -1050,6 +1273,7 @@ impl Database for Postgres {
                 begin: Some(begin_read_only_sql(isolation)),
                 failed: None,
                 saved: Vec::new(),
+                batched: false,
             }) as Box<dyn Transaction>)
         })
     }
@@ -1072,16 +1296,26 @@ impl Database for Postgres {
                 let conn = self.pool.take().await?;
                 let before = conn.written.get();
                 let running = Running::on(&self.pool, &conn);
-                let answered = conn.client.query_typed(sql, &typed).await;
+                let op = Op::Query(sql, &typed);
+                let ((), answered) = both(conn.settle(), send(&conn, &op, true)).await;
                 running.done();
                 match answered {
-                    Ok(rows) => {
-                        let read = read_rows(&conn.client, &self.pool, &rows).await;
+                    // Outside a transaction, failing to prepare it for the
+                    // next time undoes nothing.
+                    Ok(done) | Err(Refused::Unprepared(done, _)) => {
+                        let read = match done {
+                            Done::Rows(rows) => read_rows(&conn.client, &self.pool, &rows).await,
+                            Done::Count(_) | Done::Ran => Ok(Vec::new()),
+                        };
                         self.pool.give_back(conn);
                         return read;
                     }
-                    Err(error) => {
-                        let error = store_error(&error);
+                    // Refused before it ran, so it goes again, unnamed.
+                    Err(Refused::Outdated(why)) => {
+                        self.pool.outdated(&conn, &why);
+                        self.pool.give_back(conn);
+                    }
+                    Err(Refused::Store(error)) => {
                         if conn.reused
                             && error == StoreError::Unavailable
                             && conn.written.get() == before
@@ -1144,6 +1378,9 @@ struct PgTransaction {
     /// What `failed` was at each savepoint still open, latest last: going
     /// back to one undoes the error after it.
     saved: Vec<Option<StoreError>>,
+    /// Whether it ran SQL of its caller's own, such as a migration's: what
+    /// follows may read tables it has just changed, so it names nothing.
+    batched: bool,
 }
 
 impl PgTransaction {
@@ -1156,19 +1393,39 @@ impl PgTransaction {
         result
     }
 
+    /// What a statement refused on `conn` in this transaction means to the
+    /// runtime. One that couldn't run as it was prepared leaves the
+    /// transaction aborted, and the action runs again without it.
+    fn refused(pool: &Pool, conn: &Conn, refused: Refused) -> StoreError {
+        let refused = match refused {
+            Refused::Unprepared(_, error) => Outdated::or_store(&error),
+            other => other,
+        };
+        match refused {
+            Refused::Outdated(why) => {
+                pool.outdated(conn, &why);
+                StoreError::ConcurrentChange
+            }
+            Refused::Store(error) => error,
+            Refused::Unprepared(_, error) => store_error(&error),
+        }
+    }
+
     /// Sends `op`, with the transaction's `BEGIN` before it in the same
     /// round trip when it is the first. A connection that was idle and
     /// turns out closed began nothing and ran nothing, so both go again
     /// on another. `BEGIN` fails only when its connection does, and then
-    /// the statement after it does too.
+    /// the statement after it does too. A first statement that couldn't run
+    /// as it was prepared goes again too, in a transaction begun again.
     async fn run(&mut self, op: Op<'_>) -> Result<Done, StoreError> {
+        let named = !self.batched;
         let Some(begin) = self.begin.take() else {
             let done = match &self.conn {
                 Some(conn) => {
                     let running = Running::on(&self.pool, conn);
-                    let sent = send(&conn.client, &op).await;
+                    let sent = send(conn, &op, named).await;
                     running.done();
-                    sent.map_err(|error| store_error(&error))
+                    sent.map_err(|refused| Self::refused(&self.pool, conn, refused))
                 }
                 None => Err(StoreError::Unavailable),
             };
@@ -1179,12 +1436,25 @@ impl PgTransaction {
                 return self.note(Err(StoreError::Unavailable));
             };
             let running = Running::on(&self.pool, conn);
-            let (begun, done) =
-                both(conn.client.batch_execute(begin), send(&conn.client, &op)).await;
+            let ((), (begun, done)) = both(
+                conn.settle(),
+                both(conn.client.batch_execute(begin), send(conn, &op, named)),
+            )
+            .await;
             running.done();
-            let error = match begun {
-                Ok(()) => return self.note(done.map_err(|error| store_error(&error))),
-                Err(error) => store_error(&error),
+            let error = match (begun, done) {
+                (Ok(()), Err(Refused::Outdated(why))) => {
+                    self.pool.outdated(conn, &why);
+                    match conn.client.batch_execute("ROLLBACK").await {
+                        Ok(()) => continue,
+                        Err(error) => store_error(&error),
+                    }
+                }
+                (Ok(()), done) => {
+                    let done = done.map_err(|refused| Self::refused(&self.pool, conn, refused));
+                    return self.note(done);
+                }
+                (Err(error), _) => store_error(&error),
             };
             if conn.reused && error == StoreError::Unavailable {
                 // Its place goes back before another is taken.
@@ -1199,6 +1469,79 @@ impl PgTransaction {
             }
             return self.note(Err(error));
         }
+    }
+
+    /// Sends `reads` together and gives what each found, as far as the
+    /// first refused. PostgreSQL runs them in order and, once it refuses
+    /// one, answers those after it only that the transaction is aborted.
+    async fn run_each(&mut self, reads: &[Reading<'_>]) -> Readings {
+        let mut read = Readings::with_capacity(reads.len());
+        let Some(conn) = &self.conn else {
+            read.push(Err(StoreError::Unavailable));
+            return read;
+        };
+        let mut bound = Vec::with_capacity(reads.len());
+        let mut unbound = None;
+        for reading in reads {
+            match bind(&reading.params) {
+                Ok(params) => bound.push(params),
+                Err(error) => {
+                    unbound = Some(error);
+                    break;
+                }
+            }
+        }
+        let typed: Vec<_> = bound.iter().map(|params| typed(params)).collect();
+        let ops: Vec<_> = reads
+            .iter()
+            .zip(&typed)
+            .map(|(reading, params)| Op::Query(reading.sql, params))
+            .collect();
+        let named = !self.batched;
+        let running = Running::on(&self.pool, conn);
+        let sent = all_of(
+            ops.iter()
+                .map(|op| Box::pin(send(conn, op, named)) as std::pin::Pin<Box<_>>)
+                .collect(),
+        )
+        .await;
+        running.done();
+        let mut found = Vec::with_capacity(sent.len());
+        let mut refused = None;
+        for done in sent {
+            match done {
+                Ok(Done::Rows(rows)) => found.push(rows),
+                Ok(Done::Count(_) | Done::Ran) => found.push(Vec::new()),
+                Err(error) => {
+                    refused = Some(Self::refused(&self.pool, conn, error));
+                    break;
+                }
+            }
+        }
+        for rows in &found {
+            // The names of an extension's types can't be asked for in a
+            // transaction a later read aborted: that read's error is why.
+            let rows = match names_of(&conn.client, &self.pool, rows).await {
+                Ok(()) => read_named(&self.pool, rows),
+                Err(error) => Err(refused.take().unwrap_or(error)),
+            };
+            let failed = rows.is_err();
+            read.push(rows);
+            if failed {
+                refused = None;
+                unbound = None;
+                break;
+            }
+        }
+        if let Some(error) = refused {
+            read.push(Err(error));
+            unbound = None;
+        }
+        if let (Some(Err(error)), None) = (read.last(), &self.failed) {
+            self.failed = Some(error.clone());
+        }
+        read.extend(unbound.map(Err));
+        read
     }
 
     /// Ends the transaction with `sql`, keeping the connection for the next
@@ -1261,7 +1604,32 @@ impl Transaction for PgTransaction {
     }
 
     fn batch<'a>(&'a mut self, sql: &'a str) -> LocalFuture<'a, Result<(), StoreError>> {
+        self.batched = true;
         Box::pin(async move { self.run(Op::Batch(sql)).await.map(|_| ()) })
+    }
+
+    /// In one round trip, `BEGIN` and the first going before the rest when
+    /// nothing has been sent yet.
+    fn query_each<'a>(&'a mut self, reads: &'a [Reading<'a>]) -> LocalFuture<'a, Readings> {
+        Box::pin(async move {
+            let mut read = Readings::with_capacity(reads.len());
+            let mut rest = reads;
+            if self.begin.is_some()
+                && let Some((first, others)) = reads.split_first()
+            {
+                let rows = self.query(first.sql, &first.params).await;
+                let refused = rows.is_err();
+                read.push(rows);
+                if refused {
+                    return read;
+                }
+                rest = others;
+            }
+            if !rest.is_empty() {
+                read.extend(self.run_each(rest).await);
+            }
+            read
+        })
     }
 
     fn savepoint(&mut self) -> LocalFuture<'_, Result<(), StoreError>> {
@@ -1457,6 +1825,11 @@ async fn read_rows(
     rows: &[tokio_postgres::Row],
 ) -> Result<Vec<Row>, StoreError> {
     names_of(client, pool, rows).await?;
+    read_named(pool, rows)
+}
+
+/// `rows` as the runtime reads them, their types' names known.
+fn read_named(pool: &Pool, rows: &[tokio_postgres::Row]) -> Result<Vec<Row>, StoreError> {
     let names = pool.type_names.borrow();
     rows.iter().map(|row| read_row(row, &names)).collect()
 }

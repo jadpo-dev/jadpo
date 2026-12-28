@@ -309,7 +309,7 @@ def parse_log(path,offset,target):
                 entries.append(match.group(1));active=True
         elif active:
             entries[-1]+='\n'+line.lstrip('\t')
-    return text,[entry.strip() for entry in entries]
+    return text,[entry.strip() for entry in entries if not base.spike.OPENS_SESSION.match(entry)]
 
 
 def runtime_pids(pg,target):

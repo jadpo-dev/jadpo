@@ -8,12 +8,12 @@ checked-with: this checkout's jadpo on every gate run
 # Policy
 <!-- topic: policy -->
 
-Policy says who may do what to which stored records. Each entity, a kind
-of stored record such as a todo, lists who may create, read, change and
-delete its records. The compiler applies those lists to every read and
-write your code makes, so you never write a permission check yourself.
+Policy says who may do what to your stored records. You write it once, on each
+entity (a kind of stored record, such as a todo). Jadpo then applies it to
+every read and write your code makes, so you never write a permission check
+yourself.
 
-This todo may be created, read, changed and deleted only by its owner:
+Only its owner may create, read, change or delete this todo:
 
 `domains/todos/entities/todo.jadpo`:
 
@@ -39,15 +39,20 @@ entity Todo {
 }
 ```
 
-`owner_id` is a reference to a `User`, so the person it points to is the
-one let in. A caller no list names is refused, and a todo they may not
-read behaves as if it didn't exist ([When policy says no](#when-policy-says-no)).
+| Line | What it does |
+|---|---|
+| `owner_id: User.id {` | A reference to the `User` who owns the todo. |
+| `policy: {` | Starts the lists of who may do what. |
+| `create: [owner_id]` | Lets the person `owner_id` points to create the todo. |
+| `read: [owner_id]` | Lets the same person read it. The next two lines do the same for changing and deleting it. |
+
+A caller no list names is refused. A todo they may not read behaves as if it
+didn't exist ([When policy says no](#when-policy-says-no)).
 
 `entity`, `policy:`, `Uuid`, `Text` and `OnDelete` are built into Jadpo.
 `Todo` and `User` are your app's own, and `use` brings `User` in from its
-own file. Your app says which entity is a person in `app.jadpo`, which is
-what lets a list mean "the signed-in user"
-([The principal](08-identity.md#the-principal)):
+own file. In `app.jadpo`, your app says which entity is the person who signs
+in ([The principal](08-identity.md#the-principal)):
 
 `domains/todos/entities/user.jadpo`:
 
@@ -90,8 +95,8 @@ Each entry in a list names who it lets in, in one of five ways:
 | [Policy and background work](#policy-and-background-work) | `Access.system` | schedules and subscribers, limited to the tenant their event came from |
 | [Another record's grant](#another-records-grant) | `ShoppingList.read(list_id)` | whoever may read the list the record points at |
 
-Any entry can also hold only while the record's own fields say so, such as
-`Access.authenticated(when: sharing == Sharing.household)`
+An entry can also apply only while the record's own fields meet a condition,
+such as `Access.authenticated(when: sharing == Sharing.household)`
 ([Readers chosen per record](#readers-chosen-per-record)).
 
 When your app is shared by many customer companies, [Tenancy](#tenancy)
@@ -101,15 +106,13 @@ keeps each company's records to its own members, whatever the lists say.
 <!-- topic: grants -->
 
 A grant says who may do one thing to an entity's records. An entity's
-`policy:` holds up to four lists of them, one for each thing: `create`,
-`read`, `update` and `delete`. Anyone a list names is enough to let a
-caller in, and anything not listed is refused. So "who can delete a
-project?" is one line in the project's file. In the `Todo` at the top of
-[Policy](#policy), `delete: [owner_id]` lets the todo's owner delete it,
-and nobody else.
+`policy:` holds up to four lists of grants: `create`, `read`, `update` and
+`delete`. A caller needs to match only one entry in a list. Anyone who matches
+none is refused. In the `Todo` at the top of [Policy](#policy),
+`delete: [owner_id]` lets the todo's owner delete it, and nobody else.
 
-Policy is always on. From the first line of code, every create, read,
-update or delete your code can reach needs a grant.
+Policy is always on. Every create, read, update or delete your code can reach
+needs a grant.
 
 ### Which grant an action needs
 
@@ -130,17 +133,20 @@ removes the record or runs the lifecycle's `delete` transition
 So a soft delete, which keeps the record but hides it, still needs
 `delete`.
 
-Bringing a record back needs both. A transition marked `reaches: hidden`
-([Restoring a hidden record](05-data.md#restoring-a-hidden-record)) needs
-`update`, as every transition does, and, when the lifecycle has a `delete`
-transition, `delete` as well, so nobody can undo a delete they couldn't
-have made. Without a `delete` transition, the records it reaches were
-hidden by other transitions or by time, which `update` governs, so
-`update` alone decides. An action listed under `actions:` has its line
-decide both, as it decides every write in its own body
-([Permissions on actions](#permissions-on-actions)). A caller who lacks
-either gets the record's not-found failure, as for any record they may not
-change ([When policy says no](#when-policy-says-no)).
+Bringing a deleted record back needs both `update` and `delete`, so nobody can
+undo a delete they couldn't have made. This applies to a transition marked
+`reaches: hidden`
+([Restoring a hidden record](05-data.md#restoring-a-hidden-record)):
+
+- When the lifecycle has a `delete` transition, it needs both.
+- When it has none, `update` is enough, since the records were hidden by other
+  transitions or by time.
+- In an action listed under `actions:`, the action's line decides both, as it
+  decides every write in its own body
+  ([Permissions on actions](#permissions-on-actions)).
+
+A caller who lacks either gets the record's not-found failure, as for any
+record they may not change ([When policy says no](#when-policy-says-no)).
 
 Here responders work on a support desk's enquiries, and only its owners may
 bin one or take it out of the bin:
@@ -579,21 +585,20 @@ test "a responder may retitle an enquiry, but not bin it or bring it back" {
 
 `Entity.field_upload()` gives a client somewhere to send a file for one of
 the entity's `File` fields ([Uploading](16-built-in-services.md#uploading)).
-Asking for one needs the `create` or `update` grant on the entity. Anyone
-either list names may ask. A grant that tests a record's fields, such as a
-user field or a role held in the record, has no record to test yet, so it
-lets in anyone signed in; the write that attaches the file is held to the
-grant in full.
+Asking for one needs the `create` or `update` grant on the entity. Some grants
+test a record's fields, such as a user field or a role held in the record.
+There is no record to test yet, so these let in anyone signed in. The write
+that attaches the file is then checked against the grant in full.
 
 ## A user field on the record
 <!-- topic: a-user-field-on-the-record -->
 
-Use a user field when a record belongs to one person, such as a todo and
-its owner. A user field is a reference to the user entity, the entity your
-app's [principal](08-identity.md#the-principal) names for the people who
-sign in. Naming it in a list, such as `read: [owner_id]`, lets in the user
-it points to. A reference to the principal's service entity lets in that
-service in the same way.
+Use a user field when a record belongs to one person, as a todo does to its
+owner. Name the field in a list, such as `read: [owner_id]`, and the user it
+points to is let in. The field is a reference to the user entity, the one your
+app's [principal](08-identity.md#the-principal) names for the people who sign
+in. A reference to the principal's service entity lets in that service in the
+same way.
 
 On the user entity itself, `id` names the caller's own record:
 `read: [id]` lets each person read only their own.
@@ -606,10 +611,9 @@ names someone else as the owner is refused.
 
 ### The field can't be changed by an update
 
-A user field that any list names can't be changed by an ordinary update,
-since changing it would hand the record to someone else. You don't mark it
-`immutable:` for that. To hand a record to someone else, write a named
-action and list it in root `policy.jadpo`, as [Permissions on actions](#permissions-on-actions) shows.
+An ordinary update can't change a user field that any list names, since that
+would hand the record to someone else. You don't need to mark it `immutable:`.
+To hand a record over, write a named action for it and list it in root `policy.jadpo`, as [Permissions on actions](#permissions-on-actions) shows.
 
 ## A membership role
 <!-- topic: a-membership-role -->
@@ -622,8 +626,8 @@ membership entity, whose `membership:` section names three of its fields:
 - `member`: who holds it, a reference to the user entity;
 - `role`: the field that holds the role, typed with an enum.
 
-The role enum lives beside the membership in the same domain, and other
-domains use it by its full name. There is no global roles file.
+The role enum is in the same domain as the membership, and other domains use it
+by its full name:
 
 ```jadpo fragment
 // domains/accounts/types/company_role.jadpo
@@ -659,14 +663,20 @@ entity CompanyMembership {
 }
 ```
 
-Here only a company's owners may add, change or remove members. Each
-member may also read their own membership, and delete it to leave.
+| Line | What it does |
+|---|---|
+| `type CompanyRole = Enum {` | Lists the roles. |
+| `membership: {` | Says which of the fields below hold the membership. |
+| `scope: company_id` | The role is held in this company. |
+| `member: user_id` | This user holds it. |
+| `role: role` | The field `role` says which role it is. |
+| `create: [CompanyRole.owner]` | Lets only the company's owners add members. |
+| `delete: [CompanyRole.owner, user_id]` | Lets owners remove a member, and lets members leave. |
 
 ### Using a role on other records
 
-A role applies to another entity through that entity's reference to the
-scope, the same reference [tenancy](#tenancy) uses. A `Project` with a
-`company_id` takes its grants from the roles held in its company:
+Another entity can use the role when it has a reference to the scope, such as a
+`Project` with a `company_id`. Its grants then name roles held in that company:
 
 ```jadpo fragment
 // domains/projects/entities/project.jadpo
@@ -700,11 +710,11 @@ entity Project {
 
 ### Roles that need a way in
 
-Staff often sign in through their company's provider, such as Google or
-Microsoft, so that switching their account off there ends their access
-everywhere. If they could also sign in by magic link and keep their
-roles, it wouldn't. A membership's `requires:` says, for each role, how
-its holder must have signed in for the role to count:
+A role can count only when its holder signed in a certain way. For example,
+staff often sign in through their company's provider, such as Google, so that
+switching off their account there ends their access everywhere. That fails if
+they can also sign in by magic link and keep their roles. A membership's
+`requires:` says how the holder of each role must have signed in:
 
 ```jadpo fragment
 // domains/desk/entities/staff_member.jadpo
@@ -745,16 +755,14 @@ entity StaffMember {
   rather than open by default.
 
 A role counts on a request only when the caller's current session meets
-every line of its block. Otherwise the person is just themselves,
-without that role: Ann, signed in by link, is a customer like any other.
-Nothing is refused when she signs in. The requirement applies wherever
-the role is named: grants, a field's own `policy:`, lines under
-`actions:`, listed queries and what the proofs count on. You write it
-once.
+every line of its block. Otherwise the person has no such role on that
+request. An admin who signs in by magic link isn't refused, but is treated as
+a customer like any other. You write the requirement once, and it applies
+wherever the role is named: grants, a field's own `policy:`, lines under
+`actions:`, listed queries and the compiler's proofs of who may read what.
 
-A membership whose role doesn't count doesn't make its holder a member
-of its tenant for that request either, so tenancy fails closed
-([Tenancy](#tenancy)).
+A membership whose role doesn't count doesn't make its holder a member of its
+tenant on that request either ([Tenancy](#tenancy)).
 
 A session started through a provider that any role's requirement names
 lasts a day, not 30 days, so a person the company switches off loses the
@@ -792,9 +800,9 @@ with one factor ([Signing in for a route test](13-testing.md#signing-in-for-a-ro
 ## Anyone signed in, or anyone
 <!-- topic: anyone-signed-in-or-anyone -->
 
-Use these for records that everyone signed in, or the whole world, may
-see, such as published articles. `Access.authenticated` lets in anyone who
-is signed in. `Access.public` lets in anyone at all, signed in or not.
+Use `Access.authenticated` to let in anyone who is signed in, and
+`Access.public` to let in anyone at all, signed in or not. They suit records
+such as published articles:
 
 ```jadpo fragment
 entity Article {
@@ -824,11 +832,10 @@ There is no administrator who bypasses policy.
 ## Readers chosen per record
 <!-- topic: readers-chosen-per-record -->
 
-Some records are read by people chosen one record at a time. A
-household's shopping list is for everyone at home, or only for the people
-its owner shares it with, and an item is read by whoever may read a list it
-is on. Three kinds of entry say this in a grant list, with a membership
-holding who was chosen:
+Sometimes who may read a record is chosen for that one record. A shopping list
+may be for everyone at home, or only for the people its owner shares it with,
+and an item is for whoever may read a list it is on. These entries in a grant
+list say so:
 
 | Entry | Written | Lets in |
 |---|---|---|
@@ -852,24 +859,23 @@ names only while the record's own fields meet the condition:
     }
 ```
 
-The list's owner may always read it. Anyone else signed in may read it
-while its `sharing` is `Sharing.household`. On a tenant's records,
-`Access.authenticated` lets in anyone signed in who belongs to the
-record's tenant, and the tenant is tested as always, so here it is anyone
-in the household.
+The list's owner may always read it. Anyone else in the household may read it
+while its `sharing` is `Sharing.household`. That is because the household is
+this app's tenant, and on a tenant's records `Access.authenticated` lets in
+only people who belong to that tenant ([Tenancy](#tenancy)).
 
 An entry that is a call takes `when:` after its argument:
 `TeamRole.lead(team_id, when: archived == false)`.
 
-The condition is written as a lifecycle's `visible:` is
-([Lifecycle](05-data.md#lifecycle)): it compares the record's own fields,
-named bare, with fixed values, joined by `and` and `or`. It never tests a
+The condition compares the record's own fields with fixed values, joined by
+`and` and `or`, as a lifecycle's `visible:` does
+([Lifecycle](05-data.md#lifecycle)). Name the fields bare. It can't test a
 parameter, the caller or another record
 ([`policy.grant_condition_invalid`](../errors/policy.grant_condition_invalid.md)).
 For another record, name its grant instead.
 
-Whether a caller is let in shows what the condition tests, so it tests
-only fields everyone the entity's `read:` lets in may read, as `visible:`
+Being let in tells a caller what the condition tests. So it may test only
+fields that everyone the entity's `read:` lets in may read, as `visible:`
 does ([`policy.output_field_unproved`](../errors/policy.output_field_unproved.md)).
 
 ### Another record's grant
@@ -911,19 +917,22 @@ The link entity has one reference to each side; two to either is
 [`policy.scope_ambiguous`](../errors/policy.scope_ambiguous.md). A link
 can't decide `create:`, since a new record has no link to it yet.
 
-A grant goes one hop. The entity it names holds no such entry itself
-([`policy.grant_chained`](../errors/policy.grant_chained.md)), so who may
-reach a record is written on it or on the one record beside it. The other
-record, and a link's, belongs to the same domain and is kept in the same
-store, never Redis, and neither form stands under `actions:`, whose
-lines are checked whichever records an action reaches
-([`policy.binding_invalid`](../errors/policy.binding_invalid.md)). Both
-are part of a database statement, so an entity kept in Redis
-([`data.redis_unsupported`](../errors/data.redis_unsupported.md)) or
-behind a record cache
-([`data.cache_invalid`](../errors/data.cache_invalid.md)) holds neither.
+Another record's grant has these limits:
 
-Entries still only add up: each lets more people in, and none takes anyone
+- **It goes one hop.** The entity it names can't hold such an entry itself
+  ([`policy.grant_chained`](../errors/policy.grant_chained.md)). So who may
+  reach a record is written on it, or on the one record beside it.
+- **Both are in one domain and one store.** The other record, and a link's,
+  belongs to the same domain and is kept in the same store. Neither form can be
+  used under `actions:`, whose lines are checked whichever records an action
+  reaches ([`policy.binding_invalid`](../errors/policy.binding_invalid.md)).
+- **No Redis and no record cache.** Both forms are part of a database
+  statement. So an entity kept in Redis
+  ([`data.redis_unsupported`](../errors/data.redis_unsupported.md)) or behind a
+  record cache ([`data.cache_invalid`](../errors/data.cache_invalid.md)) can't
+  use either.
+
+As with every grant, each entry lets more people in, and none takes anyone
 out.
 
 ### Chosen readers
@@ -948,33 +957,36 @@ belongs to its tenant.
 
 ### What decides who may reach a record
 
-A field a `when:` tests, and a reference another record's grant goes
-through, decide who may reach the record. As with a user field, an
+A field a `when:` tests decides who may reach the record, and so does a
+reference that another record's grant goes through. So, as with a user field, an
 ordinary update can't change them
-([`type.field_update_forbidden`](../errors/type.field_update_forbidden.md)),
-and an action listed under `actions:` may: turning a list from
-`Sharing.chosen` to `Sharing.household` is an action of its own, with who
-may call it. A link entity's two references are kept the same way.
+([`type.field_update_forbidden`](../errors/type.field_update_forbidden.md)).
+Only an action listed under `actions:` may. Turning a list from
+`Sharing.chosen` to `Sharing.household` is therefore an action of its own, with
+its own line saying who may call it. A link entity's two references can't be
+changed either.
 
-Creating a link record also needs `update` on the record it links, beside
-the link's own `create:`. Putting an item on a list needs the caller to be
-allowed to change the item: otherwise anyone could put someone else's item
-on a list of their own, and read it there. Like the tenant, it is checked
-in the create's own statement, and a caller who fails it is refused with
-403 `not_permitted`.
+Creating a link record needs its own `create:`, and also `update` on the record
+it links. So to put an item on a list, the caller must be allowed to change the
+item. Otherwise anyone could put someone else's item on a list of their own,
+and read it there. This is checked in the create's own statement, as the tenant
+is, and a caller who fails it is refused with 403 `not_permitted`.
 
 ### What reaching a record proves
 
-Jadpo proves what each caller may see
-([What else shows a field](#what-else-shows-a-field)). Reaching a record
-through an entry with a `when:` proves what the entry proves, about that
-record only. Reaching it through another record's grant proves one thing
-more: whoever may read a list may read the items a `ListEntry` puts on it.
-So a query listing a list's items outputs any of their fields, while
-storing a list's field on an item copies it to people who may not read the
-list, which needs a person's acceptance (`PolicyChange.field_copied`). A
-`where:` and an order are checked against how the caller reached the
-record.
+The compiler proves that each caller may read what your code shows them
+([What else shows a field](#what-else-shows-a-field)). These entries give it
+something to go on:
+
+- An entry with a `when:` proves what the entry says, about that record only.
+- Another record's grant proves one thing more: whoever may read a list may
+  read the items a `ListEntry` puts on it. So a query of a list's items may
+  output any of their fields.
+
+It doesn't work the other way. Storing a list's field on an item copies it to
+people who may not read the list, which needs a person's acceptance
+(`PolicyChange.field_copied`). A `where:` and an order are checked against how
+the caller reached the record.
 
 Background work reads the other record's grants through the hop: a list
 granting `Access.system` lets a schedule read the items on it
@@ -982,10 +994,10 @@ granting `Access.system` lets a schedule read the items on it
 
 ### As SQL
 
-`jadpo sql` shows both in each statement. A `when:` is its condition
-beside the entry, `("sharing" = $4 AND $3)`. Another record's grant is an
-`EXISTS` of that record, with its `visible:` and its own grants inside,
-and through a link the link's records around it. For the item above:
+`jadpo sql` shows both in each statement. A `when:` adds its condition beside
+the entry, `("sharing" = $4 AND $3)`. Another record's grant is an `EXISTS` on
+that record, with its `visible:` and its own grants inside. Through a link,
+that is wrapped in an `EXISTS` on the link's records. For the item above:
 
 ```text
   WHERE ("item"."added_by_id" = $2 OR EXISTS (SELECT 1 FROM "list_entry"
@@ -1007,9 +1019,10 @@ A whole application for households. People sign up, start a household and
 add each other to it. A list is for the whole household or for the people
 its owner chooses, and an item is read by whoever may read a list it is on.
 
-The household is the tenant. Starting one is listed, since a household
-with no members has nobody to grant anything, and so is changing who a
-list is for, since `sharing` decides who may read it:
+The household is the tenant. Two actions are listed in `policy.jadpo`.
+Starting a household is one, since a new household has no members to grant
+anything. Changing who a list is for is the other, since `sharing` decides who
+may read it:
 
 `app.jadpo`:
 
@@ -1866,11 +1879,11 @@ test "an item goes on a list only by someone who may change both" {
 ## Policy and background work
 <!-- topic: policy-and-background-work (was background-work) -->
 
-Schedules, event subscribers and later runs are the work your app does
-without a request ([Background work](12-jobs-and-events.md)). They run as the system
-caller, which gets exactly what `Access.system` grants. To let them read or
-change an entity's records, name `Access.system` in its lists, such as
-`update: [owner_id, Access.system]`.
+Schedules, event subscribers and later runs do work without a request
+([Background work](12-jobs-and-events.md)). To let them read or change an
+entity's records, name `Access.system` in its lists, such as
+`update: [owner_id, Access.system]`. They run as the system caller, which gets
+exactly what `Access.system` grants.
 
 The system is nobody signed in, and it holds no membership. So:
 
@@ -1880,28 +1893,29 @@ The system is nobody signed in, and it holds no membership. So:
 
 ### `Access.public` doesn't let background work in
 
-An entity grants background work explicitly. A schedule, a subscriber or
-a batch that reaches a statement only `Access.public` grants is a compile
-error, `policy.system_grant_missing`, in the same way that
-`policy.effect_ungranted` refuses such a route.
+Background work needs `Access.system` by name. A schedule, a subscriber or a
+batch that reaches a read or write only `Access.public` grants is a compile
+error, `policy.system_grant_missing`.
 
 ### Nothing grants it
 
-So is one that reaches a statement no list grants anyone, such as a create
-on an entity with no `create:`. It could only ever be refused, and a route
-reaching it is `policy.effect_ungranted`, so nothing could run it.
+It is the same error when no list grants the read or write to anyone, such as a
+create on an entity with no `create:`. A route that reaches one is
+`policy.effect_ungranted`, so nothing could run it.
 
 ### A list naming only people
 
-So is one that reaches a list naming only people: `create:
-[Access.authenticated]`, `update: [owner_id]`, a role, a line under
-`actions:` without `Access.system`, or a listed query, whose line can't
-name it. What counts is what the code could reach, whichever branch runs,
-as for a route anyone may call (`policy.public_grant_missing`).
+It is the same error again when the list names only people:
 
-So an action a route and a subscriber share is refused when the people's
-write is on a branch the subscriber never takes. Split it: the subscriber
-runs an action of its own, which the route's action may call
+- `create: [Access.authenticated]`, `update: [owner_id]` or a role;
+- a line under `actions:` without `Access.system`;
+- a listed query, whose line can't name it.
+
+What counts is what the code could reach, whichever branch runs, as for a
+route anyone may call (`policy.public_grant_missing`). So an action that a
+route and a subscriber share is refused even when the people's write is on a
+branch the subscriber never takes. Split it: the subscriber runs an action of
+its own, which the route's action may call
 ([How to fix it](../errors/policy.system_grant_missing.md#how-to-fix-it)).
 
 ### Which tenant background work reaches
@@ -1914,11 +1928,10 @@ lets in:
   of the tenant's `id` type;
 - a batch's run within the tenant its saved values of that type name.
 
-A subscriber or a batch whose value names no tenant reaches no tenant's
-records, only those every tenant shares. A value names no tenant when
-there is none, when it is `none`, or when its values name different
-tenants. So "no tenant" means every tenant for a schedule, which names
-none by design, and none for work that names its tenant by a value. [Jobs
+A subscriber or a batch may name no tenant: it has no such value, the value is
+`none`, or its values name different tenants. Then it reaches only the records
+every tenant shares. A schedule is different, since it never names a tenant
+and reaches them all. [Jobs
 and events](12-jobs-and-events.md) covers this under "Background work and
 tenants".
 
@@ -1936,9 +1949,8 @@ A line under `actions:` that names `Access.system` lets the system in
 beside whoever else the line names. A line naming only `Access.system`
 still lets in no request.
 
-No request is ever the system. Only the runtime's runner makes the system
-caller. Every request, and every call a test makes, with a caller or
-without one, runs as someone else.
+No request ever runs as the system, and nor does any call a test makes, with a
+caller or without one. Only Jadpo's own runner for background work does.
 
 ### Actions the system runs inside a request
 
@@ -1953,21 +1965,19 @@ request:
 - the `on_first_sign_in:` action, which [Sign-in and identity](08-identity.md) runs
   for a person the app hasn't seen before.
 
-None of them reaches a tenant's records, only those every tenant shares,
-since no tenant's event starts them and "no tenant" means every tenant
-only for a schedule. Each is let in only by `Access.system`. So when one
-of them reaches a grant, or a line under `actions:`, that doesn't name
-`Access.system`, that is `policy.system_grant_missing`, reported where the
-action is named.
+No tenant's event starts them, so they reach only the records every tenant
+shares. Each is let in only by `Access.system`. When one reaches a grant, or a
+line under `actions:`, that doesn't name it, that is
+`policy.system_grant_missing`, reported where the action is named.
 
 ### Proving which tenant work is for
 
-A subscriber or a batch's run works in the tenant a value names: the
-event's field of the tenant's `id` type, or what the run saves of it. A
-caller could pass the id of a tenant they don't belong to. So that value
-must come from a record of that tenant the action read or wrote under its
-caller's policy. Otherwise it is `policy.event_tenant_unproved`, reported
-at the value.
+A subscriber or a batch's run works in the tenant that a value names: the
+event's field of the tenant's `id` type, or what the run saves of it. If that
+value came straight from a request, a caller could pass the id of a tenant they
+don't belong to. So the action must take it from a record of that tenant which
+it read or wrote under its caller's policy. Otherwise it is
+`policy.event_tenant_unproved`, reported at the value.
 
 The usual fix is to read the tenant first,
 `attempt Household.get(household_id)`, or to name the tenant of a record
@@ -2011,10 +2021,9 @@ under "What a run reaches under policy".
 
 ### Tenant proof across actions
 
-A record an action returns keeps its proof of which tenant it belongs to
-when the caller is another action in the same request. The called action
-read, created or changed it under the same caller and in the same
-transaction, so the caller may read it, change it, copy between it and
+When one action calls another, the record it gets back is proved already. The
+called action read, created or changed it under the same caller and in the same
+transaction. So the calling action may read it, change it, copy between it and
 its own records, and name its tenant, without reading it again. Here
 `find_chore` is a helper the other actions share:
 
@@ -2050,14 +2059,11 @@ Use tenancy when your app is shared by many customer companies, so that
 one company never sees another's data. Each customer is a tenant: one
 record of an entity you choose, such as `Company`.
 
-People belong to a company through a membership. A membership is a
-stored record, such as a `CompanyMembership`, that says which user holds
-which role in which company. Its entity has a `membership:` section naming
-those three fields: `scope`, the company; `member`, the user; and `role`,
-such as `CompanyRole.owner` ([A membership role](#a-membership-role)
-shows one in full). Grants then name roles: an entry such as
-`CompanyRole.viewer` in a record's `read:` list lets in the users who hold
-that role in the record's company.
+People belong to a company through a membership, a stored record that says
+which user holds which role in which company
+([A membership role](#a-membership-role) shows one in full). Grants then name
+roles. An entry such as `CompanyRole.viewer` in a record's `read:` list lets in
+the users who hold that role in the record's company.
 
 ### Naming the tenant
 
@@ -2090,13 +2096,11 @@ records. Naming a tenant adds these rules to every entity:
   belong to no company, and its grants apply as they would without
   tenancy.
 
-A request has no current tenant of its own, and the signed-in caller
-carries no company. Each record's tenant is the company its tenancy
-reference names, and a caller who belongs to several companies is let in
-to each one's records by their membership there. A route says which
-company it works in through its input, such as a `company_id` in its path
-or body, and policy checks the caller's membership in the company of
-each record the route reads or changes.
+There is no "current company" on a request or on the signed-in caller. A route
+says which company it works in through its input, such as a `company_id` in its
+path or body. Policy then checks the caller's membership in the company of each
+record the route reads or changes. So someone who belongs to several companies
+can reach the records of each.
 
 An entity with two references to `Company` names, in its `policy:`, the
 one that decides where it belongs, such as `tenant: source_company_id`.
@@ -2105,12 +2109,14 @@ An entity you add belongs to a tenant unless a person accepts otherwise,
 as every change that widens access needs
 ([Protecting policy](#protecting-policy)).
 
-A company's first membership founds it, in the action that creates the
-company ([Founding a tenant](#founding-a-tenant)). Every other membership
-is created by someone who belongs already, as the membership's own
-`create:` says, or by someone joining with an invitation one of them made
-([Joining by an invitation](#joining-by-an-invitation)). So nobody makes
-themselves a member, or an owner, of someone else's company.
+Nobody can make themselves a member, or an owner, of someone else's company.
+A membership is created in one of three ways:
+
+- the first one, in the action that creates the company
+  ([Founding a tenant](#founding-a-tenant));
+- by someone who belongs already, as the membership's own `create:` says;
+- by someone joining with an invitation that a member made
+  ([Joining by an invitation](#joining-by-an-invitation)).
 
 ### References stay inside the tenant
 
@@ -2585,10 +2591,9 @@ company, or the entity has two references to `Company`, and the one its
 ### A unique rule holds within its tenant
 
 A `unique:` rule on a tenant's records holds within each tenant. Northwind
-and Contoso may each have a project called Launch, but a second Launch in
-Northwind is the failure the create maps it to under `conflict:`, here
-`ProjectNameTaken`. So a conflict never tells one company what another
-stores.
+and Contoso may each have a project called Launch. A second Launch in Northwind
+fails with what the create names under `conflict:`, here `ProjectNameTaken`. So
+a conflict never tells one company what another stores.
 
 The compiler does this by adding the record's tenancy reference to the
 rule's key, the set of fields that must be unique together, so `name`
@@ -2879,22 +2884,22 @@ one allows too.
 
 ### Founding a tenant
 
-A new company has no members, so nobody holds a role that could let
-them create its first membership. That first membership founds the
-company, and it is allowed in one place only: the action that creates the
-company's record. There, the membership's scope is the `id` that the
-company's create gave back, its member is the caller, and nobody belongs
-to the company yet.
+A new company has no members, so nobody holds a role that could let them create
+its first membership. Jadpo allows that first membership in one place only: the
+action that creates the company's record. Its scope must be the `id` that the
+company's create gave back, its member must be the caller, and nobody may
+belong to the company yet.
 
-Any other new membership needs someone who belongs already, even one that
-names its own caller as the member, or an invitation the same action
-redeemed ([Joining by an invitation](#joining-by-an-invitation)). In a grant list, a user field such as
-`member_id` lets in the user it points to. So
-`create: [CompanyRole.owner, member_id]` lets an owner add anyone, and
-anyone else only themselves, and only in a company they already belong
-to. A stranger can't add themselves to a company whose members have all
-left: that is 403 `not_permitted`. Founding a new company still makes its
-founder a member:
+Any other new membership needs a caller who belongs already, or an invitation
+the same action redeemed
+([Joining by an invitation](#joining-by-an-invitation)). That holds even when
+the caller names themselves as the member. So
+`create: [CompanyRole.owner, member_id]` lets an owner add anyone, and lets
+anyone else add only themselves, and only in a company they already belong to.
+A stranger can't add themselves to a company whose members have all left: that
+is 403 `not_permitted`.
+
+Here founding a company makes its founder a member:
 
 ```jadpo check project=tenant-keys file=domains/work/entities/company_membership.jadpo
 use work/entities { Company, Member }
@@ -3131,12 +3136,12 @@ test "nobody seats themselves in a company everyone has left" {
 
 ### Moving a record to another tenant
 
-Moving a record to another company is rare, and it needs an action of its
-own. Only an action listed under `actions:` in root `policy.jadpo` may do
-it ([Permissions on actions](#permissions-on-actions) shows the list). The write checks every reference
-the record keeps, and that no record of the old company refers to it. In
-the new company, it needs what creating the moved record there would: the
-entity's own `create:` and the caller's own membership there.
+Only an action listed under `actions:` in root `policy.jadpo` may move a record
+to another company ([Permissions on actions](#permissions-on-actions) shows the
+list). The write checks every reference the record keeps, and that no record of
+the old company refers to it. In the new company, the caller needs what
+creating the record there would need: the entity's own `create:` and a
+membership of their own.
 
 A membership moved in from another company holds no role its mover
 couldn't give there. So a viewer can't move in an owner's membership they
@@ -3145,10 +3150,10 @@ hold elsewhere.
 ## Joining by an invitation
 <!-- topic: joining-by-an-invitation -->
 
-Someone who belongs to no company can't add themselves to one. To let
-them in, an owner makes an invitation and passes on its link or its code
-however the app likes, such as in an email. The person signs in, redeems
-it, and joins the company with the role the invitation names.
+Nobody can add themselves to a company they don't belong to. To let someone in,
+an owner makes an invitation and sends them its link or code, such as in an
+email. The person signs in, redeems it, and joins the company with the role the
+invitation names.
 
 An invitation is a record of an entity your app writes, whose
 `invitation:` section names four of its fields:
@@ -3375,12 +3380,8 @@ entity CompanyInvitation {
 }
 ```
 
-Making an invitation is an ordinary create, under the entity's own
-`create:`, so here only the company's owners may. The action makes a
-token with `random.token()`, or `random.code(10)` for a code a person
-types ([Randomness](19-standard-library.md#randomness)), keeps only
-`Hash(hash.sha256(token))`, and gives the token back this once, for the
-owner to send on:
+Making an invitation is an ordinary create, under the entity's own `create:`,
+so here only the company's owners may:
 
 ```jadpo check project=tenant-invitations file=domains/work/actions/invite.jadpo
 use work/entities { Company, CompanyInvitation, CompanyNotFound }
@@ -3417,16 +3418,20 @@ action invite(
 }
 ```
 
-`CompanyInvitation.redeem(token)` deletes the invitation whose digest is
-the token's and that hasn't expired, in one statement, and gives it back.
-A wrong token, one used already and one that has expired all fail with
-the same `CompanyInvitationNotFound`, so a failed try says nothing about
-any company.
+| Line | What it does |
+|---|---|
+| `var token: InvitationToken = InvitationToken(random.token())` | Makes a random token for the link. For a code a person types, use `random.code(10)` ([Randomness](19-standard-library.md#randomness)). |
+| `token: Hash(hash.sha256(token))` | Stores only the digest of the token. |
+| `expires_at: clock.now + 7d` | Lets the invitation be used for 7 days. |
+| `return InvitationMade {` | Gives the token back this once, for the owner to send on. |
 
-The redeemed invitation proves its company. A membership created in the
-same action, its scope set from the invitation's `company_id`, its member
-the caller and its role the invitation's `role`, joins the company, as
-founding does:
+`CompanyInvitation.redeem(token)` finds the invitation for this token, deletes
+it and gives it back, all in one statement. A wrong token, one used already and
+one that has expired all fail with the same `CompanyInvitationNotFound`, so a
+failed try says nothing about any company.
+
+The same action then creates the membership. It must take its scope and its
+role from the invitation, and its member must be the caller:
 
 ```jadpo check project=tenant-invitations file=domains/work/actions/join_company.jadpo
 use work/entities { CompanyInvitation, CompanyInvitationNotFound, CompanyMembership }
@@ -3519,8 +3524,8 @@ failure company_invitation_not_found
 - An invitation is used once. Its statement deletes it, so of two
   requests with the same token, one joins and the other is
   `CompanyInvitationNotFound`.
-- Only an action calls `redeem`, and only for someone signed in. For
-  anyone else it finds nothing. A test reaches it through the action.
+- Only an action can call `redeem`. For a caller who isn't signed in, it finds
+  nothing. A test reaches it through the action.
 - The token's key holds across the whole application, not within each
   company as other unique rules do
   ([A unique rule holds within its tenant](#a-unique-rule-holds-within-its-tenant)),
@@ -3605,9 +3610,9 @@ does the whole job, with the routes, a link and a code.
 ## Permissions on actions
 <!-- topic: action-permissions (was actions) -->
 
-Most actions need no permission of their own: an action takes its
-permission from the entities it touches. Root `policy.jadpo` lists the few
-that can't, under `actions:`:
+Most actions need no permission of their own, since the grants of the entities
+they touch decide. Some can't work that way, and you list those under
+`actions:` in root `policy.jadpo`:
 
 - an action that touches no entity, such as an operator's health report,
   which is otherwise refused;
@@ -3630,53 +3635,59 @@ policy {
 }
 ```
 
-The domain is part of the name, as in a call from another domain. A bare
-name that is one domain's action, `transfer_todo:`, is
-`policy.binding_invalid` with the edit that writes `todos.transfer_todo:`,
-and the `use` line that brought the bare name in isn't also reported
-unused; `jadpo fmt` then writes `use todos` in its place.
+| Line | What it does |
+|---|---|
+| `todos.transfer_todo: [Todo.owner_id]` | Lets the current owner of the todo hand it over. |
+| `accounts.create_company: [Access.authenticated]` | Lets anyone signed in create a company. |
+| `monitoring.health_report: [StaffRole.operator]` | Lets only operators run the report, which touches no entity. |
 
-`Todo.owner_id` means the current owner of the todo the action changes.
-For that action, the listed people replace the entity grants on the
-creates, updates, deletes and transitions in its own body. Its reads, and
-the actions it calls, keep their own entities' grants, with the same
-caller. [Field restrictions](#field-restrictions) and
+The line replaces the entity grants for the creates, updates, deletes and
+transitions in the action's own body. Its reads, and the actions it calls, keep
+their own entities' grants, with the same caller. [Field restrictions](#field-restrictions) and
 [tenancy](#tenancy) still apply.
 
 Calling an integration, an outside service such as a payment provider,
 needs nothing extra: permission to run the action covers it.
 
+The domain is part of the name, as in a call from another domain. A bare name,
+`transfer_todo:`, is `policy.binding_invalid`, and the error gives the edit
+that writes `todos.transfer_todo:`. `jadpo fmt` then changes the `use` line to
+`use todos`.
+
 ### Lines that depend on a record
 
 A user field such as `Todo.owner_id`, or a role held in a record such as
 `CompanyRole.owner`, is checked on the records the action itself creates,
-changes or deletes. On an action that changes none of them, such as a
-report, it lets nobody in. The action is then checked as it starts against
-the line's other entries: anyone signed in, or a role held across the
-whole application. With none left, it refuses every caller, so its route
-is `policy.effect_ungranted`.
+changes or deletes. On an action that changes no record, such as a report, such
+an entry lets nobody in. The action is checked as it starts, against the line's
+other entries: anyone signed in, or a role held across the whole application.
+With none left, it refuses every caller, so its route is
+`policy.effect_ungranted`.
 
 A change that matches no record when it runs changes nothing, so no line
 and no grant is checked
 ([A change that may match nothing](#a-change-that-may-match-nothing)).
 
-An action that looks a person up by email,
-[`<Entity>.lookup`](15-personal-data.md#looking-up-one-person-by-email),
-is checked as it starts whatever its line names, since the lookup reads
-behind that line rather than the entity's `read:`. A role held in a
-record, such as `CompanyRole.owner`, is checked in the record whose `id`
-the action is given as its one parameter of that type, so an owner of
-one company never learns who has an account by adding them to another.
-An entry naming a user field lets no one past the lookup, and a line
-with nothing left to check is
-[`policy.lookup_unchecked`](../errors/policy.lookup_unchecked.md). The
-line's entries still decide the action's writes, as above.
+Two kinds of action are always checked as they start, whatever their line
+names.
 
-An action that commands a Matter device through an endpoint read from no
-record, or that reaches the fabric's devices, is checked as it starts
-whatever its line names, since the device would be reached before a write
-of the action's own was refused. An entry that depends on a record lets
-nobody in there
+One is an action that looks a person up by email,
+[`<Entity>.lookup`](15-personal-data.md#looking-up-one-person-by-email), since
+the line, not the entity's `read:`, guards the lookup:
+
+- A role held in a record, such as `CompanyRole.owner`, is checked in the
+  record whose `id` the action is given as its one parameter of that type. So
+  an owner of one company can't learn who has an account by adding them to
+  another.
+- An entry naming a user field lets no one past the lookup. A line with nothing
+  left to check is
+  [`policy.lookup_unchecked`](../errors/policy.lookup_unchecked.md).
+- The line's entries still decide the action's writes, as above.
+
+The other is an action that commands a Matter device through an endpoint read
+from no record, or that reaches the fabric's devices. Otherwise it would reach
+the device before a write of its own was refused. An entry that depends on a
+record lets nobody in there
 ([Commands to a Matter device](#commands-to-a-matter-device)).
 
 ### A call the listing doesn't cover
@@ -3688,24 +3699,24 @@ one that refuses some of the people its line lets in. Say
 would get 403 from `lend_book`. `jadpo check` reports this at the call as
 `policy.call_ungranted`, naming the people the line lets in that the
 called action refuses. Fix it by making the write in the listed action's
-own body, or by listing the called action for exactly those people.
-Listing it for everyone widens it on every path that reaches it. It is
-an error you can decline, for a call that only some callers are meant to
-pass.
+own body, or by listing the called action for exactly those people. Don't list
+it for everyone, which would widen it for every caller that reaches it. You can
+decline this error for a call that only some callers are meant to pass.
 
 ### Listing a query
 
-A query is listed under `actions:` like an action, when it needs fewer
-people than its entity's `read:`. Each listed query's line may only hold
-entries that depend on no record: `Access.authenticated`, or a role held
-across the whole application. Anything else is `policy.binding_invalid`.
-The line is checked as the query starts, on every request, so removing
-someone's role takes effect on their next request. Its records are still
-filtered by the entity's `read:`, and its output fields are proved
-against the line's people, not everyone the entity's `read:` lets in. So
-one entity can give staff a query with stock and sale fields restricted
-to `StaffRole.admin`, beside a catalogue query for every signed-in
-customer.
+List a query under `actions:` when fewer people should run it than its entity's
+`read:` lets in. For example, one query can show staff the stock, while another
+shows every customer the catalogue.
+
+- **Its line** may hold only entries that depend on no record:
+  `Access.authenticated`, or a role held across the whole application. Anything
+  else is `policy.binding_invalid`.
+- **It is checked as the query starts,** on every request. So removing
+  someone's role takes effect on their next request.
+- **Its records** are still filtered by the entity's `read:`.
+- **Its output fields** need to be readable only by the people its line names,
+  not by everyone the entity's `read:` lets in.
 
 A route anyone may call can't run a listed query, since its line never
 names `Access.public` (`policy.public_grant_missing`). A schedule,
@@ -4053,10 +4064,9 @@ test "a role removed is refused on the next request" {
 ### Who may subscribe to a channel
 
 A socket hears a [channel](12-jobs-and-events.md#channels) only when
-policy lets its caller in. A channel keyed by an entity's `id` lets in
-whoever may read that record, by the entity's own `read:` grants and its
-tenant, so a lamp's socket hears the lamp's commands when its caller may
-read the lamp. You write nothing for that.
+policy lets its caller in. When the channel's key is an entity's `id`, whoever
+may read that record may subscribe. So a caller who may read a lamp hears that
+lamp's commands, and you write nothing for it.
 
 A channel without a key, or one that needs other people than its record's
 readers, has a line under `channels:` in `policy.jadpo`, with the same
@@ -4163,18 +4173,18 @@ type Announcements = Channel {
 }
 ```
 
-Anyone may read a lamp, but `Lamp.hub_id` lets in only the service
-a lamp names as its hub, and only for that lamp's key.
-`Access.authenticated` lets anyone signed in hear the announcements. In
-an app with a `tenant:`, every channel has a key, and one for a whole
-household is keyed by the household's `id`, `key: Household.id`
-([A channel for each tenant](12-jobs-and-events.md#a-channel-for-each-tenant)):
-its record is the tenant, so whoever may read the household, its
-members, hears it, and a line such as `home.HouseholdAlerts:
-[HouseholdRole.owner]` lets in only its owners. A keyed channel's record
-is in a tenant already, so a member never hears another household's
-messages. A line that lets nobody in, or a channel without a key and
-without a line, is `policy.channel_ungranted`.
+Anyone may read a lamp, but `Lamp.hub_id` lets in only the service a lamp names
+as its hub, and only for that lamp's key. `Access.authenticated` lets anyone
+signed in hear the announcements. A line that lets nobody in, or a channel
+without a key and without a line, is `policy.channel_ungranted`.
+
+In an app with a `tenant:`, every channel has a key. For a whole household, use
+the household's `id`, `key: Household.id`
+([A channel for each tenant](12-jobs-and-events.md#a-channel-for-each-tenant)).
+Then its members hear it, since they may read the household. A line such as
+`home.HouseholdAlerts: [HouseholdRole.owner]` lets in only its owners. A
+channel's record is always in one tenant, so a member never hears another
+household's messages.
 
 Everyone a channel lets in hears each message sent to it, so a message
 carries only what every one of them may read
@@ -4189,13 +4199,11 @@ who may subscribe.
 ### Commands to a Matter device
 
 A command or write to a [Matter device](11-integrations.md#controlling-matter-devices)
-changes something in the world, so policy treats it as a write, though
-no table changes. A command to an endpoint the action read from one of
-its records counts as an update of that record: switching a lamp updates
-the `Lamp` whose `endpoint` it was sent to, and needs that record's
-`update:` grant, or the action's line under `actions:`, which replaces
-the grant as it does for the action's own writes. You write nothing more
-for a device your records name:
+changes something in the world, so policy treats it as a write, though no table
+changes. When the action read the device's endpoint from a record, the command
+counts as an update of that record. So switching a lamp needs the `update:`
+grant on the `Lamp`, or the action's line under `actions:`, which replaces the
+grant as usual. You write nothing more:
 
 ```jadpo fragment
 // domains/lighting/entities/lamp.jadpo
@@ -4219,28 +4227,31 @@ the same check that lets them rename one.
 
 #### Which record decides
 
-Jadpo follows an endpoint back to the record it was read from. It may be
-written where the command is sent, `lamp.endpoint`, held first in a
-variable that never changes, bound by a `match` on a field that may be
-`none`, or given by a `match` whose every arm gives an endpoint of the
-same record. Each is an update of the record it was read from.
+Jadpo follows an endpoint back to the record it was read from. It can follow
+one that is:
 
-The gate follows the record the endpoint was **read from**. An app that
-copies an endpoint into another record lets whoever may update that other
-record command the device too. Keep each endpoint in the one record whose
-`update:` should decide, and name that record by its `id` elsewhere;
-`unique: true` on the field stops a second record of the same entity
-holding it.
+- written where the command is sent, `lamp.endpoint`;
+- held first in a variable that never changes;
+- bound by a `match` on a field that may be `none`;
+- given by a `match` whose every arm gives an endpoint of the same record.
 
-Any other endpoint is read from no record: one an action is given as a
-parameter, one out of a list, one a function returns, one in a `var mut`
-or that may be either of two records', and one from `home.devices` or a
-`Matter.Device` in an event. No grant can say who may command it, so the
-action that sends the command always needs its own line under `actions:`,
-wherever it is called from and whatever else it touches. A line for an
-action that calls it doesn't cover it. Without the line, a route that
-reaches it is `policy.effect_ungranted`, and work the system runs is
-`policy.system_grant_missing`.
+If you copy an endpoint into another record, whoever may update that record can
+command the device too. So keep each endpoint in the one record whose `update:`
+should decide, and name that record by its `id` elsewhere. `unique: true` on
+the field stops a second record of the same entity holding it.
+
+Any other endpoint counts as read from no record:
+
+- one an action is given as a parameter, or a function returns;
+- one out of a list;
+- one in a `var mut`, or that may be either of two records';
+- one from `home.devices`, or from a `Matter.Device` in an event.
+
+No grant can say who may command it. So the action that sends the command
+always needs its own line under `actions:`, wherever it is called from and
+whatever else it touches. A line for an action that calls it doesn't cover it.
+Without the line, a route that reaches it is `policy.effect_ungranted`, and
+work the system runs is `policy.system_grant_missing`.
 
 Here a lamp may have a reading light, a second part of the same device,
 which its owner switches through the lamp. `show_part` switches on a part
@@ -4526,13 +4537,13 @@ test "a lamp's owner switches its reading light, and an installer any part" {
 
 #### The fabric's devices
 
-`home.devices.list`, `get`, `pair` and `remove` reach the fabric's
-devices, which are none of your records. So an action that calls one
-always needs a line, whatever else it touches: its own, or that of an
-action that calls it. In an app with a `tenant:`, every line that reaches
-them, itself or through the actions it calls, holds only entries that
-depend on no record, as for a listed query, since the fabric's devices
-belong to no tenant (`policy.matter_devices_tenant`):
+`home.devices.list`, `get`, `pair` and `remove` reach the fabric's devices,
+which aren't records of yours. So an action that calls one always needs a line,
+its own or that of an action that calls it, whatever else it touches. The
+fabric's devices belong to no tenant. So in an app with a `tenant:`, every line
+that reaches them, itself or through the actions it calls, may hold only
+entries that depend on no record, as for a listed query
+(`policy.matter_devices_tenant`):
 
 ```jadpo fragment
 // policy.jadpo
@@ -4556,10 +4567,9 @@ reaches the fabric's devices, needs a line that names it
 
 #### When the check is made
 
-The check comes before anything about the device: whether it is still
-paired, what it can do and how often it is commanded. So a refused
-caller gets `not_permitted` and learns nothing about the device, and
-nothing is sent. [The permissions report](#the-permissions-report) lists,
+Policy is checked before anything about the device, such as whether it is still
+paired, what it can do and how often it is commanded. So a refused caller gets
+`not_permitted` and learns nothing about the device, and nothing is sent. [The permissions report](#the-permissions-report) lists,
 for each entity with a `Matter.Endpoint` field, the commands sent to its
 endpoints and who may send them, and each command to an endpoint read
 from no record with the action that sends it. Every command, whoever sent
@@ -4569,12 +4579,10 @@ it, is in the connection's command log
 ## Field restrictions
 <!-- topic: field-restrictions -->
 
-A field follows its entity's grants unless it says otherwise. Use a
-field's own `policy:` when some of a record's fields are more sensitive
-than the rest, such as a project's budget. It has the same shape as the
-entity's, and it can only take away: a field can't grant anyone more than
-its entity does (`policy.field_widens_entity`). A field no client may
-read or write says so by name.
+A field follows its entity's grants unless it has a `policy:` of its own. Use
+one when a field is more sensitive than the rest of the record, such as a
+project's budget. It can only take away: a field can't grant anyone more than
+its entity does (`policy.field_widens_entity`).
 
 ```jadpo fragment
 entity Project {
@@ -4592,8 +4600,9 @@ entity Project {
 ```
 
 Here viewers may read a project, but only editors may read or change its
-`budget`. A field's `policy:` narrows `create`, `read` and `update`. It
-has no `delete`, since a field is deleted with its record.
+`budget`. No client may read or write `import_reference`. A field's `policy:`
+narrows `create`, `read` and `update`. It has no `delete`, since a field is
+deleted with its record.
 
 ### A field no request may touch: `FieldAccess.server_only`
 
@@ -4620,13 +4629,11 @@ changes, or with `generated:`, which only the store sets
 field that says none of these follows its record's grants: whoever may
 change the record may change it.
 
-A route whose action may set a field nobody may set is refused at check
-(`policy.effect_ungranted`), not answered with 403 at run time. That
-covers a field the action always sets, and one it sets only when the
-request supplies it: a field of a patch's `Input`, or one
-`when_supplied:` sets. The error's next
-step is a person's: leave the field out, or ask the app's owner, who
-names who may set it. Here the email comes from the identity provider,
+When nobody may set a field, `jadpo check` refuses a route whose action may set
+it (`policy.effect_ungranted`). That covers a field the action always sets, and
+one it sets only when the request supplies it: a field of a patch's `Input`, or
+one `when_supplied:` sets. To fix it, leave the field out, or ask the app's
+owner to say who may set it. Here the email comes from the identity provider,
 so no request changes it:
 
 ```jadpo fragment
@@ -4676,159 +4683,184 @@ held to the same proof.
 ### What else shows a field
 
 A field's value can reach a caller in other ways than an output, and the
-compiler checks each like an output:
+compiler checks each like an output. When it can't prove that everyone who
+would learn a value may read it, that is `policy.output_field_unproved`, which
+names the condition, the order or the value.
 
-- **Conditions and orders.** Which records pass a condition, and the order
-  they come in, show the fields they test. So a query, `get`, include or
-  write may filter or order on a field only when everyone who may run it
-  may read that field. Otherwise `policy.output_field_unproved` names the
-  condition or order. A transition's `when:` is a write's condition:
-  refusing a record shows what it tests. A lifecycle's `visible:` is a
-  condition on every read of its entity, so it tests only fields everyone
-  the entity's `read:` lets in may read. A query saying
-  `include_hidden: true` leaves `visible:` out and keeps every grant, so
+#### Conditions, orders and finding records
+
+Which records pass a condition, and the order they come in, show the fields
+they test. So a query, `get`, include or write may filter or order on a field
+only when everyone who may run it may read that field.
+
+- **Finding a record** shows the value it was found by, and an include shows the
+  reference it follows. So both are checked too.
+- **A transition's `when:`** is a write's condition: refusing a record shows
+  what it tests.
+- **A lifecycle's `visible:`** is a condition on every read of its entity. So it
+  tests only fields everyone the entity's `read:` lets in may read. A query
+  saying `include_hidden: true` leaves `visible:` out and keeps every grant, so
   it reads hidden records only where the caller may read them
-  ([Records a lifecycle hides](06-reads-and-writes.md#records-a-lifecycle-hides)). A condition on a related record,
-  `exists(...)`, reads only the related records the caller may read and
-  `visible:` shows, and tests only fields everyone the related entity's
-  `read:` lets in may read, as an include's children do
+  ([Records a lifecycle hides](06-reads-and-writes.md#records-a-lifecycle-hides)).
+- **A condition on a related record,** `exists(...)`, reads only the related
+  records the caller may read and `visible:` shows. It tests only fields
+  everyone the related entity's `read:` lets in may read, as an include's
+  children do
   ([Filtering by a related record](06-reads-and-writes.md#filtering-by-a-related-record)).
-- **Copies.** Passing a value through a variable, another type, a
-  function or the record a write stores it in doesn't escape the field's
-  rules, because the compiler tracks where it came from. A migration's
-  [computed backfill](05-data.md#computed-backfills) is a copy too: each
-  field it reads must be one everyone who may read the field it fills may
-  read.
-- **What decides a value.** A value made under an `if`, a `match` or a
-  loop, or kept by a filter, shows what they test. So it carries their
-  fields' rules too. So do a count of what a filter kept, a failure raised
-  on such a condition, and what comes after a `return` it may have taken.
-  What comes after a `reject` it may have taken shows only that it didn't
-  refuse, as a guard's does (below).
-- **Finding records.** Which record a `get`, a query or a write finds
-  shows the value it found it by, and an include shows the reference it
-  follows. So each is proved like an output.
-- **What a write gives back.** The record an update returns is proved
-  against its entity's `read:` as well as its fields', since a caller may
-  change a record they may not read. What its `set:` gave a field, and a
-  created record's values, are the caller's own.
-- **A total.** A count or a sum the runtime keeps shows what it counts
-  to everyone who may read its field, so every reader of the total may
-  read each record it counts, its reference to the total's record, and
-  each field it tests or sums, whatever the record; a person approves
-  it showing more with an acceptance from the reference, or the field,
-  into the total
-  ([Totals the runtime keeps](05-data.md#totals-the-runtime-keeps)).
-- **What a write stores.** A value stored in a field is read later, from
-  any request, by everyone who may read that field. So a create or update
-  stores a value in a field only when every one of them may read it,
-  proved as an output is. Otherwise `policy.output_field_unproved` names
-  the value in the write. A copy between fields the same callers read
-  stays allowed: within a record, into a record that refers to the one it
-  came from, or into one of the same tenant. A record is one record
-  however the body holds it: the record a change gives back is the one it
-  changed, so a `var mut` holding it through a second change still names
-  it, as does a `match` binding the one record a value such as
-  `list.first(...)` holds (never a collection's records, which are many),
-  and a change finds a record it is given by its `id`, not by what an
-  earlier change stored in it. A record another action returns is the
-  one record that call gives, read, created or changed under the same
-  caller in the same transaction, so the caller copies between it and a
-  record it reads itself as it would between two of its own, with no
-  second read; each call gives a record of its own, so two calls'
-  records are two records ([Tenant proof across actions](#tenant-proof-across-actions)). What the change gives back is still proved
-  against its entity's `read:`. So does a copy into a
-  record whose user field the write sets from the caller, such as a
-  duplicate of the caller's own todo: whoever that field lets in is the
-  caller, who read the value. Who reads a field is known
-  only of the record it is stored in, so a copy into any other record
-  proves only what holds of anyone signed in. A patch, `when_supplied:`, a
-  counter and a transition store values too, and so does an action a
-  value is passed to. An action that finds the record it changes by an
-  `id` it is given changes the record whose `id` its caller passes, so a
-  value read from that record and passed beside its `id` stays within
-  the record, as a copy in one body does. What decided a value is stored
-  with it. An action is all-or-nothing, but what a `reject` in it tests
-  decides only whether it fails, as a guard does, not what it stores
-  before or after. A value read through a query's `Output` is still the field
-  it picks, so storing it is checked as storing one read from the record
-  is.
-- **What a channel sends.** A message sent to a
-  [channel](12-jobs-and-events.md#channels) reaches everyone who may
-  subscribe at its key, at once, so what it carries, and what decided
-  that it is sent, is proved for every one of them as an output is.
-  Otherwise `policy.output_field_unproved` names the value in the send.
-  A value read from the record the key names, or from a record whose
-  reference is the key, such as a lamp's name sent to its household,
-  is proved as a copy into that record is. A value an action is given
-  and sends is checked where it is called, and, as for an output, no
-  acceptance lets a message carry more.
-- **A lookup isn't a copy.** A restricted field used only to choose
-  which existing record's `id` a write stores shows the field's readers
-  nothing it holds: they learn which record was chosen, and they read
-  its `id` anyway. So no acceptance is needed when every value stored is
-  an `id` of the field's own entity (a reference to the chosen record,
-  or `none`), everyone who may run the action may read the field, and the
-  field decided it only by equality with a key: `==`, `!=` or
-  `text.equals_ignoring_case`, between the field, or a standard
-  operation of it such as `text.lower`, and a value made only of the
-  action's parameters, or a standard operation of them, never a literal,
-  a constant, a setting or a variable. A loop over the records, an `if`
-  or a `match` on the comparison, `list.filter` and `list.find` keep it
-  a lookup; so does an action that does the lookup and returns or
-  stores the `id`, while each caller, an action or a route, passes the
-  key only from its own parameters and passes no part of it again as a
-  value the action stores where those readers read it. A find-or-create
-  is a lookup too: a record of the field's entity that the action creates
-  when the lookup decides to, such as a contact added when none has the
-  address, is the record chosen, so its `id` is stored as the found one's
-  is, and what decided its create shows its readers only that no record
-  matched. What it stores is still proved for what each value carries,
-  and the key stored where a role reads it who may not read the field is
-  still a copy. Anything a check
-  can't see through, a call included, is held to be a copy. It is a copy, as before, when the value is worked out from what
-  the field holds (`text.ends_with(c.email, "@vip.test")`, a length),
-  when the key is a literal or anything but the request's
-  values, when the action also stores the key in a field that a role
-  may read who may not read the source field (the readers would then
-  know which record holds that value), and when anything but the `id` is
-  stored, the field's value above all.
-- **A guard is one decision.** A field that only decides whether an
-  action goes ahead, tested by an `if`, a `match` or a loop that may
-  leave only by a `reject`, shows one fact: that the action refused.
-  What comes after it runs exactly when it didn't, so the values made
-  and stored there aren't copies of the field, nor are those stored
-  before it, which the refusal undoes; they show it no more than any
-  record shows that the action which made it ran. The fact reaches
-  whoever gets the failure, so the failure is checked: everyone who may
-  run the action may read the field, or a person approves that they
-  learn whether it refuses, one acceptance naming the field and the
-  failure (`"desk.Customer.blocked -> desk.CustomerBlocked":
-  PolicyChange.field_copied`) whatever the action stores. A failure
-  carrying client fields is checked by what they carry, as an output is.
-  Still decided by the field, as before: a value worked out from it,
-  after the guard or anywhere else; what comes after an `if`, a `match`
-  or a loop that may also `return`, since the caller gets a different
-  value; a guard on a parameter, judged where the action is called with
-  what is passed for it, since the called action can't tell a guard from
-  a copy; and a guard on a secret, a `PasswordHash` checked with
-  `crypto.verify_password` among them, which lets nothing past it, so no
-  acceptance allows its failure. The walk for what reaches a model keeps
-  what a guard tested, as before.
-- **Copies a person approves.** A copy that lets people read what a
-  field keeps from them, such as a staff-only macro's text stored in a
-  reply every member reads, is the app owner's decision, so it is allowed
-  only when a person approves it. An acceptance may approve a named field
-  flow from a source field to a target field
-  (`"desk.Macro.body -> desk.Reply.body": PolicyChange.field_copied`,
-  [Acceptances](18-records-and-manifest.md#acceptances)). It allows that
-  flow from any action while the acceptance is kept, and nothing else:
-  another source or another target needs its own. `access.jadpo_record`
-  keeps each as a `copy` line, so a reviewer sees it beside the grants.
-  The error says which reader may not read the source field, and whether
-  the cause is their role, which only such an approval answers, the
-  tenant, when nothing shows the copy is in the source's tenant, or the
-  record, when a reference of the target lets in someone else.
+
+#### Copies, and what decides a value
+
+The compiler tracks where a value came from. Passing it through a variable,
+another type, a function or a stored record doesn't escape its field's rules. A
+value read through a query's `Output` is still the field it picks. A
+migration's [computed backfill](05-data.md#computed-backfills) is a copy too:
+everyone who may read the field it fills must be able to read each field it
+reads.
+
+What decided a value counts as well. A value made under an `if`, a `match` or a
+loop, or kept by a filter, shows what they test, so it carries their fields'
+rules too. The same goes for a count of what a filter kept, a failure raised on
+such a condition, and what comes after a `return` it may have taken. A `reject`
+is different ([A guard](#a-guard-is-one-decision)).
+
+#### What a write gives back
+
+The record an update returns is checked against its entity's `read:` as well as
+its fields', since a caller may change a record they may not read. The values
+its `set:` gave, and a created record's values, are the caller's own.
+
+#### A total
+
+A count or a sum the runtime keeps shows what it counts to everyone who may
+read its field. So every reader of the total must be able to read each record
+it counts, that record's reference to the total's record, and each field it
+tests or sums, whatever the record. A person can approve it showing more, with
+an acceptance from the reference, or the field, into the total
+([Totals the runtime keeps](05-data.md#totals-the-runtime-keeps)).
+
+#### What a write stores
+
+A stored value is read later by everyone who may read its field. So a create or
+update may store a value in a field only when every one of them may read it.
+This holds for `set:`, a patch, `when_supplied:`, a counter, a transition and an
+action the value is passed to. What decided a value is stored with it.
+
+A copy between fields the same callers read is allowed:
+
+- within one record;
+- into a record that refers to the one it came from;
+- into a record of the same tenant;
+- into a record whose user field the write sets from the caller
+  ([Copying a record the caller owns](#copying-a-record-the-caller-owns)).
+
+Who reads a field is known only for the record it is stored in. So a copy into
+any other record proves only what holds of anyone signed in.
+
+The compiler knows two values are the same record in these cases:
+
+- The record a change gives back is the one it changed. So a `var mut` that
+  holds it through a second change still names it.
+- A `match` binds the one record a value such as `list.first(...)` holds. This
+  never works for a collection's records, which are many.
+- A change finds a record it is given by its `id`, not by what an earlier change
+  stored in it.
+- A record another action returns is the one record that call gives. The caller
+  copies between it and its own records with no second read. Two calls give two
+  records ([Tenant proof across actions](#tenant-proof-across-actions)). What
+  the change gives back is still checked against its entity's `read:`.
+- An action that finds the record it changes by an `id` it is given changes the
+  record its caller passes. So a value read from that record and passed beside
+  its `id` stays within the record.
+
+#### What a channel sends
+
+A message sent to a [channel](12-jobs-and-events.md#channels) reaches everyone
+who may subscribe at its key. So every one of them must be able to read what it
+carries, and what decided that it is sent. A value read from the record the key
+names, or from a record whose reference is the key, is proved as a copy into
+that record is. A lamp's name sent to its household is one. A value an action
+is given and sends is checked where the action is called. As for an output, no
+acceptance lets a message carry more.
+
+#### A lookup isn't a copy
+
+An action may use a restricted field only to choose a record, such as finding
+the contact with a given address, and store that record's `id`. The field's
+readers learn which record was chosen, whose `id` they read anyway, and nothing
+the field holds. So this needs no acceptance, when all of these hold:
+
+- Every value stored is an `id` of the field's own entity: a reference to the
+  chosen record, or `none`.
+- Everyone who may run the action may read the field.
+- The field decided it only by equality with a key: `==`, `!=` or
+  `text.equals_ignoring_case`. The comparison is between the field, or a
+  standard operation of it such as `text.lower`, and the key.
+- The key is made only of the action's parameters, or a standard operation of
+  them. It is never a literal, a constant, a setting or a variable.
+
+It stays a lookup through a loop over the records, an `if` or a `match` on the
+comparison, `list.filter` and `list.find`. An action may also do the lookup and
+return or store the `id`. Then each caller, an action or a route, must pass the
+key only from its own parameters, and pass no part of it again as a value the
+action stores where those readers read it.
+
+A find-or-create is a lookup too, such as adding a contact when none has the
+address. The record it creates counts as the one chosen, and the create shows
+its readers only that no record matched. Each value it stores is still checked.
+
+It is a copy when:
+
+- the value is worked out from what the field holds, such as
+  `text.ends_with(c.email, "@vip.test")` or a length;
+- the key is a literal, or anything but the request's values;
+- the action also stores the key in a field that a role may read who may not
+  read the source field, since they would then know which record holds it;
+- anything but the `id` is stored, the field's value above all;
+- the compiler can't see through what decided it, a call included.
+
+#### A guard is one decision
+
+A guard is an `if`, a `match` or a loop that may leave only by a `reject`. A
+field it tests shows one fact: whether the action refused. An action is
+all-or-nothing, so what it stores before or after the guard isn't a copy of
+that field.
+
+The fact reaches whoever gets the failure. So everyone who may run the action
+must be able to read the field, or a person approves that they learn whether it
+refuses. One acceptance names the field and the failure, whatever the action
+stores: `"desk.Customer.blocked -> desk.CustomerBlocked":
+PolicyChange.field_copied`. A failure carrying client fields is checked by what
+they carry, as an output is.
+
+These are still decided by the field:
+
+- a value worked out from it, after the guard or anywhere else;
+- what comes after an `if`, a `match` or a loop that may also `return`, since
+  the caller gets a different value;
+- a guard on a parameter, which is judged where the action is called, with what
+  is passed for it;
+- a guard on a secret, such as a `PasswordHash` checked with
+  `crypto.verify_password`. No acceptance allows its failure.
+
+The check on what reaches an AI model still counts what a guard tested.
+
+#### Copies a person approves
+
+Some copies are meant to let more people read a value, such as a staff-only
+macro's text stored in a reply that every member reads. That is the app owner's
+decision, so it is allowed only when a person approves it. The acceptance names
+the source field and the target field:
+`"desk.Macro.body -> desk.Reply.body": PolicyChange.field_copied`
+([Acceptances](18-records-and-manifest.md#acceptances)). It allows that flow
+from any action while the acceptance is kept, and no other source or target.
+`access.jadpo_record` keeps each as a `copy` line, so a reviewer sees it beside
+the grants.
+
+The error says which reader may not read the source field, and the cause:
+
+- **their role,** which only such an approval answers;
+- **the tenant,** when nothing shows the copy is in the source's tenant;
+- **the record,** when a reference of the target lets in someone else.
 
 ### Copying a record the caller owns
 
@@ -5068,13 +5100,17 @@ covered by log redaction in [Personal data](15-personal-data.md).
 ## Fields shown by role
 <!-- topic: fields-shown-by-role -->
 
-Policy filters records by their `read:` grants, so a list can carry
-something only some callers may see. Keep that part on a record of its
-own whose `read:` names only them, read it with a query of its own, and
-give the output a field `T?` for it: everyone who may see the record gets
-it, and everyone else gets `none`. Here a company's projects are listed
-to all its members, and each project's customer, with their email, only to
-owners and editors.
+A list can include something only some callers may see. Everyone who may see it
+gets it, and everyone else gets `none`. It takes three steps:
+
+1. Keep that part on a record of its own, whose `read:` names only those
+   people.
+2. Read it with a query of its own. Policy leaves out the records a caller may
+   not read.
+3. Give the output a field `T?` for it.
+
+Here all of a company's members see its projects, but only owners and editors
+see each project's customer and their email.
 
 The `Company`, its `CompanyRole` and the memberships that hold roles are as
 in [Policy, end to end](#policy-end-to-end). A customer is a record of its
@@ -5496,19 +5532,19 @@ record of its own, as `Customer` is here.
 ## A change that may match nothing
 <!-- topic: a-change-that-may-match-nothing -->
 
-Policy checks a change on each record it changes. A change to every
-listed record that matches nothing changes nothing, so nothing is checked:
-the action succeeds, writes nothing and says so. A caller who may not
-make the change still can't make it to any record, and learns nothing
-they couldn't read. So a bulk change needs no permission check of its
-own. A role check written by hand is refused: the role would decide what
-is stored, and is proved like a stored value
-(`policy.output_field_unproved`).
+Policy checks each record as it is changed. So when a bulk change matches no
+records, nothing is checked: the action succeeds and writes nothing. That is
+safe, since a caller who may not make the change still can't make it to any
+record, and learns nothing they couldn't read.
 
-Here archiving several of a company's projects at once is one query and
-a loop of updates. A viewer who lists a project gets 403 and nothing is
-archived, since the action is all-or-nothing. A viewer who lists none, or
-only projects that aren't there, gets `{"archived": 0}`:
+So don't check a role by hand in a bulk change. It is refused
+(`policy.output_field_unproved`), because the role would decide what is stored,
+and is proved like a stored value.
+
+Here an action archives several of a company's projects, with one query and a
+loop of updates. A viewer who lists a project gets 403 and nothing is archived,
+since the action is all-or-nothing. A viewer who lists none, or only projects
+that aren't there, gets `{"archived": 0}`:
 
 ```jadpo check project=roles-in-practice file=domains/work/types/projects_to_archive.jadpo hidden
 use work/entities { Project }
@@ -5653,14 +5689,15 @@ test "each project archived is checked, and an archive of none checks nothing" {
 ## The permissions report
 <!-- topic: the-permissions-report -->
 
-Policy is written beside each entity, so nobody has to keep a central
-copy. To see the whole app at once, read the report `jadpo check` writes:
-`build/report/permissions.md`, with a `.json` twin. It says who can do
-what to every entity and field, which actions and queries are listed
-separately, who may send each
-[Matter command that no record decides](#which-record-decides), and who
-may hear each channel.
-Each list is shown as written, and an effect nobody is granted says so.
+To see who can do what across the whole app, read the report `jadpo check`
+writes: `build/report/permissions.md`, with a `.json` twin. It covers:
+
+- every entity and field, with each list as written, saying so where nobody is
+  granted something;
+- the actions and queries listed separately;
+- who may send each
+  [Matter command that no record decides](#which-record-decides);
+- who may hear each channel.
 
 Here is part of the report for [Policy, end to end](#policy-end-to-end):
 
@@ -5693,31 +5730,25 @@ application sees the actions, queries and routes it may run on every
 request, and the manifest the product is given lists them
 ([Who may read the telemetry](16-built-in-services.md#who-may-read-the-telemetry)).
 
-Policy adds no index of its own. Every field a condition finds records by
-is a reference (a user field, a role's or the tenant's reference, a
-membership's scope and member, another record's grant's reference or a
-link's), and each already has its own [index](05-data.md#indexes). A
-field a grant's `when:` tests gets none: it narrows records already found
-through those references. Keeping a reference inside the tenant finds
-the record it points at by `id`, its primary key. A move to another tenant
-finds the records referring to it by their reference, which has its
-index. So neither needs an index or a migration of its own.
+Policy adds no index or migration of its own. It finds records by references,
+such as a user field, the tenant's reference or a membership's scope and
+member, and each of those already has its own [index](05-data.md#indexes). A
+field a grant's `when:` tests gets no index, since it only narrows records
+already found through a reference. Checking that a reference stays inside the
+tenant finds the record by `id`, its primary key, and a move to another tenant
+finds the records that refer to it by their reference.
 
 ## Protecting policy
 <!-- topic: protecting-policy -->
 
-An agent can edit policy, but the change can't ship without a person's
-approval, wherever it is written. The compiler compares the application
-before and after, because access widens wherever policy is written and
-also when a route becomes public.
+An agent can edit policy, but a change that lets more people in can't ship
+until a person accepts it, in a file in `acceptances/`
+([Acceptances](18-records-and-manifest.md#acceptances)). Breaking API changes
+and database drops are accepted the same way.
 
-Each widening needs an acceptance: a file in `acceptances/` in which a
-person accepts that change
-([Acceptances](18-records-and-manifest.md#acceptances)). Breaking API
-changes and database drops are accepted the same way. `jadpo check`
-compares the change with the default branch at its merge base through
-`access.jadpo_record`, who can do what, which it keeps at the root beside
-`api/`, and the API record. These need a person:
+`jadpo check` finds these changes by comparing with the default branch at its
+merge base. It uses the API record and `access.jadpo_record`, a file at the
+project's root that says who can do what. These need a person:
 
 - a caller added to any grant list, an entity's or a field's
   (`library.Book.read: PolicyChange.widened`), another record's grant
@@ -5774,10 +5805,8 @@ their record, and then reaches every record of theirs as purge does
 ## When policy says no
 <!-- topic: when-policy-says-no -->
 
-Your code never handles a policy refusal itself. The compiler adds policy
-to the SQL `WHERE` of every query and write, and every reference policy
-finds records by has its index. `jadpo sql` shows the policy each statement
-carries. What a refused caller sees depends on what they asked for:
+Your code never handles a policy refusal itself. What a refused caller sees
+depends on what they asked for:
 
 | Situation | The client sees |
 |---|---|
@@ -5794,8 +5823,9 @@ records that policy concealed it
 `not_permitted` is raised by the runtime and never listed in `fails`. The
 generated API description lists the 403 wherever it can happen.
 
-Writes are checked in the same statement as the change, so a membership
-removed a moment earlier can't slip through.
+The compiler adds policy to the SQL `WHERE` of every query and write, and
+`jadpo sql` shows it. A write is checked in the same statement as the change,
+so a membership removed a moment earlier can't slip through.
 
 A token issued to another application carries scopes, which say what
 that application may do. Scopes only narrow: the token may do what both
@@ -5807,10 +5837,9 @@ A whole application whose customers are companies. Members sign up, found
 a company and give each other roles in it, and a company's projects are
 seen and changed only by its members.
 
-First, the principal, its one sign-in method, and root `policy.jadpo`.
-The policy names the tenant, and the one action that needs other people
-than its entities' grants: founding a company, since a company with no
-members yet has no owner to grant anything:
+First, the principal, its one sign-in method, and root `policy.jadpo`. The
+policy names the tenant. It also lists one action, founding a company, since a
+new company has no owner yet to grant anything:
 
 ```jadpo check project=policy-end-to-end file=app.jadpo
 use work/entities { Member }
@@ -6293,21 +6322,22 @@ test "someone outside a company can't start a project in it" {
 ## Scopes
 <!-- topic: scopes -->
 
-A person can let another application act for them, such as a partner's app
-holding a token their company's identity provider issued it. Such a token
-carries scopes: what the person let that application do.
-[`external_token:`](08-identity.md#external_token) declares the scopes its
-tokens carry, and every such token is narrowed to them. Your own app can
-issue its API tokens narrowed the same way, from the scopes
-[`api_token:`](08-identity.md#narrowing-an-api-token-to-scopes) declares.
-When your app is an [OAuth provider](08-identity.md#acting-as-an-oauth-provider),
-each token it gives another app is narrowed to the scopes the person
-approved. A narrowed token may do what both the person's grants and its
-scopes allow, and never more than the person could do themselves.
+A person can let another application act for them, such as a partner's app. The
+token that app holds carries scopes, which say what the person let it do. The
+token may do only what both its scopes and the person's own grants allow. Three
+kinds of token can be narrowed like this:
 
-An entity's `policy:` says, in `scopes:`, which scope a narrowed token
-needs for each effect, as well as a grant. Here a partner's app reads a
-diarist's notes with `notes:read`, and writes them with `notes.write`:
+- a token from an outside identity provider, to the scopes
+  [`external_token:`](08-identity.md#external_token) declares;
+- an API token your own app issues, to scopes
+  [`api_token:`](08-identity.md#narrowing-an-api-token-to-scopes) declares;
+- a token your app gives another app as an
+  [OAuth provider](08-identity.md#acting-as-an-oauth-provider), to the scopes
+  the person approved.
+
+In an entity's `policy:`, `scopes:` says which scope such a token needs for
+each effect, as well as a grant. Here a partner's app reads a diarist's notes
+with `notes:read`, and writes them with `notes.write`:
 
 ```jadpo check project=scoped-notes
 config {
@@ -6371,10 +6401,14 @@ entity Note {
 }
 ```
 
-- Each effect names one scope, `OAuthScope.<name>`. `OAuthScope` here
-  holds only the scopes `authentication.jadpo` declares, so a misspelt or
-  undeclared scope is `policy.binding_invalid`. A list would read as "any
-  of", and a scope must hold as well as a grant, so there is none.
+| Line | What it does |
+|---|---|
+| `notes_read: "notes:read"` | Declares a scope: its name in your code, and the text the token carries. |
+| `scopes: {` | In `Note`'s policy, starts the scopes each effect needs. |
+| `read: OAuthScope.notes_read` | A narrowed token needs `notes:read` to read a note, as well as being for its diarist. |
+
+- Each effect names one scope, never a list. A misspelt or undeclared scope is
+  `policy.binding_invalid`.
 - An effect `scopes:` leaves out is refused to every narrowed token. So
   no token deletes a note, and none reads a `Diarist`, whose policy names
   no scope: a new entity is never open to other applications by accident.
@@ -6420,15 +6454,16 @@ route test says which scopes its token carries with `scopes:`
 ## Caches and personal data
 <!-- topic: caches-and-personal-data -->
 
-A [cache](05-data.md#caches) never lets a caller around policy. A record
-cache keeps one copy of each record for every caller and applies policy
-to it on every read, by what the record holds: `Access.public`,
-`Access.authenticated`, `Access.system` and a user field. A role or a
-tenant reads memberships from the database as policy is checked, and a
-grant's `when:` and another record's grant are part of a statement's
-`WHERE`, so an entity with any of them isn't given a record cache
-(`data.cache_invalid`). A
-query-result cache is keyed by the tenant and every input policy used.
+A [cache](05-data.md#caches) never lets a caller around policy.
+
+- **A record cache** keeps one copy of each record for every caller, and
+  applies policy to it on every read. That works for `Access.public`,
+  `Access.authenticated`, `Access.system` and a user field. An entity whose
+  policy uses a role, a tenant, a grant's `when:` or another record's grant
+  can't have a record cache (`data.cache_invalid`), since those need the
+  database.
+- **A query-result cache** is keyed by the tenant and every input policy used.
+
 Policy itself always reads the database.
 
 [Personal data](15-personal-data.md) takes its permissions from policy:

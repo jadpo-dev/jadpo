@@ -16,5 +16,6 @@ mod fuzz;
 mod postgres;
 mod postgres_tls;
 mod records;
+mod statements;
 
 mod ai_accounting;

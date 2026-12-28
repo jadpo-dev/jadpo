@@ -9,13 +9,13 @@ checked-with: this checkout's jadpo on every gate run
 <!-- topic: identity -->
 
 Identity is how Jadpo knows who is calling. You say which of your stored
-records is a person and which is another system, and which ways in your
-app accepts, such as a browser session or an API token. Jadpo checks the
-caller on every request and gives your code one typed value for them,
+records is a person, and how people may sign in. Jadpo then checks the caller on
+every request, and gives your code one typed value for them,
 `current_principal`. What that caller may do is decided separately, by
 [Policy](09-policy.md).
 
-You write it in three places, and read the caller in a fourth:
+To let people sign in, start with [The principal](#the-principal), then
+[Magic links](#magic-links). These are the pieces:
 
 | Piece | Where | What it says |
 |---|---|---|
@@ -24,7 +24,7 @@ You write it in three places, and read the caller in a fourth:
 | `application { }` | `app.jadpo` | How long a revoked session may keep working, and the app's name in emails |
 | `current_principal` | routes | The signed-in caller, passed to actions |
 
-Five rules hold underneath all of it:
+These rules always hold:
 
 - Every route needs a signed-in caller unless it says otherwise.
 - A request carries exactly one credential. A request with two, or with an
@@ -46,8 +46,7 @@ no password sign-in.
 The principal is whoever is calling, once Jadpo has checked them: either a
 **user** (a person) or a **service** (another system, such as a partner's
 server). You declare it once in `app.jadpo`, with no name. It says which
-stored record each kind of caller is. Here a signed-in person is a `User`,
-found by their email address:
+stored record each kind of caller is. Here a signed-in person is a `User`:
 
 `app.jadpo`:
 
@@ -80,32 +79,30 @@ entity User {
 }
 ```
 
-`principal { }` is built into Jadpo, as are `Uuid`, `Email` and `Access`.
-`User` is your app's own [entity](05-data.md#entities-and-the-id), a kind of
-stored record, and the `use` line brings it into `app.jadpo` from its file.
-`create: [Access.system]` lets only Jadpo itself create a user, the first
-time someone signs in, and `read: [id]` lets each user read only their own
-record.
+| Line | What it does |
+|---|---|
+| `use accounts/entities { User }` | Brings in `User`, your app's own [entity](05-data.md#entities-and-the-id), a kind of stored record, from its file. |
+| `principal {` | Says who can call the app. |
+| `user: {` | Describes the people. An app that other systems call has `service:` too. |
+| `subject: User.email` | Finds the person's `User` record by their email address. |
+| `create: [Access.system]` | Lets only Jadpo itself create a user, the first time someone signs in. |
+| `read: [id]` | Lets each user read only their own record. |
 
 This says who a person is. `authentication { }` says how they get in
 ([Ways to sign in](#ways-to-sign-in)).
 
 ### `subject:`
 
-Jadpo needs to know which record a signed-in caller is. `subject:` names
-the field it finds them by, such as `User.email` or
-`User.authentication_subject`. The field must be unique. When your app has tenants (many
-organisations sharing one app, see [Tenancy](09-policy.md#tenancy)), it
-must be a field every tenant shares, so one person is one record. Jadpo
-looks the caller up by this field whenever it needs their current record.
+`subject:` names the field Jadpo finds the caller's record by, such as
+`User.email` or `User.authentication_subject`. The field must be unique. When
+many organisations share your app ([Tenancy](09-policy.md#tenancy)), it must be
+a field every tenant shares, so that one person is one record.
 
 The field may hold a value kept in several columns, such as a
-`VehicleRegistration`'s country and plate, or kept whole as its JSON, such
-as an object of your own
-([Storage types](05-data.md#storage-types)). Every way in reads it
-whole, so the caller's `subject` is the field's whole value. An external
-token's subject is text, so with
-`external_token` the field's type must be read from text
+`VehicleRegistration`'s country and plate, or kept as JSON, such as an object of
+your own ([Storage types](05-data.md#storage-types)). The caller's `subject` is
+always the field's whole value. With `external_token`, the field's type must be
+one that can be read from text, since a token's subject is text
 ([`external_token`](#external_token)).
 
 ### `active:`
@@ -215,20 +212,17 @@ and `ServiceStatus` are enums of your app's.
 ## The application and revocation
 <!-- topic: the-application-and-revocation -->
 
-A person can be disabled, or a session revoked, while they still hold a
-valid cookie or token. By default, Jadpo looks up the caller's record on
-every request, so revoking a session or disabling a user takes effect on
-the very next request. You don't write anything for that. Sessions and
-tokens are random values Jadpo looks up in the database.
+When you disable a user or revoke a session, it takes effect on their very next
+request. You don't write anything for that: Jadpo looks up the caller's session
+or token, and their record, in the database on every request.
 
 `application { }` in `app.jadpo` can change this with one setting,
 `revocation_delay:`, and also holds the app's `display_name:`.
 
 ### Fewer database reads: `revocation_delay:`
 
-Use it when looking up the caller's record on every request costs too
-much, and a short window in which a disabled user can still act is
-acceptable.
+Use it when looking up the caller's record on every request costs too much, and
+you can accept that a disabled user may go on working for a short time:
 
 ```jadpo check project=delay-alone
 application {
@@ -236,10 +230,10 @@ application {
 }
 ```
 
-With `revocation_delay: 5m`, Jadpo signs what it learned from the caller's
-record into their session or token and trusts that for up to five minutes,
-without reading the database. A user you disable may keep working for up
-to five minutes. After that, the next request reads the record again.
+With `revocation_delay: 5m`, Jadpo reads the caller's record once, then trusts
+what it read for up to five minutes. It keeps that, signed, in their session or
+token, and doesn't read the database. So a user you disable may keep working
+for up to five minutes. After that, the next request reads the record again.
 
 Three kinds of request always read the record, whatever the delay:
 
@@ -255,17 +249,19 @@ behaviour.
 
 ### How a delayed session is renewed
 
-A credential is issued the same way with or without a delay. A session's
-cookie and an API token are 32 random bytes, and Jadpo keeps only a
-verifier of them, a one-way digest that can't be turned back into the
-credential.
+A credential, such as a session's cookie or an API token, is issued the same way
+with or without a delay. It is 32 random bytes, and Jadpo keeps only a verifier
+of it, a one-way digest that can't be turned back into the credential.
 
-The first request with a new credential reads the record. Its response
-renews the credential with a part Jadpo signs, holding what that read
-found and when it stops counting: the delay after the read, or the
-session's end if that is sooner. Every request after that signs in from
-the signed part alone. When the part expires, the next request reads the
-record again and renews it the same way.
+1. The first request with a new credential reads the record.
+2. Its response renews the credential with a part Jadpo signs. The part holds
+   what the read found, and when it expires: after the delay, or at the
+   session's end if that is sooner.
+3. Later requests sign in from the signed part alone.
+4. When the part expires, the next request reads the record again and renews it
+   the same way.
+
+How the renewed credential reaches the caller depends on its kind:
 
 - A browser session's renewed cookie comes back in `Set-Cookie`, which the
   browser keeps by itself.
@@ -286,8 +282,8 @@ signed with the setting's current value, and parts signed with its
 `_PREVIOUS` value still count, so you can rotate a key without signing
 anyone out.
 
-A signed part the key doesn't open, or one that has expired, is never
-refused for that. The request reads the record, as it would with no delay.
+A request isn't refused because its signed part has expired, or was signed with
+a key that is gone. It reads the record, as it would with no delay.
 
 ### The app's name: `display_name:`
 
@@ -418,9 +414,9 @@ query this_partner(partner: Principal.service) fails PartnerNotFound -> PartnerV
 }
 ```
 
-A partner signs in with its key, which always reads the record, or with
-the token the exchange gave it for that key, which reads nothing until it
-expires. A `fresh` route reads the record either way:
+A partner can sign in with its key, which always reads the record. Or it can
+exchange the key for a token, which reads nothing until it expires. A `fresh`
+route reads the record either way:
 
 ```jadpo check project=revocation-delay file=domains/journal/routes/partners.jadpo migrate=initial
 use journal/types { PartnerView }
@@ -495,12 +491,10 @@ failure partner_not_found
 <!-- topic: ways-to-sign-in -->
 
 `authentication { }` in `authentication.jadpo` lists the ways your app
-lets a caller prove who they are. Jadpo has four you write, each a block
-with its own name, and each decides where the caller's credential travels.
-A web app starts with `browser_session`. Add `api_token` for your own
-mobile or command-line clients, and `service_key` for other systems. A
-fifth, `oauth_token`, comes with
-[acting as an OAuth provider](#acting-as-an-oauth-provider):
+lets a caller prove who they are. A web app starts with `browser_session`. Add
+`api_token` for your own mobile or command-line clients, and `service_key` for
+other systems. You write a block for each, except `oauth_token`, which comes
+with [acting as an OAuth provider](#acting-as-an-oauth-provider):
 
 | Way in | Credential | Who | Use it for |
 |---|---|---|---|
@@ -510,11 +504,9 @@ fifth, `oauth_token`, comes with
 | `service_key` | `Authorization: Bearer` header | services | Other systems, such as a partner's server |
 | `oauth_token` | `Authorization: Bearer` header, a token your app gave another app | users | Other apps a person lets act for them, such as an AI assistant's connector |
 
-Every way signs in a caller of a kind the [principal](#the-principal)
-declares. The principal, declared once in `app.jadpo`, says which stored
-record is a user and which is a service. Its `user:` part is what
-`browser_session`, `api_token` and `external_token` sign in, and its
-`service:` part is what `service_key` signs in.
+The [principal](#the-principal) must declare the kind of caller a way signs in:
+`user:` for `browser_session`, `api_token` and `external_token`, and `service:`
+for `service_key`.
 
 An app that accepts all four looks like this. Each `config.<name>` is a
 setting declared in `config.jadpo`
@@ -550,26 +542,21 @@ The `signing_key:` lines are only needed with a revocation delay, which
 the next section explains. Without one, the smallest setup for a web app
 is `browser_session` with its `cookie:`.
 
-A bearer token is never accepted from the URL. The cookie and the
-`Authorization` header are never ordinary route input, so a route can't
-read them.
+A bearer token is never accepted from the URL. A route can't read the cookie
+or the `Authorization` header as input.
 
 ### `signing_key:`
 
-By default, sessions, API tokens and service keys are random values that
-Jadpo looks up in the database on every request, and nothing is signed.
-An app can set a
-[`revocation_delay:`](#fewer-database-reads-revocation_delay) in
-`application { }` to save those reads. With a delay, Jadpo signs what it
-read from the caller's record into their session or token and trusts it
-for that long, so a user you disable may keep working until the delay
-runs out ([How a delayed session is renewed](#how-a-delayed-session-is-renewed)).
+You need a signing key only when your app sets a
+[`revocation_delay:`](#fewer-database-reads-revocation_delay), which saves
+database reads by trusting what Jadpo signed into a session or token. The
+signing key is what it signs with
+([How a delayed session is renewed](#how-a-delayed-session-is-renewed)). So once
+you set a delay, `browser_session`, `api_token` and `service_key` each need a
+`signing_key:`.
 
-The signing key is what Jadpo signs that part with. So once you set a
-delay, `browser_session`, `api_token` and `service_key` each need a
-`signing_key:`. Without a delay the key is never used, and it does no
-harm to leave it written. That way you can switch the delay off by
-removing its one line, and back on by adding it.
+Without a delay the key is never used, and does no harm. So you can leave it
+written, and switch the delay on and off with its one line.
 
 `signing_key:` reads a `SigningKey` setting, which holds a secret
 ([Signing keys](10-configuration-and-time.md#signing-keys)). A key written
@@ -591,33 +578,33 @@ A browser session is a cookie your app's pages send with every request.
 `origin:` reads a `Url` setting: the scheme, host and port your app's
 pages are served from, such as `https://notes.example`. A write that comes
 with the cookie must carry exactly that `Origin` header, or one its API
-lists in `allowed_origins:`. Jadpo compares it with the setting, not with
-the request's `Host`, so a proxy in front of your server changes nothing.
-Leave `origin:` out and a write's `Origin` must name the server its `Host`
-header gives, or an origin its API lists.
+lists in `allowed_origins:`. A proxy in front of your server changes nothing,
+since Jadpo compares it with the setting and not with the request's `Host`.
+Without `origin:`, a write's `Origin` must name the server its `Host` header
+gives, or an origin its API lists.
 
-The cookie stays `SameSite=Strict` when your pages and your API are on
-different origins. A page on the same site, such as
-`https://app.example.com` calling `https://api.example.com`, sends it, and
-reads the CSRF token from the `X-Jadpo-CSRF` header Jadpo sends it. A page
-or a desktop app on another site never sends it, and signs in with an API
-token instead ([Calls from another origin](07-http.md#calls-from-another-origin)).
-Signing in by magic link, passkey or provider still happens on the
-browser session's own origin.
+Your pages and your API may be on different origins
+([Calls from another origin](07-http.md#calls-from-another-origin)):
+
+- **On the same site,** such as `https://app.example.com` calling
+  `https://api.example.com`, a page sends the cookie. It reads the CSRF token
+  from the `X-Jadpo-CSRF` header Jadpo sends it.
+- **On another site,** a page or a desktop app never sends the cookie, which is
+  always `SameSite=Strict`. It signs in with an API token instead.
+
+Signing in by magic link, passkey or provider always happens on the browser
+session's own origin.
 
 [Magic links](#magic-links) and [passkeys](#passkeys), the two ways a
 person signs in to start a browser session, need `origin:`.
 
 ### `api_token` and `service_key`
 
-An API token signs in a user, so the app's principal must declare
-`user:`. A service key signs in a service, so the principal must declare
-`service:`. Inside `authentication { }`, each block takes
-`signing_key:`, and `api_token:` also takes `scopes:`, the scopes a token
-may be issued narrowed to
-([Narrowing an API token to scopes](#narrowing-an-api-token-to-scopes)). Without a
-revocation delay or scopes there is nothing to set, so you write
-`api_token: {}` and `service_key: {}`.
+An API token signs in a user, and a service key signs in a service. Usually
+there is nothing to set, so you write `api_token: {}` and `service_key: {}`.
+Each takes `signing_key:`, for a revocation delay. `api_token:` also takes
+`scopes:`, for tokens that may do less than their person
+([Narrowing an API token to scopes](#narrowing-an-api-token-to-scopes)).
 
 Each travels as `Authorization: Bearer <value>`. An API token is
 `jadpo_token_` and 64 hexadecimal digits, and a service key `jadpo_key_`
@@ -642,18 +629,16 @@ compares each exactly with what the token says. It accepts EdDSA, RS256
 and ES256 JWTs, using the JWT support in the
 [standard library](19-standard-library.md).
 
-A token is accepted for a subject your app already has a user for, or
-one [`on_first_sign_in:`](#a-person-the-app-has-not-seen) has linked to
-a user. Without it, a subject no user has is refused with
-`sign_in_refused` (403).
+The token's subject must be one your app already has a user for, or one that
+[`on_first_sign_in:`](#a-person-the-app-has-not-seen) has linked to a user. Any
+other is refused with `sign_in_refused` (403).
 
-The token's subject is read as the `subject:` field's type reads text,
-as a path's placeholder is. A field kept in several columns, such as a
-`VehicleRegistration`, is read from its text, `GB AB12 CDE`, and matches a
-user only when every column does: a part left out, such as an
-`EmailWithName`'s name, matches no one. A type with no text form, such as an
-object kept as JSON, can't be named by a token, so with `external_token`
-it is the compile error `type.principal_subject_invalid`.
+The token's subject is text, and Jadpo reads it as the `subject:` field's type,
+as it reads a path's placeholder. A field kept in several columns, such as a
+`VehicleRegistration`, is read from its text, `GB AB12 CDE`. It matches a user
+only when every column does, so a part left out, such as an `EmailWithName`'s
+name, matches no one. A type with no text form, such as an object kept as JSON,
+is the compile error `type.principal_subject_invalid`.
 
 Only the subject is used. Every request reads that user's current record,
 which must still meet the principal's `active:` condition and be a record
@@ -661,10 +646,10 @@ the entity's lifecycle shows. Profile and permission claims from the
 provider are never stored as the user's identity, and never become
 policy grants.
 
-When the provider issues tokens to other applications, such as a partner's
-app acting for a person, `scopes:` declares the scopes those tokens
-carry: each a name, and the scope-token the provider writes for it, exactly
-as it spells it:
+A provider may also issue tokens to other applications, such as a partner's app
+acting for a person. `scopes:` declares the scopes those tokens carry. Each has
+a name for your code, and the text the provider writes for it, called its
+scope-token:
 
 ```jadpo fragment
 authentication {
@@ -695,10 +680,10 @@ Without `scopes:`, no token is narrowed: it may do whatever its person may.
   at least one. Any other mistake is `semantic.auth_setting_invalid`.
 
 To check a token's signature, Jadpo fetches two documents from the
-provider itself: its discovery document, a JSON file at a fixed address
-under the issuer that says where its keys are, and its key set (JWKS),
-the public keys it signs tokens with. An app that doesn't declare
-`external_token` makes no such requests.
+provider. Its discovery document, a JSON file at a fixed address under the
+issuer, says where its keys are. Its key set (JWKS) holds the public keys it
+signs tokens with. An app that doesn't declare `external_token` makes no such
+requests.
 
 An invalid token is 401. Invalid provider or configuration data is
 `authentication_misconfigured` (500), and a provider Jadpo can't reach is
@@ -714,11 +699,10 @@ With a revocation delay and service keys, Jadpo generates
 service sends its key as `Authorization: Bearer` and nothing else, and
 gets `{ "token": ..., "expires_at": ... }`.
 
-The token is `jadpo_service_token_` and a signed part. It lasts as long
-as the revocation delay, or until the key expires if that is sooner. It signs the service in on every
-route its key would. Jadpo reads the key together with the service's
-record when it exchanges it, so a disabled service is refused at the
-exchange.
+The token is `jadpo_service_token_` and a signed part. It signs the service in
+on every route its key would. It lasts as long as the revocation delay, or until
+the key expires if that is sooner. A disabled service is refused at the
+exchange, since Jadpo reads its record then.
 
 You can't write a route of your own at `POST /auth/exchange`: one is the
 compile error `route.path_overlap`.
@@ -760,17 +744,17 @@ as `authentication_misconfigured`.
 ### External tokens in tests and `jadpo dev`
 
 Tests and `jadpo dev` never fetch from the configured issuer. Each runs a
-local issuer in its place, with a key made for that run, and accepts its
-tokens with the configured `issuer:` and `audience:`. In a route test,
-`as: Principal.user(staff)` sends a token from it for that user's
-subject, so the request goes through the same checks as a real token:
-the user must exist, be `active:` and be shown by the lifecycle. In
-`jadpo dev`, `jadpo dev token <user-id>` prints a bearer token for that
-user's subject, for running a frontend or `curl` against the app without
-the provider; with `scopes:`, it carries every declared scope. A route
-test's token carries the scopes its `scopes:` lists, and none without it
-([Signing in for a route test](13-testing.md#signing-in-for-a-route-test)).
-Neither key is ever accepted by a deployable.
+local issuer in its place, with a key made for that run. Its tokens carry the
+configured `issuer:` and `audience:`, and a deployable never accepts them.
+
+- **In a route test,** `as: Principal.user(staff)` sends a token for that user's
+  subject. The request goes through the same checks as a real token: the user
+  must exist, be `active:` and be shown by the lifecycle. The token carries the
+  scopes the test's `scopes:` lists, and none without it
+  ([Signing in for a route test](13-testing.md#signing-in-for-a-route-test)).
+- **In `jadpo dev`,** `jadpo dev token <user-id>` prints a bearer token for that
+  user's subject. Use it to run a frontend or `curl` against the app without the
+  provider. With `scopes:`, it carries every declared scope.
 
 Here the `staff` API takes only the provider's tokens, and `main` takes
 browser sessions. The route test signs a librarian in on `staff` with
@@ -996,11 +980,10 @@ test "a request with no token is refused" {
 ## Checking the person: `sign_in:`
 <!-- topic: checking-the-person-sign-in -->
 
-Signing in has two steps. First Jadpo checks the person is who they say,
-for example that they can read email sent to their address. Then it gives
-them a session: a cookie for a browser, or an API token for your own
-client. `sign_in:` in `authentication { }` lists the ways Jadpo checks a
-person for you, so your app writes no sign-in code:
+`sign_in:` in `authentication { }` lists the ways Jadpo checks that a person is
+who they say, for example by sending an email to their address. Jadpo then
+gives them a session: a cookie for a browser, or an API token for your own
+client. Your app writes no sign-in code:
 
 ```jadpo fragment
 // authentication.jadpo
@@ -1027,12 +1010,9 @@ authentication {
 - `passkey:`, a key held on the person's device ([Passkeys](#passkeys));
 - `providers:`, sign-in with another service such as Google or GitHub.
 
-Each way ends by starting a session in the same way.
-
-`on_first_sign_in:` names an action in your app, here `create_member` in
-the `accounts` domain. It decides what happens the first time someone
-signs in whom your app has no user for, whichever way they came in, an
-external token included. See
+`on_first_sign_in:` names an action in your app, here `create_member` in the
+`accounts` domain. It decides what happens when someone signs in whom your app
+has no user for, whichever way they came in, an external token included. See
 [A person the app has not seen](#a-person-the-app-has-not-seen).
 
 You never write a magic-link action. `sessions.start` is only for a person
@@ -1043,11 +1023,9 @@ your app checks some other way, such as by a code it texted
 
 Each sign-in provider is a connection in `app.jadpo`'s `connections:`
 ([External services](11-integrations.md)), and `providers: [...]` names those
-connections, as `email:` names its connection. Google, Microsoft and
-other OpenID Connect providers are each `driver: Driver.oidc`, and the
-provider's discovery document gives the rest. GitHub and Apple aren't
-plain OpenID Connect, so they have the built-in drivers `Driver.github`
-([GitHub](#github)) and `Driver.apple`.
+connections. Google, Microsoft and other OpenID Connect providers use
+`driver: Driver.oidc`, as here. GitHub has a driver of its own, `Driver.github`
+([GitHub](#github)):
 
 ```jadpo fragment
 // app.jadpo
@@ -1062,14 +1040,14 @@ connections: {
 ```
 
 - `issuer:` reads a `Url` setting. Jadpo compares it exactly with the
-  issuer the provider's discovery document names, and with every ID
-  token's. Google's is `https://accounts.google.com`. Microsoft's is
-  `https://login.microsoftonline.com/<tenant-id>/v2.0` for one
-  organisation's accounts, or the consumer tenant's,
-  `9188040d-6c67-4c5b-b112-36a304b66dad`, for personal accounts. Its
-  `common` and `organizations` addresses publish an issuer with a
-  placeholder in it, which no exact comparison matches, so they are
-  refused as `authentication_misconfigured`.
+  issuer the provider's discovery document names, and with every ID token's.
+  - Google's is `https://accounts.google.com`.
+  - Microsoft's is `https://login.microsoftonline.com/<tenant-id>/v2.0`. Use
+    your organisation's tenant ID for its accounts, or
+    `9188040d-6c67-4c5b-b112-36a304b66dad` for personal accounts.
+  - Microsoft's `common` and `organizations` addresses don't work
+    (`authentication_misconfigured`). The issuer they publish has a placeholder
+    in it, so it never matches exactly.
 - `client_id:` reads a `Text` setting: the client ID the provider gave
   your app. Every ID token must name it as its audience.
 - `credential:` reads a secret setting: the client secret
@@ -1084,19 +1062,16 @@ connections: {
 `SignInMethod.microsoft`.
 
 A provider signs a person in to a browser session, so `providers:` needs
-`browser_session:` with its `origin:`. It also needs `on_first_sign_in:`.
-A provider account finds its user only through the link a first sign-in
-made ([A person the app has not seen](#a-person-the-app-has-not-seen)),
-never by the principal's `subject:` field or an email address, so without
-the action no one could sign in.
+`browser_session:` with its `origin:`. It also needs `on_first_sign_in:`, whose
+action links a provider account to a user the first time
+([A person the app has not seen](#a-person-the-app-has-not-seen)). Jadpo finds
+the user only through that link, never by the principal's `subject:` field or an
+email address, so without the action no one could sign in.
 
 #### GitHub
 
-GitHub signs people in with OAuth 2.0 and its API rather than OpenID
-Connect, so its connection is `driver: Driver.github`, with only
-`client_id:` and `credential:`. GitHub's addresses are fixed, so there is
-no `issuer:`, and a GitHub sign-in names no company, so `organisation:` on
-it is `connection.key_invalid`:
+GitHub doesn't use OpenID Connect, so it has its own driver, which takes only
+`client_id:` and `credential:`:
 
 ```jadpo fragment
 // app.jadpo
@@ -1109,10 +1084,13 @@ connections: {
 }
 ```
 
+There is no `issuer:`, since GitHub's addresses are fixed. A GitHub sign-in
+names no company, so `organisation:` is `connection.key_invalid`.
+
 Register an OAuth app with GitHub and give it
 `<origin>/auth/github/callback` as its callback address. The routes and
-their refusals are every provider's ([The routes](#the-routes)). What
-differs is how Jadpo learns who the person is:
+their refusals are the same as every provider's ([The routes](#the-routes)).
+What differs is how Jadpo learns who the person is:
 
 - The start sends the browser to `https://github.com/login/oauth/authorize`,
   asking for `read:user user:email`, with a `state` and a PKCE challenge
@@ -1132,10 +1110,10 @@ differs is how Jadpo learns who the person is:
   through `SignInMethod.github` alone can never be held:
   `policy.requirement_unsatisfiable`.
 
-Here a forge makes an account the first time someone signs in with
-GitHub, once GitHub has verified their address. The test signs Mona in
-twice, the second time through the link her first sign-in made, and
-shows an address GitHub hasn't verified refused:
+Here an app makes an account the first time someone signs in with GitHub, if
+GitHub has verified their address. The first test signs Mona in twice, the
+second time through the link that the first sign-in made. The second test shows
+that an address GitHub hasn't verified is refused:
 
 ```jadpo check project=github-accounts file=app.jadpo
 use accounts/entities { Member }
@@ -1411,11 +1389,12 @@ ID token names the account's company by:
   already names one tenant; `tid` is checked as well.
 
 An account whose token names another company, or none, is refused with
-`sign_in_refused`. A provider whose tokens name no company can't keep to
-one, so `organisation:` on a connection whose issuer setting's `default:`
-or `test:` is another provider's is `connection.key_invalid`; one whose
-issuer is only known when the app starts is
-`authentication_misconfigured` at sign-in.
+`sign_in_refused`.
+
+Other providers' tokens name no company, so `organisation:` can't work with
+them. When the issuer setting's `default:` or `test:` is another provider's, it
+is `connection.key_invalid`. When the issuer is only known as the app starts,
+sign-in is `authentication_misconfigured`.
 
 #### The routes
 
@@ -1485,11 +1464,11 @@ AuthenticationStrength?`, `multi_factor` for a token whose `amr` names a
 second factor. Only a test, fixture or seed builds one. The session it
 starts records the provider, as a real sign-in's does.
 
-Here a lending desk's staff sign in with Google. A member of staff is
-taken on under their address, and `on_first_sign_in:` links the Google
-account whose address Google has verified to them. The route test signs
-Ann in through Google twice, the second time through the link, and shows
-an unverified address and a Microsoft account refused:
+Here a lending desk's staff sign in with Google. Each member of staff has a
+record with their address, and `on_first_sign_in:` links them to the Google
+account with that address, once Google has verified it. The tests sign Ann in
+through Google twice, the second time through the link, and show that an
+unverified address and a Microsoft account are refused:
 
 ```jadpo check project=google-staff file=app.jadpo
 use desk/entities { Librarian }
@@ -1833,25 +1812,25 @@ failure not_on_the_staff
 
 `jadpo dev` never reaches the provider. Its local issuer
 ([External tokens in tests and `jadpo dev`](#external-tokens-in-tests-and-jadpo-dev))
-stands in for every provider, so the provider's settings aren't needed:
-any of `issuer:`, `client_id:` and `credential:` that nothing gives gets a
-stand-in. `POST /auth/<name>/start` answers with the address of the
-local issuer's account-chooser page, which `jadpo dev` serves on its own
-port on your machine; the ready screen gives it on its `sign-in` line.
+stands in for every provider, so you can leave out the provider's settings,
+`issuer:`, `client_id:` and `credential:`. `POST /auth/<name>/start` answers
+with the address of a page where you choose a test account. `jadpo dev` serves
+the page on its own port on your machine, and its ready screen gives the address
+on the `sign-in` line.
 
-The page lists the provider's test accounts. Each is one of the
-company's, when the connection has `organisation:`, and signs in with a
-second factor, so the staff roles that need them can be tried; GitHub's
-sign in as GitHub's do, `primary`. Choosing
-one signs in as it, as the provider's own page would: the browser goes back to
-`GET /auth/<name>/callback` with a code, and the route checks it as it
-checks the provider's. **Add a test account** takes what a provider says
-about a person, `TestAccount`'s fields: a subject (made up in Google's
-shape, or as a GitHub account's ID, until you change it), an email, whether the provider verified it
-and a name; adding one signs in as it. **Cancel sign-in** answers as a
-refusal at the provider does, so the callback's redirect names
-`sign_in_provider_failed`. The accounts are kept in
-`build/dev/accounts.json`, by provider, for the next session.
+- **Choose an account** to sign in as it. The browser goes back to
+  `GET /auth/<name>/callback` with a code, and the route checks it as it checks
+  the provider's. Each account belongs to the company, when the connection has
+  `organisation:`. Each signs in with a second factor, so you can try the staff
+  roles that need one, except GitHub's, which are `primary` as GitHub's own are.
+- **Add a test account** takes what a provider says about a person: a subject
+  (made up until you change it), an email, whether the provider verified it, and
+  a name. Adding one signs in as it.
+- **Cancel sign-in** does what a refusal at the provider does, so the callback's
+  redirect names `sign_in_provider_failed`.
+
+The accounts are kept in `build/dev/accounts.json`, by provider, for the next
+session.
 
 The page works from the keyboard and a screen reader alone: each account
 is a button, each field has its label and its problem beside it, and the
@@ -1875,8 +1854,8 @@ Not built yet: `Driver.apple`.
 <!-- topic: magic-links -->
 
 A magic link signs a person in by email, with no password. They type
-their address, and Jadpo sends one email holding a link and a six-digit
-code. Either signs them in, once:
+their address, and Jadpo sends an email with a link and a six-digit code.
+Either one signs them in, once:
 
 - the link opens a page of your frontend, which posts the link's token to
   Jadpo and gets a browser session;
@@ -1884,8 +1863,7 @@ code. Either signs them in, once:
   way, or your own mobile or command-line client trades it for an API
   token.
 
-Jadpo generates the endpoints, never the pages: your frontend owns every
-page.
+Jadpo makes the routes. The pages are your frontend's.
 
 Magic links need three things besides `magic_link:` itself:
 
@@ -1976,11 +1954,18 @@ type SignUpClosed = Failure {
 }
 ```
 
-`on_first_sign_in:` names `create_member`, which runs for an address no
-member has ([A person the app has not seen](#a-person-the-app-has-not-seen)).
-It runs as the system, the identity Jadpo uses for work no person asked
-for (`Access.system` grants it), in its own transaction, and reaches no
-tenant's records:
+| Line | What it does |
+|---|---|
+| `browser_session: {` | Gives a person who signs in a cookie, for pages at `origin:`. |
+| `api_token: {}` | Also lets your own client trade the code for a token. |
+| `magic_link: {` | Turns on sign-in by email. |
+| `link: "/sign-in/confirm"` | The page of your frontend that the email's link opens. |
+| `same_browser: true` | Makes the link work only in the browser that asked for it. |
+| `on_first_sign_in: accounts.create_member` | Runs this action for an address no member has ([A person the app has not seen](#a-person-the-app-has-not-seen)). |
+
+`create_member` runs as the system, which is what `Access.system` grants, since
+nobody is signed in yet. It has its own transaction, and reaches no tenant's
+records:
 
 ```jadpo check project=magic-links file=domains/accounts/actions/create_member.jadpo migrate=initial
 use accounts/entities { Member }
@@ -2091,13 +2076,11 @@ POST /auth/magic-link
   account. The email is sent after the request commits when an account
   has the address, or when you declare `on_first_sign_in:`. Otherwise
   nothing is sent.
-- With `on_first_sign_in:`, every address that asks is sent a sign-in email,
-  since your action decides whether to take someone on only once they
-  confirm. An address your action refuses learns so only then, as
-  `sign_in_refused`. So an app that limits who may sign up still emails a
-  stranger who asks. To email no one without an account, leave
-  `on_first_sign_in:` out and create accounts some other way, such as an
-  action of your own that adds them.
+- With `on_first_sign_in:`, every address that asks is sent an email, even in an
+  app that limits who may sign up. Your action decides only once the person
+  confirms, and one it refuses gets `sign_in_refused` then. To email no one
+  without an account, leave `on_first_sign_in:` out and create accounts some
+  other way, such as an action of your own that adds them.
 - Sends to one address are limited, counted the same whether or not an
   account has it: one every `resend_after:`, and `codes_per_hour:` an
   hour. Over either limit the answer is the built-in `rate_limited` (429,
@@ -2151,15 +2134,13 @@ POST /auth/magic-link/redeem
 
 ### Settings
 
-Every setting but `link:` has a default. Tightening one is always
-allowed. Loosening one past its limit needs an acceptance: a recorded,
-reviewed sign-off on a change that weakens security
-([Acceptances](18-records-and-manifest.md#acceptances)). In the change
-that takes a setting past its limit, or further past it,
-`jadpo check` fails until an acceptance lists
-`magic_link.expires_after: PolicyChange.sign_in_loosened`, naming the
-setting. `access.jadpo_record` keeps each setting that has a limit, so
-the change shows in its diff.
+Every setting but `link:` has a default, and you can always tighten one. To
+loosen one past its limit, a person must accept it
+([Acceptances](18-records-and-manifest.md#acceptances)). `jadpo check` fails
+until an acceptance names the setting, such as
+`magic_link.expires_after: PolicyChange.sign_in_loosened`. The same goes for
+taking it further past the limit. `access.jadpo_record` keeps each setting that
+has a limit, so the change shows in its diff.
 
 | Setting | Default | Needs an acceptance above |
 |---|---|---|
@@ -2182,15 +2163,15 @@ is used. With no such field, `address:` is required.
 
 ### Wrong codes
 
-`code_attempts:` wrong guesses end that code. Every wrong guess gets the
-same answer, `sign_in_code_invalid`, never a count of guesses left. So
-does a code that was used, ended, expired or replaced, and an address with
-no code.
+After `code_attempts:` wrong guesses, a code stops working. Every wrong guess
+gets the same answer, `sign_in_code_invalid`, never a count of guesses left. A
+code that was used, ended, expired or replaced gets that answer too, and so does
+an address with no code.
 
-When an address reaches `failed_codes_per_day:` wrong guesses in a day
-(UTC), codes stop working for it until the next day
-(`sign_in_codes_disabled`, with the same headers), while links still work. Nothing locks an
-account, so an attacker can't lock a person out.
+After `failed_codes_per_day:` wrong guesses in a day (UTC), codes stop working
+for that address until the next day (`sign_in_codes_disabled`, with the same
+headers as `rate_limited`). Links still work, so an attacker can't lock a person
+out.
 
 ### Only in the browser that asked: `same_browser:`
 
@@ -2212,12 +2193,11 @@ once, and using either ends the other.
 
 ### Writing the routes yourself
 
-Use it when your sign-in needs a step of its own around the generated
-behaviour. `path:` only moves the generated routes. `generate_routes:
-false` generates none, and your app writes its own routes over the
-operations below. They keep every protection above: the limits, only the
-latest being valid, the wrong-code rules, `same_browser:` and
-`on_first_sign_in:`.
+Write your own routes when your sign-in needs a step that Jadpo's don't have.
+Set `generate_routes: false`, and call the operations below. They keep every
+protection above: the limits, only the latest being valid, the wrong-code rules,
+`same_browser:` and `on_first_sign_in:`. To only move the generated routes, set
+`path:` instead.
 
 | Operation | Does |
 |---|---|
@@ -2274,9 +2254,7 @@ Jadpo does all of it for you:
 - **Registering and signing in.** The exchanges between the browser and
   your server, called ceremonies, are built in: the one-time challenge,
   its expiry, the check of the site's origin, and the signature counter.
-  Jadpo checks each as the `webauthn-rs` library does, and its tests hold
-  it to that library's answers. It doesn't ask the device to prove its
-  make (attestation).
+  Jadpo doesn't ask the device to prove its make (attestation).
 - **Stored with the user** as the standard `WebAuthnCredential` type, never
   a biometric. The [personal-data report](15-personal-data.md) lists only
   each passkey's identifier and when it was last used.
@@ -2310,20 +2288,20 @@ authentication {
 | `expires_after:` | `5m`, how long a ceremony's challenge lasts | `1m` to `10m` |
 | `path:` | `"/auth/passkey"`, where the generated routes go | a path of fixed segments |
 
-- `passkey:` needs `browser_session:` with its `origin:`. Every answer
-  from a device is checked against that origin. Its host is the
-  relying-party ID, the site name a passkey is bound to. Jadpo reads it
-  from your configuration, never from the request, and never widens it to
-  a parent domain or another port. A passkey made for
-  `https://notes.example` works only there.
+- `passkey:` needs `browser_session:` with its `origin:`. A passkey works only
+  at that origin: one made for `https://notes.example` works only there, never at
+  a parent domain or another port. The origin's host is the relying-party ID, the
+  site name a passkey is bound to. Jadpo reads it from your configuration, never
+  from the request.
 - `passkey:` needs `magic_link:` in the same `sign_in:`. It is how a
   person with no passkey left gets back in.
 - Every passkey checks the person, not just the device
   (`userVerification: "required"`), so it is two factors in one: the
   device, and the fingerprint, face or PIN that unlocks it.
-- Every passkey is discoverable (`residentKey: "required"`): the device
-  can find it without being told whose it is. So signing in asks for no
-  address first, and tells no one which addresses have an account.
+- Signing in asks for no address first, so it tells no one which addresses have
+  an account. That is because every passkey is discoverable
+  (`residentKey: "required"`): the device can find it without being told whose it
+  is.
 - The device lists a passkey under the person's address (the field
   `magic_link:`'s `address:` names) and your app's host.
 - A person has at most 20 passkeys.
@@ -2374,13 +2352,13 @@ POST /auth/passkey/sign-in
 Set-Cookie: notes_session=...; notes_session_csrf=...
 ```
 
-- Each options request makes a new challenge of 32 random bytes, kept in
-  the `jadpo_passkey_challenges` system table with what checking the
-  answer needs: server-side, never in the cookie. The cookie,
-  `<cookie>_passkey` (`HttpOnly`, `Secure`, `SameSite=Strict`, lasting
-  `expires_after:`), holds 32 more random bytes kept only as a verifier,
-  and binds the challenge to the browser that asked; a new request
-  replaces that browser's earlier challenge.
+- Each options request makes a new challenge of 32 random bytes. Jadpo keeps it
+  on the server, in the `jadpo_passkey_challenges` system table, with what
+  checking the answer needs. A new request replaces that browser's earlier
+  challenge.
+- The cookie, `<cookie>_passkey`, binds the challenge to the browser that asked.
+  It is `HttpOnly`, `Secure` and `SameSite=Strict`, and lasts `expires_after:`.
+  It holds 32 more random bytes, which Jadpo keeps only as a verifier.
 - `mediation: "conditional"` lets the browser offer the passkey in the
   address field's autofill; a frontend with its own "Sign in with a
   passkey" button drops it.
@@ -2393,14 +2371,13 @@ Set-Cookie: notes_session=...; notes_session_csrf=...
   signature against the stored public key, and the signature counter. Any
   failure is `passkey_rejected`, never saying which, and so is an answer
   from a passkey that was removed or never registered.
-- **The counter.** A device that keeps a signature counter adds to it each
-  time it signs. When the stored counter or the answer's is above zero,
-  the answer's must be higher than the stored one (WebAuthn Level 3,
-  §7.2, the signature counter's step). One that isn't means the key may
-  have been copied, so the sign-in is refused (`passkey_rejected`) and the passkey left as it was,
-  so the person signs in another way. A passkey that keeps no counter,
-  which most synced ones don't, sends `0` every time and is never refused
-  for it.
+- **The counter.** Some devices keep a signature counter and add to it each time
+  they sign. When the stored counter or the answer's is above zero, the answer's
+  must be higher than the stored one (WebAuthn Level 3, §7.2). If it isn't, the
+  key may have been copied. So the sign-in is refused (`passkey_rejected`), the
+  passkey is left as it was, and the person signs in another way. Most synced
+  passkeys keep no counter. They send `0` every time, and are never refused for
+  it.
 - A person whose `active:` doesn't hold is `user_disabled`, as on any
   request.
 - On success the passkey's counter, backup state and last use are
@@ -2812,10 +2789,9 @@ check failed: 1 error, 1 file
 ## A person the app has not seen
 <!-- topic: a-person-the-app-has-not-seen -->
 
-The first time someone signs in whom your app has no user for, Jadpo
-asks your app what to do. `on_first_sign_in:` in `authentication { }`
-names the action that decides: create a user, link one that already
-exists, or refuse. One action decides for every way in.
+When someone signs in whom your app has no user for, Jadpo runs the action that
+`on_first_sign_in:` names in `authentication { }`. The action creates a user,
+links one that already exists, or refuses. One action decides for every way in.
 
 It runs when:
 
@@ -2836,6 +2812,15 @@ action create_member(first: FirstSignIn) fails SignUpClosed -> Member.id {
     return member.id
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `action create_member(first: FirstSignIn) fails SignUpClosed -> Member.id {` | Takes what Jadpo knows about the person, and gives the `id` of their user. |
+| `if (first.method == SignInMethod.google and not first.address_verified) {` | Is true when they came through Google, and Google hasn't verified their address. |
+| `reject SignUpClosed` | Refuses them. |
+| `return member.id` | Gives the new user, who is then signed in. |
+
+`FirstSignIn` holds:
 
 | `FirstSignIn` field | Type | Holds |
 |---|---|---|
@@ -3616,11 +3601,8 @@ See [Built-in emails](16-built-in-services.md) for both settings.
 ## Who is calling: `current_principal`
 <!-- topic: who-is-calling-current-principal -->
 
-A route reads the signed-in caller as `current_principal`, and passes it
-to the action it runs like any other argument. `current_principal.user`
-says the route is for users only: it is a `Principal.user`, and a service
-calling the route is refused with 403 before the action runs.
-`current_principal.service` works the same way for services.
+A route reads the signed-in caller as `current_principal`, and passes it to the
+action it runs like any other argument:
 
 ```jadpo fragment
 // domains/planning/actions/create_todo.jadpo
@@ -3637,16 +3619,23 @@ POST / {
 }
 ```
 
-The route is written as [HTTP](07-http.md) describes.
+| Line | What it does |
+|---|---|
+| `action create_todo(input: CreateTodo, caller: Principal.user) fails DueDateInPast -> TodoView {` | Takes the signed-in user as a parameter named `caller`. |
+| `var owner: User.id = caller.id` | Reads the `id` of the caller's record. |
+| `run: create_todo(input, current_principal.user)` | Passes the signed-in user to the action ([HTTP](07-http.md) describes routes). |
 
-A route that both kinds of caller may use passes `current_principal`
-whole, a `Principal`. Code that does one thing for a user and another for
-a service matches it by kind: `user(name)` gives that arm the
-`Principal.user`, and `service` or `service(name)` the
-`Principal.service`. There is an arm for each kind `principal { }`
-declares and no `_`, as on an enum. A `Principal.user` or a
-`Principal.service` widens to a `Principal`, so the same action takes
-`current_principal` from a route and `Principal.user(ada)` from a test:
+`current_principal.user` also says the route is for users only. A service that
+calls it is refused with 403 before the action runs. `current_principal.service`
+works the same way for services.
+
+A route that both kinds of caller may use passes `current_principal` whole, a
+`Principal`. Match on it to do one thing for a user and another for a service.
+`user(name)` gives that arm the `Principal.user`, and `service` or
+`service(name)` the `Principal.service`. Write an arm for each kind
+`principal { }` declares and no `_`, as for an enum. An action that takes a
+`Principal` also takes a `Principal.user` or a `Principal.service`, so a test can
+pass `Principal.user(ada)`:
 
 ```jadpo check project=caller-kinds file=app.jadpo hidden
 use accounts/entities { Service, User }
@@ -3845,11 +3834,10 @@ other opens it to anyone.
 
 ### A WebSocket stays signed in
 
-A [WebSocket route](07-http.md#websockets) is signed in the same way when
-the socket opens, and the socket then stays open for as long as the client
-keeps it. Jadpo looks the caller's credential up again at each message and
-once a minute, as a request would, and closes the socket with 1008 once it
-is revoked, has expired or belongs to a disabled user or service. A
+A [WebSocket route](07-http.md#websockets) is signed in the same way when the
+socket opens. Jadpo then looks the caller's credential up again at each message
+and once a minute, as a request would. It closes the socket with 1008 once the
+credential is revoked, has expired or belongs to a disabled user or service. A
 `fresh` socket route looks it up whatever the delay. A device usually
 signs in as a [service](#services), with a [service key](#service-credentials)
 or an OAuth [client credentials](#client-credentials) token in its
@@ -3860,10 +3848,7 @@ cookie, and Jadpo checks the socket's `Origin` as it checks a write's.
 
 Use it where a stolen session or token must not be enough, such as
 releasing a package, moving money or deleting an account. The signed-in
-person approves this one request with one of their own passkeys. So an
-action a route confirms is never also an agent's tool, which runs on an
-access token alone
-([`tools.action_confirmed`](../errors/tools.action_confirmed.md)).
+person approves this one request with one of their own passkeys:
 
 ```jadpo check project=confirmation file=domains/payouts/routes/payouts.jadpo
 use payouts/entities { Payout }
@@ -3880,11 +3865,15 @@ routes Payouts {
 }
 ```
 
-A client confirms a request in three steps, around the browser's own
-prompt. It first sends the same request to the route's generated
-`<path>/confirmation`, with the same method, placeholders, query or body
-and headers (a `GET`'s goes as a `POST`, since asking keeps a challenge),
-for the options to give `navigator.credentials.get()`
+`confirm: Confirmation.passkey` is all you write on the route. An action that a
+confirmed route runs can't also be an agent's tool, since a tool runs on an
+access token alone
+([`tools.action_confirmed`](../errors/tools.action_confirmed.md)).
+
+A client confirms a request in three steps. First it sends the same request to
+the route's generated `<path>/confirmation`, with the same method, placeholders,
+query or body and headers. For a `GET`, it sends a `POST`, since asking stores a
+challenge. The answer holds the options to give `navigator.credentials.get()`
 (`PublicKeyCredential.parseRequestOptionsFromJSON` reads what `publicKey`
 holds):
 
@@ -3895,9 +3884,10 @@ POST /payouts/0192d3c4-.../send/confirmation
 { "publicKey": { "challenge": "Vh3q...", "rpId": "payouts.example", "allowCredentials": [{ "type": "public-key", "id": "AQID..." }], "userVerification": "required", "timeout": 120000 } }
 ```
 
-The browser has the person present a passkey, and the request itself
-carries the device's answer in `X-Jadpo-Confirmation`, the JSON WebAuthn's
-`toJSON()` writes, in base64 (`btoa(JSON.stringify(credential))`):
+Second, the browser asks the person for their passkey. Third, the client sends
+the request itself, with the device's answer in `X-Jadpo-Confirmation`. That is
+the JSON that WebAuthn's `toJSON()` writes, in base64
+(`btoa(JSON.stringify(credential))`):
 
 ```text
 POST /payouts/0192d3c4-.../send
@@ -3906,13 +3896,10 @@ X-Jadpo-Confirmation: eyJpZCI6IkFRSUQi...
 204 No Content
 ```
 
-- **The challenge is bound to the request.** The runtime reads the
-  options request as the route itself would, so input the route would
-  refuse is refused here, before anyone is asked for a passkey. It binds
-  the challenge to the signed-in person and a digest of the route and
-  that input, the one an `Idempotency-Key` is checked against. So the
-  same input written differently, with its members in another order, is
-  the same request.
+- **The challenge is bound to the request:** to the signed-in person, the route
+  and the input. The input is compared as for an `Idempotency-Key`, so the same
+  input with its members in another order is the same request. Input the route
+  would refuse is refused here, before anyone is asked for a passkey.
 - **The options list only the person's passkeys.** A person with none is
   refused with 403 `confirmation_required` rather than given options any
   passkey could answer, so a frontend sends them to add one.
@@ -4253,11 +4240,10 @@ passes it to your app as an event ([External services](11-integrations.md)).
 ## Service credentials
 <!-- topic: service-credentials -->
 
-A service, such as a partner's system or a worker, signs in with a key.
-Each service has an owner, a status, and any number of keys. Each key
-expires, can be revoked on its own, and can overlap with the next, so you
-can rotate a key without downtime. A key is shown once when it is issued,
-and Jadpo keeps only a verifier of it.
+A service, such as a partner's system or a worker, signs in with a key. It can
+have any number of keys at once, so you can replace one without downtime. Each
+key expires, and can be revoked on its own. A key is shown once, when it is
+issued, and Jadpo keeps only a verifier of it.
 
 You declare only the service's entity:
 
@@ -4285,11 +4271,11 @@ operations on the entity to issue, list and revoke them:
 - Only an action calls them (`type.auth_sessions_context`), as it calls
   `sessions.start`. A `GET` route can also run `keys` itself
   ([Listing from a `GET` route](#listing-from-a-get-route)).
-- `Service.issue_key(service_id, expires_at)` takes the service's `id`
-  and an `Instant`, keeps the new key in the action's transaction and
-  gives it once as a `ServiceKey`, text an `Output` can send; the
-  response that carries it is never kept for an idempotent repeat, and a
-  `ServiceKey` can't be stored in an entity.
+- `Service.issue_key(service_id, expires_at)` takes the service's `id` and an
+  `Instant`, and gives the new key once as a `ServiceKey`, text an `Output` can
+  send. The key is kept in the action's transaction. A `ServiceKey` can't be
+  stored in an entity, and the response that carries it is never kept for an
+  idempotent repeat.
 - `Service.keys(service_id)` lists the service's keys that haven't
   expired, oldest first, as `IssuedKey`s, which code reads `id`,
   `started_at` and `ends_at` from, never the key itself. A `GET` route
@@ -4309,14 +4295,10 @@ operations on the entity to issue, list and revoke them:
 ## Starting and ending a session
 <!-- topic: starting-and-ending-a-session -->
 
-Magic links, passkeys and providers start the session themselves
-([Checking the person](#checking-the-person-sign_in)). Jadpo has no
-password sign-in.
-
-When your app checks a person some other way, such as by a code it
-texted, the action that checks them starts the session with
-`sessions.start`. `sessions.end` signs someone out. Jadpo sets and
-clears the cookie and its CSRF token on the route's response:
+`sessions.end` signs someone out. You need `sessions.start` only when your app
+checks a person itself, such as by a code it texted, since magic links, passkeys
+and providers start the session for you
+([Checking the person](#checking-the-person-sign_in)):
 
 ```jadpo fragment
 action sign_in_by_text(input: TextedCode) fails CodeNotRecognised -> Welcome {
@@ -4330,12 +4312,13 @@ action sign_out() -> Unit {
 }
 ```
 
-`sessions.start(member.id)` starts a session for that member, and the
-response of the route that ran the action sets its cookie.
-`sessions.end()` ends the session the request came with.
+| Line | What it does |
+|---|---|
+| `sessions.start(member.id)` | Starts a session for the member. The route's response sets its cookie and CSRF token. |
+| `sessions.end()` | Ends the session the request came with, and the response clears its cookies. |
 
-An app signs someone out everywhere by ending each of their browser
-sessions, as it ends their API tokens ([API tokens](#api-tokens)):
+To sign someone out everywhere, end each of their browser sessions. Their API
+tokens end in the same way ([API tokens](#api-tokens)):
 
 ```jadpo fragment
 action sign_out_everywhere(member: Principal.user) -> Unit {
@@ -4362,18 +4345,17 @@ action sign_out_everywhere(member: Principal.user) -> Unit {
 - Only verifiers are kept: a session's token and its CSRF token are 32
   random bytes each, stored as their digests, so a copy of the database
   signs no one in.
-- `sessions.browser_sessions(user_id)` lists the user's browser sessions
-  that haven't ended, oldest first, as `IssuedToken`s, the same `id`,
-  `started_at` and `ends_at` a token lists with and `scopes` always
-  `none`, never the cookie;
-  `sessions.revoke_browser_session(session_id)` ends one by its `id`, and
-  an `id` no browser session has ends nothing, an API token's included.
-  Each needs `browser_session:` in `authentication { }`, and goes through
-  policy as `sessions.tokens` and `sessions.revoke_token` do. A
-  `GET` route can run `sessions.browser_sessions` itself
-  ([Listing from a `GET` route](#listing-from-a-get-route)). With
-  `revocation_delay` set, an ended session still signs in until its
-  signed part expires, as a revoked token does.
+- `sessions.browser_sessions(user_id)` lists the user's browser sessions that
+  haven't ended, oldest first, as `IssuedToken`s. Each has an `id`, `started_at`
+  and `ends_at`, and `scopes`, which is always `none`. It never holds the cookie.
+  A `GET` route can run it itself
+  ([Listing from a `GET` route](#listing-from-a-get-route)).
+- `sessions.revoke_browser_session(session_id)` ends one by its `id`. An `id` no
+  browser session has, an API token's included, ends nothing. With
+  `revocation_delay` set, an ended session still signs in until its signed part
+  expires, as a revoked token does.
+- Both need `browser_session:` in `authentication { }`, and go through policy as
+  `sessions.tokens` and `sessions.revoke_token` do.
 
 ### How a session started
 
@@ -4413,9 +4395,10 @@ second factor, and `primary` otherwise:
 
 ### API tokens
 
-Your own mobile and command-line clients sign in with an API token. An
-action issues one once it has checked the person, and returns it in its
-output. That is the one time anyone sees it:
+Your own mobile and command-line clients sign in with an API token. With magic
+links, the generated `POST /auth/magic-link/redeem` trades a code for one
+([Magic links](#magic-links)). When your app checks the person itself, its
+action issues the token and returns it. That is the one time anyone sees it:
 
 ```jadpo fragment
 action sign_in_app_by_text(input: TextedCode) fails CodeNotRecognised -> AppSignedIn {
@@ -4427,34 +4410,30 @@ action sign_in_app_by_text(input: TextedCode) fails CodeNotRecognised -> AppSign
 ```
 
 `sessions.issue_token` gives an `ApiToken`, which the client keeps and
-sends as `Authorization: Bearer`. With magic links, the generated
-`POST /auth/magic-link/redeem` trades a code for a token instead
-([Magic links](#magic-links)).
+sends as `Authorization: Bearer`.
 
-- `sessions.issue_token(user_id)` takes the user entity's `id` and gives
-  an `ApiToken`, text an `Output` can send. The token is a session without
-  a cookie: kept as a verifier in `jadpo_sessions` in the action's
-  transaction, lasting 30 days from when it is issued, with no CSRF token,
-  since a browser never sends it by itself. The response that carries it
-  is never kept for an idempotent repeat, and an `ApiToken` can't be
-  stored in an entity.
+- `sessions.issue_token(user_id)` takes the user entity's `id` and gives an
+  `ApiToken`, text an `Output` can send. It lasts 30 days from when it is issued.
+  It has no CSRF token, since a browser never sends it by itself.
+- Jadpo keeps the token as a verifier, in `jadpo_sessions`, in the action's
+  transaction. An `ApiToken` can't be stored in an entity, and the response that
+  carries it is never kept for an idempotent repeat.
 - `sessions.end()` ends the token a request came with, as it ends a
   browser session.
-- `sessions.tokens(user_id)` lists the user's tokens that haven't ended,
-  oldest first, as `IssuedToken`s, which code reads `id`, `started_at`,
-  `ends_at` and `scopes` from; `sessions.revoke_token(token_id)` ends one
-  by its `id`, and an `id` no token has ends nothing. Together they let an
-  application end a user's other devices.
+- `sessions.tokens(user_id)` lists the user's tokens that haven't ended, oldest
+  first, as `IssuedToken`s with an `id`, `started_at`, `ends_at` and `scopes`.
+- `sessions.revoke_token(token_id)` ends one by its `id`, and an `id` no token
+  has ends nothing. With the list, it lets an app sign out a user's other
+  devices.
 - Like `sessions.start`, only an action calls them, except that a `GET`
   route can run `sessions.tokens` itself (below). Each needs `api_token:`
   in `authentication { }`.
 
 #### Listing from a `GET` route
 
-An application's "signed-in devices" screen is one route. A `GET` runs
-`sessions.tokens(user_id)`, `sessions.browser_sessions(user_id)`, and
-`Service.keys(service_id)` for a service's keys, directly, as generated
-queries that read what Jadpo keeps:
+An app's "signed-in devices" screen needs only a route, with no action. A `GET`
+can run `sessions.tokens(user_id)`, `sessions.browser_sessions(user_id)`, or
+`Service.keys(service_id)` for a service's keys:
 
 ```jadpo fragment
 routes Devices {
@@ -4488,11 +4467,11 @@ routes Devices {
 
 ### Signing in, end to end
 
-A whole app that signs members up, keeps their notes and refuses a
-suspended member. To show sessions on their own, signing up here starts a
-session for a handle without checking the person. A real app checks the
-person with [`sign_in:`](#checking-the-person-sign_in). The principal and
-its one way in:
+A whole app that signs members up, keeps their notes and refuses a suspended
+member. It is only for showing how sessions work: signing up starts a session
+for any handle, without checking the person. A real app checks them with
+[`sign_in:`](#checking-the-person-sign_in). First, the principal and its one way
+in:
 
 ```jadpo check project=sign-in file=app.jadpo
 use journal/entities { Member }
@@ -5488,10 +5467,9 @@ test "a partner's keys are listed to the partner and its owner" {
 ## Narrowing an API token to scopes
 <!-- topic: narrowing-an-api-token-to-scopes -->
 
-A token for an app that should do less than its person may, such as a
-read-only widget, is issued narrowed to some scopes. `api_token:`
-declares them as `external_token:` does, each a name and its
-scope-token, and `sessions.issue_token` names them:
+You can issue a token that may do less than its person, such as one for a
+read-only widget. Declare the scopes under `api_token:`, and name the ones a
+token gets when you issue it:
 
 ```jadpo fragment
 authentication {
@@ -5510,6 +5488,11 @@ action widget_sign_in(input: TextedCode) fails CodeNotRecognised -> AppSignedIn 
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `notes_read: "notes:read"` | Declares a scope: its name in your code, and its scope-token, the text that stands for it outside your code. |
+| `token: sessions.issue_token(member.id, scopes: [OAuthScope.notes_read])` | Issues a token narrowed to that one scope. |
 
 - Policy holds a narrowed token exactly as it holds a provider's
   ([Scopes](09-policy.md#scopes)): it does what both its person's grants
@@ -5530,12 +5513,11 @@ action widget_sign_in(input: TextedCode) fails CodeNotRecognised -> AppSignedIn 
 ## Acting as an OAuth provider
 <!-- topic: acting-as-an-oauth-provider -->
 
-Other apps can act for the people who use yours: an AI assistant's
-connector that reads their notes, a calendar that adds to their todos, a
-partner's app. Each asks the person first, and then gets a token that does
-only what the person allowed. Your app is the OAuth provider, which OAuth
-2.1 and OpenID Connect call the authorization server. Jadpo is that server
-itself, so you run no other service.
+Your app can let other apps act for its users, such as an AI assistant that
+reads their notes. The other app asks the person first, and then gets a token
+that does only what the person allowed. This makes your app an OAuth provider,
+which OAuth 2.1 and OpenID Connect call the authorization server. Jadpo does
+that itself, so you run no other service.
 
 You write three things:
 
@@ -5549,10 +5531,9 @@ Jadpo answers the rest: the endpoints a client calls, the one-time codes,
 the tokens, and the keys that sign them.
 
 Here a notes app lets other apps read a member's notes and write them.
-`config.jadpo` declares the settings it reads: the site's origin, where the
-consent page is; a key for what Jadpo keeps sealed; and the issuer, the
-address the tokens say they come from, which is usually the site's origin
-too:
+`config.jadpo` declares three settings: the site's origin, where the consent page
+is; a key to encrypt what Jadpo keeps sealed; and the issuer, the address the
+tokens say they come from, usually the site's origin too:
 
 `config.jadpo`:
 
@@ -5988,10 +5969,10 @@ routes Clients {
 ### Clients that register themselves
 
 An agent that calls your app's [tools](07-http.md#actions-as-tools-for-agents)
-registers itself, as MCP clients do, so no one has to register it by hand.
-While your app serves tools, Jadpo answers OAuth's dynamic client
-registration (RFC 7591) at `POST /oauth/register`, open to anyone and
-limited to ten registrations a minute from one address:
+registers itself, as MCP clients do, so you don't register it by hand. While
+your app serves tools, `POST /oauth/register` answers OAuth's dynamic client
+registration (RFC 7591). It is open to anyone, and limited to ten registrations
+a minute from one address:
 
 - A client registered this way is public: it proves itself with PKCE
   alone, since a secret a client gave itself proves nothing about who it
@@ -6009,12 +5990,11 @@ limited to ten registrations a minute from one address:
   is ignored.
 - The discovery documents name it as `registration_endpoint`.
 
-A token for the tools is asked for with RFC 8707's `resource`, naming the
-MCP endpoint, and is `jadpo_mcp_` and 64 hexadecimal digits. Jadpo keeps
-the resource with the token, its refresh tokens and the request that led
-to it, and such a token is accepted at that endpoint and nowhere else, so
-an agent's token can't call your routes. A `resource` that names no
-endpoint of the app is `invalid_target`.
+To get a token for the tools, the agent names the MCP endpoint in RFC 8707's
+`resource`. The token is `jadpo_mcp_` and 64 hexadecimal digits, and works at
+that endpoint and nowhere else, so an agent's token can't call your routes. Jadpo
+keeps the resource with the token, its refresh tokens and the request that led to
+it. A `resource` that names no endpoint of the app is `invalid_target`.
 
 ### Tokens and scopes
 
@@ -6109,11 +6089,12 @@ person or a service takes their requests and tokens with them
 <!-- topic: oauth-client-id-metadata-documents -->
 
 An agent that calls your app's [tools](07-http.md#actions-as-tools-for-agents)
-can name itself without [registering](#clients-that-register-themselves),
-as MCP's 2026-07-28 revision prefers: its `client_id` is the `https` address of a JSON
-document it publishes, which says its name and its redirect URIs
+doesn't have to [register](#clients-that-register-themselves). It can publish a
+JSON document that says its name and its redirect URIs, and use the document's
+`https` address as its `client_id`
 ([OAuth Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/)).
-While your app serves tools, the discovery documents say
+MCP's 2026-07-28 revision prefers this. You write nothing for it. While your app
+serves tools, the discovery documents say
 `client_id_metadata_document_supported`, and an agent asks like this:
 
 ```text
@@ -6151,9 +6132,8 @@ Jadpo reads the document the first time the agent asks:
 - Anything that doesn't check answers `400` and sends the browser
   nowhere, as for a client Jadpo doesn't know.
 
-The address is the agent's to choose, so the request Jadpo sends to it
-is held tight, against an agent using your server to reach what it
-can't:
+The agent chooses the address, so it could try to make your server reach
+something the agent itself can't. Jadpo limits the request it sends:
 
 - It goes over `https` only, and only to a public address. A native
   build checks each address DNS gives as the connection opens, and
@@ -6179,12 +6159,12 @@ read it.
 ## Client credentials
 <!-- topic: oauth-client-credentials -->
 
-A partner's server, or a job of your own elsewhere, sometimes acts for no
-person: it files reports, or syncs records, as itself. When your app is
-an [OAuth provider](#acting-as-an-oauth-provider), such a server can sign
-in as one of your [service records](#services) with OAuth's client
-credentials grant, rather than with a service key, since it already
-speaks OAuth.
+Some servers act as themselves, not for a person, such as a partner's server that
+files reports. When your app is an
+[OAuth provider](#acting-as-an-oauth-provider), such a server can sign in as one
+of your [service records](#services) with OAuth's client credentials grant. It
+suits a server that already uses OAuth. Otherwise, a
+[service key](#service-credentials) is simpler.
 
 You tie a confidential client to the service when you
 [register it](#registering-clients).
@@ -6433,16 +6413,18 @@ grant_type=client_credentials&scope=notes:read notes:write
 ## Deleting someone who signs in
 <!-- topic: deleting-someone-who-signs-in -->
 
-Deleting a user's or a service's record for good takes their sign-in
-state with it, in the same transaction: their browser sessions and API
-tokens, their service keys, their passkeys and passkey ceremonies under
-way, the links a first sign-in made to a provider's account or a token's
-subject, and the model calls kept for them
-([Keeping prompts and answers](21-ai.md#keeping-prompts-and-answers)). A
-delete that cascades to their record takes theirs too. Nobody signs in as
-them again, and Jadpo's own tables keep nothing of theirs. Erasure and
-retention do the same
-([Erasure](15-personal-data.md#erasure),
+When you delete a user's or a service's record for good, nobody can sign in as
+them again. Jadpo's own tables keep nothing of theirs. In the same transaction,
+it deletes:
+
+- their browser sessions, API tokens and service keys;
+- their passkeys, and passkey ceremonies under way;
+- the links a first sign-in made to a provider's account or a token's subject;
+- the model calls kept for them
+  ([Keeping prompts and answers](21-ai.md#keeping-prompts-and-answers)).
+
+A delete that cascades to their record does the same, and so do erasure and
+retention ([Erasure](15-personal-data.md#erasure),
 [Retention](15-personal-data.md#retention)).
 
 ```jadpo fragment
@@ -6453,10 +6435,10 @@ action leave(member_id: Member.id) fails MemberNotFound -> Unit {
 ```
 
 - A lifecycle's `delete` transition keeps the record, and with it their
-  sign-in state. Whether they still sign in is the principal's `active:`
-  condition's and the lifecycle's to decide ([The principal](#the-principal)).
+  sign-in state. The principal's `active:` condition and the lifecycle then
+  decide whether they can still sign in ([The principal](#the-principal)).
 - Someone deleted who signs in again through the same provider is a
-  person the app hasn't seen: their link went with them, so
+  person the app hasn't seen, since their link went with them. So
   `on_first_sign_in:` decides again
   ([A person the app has not seen](#a-person-the-app-has-not-seen)). It
   can make them a new user, link one by a verified address, or refuse.

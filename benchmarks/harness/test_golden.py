@@ -1,12 +1,13 @@
 """Fault controls for the application comparison; no timing thresholds."""
 import copy
+import json
 import tempfile
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
-from golden_contracts import validate_conformance, validate_build, validate_state, validate_receipts
+from golden_contracts import contract_failure, validate_conformance, validate_build, validate_state, validate_receipts
 from golden import load_output
 
 
@@ -25,6 +26,13 @@ class GoldenControls(unittest.TestCase):
                          for i, row in enumerate(reports)]):
             with self.assertRaises(ValueError):
                 validate_conformance(corrupt, ids)
+
+    def test_a_failed_contract_run_says_which_case_failed_and_why(self):
+        report = json.dumps({'cases': [{'target': 'native', 'id': 'AUTH-001', 'status': 'passed'},
+                                       {'target': 'workerd', 'id': 'AUTH-002', 'status': 'failed',
+                                        'message': 'expected 401'}]})
+        self.assertEqual(contract_failure(report, ''), '1 failed, first workerd AUTH-002: expected 401')
+        self.assertEqual(contract_failure('', 'error: no server\n'), 'error: no server')
 
     def test_build_rejects_stale_input_or_artifact(self):
         with tempfile.TemporaryDirectory() as directory:
