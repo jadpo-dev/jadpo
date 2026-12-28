@@ -31,9 +31,9 @@ use rand_core::UnwrapErr;
 use zeroize::Zeroizing;
 
 use crate::advert::Advert;
-use crate::border::Side;
-use crate::border::announce;
-use crate::given::{Given, Whose};
+use crate::border::nd::Prefix;
+use crate::border::{Beyond, Side, announce, packet};
+use crate::given::{Given, Ways, Whose};
 use crate::kept::Kept;
 use crate::link::{Broken, Guard, Line};
 use crate::mesh::{Mesh, Prefixes, is_locator};
@@ -74,6 +74,15 @@ const TALKING: Range<u16> = 49152..53535;
 /// The buffers OpenThread has left while it has room for what it does
 /// itself and for a datagram more: a whole one takes six of its 44.
 const SPARE_BUFFERS: u16 = 14;
+
+/// The buffers it has left while a packet of another network's is given it:
+/// one takes eleven, and Jadpo's own are to find room after it.
+const SPARE_FOR_OTHERS: u16 = SPARE_BUFFERS + 11;
+
+/// How long such a packet waits for room, looked for this often, before it
+/// is lost, as when the radio is busy.
+const ROOM: Duration = Duration::from_millis(500);
+const ROOM_AGAIN: Duration = Duration::from_millis(5);
 
 /// The datagrams OpenThread may refuse before it is started again: each
 /// takes a buffer the `openthread` crate doesn't give back.
@@ -496,6 +505,7 @@ async fn on(
         lasting,
         border: config.border.as_ref(),
         given: RefCell::default(),
+        ways: RefCell::default(),
         advert: RefCell::default(),
         refused: Cell::new(0),
     };
@@ -510,6 +520,8 @@ async fn on(
         Box::pin(on.register(&registering)),
         Box::pin(on.hear(&talking)),
         Box::pin(on.send(&talking)),
+        Box::pin(on.pass_out()),
+        Box::pin(on.pass_in()),
         Box::pin(on.leave()),
     ];
     first(ends).await
@@ -539,6 +551,8 @@ struct On<'a, 'ot> {
     border: Option<&'a Side>,
     /// The address range it has by Jadpo, as its border router.
     given: RefCell<Given>,
+    /// What it reaches through Jadpo.
+    ways: RefCell<Ways>,
     advert: RefCell<Advert>,
     /// The datagrams OpenThread has refused.
     refused: Cell<u32>,
@@ -637,11 +651,69 @@ impl On<'_, '_> {
         None
     }
 
+    /// Hands on what devices send to other networks, for its border router
+    /// to pass on or refuse.
+    async fn pass_out(&self) -> String {
+        let Some(border) = self.border else {
+            return future::pending().await;
+        };
+        self.thread.enable_ipv6_rx(true);
+        let mut room = [0; packet::PACKET_MAX];
+        loop {
+            match self.thread.rx(&mut room).await {
+                Ok(length) => {
+                    let packet = room.get(..length).unwrap_or_default();
+                    if self.leaves(border, packet) {
+                        border.leave(packet.to_vec());
+                    }
+                }
+                Err(error) => return format!("OpenThread stopped receiving ({error})"),
+            }
+        }
+    }
+
+    /// Whether a packet is one a device sends to another network: OpenThread
+    /// gives all it hears that isn't its own alone, its network's chatter
+    /// among it.
+    fn leaves(&self, border: &Side, packet: &[u8]) -> bool {
+        let (Some(network), Some(header)) = (border.network(), packet::header(packet)) else {
+            return false;
+        };
+        let stays = header.to.is_multicast()
+            || header.to.is_unicast_link_local()
+            || Prefix::of(header.to) == network.route
+            || self
+                .mesh
+                .prefixes()
+                .is_none_or(|on| on.is_mesh_local(&header.to));
+        Prefix::of(header.from) == network.route && !stays
+    }
+
+    /// Gives OpenThread the packets its border router passes on, once there
+    /// is room for each.
+    async fn pass_in(&self) -> String {
+        let Some(border) = self.border else {
+            return future::pending().await;
+        };
+        loop {
+            let packet = border.entered().await;
+            let late = Instant::now() + ROOM;
+            while self.thread.buffer_info().free < SPARE_FOR_OTHERS && Instant::now() < late {
+                Timer::after(ROOM_AGAIN).await;
+            }
+            // What it can't take it has let go of, and is lost.
+            if self.role().is_some() && self.thread.buffer_info().free >= SPARE_FOR_OTHERS {
+                let _ = self.thread.tx(&packet);
+            }
+        }
+    }
+
     /// Once the radio is being stopped, says it is no longer where devices
     /// register.
     async fn leave(&self) -> String {
         let _ = self.lasting.stopped.recv().await;
         self.advert.borrow_mut().withdraw(self.thread);
+        self.ways.borrow_mut().withdraw(self.thread);
         self.given.borrow_mut().withdraw(self.thread);
         // The rest runs on until the radio's own thread ends it.
         future::pending().await
@@ -713,9 +785,9 @@ impl On<'_, '_> {
     }
 
     /// As the network's border router, gives it an address range if `there`
-    /// is none, and says which to route to it. One that another border
-    /// router gives is left to that one: Jadpo passes nothing on yet, so a
-    /// route to it through Jadpo would lead nowhere.
+    /// is none, and says which to route to it, and tells its devices what
+    /// they reach through Jadpo. One that another border router gives is
+    /// left to that one, with all there is to pass on.
     fn route(&self, there: &[OtBorderRouterConfig]) {
         let Some(border) = self.border else {
             return;
@@ -737,6 +809,12 @@ impl On<'_, '_> {
             }
             Whose::Nobodys => border.lost(),
         }
+        let beyond = match border.network() {
+            Some(_) => border.beyond(),
+            None => Beyond::default(),
+        };
+        let whose = self.ways.borrow_mut().keep(self.thread, &beyond);
+        border.has_nat64(whose);
     }
 
     /// Says each change of role, has a child become a router, and keeps up

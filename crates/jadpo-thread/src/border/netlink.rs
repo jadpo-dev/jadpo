@@ -1,9 +1,11 @@
 //! What Linux's netlink is asked of an interface: of Jadpo's own, the
-//! settings that keep it closed, then that it is up; and an address given
-//! to it, or to the one on the home's network, and taken back.
+//! settings that keep it closed, then that it is up; an address given to
+//! it, or to the one on the home's network, and taken back; and a route to
+//! the Thread network by it.
 
 use std::net::Ipv6Addr;
 
+use super::nd::Prefix;
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
 use rustix::net::{
@@ -18,6 +20,8 @@ const MTU: u32 = 1280;
 const RTM_NEWLINK: u16 = 16;
 const RTM_NEWADDR: u16 = 20;
 const RTM_DELADDR: u16 = 21;
+const RTM_NEWROUTE: u16 = 24;
+const RTM_DELROUTE: u16 = 25;
 const NLMSG_ERROR: u16 = 2;
 const NLM_F_REQUEST: u16 = 1;
 const NLM_F_ACK: u16 = 4;
@@ -33,6 +37,17 @@ const IFF_UP: u32 = 1;
 const IFA_ADDRESS: u16 = 1;
 const IFA_LOCAL: u16 = 2;
 const IFA_CACHEINFO: u16 = 6;
+const RT_TABLE_MAIN: u8 = 254;
+const RTPROT_STATIC: u8 = 4;
+const RT_SCOPE_UNIVERSE: u8 = 0;
+const RTN_UNICAST: u8 = 1;
+const RTA_DST: u16 = 1;
+const RTA_OIF: u16 = 4;
+const RTA_PRIORITY: u16 = 6;
+
+/// How a route of Jadpo's is preferred, after any other to the same place:
+/// Linux gives those it is told of 1024, and takes the lowest.
+const LAST: u32 = 65_536;
 
 /// A socket the kernel is asked through.
 pub(super) fn socket() -> rustix::io::Result<OwnedFd> {
@@ -81,6 +96,18 @@ pub(super) fn remove(
     ask(socket, RTM_DELADDR, 0, &at(index, address, length))
 }
 
+/// Has the machine's route to `range` go by the interface `index`. It is
+/// gone with the interface.
+pub(super) fn route(socket: &OwnedFd, index: u32, range: Prefix) -> rustix::io::Result<()> {
+    let flags = NLM_F_CREATE | NLM_F_REPLACE;
+    ask(socket, RTM_NEWROUTE, flags, &to(index, range))
+}
+
+/// Takes that route back.
+pub(super) fn unroute(socket: &OwnedFd, index: u32, range: Prefix) -> rustix::io::Result<()> {
+    ask(socket, RTM_DELROUTE, 0, &to(index, range))
+}
+
 /// Asks the kernel something, and hears whether it did it.
 fn ask(socket: &OwnedFd, kind: u16, flags: u16, body: &[u8]) -> rustix::io::Result<()> {
     // One is asked at a time, so any number tells its answer from none.
@@ -104,6 +131,18 @@ fn at(index: u32, address: Ipv6Addr, length: u8) -> Vec<u8> {
     for kind in [IFA_LOCAL, IFA_ADDRESS] {
         out.extend(attribute(kind, &address.octets()));
     }
+    out
+}
+
+/// An `rtmsg` about the route to `range` by the interface `index`.
+fn to(index: u32, range: Prefix) -> Vec<u8> {
+    let [family, _] = AF_INET6.to_le_bytes();
+    let mut out = vec![family, Prefix::LENGTH, 0, 0];
+    out.extend([RT_TABLE_MAIN, RTPROT_STATIC, RT_SCOPE_UNIVERSE, RTN_UNICAST]);
+    out.extend(0_u32.to_ne_bytes());
+    out.extend(attribute(RTA_DST, &range.address(0).octets()));
+    out.extend(attribute(RTA_OIF, &index.to_ne_bytes()));
+    out.extend(attribute(RTA_PRIORITY, &LAST.to_ne_bytes()));
     out
 }
 
@@ -177,6 +216,11 @@ mod tests {
         assert_eq!(address.len(), 8 + 2 * 20);
         assert_eq!((address[0], address[1]), (10, 64));
         assert_eq!(address[4..8], 3_u32.to_ne_bytes());
+        // An address, and two words, a header's length each more.
+        let route = to(3, Prefix::of("fd00::".parse().unwrap()));
+        assert_eq!(route.len(), 12 + 20 + 2 * 8);
+        assert_eq!(route[..8], [10, 64, 0, 0, 254, 4, 0, 1]);
+        assert_eq!(route[36..40], 3_u32.to_ne_bytes());
     }
 
     #[test]

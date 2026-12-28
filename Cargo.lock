@@ -3118,6 +3118,7 @@ dependencies = [
  "serde_json",
  "serial2",
  "sha2",
+ "socket2",
  "zeroize",
 ]
 

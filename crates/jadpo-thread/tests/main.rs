@@ -3,6 +3,8 @@
 #[cfg(target_os = "linux")]
 mod border;
 mod flags;
+#[cfg(target_os = "linux")]
+mod forwarding;
 mod line;
 #[cfg(feature = "openthread")]
 mod network;

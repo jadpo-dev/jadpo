@@ -31,7 +31,7 @@ const PATIENCE: Duration = Duration::from_secs(90);
 const DEVICE: &str = "JADPO_TEST_RADIO";
 
 /// A network of its own, in hexadecimal: new for each test.
-fn dataset() -> String {
+pub(crate) fn dataset() -> String {
     jadpo_std::matter::dataset::generate(&|bytes| getrandom::fill(bytes).is_ok()).unwrap()
 }
 
@@ -169,11 +169,22 @@ fn named(dataset: &str) -> String {
     format!("{name} {channel} {pan_id:04x}")
 }
 
-fn bytes(hex: &str) -> Vec<u8> {
+pub(crate) fn bytes(hex: &str) -> Vec<u8> {
     (0..hex.len())
         .step_by(2)
         .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
         .collect()
+}
+
+/// What a new device registers.
+#[cfg(feature = "testing")]
+pub(crate) fn registers() -> jadpo_thread::testing::Task {
+    jadpo_thread::testing::Task::Register(jadpo_thread::testing::Service {
+        instance: "0011223344556677".to_string(),
+        kind: "_matterc._udp".to_string(),
+        subtypes: vec!["_L3840".to_string(), "_CM".to_string()],
+        text: vec![("D".to_string(), "3840".to_string())],
+    })
 }
 
 /// A device as others make them, registering by OpenThread's own client.
@@ -193,19 +204,14 @@ fn a_process_with_a_device() {
         let _ = writeln!(std::io::stderr(), "said closed");
         std::process::exit(0);
     });
-    let (send, services) = async_channel::unbounded();
-    let _ = send.send_blocking(jadpo_thread::testing::Service {
-        instance: "0011223344556677".to_string(),
-        kind: "_matterc._udp".to_string(),
-        subtypes: vec!["_L3840".to_string(), "_CM".to_string()],
-        text: vec![("D".to_string(), "3840".to_string())],
-    });
+    let (send, tasks) = async_channel::unbounded();
+    let _ = send.send_blocking(registers());
     let dataset = bytes(text.trim());
     let say = |said| {
         let _ = writeln!(std::io::stderr(), "said {said}");
     };
     // No program is behind it, so the port is nobody's.
-    let why = jadpo_thread::testing::run(Path::new(&device), &dataset, 9, &services, &say);
+    let why = jadpo_thread::testing::run(Path::new(&device), &dataset, 9, &tasks, &say);
     panic!("{why}");
 }
 

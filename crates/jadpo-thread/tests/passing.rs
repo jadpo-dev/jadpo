@@ -109,7 +109,7 @@ fn packet(from: Ipv6Addr, to: Ipv6Addr, next: u8, at: usize, mut body: Vec<u8>) 
 }
 
 /// One whose sum isn't touched.
-fn bare(from: Ipv6Addr, to: Ipv6Addr, next: u8, body: &[u8]) -> Vec<u8> {
+pub(crate) fn bare(from: Ipv6Addr, to: Ipv6Addr, next: u8, body: &[u8]) -> Vec<u8> {
     let mut out = vec![0x60, 0, 0, 0];
     out.extend(u16::try_from(body.len()).unwrap().to_be_bytes());
     out.extend([next, 64]);
@@ -119,7 +119,7 @@ fn bare(from: Ipv6Addr, to: Ipv6Addr, next: u8, body: &[u8]) -> Vec<u8> {
     out
 }
 
-fn datagram(from: (Ipv6Addr, u16), to: (Ipv6Addr, u16), data: &[u8]) -> Vec<u8> {
+pub(crate) fn datagram(from: (Ipv6Addr, u16), to: (Ipv6Addr, u16), data: &[u8]) -> Vec<u8> {
     let mut body = Vec::new();
     let length = u16::try_from(data.len() + 8).unwrap();
     for word in [from.1, to.1, length, 0] {
@@ -129,7 +129,7 @@ fn datagram(from: (Ipv6Addr, u16), to: (Ipv6Addr, u16), data: &[u8]) -> Vec<u8> 
     packet(from.0, to.0, UDP, 6, body)
 }
 
-fn icmp(from: Ipv6Addr, to: Ipv6Addr, kind: u8, code: u8, rest: &[u8]) -> Vec<u8> {
+pub(crate) fn icmp(from: Ipv6Addr, to: Ipv6Addr, kind: u8, code: u8, rest: &[u8]) -> Vec<u8> {
     packet(from, to, ICMP, 2, [&[kind, code, 0, 0], rest].concat())
 }
 
