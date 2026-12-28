@@ -12068,7 +12068,10 @@ controls the same devices. An app has at most one Matter connection
 - **`interface:`** names the network interface Jadpo finds devices on,
   such as `eth0`, for a machine with several. Without it Jadpo uses every
   interface but loopback and those a container engine, a VPN or Jadpo
-  itself made.
+  itself made. A device is reached by the interface named alone, as it
+  pairs and after: at an address on that interface's own networks, or at an
+  IPv6 one, as a Thread device behind a border router has, that the
+  machine's route leads to by that interface.
 - **`test_devices: true`** lets devices with test certificates pair
   ([Test devices](#test-devices)).
 - **`timeout:`**, **`rate_limit:`** and **`audit:`** change how commands
@@ -13173,7 +13176,9 @@ announces. On Linux that is the interface's `accept_ra` at 1, or 2 when
 the machine forwards packets, and `accept_ra_rt_info_max_plen` at 64.
 When a device's only addresses are on a Thread network the machine has
 no route to, Jadpo says so, naming those settings, in `jadpo matter
-devices show` and in the log.
+devices show` and in the log. A machine with two interfaces on that
+network, such as Ethernet and Wi-Fi, may take the route on either, so
+where `interface:` names one it must be the one the route leaves by.
 
 To pair a Thread device out of its box, over Bluetooth, the connection
 needs the network's credentials, its **dataset**, in `thread: { dataset:

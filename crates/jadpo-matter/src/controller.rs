@@ -99,6 +99,7 @@ use zeroize::Zeroizing;
 use crate::attestation::{self, Evidence, NONCE_LEN};
 use crate::bluetooth::{Bluetooth, Nearby, Radio};
 use crate::device::{self, Description, DeviceReport, EndpointReport, Network};
+use crate::mdns::Place;
 use crate::mesh::{Carrier, Mesh};
 use crate::thread::ThreadDataset;
 use crate::tlv::Tlv;
@@ -1591,14 +1592,17 @@ impl<C: Crypto> Node<'_, C> {
                     let mut device = Vec::new();
                     for addr in addrs {
                         let addr = self.mesh.mark(addr);
-                        let reached = crate::mesh::by_radio(&addr);
-                        if !reached && (self.mesh.is_own(&addr) || !self.mdns.accepts(&addr)) {
+                        if crate::mesh::by_radio(&addr) {
+                            device.push(addr);
                             continue;
                         }
-                        if reached || crate::route::routable(&addr) {
-                            device.push(addr);
-                        } else {
-                            unroutable = true;
+                        if self.mesh.is_own(&addr) {
+                            continue;
+                        }
+                        match self.mdns.place(&addr) {
+                            Place::Reached => device.push(addr),
+                            Place::Unrouted => unroutable = true,
+                            Place::Elsewhere => {}
                         }
                     }
                     if !device.is_empty() {
@@ -2420,9 +2424,14 @@ impl<C: Crypto> Node<'_, C> {
             )
             .await
             .ok()?;
-        let mut others = addrs.iter().filter(|at| !self.mesh.is_own(at)).peekable();
-        others.peek()?;
-        Some(others.any(crate::route::routable))
+        let mut places = addrs
+            .iter()
+            .filter(|at| !self.mesh.is_own(at))
+            .map(|at| self.mdns.place(at))
+            .filter(|place| *place != Place::Elsewhere)
+            .peekable();
+        places.peek()?;
+        Some(places.any(|place| place == Place::Reached))
     }
 
     // --- commands, reads and writes ------------------------------------

@@ -6,6 +6,8 @@
 //! multicast that never leaves this machine.
 
 use std::net::{Ipv4Addr, UdpSocket};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_lite::future::block_on;
@@ -127,10 +129,14 @@ fn random() -> u64 {
 }
 
 fn controller_of(fabric: &Fabric) -> Controller {
+    controller_on(fabric, None)
+}
+
+fn controller_on(fabric: &Fabric, interface: Option<&str>) -> Controller {
     Controller::start(Config {
         fabric: fabric.clone(),
         label: "Jadpo tests".to_string(),
-        interface: None,
+        interface: interface.map(str::to_string),
         test_devices: true,
         wifi: None,
         thread: None,
@@ -187,6 +193,109 @@ fn a_paired_device_is_found_behind_ones_that_are_gone() {
     assert_eq!(answered, Answered::Done, "after {took:?}");
     assert!(took < SOON, "it took {took:?}");
     println!("found and turned on in {took:?}");
+}
+
+/// A responder on the loopback interface that says `name` is at `at`, given
+/// as an IPv6 address, until dropped.
+struct Lying {
+    asked: Arc<AtomicUsize>,
+    done: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Lying {
+    fn that(name: &str, at: (Ipv4Addr, u16)) -> Lying {
+        let mut answer = vec![0, 0, 0x84, 0, 0, 0, 0, 2, 0, 0, 0, 0];
+        let host = labels("elsewhere.local");
+        let mut service = vec![0, 0, 0, 0];
+        service.extend(at.1.to_be_bytes());
+        service.extend(&host);
+        let instance = labels(&format!("{name}._matter._tcp.local"));
+        for (of, kind, data) in [
+            (&instance, 33u16, service),
+            (&host, 28, at.0.to_ipv6_mapped().octets().to_vec()),
+        ] {
+            answer.extend(of);
+            answer.extend(kind.to_be_bytes());
+            answer.extend([0, 1, 0, 0, 0, 10]);
+            answer.extend(u16::try_from(data.len()).unwrap().to_be_bytes());
+            answer.extend(data);
+        }
+
+        use socket2::{Domain, Protocol, Socket, Type};
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).unwrap();
+        socket.set_reuse_address(true).unwrap();
+        socket.set_reuse_port(true).unwrap();
+        let port = std::net::SocketAddr::from((Ipv4Addr::UNSPECIFIED, GROUP.1));
+        socket.bind(&port.into()).unwrap();
+        let socket = UdpSocket::from(socket);
+        socket
+            .join_multicast_v4(&GROUP.0, &Ipv4Addr::LOCALHOST)
+            .unwrap();
+        let wait = Some(Duration::from_millis(50));
+        socket.set_read_timeout(wait).unwrap();
+
+        let asked = Arc::new(AtomicUsize::new(0));
+        let done = Arc::new(AtomicBool::new(false));
+        let (count, stop) = (Arc::clone(&asked), Arc::clone(&done));
+        let thread = std::thread::spawn(move || {
+            let mut question = [0u8; 9000];
+            while !stop.load(Ordering::SeqCst) {
+                let Ok((len, from)) = socket.recv_from(&mut question) else {
+                    continue;
+                };
+                let of = question[..len]
+                    .windows(instance.len())
+                    .any(|some| some == instance);
+                if of && from.ip().is_loopback() && from.port() != GROUP.1 {
+                    socket.send_to(&answer, from).expect("the answer goes");
+                    count.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+        Lying {
+            asked,
+            done,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Lying {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// `interface:` holds each time a device is reached, not only as it pairs:
+/// a device said to be where another interface leads isn't tried there,
+/// though it is there and would answer.
+#[test]
+fn a_device_is_never_tried_by_an_interface_that_isnt_named() {
+    let (fabric, _root) =
+        jadpo_matter::new_fabric(0xFFF1, jadpo_matter::controller::now_unix()).expect("a fabric");
+    let node_id = random() >> 2 | 1;
+    // Bonjour gives a device of this machine's own at loopback too.
+    let device = Device::start("plug", &["--not-loopback"]);
+    let mut first = controller_of(&fabric);
+    paired(&first, &device, node_id);
+    device.fabrics_until(has_node(node_id), Duration::from_secs(10));
+    let name = listed(node_id);
+    first.stop();
+
+    let (own, _) = interfaces(None)
+        .expect("an interface")
+        .iter()
+        .find_map(|interface| interface.ipv4)
+        .expect("an IPv4 address");
+    let lying = Lying::that(&name, (own, device.port()));
+    let loopback = controller_on(&fabric, Some("lo0"));
+    let (answered, _) = turned_on(&loopback, node_id);
+    assert!(lying.asked.load(Ordering::SeqCst) > 0, "it was asked");
+    assert_ne!(answered, Answered::Done);
 }
 
 /// Devices whose pairing windows are remembered and that are gone don't
