@@ -5,7 +5,7 @@
 use std::net::Ipv6Addr;
 use std::time::{Duration, Instant};
 
-use jadpo_thread::srp::{HOSTS_MAX, Kind, Registry, SERVICES_MAX, TEXT_MAX};
+use jadpo_thread::srp::{HOSTS_MAX, Kind, Registry, SERVICES_MAX, SUBTYPES_MAX, TEXT_MAX};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
 
@@ -48,6 +48,15 @@ fn name(text: &str) -> Vec<u8> {
         out.extend(label.as_bytes());
     }
     out.push(0);
+    out
+}
+
+/// The same, its zone said where the message says it first.
+fn compressed(text: &str) -> Vec<u8> {
+    let zone = name("").len();
+    let mut out = name(text);
+    out.truncate(out.len() - zone);
+    out.extend([0xC0, 12]);
     out
 }
 
@@ -258,6 +267,75 @@ fn a_device_to_be_paired_is_found_by_its_subtypes_type() {
         OK
     );
     assert_eq!(registry.matter(now).len(), 1);
+}
+
+/// What the home's network is told of a device (chunk MT18).
+#[test]
+fn a_device_is_kept_with_its_own_name_its_subtypes_and_how_long() {
+    let (mut registry, now, own) = (Registry::default(), Instant::now(), key());
+    // Short, so that an update has room for more subtypes than are kept.
+    let instance = "0A._matterc._udp";
+    let points = |update: Update, subtypes: &[String]| {
+        subtypes.iter().fold(update, |update, of| {
+            let mut point = compressed(&format!("{of}._sub._matterc._udp"));
+            let found = compressed(instance);
+            point.extend([0, 12, 0, 1, 0, 0, 0, 60, 0]);
+            point.push(u8::try_from(found.len()).unwrap());
+            update.with([point, found].concat())
+        })
+    };
+    let own_names =
+        |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).to_string()).collect() };
+    let paired = |host: &str| {
+        let update = Update::of(host, &own, address(1));
+        update.service(host, instance, "_matterc._udp", 5540)
+    };
+    let mut kept = |update: &Update| {
+        let answer = registry.update(&update.signed(&own), now, on_network);
+        assert_eq!(code(answer), OK);
+        let mut found = registry.matter(now);
+        assert_eq!(found.len(), 1);
+        found.remove(0)
+    };
+    let device = "02A1B2FFFE3C4D5E";
+    let one = kept(&points(paired(device), &own_names(&["_L3840", "_S15"])));
+    assert_eq!(one.host.as_deref(), Some(device));
+    assert_eq!(one.subtypes, ["_L3840", "_S15"]);
+    assert_eq!(one.until, now + Duration::from_secs(7200));
+
+    // Said again with others, those are all it has, for as long as it said.
+    let again = points(paired(device), &own_names(&["_CM"])).leased(600, 86400);
+    let one = kept(&again);
+    assert_eq!(one.subtypes, ["_CM"]);
+    assert_eq!(one.until, now + Duration::from_secs(600));
+
+    // As many as a Matter device has, of letters and digits, each once.
+    let many: Vec<String> = (0..=SUBTYPES_MAX).map(|at| format!("_L{at}")).collect();
+    let one = kept(&points(paired(device), &many));
+    assert_eq!(one.subtypes, many[..SUBTYPES_MAX]);
+    let long = format!("_{}", "x".repeat(40));
+    let odd = own_names(&["_l3840", "_L3840", "printer", "_", "_a b", &long]);
+    let one = kept(&points(paired(device), &odd));
+    assert_eq!(one.subtypes, ["_l3840"]);
+}
+
+/// Another name is nobody's on the home's network.
+#[test]
+fn a_host_not_named_as_matter_names_one_is_kept_without_its_name() {
+    for (host, is_kept) in [
+        ("02a1b2fffe3c4d5e", true),
+        ("02A1B23C4D5E", true),
+        ("printer", false),
+        ("02A1B2FFFE3C4D5", false),
+        ("02A1B2FFFE3C4D5G", false),
+    ] {
+        let (mut registry, now, own) = (Registry::default(), Instant::now(), key());
+        let update = Update::of(host, &own, address(1)).service(host, DEVICE, TYPE, 5540);
+        let answer = registry.update(&update.signed(&own), now, on_network);
+        assert_eq!(code(answer), OK);
+        let found = registry.matter(now);
+        assert_eq!(found[0].host.as_deref(), is_kept.then_some(host));
+    }
 }
 
 #[test]

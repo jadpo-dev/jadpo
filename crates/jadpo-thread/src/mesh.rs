@@ -222,6 +222,8 @@ impl Mesh {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
     use crate::srp::Kind;
 
@@ -288,12 +290,16 @@ mod tests {
         let lan = [("2001:db8:1:2::", 64)];
         let (own, shared) = (at("fd11::1"), at("2001:db8:1:2::7"));
         mesh.joined(on(&lan, &[]));
+        let until = Instant::now() + Duration::from_secs(60);
         let registered = |addresses| Registered {
             instance: "1-1".to_string(),
             kind: Kind::Operational,
+            host: None,
             port: 5540,
             addresses,
             text: Vec::new(),
+            subtypes: Vec::new(),
+            until,
         };
         mesh.register(vec![
             registered(vec![*own.ip(), *shared.ip()]),
@@ -346,9 +352,12 @@ mod tests {
         mesh.register(vec![Registered {
             instance: "1-1".to_string(),
             kind: Kind::Operational,
+            host: None,
             port: 5540,
             addresses: vec![*shared.ip()],
             text: Vec::new(),
+            subtypes: Vec::new(),
+            until: Instant::now() + Duration::from_secs(60),
         }]);
         assert!(mesh.carries(own.ip()) && mesh.carries(shared.ip()));
         assert!(!mesh.send(at("2001:db8::1"), b"one"));

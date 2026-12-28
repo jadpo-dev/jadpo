@@ -6,6 +6,7 @@ mod flags;
 mod line;
 #[cfg(feature = "openthread")]
 mod network;
+mod publisher;
 mod refused;
 mod registry;
 #[cfg(target_os = "linux")]

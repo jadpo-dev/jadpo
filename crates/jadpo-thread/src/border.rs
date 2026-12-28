@@ -26,9 +26,11 @@ pub mod announce;
     allow(dead_code, reason = "only Linux has an interface to choose for")
 )]
 mod links;
+pub mod mdns;
 pub mod nd;
 #[cfg(target_os = "linux")]
 mod netlink;
+pub mod publish;
 #[cfg(target_os = "linux")]
 mod run;
 #[cfg(target_os = "linux")]
