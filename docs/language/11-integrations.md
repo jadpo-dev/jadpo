@@ -11097,15 +11097,21 @@ several fabrics, such as yours and Apple Home's.
 | `fabric:` | A `Matter.Fabric` setting with the fabric's keys ([Making a fabric](#making-a-fabric)). It is always secret, and your code can't read it |
 | `domains:` | The domains whose actions may call it (`connection.domain_not_listed`) |
 | `label:` | The name other apps show for yours, such as under "Connected services" in Apple Home: at most 32 characters. Your application's name by default |
-| `interface:` | The network interface to find devices on, such as `eth0`. By default, all but loopback and those made by containers, a VPN or Jadpo |
+| `interface:` | The network interface to find devices on, such as `eth0`. By default, all but loopback and those made by containers, a VPN or Jadpo. Jadpo then reaches devices only through the one you name, when pairing and afterwards |
 | `test_devices: true` | Lets devices with test certificates pair ([Test devices](#test-devices)) |
 | `timeout:`, `rate_limit:`, `audit:` | How commands are sent and kept ([Commands, reads and writes](#commands-reads-and-writes)) |
 | `wifi:`, `thread:` | What a new device needs to join your network ([Pairing a new device](#pairing-a-new-device)), or a Thread radio of Jadpo's own ([Thread networks](#thread-networks)) |
 
 Mistakes are `connection.key_missing`, `connection.key_invalid` and
 `connection.value_invalid`. [The network report](#the-network-report) says the
-connection reaches `the local network`, so a new one needs a person to accept
+connection reaches `the local network`, and `network.jadpo_record` keeps it as
+`host the local network`. So a new one needs a person to accept
 `NetworkChange.host_added`.
+
+With `interface:`, Jadpo reaches a device in one of two ways: at an address on
+that interface's own networks, or at an IPv6 address that the machine's route
+leads to through that interface. A Thread device behind a border router has an
+address of the second kind.
 
 ### Making a fabric
 
@@ -11567,7 +11573,9 @@ settings (`connection.key_missing`, `connection.value_invalid`). If a setting
 can't be right, such as a password that isn't 8 to 64 long, the app stops as it
 starts, and names the setting but not its value.
 
-A device that needs a network you haven't given fails with `no_network`.
+A device that needs a network you haven't given fails with `no_network`, before
+it is given a certificate. `jadpo matter pair` names joining that network as the
+step that failed. A device on Ethernet needs no credentials.
 
 `jadpo matter pair` says how it found the device:
 
@@ -12073,6 +12081,10 @@ the interface's `accept_ra` to 1, or 2 if the machine forwards packets, and
 `accept_ra_rt_info_max_plen` to 64. If there is no route to a device, `jadpo
 matter devices show` and the log say so, and name these settings.
 
+A machine may have two interfaces on that network, such as Ethernet and Wi-Fi,
+and take the route on either. If you set `interface:`, name the one the route
+leaves by.
+
 #### The network's dataset
 
 To pair a Thread device straight out of its box, Jadpo needs the network's
@@ -12149,9 +12161,11 @@ entity Lamp {
 ```
 
 - **`radio:`** is a `FilePath` setting with the radio's serial device. Use the
-  name that doesn't change when you plug it in again: `/dev/serial/by-id/...`
-  on Linux, or `/dev/cu.usbmodem...` on a Mac, not `/dev/ttyACM0`. The app's
-  user must be able to read and write it, which on most Linux systems means
+  name that doesn't change when you plug it in again. On Linux that is
+  `/dev/serial/by-id/...`, not `/dev/ttyACM0`. On a Mac it is
+  `/dev/cu.usbmodem...` for a dongle with USB of its own, and
+  `/dev/cu.usbserial-...` for one behind a serial chip, such as a CP210x. The
+  app's user must be able to read and write it, which on most Linux systems means
   being in the `dialout` group. Only one program can use the radio at a time.
 - **`dataset:`** says which network the radio is on, and is required
   (`connection.key_missing`). To join the network your border routers run, use

@@ -11,7 +11,7 @@
 //! device keeps.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_io::Timer;
 use futures_lite::future;
@@ -25,6 +25,11 @@ use crate::spinel::{self, Property, Told};
 /// in milliseconds, and one that has to start its stack again in a few
 /// hundred.
 const ANSWER: Duration = Duration::from_millis(800);
+
+/// How long Silicon Labs' Zigbee firmware has to say it has reset, by
+/// ASH's own rule (UG101, `T_RSTACK_MAX`). The other firmwares are asked
+/// meanwhile, and what it says then is still known for its own.
+const RESETS: Duration = Duration::from_millis(3200);
 
 /// How often a radio is asked for its version: the first question can be
 /// lost to what the line held before.
@@ -222,9 +227,15 @@ async fn asked(port: &mut Port) -> Result<Option<Found>, Refusal> {
             return named(port, version).await.map(Some);
         }
     }
-    for (question, answers) in OTHERS {
+    let began = Instant::now();
+    for (at, (question, _)) in OTHERS.into_iter().enumerate() {
         port.write(question).await.map_err(gone)?;
-        let mut waited = Timer::after(ANSWER);
+        let wait = if at + 1 == OTHERS.len() {
+            RESETS.saturating_sub(began.elapsed()).max(ANSWER)
+        } else {
+            ANSWER
+        };
+        let mut waited = Timer::after(wait);
         loop {
             // Frames in Spinel's own framing are read past: what counts is
             // the bytes heard.
@@ -234,7 +245,12 @@ async fn asked(port: &mut Port) -> Result<Option<Found>, Refusal> {
                 Ok(false)
             };
             let more = future::or(more, done).await.map_err(gone)?;
-            if let Some(refusal) = other(port.heard(), answers) {
+            // Any of them, whichever was asked last: one that is slow, or
+            // that says what it is unasked, is known by it all the same.
+            let known = OTHERS
+                .iter()
+                .find_map(|(_, asked)| other(port.heard(), *asked));
+            if let Some(refusal) = known {
                 return Err(refusal);
             }
             if !more {
@@ -316,13 +332,15 @@ pub enum Other {
 
 /// What each other firmware is asked:
 ///
-/// - ASH (Silicon Labs UG101): what was half sent cancelled, then a reset
-///   (`RST`), which its Zigbee co-processor answers with `RSTACK`;
+/// - ASH (Silicon Labs UG101): `XON`, since what came before at another
+///   speed may have read as the byte that has it send nothing; what was half
+///   sent cancelled, twice, since the first may follow an escape; then a
+///   reset (`RST`), which its Zigbee co-processor answers with `RSTACK`;
 /// - CPC (Silicon Labs' `cpc-daemon`): its system endpoint asked for the
 ///   version of the protocol it speaks;
 /// - ZNP (Texas Instruments' monitor and test interface): `SYS_PING`.
 const OTHERS: [(&[u8], Other); 3] = [
-    (&[0x1A, 0xC0, 0x38, 0xBC, 0x7E], Other::Ash),
+    (&[XON, CANCEL, CANCEL, 0xC0, 0x38, 0xBC, 0x7E], Other::Ash),
     (
         &[
             0x14, 0x00, 0x0A, 0x00, 0xC4, 0x55, 0xD3, // The header, its checksum last.
@@ -334,6 +352,14 @@ const OTHERS: [(&[u8], Other); 3] = [
     (&[0xFE, 0x00, 0x21, 0x01, 0x20], Other::Znp),
 ];
 
+/// The bytes ASH keeps for the line itself, beside HDLC's two: the two of
+/// software flow control, which may come anywhere; one that says the frame
+/// it is in is spoilt; and one that drops what came of it.
+const XON: u8 = 0x11;
+const XOFF: u8 = 0x13;
+const SUBSTITUTE: u8 = 0x18;
+const CANCEL: u8 = 0x1A;
+
 /// The firmware whose answer to `asked`'s question is in `heard`.
 fn other(heard: &[u8], asked: Other) -> Option<Refusal> {
     let refusal = match asked {
@@ -341,35 +367,68 @@ fn other(heard: &[u8], asked: Other) -> Option<Refusal> {
         Other::Cpc => Refusal::Multiprotocol,
         Other::Znp => Refusal::Zigbee("Texas Instruments'"),
     };
+    if asked == Other::Ash {
+        return ash(heard).then_some(refusal);
+    }
     (0..heard.len())
         .filter_map(|at| heard.get(at..))
         .any(|from| answers(from, asked))
         .then_some(refusal)
 }
 
+/// Whether `heard` holds a frame only ASH's co-processor sends, ended and
+/// with its checksum right: `RSTACK`, that it has reset; `ERROR`, that it
+/// has given its host up and waits for a reset; or `NAK`, that what it was
+/// sent didn't read.
+fn ash(heard: &[u8]) -> bool {
+    let mut frame: Vec<u8> = Vec::new();
+    let (mut turned, mut spoilt) = (false, false);
+    for &byte in heard {
+        match byte {
+            XON | XOFF => {}
+            CANCEL => {
+                frame.clear();
+                (turned, spoilt) = (false, false);
+            }
+            SUBSTITUTE => spoilt = true,
+            hdlc::FLAG => {
+                if !spoilt && says(&frame) {
+                    return true;
+                }
+                frame.clear();
+                (turned, spoilt) = (false, false);
+            }
+            hdlc::ESCAPE => turned = true,
+            _ => {
+                frame.push(if turned { byte ^ 0x20 } else { byte });
+                turned = false;
+            }
+        }
+    }
+    false
+}
+
+/// Whether `frame`, with nothing of the line's left in it, is one of those
+/// or ends with one: noise before the first has no flag to end it.
+fn says(frame: &[u8]) -> bool {
+    let whole = |frame: &[u8]| match frame {
+        [body @ .., high, low] => crc(0xFFFF, body).to_be_bytes() == [*high, *low],
+        _ => false,
+    };
+    let last = frame.len().checked_sub(5).and_then(|at| frame.get(at..));
+    match (frame, last) {
+        // ASH's version, 2, then why.
+        (_, Some(last @ [0xC1 | 0xC2, 0x02, ..])) => whole(last),
+        // A NAK is short enough to be made by noise, so it stands alone.
+        ([0xA0..=0xAF, _, _], _) => whole(frame),
+        _ => false,
+    }
+}
+
 /// Whether `from` starts with an answer of `asked`'s firmware, its
 /// checksum right.
 fn answers(from: &[u8], asked: Other) -> bool {
     match (asked, from) {
-        // RSTACK: ASH's version 2, why it reset and the checksum, before
-        // the flag that ends it, any of them escaped as HDLC does.
-        (Other::Ash, [0xC1, 0x02, ..]) => {
-            let mut turned = false;
-            let frame: Vec<u8> = from
-                .iter()
-                .take(12)
-                .take_while(|&&byte| byte != hdlc::FLAG)
-                .filter_map(|&byte| {
-                    let was = std::mem::replace(&mut turned, byte == hdlc::ESCAPE);
-                    (byte != hdlc::ESCAPE).then_some(if was { byte ^ 0x20 } else { byte })
-                })
-                .collect();
-            let ended = from.iter().take(12).any(|&byte| byte == hdlc::FLAG);
-            let [body @ .., high, low] = frame.as_slice() else {
-                return false;
-            };
-            ended && body.len() == 3 && crc(0xFFFF, body).to_be_bytes() == [*high, *low]
-        }
         (Other::Cpc, [0x14, address, short, long, control, low, high, ..]) => {
             crc(0, &[0x14, *address, *short, *long, *control]).to_le_bytes() == [*low, *high]
         }
@@ -427,8 +486,8 @@ mod tests {
         for (question, asked) in OTHERS {
             match asked {
                 Other::Ash => {
-                    let sum = crc(0xFFFF, &question[1..2]);
-                    assert_eq!(question[2..4], sum.to_be_bytes());
+                    let sum = crc(0xFFFF, &question[3..4]);
+                    assert_eq!(question[4..6], sum.to_be_bytes());
                 }
                 Other::Cpc => {
                     assert!(answers(question, Other::Cpc), "{question:02x?}");
@@ -461,6 +520,34 @@ mod tests {
             Some(Refusal::Zigbee("Texas Instruments'"))
         );
         assert_eq!(other(&[], Other::Cpc), None);
+    }
+
+    /// What a Zigbee stick with Silicon Labs' EmberZNet 7.4.5 was heard to
+    /// say as its lines reset it, and the other things ASH has a
+    /// co-processor say, with the bytes it may put among them.
+    #[test]
+    fn whatever_an_ash_co_processor_says_is_known() {
+        const RSTACK: [u8; 5] = [0xC1, 0x02, 0x02, 0x9B, 0x7B];
+        let ended = |body: &[u8]| [body, &crc(0xFFFF, body).to_be_bytes(), &[0x7E]].concat();
+        let error = ended(&[0xC2, 0x02, 0x51]);
+        let nak = ended(&[0xA6]);
+        let known = |heard: &[u8]| other(heard, Other::Ash).is_some();
+        assert!(known(&[&[0x1A], &RSTACK[..], &[0x7E]].concat()));
+        assert!(known(&error));
+        assert!(known(&nak));
+        assert!(known(&[&[0x7E, 0x00, 0x1A][..], &nak].concat()));
+        // Flow control among them, and one escaped, as it is where the
+        // checksum or the reason is one of the line's own bytes.
+        assert!(known(&[
+            0xC1, 0x11, 0x02, 0x02, 0x13, 0x9B, 0x11, 0x7B, 0x7E
+        ]));
+        assert!(known(&[0xC1, 0x02, 0x7D, 0x22, 0x9B, 0x7B, 0x7E]));
+        // Unended, spoilt, cancelled halfway, or changed.
+        assert!(!known(&RSTACK));
+        assert!(!known(&[0xC1, 0x02, 0x18, 0x02, 0x9B, 0x7B, 0x7E]));
+        assert!(!known(&[0xC1, 0x02, 0x1A, 0x02, 0x9B, 0x7B, 0x7E]));
+        assert!(!known(&[0xC1, 0x02, 0x03, 0x9B, 0x7B, 0x7E]));
+        assert!(!known(&[&[0x42][..], &nak].concat()));
     }
 
     #[test]
