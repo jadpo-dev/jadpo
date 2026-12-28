@@ -14,25 +14,15 @@ service answers from a fake, and the clock stands still until the test
 moves it. You don't mock your own actions, and there is no in-memory
 stand-in for the database.
 
-This page covers where tests live, the kinds of test, the settings a test
-takes, acting as a user, controlling time, configuration and fakes in
-tests, shared test data, assertions, running tests, the test database,
-and how tests meet caches and events.
-
-Most examples use a todo app's `planning` domain, the folder that holds
-one business area of the app. It has `User` and `Todo` entities (kinds of
-stored record), a `create_todo` action, a `TodoNotFound` failure, an
-`overdue_reminders` schedule and a `ReminderMail` integration with an
-outside email service.
+Most examples come from a todo app's `planning` domain. It has `User` and `Todo`
+entities, a `create_todo` action, a `TodoNotFound` failure, an
+`overdue_reminders` schedule and `ReminderMail`, an outside email service.
 
 ## Where tests live
 <!-- topic: where-tests-live -->
 
-A test sits beside the file it tests, in a file named
-`<name>.test.jadpo`. There is no folder per kind of test. Here the
-`planning` domain's tests sit beside its action, route and schedule, and
-one scenario that spans several domains sits in the root `tests/`
-folder:
+Put a test beside the file it tests, in a file named `<name>.test.jadpo`. A test
+that spans several domains goes in the root `tests/` folder:
 
 ```text
 domains/planning/
@@ -43,7 +33,7 @@ domains/planning/
 tests/         sign_up_to_first_reminder.test.jadpo
 ```
 
-A test file holds only `test` declarations.
+A test file holds only `test` declarations. There is no folder per kind of test.
 
 ### A test beside its subject
 
@@ -56,14 +46,12 @@ it, and brings in anything else it uses on `use` lines, as any file does
 
 A test that spans several domains, called a scenario, goes in the root
 `tests/` folder. It sees only what another domain would see: public
-declarations and routes. It imports everything it uses. So unit tests stay
-close to their code, and scenarios can't depend on a domain's internals.
+declarations and routes. It imports everything it uses.
 
 ## Writing a test
 <!-- topic: writing-a-test -->
 
-A test is a sentence that names it, then a body of ordinary code. In the
-body, `assert` fails the test when its condition is false. Here a test
+A test has a sentence that names it, then a body of ordinary code. This one
 checks an action that says whether a todo is overdue:
 
 ```jadpo check project=writing-a-test file=app.jadpo hidden
@@ -82,10 +70,15 @@ test "a todo due yesterday is overdue" {
 }
 ```
 
-The test sits beside the action's file, so it calls `is_overdue` without
-importing it. `test` and `assert` are built in. `DueAt` and `Overdue` are
-your app's own types, each brought in by a `use` line from its file, and
-here is everything the test uses:
+| Line | What it does |
+|---|---|
+| `use planning/types { DueAt }` | Brings in your app's own type `DueAt` from its file. |
+| `test "a todo due yesterday is overdue" {` | Names the test. |
+| `var due: DueAt = "2026-01-14T12:00:00Z"` | Makes a due time to test with. |
+| `assert is_overdue(due, now)` | Calls the action, and fails the test if the answer is false. |
+
+Run it with `jadpo test`. The test sits beside the action's file, so it calls
+`is_overdue` without importing it. Here is everything it uses:
 
 `domains/planning/actions/is_overdue.jadpo`:
 
@@ -112,8 +105,6 @@ type DueAt = Instant {}
 type Overdue = Bool {}
 ```
 
-`jadpo test` runs it.
-
 ### The sentence names the test
 
 A test's sentence is its name, and it is used once in the whole project.
@@ -130,9 +121,8 @@ So tests never depend on each other, and they can run in any order.
 <!-- topic: kinds-of-test -->
 
 Jadpo works out a test's kind from what it calls, so you don't declare it.
-The report counts each kind separately, because each proves something
-different: an action test doesn't prove that the route decodes input or
-checks who is signed in. `jadpo test --kind route` runs one kind.
+Each kind proves something different, so the report counts them separately.
+`jadpo test --kind route` runs one kind.
 
 | Kind | The test calls | It proves |
 |---|---|---|
@@ -142,36 +132,30 @@ checks who is signed in. `jadpo test --kind route` runs one kind.
 | schedule | a schedule, through `.run()` | what one run of the schedule does |
 
 A test that calls actions to set up its data and then makes a request is a
-route test. A fifth kind, recording tests, has no `test` declaration; it
-is described at the end of this topic.
+route test. A fifth kind, [recording tests](#recording-tests), has no `test`
+declaration.
 
-`jadpo test --kind contract` picks no kind of its own: it runs the tests
-of any kind that reach a provider operation, with each call their
-`fakes:` doesn't script sent to the provider's sandbox
+You don't need to test a route's limits yourself. `jadpo test` writes its own
+tests for every route. They check that it refuses bad input, that it sends each
+failure it declares, and that its output has only the declared fields
+([Tests generated for each route](#tests-generated-for-each-route)). Your own
+tests cover what the route does with good input.
+
+`jadpo test --kind contract` runs the tests of any kind that call an outside
+service, and sends the calls to the provider's sandbox. A call that the test's
+`fakes:` scripts is still faked
 ([Tests and fakes](11-integrations.md#tests-and-fakes)).
-
-`jadpo test` also writes route tests of its own for every route, with
-nothing for you to write: one sends bad input, including one past each
-`min:`, `max:`, `min_length:` and `max_length:` of the input, and checks
-the 422 answer; one sends each failure the route declares; one checks the
-output has only its declared fields
-([Tests generated for each route](#tests-generated-for-each-route)). So
-a new field's limits are tested once the route takes it; a test of your
-own covers what the route does with the value.
 
 ### Action tests
 
-An action test calls actions and queries directly. Calling an action is an
-ordinary call, with no `call` word.
+An action test calls actions and queries directly, as any code does. A fixture or
+a data builder makes the data it starts from
+([Shared test data: fixtures](#shared-test-data-fixtures)).
 
-Only actions write records
+A test may read an entity with `get`, which also makes it an action test. But it
+can't write to one, since only actions write records
 ([The operations every entity gets](06-reads-and-writes.md#the-operations-every-entity-gets)).
-So a test changes data through the action that does it, which is what an
-action test proves, and a fixture or a data builder builds the data it
-starts from ([Shared test data: fixtures](#shared-test-data-fixtures)). A test may
-read straight from an entity with `get`, as it may call a query, and
-either makes it an action test with its own database. A write straight to
-an entity is `semantic.not_callable`:
+A write is `semantic.not_callable`:
 
 ```jadpo check project=e-test-writes file=app.jadpo hidden
 application {}
@@ -219,9 +203,8 @@ check failed: 1 error, 4 files
 
 ### Route tests
 
-A route test sends a typed request with `request { }`. The request goes
-through the real HTTP layer Jadpo generates for your routes, without a
-network:
+A route test sends a request with `request { }`. It goes through your app's real
+HTTP layer, as a client's would, but without a network:
 
 ```jadpo fragment
 // domains/planning/routes/todos.test.jadpo
@@ -243,26 +226,33 @@ test "a due date in the past is rejected" {
 }
 ```
 
-The request names its route by `method:` and by its path as
-`jadpo routes` prints it. Each placeholder in the path gets its value in
-`params:`, as in `path: "/todos/{todo_id}"` with
-`params: { todo_id: todo.id }`. `input:` is the route's `Input`. A
-generated magic-link route takes the built-in input the API record names
-([Magic links in tests](08-identity.md#magic-links-in-tests)). The
-request goes through the runtime's HTTP component exactly as a client's
-would, and carries your app's own `Origin`, as a browser's does.
+| Line | What it does |
+|---|---|
+| `clock: "2026-01-15T12:00:00Z"` | Sets the time the test starts at. |
+| `var alice: Principal.user = alice_with_todos()` | Calls a [fixture](#shared-test-data-fixtures) that makes a user and returns them as a caller. |
+| `method: HttpMethod.post` | The route's method. |
+| `path: "/todos"` | The route's path, as `jadpo routes` prints it. |
+| `as: alice` | Signs Alice in for this request, through the app's real sign-in. |
+| `input: CreateTodo {` | The route's `Input`, here with a due time one second in the past. |
+| `assert response.status == 422` | Checks the HTTP status. |
+| `assert response.code == "due_date_in_past"` | Checks the failure's code. |
 
-`as:` signs someone in for the request, through the application's real
-authentication: a browser session, an API token, an external token from
-the test run's local issuer
-([External tokens in tests](08-identity.md#external-tokens-in-tests-and-jadpo-dev))
-or, for `Principal.service(service)`, a service key
-([Signing in, end to end](08-identity.md#signing-in-end-to-end)). Leave
-it out and the request is sent with no one signed in. `sign_in:` and
-`strength:` say how a user signed in
-([Signing in for a route test](#signing-in-for-a-route-test)).
-Each item is given once, and each placeholder in `params:`; one given
-twice is `semantic.request_item_duplicate`.
+Give each item once. One given twice is `semantic.request_item_duplicate`.
+
+- **`params:`** gives each placeholder in the path its value, as in
+  `path: "/todos/{todo_id}"` with `params: { todo_id: todo.id }`.
+- **`as:`** can sign in with a browser session, an API token, an external token
+  from the test run's local issuer
+  ([External tokens in tests](08-identity.md#external-tokens-in-tests-and-jadpo-dev))
+  or, for `Principal.service(service)`, a service key
+  ([Signing in, end to end](08-identity.md#signing-in-end-to-end)). Without it,
+  no one is signed in.
+- **`sign_in:` and `strength:`** say how a user signed in
+  ([Signing in for a route test](#signing-in-for-a-route-test)).
+
+A generated magic-link route takes the built-in input the API record names
+([Magic links in tests](08-identity.md#magic-links-in-tests)). Every request
+carries your app's own `Origin`, as a browser's does.
 
 `request` gives a `Response`, which has:
 
@@ -270,36 +260,35 @@ twice is `semantic.request_item_duplicate`.
 - `code`, the failure's code, or `none` on success;
 - `output`, the route's typed output, or `none` unless it succeeded.
 
-The output is read back from the body as it was sent, and the body must
-be exactly the JSON the output's type writes for it, each member in its
-form: an `Int` a number, a `Decimal` a string
-([Numbers in JSON](02-values-and-types.md#numbers-in-json)). A body that
-isn't ends the test as `test.fault`, naming the member. So
-`json.write(response.output)` is the body a client got, and a test
-compares it with the JSON a client expects:
+The output is read back from the body as it was sent. So
+`json.write(response.output)` is the body a client got, and you can compare it
+with the JSON a client expects. A body that isn't exactly the JSON the output's
+type writes ends the test as `test.fault`, naming the member
+([Numbers in JSON](02-values-and-types.md#numbers-in-json)):
 
 ```jadpo fragment
 assert json.write(summary.output) == "{\"open\":3,\"done\":1,\"overdue\":1}"
 ```
 
+A bug behind the response, such as an overflow, ends the test as `test.fault`,
+with its stack.
+
 A route that streams a model's answer gives `pieces`, the text of each
 event in order, in place of `output`. Its `code` is that of the error
 event that ended the stream, if one did
-([Streaming a model's answer](07-http.md#streaming-a-models-answer)). A
-defect behind the response, which is a bug such as an overflow, ends the
-test as `test.fault`, with its frames.
+([Streaming a model's answer](07-http.md#streaming-a-models-answer)).
 
-A [WebSocket route](07-http.md#websockets) is opened with `socket { }`
-rather than sent a request: it takes the same `path:`, `params:` and
-`as:`, and gives a `TestSocket`, whose `.send(message)` gives each
-message's reply or failure as a `Response`
-([Sockets in a route test](07-http.md#sockets-in-a-route-test)).
+Open a [WebSocket route](07-http.md#websockets) with `socket { }`
+([Sockets in a route test](07-http.md#sockets-in-a-route-test)). It takes the
+same `path:`, `params:` and `as:`, and gives a `TestSocket`. Its
+`.send(message)` gives each message's reply or failure as a `Response`.
 
-`request { }` also follows a file's [signed link](16-built-in-services.md#downloading)
-as a client does. `link:` takes the `File` a response's output holds, or a
-link written as text, to test one that was altered, and `range:` the `Range`
-header's value. It gives a `Response` with `status`, `code` and `body`, the
-bytes it read (`none` unless it succeeded), in place of `output`:
+To download a file through its
+[signed link](16-built-in-services.md#downloading), as a client does, give the
+request `link:`. It takes the `File` a response's output holds, or a link written
+as text, to test one that was altered. `range:` is the `Range` header's value.
+The `Response` has `body`, the bytes it read, in place of `output` (`none` unless
+it succeeded):
 
 ```jadpo fragment
 var sheet_answer: Response = request {
@@ -320,18 +309,22 @@ assert first.status == 206
 assert first.body == encoding.to_utf8("flour")
 ```
 
-`request { }` also sends a file to a [slot's address](16-built-in-services.md#uploading)
-as a client does. `upload:` takes the `UploadSlot` a response gave, or an
-address written as text, to test one that was altered; `method:` is
-`HttpMethod.put` and `body:` the bytes. `content_type:`, `content_encoding:`
-and `file_name:` are what the upload says of itself, each left out when it
-says nothing. A slot in parts ([Large uploads go in
-parts](16-built-in-services.md#large-uploads-go-in-parts)) takes `part:`, the
-part's number, and `dropped: true` ends the connection before its last byte
-arrives, so a test can send a part again. It gives a `Response` with `status`
-and `code`. A test sends a
-slot's `token` in an `Input`'s `FileUpload` field as text, as a client does,
-or as text it altered, to test the refusal:
+To send a file to a [slot's address](16-built-in-services.md#uploading), as a
+client does, give the request `upload:`:
+
+- `upload:` takes the `UploadSlot` a response gave, or an address written as text,
+  to test one that was altered.
+- `method:` is `HttpMethod.put`, and `body:` is the bytes.
+- `content_type:`, `content_encoding:` and `file_name:` are what the upload says
+  of itself. Leave out any it doesn't say.
+- For a slot in parts ([Large uploads go in
+  parts](16-built-in-services.md#large-uploads-go-in-parts)), `part:` is the
+  part's number. `dropped: true` ends the connection before its last byte
+  arrives, so a test can send a part again.
+
+The `Response` has `status` and `code`. A test then sends the slot's `token` in an
+`Input`'s `FileUpload` field as text, as a client does, or as text it altered, to
+test the refusal:
 
 ```jadpo fragment
 var asked: Response = request {
@@ -348,9 +341,9 @@ var sent: Response = request {
 assert sent.status == 204
 ```
 
-In this example the route lets anyone call it, so the test signs no one
-in. `add_memo` reaches no entity, so the root `policy { }` says who may
-call it ([Permissions on actions](09-policy.md#permissions-on-actions)):
+Here is a whole example. Anyone may call this route, so the test signs no one in.
+`add_memo` reaches no entity, so the root `policy { }` says who may call it
+([Permissions on actions](09-policy.md#permissions-on-actions)):
 
 ```jadpo check project=route-test
 type Memo = Text {
@@ -408,15 +401,12 @@ test "a memo comes back as it was sent" {
 ### Idempotency keys
 
 An idempotency key is a value a client sends with a write so that, if the
-request is sent again, the write happens once. A route test sends a fresh
-`Idempotency-Key` with every request but a `GET`, as a real client would.
-So a route on an API with `idempotency: Idempotency.required`, which
-refuses a write without a key, is tested through its success like any
-other ([Idempotent writes](07-http.md#idempotent-writes)).
+request is sent again, the write happens once
+([Idempotent writes](07-http.md#idempotent-writes)). A route test sends a fresh
+key with every request but a `GET`, so you normally write nothing.
 
-To test what a repeat gets back, or how reusing a key for another request
-is refused, give the key yourself with `idempotency_key:`. The request
-sends that key instead of a fresh one.
+To test what happens when a key is sent twice, give the key yourself with
+`idempotency_key:`.
 
 This API refuses a write without a key:
 
@@ -555,10 +545,9 @@ output MemoView
     text: Text { min_length: 1, max_length: 200 }
 ```
 
-The first test sends no key of its own and is answered as any client
-would be. The other two send `memo-1` twice. A repeat gets the first
-answer back and leaves no second memo. The same key with another memo is
-a 422 with the code `idempotency_key_reused`:
+The first test gives no key, so a fresh one is sent. The other two send `memo-1`
+twice. A repeat gets the first answer back and leaves no second memo. The same
+key with another memo is a 422 with the code `idempotency_key_reused`:
 
 ```jadpo check project=route-idempotency file=domains/notes/routes/memos.test.jadpo
 use notes/actions { AddMemo }
@@ -638,8 +627,8 @@ gives `idempotency_key:` is `semantic.request_invalid`.
 ### Schedule tests
 
 A schedule is work Jadpo runs on a timetable, such as sending reminders
-every hour ([Schedules](12-jobs-and-events.md#schedules)). A schedule test
-runs one with `.run()`, once, at the test's clock:
+every hour ([Schedules](12-jobs-and-events.md#schedules)). In a test, `.run()`
+runs it once:
 
 ```jadpo check project=overdue-reminders file=app.jadpo hidden
 application {
@@ -827,47 +816,44 @@ test "an overdue todo gets one reminder" {
 }
 ```
 
-The run calls the schedule's action as the tick does. The tick is the
-runtime's regular pass that runs each schedule when it is due
-([How a schedule runs](12-jobs-and-events.md#how-a-schedule-runs)). So the
-action gets no arguments, and runs as the system, with no signed-in
-caller, reaching every tenant (each customer organisation whose data the
-app keeps apart). It runs through the runtime's action boundary at the
-test's clock, which stays fixed through the run.
+| Line | What it does |
+|---|---|
+| `fakes: {` | Says what the outside services answer in this test. |
+| `reminder_mail.reminders.send_overdue_reminder: [` | Lists the answers this operation gives, in order. Here there is one, a receipt. |
+| `one_overdue_todo()` | Calls a fixture that makes the data. |
+| `overdue_reminders.run()` | Runs the schedule once, at the test's clock. |
+| `var sent: List<ReminderMail.ReminderMessage> = reminder_mail.reminders.send_overdue_reminder.requests` | Reads what the code sent the service. |
+| `assert list.count(sent) == 1` | Checks it sent one message. |
 
-`.run()` gives `Unit` whatever the action returns, since a tick keeps no
-value. It fails with the action's failures, so a bare call of a schedule
-that can fail takes `attempt`, and
-`assert overdue_reminders.run() fails ReminderFailed` checks a failing
-run.
+The action runs as it does in production
+([How a schedule runs](12-jobs-and-events.md#how-a-schedule-runs)): with no
+arguments, as the system rather than a signed-in caller, and reaching every
+tenant (each customer organisation whose data the app keeps apart).
 
-A schedule over records ([At times kept in
-records](12-jobs-and-events.md#at-times-kept-in-records-each)) runs its
-action once for each record, in the order of their `id`s, whatever their
-times, each reaching its record's tenant.
+- **What it gives.** `.run()` gives `Unit` whatever the action returns, and takes
+  no arguments (`type.argument_count`).
+- **Failures.** It fails with the action's failures, so a call of a schedule that
+  can fail needs `attempt`. `assert overdue_reminders.run() fails ReminderFailed`
+  checks a failing run.
+- **A schedule over records** ([At times kept in
+  records](12-jobs-and-events.md#at-times-kept-in-records-each)) runs its action
+  once for each record, in the order of their `id`s, whatever their times. Each
+  run reaches its record's tenant.
+- **Events and batches.** What the run emits is delivered once it comes back, and
+  a batch it starts runs to its end
+  ([Events and caches in tests](#events-and-caches-in-tests),
+  [Batches](#batches)).
+- **Records.** It writes no run record and takes no lease.
 
-`.run()` takes no arguments (`type.argument_count`). It writes no run
-record and takes no lease, as the tick does: a schedule test proves what
-one run does, and the compiler's own live tests prove the tick's records.
-What the run emits is delivered once it comes back, and a batch it starts
-runs to its end, as any step's do
-([Events and caches in tests](#events-and-caches-in-tests),
-[Batches](#batches)).
+A test that runs a schedule is a schedule test, whatever else it calls.
 
-A test that runs a schedule is a schedule test, whatever it calls to set
-up its data, a `request` included. `--kind schedule` runs only those.
-
-An entity's built-in purge schedule has no name a test can write, so no
-test runs it, and so none runs the
-[retention](15-personal-data.md#retention) it applies either. Purge and
-retention are the compiler's own operations, proven by the compiler's
-live tests rather than each application's
+A test can't run an entity's built-in purge schedule, or the
+[retention](15-personal-data.md#retention) it applies, since that schedule has no
+name. Jadpo's own tests cover both
 ([The purge schedule](12-jobs-and-events.md#the-purge-schedule)).
 
-Only a test runs a schedule by hand. In the application the tick runs it
-when it is due, and an operator runs it with `jadpo schedules run`. A test
-runs a schedule it can see, as it calls an action, and anything else that
-runs one is `semantic.not_callable`:
+Only a test runs a schedule with `.run()`. An operator runs one with
+`jadpo schedules run`. In any other code it is `semantic.not_callable`:
 
 ```jadpo check project=e-schedule-run-outside-test file=app.jadpo hidden
 application {}
@@ -913,13 +899,11 @@ check failed: 1 error, 4 files
 
 A recording is a saved answer from an outside service, kept so the app's
 code can be checked against what the service really sends
-([Recordings](11-integrations.md#recordings)). Each recording of the app's
-own integrations,
+([Recordings](11-integrations.md#recordings)). You don't write a `test` for one.
+Each recording of your app's own integrations,
 `shared/providers/<name>/<version>/recordings/<resource>.<operation>.json`,
-is a test of kind `recording`. It is named
-`<resource>.<operation>'s recording decodes`, and it reads the recording
-as its operation's output through the package's decoders. You don't write
-a `test` declaration for it.
+is a test by itself, named `<resource>.<operation>'s recording decodes`. It checks
+that the package can read the recording as the operation's output.
 
 `jadpo test --kind recording` runs only these, and giving a recording's
 file runs it alone. A recording that doesn't decode is
@@ -976,17 +960,15 @@ The fixtures whose records own a fake OAuth grant on each connection,
 
 ### Everything in the test itself
 
-Settings are written once per test, so a reader sees everything that
-shapes the result in the test itself; one written twice is
-`semantic.test_setting_duplicate`. Shared data isn't a setting: it
-comes from fixtures ([Shared test data: fixtures](#shared-test-data-fixtures)).
+Write each setting once. One written twice is `semantic.test_setting_duplicate`.
+Shared data isn't a setting: it comes from fixtures
+([Shared test data: fixtures](#shared-test-data-fixtures)).
 
 ## Acting as a user
 <!-- topic: acting-as-a-user -->
 
-An action receives its caller, the person or service signed in, as a
-typed parameter ([The principal](08-identity.md#the-principal)). So a test
-passes one in:
+An action takes its caller, the person or service signed in, as a parameter
+([The principal](08-identity.md#the-principal)). So a test passes one in:
 
 ```jadpo fragment
 test "bob cannot complete alice's todo" {
@@ -997,10 +979,10 @@ test "bob cannot complete alice's todo" {
 }
 ```
 
-Here Bob tries to complete one of Alice's todos. Policy reports a record
-the caller may not see as the same not-found failure as a record that
-doesn't exist ([Concealing records](04-failures.md#concealing-records)),
-so the test checks exactly what Bob would see.
+The last line has Bob try to complete one of Alice's todos. Bob gets the same
+not-found failure as for a todo that doesn't exist, since policy never reveals a
+record the caller may not see
+([Concealing records](04-failures.md#concealing-records)).
 
 ### Making a caller
 
@@ -1010,15 +992,14 @@ can't, because there a caller only comes from signing in.
 
 ### Signing in for a route test
 
-A route test signs in with `as:`, which goes through the application's
-real authentication. A service signs in with a key from
-`Service.issue_key`. So a disabled user is refused exactly as in
-production, and the sign-in checks are tested too. To test signing in
-itself, `test_passkeys` signs in with a passkey and `test_providers`
-through a sign-in provider, with the test run's local issuer as the
-provider ([Providers](08-identity.md#providers)). A route that asks the
-signed-in person for a passkey is confirmed with
-`test_passkeys.confirm(passkey)`
+A route test signs in with `as:`, which goes through your app's real
+authentication. So a disabled user is refused exactly as in production. A service
+signs in with a key from `Service.issue_key`.
+
+To test signing in itself, use `test_passkeys` for a passkey, and
+`test_providers` for a sign-in provider ([Providers](08-identity.md#providers)).
+The test run's local issuer stands in for the provider. When a route asks the
+signed-in person for a passkey, confirm it with `test_passkeys.confirm(passkey)`
 ([Passkeys in tests](08-identity.md#passkeys-in-tests)).
 
 A role can count only for someone who signed in a particular way
@@ -1036,12 +1017,11 @@ var stock: Response = request {
 ```
 
 - `sign_in:` is a `SignInMethod`, and `strength:` an
-  `AuthenticationStrength`. The session is kept as one started that way
-  is, a provider's lasting a day where a role's requirement names it,
-  without the round trip to the provider.
+  `AuthenticationStrength`. The session lasts as long as a real one started
+  that way: a provider's lasts a day where a role's requirement names it.
 - Without them, `as:` is someone who signed in by magic link with one
-  factor. So a test of an admin's route fails until it says how the
-  admin signed in, as the admin's own request would.
+  factor. So a test of a route that needs such a role fails until it says how
+  the person signed in.
 - Either without `as:` naming a user is `semantic.request_invalid`.
 
 A token issued to another application is narrowed to the scopes it
@@ -1074,10 +1054,10 @@ A call with a caller, outside a request, runs as someone signed in by
 magic link with one factor too, so a role that needs a way in is tested
 through a route.
 
-A caller signs in once in a test, as a browser keeps its cookie. The first request `as:` a person signs them in, and each
-later request by the same caller with the same `sign_in:` and
-`strength:` sends that session again. So the session behaves as a real
-one does across the test:
+A caller signs in once in a test, as a browser keeps its cookie. The first
+request `as:` a person signs them in. Each later request by the same caller, with
+the same `sign_in:` and `strength:`, sends that session again. So the session
+behaves as a real one does across the test:
 
 - After `clock.advance(24h)`, a session through a provider that a
   role's requirement names has ended, and the next request is 401
@@ -1089,11 +1069,11 @@ one does across the test:
   would.
 
 A service keeps its key the same way. A user on an API that takes only
-external tokens gets a fresh token from the local issuer for each
-request, as a client refreshes its provider's token, since no session
-keeps it. A request keeps the credential it signed in with, not a
-signed part a response renews, so each request reads the caller's
-record.
+external tokens gets a fresh token from the local issuer for each request. A
+request sends the credential the caller signed in with, not a signed part a
+response renews, so each request reads the caller's record.
+
+This test advances the clock by a day to check that the session ends:
 
 ```jadpo fragment
 test "a Google session ends after a day" {
@@ -1118,11 +1098,9 @@ test "a Google session ends after a day" {
 
 ### Calls with no caller
 
-A call a test, fixture or seed makes runs as the caller it passes, as
-`complete_todo` runs as Bob here. A call that passes none, such as one
-setting up data, runs without policy. So a call with no caller proves
-behaviour and data, and a route test or a call with a caller proves
-[policy](09-policy.md).
+A call runs as the caller you pass it, as `complete_todo` runs as Bob above. A
+call with no caller, such as one setting up data, runs without policy. So to test
+[policy](09-policy.md), use a route test or pass a caller.
 
 ## Controlling time
 <!-- topic: controlling-time -->
@@ -1146,16 +1124,14 @@ test "a todo due in an hour becomes overdue" {
 }
 ```
 
-`clock.advance(1h)` moves the clock on by a duration. It belongs to
-`clock`, like `clock.now`
-([The current time: `clock.now`](10-configuration-and-time.md#the-current-time-clocknow)).
-An action reads one time for its whole run, so advancing changes what the
-next call sees, not a call already running.
+`clock.advance(1h)` moves the clock on by an hour, so the next call sees the later
+time ([The current time: `clock.now`](10-configuration-and-time.md#the-current-time-clocknow)).
+Here the todo becomes overdue.
 
-Everything that reads the time follows it, a sign-in's send limits
-(`resend_after:` and `codes_per_hour:`, [Magic links in
-tests](08-identity.md#magic-links-in-tests)) among it, so a test that
-signs in twice moves the clock past the wait and never waits in real time.
+Everything that reads the time follows the test's clock, such as the limits on
+sending sign-in emails (`resend_after:` and `codes_per_hour:`, [Magic links in
+tests](08-identity.md#magic-links-in-tests)). So a test that signs in twice moves
+the clock past the wait.
 
 The clock only moves forward: a negative duration is the fault
 `clock_backward` ([Faults](04-failures.md#faults)). `clock.advance` is an error
@@ -1170,20 +1146,19 @@ changes an unrelated test. A schedule test runs one with `.run()`
 
 ### Randomness
 
-The standard library's `random` namespace
-([Standard library](19-standard-library.md)) is fixed in tests, as the
-clock is. It is seeded per test, from the test alone, never from the run's
-order seed. So a rerun gives the same tokens, codes and shuffles, and a
-test may name the exact code it expects. New identities share the seed.
+Random values are the same each time a test runs, so a test may name the exact
+code it expects. Each test has its own seed, which doesn't depend on the run's
+order seed. It covers the standard library's `random` namespace
+([Standard library](19-standard-library.md)) and new identities.
 
 ## Configuration in tests
 <!-- topic: configuration-in-tests -->
 
-A test never reads your machine's environment. Each configuration field
-gets its value in a test from `config.jadpo`: its `test:` value, or else
-its `default:` ([Defaults and test values](10-configuration-and-time.md#defaults-and-test-values)).
-So a test gives the same answer everywhere. A test changes a field for
-itself, and the code it calls, with its `config:` setting:
+A test never reads your machine's environment, so it gives the same answer
+everywhere. Each configuration field has its `test:` value from `config.jadpo`, or
+else its `default:`
+([Defaults and test values](10-configuration-and-time.md#defaults-and-test-values)).
+A test can change a field for itself, and the code it calls, with `config:`:
 
 ```jadpo check project=test-config
 type FromAddress = Email {}
@@ -1215,10 +1190,9 @@ test "a test can change the sender" {
 
 ### Secrets
 
-Secrets never appear in test source. Each test run gets a generated
-throwaway value for each one. That is enough, because a secret can only
-reach places the compiler owns, such as signing and integration
-credentials, and integrations are faked in tests. A secret in a test's
+Secrets never appear in test source. Each test run makes a throwaway value for
+each one. That is enough, because secrets are only used for things like signing
+and calling outside services, and those calls are faked. A secret in a test's
 `config:` is `configuration.secret_default`.
 
 ### What the compiler checks
@@ -1234,19 +1208,14 @@ reads. A name in a test's `config:` that is no field is
 <!-- topic: fakes-for-integrations -->
 
 A test never reaches a real provider, the outside service an integration
-talks to. Each provider is described to your app by a package
-([External services](11-integrations.md)). Every provider call a test reaches
-answers through its package's fake, with the operation's generated
-default, unless the test's `fakes:` scripts it.
+talks to ([External services](11-integrations.md)). Every call to one is answered
+by a fake, with a made-up default answer, unless the test says what it answers.
 
 ### Scripting answers: `fakes:`
 
-A script lists the responses an operation gives, in order. Each is a value
-of the operation's output type, or one of the provider conditions the
-integration maps, such as `unavailable`
-([Calling](11-integrations.md#calling)). The response still goes through
-the integration's real code: input checks, retries, time limits and
-failure mapping. So a test proves how your code handles each outcome.
+To say what an operation answers, list its answers in order under `fakes:`. Each
+is a value of the operation's output type, or a condition such as `unavailable`
+([Calling](11-integrations.md#calling)):
 
 ```jadpo fragment
 test "a reminder the service couldn't take is retried" {
@@ -1259,15 +1228,14 @@ test "a reminder the service couldn't take is retried" {
 }
 ```
 
-Here the first send did nothing and the retry is accepted, so the code
-sent two requests.
+Here the first send is answered `unavailable` and the retry is accepted, so the
+code sent two requests. An answer still goes through the integration's real code:
+input checks, retries, time limits and failure mapping.
 
 ### What the code sent: `.requests`
 
 `<connection>.<resource>.<operation>.requests` lists what the code sent
-that operation, in the order it sent it. It is typed as the operation's
-input, `List<AcmeCouriers.CreateBooking>` here, so a test reads a sent
-field as it reads any other value:
+that operation, in order. Each is a value of the operation's input type:
 
 ```jadpo fragment
 var sent: List<AcmeCouriers.CreateBooking> = couriers.bookings.create.requests
@@ -1487,28 +1455,23 @@ the type's rules:
 - the test's clock for an instant;
 - a fresh UUID.
 
-A type whose rules no such value keeps, such as one with a pattern,
-faults where the answer is read, naming the field and the rule. The test
-then scripts that operation instead.
+For a type whose rules no such value keeps, such as one with a pattern, the
+default is a fault where the answer is read, naming the field and the rule. Script
+that operation instead.
 
 ### Provider calls and capabilities in tests
 
-Every provider call in a test is faked, as in `jadpo dev`. Nothing can be
-let through to a provider's sandbox from a test.
+Every provider call in a test is faked, as in `jadpo dev`. Only
+`jadpo test --kind contract` sends calls to a provider's sandbox
+([Kinds of test](#kinds-of-test)).
 
 #### Provider operations
 
-A provider operation answers with its package fake's valid defaults
-unless the test scripts it:
-`fakes: { stripe.payment_intents.create: [card_declined, ...] }`. A
-fake's `lost` answers as a call that may have acted, and its `in_use` as
-`unavailable`. Each keeps keys as the next section says.
-
-A scripted answer is a value of the clean output type or one of the
-operation's provider failures. The test never writes the wire shape: the
-fake encodes the value and decodes it, as "Values a fake answers with"
-says. `jadpo calls script` sets the same answers by hand in
-`jadpo dev` ([Debugging](17-debugging-and-review.md)).
+A script can also list the operation's own failures, by their codes:
+`fakes: { stripe.payment_intents.create: [card_declined, ...] }`. Two more
+answers, `lost` and `in_use`, are in the next section. `jadpo calls script` sets
+the same answers by hand in `jadpo dev`
+([Debugging](17-debugging-and-review.md)).
 
 #### Several changing calls
 
@@ -1518,17 +1481,14 @@ of its steps, and each call carries an idempotency key, so a rerun after a
 crash picks up where it stopped
 ([Several changing calls in one action](12-jobs-and-events.md#several-changing-calls-in-one-action)).
 
-In a test, fakes honour those keys. A repeated step under the same key
-gets the stored answer. A script can also answer `lost`, meaning the
-request went and no answer came back, or `in_use`, meaning another runner
-holds the key.
-
-`jadpo test` reruns every test that reaches such an action, once with a
-crash at each step boundary: before the send, after the send, and after
-the answer is recorded. This is on by default, and the test must pass
+`jadpo test` checks this for you. It reruns every test that reaches such an
+action, once with a crash at each step boundary: before the send, after the send,
+and after the answer is recorded. This is on by default, and the test must pass
 every time. The report names the boundary of any run that fails.
 
-A keyed call's answer is kept under its key:
+Fakes honour the keys, as a provider does. A script can answer `lost`, meaning the
+request went and no answer came back, or `in_use`, meaning another runner holds
+the key. `in_use` reaches your code as `unavailable`.
 
 - The same key and request get the first answer again, without using up a
   scripted one.
@@ -1541,12 +1501,10 @@ A keyed call's answer is kept under its key:
 - `in_use`, `unavailable` and `misconfigured` did nothing, and keep
   nothing.
 
-A test that passes, and reached steps under a record, runs again once for
-each boundary of each step it reached. Each run uses its own copy of the
+The crash runs happen only for a test that passes. Each uses its own copy of the
 database and a fresh fake. The crash stops the run with nothing it wrote
-kept. The delivery is given back and runs again at once from its record,
-and the crash doesn't count as an attempt. A route's request is sent
-again under its key.
+kept. The delivery then runs again at once from its record, and the crash doesn't
+count as an attempt. A route's request is sent again under its key.
 
 A delivery stops as `diverged` when a rerun doesn't match the steps its
 record holds. One that stops as `diverged` between a test's steps ends the
@@ -1570,8 +1528,7 @@ answers that with the next scripted answer, as a model or provider asked
 again would answer afresh. So `test.fake_exhausted` and `test.fake_unused`
 are judged on the run without a crash only.
 
-A request or delivery that a crash sends again keeps none of the `ai`
-answers the crashed run was given, as a restarted runner keeps none. So a
+The `ai` answers the crashed run was given aren't kept either. So a
 model asked before the steps is asked again, and a different answer
 diverges there, as it would in production. Why it works this way is in
 the [Jobs and events design notes](notes/12-jobs-and-events.md).
@@ -1591,12 +1548,13 @@ every connection that fills it.
 rendered HTML, which a test can assert on
 ([Documents](16-built-in-services.md#documents)). The placeholder is one
 page, the same bytes every time, so a test can keep it with `put` as a
-PDF and read the record that holds it. The connection `documents:` names
-is asked nothing for a render, though the document's HTML is still
-rendered and the render is still an outside call, so a template's
-fault, or a render inside an open transaction, fails the test as it
-would fail in production. The package's own operations, called from
-code, are faked as any package's.
+PDF and read the record that holds it.
+
+Nothing is sent to the connection `documents:` names. But the document's HTML is
+still rendered, and the render still counts as an outside call. So a template's
+fault, or a render inside an open transaction, fails the test as it would fail in
+production. The package's own operations, called from code, are faked as any
+package's.
 
 #### Bot checks
 
@@ -1640,11 +1598,10 @@ test "a request whose token fails is refused before it runs" {
 #### Search
 
 Search uses PostgreSQL's full-text search, whatever engine production
-names ([Search](16-built-in-services.md#search)). An entity whose words
-an engine keeps is searched through the `search` capability's fake: it
-answers with PostgreSQL's ranked ids of the same records under the
-query's equality filters, and those records are read back through the
-query and its policy as an engine's are, a page at a time
+names ([Search](16-built-in-services.md#search)). Where production uses an engine,
+the fake gives PostgreSQL's ranked ids of the same records under the query's
+equality filters. Those records are then read back through the query and its
+policy, a page at a time, as an engine's are
 ([An engine instead of PostgreSQL](16-built-in-services.md#an-engine-instead-of-postgresql)).
 Nothing is sent to keep the engine up to date. The package's own
 operations, called from code, are faked as any package's.
@@ -1910,59 +1867,42 @@ test "a sheet the store has no room for isn't kept" {
 #### Batches
 
 A batch run works through many items, such as the rows of a file, a few
-at a time ([Batches](12-jobs-and-events.md#batches)).
-In a test, batches run to the end within the test, after the action that
-started them commits, like events: one a step starts, a schedule's
-`.run()` included, or a delivery or an item starts in turn. `jadpo test`
-runs them in batches of two items and simulates a restart between every
-batch, so every import or export test also tests resuming. A test asserts
-on what the app recorded and on the summary `finished:` received, and
-reads `batches.status` through an action of its app, since only an action
-reads a run ([`type.batch_context`](../errors/type.batch_context.md)). A
-batch whose run would reach nothing because it names no tenant is refused
-before any test runs
-([`policy.batch_tenant_missing`](../errors/policy.batch_tenant_missing.md)).
-A run whose batch couldn't commit, such as one whose item's call a fake
-answers `unavailable`, gives its lease back and waits, as it would for
-the tick, and the test's next `clock.advance`, of any length, carries it
-on.
+at a time ([Batches](12-jobs-and-events.md#batches)). In a test, it runs to its
+end after the action that started it commits, before the test's next line. The
+same goes for one that an event's delivery or another batch's item starts.
+
+`jadpo test` runs two items at a time and simulates a restart between every two,
+so every import or export test also tests resuming.
+
+- **Checking it.** Assert on what the app recorded and on the summary `finished:`
+  received. Only an action can read `batches.status`
+  ([`type.batch_context`](../errors/type.batch_context.md)), so call one that
+  does.
+- **A batch that can't commit,** such as one whose item's call a fake answers
+  `unavailable`, waits. The test's next `clock.advance`, of any length, carries it
+  on.
+- **A batch that names no tenant,** and so would reach nothing, is refused before
+  any test runs
+  ([`policy.batch_tenant_missing`](../errors/policy.batch_tenant_missing.md)).
 
 #### Not built yet
 
-These parts of fakes aren't built yet:
+These capabilities have fakes: email (`email.sent`), files ([Files](#files)),
+search ([Search](#search)), documents ([Documents](#documents)), bot checks
+([Bot checks](#bot-checks)) and AI
+([Testing AI calls](21-ai.md#testing-ai-calls)). The other capabilities' fakes
+aren't built yet.
 
-- The capabilities' fakes, apart from `email.sent`, the store of files'
-  ([Files](#files)), `search`'s ([Search](#search)), `documents`'
-  ([Documents](#documents)) and the `ai` capability's: its fake,
-  `fakes: { ai.<prompt>: }`, `ai.<prompt>.requests`, `recorded("<name>")`,
-  the fake's embeddings and `fakes: { ai.embed: }`
-  ([Testing AI calls](21-ai.md#testing-ai-calls)).
-
-What is built is every call a test reaches answering through its
-package's fake, a test's `fakes:` scripting an operation's answers in
-order, each a value of its output type, one of its failures by its code,
-or a condition, a store of files told to fail and its fixture files, and
-batch runs going to their end within the test, two items a batch with a
-restart between batches. Why fakes work this way is in the
+Why fakes work this way is in the
 [External services design notes](notes/11-integrations.md).
 
 ## OAuth grants in tests
 <!-- topic: oauth-grants-in-tests -->
 
 An OAuth grant lets the app call another service on a user's or a
-team's behalf ([OAuth grants](11-integrations.md#oauth-grants)).
-A test declares its grants at the top, beside `fakes:`, as
-`grants: { calendar: [platform_team] }`: the connection's name, and the
-fixtures whose records own a grant. Each time the test calls one of those
-fixtures, the record it gives, or the record a caller or an `id` it gives
-names, gets a fake grant, as `jadpo dev grants add` makes one in
-development. A call on behalf of an owner with no grant fails
-`grant_missing`, and a script can answer `grant_revoked`, which ends the
-grant and publishes `GrantRevoked` as a provider's refusal does.
-
-Here the platform team's stand-up is booked through its grant, the team
-asked to connect again once its grant is revoked, and a team that never
-connected is told to:
+team's behalf ([OAuth grants](11-integrations.md#oauth-grants)). To give someone a
+fake grant in a test, write `grants:` at the top. It takes the connection's name
+and the fixtures whose records own a grant:
 
 ```jadpo check project=grant-tests file=domains/teams/schedules/standups.test.jadpo
 use app { calendar }
@@ -2016,6 +1956,13 @@ test "a team that hasn't connected is told to" {
     assert add_standup(team.id) fails CalendarNotConnected
 }
 ```
+
+- **When the grant is made.** Each time the test calls one of those fixtures, the
+  record it gives gets a grant. So does the record that a caller or an `id` it
+  gives names. In development, `jadpo dev grants add` makes one the same way.
+- **No grant.** A call on behalf of an owner with none fails `grant_missing`.
+- **A revoked grant.** A script can answer `grant_revoked`, as in the second test.
+  That ends the grant and publishes `GrantRevoked`, as a provider's refusal does.
 
 ```jadpo check project=grant-tests file=domains/teams/fixtures/platform_team.jadpo hidden
 use teams/entities { Team }
@@ -2314,11 +2261,13 @@ fixture alice_with_todos() -> Principal.user {
 }
 ```
 
-A test calls a fixture by name, like any action. Because the fixture goes
-through the real actions, validation, lifecycle and policy apply exactly
-as they do for a user. Seeds build their data the same way
-([Seeds](05-data.md#seeds)). A failure inside a fixture fails the test
-that called it, so a fixture has no `fails` list.
+A test calls a fixture by name, like any action. This one registers a user, makes
+them a caller with `Principal.user(user)`, creates two todos as that caller, and
+returns the caller for the test to use.
+
+A fixture goes through the real actions, so validation, lifecycle and policy apply
+exactly as they do for a user. A failure inside a fixture fails the test that
+called it, so a fixture has no `fails` list.
 
 ### Who can call a fixture
 
@@ -2327,12 +2276,10 @@ calls one is `semantic.not_callable`.
 
 ### A fixture for other domains: `public`
 
-A fixture is private to its domain unless it is marked `public`. Another
-domain's tests, fixtures and seeds, and a scenario in root `tests/`, call
-a public fixture through its domain, like an action:
-`planning.alice_with_todos()`. Calling a private one from outside its
-domain is `visibility.private_cross_domain`. `public` offers a fixture to
-tests, fixtures and seeds only: application code still never calls it.
+A fixture is private to its domain unless it is marked `public`. Then another
+domain's tests, fixtures and seeds, and a scenario in root `tests/`, call it
+through its domain. Calling a private one from there is
+`visibility.private_cross_domain`.
 
 Here `planning` offers a public fixture, and both a `reminders` test and a
 scenario call it:
@@ -2395,7 +2342,8 @@ test "a plan starts with two open todos" {
 
 ### Seeds and fixtures
 
-A seed is data for local development and demos, made the same way:
+A seed is data for local development and demos, made the same way
+([Seeds](05-data.md#seeds)):
 
 | | Seed | Fixture |
 |---|---|---|
@@ -2410,17 +2358,16 @@ A test never loads a seed: seeds change whenever the demo changes.
 
 ### Data builders
 
-A data builder makes one record with valid defaults, for a test that
-needs a record in a particular state. The compiler generates one for each
-entity: `make.Loan { title: "Middlemarch" }` fills every other field and
-goes through the real create operation, so the store's rules apply as for
-any create. It runs as the code around it: in a test with no caller, so
-without policy ([Calls with no caller](#calls-with-no-caller)), even on
-an entity whose `create:` grants no one, and in a fixture called with a
-caller, as that caller. A builder may set any field that isn't
-generated, including ones ordinary inputs don't accept, such as a field
-only a lifecycle's transitions change, so hard-to-reach states are easy
-to build.
+When a test needs one record in a particular state, use a data builder. Every
+entity has one: `make.Loan { title: "Middlemarch" }` makes a loan with that title,
+and fills every other field with a valid value.
+
+You may set any field that isn't generated. That includes a field only a
+lifecycle's transitions change, so hard-to-reach states are easy to build. The
+builder goes through the real create operation, so the store's rules apply. In a
+test it runs with no caller, so without policy
+([Calls with no caller](#calls-with-no-caller)), even on an entity whose
+`create:` grants no one. In a fixture called with a caller, it runs as that caller.
 
 Each field a builder isn't given is filled with a valid value:
 
@@ -2437,15 +2384,17 @@ Each field a builder isn't given is filled with a valid value:
   identity for a `Uuid`. A field a unique rule holds gets a different
   value each time, so two records made the same way don't collide.
 
-No value can be made for a `File`, a key, or text that must match a
-`pattern:`, and none is made for a field a rule across the entity's
-fields reads, which a made value may break
-([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)):
-a builder is given those, and one that would have to fill one is
-`type.missing_field`. Only tests, fixtures and seeds use builders;
-anywhere else `make` is `semantic.not_callable`. A builder has no `fails`
-list: a failure inside one fails the test, as a fixture's does. What it
-makes commits as a step of its own, as a fixture call does.
+Some fields you must give yourself, or it is `type.missing_field`:
+
+- a `File`, a key, or text that must match a `pattern:`, since no value can be
+  made for it;
+- a field that a rule across the entity's fields reads, since a made value might
+  break the rule
+  ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
+
+Only tests, fixtures and seeds use builders. Anywhere else `make` is
+`semantic.not_callable`. A failure inside one fails the test. What it makes
+commits as a step of its own, as a fixture call does.
 
 Here a lending desk's loan belongs to a member, whose email is unique:
 
@@ -2595,14 +2544,13 @@ test "two members made the same way have their own emails" {
 }
 ```
 
-The first test gives only the title: the builder makes the member the
+The first test gives only the title. The builder makes the member the
 loan belongs to, starts the loan at its lifecycle's `initial:` state and
 leaves `due` as `none`. The second builds a loan already returned, a
 state only the `hand_in` transition reaches, to test what happens next.
 
-With builders, fixtures remain for meaningful scenarios. A fixture
-returns a named object holding what it made, an `Object` type declared
-for it, so a test never has to look its own data up again:
+Use a fixture when several records make up a scenario. Have it return an `Object`
+holding what it made, so a test doesn't have to look its data up again:
 
 ```jadpo check project=lending file=domains/lending/types/loans_out.jadpo
 use lending/entities { Loan, Member }
@@ -2651,9 +2599,8 @@ test "a member's loans are all theirs" {
 ## Assertions
 <!-- topic: assertions -->
 
-`assert condition` fails the test when the condition is false. On failure,
-the report shows the file, the line, the source of the condition, and the
-value of each side of a comparison.
+`assert condition` fails the test when the condition is false. The report then
+shows the line, the condition, and the value of each side of a comparison.
 
 ### Checking that a call fails
 
@@ -2690,13 +2637,7 @@ There are no snapshot assertions, and no mocks of your own code.
 
 ### Events and query cost
 
-`assert emitted LoanReturned { loan_id: loan.id }` checks that an event
-was emitted, as the fakes' `.requests` checks provider calls. It holds
-when an event of that type, emitted by a step of the test that committed
-or by a subscriber delivered since, has the fields it gives at those
-values; the fields it leaves out aren't compared. An event an action
-emitted and then rolled shelved was never emitted. A type that isn't an
-event is `event.emit_invalid`.
+`assert emitted` checks that an event was emitted:
 
 ```jadpo check project=lending file=domains/lending/events/loan_returned.test.jadpo
 use lending/entities { Loan }
@@ -2713,6 +2654,11 @@ test "returning a loan says it came shelved" {
 }
 ```
 
+It passes when an event of that type has those values. Fields you leave out aren't
+compared. The event may come from a step of the test or from a subscriber
+delivered since. One whose action was rolled back was never emitted. A type that
+isn't an event is `event.emit_invalid`.
+
 When none matches, the report shows the event it wanted and each event of
 that type that was emitted, and with one, how its fields differ.
 
@@ -2722,10 +2668,9 @@ review.
 
 ### What a failed test reports
 
-A failed test gives a person or an agent everything needed to fix it
-without rerunning it, the same standard as the application's own
-[failures](04-failures.md). It is shown readably in a terminal, and as
-versioned JSON with `--json`.
+A failed test's report, like your app's own [failures](04-failures.md), has what
+you or your agent need to fix it without rerunning it. It is shown readably in a
+terminal, and as JSON with `--json`.
 
 Here an order is placed before any chef is on shift, as in the example
 under [Events and caches in tests](#events-and-caches-in-tests), and the
@@ -2910,52 +2855,57 @@ order makes the test pass.
 - **For `assert … fails X`:** the failure that happened instead, with its
   internal fields, or the value the call returned.
 - **`what ran`:** the test's trace in short
-  ([Debugging](17-debugging-and-review.md)), a line for each action,
-  fixture, query, write and provider call, nested as they ran, with the
-  rows each query gave and each write wrote, the events each step
-  emitted, and how each failed; each delivery between the test's steps is a
-  `then` line, naming its event and how it went: succeeded, a retry and
-  when, or failed for good. A line that ran several times in a row is shown
-  once with how many times. Without `--full`, the last 20 lines, the ones
-  nearest the failure.
-- **How to reproduce it:** `clock`, the test's clock when it failed and,
-  once `clock.advance` moved it, where it started, for every test but a
-  pure one; `fakes`, each operation the test's `fakes:` scripts, with how
-  many answers it scripted and how many calls took one; `data`, the kept
-  database, and `trace`, the kept trace, with `--keep-failed`; and
-  `rerun`, the exact command, with the order seed.
-- Every failure has a stable code (`test.assertion_failed`,
-  `test.fake_unused`, `test.fake_exhausted`, `test.unexpected_failure`,
-  `test.fault` for a fault such as an overflow, and
-  `test.subscriber_failed` for a subscriber's delivery that failed for
-  good between the test's steps) so an agent can act on it
-  without parsing text. Each is shown with its real report under
-  [Errors](#errors).
+  ([Debugging](17-debugging-and-review.md)). It has a line for each action,
+  fixture, query, write and provider call, nested as they ran, with its rows, the
+  events it emitted and how it failed. Each delivery between the test's steps is a
+  `then` line, naming its event and how it went. A line that ran several times in
+  a row is shown once with how many times. Without `--full`, you see the last 20
+  lines.
+- **`clock`:** the test's clock when it failed, and where it started if
+  `clock.advance` moved it. A pure test has none.
+- **`fakes`:** each operation the test's `fakes:` scripts, with how many answers
+  it scripted and how many calls took one.
+- **`data` and `trace`:** the kept database and trace, with `--keep-failed`.
+- **`rerun`:** the exact command to run it again, with the order seed.
+- **A stable code,** so an agent can act on it without parsing text. The codes
+  are `test.assertion_failed`, `test.fake_unused`, `test.fake_exhausted`,
+  `test.unexpected_failure`, `test.fault` for a fault such as an overflow, and
+  `test.subscriber_failed` for a subscriber's delivery that failed for good
+  between the test's steps. [Errors](#errors) shows each with its real report.
 
 #### As JSON
 
 `jadpo test --json` prints one document in the envelope every command
 shares (`schemaVersion` 3, `command`, `ok`, `durationMs`, `data`,
-`diagnostics`), and `jadpo help --json` describes every field under
-`testReport`. `data` holds the order `seed`; `root`, the project folder as
-seen from where the command ran (`"."` from inside it), which every path is
-relative to; the `selection`, what was asked for; the `counts`; and the
-`tests` that failed, in the order they ran, since one that passed is counted
-rather than listed. A failed test's `failure` has its `code` and `help`, its
-`location` in the test, one of `assertion`, `failure` or `fault`, for
-`test.subscriber_failed` the `delivery` it happened in (its `event`,
-`subscriber`, `attempt` and `attempts`), `ran`, `clock` and `fakes`, what
-the report shows as `what ran`, `clock` and `fakes`, each line of `ran`
-whole and every line kept, and the `rerun` command, which works from where
-the command ran. `counts.paths` counts the paths through the app the
-tests' requests took, and `--full` lists them in `paths`
-([Coverage by path](17-debugging-and-review.md#coverage-by-path)); with
-`--production <file>`, `production` holds the paths production took that
-no test takes and those it hasn't used for 90 days. A fault with the same kind, reason and
-next step as an earlier test's has `sameAs`, that test's `order`, in place
-of its `reason`, `next` and `stack`. `--full` lists every test, gives each
-fault whole, and keeps the fields that are `null` or empty. Part of the
-document for the `test.fault` example under [Errors](#errors):
+`diagnostics`). `jadpo help --json` describes every field under `testReport`.
+`data` holds:
+
+- `seed`, the order seed;
+- `root`, the project folder as seen from where the command ran (`"."` from inside
+  it), which every path is relative to;
+- `selection`, what was asked for;
+- `counts`, where `counts.paths` counts the paths through the app the tests'
+  requests took. `--full` lists them in `paths`
+  ([Coverage by path](17-debugging-and-review.md#coverage-by-path));
+- `production`, with `--production <file>`: the paths production took that no
+  test takes, and those it hasn't used for 90 days;
+- `tests`, the ones that failed, in the order they ran.
+
+A failed test's `failure` holds:
+
+- its `code` and `help`, and its `location` in the test;
+- one of `assertion`, `failure` or `fault`;
+- for `test.subscriber_failed`, the `delivery` it happened in (its `event`,
+  `subscriber`, `attempt` and `attempts`);
+- `ran`, `clock` and `fakes`, what the report shows as `what ran`, `clock` and
+  `fakes`, with every line of `ran` kept whole;
+- `rerun`, a command that works from where this one ran.
+
+A fault with the same kind, reason and next step as an earlier test's has
+`sameAs`, that test's `order`, in place of its `reason`, `next` and `stack`.
+`--full` lists every test, gives each fault whole, and keeps the fields that are
+`null` or empty. This is part of the document for the `test.fault` example under
+[Errors](#errors):
 
 ```json
 {
@@ -2988,14 +2938,10 @@ line, its `data` with a `watch` object (`event`, `changed`, `reached`,
 ## Running tests
 <!-- topic: running-tests (was running-tests-from-the-command-line) -->
 
-`jadpo test` runs every test in the project, and owns everything a run
-needs, so nothing about it appears in your source. It starts a disposable
-local PostgreSQL, from the PostgreSQL programs installed on your machine, or
-uses `JADPO_TEST_DATABASE_URL` in CI. It builds one template database from
-the migrations and copies it for each test, so tests run in parallel
-([The test database](#the-test-database)). `--keep-failed` keeps a failed
-test's database. The report lists each failed test with the failure it got
-and the one it expected.
+`jadpo test` runs every test in the project. It starts a temporary PostgreSQL
+from the programs installed on your machine, or uses the server that
+`JADPO_TEST_DATABASE_URL` names, in CI for example. Each test gets its own
+database, so they run in parallel ([The test database](#the-test-database)).
 
 To run fewer, name them:
 
@@ -3006,13 +2952,11 @@ To run fewer, name them:
 - `--failed` runs the tests that failed last time. When every test that
   failed last time is gone, there is nothing to rerun and the run passes.
 
-There is no `test.only` in source: focusing is a command-line choice, so
-a focused test is never committed by accident.
+There is no `test.only` in source, so nobody commits a focused test by accident.
 
 ### Watch mode: `--watch`
 
-`jadpo test --watch` reruns, on every save, the tests the change reaches.
-It finds them with the compiler's own dependency graph
+`jadpo test --watch` reruns, on every save, the tests the change reaches
 ([`jadpo test`](14-tooling.md#jadpo-test)). In a terminal, keys run tests
 between saves: `enter` reruns the tests the last run ran, `a` runs every
 test asked for, `f` the tests failing now, and `q` or ctrl-c quits.
@@ -3053,21 +2997,18 @@ it, through the language server.
 
 ### Tests generated for each route
 
-`jadpo test` also runs tests it writes itself for every route the
-application declares, from what the route's
-[OpenAPI document](07-http.md#openapi) says a client gets. You write
-nothing for them. Each is named after its route and sits at the route's
-lines, so the report shows it under the route it tests, and a file, a
-line, `--name` and `--kind route` pick it as they pick any test:
+`jadpo test` also runs tests it writes itself for every route, from what the
+route's [OpenAPI document](07-http.md#openapi) says a client gets. Each is named
+after its route. The report shows it under the route, and a file, a line, `--name`
+and `--kind route` pick it as they pick any test:
 
-- **`POST /items refuses bad input with { field, rule }`** sends a member
-  the input doesn't declare, in the query string and in the body; leaves
-  out each required member; gives each member of the body a value of
-  another kind, and one past its `min:`, `max:`, `min_length:` or
-  `max_length:`; and gives each placeholder or query member that is a
-  number, a yes-or-no or a `Uuid` text it can't read. Each answer is 422
-  `invalid_input` with the problem it made among `details.problems`, every
-  problem `{ field, rule }` alone, and nothing it sent sent back.
+- **`POST /items refuses bad input with { field, rule }`** sends bad input of
+  each kind: a member the input doesn't declare, a required member left out, a
+  value of another kind, and one past each `min:`, `max:`, `min_length:` or
+  `max_length:`. It also gives each placeholder or query member that is a number,
+  a yes-or-no or a `Uuid` text it can't read. Each answer must be 422
+  `invalid_input` with the problem it made among `details.problems`. Every problem
+  is `{ field, rule }` alone, and nothing it sent is sent back.
 - **`POST /items sends each failure it declares in its envelope`** has the
   route answer with each failure its document lists, a value made for
   each client field. Each reaches the client with the status the document
@@ -3083,11 +3024,9 @@ A `WEBSOCKET` route gets none, since its messages aren't requests and its
 document describes them only in `x-jadpo-websocket`; a route test's
 `socket { }` tests it.
 
-A generated test's request is answered as a caller of the kind the route
-takes, without signing in, since what it checks comes after sign-in. The
-failure and the output are given in place of what the route runs, so no
-data is needed. Values are made as a fake's defaults are
-([Values a fake answers with](#values-a-fake-answers-with)), so a route
+These tests skip sign-in and don't run your route's action, so they need no data.
+Values are made as a fake's defaults are
+([Values a fake answers with](#values-a-fake-answers-with)). So a route
 whose placeholders, input or output hold something no value can be made
 for, such as text with a `pattern:`, gets only its bad-input test.
 
@@ -3101,19 +3040,15 @@ was. The route and its document are both the compiler's work, so such a
 failure is a fault in Jadpo to report, never one in your code.
 
 `jadpo test` writes one more for each
-[person entity](15-personal-data.md#the-person) no test erases, through
-what it calls, the routes it sends requests through, the schedules it
-runs or the subscribers of what those emit. **`User.erase leaves nothing
-in User.export`** sits at the entity's lines and is an action test.
-[Data builders](#data-builders) the runner calls make the person, one
-record of each kind that belongs to them, each of its references to the
-person naming them, and the records those can't be without. Then the
-person is erased, with no caller, as a builder's create runs:
+[person entity](15-personal-data.md#the-person) that none of your tests erase:
+**`User.erase leaves nothing in User.export`**, an action test at the entity's
+lines. It makes the person, one record of each kind that belongs to them, and the
+records those can't be without, with [data builders](#data-builders). Then it
+erases the person, with no caller, and checks their export
+([Export](15-personal-data.md#export)):
 
-- Before the erasure, their export holds the person and each record of
-  theirs it made, so the test proves something.
-- Once the erasure's deliveries are done, the export holds nothing
-  ([Export](15-personal-data.md#export)).
+- before the erasure, it holds the person and each record of theirs;
+- once the erasure's deliveries are done, it holds nothing.
 
 A kind no builder can make a record of, such as one holding text with a
 `pattern:`, is left out, and a person no builder can make gets no test.
@@ -3130,9 +3065,8 @@ Each test gets its own database at the latest migration, empty except for
 what its fixtures create. You write nothing for this; `jadpo test` does
 it.
 
-Tests run on PostgreSQL, because every environment runs the same engine:
-PostgreSQL, unless the application declares otherwise
-([Stores](05-data.md#stores)).
+Tests run on PostgreSQL, as production does unless the application declares
+otherwise ([Stores](05-data.md#stores)).
 
 ### Where the server comes from
 
@@ -3140,13 +3074,12 @@ PostgreSQL, unless the application declares otherwise
 the PostgreSQL tools on your machine. To use a server of your own, in CI
 for example, name it in `JADPO_TEST_DATABASE_URL`.
 
-When the tests need a database and there is none to be had, because
-PostgreSQL isn't installed, can't start (a sandbox with no shared memory,
-say) or the named server can't be used, no test runs. The run ends in one
-error, [`test.database_unavailable`](../errors/test.database_unavailable.md),
-marked `(human)`, with the line that says why; `--full` shows all PostgreSQL
-said. Nothing in the project is wrong, so no test is reported as failing and
-the last run's failures stay what `--failed` reruns. Tests that need no
+When the tests need a database and can't have one, no test runs. That happens when
+PostgreSQL isn't installed or can't start, or when the named server can't be used.
+The run ends in one error,
+[`test.database_unavailable`](../errors/test.database_unavailable.md), with the
+line that says why, and `--full` shows all PostgreSQL said. No test is reported as
+failing, and `--failed` still reruns the last run's failures. Tests that need no
 database still run under `jadpo test --kind pure`.
 
 ### A copy for each test
@@ -3186,15 +3119,12 @@ the trace in the developer console.
 
 An event is a fact an action records, such as "an order was placed",
 and a subscriber is code that runs when one is delivered
-([Subscribers](12-jobs-and-events.md#subscribers)). Events run after the
-action that emits them commits. In a test, what a step emits is delivered
-before the next line runs, so a test checks an event's effects on the
-line after the call:
+([Subscribers](12-jobs-and-events.md#subscribers)). In a test, what a step emits
+is delivered before the next line runs. So you can check an event's effects on the
+line after the call, as in the example below.
 
-- **Events** are delivered after each step of the test commits and before
-  the next statement runs, at the test's clock, until no events are left.
-  A test checks their effects, such as a sent reminder in `requests`. A
-  subscriber that fails fails the test, as below.
+- **Events** are delivered after each step of the test commits, at the test's
+  clock, until no events are left.
 - **Caches** are copies used only by display reads from routes
   ([Caches](05-data.md#caches)). In a test they are on and start empty,
   in an in-memory cache that behaves like Redis, so a route test sees the
@@ -3209,28 +3139,23 @@ line after the call:
 ### Steps and delivery
 
 A step is a call of an action or fixture, a route test's request, a
-schedule's `.run()` or `clock.advance(...)`. Once a step comes back, what
-is due in the test's outbox, the list of events waiting to be delivered,
-is delivered as the runner delivers it anywhere: as the system, limited
-to its event's tenant. Then what those subscribers emit is delivered in
-turn, until nothing is due.
+schedule's `.run()` or `clock.advance(...)`. Once a step comes back, the events
+that are due are delivered as in production: as the system, limited to each
+event's tenant. Then what those subscribers emit is delivered in turn, until
+nothing is due.
 
 ### The order subscribers run in
 
-Subscribers run in an order shuffled by the run's seed, the one the
-report prints and `--seed` gives again, mixed with the test's own
-identity. Each delivery is drawn from all those due at that moment. So a
-test that relies on the order its subscribers run in fails under some
-seed, and rerunning it with that seed fails the same way.
+Subscribers run in a shuffled order, so a test that relies on their order fails
+under some seed. The report prints the seed, and rerunning with `--seed` fails the
+same way.
 
 ### Retries
 
-A delivery whose subscriber fails in a way worth trying again waits its
-full backoff: 30 seconds, and then twice as long each time. There is no
-random jitter, since a test has no randomness to draw it from
+A delivery whose subscriber fails in a way worth trying again waits 30 seconds,
+and then twice as long each time, with no random jitter
 ([Retries and giving up](12-jobs-and-events.md#retries-and-giving-up)).
-The test's clock moves only when the test moves it, so the retry runs
-once `clock.advance` reaches it.
+The retry runs once `clock.advance` reaches it.
 
 A run asked for with `later.run` waits the same way: it is due at its
 time, so it runs once `clock.advance` reaches it, before the test's next
