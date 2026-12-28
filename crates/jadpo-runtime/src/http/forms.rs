@@ -613,8 +613,13 @@ async fn stepped(
             }
             Err(why) => {
                 let why = identity::refusal(app.table, &why, request_id);
-                return super::sign_in_page::instead(app, request, &why)
-                    .unwrap_or_else(|| refused(why));
+                // What is posted holds answers, which a redirect would lose:
+                // the refusal leaves them behind the browser's back button.
+                let instead = match request.method.as_str() {
+                    "POST" => None,
+                    _ => super::sign_in_page::instead(app, request, &why),
+                };
+                return instead.unwrap_or_else(|| refused(why));
             }
         }
     }

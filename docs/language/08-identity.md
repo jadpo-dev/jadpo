@@ -1863,7 +1863,9 @@ Either one signs them in, once:
   way, or your own mobile or command-line client trades it for an API
   token.
 
-Jadpo makes the routes. The pages are your frontend's.
+Jadpo makes the routes. The pages are your frontend's, unless Jadpo draws the
+app's pages: then it draws these too ([Signing in from a
+page](22-pages.md#signing-in-from-a-page)).
 
 Magic links need three things besides `magic_link:` itself:
 

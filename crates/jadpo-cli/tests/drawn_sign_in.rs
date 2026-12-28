@@ -206,6 +206,13 @@ pub(crate) fn a_claim_reaches_its_end(exchange: Exchange<'_>, server: &FakeSmtp,
     let (_, _, html) = browser.get(&page);
     assert_eq!(heading(&html), "Waiting for your manager", "{html}");
 
+    // A press once the session has ended asks for a new one, and does
+    // nothing.
+    let (status, head, html) = signed_out().post(&page, "_press=submitted.approve");
+    assert_eq!(status, 303, "{html}");
+    let to = headers(&head, "location").concat();
+    assert!(to.starts_with("/sign-in?return_to=%2Fclaims%2F"), "{to}");
+
     // Bo and Cy open the email's link, and each presses what is theirs.
     for (count, who, shown, press) in [
         (2, "bo", "Can you approve this?", "submitted.approve"),

@@ -420,12 +420,6 @@ The chunks are taken in order, each its own pull request. None merges into
 from the one before. After PG6c a maintainer looks at one real journey, drawn, before PG7
 starts.
 
-- [ ] **PG6b Signing in from a page** `opus · high`: area 22, "Drawing pages".
-  A page or a form that needs someone signed in sends them to sign in and
-  brings them back to where they were, going only to this site.
-  Done when the prototype's expense claim is opened by someone signed out,
-  filled in and moved to its end in the interpreter, natively and on Workers.
-  Rows: area 22, "Asking someone to sign in, then bringing them back".
 - [ ] **PG6c An app's own look** `opus · xhigh`, **needs a maintainer** at the
   end, to look at one real journey. Its brand colour is
   built (`theme: { brand: }`, names to confirm); an app may also add colours

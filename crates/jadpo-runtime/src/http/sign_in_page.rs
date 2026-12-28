@@ -41,12 +41,11 @@ const ERRORS: [&str; 5] = [
     "authentication_misconfigured",
 ];
 
-/// What a page answers in place of `refused`, its route's 401, for someone
-/// opening it: a redirect here. What is posted isn't redirected, since the
-/// answers in it would be lost.
+/// What a page answers in place of `refused`, its route's 401: a redirect
+/// here.
 pub(super) fn instead(app: &App<'_>, request: &Request, refused: &Response) -> Option<Response> {
     app.table.sign_in.as_ref()?;
-    if refused.status != 401 || request.method == "POST" {
+    if refused.status != 401 {
         return None;
     }
     let (query, error) = without_error(request.query.as_deref().unwrap_or_default());

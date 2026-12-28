@@ -373,7 +373,8 @@ A page never says who may use it. That follows from the routes it uses and
 the app's policy ([Grants](09-policy.md#grants)):
 
 - **Signing in.** If the route in `load:` needs someone signed in, the page
-  asks them to sign in first.
+  asks them to sign in first ([Signing in from a
+  page](#signing-in-from-a-page)).
 - **Opening the page.** Whoever policy lets read the record can open it.
 - **Buttons.** Each person sees only the buttons their part in the record or
   their role lets them use. The route still checks every press.
@@ -656,8 +657,9 @@ Seven choices or fewer are all shown, and more are a list that opens. When
 - **Nothing is kept on the server until it is sent.** Answers go to the browser
   and back with each step, so closing the page forgets them, and none is in the
   page's address.
-- **A route that needs someone signed in** answers 401 as soon as its form is
-  opened, not when it is sent.
+- **A route that needs someone signed in** asks them as soon as its form is
+  opened, not when it is sent ([Signing in from a
+  page](#signing-in-from-a-page)).
 - **Another site can't send it,** as it can't press a button.
 - **Jadpo's own words**, such as "Continue" and "Enter an answer.", are shipped
   in `en_gb` and `en_us`. You word them for any other locale, or reword them,
@@ -666,6 +668,42 @@ Seven choices or fewer are all shown, and more are a list that opens. When
 
 A form that asks for anything else, a list or a basket among them, isn't drawn
 yet, nor is a button that does: the page is drawn without it.
+
+## Signing in from a page
+<!-- topic: signing-in-from-a-page -->
+
+When a page or a form needs someone signed in and nobody is, Jadpo sends them
+to a sign-in page, then back to where they were. There is nothing to write:
+the page offers what `sign_in:` in `authentication.jadpo` names
+([Ways to sign in](08-identity.md#ways-to-sign-in)).
+
+| `sign_in:` has | The sign-in page at `/sign-in` shows |
+|---|---|
+| `magic_link:` | A box for their email address, then one for the code in the email. The email's link works too. |
+| `providers:` | A button for each, such as "Continue with Google" |
+| only `passkey:` | Nothing: there is no sign-in page, since a passkey needs JavaScript. The page answers 401. |
+
+With `generate_routes: false`, an app writes its own sign-in routes, and so its
+own sign-in page.
+
+- **The email's link** opens a page with one button, "Sign in". Opening the
+  link doesn't sign anyone in, because some mail services open every link to
+  check it.
+- **It only goes back to this site.** An address on another site is ignored,
+  and they go to `/`.
+- **It never says whether an address has an account.** The page says the same
+  for every address.
+- **Every limit is the sign-in routes' own,** since the page calls them as your
+  own frontend would.
+- **If a session ends** while a page is open, pressing a button asks them to
+  sign in and doesn't press it. Sending a form shows that they need to sign in,
+  and the browser's back button returns to their answers.
+- **Your own sign-in page is used instead** if one of the app's routes or
+  journeys is at `/sign-in`, or at the path in `magic_link:`'s `link:`. It gets
+  the address to go back to as `?return_to=`.
+
+The words come in `en_gb` and `en_us`, and you change them as you do [a form's
+own](#filling-in-a-form).
 
 ## How pages look
 <!-- topic: how-pages-look -->
@@ -722,9 +760,9 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A journey's words, in each language | Built, and drawn. |
 | A journey's form | Built, and drawn, except one with a list or a basket. |
 | A journey's buttons | Built, and drawn. |
-| Who may open a page, and who sees what | Built, and drawn. A page doesn't ask anyone to sign in yet: it answers 401. |
+| Who may open a page, and who sees what | Built, and drawn. |
 | Drawing a page's words, buttons and form | Built, in `jadpo dev`, native deployables and Workers. |
-| Asking someone to sign in, then bringing them back | Not built yet: a page or a form answers 401. |
+| Asking someone to sign in, then bringing them back | Built, by an email or a provider. With passkeys alone, a page answers 401. |
 | Drawing lists and baskets | Not built yet: a form or a button that asks for one isn't drawn. |
 | Jadpo's own look | Built. |
 | An app's own brand colour, `theme: { brand: }` | Built. |

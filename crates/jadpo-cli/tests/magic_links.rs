@@ -689,7 +689,7 @@ entity SignInNote {
 }
 
 /// What the pages of [`loans`] say.
-const LOAN_WORDS: &str = r#"    borrow: {
+pub(crate) const LOAN_WORDS: &str = r#"    borrow: {
         form: {
             steps: {
                 what: "What would you like to borrow?" {
@@ -711,7 +711,7 @@ const LOAN_WORDS: &str = r#"    borrow: {
 "#;
 
 /// Something a member borrows, on a page of its own.
-fn loans() -> Vec<(&'static str, String)> {
+pub(crate) fn loans() -> Vec<(&'static str, String)> {
     [
         (
             "domains/notes/types/loan_stage.jadpo",

@@ -539,6 +539,7 @@ topics = [
   "drawing-pages",
   "pressing-buttons",
   "filling-in-forms",
+  "signing-in-from-a-page",
   "how-pages-look",
 ]
 built = [

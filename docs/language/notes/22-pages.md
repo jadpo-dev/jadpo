@@ -65,6 +65,18 @@ Why [Pages](../22-pages.md) is the way it is: the decisions behind it, how it fi
 Not asked about on their own: a form's address, the page that checks its
 answers, seven choices as the most shown at once, and Jadpo's own words.
 
+- **The sign-in page calls the generated routes** rather than signing anyone in
+  itself, so each limit, check and event stays in one place.
+- **A page opened from another site is opened twice.** The session's cookie is
+  `SameSite=Strict`, so a browser leaves it out when a link in an email or a
+  provider's redirect opens the page, and someone signed in looks signed out.
+  When `Sec-Fetch-Site` says so, a 401 has a `Refresh` to the same address,
+  which the browser asks for from this site with the cookie. Only a second 401
+  goes to sign in. A `Lax` cookie would avoid it and weaken every other route.
+- **A provider's button is answered with a page and a `Refresh`,** not a
+  redirect: the policy's `form-action 'self'` stops a form's redirect to another
+  site, and naming every provider's address there would loosen it.
+
 ## Looks
 
 | Question | Decision |
