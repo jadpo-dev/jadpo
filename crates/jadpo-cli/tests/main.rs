@@ -110,6 +110,7 @@ mod domain;
 mod drawn_forms;
 mod drawn_pages;
 mod drawn_people;
+mod drawn_sign_in;
 mod driver_factory;
 mod emails;
 mod encrypted_fields;

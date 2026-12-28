@@ -72,6 +72,9 @@ pub enum Feature {
     /// A journey's page asks for something (area 22; chunk PG6b): what its
     /// form says around the app's own words.
     Forms,
+    /// A journey's page signs people in (area 22, "Signing in from a
+    /// page"; chunk PG6b).
+    PageSignIn,
 }
 
 impl Feature {
@@ -96,6 +99,7 @@ impl Feature {
             Feature::BotCheck => "Bot protection",
             Feature::OAuthProvider => "Acting as an OAuth provider",
             Feature::Forms => "Forms",
+            Feature::PageSignIn => "Signing in from a page",
         }
     }
 
@@ -119,6 +123,7 @@ impl Feature {
             Feature::BotCheck => "bot_check",
             Feature::OAuthProvider => "oauth_provider",
             Feature::Forms => "forms",
+            Feature::PageSignIn => "page_sign_in",
         }
     }
 
@@ -142,10 +147,11 @@ impl Feature {
             Feature::BotCheck => "a route checks a challenge token",
             Feature::OAuthProvider => "the application acts as an OAuth provider",
             Feature::Forms => "a page asks for something",
+            Feature::PageSignIn => "a page signs people in",
         }
     }
 
-    pub const ALL: [Feature; 16] = [
+    pub const ALL: [Feature; 18] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -162,6 +168,8 @@ impl Feature {
         Feature::OutgoingWebhooks,
         Feature::BotCheck,
         Feature::OAuthProvider,
+        Feature::Forms,
+        Feature::PageSignIn,
     ];
 }
 
@@ -296,7 +304,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 89] = [
+pub static MESSAGES: [Message; 98] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -882,6 +890,69 @@ pub static MESSAGES: [Message; 89] = [
         &[],
         "An answer breaks some other rule.",
         "Check this answer.",
+    ),
+    message(
+        "page_sign_in",
+        Feature::PageSignIn,
+        &[],
+        "The title of the page where people sign in, and the button that finishes signing in.",
+        "Sign in",
+    ),
+    message(
+        "page_sign_in_with",
+        Feature::PageSignIn,
+        &[("provider", ParamKind::Text)],
+        "The button that signs in through another company, such as Google.",
+        "Continue with {provider}",
+    ),
+    message(
+        "page_sign_in_address",
+        Feature::PageSignIn,
+        &[],
+        "What the box for someone's email address is called.",
+        "Email address",
+    ),
+    message(
+        "page_sign_in_address_wrong",
+        Feature::PageSignIn,
+        &[],
+        "What was typed isn't an email address.",
+        "Enter an email address, such as name@example.com.",
+    ),
+    message(
+        "page_sign_in_send",
+        Feature::PageSignIn,
+        &[],
+        "The button that sends an email to sign in with.",
+        "Email me a link",
+    ),
+    message(
+        "page_sign_in_sent",
+        Feature::PageSignIn,
+        &[],
+        "The title once the email has been asked for.",
+        "Check your email",
+    ),
+    message(
+        "page_sign_in_sent_to",
+        Feature::PageSignIn,
+        &[("address", ParamKind::Text)],
+        "What to do once the email has been asked for. It mustn't say whether the address has an account.",
+        "If {address} can sign in here, we've sent it a link and a code. Open the link, or type the code.",
+    ),
+    message(
+        "page_sign_in_code",
+        Feature::PageSignIn,
+        &[],
+        "What the box for the code in the email is called.",
+        "Code from the email",
+    ),
+    message(
+        "page_sign_in_again",
+        Feature::PageSignIn,
+        &[],
+        "The button that goes back to give another email address.",
+        "Use another address",
     ),
 ];
 

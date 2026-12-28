@@ -271,12 +271,12 @@ pub(crate) fn deployed_files(target: &str) -> Vec<(&'static str, String)> {
 pub(crate) type Send<'a> = &'a dyn Fn(&str, &str, &[(&str, &str)], &str) -> (u16, String);
 
 /// Signs `handle` up: their id and token.
-fn person(send: Send<'_>, handle: &str) -> (String, String) {
+pub(crate) fn person(send: Send<'_>, handle: &str) -> (String, String) {
     let (status, text) = send(
         "POST",
         "/api/people",
         &[],
-        &format!(r#"{{"handle":"{handle}"}}"#),
+        &format!(r#"{{"handle":"{handle}@claims.example"}}"#),
     );
     assert_eq!(status, 200, "{text}");
     let json: serde_json::Value = serde_json::from_str(&text).expect("JSON");
@@ -514,7 +514,7 @@ pub(crate) fn reads_as_on_every_host(origin: &str, send: Send<'_>, sql: &dyn Fn(
 
 /// Sends a claim by its form as whoever sends `signed`, `me`, does: first
 /// naming themselves, which is refused beside that answer, then `manager`.
-fn sends_a_claim(
+pub(crate) fn sends_a_claim(
     origin: &str,
     send: Send<'_>,
     signed: &[(&str, &str)],
@@ -540,7 +540,7 @@ fn sends_a_claim(
         (200, "Who approves it?"),
         "{html}"
     );
-    assert!(html.contains(">bo</label>"), "{html}");
+    assert!(html.contains(">bo@claims.example</label>"), "{html}");
     let (status, html) = post(&html, "who", "_go=next");
     assert_eq!(status, 422, "{html}");
     assert!(html.contains("Choose one of these."), "{html}");
@@ -586,14 +586,14 @@ fn page(send: Send<'_>, headers: &[(&str, &str)]) -> String {
     html
 }
 
-fn heading(html: &str) -> &str {
+pub(crate) fn heading(html: &str) -> &str {
     html.split_once("<h1>")
         .and_then(|(_, rest)| rest.split_once("</h1>"))
         .map_or_else(|| panic!("no heading: {html}"), |(heading, _)| heading)
 }
 
 /// What each `name` in `html` is worth, in order.
-fn values<'h>(html: &'h str, name: &str) -> Vec<&'h str> {
+pub(crate) fn values<'h>(html: &'h str, name: &str) -> Vec<&'h str> {
     html.split(&format!("name=\"{name}\" value=\""))
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
@@ -606,7 +606,7 @@ fn buttons(html: &str) -> Vec<&str> {
 
 /// What a browser sends for the button `press` of `html`: its form's
 /// hidden fields, then the button.
-fn sent(html: &str, press: &str) -> String {
+pub(crate) fn sent(html: &str, press: &str) -> String {
     let form = html
         .split("<form ")
         .find(|form| buttons(form) == [press])
@@ -650,7 +650,12 @@ fn a_browser_s_session_presses_a_button() {
     let origin = "http://claims.test";
     let send: Send<'_> = &|method, path, headers, body| served.send(method, path, headers, body);
     let (ann, _) = person(send, "ann");
-    let joined = served.answer("POST", "/api/people", &[], r#"{"handle":"bo"}"#);
+    let joined = served.answer(
+        "POST",
+        "/api/people",
+        &[],
+        r#"{"handle":"bo@claims.example"}"#,
+    );
     let bo: serde_json::Value = serde_json::from_slice(&joined.body).expect("JSON");
     let cookies: Vec<&str> = joined
         .headers
@@ -810,6 +815,11 @@ fn only_keeps_a_page_to_the_people_it_names() {
 /// The claims in the folder `name` below the compiled tests' own, built as
 /// one deployable for `target`.
 pub(crate) fn built(name: &str, target: &str) -> std::path::PathBuf {
+    built_from(name, &deployed_files(target))
+}
+
+/// [`built`], from `files`.
+pub(crate) fn built_from(name: &str, files: &[(&'static str, String)]) -> std::path::PathBuf {
     let own = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let root = own
         .parent()
@@ -819,7 +829,7 @@ pub(crate) fn built(name: &str, target: &str) -> std::path::PathBuf {
     // The build stays between runs; the project is written afresh.
     let _ = std::fs::remove_dir_all(root.join("domains"));
     let _ = std::fs::remove_dir_all(root.join("database"));
-    crate::sockets::write_at(&root, &deployed_files(target));
+    crate::sockets::write_at(&root, files);
     root
 }
 

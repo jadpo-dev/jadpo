@@ -1569,6 +1569,50 @@ fn a_deployable_draws_a_page_for_each_person() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// Signing in from a page (area 22; chunk PG6b) compiled: an expense claim
+/// goes from its form to its end (`drawn_sign_in.rs`).
+#[test]
+fn a_deployable_signs_people_in_from_a_page() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let mail = crate::support::fake_smtp::FakeSmtp::start();
+    let root = super::drawn_people::built_from(
+        "deployable/signing_in",
+        &super::drawn_sign_in::files("native", mail.port),
+    );
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("signing_in").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &root.join("build/target/claims/claims"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+            ("SITE", super::drawn_sign_in::SITE),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    super::drawn_sign_in::a_claim_reaches_its_end(
+        &|method, path, headers, body| exchanged_with(address, method, path, headers, body),
+        &mail,
+        &url,
+    );
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
 /// Channels on a native deployable (area 12, "Channels"; chunk WS2): two
 /// servers of one compiled deployable on one database, a lamp's socket
 /// held by one and its commands switched on the other, do what `jadpo dev`

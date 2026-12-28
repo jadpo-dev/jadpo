@@ -16,10 +16,10 @@ use jadpo_check::types::{Ty, TypeView};
 use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
 use jadpo_graph::TypeRef;
 use jadpo_std::Builtin;
-use jadpo_std::http::{Codec, CodecId, RouteTable};
+use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
     Asks, FormWords, PageButton, PageChoices, PageField, PageForm, PageLeft, PageNeed, PagePerson,
-    PagePlan, PageRefusal, PageSegment, PageStage, PageStep, PageWords,
+    PagePlan, PageRefusal, PageSegment, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -124,12 +124,86 @@ pub(crate) fn pages(
     (pages, forms)
 }
 
+/// The page that signs people in, when one of `pages` or `forms` may ask
+/// for it and `table` has a way that needs no script.
+pub(crate) fn sign_in(
+    table: &RouteTable,
+    identity: Option<&IdentityPlan>,
+    pages: &[PagePlan],
+    forms: &[PageForm],
+) -> Option<SignInPage> {
+    let needs = |number: u32| {
+        table
+            .routes
+            .get(number as usize)
+            .is_some_and(|route| route.authentication.needs_caller())
+    };
+    if !pages.iter().any(|page| needs(page.load)) && !forms.iter().any(|form| needs(form.submit)) {
+        return None;
+    }
+    let identity = identity?;
+    let runs = |wanted: &Run| {
+        let at = table.routes.iter().position(|route| route.run == *wanted)?;
+        u32::try_from(at).ok()
+    };
+    let email = identity.magic_links.as_ref().and_then(|links| {
+        Some(SignInByEmail {
+            ask: runs(&Run::MagicLink(MagicLinkStep::Request))?,
+            confirm: runs(&Run::MagicLink(MagicLinkStep::Confirm))?,
+            link: links
+                .link
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect(),
+        })
+    });
+    let named = identity.providers.iter().flat_map(|plan| &plan.providers);
+    let providers: Vec<(String, u32)> = (0u32..)
+        .zip(named)
+        .filter_map(|(at, provider)| {
+            let start = runs(&Run::Provider(at, ProviderStep::Start))?;
+            Some((company(&provider.name), start))
+        })
+        .collect();
+    let first = email
+        .as_ref()
+        .map(|email| email.ask)
+        .or_else(|| providers.first().map(|(_, start)| *start))?;
+    Some(SignInPage {
+        api: table
+            .apis
+            .get(table.routes.get(first as usize)?.api as usize)?
+            .name
+            .clone(),
+        email,
+        providers,
+    })
+}
+
+/// A provider's connection, `google`, as people know the company.
+fn company(connection: &str) -> String {
+    match connection {
+        "github" => "GitHub".to_string(),
+        "gitlab" => "GitLab".to_string(),
+        "linkedin" => "LinkedIn".to_string(),
+        other => {
+            let words = other.replace('_', " ");
+            let mut letters = words.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(letters).collect()
+            })
+        }
+    }
+}
+
 /// What each failure says on a page, for the APIs `pages` read from.
 pub(crate) fn refusals(
     db: &dyn Db,
     project: Project,
     pages: &[PagePlan],
     forms: &[PageForm],
+    sign_in: Option<&SignInPage>,
 ) -> Vec<PageRefusal> {
     if pages.is_empty() {
         return Vec::new();
@@ -138,7 +212,9 @@ pub(crate) fn refusals(
     texts(db, project)
         .into_iter()
         .filter(|(api, _)| {
-            pages.iter().any(|page| page.api == *api) || forms.iter().any(|form| form.api == *api)
+            pages.iter().any(|page| page.api == *api)
+                || forms.iter().any(|form| form.api == *api)
+                || sign_in.is_some_and(|sign_in| sign_in.api == *api)
         })
         .flat_map(|(api, texts)| texts.into_iter().map(move |text| (api.clone(), text)))
         .map(|(api, text)| {
@@ -214,7 +290,8 @@ fn address(segments: &[Segment]) -> Vec<PageSegment> {
 /// What Jadpo says around a form, when any page of `table` asks for
 /// something.
 pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> Option<FormWords> {
-    let asks = !table.forms.is_empty()
+    let asks = table.sign_in.is_some()
+        || !table.forms.is_empty()
         || table
             .pages
             .iter()

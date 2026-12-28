@@ -120,6 +120,29 @@ pub struct PageLeft {
     pub none: TranslationEntry,
 }
 
+/// Where a page sends someone it needs signed in (area 22, "Signing in from
+/// a page"; chunk PG6b): the routes sign-in generates, by number, which the
+/// page calls as an app's own would.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SignInPage {
+    /// The API those routes are in, whose failures' wording it says.
+    pub api: String,
+    pub email: Option<SignInByEmail>,
+    /// Each provider's name as people know it, and its start route.
+    pub providers: Vec<(String, u32)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SignInByEmail {
+    pub ask: u32,
+    pub confirm: u32,
+    /// The path the email's link opens, by segment.
+    pub link: Vec<String>,
+}
+
+/// The address of [`SignInPage`].
+pub const SIGN_IN: &str = "sign-in";
+
 /// What Jadpo itself says around a form (`jadpo: { page_continue: }`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FormWords {

@@ -77,6 +77,7 @@ pub mod privacy_steps;
 pub(crate) mod provider_sign_in;
 pub(crate) mod sign_in_events;
 pub(crate) mod sign_in_links;
+mod sign_in_page;
 pub mod signed;
 pub mod test_passkeys;
 #[cfg(feature = "testing")]
@@ -976,6 +977,12 @@ async fn respond(
     if let Found::Form(number) = found {
         return crate::boxed(|| forms::answer(app, executor, ctx, request, request_id, number))
             .await;
+    }
+    if let Found::SignIn { link } = found {
+        return crate::boxed(|| {
+            sign_in_page::answer(app, executor, ctx, request, request_id, link)
+        })
+        .await;
     }
     limited_request(app, executor, ctx, request, request_id, found).await
 }

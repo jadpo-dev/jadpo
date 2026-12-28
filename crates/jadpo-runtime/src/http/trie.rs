@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use jadpo_std::HttpMethod;
 use jadpo_std::http::{HEALTH_LIVE, HEALTH_READY, RouteTable, Segment};
-use jadpo_std::pages::PageSegment;
+use jadpo_std::pages::{PageSegment, SIGN_IN};
 use jadpo_std::provider::WebhookPlan;
 
 /// What a request's path and method find in the trie.
@@ -41,6 +41,9 @@ pub enum Found {
     /// The form at this place in the table's forms, for a `GET` or a `POST`
     /// (chunk PG6b).
     Form(u32),
+    /// The page that signs people in, or with `link` the one an email's
+    /// link opens, for a `GET` or a `POST` (chunk PG6b).
+    SignIn { link: bool },
     /// No route has this path.
     NotFound,
     /// Routes have this path: `route` the one for the method, by its
@@ -117,6 +120,8 @@ struct Node {
     sent_to: bool,
     /// The form asked at a path ending here, by its place.
     form: Option<u32>,
+    /// The page that signs people in, or the one an email's link opens.
+    sign_in: Option<bool>,
 }
 
 /// Every path a program answers: see the module.
@@ -242,6 +247,24 @@ impl Routes {
                 node.methods.0 |= Methods::bit(HttpMethod::Get) | Methods::bit(HttpMethod::Post);
             }
         }
+        // An app's own page or route there is kept in place of Jadpo's.
+        if let Some(sign_in) = &table.sign_in {
+            let link = sign_in
+                .email
+                .iter()
+                .map(|email| (email.link.as_slice(), true));
+            let own = [SIGN_IN.to_string()];
+            for (path, link) in [(own.as_slice(), false)].into_iter().chain(link) {
+                let at = routes.fixed_path(path.iter().map(String::as_str));
+                if let Some(node) = routes.nodes.get_mut(at)
+                    && node.methods.is_empty()
+                {
+                    node.sign_in = Some(link);
+                    node.methods.0 |=
+                        Methods::bit(HttpMethod::Get) | Methods::bit(HttpMethod::Post);
+                }
+            }
+        }
         routes
     }
 
@@ -306,6 +329,7 @@ impl Routes {
             route: None,
             page: None,
             form: None,
+            sign_in: None,
             allow: Methods::default(),
         };
         self.walk(0, segments(path), true, &mut walk);
@@ -314,10 +338,11 @@ impl Routes {
             Some(Own::Webhook(at)) => Found::Webhook(at),
             Some(Own::ErasureLog) => Found::ErasureLog,
             None if walk.allow.is_empty() => Found::NotFound,
-            None => match (walk.page, walk.form) {
-                (Some(page), _) => Found::Page(page),
-                (None, Some(form)) => Found::Form(form),
-                (None, None) => Found::Route {
+            None => match (walk.page, walk.form, walk.sign_in) {
+                (Some(page), _, _) => Found::Page(page),
+                (None, Some(form), _) => Found::Form(form),
+                (None, None, Some(link)) => Found::SignIn { link },
+                (None, None, None) => Found::Route {
                     route: walk.route,
                     allow: walk.allow,
                 },
@@ -345,6 +370,7 @@ impl Routes {
             if walk.route.is_none()
                 && walk.page.is_none()
                 && walk.form.is_none()
+                && walk.sign_in.is_none()
                 && let Some(method) = walk.method
             {
                 walk.route = node.routes.get(method as usize).copied().flatten();
@@ -358,6 +384,7 @@ impl Routes {
                     && matches!(method, HttpMethod::Get | HttpMethod::Post)
                 {
                     walk.form = node.form;
+                    walk.sign_in = node.sign_in;
                 }
             }
             return;
@@ -448,6 +475,7 @@ struct Walk {
     route: Option<u32>,
     page: Option<u32>,
     form: Option<u32>,
+    sign_in: Option<bool>,
     allow: Methods,
 }
 

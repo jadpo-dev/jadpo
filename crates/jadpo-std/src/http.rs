@@ -2775,6 +2775,9 @@ pub struct RouteTable {
     /// What Jadpo says around them; `None` when nothing is asked.
     #[serde(default)]
     pub form_words: Option<crate::pages::FormWords>,
+    /// The page that signs people in, when any other needs them to be.
+    #[serde(default)]
+    pub sign_in: Option<crate::pages::SignInPage>,
     /// The styles that give its pages the app's own brand colour, once
     /// `application { theme: }` gives one (area 22; chunk PG6c).
     #[serde(default)]

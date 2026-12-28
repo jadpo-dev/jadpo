@@ -212,6 +212,20 @@ pub fn any_asks(db: &dyn Db, project: Project) -> bool {
     })
 }
 
+/// Whether a journey's page can ask someone to sign in without a script:
+/// by an email link, or through a provider (area 22, "Signing in from a
+/// page").
+#[salsa::tracked]
+pub fn signs_in(db: &dyn Db, project: Project) -> bool {
+    let identity = crate::identity::identity(db, project);
+    (identity.magic_link_routes().is_some() || !identity.providers.is_empty())
+        && project.files(db).iter().any(|file| {
+            journeys_in(db, project, *file)
+                .iter()
+                .any(|read| read.model.is_some())
+        })
+}
+
 /// The addresses checked together: a page never shares one with a route or
 /// with another page, nor does its form; and the choices of each enum a
 /// page asks for have words.

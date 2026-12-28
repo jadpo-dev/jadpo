@@ -79,6 +79,10 @@ pub(super) async fn answer(
             Err(why) => response = *why,
         }
     }
+    if let Some(mut asking) = super::sign_in_page::instead(app, request, &response) {
+        asking.route = label;
+        return asking;
+    }
     let shown = Shown {
         page,
         listed: &listed,
@@ -239,7 +243,7 @@ pub(super) const ELSEWHERE: (u16, &str, &str) = (
 
 /// `path` as a redirect on this site only: an address that starts with two
 /// slashes, or a backslash a browser reads as one, names another site.
-fn own_path(path: &str) -> String {
+pub(super) fn own_path(path: &str) -> String {
     let path: String = path.replace('\\', "%5C");
     format!("/{}", path.trim_start_matches('/'))
 }

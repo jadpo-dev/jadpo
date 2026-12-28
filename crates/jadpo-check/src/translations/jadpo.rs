@@ -114,6 +114,9 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
     if crate::journeys::any_asks(db, project) {
         out.insert(Feature::Forms);
     }
+    if *crate::journeys::signs_in(db, project) {
+        out.insert(Feature::PageSignIn);
+    }
     if crate::identity::identity(db, project).passkeys().is_some() {
         out.insert(Feature::Passkey);
     }

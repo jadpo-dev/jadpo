@@ -95,6 +95,9 @@ enum Variant {
     /// The application's own routes, with `generate_routes: false` and
     /// `same_browser: true` (chunk 7.3b3).
     OwnRoutes,
+    /// Jadpo's own sign-in page, for a page that needs someone signed in
+    /// (area 22, "Signing in from a page"; chunk PG6b).
+    Pages,
 }
 
 fn files(variant: Variant) -> Vec<(&'static str, String)> {
@@ -410,6 +413,20 @@ action send_sign_in_link(request: MagicLinkRequest) -> Unit {
             ),
         ]);
     }
+    if variant == Variant::Pages {
+        files.extend(loans());
+        files.push((
+            "domains/notes/translations/en_gb.jadpo",
+            format!(
+                "translations {{\n{LOAN_WORDS}    member_not_found: \"We couldn't find you.\"\n    sign_up_closed: \"Signing up is closed.\"\n}}\n"
+            ),
+        ));
+        if let Some((_, app)) = files.iter_mut().find(|(path, _)| *path == "app.jadpo") {
+            app.push_str(
+                "\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n",
+            );
+        }
+    }
     // The application's own routes over magic links' operations (area 8,
     // "Writing the routes yourself").
     if variant == Variant::OwnRoutes {
@@ -669,6 +686,177 @@ entity SignInNote {
             ),
         ),
     ]
+}
+
+/// What the pages of [`loans`] say.
+const LOAN_WORDS: &str = r#"    borrow: {
+        form: {
+            steps: {
+                what: "What would you like to borrow?" {
+                    fields: {
+                        thing: "Thing"
+                    }
+                }
+            }
+            check: "Check your loan" {
+                send: "Ask for it"
+            }
+        }
+        stages: {
+            asked: "You have {thing}"
+            returned: "You gave it back"
+        }
+    }
+    loan_not_found: "We can't find that loan."
+"#;
+
+/// Something a member borrows, on a page of its own.
+fn loans() -> Vec<(&'static str, String)> {
+    [
+        (
+            "domains/notes/types/loan_stage.jadpo",
+            "/// Where a loan is.\ntype LoanStage = Enum {\n    asked\n    returned\n}\n",
+        ),
+        (
+            "domains/notes/entities/loan.jadpo",
+            r#"use notes/entities { Member }
+use notes/types { LoanStage }
+
+/// A loan of one thing.
+entity Loan {
+    id: Uuid
+    member_id: Member.id {
+        on_delete: OnDelete.cascade
+    }
+    thing: Text {
+        max_length: 80
+    }
+    stage: LoanStage
+
+    lifecycle: {
+        initial: {
+            stage: LoanStage.asked
+        }
+        transitions: {
+            give_back: {
+                when: stage == LoanStage.asked
+                set: {
+                    stage: LoanStage.returned
+                }
+            }
+        }
+    }
+
+    policy: {
+        create: [member_id]
+        read: [member_id]
+        update: [member_id]
+    }
+}
+"#,
+        ),
+        (
+            "domains/notes/types/loan_view.jadpo",
+            "use notes/entities { Loan }\n\n/// A loan as its member sees it.\ntype LoanView = Output {\n    pick: [Loan.id, Loan.thing, Loan.stage]\n}\n",
+        ),
+        (
+            "domains/notes/queries/find_loan.jadpo",
+            r#"use notes/entities { Loan, LoanNotFound }
+use notes/types { LoanView }
+
+/// One loan.
+query find_loan(loan_id: Loan.id) fails LoanNotFound -> LoanView {
+    from: Loan
+    where: Loan.id == loan_id
+    missing: LoanNotFound
+}
+"#,
+        ),
+        (
+            "domains/notes/actions/ask_for_loan.jadpo",
+            r#"use notes/entities { Loan }
+use notes/types { LoanView }
+
+type AskForLoan = Input {
+    pick: [Loan.thing]
+}
+
+/// Asks to borrow something.
+action ask_for_loan(caller: Principal.user, input: AskForLoan) -> LoanView {
+    var loan: Loan = Loan.create {
+        set: {
+            member_id: caller.id
+            thing: input.thing
+        }
+    }
+    return LoanView {
+        id: loan.id
+        thing: loan.thing
+        stage: loan.stage
+    }
+}
+"#,
+        ),
+        (
+            "domains/notes/routes/api_loans.jadpo",
+            r#"use notes/actions { AskForLoan, ask_for_loan }
+use notes/entities { Loan }
+use notes/queries { find_loan }
+use notes/types { LoanView }
+
+/// Loans.
+routes ApiLoans {
+    prefix: /api/loans
+
+    /// One loan.
+    GET /{loan_id: Loan.id} {
+        output: LoanView
+        run: find_loan(loan_id)
+    }
+
+    /// Asks to borrow something.
+    POST / {
+        input: AskForLoan
+        output: LoanView
+        run: ask_for_loan(current_principal.user, input)
+    }
+}
+"#,
+        ),
+        (
+            "domains/notes/journeys/borrow.jadpo",
+            r#"use notes/entities { Loan }
+
+/// A member borrows something.
+journey Borrow {
+    path: /loans/{loan_id}
+    load: GET /api/loans/{loan_id}
+
+    form: {
+        on_submit: POST /api/loans
+        steps: {
+            what: {
+                fields: [thing]
+            }
+        }
+    }
+
+    stages: Loan.stage {
+        asked: {
+            waits_for: {
+                member: 7d
+            }
+        }
+        returned: {
+            ends: Ending.goal
+        }
+    }
+}
+"#,
+        ),
+    ]
+    .map(|(path, text)| (path, text.to_string()))
+    .to_vec()
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) {
@@ -1829,4 +2017,190 @@ fn the_apps_own_route_trades_a_code_for_an_api_token() {
             "refused refused_by_app -",
         ]
     );
+}
+
+/// What `name` holds in the page's hidden or shown boxes.
+fn held(html: &str, name: &str) -> String {
+    let (_, rest) = html
+        .split_once(&format!("name=\"{name}\""))
+        .unwrap_or_else(|| panic!("no `{name}`: {html}"));
+    let (_, rest) = rest.split_once("value=\"").expect("a value");
+    let (value, _) = rest.split_once('"').expect("its end");
+    value.to_string()
+}
+
+fn posted(browser: &Browser, path: &str, body: &str) -> Request {
+    let mut request = browser.public("POST", path, body);
+    request.headers.retain(|(name, _)| name != "content-type");
+    request.headers.push((
+        "content-type".into(),
+        "application/x-www-form-urlencoded".into(),
+    ));
+    request
+}
+
+fn location(response: &Response) -> &str {
+    let found = |name: &str| {
+        response
+            .headers
+            .iter()
+            .find(|(held, _)| held.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    };
+    found("location")
+        .or_else(|| found("refresh"))
+        .unwrap_or_default()
+}
+
+/// A page that needs someone signed in sends them to sign in, by the
+/// email's code or its link, and brings them back (area 22, "Signing in
+/// from a page"; chunk PG6b).
+#[test]
+fn a_page_signs_someone_in_and_brings_them_back() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let live = Live::new("pages", Variant::Pages);
+    let mut ada = Browser::default();
+    let get = |browser: &Browser, path: &str, query: Option<&str>, from: Option<&str>| {
+        let mut request = browser.public("GET", path, "");
+        request.query = query.map(str::to_string);
+        request
+            .headers
+            .extend(from.map(|from| ("sec-fetch-site".to_string(), from.to_string())));
+        live.send(&request)
+    };
+
+    // The form needs a member, so its page sends whoever opens it away.
+    let asked = get(&ada, "/loans", None, None);
+    assert_eq!(asked.status, 303, "{}", text(&asked));
+    assert_eq!(location(&asked), "/sign-in?return_to=%2Floans");
+    // From another site the browser leaves the session's cookie out, so
+    // the page is first opened again from here.
+    let asked = get(&ada, "/loans", Some("a=1"), Some("cross-site"));
+    assert_eq!((asked.status, location(&asked)), (401, "0;url=/loans?a=1"));
+    // What a provider's callback said is shown, and not kept.
+    let asked = get(&ada, "/loans", Some("error=sign_in_refused"), None);
+    assert_eq!(
+        location(&asked),
+        "/sign-in?return_to=%2Floans&error=sign_in_refused"
+    );
+    // An address on another site is never gone to.
+    let page = text(&get(
+        &ada,
+        "/sign-in",
+        Some("return_to=https%3A%2F%2Fevil.example"),
+        None,
+    ));
+    assert_eq!(held(&page, "return_to"), "/");
+
+    let page = get(&ada, "/sign-in", Some("return_to=%2Floans"), None);
+    assert_eq!(page.status, 200);
+    assert_eq!(page.route.as_deref(), Some("GET /sign-in"));
+    let page = text(&page);
+    assert!(page.contains("<h1>Sign in</h1>"), "{page}");
+    assert_eq!(held(&page, "return_to"), "/loans");
+
+    // What isn't an address is said beside the box, and nothing is sent.
+    let wrong = live.send(&posted(&ada, "/sign-in", "return_to=%2Floans&address=ada"));
+    assert_eq!(wrong.status, 422);
+    let wrong = text(&wrong);
+    assert!(wrong.contains("id=\"address-wrong\""), "{wrong}");
+    assert_eq!(held(&wrong, "address"), "ada");
+    // Nor is one posted from another site.
+    let mut elsewhere = posted(&ada, "/sign-in", "address=ada%40notes.example");
+    for (name, value) in &mut elsewhere.headers {
+        if name == "origin" {
+            *value = "https://evil.example".into();
+        }
+    }
+    assert_eq!(live.send(&elsewhere).status, 403);
+    assert!(live.mails().is_empty());
+
+    let sent = live.send(&posted(
+        &ada,
+        "/sign-in",
+        "return_to=%2Floans&address=ada%40notes.example",
+    ));
+    assert_eq!(sent.status, 200, "{}", text(&sent));
+    let sent = text(&sent);
+    assert!(sent.contains("<h1>Check your email</h1>"), "{sent}");
+    assert_eq!(held(&sent, "address"), "ada@notes.example");
+    let mail = live.last_mail("ada@notes.example");
+
+    let typed = |code: &str| {
+        posted(
+            &ada,
+            "/sign-in",
+            &format!("return_to=%2Floans&address=ada%40notes.example&code={code}"),
+        )
+    };
+    let refused = live.send(&typed(&other_code(&mail.code())));
+    assert_eq!(refused.status, 401);
+    let refused = text(&refused);
+    assert!(refused.contains("class=\"refused\""), "{refused}");
+    assert_eq!(held(&refused, "return_to"), "/loans");
+    let done = live.send(&typed(&format!("+{}+", mail.code())));
+    assert_eq!((done.status, location(&done)), (303, "/loans"));
+    ada.keep(&done);
+    assert!(ada.signed_in());
+
+    // Signed in, the form is hers, and so is the loan it makes.
+    let form = get(&ada, "/loans", None, None);
+    assert_eq!(form.status, 200, "{}", text(&form));
+    let form = text(&form);
+    let made = live.send(&posted(
+        &ada,
+        "/loans",
+        &format!(
+            "_step=_check&_go=send&_key={}&_csrf={}&thing=Ladder",
+            held(&form, "_key"),
+            held(&form, "_csrf")
+        ),
+    ));
+    assert_eq!(made.status, 303, "{}", text(&made));
+    let loan = location(&made).to_string();
+    assert!(text(&get(&ada, &loan, None, None)).contains("You have Ladder"));
+
+    // Someone signed out who follows a link to it comes back to it, here
+    // by the email's link. Opening the link signs no one in.
+    let mut again = Browser::default();
+    let asked = get(&again, &loan, None, None);
+    let back = location(&asked)
+        .strip_prefix("/sign-in?")
+        .expect("to sign in")
+        .to_string();
+    live.at(START + 5 * MINUTE);
+    let sent = live.send(&posted(
+        &again,
+        "/sign-in",
+        &format!("{back}&address=ada%40notes.example"),
+    ));
+    assert_eq!(sent.status, 200, "{}", text(&sent));
+    let token = live.last_mail("ada@notes.example").token();
+    let opened = get(
+        &again,
+        "/sign-in/confirm",
+        Some(&format!("token={token}")),
+        Some("cross-site"),
+    );
+    again.keep(&opened);
+    assert_eq!((opened.status, again.signed_in()), (200, false));
+    assert_eq!(held(&text(&opened), "token"), token);
+    let done = live.send(&posted(
+        &again,
+        "/sign-in/confirm",
+        &format!("token={token}"),
+    ));
+    assert_eq!((done.status, location(&done)), (303, loan.as_str()));
+    again.keep(&done);
+    assert_eq!(get(&again, &loan, None, None).status, 200);
+    // Once only.
+    let spent = live.send(&posted(
+        &again,
+        "/sign-in/confirm",
+        &format!("token={token}"),
+    ));
+    assert_eq!(spent.status, 401);
+    assert!(text(&spent).contains("class=\"refused\""));
 }

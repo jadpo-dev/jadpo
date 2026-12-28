@@ -38,7 +38,7 @@ const SEND: &str = "send";
 const CHANGE: &str = "change.";
 
 /// What a form's own buttons are held in, side by side.
-const BUTTONS: &str = "<div class=\"buttons\">";
+pub(super) const BUTTONS: &str = "<div class=\"buttons\">";
 
 /// More choices than this are a list that opens, rather than all shown.
 const SHOWN: usize = 7;
@@ -511,7 +511,7 @@ fn rows(reader: Reader<'_>, choices: &PageChoices, answered: &[u8]) -> Option<Ve
 
 /// `request` as a caller of route `number`, whose address holds no
 /// placeholder, would send it.
-fn call(app: &App<'_>, number: u32, request: &Request) -> Option<(Request, Found)> {
+pub(super) fn call(app: &App<'_>, number: u32, request: &Request) -> Option<(Request, Found)> {
     super::pages::asked(app.table, &[], number, request).map(|(mut call, found)| {
         if call.method == "HEAD" {
             call.method = HttpMethod::Get.name().to_string();
@@ -611,7 +611,11 @@ async fn stepped(
                     rekeyed = identity::renewal(plan, reissued);
                 }
             }
-            Err(why) => return refused(identity::refusal(app.table, &why, request_id)),
+            Err(why) => {
+                let why = identity::refusal(app.table, &why, request_id);
+                return super::sign_in_page::instead(app, request, &why)
+                    .unwrap_or_else(|| refused(why));
+            }
         }
     }
     let reader = Reader { app, locale, plan };
