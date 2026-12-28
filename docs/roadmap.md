@@ -420,23 +420,26 @@ The chunks are taken in order, each its own pull request. None merges into
 from the one before. After PG6c a maintainer looks at one real journey, drawn, before PG7
 starts.
 
-- [ ] **PG6b Forms and buttons, drawn** `opus · xhigh`: area 22, "Forms",
-  "Buttons" and "Drawing pages". A page's form and buttons as HTML that works
-  without JavaScript: each is sent to the page's own address, which calls the
-  route with the same checks, refuses one another site sent, and shows a
-  refusal beside what to change. Pressing twice does it once. A page that
-  needs someone signed in sends them to sign in and brings them back; if it
-  outgrows a session, that is split off. Done when the prototype's store and
+- [ ] **PG6b Forms, drawn** `opus · xhigh`: area 22, "Forms" and "Drawing
+  pages". A page's form, and a button's `fields:`, as HTML that works without
+  JavaScript, sent as a button is, with a refusal shown beside what to change
+  and nothing typed lost. A page that needs someone signed in sends them to
+  sign in and brings them back; if it outgrows a session, that is split off.
+  Done when the prototype's store and
   expense claim are filled in and moved to their ends in the interpreter,
   natively and on Workers.
-  Rows: area 22, "Drawing forms and buttons".
+  Rows: area 22, "Drawing forms".
 - [ ] **PG6c How pages look** `opus · xhigh`, **needs a maintainer** at the
   end, to look at one real journey and to confirm two choices: a colour or
   size outside the design is refused, and a change to Jadpo's look reaches an
-  app that restyled it only when the app takes the new version. Jadpo's look
-  sits apart from the HTML, in a CSS layer; an app changes its settings, adds
-  CSS or replaces a component. Done when the store's journey passes the
-  prototype's checks.
+  app that restyled it only when the app takes the new version. The look is a
+  component library made with the design skills in `.agents/skills/`: every part
+  in each of its states, on phone and desktop, light and dark, shown to a
+  maintainer as one page before it is built in. A maintainer first picks one of
+  two or three directions, drawn from current practice and checked for the
+  usual signs of generated design. It sits apart from the HTML, in a CSS layer;
+  an app changes its settings, adds CSS or replaces a component. Done
+  when the store's journey passes the prototype's checks.
   Rows: area 22, "How pages look".
 - [ ] **PG7 General pages** `opus · xhigh`: `page`, for a search, a list with
   more to load, or one record that has no stages. Names to confirm.

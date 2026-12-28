@@ -18,7 +18,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/orders/types/order_view.jadpo",
-        "use orders/types { OrderStage }\n\n/// Who an order is for.\ntype BuyerName = Text {\n    max_length: 80\n}\n\n/// An order as its customer sees it.\ntype OrderView = Output {\n    stage: OrderStage\n    buyer: BuyerName\n    items: Int\n}\n",
+        "use orders/types { OrderStage }\n\n/// Who an order is for.\ntype BuyerName = Text {\n    max_length: 80\n}\n\n/// An order as its customer sees it.\ntype OrderView = Output {\n    stage: OrderStage\n    buyer: BuyerName\n    items: Int\n    packed: Bool\n}\n",
     ),
     (
         "domains/orders/entities/order.jadpo",
@@ -56,29 +56,34 @@ action show_order(order_id: Order.id) fails OrderGone, OrderHeld -> OrderView {
         stage: OrderStage.placed
         buyer: "<b>Tom & Jo</b>"
         items: 1200
+        packed: order_id != Uuid("00000000-0000-4000-8000-000000000001")
     }
 }
 "#,
     ),
     (
+        "domains/orders/actions/hand_over_order.jadpo",
+        "use orders/entities { Order }\n\n/// The store hands it over.\naction hand_over_order(order_id: Order.id) {\n}\n",
+    ),
+    (
         "domains/orders/routes/api_orders.jadpo",
-        "use orders/actions { show_order }\nuse orders/entities { Order }\nuse orders/types { OrderView }\n\n/// Orders.\nroutes ApiOrders {\n    prefix: /api/orders\n\n    /// One order.\n    GET /{order_id: Order.id} {\n        authentication: RouteAuthentication.none\n        output: OrderView\n        run: show_order(order_id)\n    }\n}\n",
+        "use orders/actions { hand_over_order, show_order }\nuse orders/entities { Order }\nuse orders/types { OrderView }\n\n/// Orders.\nroutes ApiOrders {\n    prefix: /api/orders\n\n    /// One order.\n    GET /{order_id: Order.id} {\n        authentication: RouteAuthentication.none\n        output: OrderView\n        run: show_order(order_id)\n    }\n\n    /// Hands it over.\n    POST /{order_id: Order.id}/hand-over {\n        authentication: RouteAuthentication.none\n        status: SuccessStatus.no_content\n        run: hand_over_order(order_id)\n    }\n}\n",
     ),
     (
         "domains/orders/journeys/place_order.jadpo",
-        "use orders/entities { Order }\n\n/// A customer orders and collects.\njourney PlaceOrder {\n    path: /orders/{order_id}\n    load: GET /api/orders/{order_id}\n\n    stages: Order.stage {\n        placed: {\n            waits_for: {\n                store: 4h\n            }\n        }\n        collected: {\n            ends: Ending.goal\n        }\n    }\n}\n",
+        "use orders/entities { Order }\nuse orders/types { OrderView }\n\n/// A customer orders and collects.\njourney PlaceOrder {\n    path: /orders/{order_id}\n    load: GET /api/orders/{order_id}\n\n    stages: Order.stage {\n        placed: {\n            waits_for: {\n                store: 4h\n            }\n            actions: {\n                hand_over: {\n                    on_press: POST /api/orders/{order_id}/hand-over\n                    needs: OrderView.packed\n                }\n            }\n        }\n        collected: {\n            ends: Ending.goal\n        }\n    }\n}\n",
     ),
     (
         "domains/orders/translations/en_gb.jadpo",
-        "translations {\n    place_order: {\n        stages: {\n            placed: \"Thanks, {buyer}\" {\n                say: \"We're packing {items} things.\"\n            }\n            collected: \"All done\"\n        }\n    }\n    order_gone: \"We can't find that order.\"\n    order_held: \"{buyer}, {ahead} orders are ahead of yours, placed {placed_on}. Come back at {ready_at}, or wait {wait}.\"\n}\n",
+        "translations {\n    place_order: {\n        stages: {\n            placed: \"Thanks, {buyer}\" {\n                say: \"We're packing {items} things.\"\n                actions: {\n                    hand_over: \"Hand over to {buyer}\" {\n                        needs: \"Pack it first.\"\n                    }\n                }\n            }\n            collected: \"All done\"\n        }\n    }\n    order_gone: \"We can't find that order.\"\n    order_held: \"{buyer}, {ahead} orders are ahead of yours, placed {placed_on}. Come back at {ready_at}, or wait {wait}.\"\n}\n",
     ),
     (
         "domains/orders/translations/en_us.jadpo",
-        "translations {\n    place_order: {\n        stages: {\n            placed: \"Order placed, {buyer}\" {\n                say: \"Packing {items} items.\"\n            }\n            collected: \"Picked up\"\n        }\n    }\n    order_gone: \"No such order.\"\n    order_held: \"Placed {placed_on}, ready {ready_at}.\"\n}\n",
+        "translations {\n    place_order: {\n        stages: {\n            placed: \"Order placed, {buyer}\" {\n                say: \"Packing {items} items.\"\n                actions: {\n                    hand_over: \"Hand over\" {\n                        needs: \"Pack it first.\"\n                    }\n                }\n            }\n            collected: \"Picked up\"\n        }\n    }\n    order_gone: \"No such order.\"\n    order_held: \"Placed {placed_on}, ready {ready_at}.\"\n}\n",
     ),
     (
         "policy.jadpo",
-        "use orders\n\npolicy {\n    actions: {\n        orders.show_order: [Access.public]\n    }\n}\n",
+        "use orders\n\npolicy {\n    actions: {\n        orders.hand_over_order: [Access.public]\n        orders.show_order: [Access.public]\n    }\n}\n",
     ),
 ];
 
@@ -127,6 +132,21 @@ fn a_page_is_drawn_from_what_its_route_answers() {
         "{policy:?}"
     );
     assert_eq!(page.route.as_deref(), Some("GET /orders/{order_id}"));
+
+    // A button that can't be pressed yet says why.
+    assert!(
+        html.contains("<p class=\"needs\" id=\"needs-hand_over\">Pack it first.</p>")
+            && html
+                .contains(" disabled aria-describedby=\"needs-hand_over\">Hand over to &lt;b&gt;"),
+        "{html}"
+    );
+    let packed = text(&get_with(
+        &root,
+        "/orders/00000000-0000-4000-8000-000000000002",
+        &[],
+    ));
+    assert!(!packed.contains("disabled"), "{packed}");
+    assert!(packed.contains("class=\"primary\""), "{packed}");
 
     // In the reader's own language.
     let american = text(&get_with(&root, ORDER, &[("accept-language", "en-US")]));

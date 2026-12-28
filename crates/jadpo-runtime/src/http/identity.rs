@@ -1347,6 +1347,23 @@ fn origin_holds(request: &Request, settings: &AuthSettings, listed: &[String]) -
         }
 }
 
+/// Whether a form came from a page of this site, which a browser says in
+/// its `Origin`: what another site's page posts is refused (area 22,
+/// "Buttons").
+pub(super) fn sent_from_here(request: &Request, settings: &AuthSettings) -> bool {
+    origin_holds(request, settings, &[])
+}
+
+/// The session's CSRF token as the browser keeps it, for a page to send
+/// back with its forms.
+pub(super) fn csrf_token<'r>(table: &RouteTable, request: &'r Request) -> Option<&'r str> {
+    let cookie = table.identity.as_ref()?.csrf_cookie()?;
+    match cookie_values(request, &cookie).as_slice() {
+        [token] if is_token(token) => Some(token),
+        _ => None,
+    }
+}
+
 /// Compares in time that doesn't depend on where they differ.
 pub(crate) fn constant_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0

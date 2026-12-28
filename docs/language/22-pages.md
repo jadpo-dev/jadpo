@@ -20,7 +20,7 @@ A page reads from and sends to the app's routes, and never names a query or
 an action. So a route's sign-in, checks, limits and business logic apply to
 a page as they do to every other caller.
 
-So far Jadpo draws a page's words, with no form, buttons or styling
+So far Jadpo draws a page's words and buttons, with no form or styling
 ([What is built](#what-is-built)).
 
 ## Journeys
@@ -354,8 +354,8 @@ block, it also goes back to that answer.
   is `conflict`, `invalid_value` or `rejected` is in `if_refused:`, except one
   that `needs:` prevents.
 - **Someone else being quicker needs nothing.** A failure given only by a
-  transition's own `conflict:` means the record has moved on, and the page
-  shows its new stage.
+  transition's own `conflict:` means the record has moved on. The page says so,
+  and shows its new stage.
 - **It asks for what its route needs**, and for nothing else.
 
 The compiler can't tell which failure `needs:` prevents, so it takes your word
@@ -593,6 +593,25 @@ shown in UTC, and says so. Someone `only:` leaves out gets 403
 
 Text from a record is always shown as text, never read as HTML.
 
+### Pressing a button
+<!-- topic: pressing-buttons -->
+
+Each button is a small form sent to the page's own address, so it works with no
+JavaScript. Jadpo calls the button's route as that person, with every check the
+route makes of any caller, then opens the page again at its new stage.
+
+- **Another site can't press it.** A press has to come from a page of this
+  site, whose address is the browser session's `origin:` or, without one, the
+  server's own. Anything else gets 403 `not_permitted`.
+- **Pressing twice does it once.** Each button drawn has its own
+  [idempotency key](07-http.md#idempotent-writes).
+- **A refusal is shown on the page,** above the record's stage as it is now,
+  with the failure's own words and status.
+- **A button that has to wait** is drawn but can't be pressed, with the words
+  of its `needs:`.
+
+A button with `fields:` isn't drawn yet.
+
 ## What is built
 <!-- topic: pages-built -->
 
@@ -603,10 +622,10 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | `journey`, its address, its route and its stages | Built, and drawn. |
 | A journey's words, in each language | Built, and drawn. |
 | A journey's form | Built: `jadpo check` checks it, and nothing is drawn. |
-| A journey's buttons | Built: `jadpo check` checks them, and nothing is drawn. |
+| A journey's buttons | Built, and drawn, except those with `fields:`. |
 | Who may open a page, and who sees what | Built, and drawn. A page doesn't ask anyone to sign in yet: it answers 401. |
-| Drawing a page's words | Built, in `jadpo dev`, native deployables and Workers. |
-| Drawing forms and buttons | Not built yet: a page shows its words only. |
+| Drawing a page's words and buttons | Built, in `jadpo dev`, native deployables and Workers. |
+| Drawing forms | Not built yet: nor is a button with `fields:`. |
 | How pages look | Not built yet: pages have no styling. |
 
 ### Errors

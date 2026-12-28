@@ -32,7 +32,7 @@ pub const ITEMS: [&str; 6] = ["path", "load", "only", "made_for", "form", "stage
 
 pub use button::{ButtonModel, Look, Moves, moves};
 pub use form::{Choices, FieldModel, FormModel, StepModel};
-pub use people::{People, Person};
+pub use people::{People, Person, Pressers};
 
 /// What a journey will hold, each a later chunk's.
 const LATER: [&str; 3] = ["show", "supported_platforms", "platform_overrides"];

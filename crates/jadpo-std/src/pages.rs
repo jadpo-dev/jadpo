@@ -47,6 +47,31 @@ pub struct PageRefusal {
     pub words: TranslationEntry,
 }
 
+/// Something a page's reader can do at a stage (area 22, "Buttons").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageButton {
+    pub name: String,
+    /// The route a press calls, by its number.
+    pub route: u32,
+    /// Whether it is the one most people want.
+    pub primary: bool,
+    /// The people it is shown to, by place in the page's `people`; `None`
+    /// for everyone who opens the page.
+    pub people: Option<Vec<u32>>,
+    /// The yes-or-no field that has to be true before it can be pressed,
+    /// of each row of the list named first when there is one, and what the
+    /// page says until it is.
+    pub needs: Option<PageNeed>,
+    pub words: TranslationEntry,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageNeed {
+    pub list: Option<String>,
+    pub field: String,
+    pub words: TranslationEntry,
+}
+
 /// One kind of person a page speaks to.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PagePerson {
@@ -80,12 +105,23 @@ pub struct PageStage {
     pub seen_by: Vec<(u32, PageWords)>,
     /// What everybody else reads, when that isn't the page's own.
     pub others: Option<PageWords>,
+    /// What can be done here, in the order written.
+    pub buttons: Vec<PageButton>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PageWords {
     pub title: TranslationEntry,
     pub say: Option<TranslationEntry>,
+}
+
+impl PageButton {
+    /// Whether a reader who is each of `people` is shown it.
+    pub fn shown_to(&self, people: &[u32]) -> bool {
+        self.people
+            .as_ref()
+            .is_none_or(|shown| shown.iter().any(|person| people.contains(person)))
+    }
 }
 
 impl PageStage {
@@ -113,8 +149,13 @@ impl PageStage {
 }
 
 impl PagePlan {
+    /// Whether something on it is sent to its own address.
+    pub fn is_sent_to(&self) -> bool {
+        self.stages.iter().any(|stage| !stage.buttons.is_empty())
+    }
+
     /// `GET /orders/{order_id}`, as a route's label is written.
-    pub fn label(&self) -> String {
+    pub fn label(&self, method: &str) -> String {
         let path: String = self
             .segments
             .iter()
@@ -123,6 +164,6 @@ impl PagePlan {
                 PageSegment::Param(name) => format!("/{{{name}}}"),
             })
             .collect();
-        format!("GET {}", if path.is_empty() { "/" } else { &path })
+        format!("{method} {}", if path.is_empty() { "/" } else { &path })
     }
 }

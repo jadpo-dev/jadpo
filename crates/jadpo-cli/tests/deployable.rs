@@ -707,9 +707,17 @@ pub(crate) fn exchanged_with(
         .iter()
         .map(|(name, value)| format!("{name}: {value}\r\n"))
         .collect();
+    let typed = headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+    let kind = if typed {
+        ""
+    } else {
+        "Content-Type: application/json\r\n"
+    };
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\n{kind}Content-Length: {}\r\n{extra}Connection: close\r\n\r\n{body}",
         body.len()
     )
     .expect("sent");
@@ -1546,6 +1554,7 @@ fn a_deployable_draws_a_page_for_each_person() {
     assert_eq!(started["event"], "runtime.started", "{started}");
     let address = started["address"].as_str().expect("its address");
     super::drawn_people::reads_as_on_every_host(
+        &format!("http://{address}"),
         &|method, path, headers, body| {
             let (status, _, text) = exchanged_with(address, method, path, headers, body);
             (status, text)

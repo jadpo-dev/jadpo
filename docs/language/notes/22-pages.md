@@ -38,6 +38,16 @@ Why [Pages](../22-pages.md) is the way it is: the decisions behind it, how it fi
   person, one small read each, rather than worked out from the answer: the
   route may not return who the manager is. If a read can't be made the page
   answers 503, since a wrong guess would tell someone something untrue.
+- **A button is sent to the page, not to its route.** The route takes JSON and,
+  from a browser's session, a header no form can send. The page takes the form,
+  checks it came from this site whoever is signed in, and calls the route as a
+  client would. The route itself still reads no form, so the page is the only
+  way in for one.
+- **Who a button is shown to** comes from policy for its route, not from words
+  on the page. It is a courtesy: the route decides again on every press.
+- **A button pressed too late says so.** The record has moved on, so the page
+  shows where it is now, and the failure's words above it. Showing only the new
+  stage would leave someone thinking their press had done it.
 
 ## Related areas
 

@@ -960,24 +960,11 @@ async fn respond(
         response.route = app.routes.erasure_log_label();
         return response;
     }
-    // A page is what its route answers this request, drawn (area 22).
+    // A page is what its route answers this request, drawn, and what is
+    // sent to it goes to one of its buttons' routes (area 22).
     if let Found::Page(number) = found {
-        let Some((asked, route)) = pages::asked(app.table, number, request) else {
-            return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
-        };
-        ctx.set_page(Some(Box::new(crate::ctx::PageReader {
-            page: number,
-            people: Vec::new(),
-        })));
-        let response =
-            crate::boxed(|| limited_request(app, executor, ctx, &asked, request_id, route)).await;
-        let people = ctx
-            .take_page()
-            .map_or_else(Vec::new, |reader| reader.people);
-        let locales = executor.plan().locales;
-        let mut response = pages::drawn(app, locales, (number, &people), request, response);
-        response.route = app.routes.page_label(number);
-        return response;
+        return crate::boxed(|| pages::answer(app, executor, ctx, request, request_id, number))
+            .await;
     }
     limited_request(app, executor, ctx, request, request_id, found).await
 }

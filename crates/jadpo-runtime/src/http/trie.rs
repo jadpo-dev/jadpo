@@ -35,8 +35,8 @@ pub enum Found {
     /// The erasure log, served to a backup service's own key (area 15,
     /// "What a backup service reads"; chunk O5).
     ErasureLog,
-    /// The page at this place in the table's pages, for a `GET` (area 22;
-    /// chunk PG6).
+    /// The page at this place in the table's pages, for a `GET`, or for a
+    /// `POST` of one of its buttons (area 22; chunks PG6 and PG6b).
     Page(u32),
     /// No route has this path.
     NotFound,
@@ -110,6 +110,8 @@ struct Node {
     methods: Methods,
     /// The page a `GET` of a path ending here draws, by its place.
     page: Option<u32>,
+    /// Whether that page takes a `POST` too.
+    sent_to: bool,
 }
 
 /// Every path a program answers: see the module.
@@ -119,8 +121,8 @@ pub struct Routes {
     nodes: Vec<Node>,
     /// Each route's label, by its number.
     labels: Vec<Arc<str>>,
-    /// Each page's label, by its place.
-    pages: Vec<Arc<str>>,
+    /// Each page's labels, by its place: opened, and sent to.
+    pages: Vec<[Arc<str>; 2]>,
     /// Each webhook's label, by its place.
     webhooks: Vec<Arc<str>>,
     /// `GET /health/live` and `GET /health/ready`.
@@ -151,7 +153,7 @@ impl Routes {
             pages: table
                 .pages
                 .iter()
-                .map(|page| Arc::from(page.label()))
+                .map(|page| ["GET", "POST"].map(|method| Arc::from(page.label(method))))
                 .collect(),
             webhooks: webhooks
                 .iter()
@@ -212,6 +214,10 @@ impl Routes {
             if let Some(node) = routes.nodes.get_mut(at) {
                 node.page = Some(number);
                 node.methods.0 |= Methods::bit(HttpMethod::Get);
+                if page.is_sent_to() {
+                    node.methods.0 |= Methods::bit(HttpMethod::Post);
+                    node.sent_to = true;
+                }
             }
         }
         routes
@@ -317,7 +323,9 @@ impl Routes {
                 && let Some(method) = walk.method
             {
                 walk.route = node.routes.get(method as usize).copied().flatten();
-                if walk.route.is_none() && method == HttpMethod::Get {
+                if walk.route.is_none()
+                    && (method == HttpMethod::Get || (method == HttpMethod::Post && node.sent_to))
+                {
                     walk.page = node.page;
                 }
             }
@@ -354,9 +362,11 @@ impl Routes {
         self.labels.get(route as usize).cloned()
     }
 
-    /// Page `at`'s label, `GET /orders/{order_id}`.
-    pub fn page_label(&self, at: u32) -> Option<Arc<str>> {
-        self.pages.get(at as usize).cloned()
+    /// Page `at`'s label, `GET /orders/{order_id}`, or with `sent` its
+    /// `POST`'s.
+    pub fn page_label(&self, at: u32, sent: bool) -> Option<Arc<str>> {
+        let [opened, posted] = self.pages.get(at as usize)?;
+        Some(Arc::clone(if sent { posted } else { opened }))
     }
 
     /// How many places a request's path names its route among: the

@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
-use jadpo_check::journeys::{JourneyModel, People, Person, journeys_in};
+use jadpo_check::journeys::{ButtonModel, JourneyModel, Look, People, Person, journeys_in};
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
 use jadpo_check::translations::analyse;
@@ -16,7 +16,9 @@ use jadpo_check::types::Ty;
 use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
 use jadpo_graph::TypeRef;
 use jadpo_std::http::RouteTable;
-use jadpo_std::pages::{PagePerson, PagePlan, PageRefusal, PageSegment, PageStage, PageWords};
+use jadpo_std::pages::{
+    PageButton, PageNeed, PagePerson, PagePlan, PageRefusal, PageSegment, PageStage, PageWords,
+};
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
 use crate::types::Types;
@@ -42,13 +44,22 @@ fn journeys(db: &dyn Db, project: Project) -> Vec<(&Symbol, &JourneyModel)> {
         .collect()
 }
 
-/// Everyone a page tells apart: whom it is made for, then the others; no
-/// one when its words are the same for all and `only:` keeps nobody out.
+/// Everyone a page tells apart: whom it is made for, the others, and those
+/// only some of its buttons are for; no one when its words and its buttons
+/// are the same for all and `only:` keeps nobody out.
 fn told_apart(people: &People) -> Vec<&Person> {
-    if people.made_for.is_none() && people.only.is_empty() {
-        return Vec::new();
+    let mut out: Vec<&Person> = Vec::new();
+    if people.made_for.is_some() || !people.only.is_empty() {
+        out.extend(people.made_for.iter().chain(&people.others));
     }
-    people.made_for.iter().chain(&people.others).collect()
+    for pressers in people.pressers.iter().filter(|held| !held.everyone) {
+        for person in &pressers.people {
+            if !out.iter().any(|held| held.who == person.who) {
+                out.push(person);
+            }
+        }
+    }
+    out
 }
 
 /// How each journey's page tells its readers apart, by the journey's name,
@@ -93,6 +104,7 @@ pub(crate) fn pages(
                 load: u32::try_from(load).ok()?,
                 api,
                 record,
+                table,
                 words: &analyse(db, project, Name::new(db, scope)).pages,
             })
         })()
@@ -179,16 +191,63 @@ struct Page<'a> {
     load: u32,
     api: String,
     record: u32,
+    table: &'a RouteTable,
     words: &'a [TranslationEntry],
 }
 
 impl Page<'_> {
+    fn entry(&self, key: &str) -> Option<TranslationEntry> {
+        self.words.iter().find(|entry| entry.key == key).cloned()
+    }
+
+    /// The button `button` at the stage worded under `at`; `None` for one
+    /// that isn't drawn yet, since it asks for something first (PG6b).
+    fn button(
+        &self,
+        at: &str,
+        button: &ButtonModel,
+        place: impl Fn(&Person) -> Option<u32>,
+    ) -> Option<PageButton> {
+        if !button.fields.is_empty() {
+            return None;
+        }
+        let key = format!("{at}.actions.{}", button.name);
+        let pressers = self
+            .model
+            .people
+            .pressers
+            .iter()
+            .find(|held| held.route == button.on_press)?;
+        let route = self
+            .table
+            .routes
+            .iter()
+            .position(|route| route.label() == button.on_press)?;
+        Some(PageButton {
+            name: button.name.clone(),
+            route: u32::try_from(route).ok()?,
+            primary: button.look == Look::Primary,
+            people: match pressers.everyone {
+                true => None,
+                false => Some(pressers.people.iter().filter_map(place).collect()),
+            },
+            needs: match &button.needs {
+                Some((list, field)) => Some(PageNeed {
+                    list: list.clone(),
+                    field: field.clone(),
+                    words: self.entry(&format!("{key}.needs"))?,
+                }),
+                None => None,
+            },
+            words: self.entry(&key)?,
+        })
+    }
+
     /// What the languages say under `key`; `None` when they say nothing.
     fn words(&self, key: &str) -> Option<PageWords> {
-        let entry = |key: &str| self.words.iter().find(|entry| entry.key == key).cloned();
         Some(PageWords {
-            title: entry(key)?,
-            say: entry(&format!("{key}.say")),
+            title: self.entry(key)?,
+            say: self.entry(&format!("{key}.say")),
         })
     }
 
@@ -225,6 +284,11 @@ impl Page<'_> {
                         true => Some(theirs("others")?),
                         false => None,
                     },
+                    buttons: stage
+                        .buttons
+                        .iter()
+                        .filter_map(|button| self.button(&at, button, place))
+                        .collect(),
                 })
             })
             .collect::<Option<Vec<PageStage>>>()?;

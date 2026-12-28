@@ -34,6 +34,7 @@ fn workerd_draws_a_page_for_each_person() {
         &[("DATABASE_URL", database.worker.as_str())],
     );
     reads_as_on_every_host(
+        "http://kiosk",
         &|method, path, headers, body| {
             let mut sent = vec![("CF-Connecting-IP", "203.0.113.9")];
             sent.extend(headers);

@@ -161,11 +161,7 @@ fn opened(send: Send<'_>, token: Option<&str>) -> (u16, String) {
         .map(|bearer| ("authorization", bearer.as_str()))
         .collect();
     let (status, html) = send("GET", &format!("/claims/{CLAIM}"), &headers, "");
-    let heading = html
-        .split_once("<h1>")
-        .and_then(|(_, rest)| rest.split_once("</h1>"))
-        .map_or_else(|| panic!("no heading: {html}"), |(heading, _)| heading);
-    (status, heading.to_string())
+    (status, heading(&html).to_string())
 }
 
 struct Served {
@@ -226,7 +222,15 @@ impl Served {
         headers: &[(&str, &str)],
         body: &str,
     ) -> (u16, String) {
-        let mut sent = vec![("content-type".to_string(), "application/json".to_string())];
+        let answer = self.answer(method, path, headers, body);
+        (answer.status, String::from_utf8(answer.body).expect("text"))
+    }
+
+    fn answer(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Response {
+        let mut sent = vec![("host".to_string(), "claims.test".to_string())];
+        if !headers.iter().any(|(name, _)| *name == "content-type") {
+            sent.push(("content-type".to_string(), "application/json".to_string()));
+        }
         sent.extend(
             headers
                 .iter()
@@ -240,14 +244,13 @@ impl Served {
             address: Some("10.0.0.1".into()),
             ..Request::default()
         };
-        let answer: Response = self.runtime.block_on(serve_request(
+        self.runtime.block_on(serve_request(
             &self.program.app(),
             &self.program,
             &self.host,
             &self.worker,
             &request,
-        ));
-        (answer.status, String::from_utf8(answer.body).expect("text"))
+        ))
     }
 
     fn sql(&self, sql: &str) {
@@ -266,6 +269,7 @@ fn each_person_reads_the_words_meant_for_them() {
     }
     let served = Served::new("drawn_people", &[]);
     reads_as_on_every_host(
+        "http://claims.test",
         &|method, path, headers, body| served.send(method, path, headers, body),
         &|sql| served.sql(sql),
     );
@@ -273,8 +277,9 @@ fn each_person_reads_the_words_meant_for_them() {
 
 /// One claim opened by whoever sent it, their manager, finance, a stranger
 /// and nobody signed in, before and after it is approved. `sql` changes the
-/// host's own database.
-pub(crate) fn reads_as_on_every_host(send: Send<'_>, sql: &dyn Fn(&str)) {
+/// host's own database, and a page of its is from `origin`. Then its
+/// buttons are pressed, as a browser with no script presses them.
+pub(crate) fn reads_as_on_every_host(origin: &str, send: Send<'_>, sql: &dyn Fn(&str)) {
     let (ann, ann_token) = person(send, "ann");
     let (bo, bo_token) = person(send, "bo");
     let (cy, cy_token) = person(send, "cy");
@@ -308,6 +313,205 @@ pub(crate) fn reads_as_on_every_host(send: Send<'_>, sql: &dyn Fn(&str)) {
     // Whoever's turn it is reads that, whoever else they are.
     sql(&format!("UPDATE claim SET claimant_id = '{cy}'"));
     assert_eq!(opened(send, Some(&cy_token)), ok("Ready to pay"));
+
+    sql(&format!(
+        "UPDATE claim SET stage = 'submitted', claimant_id = '{ann}'"
+    ));
+    let drawn = |token: &str| page(send, &[("authorization", &format!("Bearer {token}"))]);
+    let press = |token: &str, origin: &str, body: &str| {
+        pressed(
+            send,
+            origin,
+            &[("authorization", &format!("Bearer {token}"))],
+            body,
+        )
+    };
+    // Each is offered what they may do, and no more.
+    let (ann_page, bo_page) = (drawn(&ann_token), drawn(&bo_token));
+    assert_eq!(buttons(&ann_page), ["submitted.withdraw"], "{ann_page}");
+    assert_eq!(buttons(&bo_page), ["submitted.approve"], "{bo_page}");
+    assert!(buttons(&drawn(&cy_token)).is_empty());
+    assert!(ann_page.contains(">Take it back</button>"), "{ann_page}");
+
+    // Another site's page can't press it, nor can one that doesn't say
+    // where it is from, and nobody presses what isn't theirs.
+    let approve = sent(&bo_page, "submitted.approve");
+    for elsewhere in ["http://elsewhere.test", "null", ""] {
+        let (status, html) = press(&bo_token, elsewhere, &approve);
+        assert_eq!(status, 403, "{elsewhere}: {html}");
+        assert!(html.contains("role=\"alert\""), "{html}");
+    }
+    let (status, html) = press(&ann_token, origin, &approve);
+    assert_eq!(status, 404, "{html}");
+    assert_eq!(heading(&html), "Waiting for your manager");
+    let (status, _) = press(&bo_token, origin, "_press=submitted.nothing");
+    assert_eq!(status, 400);
+    assert_eq!(opened(send, Some(&bo_token)), ok("Can you approve this?"));
+
+    // Pressed twice is pressed once, and both open the page afresh.
+    assert_eq!(press(&bo_token, origin, &approve).0, 303);
+    assert_eq!(press(&bo_token, origin, &approve).0, 303);
+    assert_eq!(
+        opened(send, Some(&bo_token)),
+        ok("Finance will pay this next")
+    );
+    // Ann's page still offered to take it back: the page says why that is
+    // too late, and shows where the claim is now.
+    let (status, html) = press(&ann_token, origin, &sent(&ann_page, "submitted.withdraw"));
+    assert_eq!(status, 409, "{html}");
+    assert_eq!(heading(&html), "Approved");
+    assert!(
+        html.contains("Someone has already dealt with this claim."),
+        "{html}"
+    );
+
+    let pay = sent(&drawn(&cy_token), "approved.pay");
+    assert_eq!(press(&cy_token, origin, &pay).0, 303);
+    assert_eq!(opened(send, Some(&ann_token)), ok("Paid"));
+}
+
+/// The claim's page as whoever sends `headers` is shown it.
+fn page(send: Send<'_>, headers: &[(&str, &str)]) -> String {
+    let (status, html) = send("GET", &format!("/claims/{CLAIM}"), headers, "");
+    assert_eq!(status, 200, "{html}");
+    html
+}
+
+fn heading(html: &str) -> &str {
+    html.split_once("<h1>")
+        .and_then(|(_, rest)| rest.split_once("</h1>"))
+        .map_or_else(|| panic!("no heading: {html}"), |(heading, _)| heading)
+}
+
+/// What each `name` in `html` is worth, in order.
+fn values<'h>(html: &'h str, name: &str) -> Vec<&'h str> {
+    html.split(&format!("name=\"{name}\" value=\""))
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect()
+}
+
+fn buttons(html: &str) -> Vec<&str> {
+    values(html, "_press")
+}
+
+/// What a browser sends for the button `press` of `html`: its form's
+/// hidden fields, then the button.
+fn sent(html: &str, press: &str) -> String {
+    let form = html
+        .split("<form ")
+        .find(|form| buttons(form) == [press])
+        .unwrap_or_else(|| panic!("no `{press}`: {html}"));
+    let mut body = String::new();
+    for name in ["_key", "_csrf"] {
+        for value in values(form, name) {
+            body.push_str(&format!("{name}={value}&"));
+        }
+    }
+    assert!(body.starts_with("_key="), "{form}");
+    format!("{body}_press={press}")
+}
+
+/// Posts a form to the claim's page from a page of `origin`, or one that
+/// doesn't say when it is empty.
+fn pressed(send: Send<'_>, origin: &str, headers: &[(&str, &str)], body: &str) -> (u16, String) {
+    let mut all = vec![("content-type", "application/x-www-form-urlencoded")];
+    if !origin.is_empty() {
+        all.push(("origin", origin));
+    }
+    all.extend(headers);
+    send("POST", &format!("/claims/{CLAIM}"), &all, body)
+}
+
+/// A browser's session presses a button too: the page carries the
+/// session's CSRF token, and a form without it changes nothing.
+#[test]
+fn a_browser_s_session_presses_a_button() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let served = Served::new(
+        "drawn_session",
+        &[(
+            "domains/claims/actions/sign_up.jadpo",
+            "    return SignedUp {\n",
+            "    sessions.start(person.id)\n    return SignedUp {\n",
+        )],
+    );
+    let origin = "http://claims.test";
+    let send: Send<'_> = &|method, path, headers, body| served.send(method, path, headers, body);
+    let (ann, _) = person(send, "ann");
+    let joined = served.answer("POST", "/api/people", &[], r#"{"handle":"bo"}"#);
+    let bo: serde_json::Value = serde_json::from_slice(&joined.body).expect("JSON");
+    let cookies: Vec<&str> = joined
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+        .filter_map(|(_, value)| value.split(';').next())
+        .collect();
+    let cookies = cookies.join("; ");
+    served.sql(&format!(
+        "INSERT INTO claim (id, claimant_id, manager_id, stage) VALUES ('{CLAIM}', '{ann}', '{}', 'submitted')",
+        bo["id"].as_str().expect("an id")
+    ));
+    let signed = [("cookie", cookies.as_str())];
+    let html = page(send, &signed);
+    let approve = sent(&html, "submitted.approve");
+    let (key, token) = approve.split_once("&_csrf=").expect("the token");
+    let (_, press) = token.split_once('&').expect("the button");
+    let (status, html) = pressed(send, origin, &signed, &format!("{key}&{press}"));
+    assert_eq!(status, 403, "{html}");
+    assert_eq!(heading(&html), "Can you approve this?");
+
+    let path = format!("/claims/{CLAIM}");
+    let done = served.answer(
+        "POST",
+        &path,
+        &[
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("origin", origin),
+            signed[0],
+        ],
+        &approve,
+    );
+    assert_eq!(done.status, 303);
+    assert!(
+        done.headers.contains(&("location".to_string(), path)),
+        "{:?}",
+        done.headers
+    );
+    assert_eq!(heading(&page(send, &signed)), "Finance will pay this next");
+}
+
+/// Anyone signed in opens this page, so policy for the button's route says
+/// whose it is.
+#[test]
+fn a_page_anyone_opens_offers_a_button_to_whom_it_is_for() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let served = Served::new(
+        "drawn_open",
+        &[(
+            "domains/claims/entities/claim.jadpo",
+            "read: [claimant_id, manager_id, FinanceRole.payer]",
+            "read: [Access.authenticated, claimant_id, manager_id, FinanceRole.payer]",
+        )],
+    );
+    let send: Send<'_> = &|method, path, headers, body| served.send(method, path, headers, body);
+    let (ann, ann_token) = person(send, "ann");
+    let (bo, bo_token) = person(send, "bo");
+    let (_, dee_token) = person(send, "dee");
+    served.sql(&format!(
+        "INSERT INTO claim (id, claimant_id, manager_id, stage) VALUES ('{CLAIM}', '{ann}', '{bo}', 'submitted')"
+    ));
+    let offered = |token: &str| {
+        let html = page(send, &[("authorization", &format!("Bearer {token}"))]);
+        buttons(&html).join(" ")
+    };
+    assert_eq!(offered(&ann_token), "submitted.withdraw");
+    assert_eq!(offered(&bo_token), "submitted.approve");
+    assert_eq!(offered(&dee_token), "");
 }
 
 #[test]
@@ -417,6 +621,7 @@ fn jadpo_dev_draws_a_page_for_each_person() {
     crate::deployable::apply(&url, &crate::deployable::migrations(&root));
     let dev = crate::http::Dev::start_on(&root, &url);
     reads_as_on_every_host(
+        "http://localhost",
         &|method, path, headers, body| {
             let reply = dev.send(method, path, headers, body);
             (reply.status, reply.body().to_string())
