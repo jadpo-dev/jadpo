@@ -1147,18 +1147,21 @@ fn copies_left_by_one_run_are_used_by_the_next() {
         return;
     }
     let runtime = Runtime::new().unwrap();
-    let first = TestDatabases::new(note_steps("handed_note"), false);
+    // A table of this process's own, and so a template: another process
+    // running this test would take the copies left here, or leave its own.
+    let table = &format!("handed_note_{}", jadpo_test::postgres::process_tag());
+    let first = TestDatabases::new(note_steps(table), false);
     let host = TestHost::new(&first);
-    runtime.block_on(async { add_note(&host, "handed_note", "left").await.unwrap() });
+    runtime.block_on(async { add_note(&host, table, "left").await.unwrap() });
     host.finish(false);
     // The run is over: its copies are emptied and left on the server.
     drop(first);
     let free = database_ids(&runtime, "jadpo_free_");
     assert!(!free.is_empty(), "the run's copies are left for the next");
-    let second = TestDatabases::new(note_steps("handed_note"), false);
+    let second = TestDatabases::new(note_steps(table), false);
     let host = TestHost::new(&second);
     runtime.block_on(async {
-        assert_eq!(note_count(&host, "handed_note").await, 0, "emptied");
+        assert_eq!(note_count(&host, table).await, 0, "emptied");
         let id = host_rows(
             &host,
             "SELECT oid::int8 FROM pg_database WHERE datname = current_database()",
@@ -1242,17 +1245,23 @@ fn what_runs_left_long_ago_is_dropped() {
         format!("jadpo_tpl_old_{unique}"),
     ];
     let new = format!("jadpo_tpl_new_{unique}");
-    for name in old.iter().chain([&new]) {
+    for name in [&old[0], &old[1], &new] {
         server
             .admin(&format!("CREATE DATABASE \"{name}\""))
             .unwrap();
     }
-    server
-        .admin(&format!(
-            "COMMENT ON DATABASE \"{}\" IS 'a jadpo test template, last used 1000000000'",
-            old[2]
-        ))
-        .unwrap();
+    // Named as a template once it is dated: another run's sweep dates one
+    // it finds undated from now, and then nothing here would drop it.
+    let undated = format!("undated_{unique}");
+    for sql in [
+        format!("CREATE DATABASE \"{undated}\""),
+        format!(
+            "COMMENT ON DATABASE \"{undated}\" IS 'a jadpo test template, last used 1000000000'"
+        ),
+        format!("ALTER DATABASE \"{undated}\" RENAME TO \"{}\"", old[2]),
+    ] {
+        server.admin(&sql).unwrap();
+    }
     // Another process may have its turn first.
     let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while old.iter().any(|name| there(&runtime, name)) {
