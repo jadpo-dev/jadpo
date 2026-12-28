@@ -24,15 +24,18 @@
 //!   and nothing yet goes on to its devices.
 
 pub mod announce;
+pub mod gate;
 #[cfg_attr(
     not(target_os = "linux"),
     allow(dead_code, reason = "only Linux has an interface to choose for")
 )]
 mod links;
 pub mod mdns;
+pub mod nat64;
 pub mod nd;
 #[cfg(target_os = "linux")]
 mod netlink;
+pub mod packet;
 #[cfg(target_os = "linux")]
 mod port;
 pub mod publish;
