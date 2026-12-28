@@ -121,6 +121,13 @@ impl Device {
         }
     }
 
+    /// The port it answers at.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn port(&self) -> u16 {
+        let port = self.ready["port"].as_u64().expect("its port");
+        u16::try_from(port).expect("a port")
+    }
+
     /// What it said of itself as it started.
     pub(crate) fn ready(&self, name: &str) -> &Value {
         &self.ready[name]
@@ -290,16 +297,17 @@ pub(crate) fn controller_over(
 ) -> Controller {
     let (fabric, _root) =
         new_fabric(TEST_VENDOR, jadpo_matter::controller::now_unix()).expect("a fabric");
-    started(fabric, test_devices, wifi, thread, bluetooth)
+    started(fabric, None, test_devices, wifi, thread, bluetooth)
 }
 
 /// A controller of `fabric`, which takes test devices.
 pub(crate) fn controller_of(fabric: Fabric, bluetooth: Bluetooth) -> Controller {
-    started(fabric, true, None, None, bluetooth)
+    started(fabric, None, true, None, None, bluetooth)
 }
 
 fn started(
     fabric: Fabric,
+    interface: Option<&str>,
     test_devices: bool,
     wifi: Option<Wifi>,
     thread: Option<ThreadDataset>,
@@ -308,7 +316,7 @@ fn started(
     Controller::start(Config {
         fabric,
         label: "Jadpo tests".to_string(),
-        interface: None,
+        interface: interface.map(str::to_string),
         test_devices,
         wifi,
         thread,
@@ -677,4 +685,34 @@ fn a_controller_stopped_mid_pairing_leaves_the_device_without_its_certificate() 
         "{failed:?}"
     );
     device.fabrics_until(<[Value]>::is_empty, Duration::from_secs(10));
+}
+
+/// A device pairs and is reached again by the interface `interface:` names.
+#[test]
+fn a_device_is_reached_by_the_interface_named() {
+    let (fabric, _root) =
+        new_fabric(TEST_VENDOR, jadpo_matter::controller::now_unix()).expect("a fabric");
+    let named = jadpo_matter::mdns::interfaces(None)
+        .expect("an interface")
+        .remove(0)
+        .name;
+    let on = || {
+        let bluetooth = Bluetooth::Rig(Vec::new());
+        started(fabric.clone(), Some(&named), true, None, None, bluetooth)
+    };
+    let device = Device::start("plug", &[]);
+    let mut first = on();
+    paired(&first, &device, 0x51);
+    first.stop();
+
+    // This one opens a session of its own.
+    let again = on();
+    let asking = jadpo_matter::Asking::Invoke {
+        endpoint: 1,
+        cluster: 0x0006,
+        command: 1,
+        fields: Vec::new(),
+    };
+    let answered = futures_lite::future::block_on(again.ask(0x51, asking, 10_000));
+    assert_eq!(answered, jadpo_matter::Answered::Done);
 }
