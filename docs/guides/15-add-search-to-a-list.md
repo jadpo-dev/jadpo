@@ -306,8 +306,3 @@ searched.
 [Order and pages](../language/06-reads-and-writes.md#order-and-pages),
 [When policy says no](../language/09-policy.md#when-policy-says-no) and
 [Marking personal fields](../language/15-personal-data.md#marking-personal-fields).
-
-## Not built yet
-
-- Searching a field of a sensitive category, such as `PersonalData.health`, isn't
-  built yet: it is `toolchain.not_built_yet` in `fields:`.

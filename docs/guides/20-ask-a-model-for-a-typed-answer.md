@@ -440,7 +440,3 @@ Jadpo does and doesn't protect you from.
 [Testing AI calls](../language/21-ai.md#testing-ai-calls),
 [Budgets](../language/21-ai.md#budgets) and
 [Personal data sent to a model](../language/21-ai.md#personal-data-sent-to-a-model).
-
-## Not built yet
-
-- `keep_content:` can't keep a prompt that `ai.stream` asks yet. It keeps `ai.generate`'s calls.

@@ -326,8 +326,3 @@ project still checks. Review the diff and commit it as you would any change.
 [Flag rules: changing, listing, removing](../language/16-built-in-services.md#flag-rules-changing-listing-removing),
 [`jadpo flags`](../language/14-tooling.md#jadpo-flags) and
 [Test settings](../language/13-testing.md#test-settings).
-
-## Not built yet
-
-- Giving a named tenant a fixed value isn't built yet. Name the tenant's
-  users with `--users` for now.

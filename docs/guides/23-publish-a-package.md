@@ -280,10 +280,3 @@ fix.
 [`jadpo package check`](../language/14-tooling.md#jadpo-package-check) and
 [`jadpo package publish`](../language/14-tooling.md#jadpo-package-publish). To
 install a package, see [Use a package from the registry](22-use-a-package-from-the-registry.md).
-
-## Not built yet
-
-An organisation with several members who confirm releases isn't built yet at
-jadpo.dev, so a publisher name has one person. Nor are automatic release of
-routine versions and urgent releases: every version waits for you to publish
-it with your passkey.

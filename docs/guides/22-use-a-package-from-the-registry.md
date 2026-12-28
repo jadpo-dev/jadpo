@@ -252,9 +252,3 @@ package removed: Resend.v1 1.0.0
 [What a release shows](../language/11-integrations.md#what-a-release-shows) and
 [Commands for packages](../language/14-tooling.md#commands-for-packages). To
 publish a package of your own, see [Publish a package](23-publish-a-package.md).
-
-## Not built yet
-
-The registry doesn't publish advisories yet, so `jadpo package audit` finds
-none for now. Search matches words, not meaning, so describe what you need in
-the words a package's descriptions would use.
