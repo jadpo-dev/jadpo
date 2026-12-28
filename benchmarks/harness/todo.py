@@ -250,7 +250,8 @@ def prepare(server, pg, principals):
         raise ValueError('Signed list failed')
     time.sleep(0.05)
     logged = log_since(offset)
-    statements = re.findall(r'(?:statement:|execute [^:]*:)\s+(SELECT[^\n]*)', logged, re.IGNORECASE)
+    statements = [s for s in re.findall(r'(?:statement:|execute [^:]*:)\s+(SELECT[^\n]*)', logged, re.IGNORECASE)
+                  if not spike.OPENS_SESSION.match(s)]
     if len(statements) != 1 or any('jadpo_sessions' in s or 'FROM "user"' in s for s in statements):
         raise ValueError(f'Signed list must have one business query and no authority reads; observed {len(statements)} SELECTs')
     # A real write must commit to the caller, with the promised output;

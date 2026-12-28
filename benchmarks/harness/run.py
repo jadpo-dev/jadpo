@@ -33,6 +33,7 @@ import argparse
 import http.client
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -51,6 +52,10 @@ JADPO = ROOT / 'target' / 'debug' / 'jadpo'
 LOAD = BENCH.parent / 'load' / 'target' / 'release' / 'load'
 POOL = BENCH.parent / 'load' / 'target' / 'release' / 'pool'
 WORKERD = ROOT / 'tools' / 'fixtures' / 'workers' / 'node_modules' / '@cloudflare'
+# What a native server asks and sets once as it opens a connection, beside its
+# first two statements and never per request: no count of a request's
+# statements holds it.
+OPENS_SESSION = re.compile(r'SELECT pid, extract\(epoch FROM clock_timestamp\(\) - backend_start\)|SET plan_cache_mode = ')
 EXTRA_ENV = {}
 EXTRA_BINDINGS = []
 BOOKING = '{"item":"bike","symptom":"the chain slips on every hill"}'
